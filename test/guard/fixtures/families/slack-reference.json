@@ -1,0 +1,21 @@
+{
+  "family": "slack-reference",
+  "package": "@modelcontextprotocol/server-slack",
+  "version": "2025.4.25",
+  "repository": "https://github.com/modelcontextprotocol/servers-archived",
+  "commit": "b4ee623039a6c60053ce67269701ad9e95073306",
+  "captured": "2026-11-30",
+  "method": "source",
+  "read_from": "dist/index.js",
+  "tarball_sha256": "b7180332e64e506234ec7d6c688e9327645f1a7207f198fbd406fdf91dabd24f",
+  "tools": [
+    "slack_add_reaction",
+    "slack_get_channel_history",
+    "slack_get_thread_replies",
+    "slack_get_user_profile",
+    "slack_get_users",
+    "slack_list_channels",
+    "slack_post_message",
+    "slack_reply_to_thread"
+  ]
+}

@@ -1,0 +1,125 @@
+---
+name: video-clip
+version: 1.0.0
+description: |
+  Cut exact clips out of a long video or recording with ffmpeg for posting:
+  re-encoded so the clip starts on the frame asked for (stream copy snaps
+  to the nearest keyframe and chops words), with breath room before the
+  first word, a vertical 9:16 option, and settings every social app plays.
+  Checks each clip by transcribing it and comparing its first and last
+  words with the ones the user wanted.
+triggers:
+  - "cut a clip from this video"
+  - "clip from 12:30 to 13:05"
+  - "make clips from this interview"
+  - "trim this video for social"
+  - "vertical clip for reels"
+  - "frame accurate ffmpeg cut"
+tools:
+  - exec
+  - read
+  - write
+mutating: false
+proactive: on-request
+env:
+  - OPENAI_API_KEY
+---
+
+# Video clip
+
+Two things go wrong with clips: the cut lands on a keyframe instead of the
+moment asked for, and the first or last word gets clipped. The script fixes
+the first by re-encoding; the transcript check catches the second, which
+the clip's length can never show.
+
+Work only on video the user has and may post: their own recordings, or
+material they have the rights to clip.
+
+## 1. Pick the in and out points
+
+From a transcript with timestamps (ask for one, or make one as in step 3):
+
+- **Start**: the time of the first word you want. The script backs off
+  0.4 s before it (`--pre`), because speech needs the breath before the
+  word.
+- **End**: the time of the last word, or of the next line minus a little.
+  The script adds 0.5 s after it (`--tail`).
+- A transcript timestamp marks the start of the line, not of each word, so
+  check the cut instead of trusting the number.
+- If the clip is an answer or a comeback, start at the question: three words
+  of reply with no setup mean nothing.
+
+## 2. Cut
+
+```bash
+C=<this skill's folder>/scripts/clip.mjs
+node $C cut talk.mp4 12:31.2 13:04.8 clip-1.mp4              # landscape
+node $C cut talk.mp4 12:31.2 13:04.8 clip-1-v.mp4 --vertical # 1080x1920, centre crop
+```
+
+It checks the times before padding: both must be zero or more, the end must
+come after the start, the end must be inside the source, and `--pre` and
+`--tail` must be zero or more; only the tail padding is trimmed to fit the
+end of the source. After the cut it compares the clip's length with the one
+asked for and fails if they differ by more than a tenth of a second. It
+refuses an output that is the input file, however it is spelled, and never
+replaces an existing file: give each cut a new name, or pass
+`--overwrite` when the user wants the old one replaced.
+
+It re-encodes with H.264 at CRF 20, AAC audio, `yuv420p` (some sources are
+4:2:2 or 4:4:4, which phones and X refuse to play) and `+faststart` (so it
+streams before it finishes downloading), and prints the clip's length.
+Times can be seconds, `mm:ss` or `hh:mm:ss`, with decimals. `--vertical`
+crops the largest centred 9:16 area the frame has (the full height of a
+wide video, the full width of a tall one) and scales it to 1080x1920. A
+centre crop can cut a speaker out of a wide shot; look at a frame before posting a
+vertical clip (`ffmpeg -ss 1 -i clip-1-v.mp4 -frames:v 1 frame.png`).
+
+## 3. Check the words
+
+Transcribe the clip, not the source. Local Whisper is free and comes
+first; use it whenever it's installed:
+
+```bash
+ffmpeg -loglevel error -n -i clip-1.mp4 -vn -ac 1 -ar 16000 clip-1.wav
+whisper clip-1.wav --model small --output_format txt         # local, free: writes clip-1.txt
+```
+
+Without Whisper, `transcribe` sends the audio to OpenAI's transcription
+endpoint. It is a paid call (small for a short clip), so ask the user
+before running it, and run it only on a yes:
+
+```bash
+node $C transcribe clip-1.wav clip-1.txt [--model gpt-transcribe]
+```
+
+It reads `OPENAI_API_KEY` from the environment itself, so the key never
+appears in a command line. It writes the transcript only when the request
+succeeds; on an HTTP error it reports the status and writes nothing. It
+refuses a transcript path that is the audio file itself, and it
+won't replace an existing transcript unless you pass `--overwrite`.
+
+Then compare the words:
+
+```bash
+node $C check clip-1.txt --first "so the real reason" --last "and that changed everything"
+```
+
+`check` needs at least one of `--first` and `--last`. It compares words
+after Unicode normalisation (NFKC, lower case, punctuation removed), so it
+works in any language, but accents still count: "que" doesn't match "qué".
+
+If it starts or ends on the wrong words, move that point by a few tenths of
+a second and cut again. Never call a clip done on its length alone.
+
+## Limits
+
+- X takes up to 2 minutes 20 seconds on most accounts; keep clips under a
+  minute when they're meant to be watched as short video.
+- Don't go below CRF 18 for social; it only makes files bigger.
+- Keep `-loglevel error`; ffmpeg's progress output floods the context.
+
+## Report
+
+One line per clip: file, start and end used, length, and the check result
+(the first and last words heard).

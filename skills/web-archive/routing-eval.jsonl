@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/web-archive. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"archive this page before they change the terms https://example.com/terms","expected_skill":"web-archive"}
+{"intent":"save a copy of this page with a timestamp","expected_skill":"web-archive"}
+{"intent":"archive these links from my report","expected_skill":"web-archive"}
+{"intent":"preserve this web page so I can prove what it said","expected_skill":"web-archive"}
+{"intent":"archive this email thread in my inbox","expected_skill":null}

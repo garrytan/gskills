@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/business-hours-lookup. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"is the science museum open on monday","expected_skill":"business-hours-lookup"}
+{"intent":"what are the bakery's hours this week","expected_skill":"business-hours-lookup"}
+{"intent":"when does the climbing gym close on saturday","expected_skill":"business-hours-lookup"}
+{"intent":"check the real hours before we drive to the aquarium","expected_skill":"business-hours-lookup"}

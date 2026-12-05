@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/make-html. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make an html page from the research notes I can attach to an email","expected_skill":"make-html"}
+{"intent":"standalone html of the pricing comparison please, it has to work offline","expected_skill":"make-html"}
+{"intent":"check my single-file html report for anything that loads from the internet","expected_skill":"make-html"}
+{"intent":"turn this into a web page I can open on my phone, just one file","expected_skill":"make-html"}
+{"intent":"what does the html lang attribute do","expected_skill":null}

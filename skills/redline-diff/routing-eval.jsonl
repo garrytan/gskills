@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/redline-diff. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"redline these drafts","expected_skill":"redline-diff"}
+{"intent":"side-by-side redline of a revised document","expected_skill":"redline-diff"}
+{"intent":"compare this draft to the last version","expected_skill":"redline-diff"}
+{"intent":"diff the earlier and revised draft","expected_skill":"redline-diff"}
+{"intent":"what changed in this revision","expected_skill":"redline-diff"}
+{"intent":"printable redline of my edits","expected_skill":"redline-diff"}
+{"intent":"what does idempotent mean","expected_skill":null}

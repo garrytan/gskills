@@ -1,0 +1,4 @@
+#!/bin/sh
+# gskills-eval: gskills' wrapper around the pinned skill-eval runner. See runner/README.md.
+here=$(cd "$(dirname "$0")" && pwd -P)
+exec bun "$here/../src/cli.ts" "$@"

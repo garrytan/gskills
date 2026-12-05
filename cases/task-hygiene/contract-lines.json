@@ -1,0 +1,74 @@
+[
+  {
+    "id": "B:SKILL:0034",
+    "file": "SKILL.md",
+    "text": "A task list drifts the day it is written. Work gets done and never ticked off;",
+    "text_sha256": "537fd24ba7077ac2967fbf477fd7984e21920b3224fafc76717aeac34b172237"
+  },
+  {
+    "id": "B:SKILL:0035",
+    "file": "SKILL.md",
+    "text": "promises made in a meeting or a reply never reach the list; a task sits at the top for weeks because the world moved on. A list nobody trusts gets ignored.",
+    "text_sha256": "0905663cb83ca7c8042e95bc9462ac68317995c63ff25686601f0896aaf118fb"
+  },
+  {
+    "id": "B:SKILL:0037",
+    "file": "SKILL.md",
+    "text": "This skill keeps it true, from evidence, and asks before it changes anything.",
+    "text_sha256": "4a3b009546041fa459bc9026385fce71a627be484346f0d8517c1ba272bd464c"
+  },
+  {
+    "id": "B:SKILL:0042",
+    "file": "SKILL.md",
+    "text": "At level 3 gskills runs it at the start of a session as the daily digest. At lower levels, run it when the user asks, or offer it once when the list has not been looked at for a week.",
+    "text_sha256": "e277a5b5827df4c8fd2511b6af0eca8ba182227b18d5145614aa60b3417f9826"
+  },
+  {
+    "id": "B:SKILL:0053",
+    "file": "SKILL.md",
+    "text": "It prints counts, every open task with its line and id, and flags: overdue, deferral ended, a P0 or P1 task added more than a week ago, a this-week task added more than two weeks ago, a backlog task added more than a month ago, duplicate, missing an id, done without a completion date, id used twice. Ages come from the date in the task's id, not from when it last changed priority, so treat an age flag as \"worth a look\", never as proof it is stale. If the page does not exist yet, say so and offer daily-task-manager.",
+    "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+  },
+  {
+    "id": "B:SKILL:0066",
+    "file": "SKILL.md",
+    "text": "mail: gbrain waiting --json and gbrain loops list --json; a reply the user sent closes the matching task, a loop still open keeps it open;",
+    "text_sha256": "5720103e2e5881e0317b814bed78023011ecafbdc99d0a533c70c6c65786a23a"
+  },
+  {
+    "id": "B:SKILL:0070",
+    "file": "SKILL.md",
+    "text": "Then look the other way, for promises not on the list: open loops where the user owes something, and the last week's meeting pages (their action items and anything the user said they would do). Add only real commitments with a person or a date attached, never a passing \"we should\".",
+    "text_sha256": "702d4c2257c80097acfd2e706f1e5a8804864fa65b6ee385fadd8589684ba6f4"
+  },
+  {
+    "id": "B:SKILL:0103",
+    "file": "SKILL.md",
+    "text": "when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. Say so when you ask.",
+    "text_sha256": "f363a8638eb0cb8c38600449f2e9956678306470d0f40a69027092e5d1b9bf62"
+  },
+  {
+    "id": "B:SKILL:0110",
+    "file": "SKILL.md",
+    "text": "Apply only the changes the user agreed to. A stale task with no answer stays exactly as it is. For each agreed change, make it the way daily-task-manager does it: complete with (completed: YYYY-MM-DD) and move to Completed; defer only with a date and a reason the user gave; add new tasks with a minted id, the priority the user gives or P3 said out loud. Re-read ops/tasks right before you write and change only the affected lines; keep every section you don't recognise. Make no other task edits in the same moment (no parallel subagents on the list), because the page is saved whole and a second writer would lose one of the changes.",
+    "text_sha256": "53801448d998cf8d3b6a84d177c3aba6eb5d9002b06d0970d0425d9b589e9300"
+  },
+  {
+    "id": "B:SKILL:0119",
+    "file": "SKILL.md",
+    "text": "Never remove a task. Overtaken and dropped tasks move to Completed with a note (\"dropped: offsite cancelled\"), so nothing is lost. Add one timeline entry saying what the check changed.",
+    "text_sha256": "f41501447f85ba03fe85f00973725157ca8a5a577233e4ea3815649e58ddebac"
+  },
+  {
+    "id": "B:SKILL:0125",
+    "file": "SKILL.md",
+    "text": "It changes the list only after the user says yes, and never deletes.",
+    "text_sha256": "754631afda386d82236cc96054111c942bd52ea4a4a68053498dc61a05f1d214"
+  },
+  {
+    "id": "B:SKILL:0126",
+    "file": "SKILL.md",
+    "text": "It reads the user's own brain, mail and calendar through GBrain; it never writes to anyone, and never chases a person on the user's behalf. A chase is a draft reply the user sends (catch-up and message-enrichment write those).",
+    "text_sha256": "f5738aaecef8fe15c21a94dd18f134fad09e40948c5b0360da94dd04bc053662"
+  }
+]

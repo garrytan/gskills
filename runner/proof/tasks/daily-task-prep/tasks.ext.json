@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "prep-today": {
+      "timeout_s": 420
+    },
+    "prep-open-threads": {
+      "timeout_s": 420
+    },
+    "prep-priorities": {
+      "timeout_s": 420
+    }
+  }
+}

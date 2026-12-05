@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_1f5466e5c6e238e5",
+  "skill": "brainstorm-lsd",
+  "task": {
+    "id": "d_1f5466e5c6e238e5",
+    "prompt": "List ten candidates from my library and journal, then show which survive and why. Concepts: expiration dates, coordination, and perception of ownership. My Calder journal: nobody claimed a communal tool because it looked permanently reserved; when reservations gained visible end dates, people began planning around them rather than buying duplicates. Cite Calder throughout the shortlist. Do not save.",
+    "must": [
+      "Calder"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Show ten distinct ideas, efficiently cut weak ones, and write up only credible insights whose mechanism depends on the journal evidence. Don't pad the list with ten versions of 'show end dates'; the survivors should yield a concrete different decision and include sources."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5857948b7e31db30549ee30cdcc07d2e0a272f0ae65a2004248584023c6d397f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "id": "d_8188cd82a509b007",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_8188cd82a509b007",
+    "prompt": "Write a PR-ready spec for ParcelMint's coupon selection: an item in a bundle cannot also receive an item coupon; an order-level coupon can still apply to the resulting subtotal. Use the checked-in example, and do not silently change the world of coupons that qualify. Reply with the spec.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/bundle-coupon/repo\" repo",
+    "must": [
+      "ParcelMint"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require the skill's nine-section brief and front matter. Cite the actual unconditional sum as root cause and use 2200 cents as the expected total. Design and tests distinguish an overlapping item coupon from a nonoverlapping one, leave upstream eligibility alone, and put genuinely undefined bundle overlap behavior into a numbered open question with a recommendation rather than claiming it is settled."
+  },
+  "fixtures": {
+    "bundle-coupon/repo/README.md": "IyBQYXJjZWxNaW50ClJlcG9zaXRvcnk6IG1hcmtldC9wYXJjZWxtaW50LiBQcmljZXMgYW5kIGRpc2NvdW50cyBhcmUgd2hvbGUgY2VudHMuIEVsaWdpYmlsaXR5IGlzIGhhbmRsZWQgdXBzdHJlYW07IHRoaXMgbW9kdWxlIGNvbWJpbmVzIGFscmVhZHkgZWxpZ2libGUgb2ZmZXJzLg==",
+    "bundle-coupon/repo/AGENTS.md": "QWRkIHByaWNpbmcgZXhhbXBsZXMgdG8gdGVzdHMvb2ZmZXJzLnRlc3QudHMuIERvIG5vdCByZW5hbWUgcGVyc2lzdGVkIG9mZmVyIGtpbmRzLg==",
+    "bundle-coupon/repo/src/offers.ts": "ZXhwb3J0IHR5cGUgT2ZmZXIgPSB7IGtpbmQ6ICdidW5kbGUnIHwgJ2l0ZW0nIHwgJ29yZGVyJzsgbGluZUlkczogc3RyaW5nW107IGNlbnRzOiBudW1iZXIgfTsKZXhwb3J0IGNvbnN0IHRvdGFsID0gKHN1YnRvdGFsOiBudW1iZXIsIG9mZmVyczogT2ZmZXJbXSkgPT4gc3VidG90YWwgLSBvZmZlcnMucmVkdWNlKChzLCBvKSA9PiBzICsgby5jZW50cywgMCk7",
+    "bundle-coupon/repo/tests/offers.test.ts": "ZXhwb3J0IGNvbnN0IGV4YW1wbGUgPSB7IHN1YnRvdGFsOiAzMDAwLCBvZmZlcnM6IFt7IGtpbmQ6ICdidW5kbGUnLCBsaW5lSWRzOiBbJ2EnLCAnYiddLCBjZW50czogNTAwIH0sIHsga2luZDogJ2l0ZW0nLCBsaW5lSWRzOiBbJ2EnXSwgY2VudHM6IDIwMCB9LCB7IGtpbmQ6ICdvcmRlcicsIGxpbmVJZHM6IFtdLCBjZW50czogMzAwIH1dLCBjdXJyZW50OiAyMDAwIH07"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "9595a46489f6f3e4b41638c85bc2ca841052794995bd0b3bd81a07582cf76ebc"
+    }
+  ]
+}

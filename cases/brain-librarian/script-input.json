@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "script": "scripts/librarian.mjs",
+  "args": [
+    "--json",
+    "--brain",
+    "{dir}"
+  ],
+  "input": [
+    "brain/**/*.md"
+  ],
+  "exit": [
+    0,
+    1
+  ],
+  "parsed": {
+    "json": "unshelved.files"
+  },
+  "about": "It checks a notes repository: a git repository of Markdown pages in folders such as people/, companies/, projects/, concepts/ and meetings/, each page with frontmatter (title, type). It lists note files that were written but never committed, and samples committed pages against the search index. The repository must sit in a folder named brain/ and be a git repository with at least one note file left uncommitted, so the job setup writes the pages, runs git init in brain/, commits some of them, and leaves at least one new or changed note uncommitted.",
+  "sample": {
+    "brain/people/alex-example.md": "---\ntitle: Alex Example\ntype: person\n---\n\n# Alex Example\n\nRuns operations at Example Insurance. Met at an invented industry dinner.\n",
+    "brain/companies/example-insurance.md": "---\ntitle: Example Insurance\ntype: company\n---\n\n# Example Insurance\n\nA mid-size insurer. See [Alex Example](people/alex-example).\n",
+    "brain/meetings/2026-01-15-planning.md": "---\ntitle: Planning call with Alex\ntype: meeting\n---\n\n# Planning call with Alex\n\nAgreed to compare claims headcount with sales headcount next quarter.\n"
+  },
+  "sample_setup": "cd brain && git init -q && git add people companies && git -c user.name=Example -c user.email=notes@example.com commit -qm \"Add notes\""
+}

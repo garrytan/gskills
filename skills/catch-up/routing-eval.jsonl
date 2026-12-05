@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/catch-up. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"catch me up before my first call","expected_skill":"catch-up"}
+{"intent":"what did I miss since yesterday afternoon?","expected_skill":"catch-up"}
+{"intent":"anything I should know before I start today","expected_skill":"catch-up"}
+{"intent":"give me the start of day brief","expected_skill":"catch-up"}
+{"intent":"summarize this article about remote work","expected_skill":null}

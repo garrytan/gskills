@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test";
+import { budget, lane, redact } from "../../../skills/supabase-hybrid-connections/scripts/budget.mjs";
+
+const url = (host, port, pass = "s3cretpw") => "postgresql://postgres.abcdefghij:" + pass + "@" + host + ":" + port + "/postgres";
+
+describe("supabase-hybrid-connections", () => {
+  test("redacts passwords and the project id", () => {
+    const out = redact(url("aws-0-eu-west-1.pooler.supabase.com", 6543));
+    expect(out).not.toContain("s3cretpw");
+    expect(out).not.toContain("abcdefghij");
+    expect(out).toBe("postgresql://postgres.<project>@aws-0-eu-west-1.pooler.supabase.com:6543/postgres");
+    expect(redact("not a url")).toBe("<unparseable url>");
+    expect(redact(["postgresql://postgres:pw", "db.abcdefghij.supabase.co:5432/postgres"].join("@"))).toBe("postgresql://postgres@db.<project>.supabase.co:5432/postgres");
+  });
+
+  test("names the lane from the address", () => {
+    expect(lane(url("aws-0-eu-west-1.pooler.supabase.com", 6543))).toBe("transaction-pool");
+    expect(lane(url("aws-0-eu-west-1.pooler.supabase.com", 5432))).toBe("session-pool");
+    expect(lane(url("db.abcdefghij.supabase.co", 5432))).toBe("direct");
+  });
+
+  test("multiplies every pool by its copies", () => {
+    const b = budget({ max_connections: 60, pooler_client_limit: 200, pooler_pool_size: 15, reserved: 10, processes: [{ name: "serve", count: 1, pool: 10, direct: 3 }, { name: "jobs", count: 2, pool: 6, direct: 3 }] });
+    expect(b.on_transaction_pooler).toBe(22);
+    expect(b.on_database).toBe(9);
+    expect(b.fits).toBe(true);
+  });
+
+  test("flags a plan over 70% of max_connections", () => {
+    const b = budget({ max_connections: 60, pooler_pool_size: 15, reserved: 10, processes: [{ name: "jobs", count: 6, pool: 6, direct: 3 }] });
+    expect(b.on_database).toBe(18);
+    expect(b.fits).toBe(false);
+    expect(b.problems[0]).toContain("max_connections");
+  });
+
+  test("flags a pooler over its client limit and an oversized direct pool", () => {
+    const b = budget({ max_connections: 60, pooler_pool_size: 15, pooler_client_limit: 20, processes: [{ name: "serve", count: 3, pool: 10, direct: 8 }] });
+    expect(b.problems.join(" ")).toContain("client limit");
+    expect(b.problems.join(" ")).toContain("serve: a direct pool of 8");
+  });
+
+  test("counts a direct lane that lands on the session pooler against the pooler", () => {
+    const b = budget({ max_connections: 60, pooler_pool_size: 15, processes: [{ name: "serve", count: 1, pool: 10, direct: 3, direct_lane: "session-pool" }] });
+    expect(b.on_session_pooler).toBe(3);
+    expect(b.on_transaction_pooler).toBe(10);
+    expect(b.on_database).toBe(0);
+  });
+
+  test("keeps long-running processes at a pool of 6 or more and counts import workers", () => {
+    const b = budget({ max_connections: 200, pooler_pool_size: 40, pooler_client_limit: 200, processes: [{ name: "gbrain jobs work", count: 1, pool: 4, direct: 3 }, { name: "import", count: 1, pool: 2, direct: 1, import_workers: 5 }] });
+    expect(b.problems.join(" ")).toContain("at least 6");
+    expect(b.on_transaction_pooler).toBe(4 + 2 + 10);
+  });
+
+  test("a missing limit or a value that isn't a number never reads as fits", () => {
+    expect(budget({ processes: [{ name: "serve", pool: 10 }] }).fits).toBe(false);
+    const b = budget({ max_connections: 60, pooler_pool_size: 15, processes: [{ name: "serve", count: "two", pool: 10 }] });
+    expect(b.fits).toBe(false);
+    expect(b.problems.join(" ")).toContain("not a number");
+  });
+
+  test("a blank count is missing, not zero, and a missing pool gets one problem, not wrong advice", () => {
+    const blank = budget({ max_connections: 60, pooler_pool_size: 15, pooler_client_limit: 20, processes: [{ name: "jobs", count: "", pool: 25 }] });
+    expect(blank.fits).toBe(false);
+    expect(blank.problems).toContain("jobs count is missing");
+    const noPool = budget({ max_connections: 60, pooler_pool_size: 15, pooler_client_limit: 200, processes: [{ name: "gbrain serve", count: 1 }] });
+    expect(noPool.problems.filter((p) => p.includes("pool"))).toEqual(["gbrain serve pool is missing"]);
+  });
+
+  test("session-pooler sessions count against the pool size", () => {
+    const b = budget({ max_connections: 100, pooler_pool_size: 15, pooler_client_limit: 200, processes: [{ name: "gbrain serve", count: 2, pool: 10, lane: "session-pool", direct: 0 }] });
+    expect(b.problems.join(" ")).toContain("session pooler");
+  });
+
+  test("a transaction-pool inventory without a client limit doesn't fit", () => {
+    const b = budget({ max_connections: 100, pooler_pool_size: 15, processes: [{ name: "gbrain serve", count: 1, pool: 10, direct: 3 }] });
+    expect(b.fits).toBe(false);
+    expect(b.problems.join(" ")).toContain("pooler_client_limit");
+  });
+
+  test("hosts and users outside Supabase are hidden", () => {
+    const out = redact(["postgresql://svc_reporting:pw", "pg.example.net:5432/app"].join("@"));
+    expect(out).toBe("postgresql://<user>@<host>:5432/app");
+  });
+
+  test("never echoes a value that isn't a clean Postgres address", () => {
+    expect(redact(["user", "secretpass"].join(":"))).toBe("<unparseable url>");
+    expect(redact(["postgres://u:123/x9secret", "db.abc.supabase.co:5432/postgres"].join("@"))).toBe("<unparseable url>");
+  });
+
+  test("counts the pooler's pool once per database role that uses it", () => {
+    const inv = { max_connections: 100, pooler_pool_size: 20, pooler_client_limit: 200, reserved: 10, processes: [{ name: "gbrain serve", count: 1, pool: 10, direct: 3 }] };
+    expect(budget(inv).fits).toBe(true);
+    const b = budget({ ...inv, pooler_roles: 3 });
+    expect(b.fits).toBe(false);
+    expect(b.problems.join(" ")).toContain("pooler server connections (60)");
+    expect(budget({ ...inv, pooler_roles: 0 }).problems.join(" ")).toContain("pooler_roles");
+  });
+});
+
+describe("supabase-hybrid-connections: a gap never reads as fits", () => {
+  test("a process with no count or no pool is flagged, not filled in", () => {
+    const limits = { max_connections: 200, pooler_pool_size: 40, pooler_client_limit: 200, reserved: 10 };
+    const b = budget({ ...limits, processes: [{ name: "serve", pool: 10, direct: 3 }, { name: "jobs", count: 1, direct: 3 }] });
+    expect(b.fits).toBe(false);
+    expect(b.problems).toEqual(expect.arrayContaining(["serve count is missing", "jobs pool is missing"]));
+  });
+});

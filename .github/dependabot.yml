@@ -1,0 +1,15 @@
+# Every GitHub Action in .github/workflows is pinned by commit, with its
+# version in a comment. Dependabot opens a pull request when an action has a
+# new release, updating the commit and the comment together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "CI"

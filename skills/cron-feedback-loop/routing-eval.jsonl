@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/cron-feedback-loop. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"the morning digest has too many false positives again","expected_skill":"cron-feedback-loop"}
+{"intent":"the briefing missed the board meeting, fix the cron output","expected_skill":"cron-feedback-loop"}
+{"intent":"stop flagging newsletters in the hourly mail alert","expected_skill":"cron-feedback-loop"}
+{"intent":"tune this recurring report, it's way too long","expected_skill":"cron-feedback-loop"}
+{"intent":"write a haiku about autumn","expected_skill":null}

@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "about": "Which skills a plain install puts in place (the default set) and which a user adds on purpose (optional sets). Every folder under skills/ is in exactly one set. Add a set with: install.mjs --set <name>, or gskills add <name>.",
+  "sets": {
+    "default": {
+      "description": "The skills every install gets.",
+      "skills": [
+        "academic-verify",
+        "article-enrichment",
+        "ask-user",
+        "atom-keep-delete",
+        "blog-ingest",
+        "book-mirror",
+        "book-mirror-synthesis",
+        "brain-enrichment-pipeline",
+        "brain-export",
+        "brain-image-embed",
+        "brain-librarian",
+        "brain-pdf",
+        "brain-plan",
+        "brain-storage",
+        "brainstorm-lsd",
+        "briefing",
+        "bulk-ingestion",
+        "catch-up",
+        "citation-gate",
+        "citation-graph-ingest",
+        "cold-start",
+        "company-brainify",
+        "content-atom-extractor",
+        "context-now",
+        "conversation-archive",
+        "daily-task-manager",
+        "daily-task-prep",
+        "essay-review",
+        "exa",
+        "fact-check",
+        "file-archive-ingestion",
+        "firecrawl",
+        "idea-miner",
+        "idea-registry",
+        "interview-prep",
+        "live-state-check",
+        "meeting-feedback-loop",
+        "meeting-ingestion",
+        "meeting-signal-pass",
+        "message-enrichment",
+        "newsletter-crawler",
+        "perplexity-research",
+        "post-ingestion-enrichment",
+        "quote-card",
+        "report-quality-gate",
+        "research-compendium",
+        "task-hygiene",
+        "techmeme",
+        "tool-loop-breaker",
+        "two-tier-extraction",
+        "voice-note-ingest",
+        "web-archive",
+        "web-screenshot",
+        "webhook-transforms"
+      ]
+    },
+    "comms": {
+      "description": "Slack digests and recovering messages the agent missed.",
+      "skills": [
+        "missed-message-recovery",
+        "slack-scan"
+      ]
+    },
+    "meetings": {
+      "description": "A quality audit for meeting pages against their transcripts.",
+      "skills": [
+        "meeting-gold-standard"
+      ]
+    },
+    "work-habits": {
+      "description": "Habits that make your agent check its own work, stop wasting turns and run big jobs safely: for anyone who lets their agent do long or repetitive work.",
+      "skills": [
+        "business-hours-lookup",
+        "exec-output-discipline",
+        "outbound-link-unwrap",
+        "precap",
+        "progressive-batch",
+        "regex-discipline",
+        "resolve-dont-report-gaps"
+      ]
+    },
+    "scheduled-jobs": {
+      "description": "Planning, cheaper runs, run logs and health checks for the jobs your agent runs on a schedule: for anyone whose agent does recurring work.",
+      "skills": [
+        "cron-doctor",
+        "cron-feedback-loop",
+        "cron-retrofit",
+        "cron-script-first",
+        "cronify"
+      ]
+    },
+    "agent-upkeep": {
+      "description": "Upkeep for the machine and the agent itself: load checks, a self-cleaning scratch folder, leaked-secret cleanup, turning model fallbacks into code, model bake-offs and skill doc audits.",
+      "skills": [
+        "fail-improve-loop",
+        "git-history-scrub",
+        "model-bakeoff",
+        "scratch-space",
+        "skill-promise-audit",
+        "system-load"
+      ]
+    },
+    "publishing-checks": {
+      "description": "Check work before it goes out: design and image quality, write-up format, replication appendices, a cross-model review panel, and song lyrics.",
+      "skills": [
+        "analysis-pdf-replication-appendix",
+        "compendium-format",
+        "cross-modal-eval",
+        "lyrics-paraphrase",
+        "screenshot-eval",
+        "visual-design-eval"
+      ]
+    },
+    "documents": {
+      "description": "Make finished files from your notes: PDFs, designed print pages, Word documents, single-page HTML, diagrams and QR codes.",
+      "skills": [
+        "excalidraw",
+        "make-doc",
+        "make-html",
+        "page-layout",
+        "qr-code",
+        "render-pdf"
+      ]
+    },
+    "writing": {
+      "description": "For people who write memos, reports, explainers, updates and launch copy: plain English, findings first, labelled links and checks before publishing.",
+      "skills": [
+        "back-catalog-check",
+        "declarative-document-voice",
+        "eli5-compendium",
+        "govuk-style",
+        "launch-positioning-coach",
+        "leadership-confidence-update",
+        "lesson-extractor",
+        "reference-links"
+      ]
+    },
+    "exports": {
+      "description": "For handing work to other people: a whole research folder as one PDF or Word file, a side-by-side redline of two drafts, a page with its images built in and a diagram they can edit in tldraw.",
+      "skills": [
+        "compendium-export",
+        "redline-diff",
+        "single-page-html",
+        "tldraw-diagram"
+      ]
+    },
+    "comedy": {
+      "description": "For people who write jokes, roasts and talk openers: drafts tested on a panel of audience personas running on models from two different labs.",
+      "skills": [
+        "comedy-punch-up"
+      ]
+    },
+    "media": {
+      "description": "Work with your own recordings, PDFs, videos and images: transcribe, pull out what matters, keep people pages clean.",
+      "skills": [
+        "audio-archive-to-clips",
+        "media-enrichment",
+        "pdf-ingest",
+        "phonetic-name-guard",
+        "transcribe",
+        "tweet-media-analysis"
+      ]
+    },
+    "coding": {
+      "description": "For agents that also build software: tidy pull requests, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
+      "skills": [
+        "browser-use",
+        "code-pr",
+        "pixel-match",
+        "refactor",
+        "repo-dev"
+      ]
+    },
+    "self-host": {
+      "description": "For people who run their own agent and GBrain: find past sessions, prove a deploy is live, merge skill updates into skills you edited, size Supabase connections, connect Codex to a remote brain, and archive and restore folders in your own storage.",
+      "skills": [
+        "archive-data",
+        "codex-gbrain-access",
+        "recall",
+        "restore-data",
+        "supabase-hybrid-connections",
+        "upstream-skill-sync",
+        "verify-release"
+      ]
+    },
+    "video": {
+      "description": "For people who make short videos: frame-exact clips checked by transcript, launch video scripts and grading, matching the pacing of an edit you like with your own footage, and prompts for short comedy videos.",
+      "skills": [
+        "comedy-video-skit",
+        "edit-reverse",
+        "launch-video",
+        "video-clip"
+      ]
+    },
+    "events": {
+      "description": "For people who run or go to events: fair hackathon judging from code and demos, conference tracks planned by who attends, prep for hosting an on-stage interview with a public figure, and festival guides fitted to your dates and taste.",
+      "skills": [
+        "audience-track-planning",
+        "festival-guide",
+        "hackathon-eval",
+        "stage-interview-prep"
+      ]
+    }
+  }
+}

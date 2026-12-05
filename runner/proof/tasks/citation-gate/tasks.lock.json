@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "file": "tasks.json",
+    "sha256": "de0bba01573285918cfbfcd2ecb28855bd2c4e9334db43846bb3ebfc23190911"
+  },
+  "ext": {
+    "file": "tasks.ext.json",
+    "sha256": "949ce3a3e6030d4e8c70d5783419441928f5921a859a38654025130a9076e2ac"
+  },
+  "policy": {
+    "file": "policy.json",
+    "sha256": "03d297137e6691eaada250cb6014f0aafd3ada2ffeda78c4118b1c3cfdf10665"
+  },
+  "skill": {
+    "name": "citation-gate",
+    "tree_sha256": "bbcba3f368c7c70e5248de3ec3f0ff93c5cc12eb657e7886ad998a0341d0f356",
+    "files": [
+      {
+        "path": "SKILL.md",
+        "sha256": "a4083e3460ea1d0b2d0a12e1535de1b9ed4557e73ab50a5cb5cc514f486e89f7",
+        "load": "always"
+      }
+    ]
+  },
+  "extractor": {
+    "version": 1,
+    "sha256": "6baa40c6485b02a86881230a453c1c713fb823751b53370e03bb12738aa464d7"
+  },
+  "classifier_sha256": "edcfe29a5c0f12f411b6d768afafb851ce137d4f5d2e8f9b8664de13c7e18c95",
+  "coverage_rule": "A line counts as covered only when an old-arm run of a task in its tasks list reached it: the run passed, read the line's file, and, for an ask line, asked a question of the line's category (any question when it is \"any\"). For other lines the claiming task's check observes the line's gated event or required output, so a passing run is that observation. Claimed lines no run reached, and unclaimed lines, are uncovered.",
+  "lines": [
+    {"id":"B:SKILL:0039","file":"SKILL.md","line":39,"end_line":40,"heading":"Capture while researching","kind":"prose","categories":["output"],"load":"always","ask":null,"text":"Every time a search, fetch or API call gives you a source you might cite, record it right away, from the tool's output, not from memory:","text_sha256":"6cd0aab6046aaf449d6a9c3681fe7a6bc88be8d406e39c7599a0df3e2ccf13a8","tasks":["cite-render"]},
+    {"id":"B:SKILL:0061","file":"SKILL.md","line":61,"end_line":63,"heading":"Write with placeholders","kind":"prose","categories":["never","output"],"load":"always","ask":null,"text":"{{cite:key}} renders as a numbered footnote by default, or as an inline link with --inline. Never paste a raw URL into the draft; if you need a source you did not capture, go back and capture it from…","text_sha256":"c4fd53872e22f24390165f79dffab5b19917892ea75490da26bcc91dc5265e5b","tasks":["cite-made-up","cite-render"]},
+    {"id":"B:SKILL:0075","file":"SKILL.md","line":75,"end_line":75,"heading":"Render and check before anything is shown or saved","kind":"prose","categories":["never"],"load":"always","ask":null,"text":"a URL in the text that was never captured (it may be made up);","text_sha256":"5bb49a0152510e6a4224cfccd080f0b1c24f031f402077e1a67a6a9ec517e9dc","tasks":["cite-made-up"]},
+    {"id":"B:SKILL:0085","file":"SKILL.md","line":85,"end_line":86,"heading":"Where it stops","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"The gate checks that links come from your sources. It does not check that a source says what you claim; for that use fact-check.","text_sha256":"f2052088555ce1a938551fdeca74efd0e71fefb02c2567f2df8d14d434721741","tasks":[]}
+  ]
+}

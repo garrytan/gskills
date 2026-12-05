@@ -1,0 +1,281 @@
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import { carriedPoints, changeGate, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { candidateProblems, gate, unqualified } from '../../bench/gate.ts';
+
+const ROOT = join(import.meta.dir, '..', '..');
+const CONFIG = join(ROOT, 'bench', 'gate.json');
+const none0 = { rightSkill: 0, shownWhenNone: 0 };
+const FIXTURE_SETS = join(import.meta.dir, 'fixtures', 'gate', 'sets.json');
+
+const FIXTURE_SETS_SHA = new Bun.CryptoHasher('sha256').update(readFileSync(FIXTURE_SETS)).digest('hex');
+
+/** A throwaway checkout standing for the tree being gated: a synthetic sets.json with the committed runs' set names, one skill and a coverage file, in one commit. */
+function fixtureTree() {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-tree-'));
+  const git = (...a: string[]) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
+  mkdirSync(join(dir, 'skills', 'a'), { recursive: true });
+  writeFileSync(join(dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\n');
+  mkdirSync(join(dir, 'coverage'));
+  writeFileSync(join(dir, 'coverage', 'gbrain-skills.json'), '{}\n');
+  cpSync(FIXTURE_SETS, join(dir, 'sets.json'));
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'fixture');
+  return { dir, git, head: git('rev-parse', 'HEAD').stdout.trim() };
+}
+
+/** A copy of a committed run, re-pointed at the fixture tree's commit, checkout and sets file and marked as counted without --first, with an optional edit to its results.json. */
+function runAt(name: string, head: string, edit?: (x: any) => void): string {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-run-'));
+  cpSync(join(ROOT, 'bench', 'results', name), dir, { recursive: true });
+  const res = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
+  res.receipt.prereg.head = head;
+  const checkout = isAbsolute(res.receipt.sets.path) ? dirname(res.receipt.sets.path) + '/' : '';
+  const rel = (p: string) => (checkout && p.startsWith(checkout) ? p.slice(checkout.length) : p);
+  res.receipt.gskills = res.receipt.gskills.map(rel);
+  res.receipt.sets.path = rel(res.receipt.sets.path);
+  res.receipt.keep.path = rel(res.receipt.keep.path);
+  res.receipt.sets.sha256 = FIXTURE_SETS_SHA;
+  res.receipt.first = false;
+  edit?.(res);
+  writeFileSync(join(dir, 'results.json'), JSON.stringify(res));
+  return dir;
+}
+
+/** n skill rows for skill "s" (the first h hit) and m no-skill rows (the first k shown), all held-out. */
+function side(n: number, h: number, m: number, k: number, edit?: (rows: GateRow[]) => void): GateSide {
+  const rows: GateRow[] = [];
+  for (let i = 0; i < n; i++) rows.push({ id: 's' + i, half: 'heldout', kind: 'skill', expected: 's', hit: i < h, block: true });
+  for (let i = 0; i < m; i++) rows.push({ id: 'n' + i, half: 'heldout', kind: 'no-skill', expected: null, hit: false, block: i < k });
+  rows.push({ id: 'dev0', half: 'dev', kind: 'skill', expected: 's', hit: false, block: false });
+  edit?.(rows);
+  const labels = new Map(rows.map(r => [r.id, r.expected ? [r.expected] : []]));
+  return { rows, labels };
+}
+
+describe('the change gate counts movement away from the bars from a fixed baseline', () => {
+  test('identical runs pass with nothing away', () => {
+    const g = changeGate(side(100, 50, 100, 40), side(100, 50, 100, 40), { carried: none0, limit: 1 });
+    expect(g.pass).toBe(true);
+    expect([g.rightSkill.awayRows, g.shownWhenNone.awayRows, g.rightSkill.n, g.shownWhenNone.n]).toEqual([0, 0, 100, 100]);
+  });
+  test('one point away passes and a little more fails, on each rate', () => {
+    expect(changeGate(side(100, 50, 100, 40), side(100, 49, 100, 41), { carried: none0, limit: 1 }).pass).toBe(true);
+    const skill = changeGate(side(100, 50, 100, 40), side(100, 48, 100, 40), { carried: none0, limit: 1 });
+    expect([skill.pass, skill.rightSkill.pass, skill.rightSkill.away]).toEqual([false, false, 2]);
+    const shown = changeGate(side(100, 50, 100, 40), side(100, 50, 100, 42), { carried: none0, limit: 1 });
+    expect([shown.pass, shown.shownWhenNone.pass, shown.shownWhenNone.away]).toEqual([false, false, 2]);
+  });
+  test('moves toward the bars are free and offset moves away on the same rate', () => {
+    const g = changeGate(side(100, 50, 100, 40), side(100, 50, 100, 30, rows => { for (const id of ['s0', 's1', 's2']) rows.find(r => r.id === id)!.hit = false; for (const id of ['s50', 's51']) rows.find(r => r.id === id)!.hit = true; }), { carried: none0, limit: 1 });
+    expect([g.rightSkill.awayRows, g.shownWhenNone.awayRows, g.pass]).toEqual([1, -10, true]);
+  });
+  test('points carried from earlier segments count against the limit, and credit carries too', () => {
+    expect(changeGate(side(100, 50, 100, 40), side(100, 49, 100, 40), { carried: { rightSkill: 0.5, shownWhenNone: 0 }, limit: 1 }).pass).toBe(false);
+    expect(changeGate(side(100, 50, 100, 40), side(100, 48, 100, 40), { carried: { rightSkill: -1, shownWhenNone: 0 }, limit: 1 }).pass).toBe(true);
+    const segs = [{ amendment: 'A', reason: 'r', carry: { default: { codex: { right_skill: { away_rows: 3, rows: 600 }, shown_when_none: { away_rows: -1, rows: 400 } } } } }, { amendment: 'B', reason: 'r', carry: { default: { codex: { right_skill: { away_rows: 2, rows: 400 } } } } }];
+    expect(carriedPoints(segs, 'default', 'codex', 'right_skill')).toBeCloseTo(1, 12);
+    expect(carriedPoints(segs, 'default', 'codex', 'shown_when_none')).toBeCloseTo(-0.25, 12);
+    expect(carriedPoints(segs, 'all-sets', 'codex', 'right_skill')).toBe(0);
+  });
+  test('development rows are never paired', () => {
+    const g = changeGate(side(10, 5, 10, 5), side(10, 5, 10, 5, rows => { rows.find(r => r.id === 'dev0')!.hit = true; }), { carried: none0, limit: 1 });
+    expect(g.rightSkill.n).toBe(10);
+  });
+});
+
+describe('targets that leave the gated catalog stay counted', () => {
+  const moved = (candHit: boolean) => {
+    const base = side(100, 50, 10, 0);
+    base.withSets = base.rows.map(r => ({ ...r }));
+    const cand = side(100, 50, 10, 0, rows => { for (const r of rows.slice(0, 5)) { r.kind = 'absent'; r.hit = false; } });
+    cand.withSets = base.withSets.map(r => ({ ...r, hit: r.id.startsWith('s') && Number(r.id.slice(1)) < 5 ? candHit : r.hit }));
+    return changeGate(base, cand, { carried: none0, limit: 1 });
+  };
+  test('a pure move to an optional set costs nothing: both sides read from the catalog with every set', () => {
+    const g = moved(true);
+    expect([g.counts.moved, g.rightSkill.awayRows, g.rightSkill.n, g.pass]).toEqual([5, 0, 100, true]);
+  });
+  test('a move cannot launder a slide on the moved skill', () => {
+    const g = moved(false);
+    expect([g.counts.moved, g.rightSkill.awayRows, g.pass]).toEqual([5, 5, false]);
+  });
+  test('a removed target counts as a miss', () => {
+    const base = side(100, 50, 10, 0);
+    base.withSets = base.rows;
+    const cand = side(100, 50, 10, 0, rows => { for (const r of rows.slice(0, 3)) { r.kind = 'absent'; r.hit = false; } });
+    cand.withSets = cand.rows;
+    const g = changeGate(base, cand, { carried: none0, limit: 1 });
+    expect([g.counts.removed, g.rightSkill.awayRows, g.pass]).toEqual([3, 3, false]);
+  });
+  test('without the catalog with every set, a missing target is an error, not a free pass', () => {
+    const g = changeGate(side(10, 5, 1, 0), side(10, 5, 1, 0, rows => { rows[0]!.kind = 'absent'; }), { carried: none0, limit: 1 });
+    expect(g.pass).toBe(false);
+    expect(g.errors.join(' ')).toMatch(/no all-sets table/);
+  });
+  test('a renamed target pairs under its new name only when the rename is recorded', () => {
+    const cand = side(10, 5, 1, 0, rows => { for (const r of rows) if (r.expected === 's') r.expected = 't'; });
+    expect(changeGate(side(10, 5, 1, 0), cand, { carried: none0, limit: 1, renames: { s: 't' } })).toMatchObject({ pass: true, counts: { renamed: 11 - 1 } });
+    const g = changeGate(side(10, 5, 1, 0), cand, { carried: none0, limit: 1 });
+    expect(g.pass).toBe(false);
+    expect(g.errors.join(' ')).toMatch(/without a recorded reset/);
+  });
+  test('a label change or a dropped row without a recorded reset fails the gate', () => {
+    const relabel = side(10, 5, 2, 0, rows => { rows.find(r => r.id === 'n0')!.kind = 'skill'; rows.find(r => r.id === 'n0')!.expected = 's'; });
+    expect(changeGate(side(10, 5, 2, 0), relabel, { carried: none0, limit: 1 }).pass).toBe(false);
+    const dropped = side(10, 5, 2, 0, rows => { rows.splice(0, 1); });
+    expect(changeGate(side(10, 5, 2, 0), dropped, { carried: none0, limit: 1 }).errors.join(' ')).toMatch(/went missing/);
+  });
+  test('requests that join the catalog are counted but not paired', () => {
+    const base = side(10, 5, 1, 0, rows => { rows[0]!.kind = 'absent'; });
+    const g = changeGate(base, side(10, 5, 1, 0), { carried: none0, limit: 1 });
+    expect([g.counts.joined, g.rightSkill.n]).toEqual([1, 9]);
+  });
+});
+
+describe('bun bench/gate.ts on the committed runs', () => {
+  const tree = fixtureTree();
+  test('the baseline named in bench/gate.json is qualified, and gating it against itself passes with nothing away', () => {
+    const r = gate(runAt('checkpoint-794-all-sets', tree.head), undefined, CONFIG, ROOT, tree.dir);
+    expect(r.notes).toEqual([]);
+    expect(r.pass).toBe(true);
+    for (const install of ['default', 'all-sets']) for (const g of Object.values(r.report[install]!)) expect([g.rightSkill.awayRows, g.shownWhenNone.awayRows, g.errors]).toEqual([0, 0, []]);
+    expect(r.report.default!['claude-code']!.rightSkill.n).toBe(633);
+  });
+  test('a run that misses one more request than the baseline is one request away on right skill in Claude Code', () => {
+    const dir = runAt('checkpoint-794-all-sets', tree.head);
+    const file = join(dir, 'rows-claude-code.jsonl');
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    const missed = rows.find(x => x.half === 'heldout' && x.kind === 'skill' && x.hit);
+    missed.hit = false;
+    writeFileSync(file, rows.map(x => JSON.stringify(x)).join('\n') + '\n');
+    const r = gate(dir, undefined, CONFIG, ROOT, tree.dir);
+    expect(r.report.default!['claude-code']!.rightSkill.awayRows).toBe(1);
+    expect(r.pass).toBe(true);
+  });
+  test('a candidate on another GBrain build fails until the reset is recorded, and an uncounted one is information only', () => {
+    for (const edit of [(x: any) => { x.receipt.gbrain_version = '0.60.999.0'; }, (x: any) => { x.receipt.counted = false; }]) {
+      const r = gate(runAt('checkpoint-794-all-sets', tree.head, edit), undefined, CONFIG, ROOT, tree.dir);
+      expect(r.pass).toBe(false);
+      expect(r.notes.length).toBe(1);
+    }
+  });
+  test('a run that is not counted, leaves out a setup or differs from the CLI cannot be the baseline', () => {
+    const res = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'checkpoint-794', 'results.json'), 'utf8'));
+    expect(unqualified(res, 'checkpoint-794')).toEqual([]);
+    expect(unqualified({ ...res, receipt: { ...res.receipt, counted: false } }, 'x').join(' ')).toMatch(/not a counted run/);
+    expect(unqualified({ ...res, receipt: { ...res.receipt, gate_excluded: false, settings: { ...res.receipt.settings, router: false } } }, 'x')).toEqual([]);
+    for (const patch of [
+      { gate_excluded: true },
+      { gate_excluded: 1 },
+      { gate_excluded: null },
+      { settings: { ...res.receipt.settings, router: true } },
+      { settings: { ...res.receipt.settings, router: 'true' } },
+      { settings: { ...res.receipt.settings, router: 'on' } },
+      { settings: { ...res.receipt.settings, router: 1 } },
+    ]) {
+      expect(unqualified({ ...res, receipt: { ...res.receipt, ...patch } }, 'x').join(' ')).toMatch(/excluded from the deterministic change gate/);
+    }
+    expect(unqualified({ ...res, setups: res.setups.slice(1) }, 'x').join(' ')).toMatch(/did not measure claude-code/);
+    expect(unqualified({ ...res, setups: [{ ...res.setups[0], parity: { checked: 1, mismatches: ['r'] } }, ...res.setups.slice(1)] }, 'x').join(' ')).toMatch(/differs from the CLI/);
+    const dir = mkdtempSync(join(tmpdir(), 'gate-cfg-'));
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    writeFileSync(join(dir, 'gate.json'), JSON.stringify({ ...cfg, baseline: { ...cfg.baseline, all_sets: cfg.baseline.default } }));
+    expect(() => gate(runAt('checkpoint-794-all-sets', tree.head), undefined, join(dir, 'gate.json'), ROOT, tree.dir)).toThrow(/not qualified/);
+  });
+});
+
+describe('the gate checks what it is given before it counts', () => {
+  const tree = fixtureTree();
+  test('a candidate that differs from the CLI, leaves out a setup, or measured other skills, sets or coverage is information only', () => {
+    for (const edit of [
+      (x: any) => { x.setups[0].parity = { checked: 3, mismatches: ['a', 'b', 'c'] }; },
+      (x: any) => { x.receipt.setups_left_out = [{ setup: 'codex', reason: 'not chosen with --setups' }]; },
+      (x: any) => { x.receipt.gskills = ['/somewhere/else/skills']; },
+      (x: any) => { x.receipt.sets.sha256 = '0'.repeat(64); },
+      (x: any) => { x.receipt.keep.path = '/somewhere/else/gbrain-skills.json'; },
+    ]) {
+      const r = gate(runAt('checkpoint-794-all-sets', tree.head, edit), undefined, CONFIG, ROOT, tree.dir);
+      expect(r.pass).toBe(false);
+      expect(r.notes.join(' ')).toMatch(/information only/);
+    }
+    const bridge = JSON.parse(readFileSync(join(runAt('checkpoint-794-all-sets', tree.head), 'results.json'), 'utf8'));
+    expect(candidateProblems(bridge, 'checkpoint-794-all-sets', tree.dir)).toEqual([]);
+  });
+  test('a run measured before a change to skills, sets.json or the coverage file, or at a commit outside the tree, cannot judge the tree', () => {
+    const t = fixtureTree();
+    const at = (head: string) => gate(runAt('checkpoint-794-all-sets', head), undefined, CONFIG, ROOT, t.dir);
+    expect(at(t.head).notes).toEqual([]);
+    const outside = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'checkpoint-794-all-sets', 'results.json'), 'utf8')).receipt.prereg.head;
+    expect(at(outside).notes.join(' ')).toMatch(/GATE_RUN_COMMIT_UNKNOWN/);
+    writeFileSync(join(t.dir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nOne more line.\n');
+    const dirty = at(t.head);
+    expect([dirty.pass, dirty.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_RUN_STALE: skills\/a\/SKILL.md/)]);
+    t.git('commit', '-qam', 'edit a skill');
+    expect(at(t.head).notes.join(' ')).toMatch(/GATE_RUN_STALE/);
+    const edited = t.git('rev-parse', 'HEAD').stdout.trim();
+    expect(at(edited).notes).toEqual([]);
+    mkdirSync(join(t.dir, 'skills', 'b'));
+    writeFileSync(join(t.dir, 'skills', 'b', 'SKILL.md'), '---\nname: b\n---\n');
+    expect(at(edited).notes.join(' ')).toMatch(/GATE_RUN_STALE: skills\/b\/SKILL.md/);
+    t.git('add', '-A');
+    t.git('commit', '-qm', 'add a skill');
+    writeFileSync(join(t.dir, 'coverage', 'gbrain-skills.json'), '{"skills":{}}\n');
+    expect(at(t.git('rev-parse', 'HEAD').stdout.trim()).notes.join(' ')).toMatch(/GATE_RUN_STALE: coverage\/gbrain-skills.json/);
+    t.git('checkout', '-q', '--', 'coverage');
+    const branch = t.git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
+    t.git('checkout', '-qb', 'side');
+    t.git('commit', '-q', '--allow-empty', '-m', 'side');
+    const side = t.git('rev-parse', 'HEAD').stdout.trim();
+    t.git('checkout', '-q', branch);
+    expect(at(side).notes.join(' ')).toMatch(/GATE_RUN_NOT_ANCESTOR/);
+    expect(gate(runAt('checkpoint-794-all-sets', 'not-a-commit'), undefined, CONFIG, ROOT, t.dir).notes.join(' ')).toMatch(/GATE_RUN_NO_COMMIT/);
+  });
+  test('a candidate counted with --first is refused, though a --first run can still be the baseline bench/gate.json names', () => {
+    const first = (x: any) => { x.receipt.first = true; };
+    const own = gate(runAt('checkpoint-794-all-sets', tree.head, first), undefined, CONFIG, ROOT, tree.dir);
+    expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_RUN_FIRST/)]);
+    const viaDir = gate(runAt('checkpoint-794', tree.head), runAt('checkpoint-794-all-sets', tree.head, first), CONFIG, ROOT, tree.dir);
+    expect(viaDir.notes.join(' ')).toMatch(/GATE_RUN_FIRST: the --sets-dir run/);
+    const bridge = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'checkpoint-794', 'results.json'), 'utf8'));
+    expect(unqualified({ ...bridge, receipt: { ...bridge.receipt, first: true } }, 'a bridge run')).toEqual([]);
+  });
+  test('a table with every optional set must hold every optional set sets.json names', () => {
+    const partial = (x: any) => { x.receipt.sets.with_sets = x.receipt.sets.with_sets.filter((s: string) => s !== 'meetings'); };
+    const own = gate(runAt('checkpoint-794-all-sets', tree.head, partial), undefined, CONFIG, ROOT, tree.dir);
+    expect([own.pass, own.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL: .*left out meetings/)]);
+    const viaDir = gate(runAt('checkpoint-794', tree.head), runAt('checkpoint-794-all-sets', tree.head, partial), CONFIG, ROOT, tree.dir);
+    expect([viaDir.pass, viaDir.notes.join(' ')]).toEqual([false, expect.stringMatching(/GATE_SETS_PARTIAL/)]);
+    expect(gate(runAt('checkpoint-794', tree.head), runAt('checkpoint-794-all-sets', tree.head), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+  });
+  test('a --sets-dir table from another run cannot stand in for the candidate', () => {
+    const r = gate(runAt('checkpoint-794', tree.head), runAt('checkpoint-794-all-sets', tree.head, x => { x.receipt.gbrain_version = '0.60.781.0'; }), CONFIG, ROOT, tree.dir);
+    expect(r.pass).toBe(false);
+    expect(r.notes.join(' ')).toMatch(/--sets-dir run comes from another commit/);
+    expect(gate(runAt('checkpoint-794', tree.head), runAt('checkpoint-794-all-sets', tree.head), CONFIG, ROOT, tree.dir).notes).toEqual([]);
+  });
+  test('bench/gate.json is refused when a carry key is mistyped, a combination is missing or a count is impossible', () => {
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    expect(validateConfig(cfg)).toBe(cfg);
+    const full = () => Object.fromEntries(['default', 'all-sets'].map(i => [i, Object.fromEntries(['claude-code', 'claude-code+gstack', 'codex', 'codex+gstack'].map(s => [s, { right_skill: { away_rows: 1, rows: 600 }, shown_when_none: { away_rows: 0, rows: 400 } }]))]));
+    expect(() => validateConfig({ ...cfg, segments: [{ amendment: 'A', reason: 'r', carry: full() }] })).not.toThrow();
+    const broken = [
+      (c: any) => { c['all_sets'] = c['all-sets']; delete c['all-sets']; },
+      (c: any) => { c.default.codex.rightSkill = c.default.codex.right_skill; delete c.default.codex.right_skill; },
+      (c: any) => { delete c.default['codex+gstack']; },
+      (c: any) => { c.default.codex.right_skill.rows = 0; },
+      (c: any) => { c.default.codex.right_skill.away_rows = 1.5; },
+    ];
+    for (const b of broken) {
+      const carry = full();
+      b(carry);
+      expect(() => validateConfig({ ...cfg, segments: [{ amendment: 'A', reason: 'r', carry }] })).toThrow(/bench\/gate.json/);
+    }
+    expect(() => validateConfig({ ...cfg, limit_points: 2 })).toThrow(/limit_points/);
+  });
+});
+

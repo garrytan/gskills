@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "request_id": "req-p1-brain-plan-opus-1",
+  "skill": "brain-plan",
+  "set_id": "s_93a64f5eb6b36fc4",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.4444,
+      "pass_ci": [
+        0.2129,
+        0.703
+      ],
+      "exposure": 0.8056,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "after",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.5278,
+      "pass_ci": [
+        0.2751,
+        0.767
+      ],
+      "exposure": 0.7778,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.0278,
+      "pass_ci": [
+        0.0021,
+        0.2825
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1111,
+      "pass_ci": [
+        0.0242,
+        0.3866
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 33.3333,
+      "ci_points": [
+        11.1111,
+        58.3333
+      ],
+      "low_fill_difference_points": 33.3333,
+      "low_fill_ci_points": [
+        11.1111,
+        58.3333
+      ],
+      "high_fill_difference_points": 33.3333,
+      "high_fill_ci_points": [
+        11.1111,
+        58.3333
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 41.6667,
+      "ci_points": [
+        22.2222,
+        63.8889
+      ],
+      "low_fill_difference_points": 41.6667,
+      "low_fill_ci_points": [
+        22.2222,
+        63.8889
+      ],
+      "high_fill_difference_points": 41.6667,
+      "high_fill_ci_points": [
+        22.2222,
+        63.8889
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "after",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": -8.3333,
+      "ci_points": [
+        -30.5556,
+        13.8889
+      ],
+      "low_fill_difference_points": -8.3333,
+      "low_fill_ci_points": [
+        -30.5556,
+        13.8889
+      ],
+      "high_fill_difference_points": -8.3333,
+      "high_fill_ci_points": [
+        -30.5556,
+        13.8889
+      ],
+      "code": "FIX_METHOD"
+    }
+  ],
+  "verdict": "FIX_METHOD",
+  "receipt": {
+    "candidate_commit": "4f37a78c1c21457a5ae9b17b3844cf33b305faf0",
+    "custody_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:3d781c136573c564a95bbcf498e671c3f6ff1387c048702b7a5e6c8f1698a929",
+    "log_head": "8cff86907560db8153ed289f3a5b3619be543f6f94b18ca6cdcc9678582763de",
+    "log_seq": 1617,
+    "cost_usd": 52.787342
+  }
+}

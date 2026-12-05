@@ -1,0 +1,12 @@
+// Routing eval fixtures for skills/ask-user. Each positive intent
+// includes at least one trigger phrase as a substring.
+{"intent": "Before you combine the two workshop outlines, present options and wait for me to pick one.", "expected_skill": "ask-user"}
+{"intent": "If the import finds duplicate entries, ask before proceeding. Let me choose whether to keep both, merge them, or skip.", "expected_skill": "ask-user"}
+{"intent": "Put a choice gate before replacing the sample catalog: let me keep it, replace it, or cancel.", "expected_skill": "ask-user"}
+{"intent": "Make this a user decision: should the draft go in the project folder or stay in notes? Wait for my answer.", "expected_skill": "ask-user"}
+{"intent": "Present options for the rehearsal plan, then stop there.", "expected_skill": "ask-user"}
+{"intent": "Ask before proceeding if the appendix won't fit. I'll choose whether to cut it, make it a separate handout, or leave the draft alone.", "expected_skill": "ask-user"}
+// Negative: The user wants a recommendation, not a decision gate.
+{"intent": "List three layout options for the handout and recommend one. No need to wait for me.", "expected_skill": null}
+// Negative: The decision was already made; the user wants a recap.
+{"intent": "Summarize the decision we recorded in yesterday's workshop notes.", "expected_skill": null}

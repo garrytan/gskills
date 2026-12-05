@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/report-quality-gate. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"check the links in this report before I send it","expected_skill":"report-quality-gate"}
+{"intent":"run a link quality check on the weekly digest","expected_skill":"report-quality-gate"}
+{"intent":"are these links direct or do they go to homepages?","expected_skill":"report-quality-gate"}
+{"intent":"check every link before sending the newsletter","expected_skill":"report-quality-gate"}
+{"intent":"check my report for grammar mistakes","expected_skill":null}

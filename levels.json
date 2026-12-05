@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "default": 2,
+  "rule": "Ask the user before you send, spend, delete or publish anything.",
+  "classes": {
+    "always-on": {
+      "min_level": 1,
+      "about": "Every turn: read the clock and the calendar before saying anything about time, stop after the same tool call fails twice the same way, and check the live source before acting on a digest or summary."
+    },
+    "event": {
+      "about": "On a kind of input, found by GBrain's skill resolver: a meeting page that just landed (follow-ups to draft, a grade for the meeting, an audit of the page), a promise, a draft."
+    },
+    "session-start": {
+      "min_level": 2,
+      "about": "At the start of a session: who is waiting on the user, today's calendar, promises coming due and what changed (level 2); the task list checked, the inbox triaged and Slack scanned (level 3)."
+    },
+    "on-request": {
+      "min_level": 0,
+      "about": "Only when the user asks."
+    }
+  },
+  "levels": {
+    "0": {
+      "name": "quiet",
+      "summary": "Skills run only when you ask for them.",
+      "pin_classes": [],
+      "session_start_classes": []
+    },
+    "1": {
+      "name": "assist",
+      "summary": "The agent reads the clock and your calendar before it says anything about time, stops retrying a tool call that failed twice the same way, and checks the live source before it tells you to act on a digest.",
+      "pin_classes": [
+        "always-on"
+      ],
+      "session_start_classes": []
+    },
+    "2": {
+      "name": "proactive",
+      "summary": "Adds a brief at the start of each session: who is waiting on you, today's calendar, promises coming due and what changed, with draft replies offered. It drafts and never sends.",
+      "pin_classes": [
+        "always-on"
+      ],
+      "session_start_classes": [
+        "session-start"
+      ]
+    },
+    "3": {
+      "name": "chief of staff",
+      "summary": "Adds a check of your task list, a triage of who is waiting in your inbox and, with the comms set, a Slack digest, at the start of each session. It still asks before it sends, deletes or changes anything.",
+      "pin_classes": [
+        "always-on"
+      ],
+      "session_start_classes": [
+        "session-start"
+      ]
+    }
+  },
+  "rule_overrides": {
+    "host": {
+      "harnesses": [
+        "openclaw"
+      ],
+      "about": "On OpenClaw gskills' ask-first line reaches the model as the agent's operator rule in GBrain, which only the host sets. --rule host lets the host's own send policy stand in for it instead; it is the operator's choice and never the default."
+    },
+    "default": {
+      "harnesses": [
+        "openclaw"
+      ],
+      "about": "Takes back an earlier --rule host: the saved choice is cleared, and each agent again needs gskills' ask-first line as its operator rule in GBrain."
+    }
+  },
+  "delivery_verified": {
+    "claude-code": true,
+    "codex": true,
+    "openclaw": true
+  }
+}

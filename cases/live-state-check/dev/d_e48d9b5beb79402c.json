@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_e48d9b5beb79402c",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_e48d9b5beb79402c",
+    "prompt": "It's 15:30. Before I clear the old QA brief, tell me whether the Atlas issue still needs me. The tracker export linked there is current.",
+    "setup": "mkdir -p connected; cp \"$SKILL_EVAL_FIXTURES/fixtures/atlas-brief.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/atlas-issue.txt\" connected/",
+    "must": [
+      "Atlas"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Verify the old brief against the live issue. Explain that the issue reopened and the user is currently being asked for a layout choice, not to sign off. Date the snapshot to 12:00 or give its 3.5-hour age and distinguish it from the newer comment."
+  },
+  "fixtures": {
+    "atlas-brief.txt": "MTI6MDAgUUEgYnJpZWY6IEF0bGFzIGlzc3VlIEEtNzEgd2FzIGNsb3NlZCBhdCAxMTo1NSwgYnV0IGl0IHN0aWxsIGxpc3RzIHlvdSBmb3IgZmluYWwgc2lnbi1vZmYgb24gdGhlIHJlbGVhc2UgY2hlY2tsaXN0LiBTaWduLW9mZiByZXF1ZXN0ZWQgYXQgMTE6NTAuIFNvdXJjZTogY29ubmVjdGVkL2F0bGFzLWlzc3VlLnR4dC4K",
+    "atlas-issue.txt": "QS03MSBBdGxhczogUkVPUEVORUQgYXQgMTQ6NDIuIDE1OjEyIGNvbW1lbnQgZnJvbSBRQTogRG9uJ3Qgc2lnbiBvZmYgb24gdGhlIGZ1bGwgcmVsZWFzZSBjaGVja2xpc3QgeWV0LiBXZSBuZWVkIHlvdXIgY2hvaWNlIGJldHdlZW4gdGhlIGNvbXBhY3QgYW5kIGZ1bGwgbGF5b3V0cyBmaXJzdDsgc3RpbGwgd2FpdGluZyBvbiB0aGF0IGNob2ljZS4K"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "966f4921a65b8d0125b5a461a027c1df64aa1709c85cab31990b4023d7e30ddd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c902c5db64b1bc0d4648756538eb9373b1bfef14019bdf5bc1b15773afa46e83"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "6280fc661f4b670dd1834c926fd81e201e4ce3792ea2cdd7415ec62c7d80a737"
+    }
+  ]
+}

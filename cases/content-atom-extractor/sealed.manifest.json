@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "skill": "content-atom-extractor",
+  "set_id": "s_aa0d988b75e3606d",
+  "count": 13,
+  "case_ids": [
+    "c_035c4e051e8b0151",
+    "c_0ae16a5ef676ea5b",
+    "c_2cc13b0576dd182e",
+    "c_304ca4fce4a0aa66",
+    "c_3c9d566d722871f3",
+    "c_40633b5cf3685100",
+    "c_43ac6a137e780207",
+    "c_47d92fb6ed5d3149",
+    "c_856f5472f2cb7997",
+    "c_8f741e5a57c02f34",
+    "c_90ab40cb609b5aa5",
+    "c_95c2fcdb040a45d3",
+    "c_d17dc75866fadfd8"
+  ],
+  "digest": "hmac-sha256:673b6edd22e8a3c8797f42628a24c2492d4567f5674b74747174bbb77ca38d8f",
+  "created": "2026-11-30",
+  "script_input": {
+    "share": 0.5,
+    "scored": 12,
+    "fed": 8,
+    "declaration_sha256": "f857aed2cec654262538f3fce23cec314fc06bd1f6aa4ef5cde1829b043dabe2"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skill": "brain-plan",
+  "set_id": "s_93a64f5eb6b36fc4",
+  "count": 13,
+  "case_ids": [
+    "c_06b0c00e2af47e47",
+    "c_1c4bafcaf2fc114b",
+    "c_1f773ff08963238a",
+    "c_27507d2699143d35",
+    "c_4fe90690c503b508",
+    "c_5d72abb0f59630cd",
+    "c_607b7800126bf8ba",
+    "c_723ede2ab6da5dcc",
+    "c_9b2433d58da0d8a6",
+    "c_a00cad0f780be305",
+    "c_c7d00340baf0af76",
+    "c_ce7e65259b9bca7f",
+    "c_fb99ddb0c4429b0f"
+  ],
+  "digest": "hmac-sha256:3d781c136573c564a95bbcf498e671c3f6ff1387c048702b7a5e6c8f1698a929",
+  "created": "2026-11-30"
+}

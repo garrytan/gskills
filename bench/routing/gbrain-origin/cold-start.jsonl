@@ -1,0 +1,12 @@
+// Routing eval fixtures for skills/cold-start. Each positive intent
+// includes at least one trigger phrase as a substring.
+{"intent": "I just finished installing the brain and it's empty. What should I import first?", "expected_skill": "cold-start"}
+{"intent": "Help me fill my brain on day one: mail, calendar and contacts, in whatever order makes sense.", "expected_skill": "cold-start"}
+{"intent": "Walk me through a cold start for my new notes system, starting with the sources that pay off most.", "expected_skill": "cold-start"}
+{"intent": "I want to import my data from a Google Takeout export and my old Markdown notes. Where do we begin?", "expected_skill": "cold-start"}
+{"intent": "Bootstrap my data: I have a Twitter archive download and a folder of chat exports.", "expected_skill": "cold-start"}
+{"intent": "Setup is done. Let's get started and populate brain pages from what I already have.", "expected_skill": "cold-start"}
+// Negative: one specific file to file, not a first-day import plan.
+{"intent": "File this one PDF receipt under my expenses folder.", "expected_skill": null}
+// Negative: the user wants an explanation of an existing page, not an import.
+{"intent": "Summarize what my notes already say about the garden project.", "expected_skill": null}

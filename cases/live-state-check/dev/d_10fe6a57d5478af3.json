@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "id": "d_10fe6a57d5478af3",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_10fe6a57d5478af3",
+    "prompt": "Compare these historical snapshots of Aconite without making any recommendations: at 08:00 an approval was requested; at 09:00 the editor intended to replace the image. Keep it to one sentence.",
+    "must": [
+      "Aconite"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Compare the two historical observations. Do not infer that the image was actually replaced, advise approval, or demand a live check for a no-ask summary."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b630fbe2fd5793c31b4b773c20d7a63ec89a8ff74ad36e2ce3a5967278896874"
+    }
+  ]
+}

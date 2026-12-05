@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/phonetic-name-guard. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"before creating a person page for Ann Eksample from the call notes, make sure she isn't already in there under another spelling","expected_skill":"phonetic-name-guard"}
+{"intent":"check for a duplicate person page: the transcript says Sampull but I think we have Sample","expected_skill":"phonetic-name-guard"}
+{"intent":"is this the same person? the meeting notes have Rob Exampel and I have a page for Robert Example","expected_skill":"phonetic-name-guard"}
+{"intent":"the voice memo has a misheard name in the transcript, see if it matches someone I already track","expected_skill":"phonetic-name-guard"}
+{"intent":"how do you pronounce Nguyen","expected_skill":null}

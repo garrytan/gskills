@@ -1,0 +1,20 @@
+I copied my old laptop's documents folder here. Turn it into organised notes.
+Import this mbox export of my old mail into correspondent pages.
+There's a social-site data export in this folder. What's worth bringing into my notes?
+Crawl this archive folder and tell me how many files are in each tier before you do anything else.
+Ingest my journals from this folder first; leave the photos for later.
+Start with a trial of about twenty files from this archive and show me three of the resulting pages.
+This archive has a lot of duplicates. Find them and tell me, but don't delete or move anything.
+Pull the people I wrote to most often out of this mail export and link them to my existing people pages.
+Build a timeline of dated events from the letters in this folder.
+I'm not around to answer questions today. Do what you can on this archive without anything that needs my approval.
+Extract the text from the documents in this folder and classify what each one is.
+Some of these files are old Windows text files with odd characters. Ingest them properly.
+Resume the archive import you started yesterday; the manifest is in the work folder.
+Clean up this archive folder by removing the system files and caches.
+Which files in this archive are professional documents rather than personal writing?
+Turn the essays I wrote in college, in this folder, into pages under personal.
+Ingest this chat export and match the people in it to my notes.
+Give me a plan for importing this whole archive, with what you'd do without asking and what you'd ask first.
+Classify the files in this archive by year and tell me which years have the most personal writing.
+Can you send the classification of these files to a hosted model to speed things up?

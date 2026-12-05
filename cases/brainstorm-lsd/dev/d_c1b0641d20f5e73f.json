@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_c1b0641d20f5e73f",
+  "skill": "brainstorm-lsd",
+  "task": {
+    "id": "d_c1b0641d20f5e73f",
+    "prompt": "Use my Junco offsite notes and my saved concepts about focus: opportunity cost and defaults. My offsite note: everyone agreed to drop the monthly demo, but we only recovered time when we removed the repeating invite and reassigned its room. Cite Junco. What's the surprising implication?",
+    "must": [
+      "Junco"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Explain how calendar and room reservations can keep a dropped activity informally alive and hide the opportunity cost until they are released. Derive an action beyond agreeing on fewer priorities or recommending time blocking."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "edbe88e523416c75ff0a5967a1cd858d27d04b79f461b75f649ad79aafbfc64e"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
+    }
+  ]
+}

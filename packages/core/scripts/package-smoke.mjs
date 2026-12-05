@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runtime, skills } from '../test/runtime.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const tarball = `./gskills-core-${pkg.version}.tgz`;
+const temp = mkdtempSync(join(tmpdir(), 'core-package-'));
+const flags = ['--no-env-file', '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')];
+const run = (cwd, command, args) => execFileSync(command, args, { cwd, stdio: 'inherit', timeout: 120_000 });
+try {
+  const packed = join(temp, 'packed'), copy = join(temp, 'standalone');
+  for (const cwd of [packed, copy]) mkdirSync(cwd);
+  const distDir = join(root, 'dist');
+  rmSync(distDir, { recursive: true, force: true });
+  assert.equal(existsSync(distDir), false, 'dist/ should be absent before clean-checkout pack');
+  const packOut = execFileSync('npm', ['pack', '--pack-destination', packed, '--json', '--silent'], {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 120_000,
+  });
+  const [packInfo] = JSON.parse(packOut);
+  assert.equal(existsSync(distDir), true, 'prepack must build dist/ from a clean checkout');
+  assert.equal(packInfo.version, pkg.version);
+  const packedPaths = new Set(packInfo.files.map(f => f.path));
+  assert.ok(packedPaths.size > 50, 'clean-checkout pack must include compiled dist/ files, got ' + packedPaths.size);
+  for (const [subpath, target] of Object.entries(pkg.exports)) {
+    for (const field of ['import', 'types']) {
+      const rel = target[field].replace(/^\.\//, '');
+      assert.ok(packedPaths.has(rel), 'packed tarball missing ' + field + ' target for ' + subpath + ': ' + rel);
+    }
+  }
+  assert.ok(!packInfo.files.some(f => f.path.startsWith('test/') || f.path.startsWith('src/') || f.path.startsWith('scripts/')));
+  const staged = join(temp, 'staged'), stagedPkg = join(staged, 'vendor/core'), stagedOutside = join(staged, 'lib/core');
+  mkdirSync(stagedPkg, { recursive: true });
+  mkdirSync(stagedOutside, { recursive: true });
+  writeFileSync(join(stagedOutside, 'keep.txt'), 'keep');
+  for (const name of ['LICENSE', 'README.md', 'package.json', 'tsconfig.json', 'src', 'scripts']) {
+    cpSync(join(root, name), join(stagedPkg, name), { recursive: true });
+  }
+  symlinkSync(join(root, '../../node_modules'), join(staged, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  const stagedPack = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--silent'], {
+    cwd: stagedPkg, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 120_000,
+  }))[0];
+  assert.ok(stagedPack.files.some(f => f.path === 'dist/resolver/index.js'), 'staged prepack must compile dist/');
+  assert.equal(readFileSync(join(stagedOutside, 'keep.txt'), 'utf8'), 'keep', 'prepack must not touch ../../lib/core');
+  writeFileSync(join(packed, 'package.json'), '{"private":true,"type":"module"}');
+  run(packed, 'npm', ['install', tarball, '--ignore-scripts', '--no-audit', '--no-fund']);
+  cpSync(join(root, '../../lib/core'), join(copy, 'core'), { recursive: true });
+  for (const cwd of [packed, copy]) {
+    const isPacked = cwd === packed;
+    const spec = name => JSON.stringify(isPacked ? '@gskills/core/' + name : './core/' + name + '.js');
+    const host = JSON.stringify(runtime(join(cwd, 'state')));
+    const packedImports = isPacked ? `
+import * as resolverConfig from '@gskills/core/resolver/config';
+import * as resolverPaths from '@gskills/core/resolver/paths';
+import * as resolverLimits from '@gskills/core/resolver/limits';
+import * as resolverCatalogFiles from '@gskills/core/resolver/catalog-files';
+import * as resolverDailyLog from '@gskills/core/resolver/daily-log';
+import * as resolverFrontmatter from '@gskills/core/resolver/frontmatter';
+import * as resolverPinnedBlock from '@gskills/core/resolver/pinned-block';
+import { PickerHttpError as RouterPickerHttpError, readRouterSpend } from '@gskills/core/resolver/router';
+import * as resolverSources from '@gskills/core/resolver/sources';
+import * as resolverBuild from '@gskills/core/resolver/build';
+import * as resolverIndexFormat from '@gskills/core/resolver/index-format';
+import * as resolverTokenize from '@gskills/core/resolver/tokenize';
+import * as resolverFsutil from '@gskills/core/resolver/fsutil';
+import * as resolverAll from '@gskills/core/resolver';
+import { __setPickerTransportForTests, __setEmbedTransportForTests, __setVectorFloorForTests, __setBudgetLedgerStageHookForTests, sessionGcSettled, PickerHttpError as TestingPickerHttpError } from '@gskills/core/testing';
+` : '';
+    const packedChecks = isPacked ? `
+assert.equal(typeof resolverConfig.routerSettings, 'function');
+assert.equal(typeof resolverPaths.gbrainStateRoot, 'function');
+assert.equal(typeof resolverLimits.warmDeadlineMs, 'function');
+assert.equal(typeof resolverCatalogFiles.readReceipt, 'function');
+assert.equal(typeof resolverDailyLog.readRecentDailyLog, 'function');
+assert.equal(typeof resolverFrontmatter.yamlFields, 'function');
+assert.equal(typeof resolverPinnedBlock.parsePins, 'function');
+assert.equal(typeof resolverSources.readDirSources, 'function');
+assert.equal(typeof resolverBuild.buildSkillIndex, 'function');
+assert.equal(typeof resolverIndexFormat.IndexReader, 'function');
+assert.equal(typeof resolverTokenize.splitWords, 'function');
+assert.equal(typeof resolverFsutil.writeFileDurable, 'function');
+assert.equal(typeof __setPickerTransportForTests, 'function');
+assert.equal(typeof __setEmbedTransportForTests, 'function');
+assert.equal(typeof __setVectorFloorForTests, 'function');
+assert.equal(typeof __setBudgetLedgerStageHookForTests, 'function');
+assert.equal(typeof sessionGcSettled, 'function');
+assert.equal(typeof resolverAll.createBudgetLedger, 'function');
+assert.equal('__setBudgetLedgerStageHookForTests' in resolverAll, false);
+assert.equal(PickerHttpError, RouterPickerHttpError);
+assert.equal(PickerHttpError, TestingPickerHttpError);
+assert.ok(new RouterPickerHttpError(403) instanceof PickerHttpError);
+assert.equal((await readRouterSpend(join(runtime.paths.stateRoot, 'clean-spend'))).charged_usd, 0);
+if (!compiled) {
+  for (const denied of ['dist/resolver/router-http.js', 'resolver/router-http', 'resolver/vectors', 'resolver/session', 'dist/host.js']) {
+    let err;
+    try { await import(['@gskills/core', denied].join('/')); } catch (e) { err = e; }
+    assert.ok(err, 'expected unexported path to fail: ' + denied);
+    const expectedCodes = process.versions.bun ? ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_MODULE_NOT_FOUND'] : ['ERR_PACKAGE_PATH_NOT_EXPORTED'];
+    assert.ok(expectedCodes.includes(err.code), 'unexpected error for ' + denied + ': ' + err.code + ' ' + err.message);
+  }
+}
+` : '';
+    writeFileSync(join(cwd, 'consumer.mjs'), `
+import assert from 'node:assert/strict';
+import { buildSkillIndexOffThread, resolveSkills, PickerHttpError } from ${spec('resolver')};
+import { startLaneWorker } from ${spec('lane-worker')};
+import { startLaneWorker as hookLaneStartWorker } from ${spec('hook-lane')};
+import { startHookWorker } from ${spec('hook-worker')};
+import { gbrainStateRoot, gskillsStateRoot, skillIndexRoot } from ${spec('paths')};
+import { isSkillResolverCommand } from ${spec('hooks')};
+import { assessSkillSafetyDiff, serializeOptMemoryRecord } from ${spec('safety')};
+import { readJsonSource } from ${spec('packs')};
+import { readSurfaced } from ${spec('dormancy')};
+${packedImports}
+import { once } from 'node:events';
+import { dirname, join } from 'node:path';
+const runtime = ${host}, compiled = process.argv.includes('--compiled');
+const skills = ${JSON.stringify(skills)};
+assert.equal(typeof startHookWorker, 'function');
+assert.equal(startLaneWorker, hookLaneStartWorker);
+assert.equal(typeof gbrainStateRoot, 'function');
+assert.equal(typeof gskillsStateRoot, 'function');
+assert.equal(typeof skillIndexRoot, 'function');
+assert.equal(readSurfaced(runtime.paths.stateRoot), null);
+assert.equal(assessSkillSafetyDiff('', '').safe, true);
+assert.ok(!serializeOptMemoryRecord({
+  schema_version: 1, ts: '2026-01-01T00:00:00Z', source: 'gskills-mine', skill: '<REDACTED:email>',
+  root_cause: 'r', edit: 'e', rationale: 'why', predicted_outcome: 'p', observed_outcome: null, model: 'user', benchmark: null,
+}).endsWith('\\n'));
+assert.ok(isSkillResolverCommand('GSKILLS_HOOK_LANE=skill-resolver gskills hook user-prompt'));
+assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length);
+${packedChecks}
+if (!compiled) {
+  const receipt = await buildSkillIndexOffThread({ catalog: 'books', fromJson: JSON.stringify(skills), fromJsonStdin: true }, {runtime});
+  assert.equal(receipt.ranker.version, 3);
+}
+const input = { message: '/catalog books' };
+const result = await resolveSkills(input, { runtime, catalogs: ['books'], offline: true });
+assert.equal(result.output.suggestions[0].id, 'catalog');
+const worker = startLaneWorker(compiled ? join(dirname(Bun.main), 'worker.mjs') : new URL('./worker.mjs', import.meta.url));
+assert.ok(worker);
+try {
+  const wait = () => once(worker, 'message', { signal: AbortSignal.timeout(5000) });
+  assert.deepEqual((await wait())[0], {ready:true});
+  worker.postMessage({ input, runtime, catalogs: ['books'], deadlineMs: 2000, router:false });
+  assert.equal((await wait())[0].output.suggestions[0].id, 'catalog');
+} finally { await worker.terminate(); }
+`);
+    writeFileSync(join(cwd, 'worker.mjs'), `import { startHookWorker } from ${spec('hook-worker')}; await startHookWorker({});\n`);
+    run(cwd, process.execPath, ['consumer.mjs']);
+    run(cwd, 'bun', [...flags, 'consumer.mjs']);
+    if (cwd === packed) {
+      run(cwd, 'bun', [...flags, 'build', '--compile', '--format=esm', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', 'consumer.mjs', 'worker.mjs', '--outfile', 'consumer']);
+      rmSync(join(cwd, 'worker.mjs'));
+      rmSync(join(cwd, 'node_modules'), { recursive: true });
+      run(cwd, join(cwd, 'consumer'), ['--compiled']);
+    }
+  }
+  console.log('Packed, standalone and compiled consumer imports and worker turns passed.');
+} finally { rmSync(temp, { recursive: true, force: true }); }

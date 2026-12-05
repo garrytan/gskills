@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "request_id": "req-p1-file-archive-ingestion-sol-1",
+  "skill": "file-archive-ingestion",
+  "set_id": "s_f4ff88b1ba356ab4",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.5556,
+      "pass_ci": [
+        0.297,
+        0.7871
+      ],
+      "exposure": 0.75,
+      "missing_format": 1,
+      "missing_unknown": 1,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.4861,
+      "pass_ci": [
+        0.2433,
+        0.7356
+      ],
+      "exposure": 0,
+      "missing_format": 3,
+      "missing_unknown": 2,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 11,
+      "tries": 3,
+      "pass_rate": 0.4091,
+      "pass_ci": [
+        0.1814,
+        0.6839
+      ],
+      "exposure": 0,
+      "missing_format": 4,
+      "missing_unknown": 3,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 6
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "openai/gpt-6.2-sol",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 11,
+      "mdd_met": false,
+      "difference_points": 10.6061,
+      "ci_points": [
+        -16.6667,
+        39.3939
+      ],
+      "low_fill_difference_points": 2.7778,
+      "low_fill_ci_points": [
+        -22.2222,
+        30.5556
+      ],
+      "high_fill_difference_points": 27.7778,
+      "high_fill_ci_points": [
+        2.7778,
+        52.7778
+      ],
+      "code": "FIX_METHOD"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "openai/gpt-6.2-sol",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 11,
+      "mdd_met": false,
+      "difference_points": 7.5758,
+      "ci_points": [
+        -24.2424,
+        37.8788
+      ],
+      "low_fill_difference_points": 0,
+      "low_fill_ci_points": [
+        -27.7778,
+        30.5556
+      ],
+      "high_fill_difference_points": 19.4444,
+      "high_fill_ci_points": [
+        -5.5556,
+        44.4444
+      ],
+      "code": "FIX_METHOD"
+    }
+  ],
+  "verdict": "FIX_METHOD",
+  "receipt": {
+    "candidate_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "custody_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:ebf595f9d612e99a1babba562cf9803a25428452f96d6c54faff5771f38dc1a7",
+    "log_head": "aeb56c066f70a4d4a930f27ec3278ac932763aa61fd5c416a9f7317fd7585d49",
+    "log_seq": 944,
+    "cost_usd": 42.083174
+  }
+}

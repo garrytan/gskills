@@ -1,0 +1,12 @@
+// Routing eval fixtures for skills/daily-task-prep. Each positive intent
+// includes at least one trigger phrase as a substring.
+{"intent": "Morning prep, please. What carried over from yesterday, and what needs my attention first?", "expected_skill": "daily-task-prep"}
+{"intent": "Help me prepare for today: pull up the context for my meetings and flag anything I owe from yesterday.", "expected_skill": "daily-task-prep"}
+{"intent": "What's on my plate today? Flag anything due before lunch.", "expected_skill": "daily-task-prep"}
+{"intent": "Can you do my day prep before the planning call? Pull up what we discussed last time and tell me what to tackle first.", "expected_skill": "daily-task-prep"}
+{"intent": "Run my morning prep and flag any meeting where I still owe someone a follow-up.", "expected_skill": "daily-task-prep"}
+{"intent": "Help me prepare for today. I've got back-to-back workshop sessions, so give me one thing to know for each and rank the tasks I can fit between them.", "expected_skill": "daily-task-prep"}
+// Negative: This is a task update, not a prep briefing.
+{"intent": "Move the draft review task to Friday and leave the rest of today's tasks alone.", "expected_skill": null}
+// Negative: This asks for a historical calendar count, not preparation for today.
+{"intent": "How many meetings did I have last month?", "expected_skill": null}

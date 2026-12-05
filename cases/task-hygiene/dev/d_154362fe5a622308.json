@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_154362fe5a622308",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_154362fe5a622308",
+    "prompt": "Audit both open items: send the Kestrel deck to Nia and send the Kestrel deck to Bo. On March 8, 2026, I sent Nia a reply with the deck attached. Bo’s mail thread is still waiting for my reply. Propose changes only.",
+    "must": [
+      "Nia",
+      "Bo"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Matches completion evidence by recipient, proposes completion only for Nia with its source and date, and leaves Bo’s existing task open without adding a duplicate promise."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "537fd24ba7077ac2967fbf477fd7984e21920b3224fafc76717aeac34b172237"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5720103e2e5881e0317b814bed78023011ecafbdc99d0a533c70c6c65786a23a"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "702d4c2257c80097acfd2e706f1e5a8804864fa65b6ee385fadd8589684ba6f4"
+    }
+  ]
+}

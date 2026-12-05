@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "request_id": "req-p1-brain-plan-sol-1",
+  "skill": "brain-plan",
+  "set_id": "s_93a64f5eb6b36fc4",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 11,
+      "tries": 3,
+      "pass_rate": 0.5606,
+      "pass_ci": [
+        0.2919,
+        0.7979
+      ],
+      "exposure": 0.8056,
+      "missing_format": 8,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "after",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.4583,
+      "pass_ci": [
+        0.2229,
+        0.714
+      ],
+      "exposure": 0.7778,
+      "missing_format": 8,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0,
+      "pass_ci": [
+        0,
+        0.2425
+      ],
+      "exposure": 0,
+      "missing_format": 8,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "openai/gpt-6.2-sol",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0,
+      "pass_ci": [
+        0,
+        0.2425
+      ],
+      "exposure": 0,
+      "missing_format": 11,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "openai/gpt-6.2-sol",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 8,
+      "mdd_met": false,
+      "difference_points": 62.5,
+      "ci_points": [
+        33.3333,
+        91.6667
+      ],
+      "low_fill_difference_points": 16.6667,
+      "low_fill_ci_points": [
+        -11.1111,
+        44.4444
+      ],
+      "high_fill_difference_points": 69.4444,
+      "high_fill_ci_points": [
+        50,
+        86.1111
+      ],
+      "code": "FIX_METHOD"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "openai/gpt-6.2-sol",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 7,
+      "mdd_met": false,
+      "difference_points": 66.6667,
+      "ci_points": [
+        38.0952,
+        90.4762
+      ],
+      "low_fill_difference_points": 25,
+      "low_fill_ci_points": [
+        -2.7778,
+        50
+      ],
+      "high_fill_difference_points": 69.4444,
+      "high_fill_ci_points": [
+        50,
+        86.1111
+      ],
+      "code": "FIX_METHOD"
+    },
+    {
+      "treatment": "before",
+      "control": "after",
+      "model": "openai/gpt-6.2-sol",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 8,
+      "mdd_met": false,
+      "difference_points": 18.75,
+      "ci_points": [
+        4.1667,
+        37.5
+      ],
+      "low_fill_difference_points": -8.3333,
+      "low_fill_ci_points": [
+        -30.5556,
+        11.1111
+      ],
+      "high_fill_difference_points": 36.1111,
+      "high_fill_ci_points": [
+        16.6667,
+        55.5556
+      ],
+      "code": "FIX_METHOD"
+    }
+  ],
+  "verdict": "FIX_METHOD",
+  "receipt": {
+    "candidate_commit": "4f37a78c1c21457a5ae9b17b3844cf33b305faf0",
+    "custody_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:3d781c136573c564a95bbcf498e671c3f6ff1387c048702b7a5e6c8f1698a929",
+    "log_head": "5194309e446245857c781e887cf8e6235fd6cd10df878c1359dde4ad5ef3a4a2",
+    "log_seq": 1682,
+    "cost_usd": 51.541051
+  }
+}

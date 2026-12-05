@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/code-pr. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"open a pull request for the null check fix in the date parser","expected_skill":"code-pr"}
+{"intent":"PR this fix to the retry logic, it's about ten lines","expected_skill":"code-pr"}
+{"intent":"make a PR for the new export feature, but write up the change for review first since it touches four modules","expected_skill":"code-pr"}
+{"intent":"submit a code change upstream that fixes the broken link checker, with a test","expected_skill":"code-pr"}
+{"intent":"file a PR against the docs repo correcting the install command","expected_skill":"code-pr"}
+{"intent":"what does a pull request mean on GitHub","expected_skill":null}

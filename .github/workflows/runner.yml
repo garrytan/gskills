@@ -1,0 +1,44 @@
+name: runner
+
+on:
+  pull_request:
+    paths:
+      - "runner/**"
+      - "test/runner/**"
+      - ".github/workflows/runner.yml"
+  push:
+    branches: [main]
+    paths:
+      - "runner/**"
+      - "test/runner/**"
+      - ".github/workflows/runner.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: eval runner wrapper tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Fetch the pinned skill-eval runner
+        run: ./runner/bin/gskills-eval fetch
+        env:
+          GSKILLS_EVAL_HOME: ${{ runner.temp }}/gskills-eval
+      - name: Wrapper tests (no keys, no agent)
+        run: bun test test/runner
+        env:
+          GSKILLS_EVAL_HOME: ${{ runner.temp }}/gskills-eval
+          GSKILLS_EVAL_REQUIRE_RUNNER: "1"

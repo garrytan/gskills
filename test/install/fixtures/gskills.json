@@ -1,0 +1,11 @@
+{
+  "name": "gskills",
+  "requires": {
+    "gbrain": {
+      "floor": "Test fixture: stands in for the repository's gskills.json.",
+      "version": "0.60.781.0",
+      "tag": "v0.60.781.0",
+      "channel": "stable"
+    }
+  }
+}

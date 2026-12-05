@@ -1,0 +1,124 @@
+{
+  "about": "An invented household for gskills' tests. Every person, pet, shop and amount is made up.",
+  "as_of": "2027-02-01",
+  "timezone": "UTC",
+  "subjects": [
+    {
+      "slug": "people/jordan-example",
+      "role": "adult"
+    },
+    {
+      "slug": "people/sam-example",
+      "role": "child"
+    },
+    {
+      "slug": "pets/pepper-example",
+      "role": "pet"
+    }
+  ],
+  "records": [
+    {
+      "kind": "bill",
+      "title": "Electric service",
+      "due": "2027-01-30",
+      "recurs": "monthly",
+      "amount": 74.2,
+      "currency": "USD"
+    },
+    {
+      "kind": "bill",
+      "title": "Streaming bundle",
+      "due": "2027-02-05",
+      "recurs": "monthly",
+      "amount": 15.99,
+      "currency": "USD"
+    },
+    {
+      "kind": "bill",
+      "title": "Home insurance",
+      "due": "2027-06-01",
+      "recurs": "yearly",
+      "amount": 640,
+      "currency": "USD"
+    },
+    {
+      "kind": "supply",
+      "title": "Dish soap",
+      "cadence": "21d",
+      "last_done": "2027-01-14"
+    },
+    {
+      "kind": "supply",
+      "title": "Cat litter",
+      "cadence": "30d",
+      "last_done": "2026-12-20",
+      "about": [
+        "pets/pepper-example"
+      ],
+      "about_role": "pet"
+    },
+    {
+      "kind": "supply",
+      "title": "Printer paper",
+      "cadence": "90d",
+      "last_done": "2026-12-01"
+    },
+    {
+      "kind": "birthday",
+      "title": "Jordan birthday",
+      "on": "02-09",
+      "about": [
+        "people/jordan-example"
+      ],
+      "about_role": "adult"
+    },
+    {
+      "kind": "birthday",
+      "title": "Sam birthday",
+      "on": "11-21",
+      "about": [
+        "people/sam-example"
+      ],
+      "about_role": "child"
+    },
+    {
+      "kind": "deadline",
+      "title": "Science fair form",
+      "due": "2027-02-03",
+      "school": true,
+      "about": [
+        "people/sam-example"
+      ],
+      "about_role": "child"
+    },
+    {
+      "kind": "deadline",
+      "title": "Library card renewal",
+      "due": "2027-03-15"
+    },
+    {
+      "kind": "appointment",
+      "title": "Furnace check",
+      "cadence": "1y",
+      "last_done": "2026-02-10"
+    },
+    {
+      "kind": "return",
+      "title": "Rain jacket return",
+      "due": "2027-02-06"
+    },
+    {
+      "kind": "credit",
+      "title": "Bookstore credit",
+      "due": "2027-04-30",
+      "amount": 20,
+      "currency": "USD"
+    }
+  ],
+  "pages": [
+    {
+      "slug": "receipts/hardware-example-2027-01",
+      "content": "---\ntype: note\ntitle: Hardware store receipt\n---\n\nInvented receipt: furnace filter, 18.40 USD, paid 2027-01-12 at hardware-example.\n"
+    }
+  ]
+}

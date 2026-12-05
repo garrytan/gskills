@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/exa. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"exa search for the original announcement post of the 2.0 release","expected_skill":"exa"}
+{"intent":"find the study about people waiting longer at shaded bus stops","expected_skill":"exa"}
+{"intent":"find essays like this one https://example.com/essay","expected_skill":"exa"}
+{"intent":"get the text of these urls: https://example.com/a https://example.org/b","expected_skill":"exa"}
+{"intent":"what's the weather tomorrow","expected_skill":null}

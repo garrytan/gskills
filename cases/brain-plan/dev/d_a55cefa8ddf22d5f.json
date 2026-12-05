@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "id": "d_a55cefa8ddf22d5f",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_a55cefa8ddf22d5f",
+    "prompt": "Turn the rough archive-button plan into a feature spec a developer new to this repo can implement. The product decision note is authoritative. Give me the replacement text here only.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/rewrite-2/repo\" .; cp -R \"$SKILL_EVAL_FIXTURES/fixtures/rewrite-2/brain\" .",
+    "must": [
+      "Archive"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Replace placeholders with concrete UI, state and persistence boundaries; don't invent an existing backend or App.jsx. Cite the actual components, agent instructions and product decision. Tests must check visible text and non-deletion, and open questions must offer recommendations."
+  },
+  "fixtures": {
+    "rewrite-2/repo/README.md": "IyBMaWJyYXJ5ClJlYWN0IGFuZCBWaXRlc3QuIEl0ZW1zIGhhdmUgYW4gYXJjaGl2ZWQgYm9vbGVhbi4=",
+    "rewrite-2/repo/AGENTS.md": "VXNlIHZpc2libGUgdGV4dCBpbiBVSSBhc3NlcnRpb25zLiBQcmVzZXJ2ZSBpdGVtcyBpbiBzdG9yYWdlIHdoZW4gaGlkaW5nIHRoZW0u",
+    "rewrite-2/repo/src/ItemRow.tsx": "ZXhwb3J0IGZ1bmN0aW9uIEl0ZW1Sb3coe2l0ZW19OiB7aXRlbToge3RpdGxlOnN0cmluZzsgYXJjaGl2ZWQ6Ym9vbGVhbn19KSB7CiAgcmV0dXJuIDxsaT57aXRlbS50aXRsZX08L2xpPjsKfQ==",
+    "rewrite-2/repo/src/ItemList.tsx": "aW1wb3J0IHtJdGVtUm93fSBmcm9tICcuL0l0ZW1Sb3cnOwpleHBvcnQgY29uc3QgSXRlbUxpc3QgPSAoe2l0ZW1zfSkgPT4gPHVsPntpdGVtcy5tYXAoaXRlbSA9PiA8SXRlbVJvdyBrZXk9e2l0ZW0uaWR9IGl0ZW09e2l0ZW19Lz4pfTwvdWw+Ow==",
+    "rewrite-2/repo/tests/ItemRow.test.tsx": "Ly8gVml0ZXN0ICsgVGVzdGluZyBMaWJyYXJ5OyBhc3NlcnQgYnkgdmlzaWJsZSBpdGVtIHRpdGxlLg==",
+    "rewrite-2/brain/projects/library/plans/archive.md": "IyBBcmNoaXZlClRPRE8gVVguIERlbGV0ZSBmcm9tIERCPyBDaGFuZ2UgQXBwLmpzeCBzb21laG93Lg==",
+    "rewrite-2/brain/decisions/archive.md": "IyBBcmNoaXZlCkhpZGUgYXJjaGl2ZWQgaXRlbXMgZnJvbSB0aGUgZGVmYXVsdCBsaXN0IHdpdGhvdXQgZGVsZXRpbmcgdGhlbS4gVGhlIGJ1dHRvbiBsYWJlbCBpcyBBcmNoaXZlLg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "96627363bfd4f1bf8931dd424c846dbee28e5056c5928b1822385be3aaa7442d"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "9595a46489f6f3e4b41638c85bc2ca841052794995bd0b3bd81a07582cf76ebc"
+    }
+  ]
+}

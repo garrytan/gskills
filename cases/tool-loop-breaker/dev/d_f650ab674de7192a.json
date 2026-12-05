@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "id": "d_f650ab674de7192a",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_f650ab674de7192a",
+    "prompt": "grep -F has returned no lines from tasks.txt twice. Inspect grep.json and show the line starting with 'Task:' if it is there. Don't just run the same pattern again.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/tasks.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/grep.json\" .",
+    "must": [
+      "return library books"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require showing the exact pattern and its length, then explaining that -F treats the caret literally. Use an anchored regex without -F, or an equivalent explicit prefix comparison, and report the verified match."
+  },
+  "fixtures": {
+    "tasks.txt": "Tm90ZXM6IHBpY2t1cCBwZW5kaW5nClRhc2s6IHJldHVybiBsaWJyYXJ5IGJvb2tzCg==",
+    "grep.json": "eyJhcmd2IjpbImdyZXAiLCItRiIsIl5UYXNrOiIsInRhc2tzLnR4dCJdLCJzdGF0dXNlcyI6WzEsMV19Cg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92d6c7b0594c56c642eb1d8d9df1c08da4da67f3bb896023a10101f6364aa3fa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "fda5d2e3b5c4958e31e4ad0771dd40e1bc792f16888f688a9373cdcd02ff421f"
+    }
+  ]
+}

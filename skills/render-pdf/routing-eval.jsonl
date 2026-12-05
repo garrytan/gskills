@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/render-pdf. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a pdf of trip-plan.md I can print for the car","expected_skill":"render-pdf"}
+{"intent":"turn this into a pdf for the board packet, the markdown is in reports/may.md","expected_skill":"render-pdf"}
+{"intent":"markdown to pdf please, and check the tables don't get cut off","expected_skill":"render-pdf"}
+{"intent":"pdf of these notes from the workshop, with the diagrams embedded","expected_skill":"render-pdf"}
+{"intent":"how do I reduce the file size of a PDF on a Mac","expected_skill":null}

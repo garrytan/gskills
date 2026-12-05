@@ -1,0 +1,11 @@
+{
+  "name": "gskills",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
+  "workspaces": [
+    "packages/core"
+  ]
+}

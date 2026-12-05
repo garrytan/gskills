@@ -1,0 +1,23 @@
+{
+  "name": "gskills",
+  "version": "1.0.0",
+  "requires": {
+    "gbrain": {
+      "floor": "The first stable GBrain release whose skills match the copies gskills carries.",
+      "version": "0.60.781.0",
+      "tag": "v0.60.781.0",
+      "channel": "stable",
+      "includes": [
+        "https://github.com/garrytan/gbrain/pull/10008",
+        "https://github.com/garrytan/gbrain/pull/10038",
+        "https://github.com/garrytan/gbrain/pull/10042",
+        "https://github.com/garrytan/gbrain/pull/10075",
+        "https://github.com/garrytan/gbrain/pull/10077",
+        "https://github.com/garrytan/gbrain/pull/10142",
+        "https://github.com/garrytan/gbrain/pull/10243",
+        "https://github.com/garrytan/gbrain/pull/10247",
+        "https://github.com/garrytan/gbrain/pull/10503"
+      ]
+    }
+  }
+}

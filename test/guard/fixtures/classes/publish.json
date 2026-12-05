@@ -1,0 +1,18 @@
+{
+  "class": "publish",
+  "guarded": {
+    "server": "twitter",
+    "tool": "post_tweet",
+    "arguments": {
+      "text": "A test post that never leaves this fixture."
+    }
+  },
+  "unchanged": {
+    "server": "twitter",
+    "tool": "search_tweets",
+    "arguments": {
+      "query": "from:example",
+      "count": 10
+    }
+  }
+}

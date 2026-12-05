@@ -1,0 +1,1005 @@
+# Resolver bench: preregistration
+
+Status: frozen. This file is the plan the bench is judged against. It was committed before the first counted run, and each run records its SHA-256 and the commit that last changed it. A change after that is a new version of this plan: it gets a dated entry under "Changes" and applies only to runs after it.
+
+## The question
+
+gskills loads its skills through GBrain's skill resolver (`gbrain skills resolve`), which ranks a catalog against each user message by word matching and shows the agent at most a few skills, or none. A bigger catalog gives more skills for a message to match by accident and spreads the words that pick the right one. GBrain's own note (docs/research/2026-11-14-skill-resolver-no-skill-gate.md) found the right skill for 69 of 173 requests in a 750-skill catalog. Does routing still work at the catalog sizes gskills wants to ship?
+
+## What the answer changes
+
+- The largest catalog size that passes the release bar in every harness setup is the most skills the skill waves may ship in total. A wave that would pass that size ships only the skills that keep the bar; the rest wait.
+- If the full planned catalog passes in every setup, routing does not limit the waves, and the request to GBrain for resolver accuracy at gskills' size (G1) goes as non-blocking.
+- If some size fails, the catalog stops at the largest passing size and G1 goes to GBrain as blocking: a catalog-size-aware gate or score.
+- If even the smallest catalog (the 26 skills that move from GBrain) fails, nothing is gated on the bench until the gskills maintainers decide what to do; the result goes to them first.
+
+## System under test
+
+- `gbrain skills resolve --json` from the GBrain release the run names, with GBrain's defaults: `top_k` 5 and `top_gate` 0.6, no session (each row ranked on its own), and no `min_match`.
+- The resolver is word matching (BM25F) with no model, key or network, so a run is deterministic: the same release, catalog and rows give the same numbers. A keyless user gets exactly what the bench measures.
+- The bench may call the same resolver in-process from a GBrain source checkout instead of one process per row. A run that does this re-runs a sample of rows through the CLI and reports any difference; a run with a difference does not count.
+
+## Harness setups
+
+Each setup is measured on its own and the release bar must hold in every one. Catalogs are built with GBrain's own `gbrain skills index build` the way its hook lane builds them, and merged on each turn the way the lane merges them.
+
+| Setup | Catalogs ranked on each turn |
+|---|---|
+| claude-code | `claude-code-plugins`: GBrain's plugin with the skills GBrain keeps, and the gskills plugin; a project catalog from the repository's `.claude/skills` |
+| claude-code+gstack | the same, plus `claude-code-user` from `~/.claude/skills` holding a public gstack install |
+| codex | `codex-user` from `~/.agents/skills` (GBrain's kept skills, as scaffolded), `$CODEX_HOME/skills` and gskills' folder through `skills.resolver.per_harness.codex.dirs`; a project catalog from the repository's `.agents/skills` |
+| codex+gstack | the same, with a public gstack install in `$CODEX_HOME/skills` |
+
+- gstack is laid out exactly as its installer leaves it (folders of symlinks into the gstack checkout). The resolver skips symlinks that leave a skill folder, so this is what it indexes on a real machine. A run may add a `copied` arm in which every gstack SKILL.md is a plain file; it is reported beside the main result and does not decide anything.
+- The project catalog is six synthetic project skills (bench/project-skills/). No row expects them; they are there because a real turn merges a project catalog.
+
+## Rows
+
+- Format: GBrain's routing-eval shape, `{id, intent, expected_skill, ambiguous_with?}`, with `expected_skill: null` for a request that needs no skill, plus `source` (`skill-text` or `task-list`) and `half`.
+- Blind: rows are written without seeing resolver output, by a model family other than the one that wrote the skills' trigger phrases. No row copies a trigger phrase word for word.
+- Two sources: `skill-text` rows are written from a skill's name and description; `task-list` rows come from a list of everyday requests written before the writer saw any skill, then labelled against the catalog. At least a third of the held-out rows are task-list rows, and the two sources are reported separately.
+- No-skill rows need no skill at all: general knowledge with no personal context, small talk, arithmetic, rewording or translating pasted text, opinions, short explanations. Many deliberately share words with skill topics.
+- A row "accepts" its `expected_skill` and anything in `ambiguous_with`. A row whose skill is not in the measured catalog is left out of that run and counted as absent.
+- Halves: each row is held-out or dev, stored in the row and never changed after a counted run has used it. New rows are split within each skill (no-skill rows form one group) by a salted hash of their id, alternating so each skill's rows split evenly. Trigger fixes and other tuning look only at dev rows. Counted numbers use only held-out rows.
+- Size: a counted run needs at least 400 held-out skill rows and 300 held-out no-skill rows. Fewer means the run is underpowered and cannot pass.
+
+## Measures and bars
+
+All bars use the held-out half, per setup.
+
+1. **Right skill.** The share of skill rows whose accepted skill is in the block. Bar: at least 70%, judged on the point estimate. The 95% Wilson interval is reported beside it.
+2. **No-skill blocks.** The share of no-skill rows that get a non-empty block. Bar: the upper end of its 95% Wilson interval is at most 20%.
+3. **Per skill.** A shipped skill passes when it is in the block for at least two thirds of its held-out rows, with at least 3 rows (2 of 3). A skill that misses gets one trigger fix, judged on fresh held-out rows written by the other model family, and otherwise waits for a later wave. This bar decides single skills, not the release.
+4. **Regression.** Against the previous release's run on the same setup, paired on the previous run's held-out rows that both runs scored: the right-skill rate may not fall by more than 3 points, and the no-skill block rate may not rise by more than 3 points (point estimates of the paired difference). The difference's 95% interval (Newcombe's method for paired proportions) is reported.
+5. **Targets, not gated:** 80% right skill and 10% no-skill blocks.
+
+A release passes when bars 1, 2 and 4 hold in every setup with enough rows. Numbers are never rounded in our favour: a rate we want high is rounded down, one we want low is rounded up.
+
+## Also reported, not gated
+
+- **Session replay.** Held-out rows in a fixed seeded order, cut into 30-turn sessions and replayed with `--session` at session token budgets of 2,000 (GBrain's default), 4,000 and 8,000. It reports, per turn, how often the right skill is in the block and how often it is in the block or was already suggested earlier in the session, and the turn at which the budget runs out. The installer's `session_token_budget` follows from it.
+- **Claude Code native listing estimate.** Claude Code lists every skill it can see (name and description) on every turn, cut to a character budget of 1% of the model's context window. The bench estimates that listing's size at 4 characters per token for 200,000- and 1,000,000-token windows, and how many descriptions Claude Code would drop.
+- Median block size in tokens, and the dev-half numbers.
+
+## The first measurement
+
+Run once the runner works, before any skill wave is sized; its numbers are not committed.
+
+- GBrain: release v0.60.761.0.
+- Catalog sizes: the 26 skills that move from GBrain; then about 100, 150 and 200 skills; then the full candidate catalog. Larger sizes add candidate skills in order of the maintainers' value score, highest first, ties by name, so each size contains the one before it.
+- Candidate skills that have no public edition yet are represented by their name and one-line description only, because that text is not written yet. A second arm adds the candidates' existing trigger phrases. The description-only arm is the one that decides; the other is reported beside it.
+- The rows and descriptions for skills without a public edition stay outside this repository until each skill's public edition ships. Rows committed here cover GBrain's own skills and no-skill requests only.
+- The result names the largest size that passes bars 1 and 2 in each setup, and the largest that passes in all of them.
+
+## Changes
+
+None yet.
+
+## Amendment 1, 2026-11-22
+
+Everything above this heading is version 1 of this plan, unchanged (SHA-256 57cb19c12bb16436bfbdd7647d87ff1201f34551a7ca62684afcbdfca48f371f). Its "Changes" section was true until this amendment. This amendment applies to runs after it.
+
+### Why
+
+The first measurement (GBrain v0.60.761.0) missed bars 1 and 2 in every setup at every catalog size, including the smallest: the 26 skills that move from GBrain. Catalog size barely moved either rate. Under version 1, a failing first measurement went to the gskills maintainers before anything was gated on the bench. On 2026-11-22 the project owner decided how the bench gates the work from here.
+
+### What changes
+
+1. **Bars 1 and 2 are unchanged and gate the public release.** The right skill must be in the block for at least 70% of held-out skill rows, and the upper end of the 95% Wilson interval for blocks on held-out no-skill rows must be at most 20%, in every setup. The first public release waits until a run passes both.
+2. **Before the public release, each skill wave is gated by the paired regression check (bar 4).** On the held-out rows that the wave's run and the previous catalog's run both scored, in each setup, the right-skill rate may not fall by more than 3 points and the no-skill block rate may not rise by more than 3 points (point estimates of the paired difference, with Newcombe's 95% interval reported). Bars 1 and 2 are still measured and reported for every wave; missing them does not hold a wave back before the public release.
+3. **The per-skill bar (bar 3) is reported for every skill in every wave.** A newly written skill that fails it gets one rewrite of its description and triggers in that wave, and the result is reported whether or not the rewrite passes. Skills copied unchanged from GBrain are reported but not rewritten, because their text must stay identical to GBrain's.
+4. **The size rule in "What the answer changes" no longer caps the waves before the public release,** because no catalog size passed. The release bars in point 1 still decide the public release.
+
+### Counted runs
+
+These close gaps found when the bench was reviewed. They apply to every counted run from now on.
+
+- A counted run must name the previous counted run's output with `--previous`, for the paired regression check. Only the first counted run may skip it, and it must say so with `--first`.
+- A counted run measures all four setups, or its output lists each setup it left out and why.
+- A counted run records in its output every row file it read and the kept-skills file (`--keep`), each with its SHA-256.
+
+## Amendment 2, 2026-11-22
+
+Everything above this heading is unchanged. This amendment applies to runs after it.
+
+### Why
+
+The second wave copies 19 skills unchanged from GBrain v0.60.761.0. Its counted run, compared as amendment 1 says with the catalog before it (GBrain's 50 kept skills plus the 2 skills gskills carried), was worse by more than 3 points in every setup: the right-skill rate fell 1.9 to 3.8 points and the no-skill block rate rose 3.4 to 3.7 points. This amendment was written after that result.
+
+That comparison measures a catalog no user has. GBrain bundles every one of these skills today, so a GBrain user's catalog already holds them, and moving a skill from GBrain to gskills adds nothing to it. Against the catalog users have today, GBrain's 76 bundled skills at the same tag, the wave's levels match the first measurement: right skill 42.4% now against 42.5% then, and no-skill blocks 46.9% now against 47.2% then (claude-code; unpaired, because the first measurement predates the paired check).
+
+### What changes
+
+1. **Skills copied unchanged from GBrain are compared with GBrain's bundled catalog at the same tag.** A wave made only of such copies is gated by the paired regression check (bar 4) against a counted run of that catalog: GBrain's kept skills plus every skill it bundles that moves to gskills, all at the tag the wave copies from. The first counted run of that catalog is marked `--first`.
+2. **Waves of newly written skills are compared with the catalog before them,** as amendment 1 says.
+3. **Both comparisons are reported.** A copied-skill wave's results show its paired change against the catalog before it as well as against GBrain's bundled catalog, so a crowded catalog stays visible even when the gate passes.
+4. The run of a wave is the previous run for the wave after it, as before.
+
+## Amendment 3, 2026-11-22
+
+Everything above this heading is unchanged. This amendment applies to runs after it.
+
+### Why
+
+Each skill added to the catalog takes a little routing accuracy from the skills already there. With gskills' 46 skills beside GBrain's 50 kept skills, the right skill is in the block 3.5 to 4.3 points less often than with GBrain's own catalog, and the stop line is 6 points. The approved plan stops growing the default catalog where routing fails and gives the remaining skills an optional install filter: named sets in `sets.json` that a user adds on purpose. A plain install gets only the default set, so that is the catalog the bench should gate.
+
+### What changes
+
+1. **The gated catalog is the default set plus GBrain's kept skills.** The wave gate (the paired regression check) and the release bars are measured on it. A skill that `sets.json` does not list counts as default, and with no `sets.json` every skill is default.
+2. **Optional sets are reported in a second table that gates nothing.** A run asked to measure them runs every setup again with the default set plus those sets. That table has no wave gate, shows its release-bar verdict only as information, and does not change the run's exit code.
+3. **Rows for a skill in an optional set count only when their set is in the catalog.** In the gated table they are left out as absent, the same way rows for any skill a setup lacks are left out.
+4. **A run records the sets file's SHA-256, the size of the default set and the sets in its second table.**
+
+At the time of this amendment every gskills skill is in the default set, so the gated catalog is unchanged.
+
+## Amendment 4, 2026-11-22
+
+Everything above this heading is unchanged. This amendment applies to runs after it.
+
+### Why
+
+The counted runs before this amendment read the row files committed in this repository plus one more file kept outside it: candidate rows written early on, before any gskills skill shipped, including rows for skills that were never published. 123 of that file's held-out rows name skills that are now in the default set, so those runs scored them, and the file also held its own copies of some of the repository's rows. Nobody outside could rerun those numbers. The published default-set result counted 798 held-out skill rows, where the repository's rows give 675. This was found when the bench was rerun from the repository's rows alone.
+
+### What changes
+
+1. **From this date, a counted run reads only row files committed, unchanged, in this repository.** The runner marks a run that reads any other row file as not counted, in `results.json` and `summary.md`, and names the files and the reason.
+2. **The wave-gate decisions of earlier counted runs stand.** Each compared two runs that read the same row files, so the extra file was on both sides of every paired check. Their absolute numbers are no longer the published ones.
+3. **Published numbers are restated on the repository's rows**: the default set, and the default set with all optional sets installed, each in all four setups, from counted runs made after this amendment. The next wave's previous run is one of these runs or a later one on the repository's rows.
+
+## Amendment 5, 2026-11-23
+
+Everything above this heading is unchanged. This amendment applies to runs after it.
+
+### Why
+
+One model family wrote most of the rows and their labels, and nobody outside it had checked them. On 2026-11-22 two readers labelled every row blind: GPT-6.2 Sol, which wrote most of the rows, and Gemini 4 Carbon, which wrote none of them. Each saw only the request text and the name and description of every skill in the catalog with all sets, plus the five GBrain skills that labels already used; neither saw a stored label, a row id, a file, a half, any resolver output or the other reader's answers. Each gave one best skill or "none", and up to two other acceptable skills.
+
+A row changes only where both readers picked the same skill, or both picked no skill, and that pick was neither the row's `expected_skill` nor in its `ambiguous_with`. That is 128 rows. Where neither reader listed the stored label even as an acceptable alternative, the row is relabelled to their pick (50 rows). Otherwise the stored label stays and their pick is added to `ambiguous_with` (78 rows). No row was changed because of how a run scored it, and no other row changed.
+
+### What changes
+
+1. **50 rows are relabelled** (22 held-out, 28 dev) and **78 rows gain an accepted skill in `ambiguous_with`** (37 held-out, 41 dev), as listed below. No row's half changes, and no row is added or removed.
+2. **The held-out denominators change.** In the default-set catalog, held-out skill rows go from 675 to 664 and held-out no-skill rows from 450 to 456: 6 held-out rows now need no skill, 6 now name a skill outside that catalog and become absent, and 1 moves from a skill outside it to one inside it. With all 15 optional sets installed, held-out skill rows go from 1,116 to 1,107 and no-skill rows from 450 to 456; 4 held-out rows become absent there, because they now name `cron-scheduler`, a GBrain skill that gskills does not carry yet.
+3. **Rows in bench/rows/ may name a gskills skill** in `expected_skill` or `ambiguous_with` where the readers picked one. Before this amendment those files named GBrain's own skills only.
+4. **The effect of the labels alone.** The stored row results of the last counted runs (gskills commit d600774, GBrain 0.60.761.0, default set) re-scored under the new labels, with no new resolver run:
+
+| Setup | Right skill, old labels | Right skill, new labels | Skill shown when none was needed, old labels | Same, new labels |
+|---|---|---|---|---|
+| Claude Code | 360 of 675 (53.3%) | 362 of 664 (54.5%) | 199 of 450 (44.3%) | 205 of 456 (45.0%) |
+| Claude Code with gstack | 322 of 675 (47.7%) | 324 of 664 (48.7%) | 202 of 450 (44.9%) | 208 of 456 (45.7%) |
+| Codex | 360 of 675 (53.3%) | 362 of 664 (54.5%) | 199 of 450 (44.3%) | 205 of 456 (45.0%) |
+| Codex with gstack | 359 of 675 (53.1%) | 361 of 664 (54.3%) | 197 of 450 (43.8%) | 203 of 456 (44.6%) |
+
+5. **The reference numbers are re-run** on the amended rows: the default set, and the default set with all optional sets, each in all four setups. The next wave's previous run is one of those runs or a later one.
+
+### Rows relabelled
+
+| Row | File | Half | Before | After | Why |
+|---|---|---|---|---|---|
+| w2b-interview-prep-d4 | routing/w2b/interview-prep.jsonl | dev | `interview-prep` | `query` | 'who is at my table' is a lookup, with no interview to prepare for. |
+| w4a-progressive-batch-d4 | routing/w4a/progressive-batch.jsonl | dev | `progressive-batch` | `file-archive-ingestion` | Processing a whole archive of scanned letters is the archive import itself. |
+| w4b-archive-data-d6 | routing/w4b/archive-data.jsonl | dev | `archive-data` | `storage-manifest` | Asks what has been archived and where, a storage listing; archive-data is for moving things into an archive. |
+| w4b-hackathon-eval-d6 | routing/w4b/hackathon-eval.jsonl | dev | `hackathon-eval` | no skill | 'build a judging rubric' gives no hackathon or project context, so both readers treat it as general help. |
+| t0100 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0106 | rows/gbrain.jsonl | heldout | `daily-task-manager` | no skill | Renaming a list or drafting a plan from stated constraints needs no skill. |
+| t0128 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0260 | rows/gbrain.jsonl | heldout | `academic-verify` | `exa` | Asks to find studies by their idea, which is exa's described job; academic-verify checks a given claim against sources. |
+| t0338 | rows/gbrain.jsonl | heldout | `query` | `redline-diff` | Compares two versions of a document and separates real changes from edits, which is redline-diff's job. |
+| t0382 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0432 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0507 | rows/gbrain.jsonl | heldout | `ingest` | `repo-architecture` | The request is about where an attachment should be filed, which repo-architecture describes. |
+| t0599 | rows/gbrain.jsonl | heldout | `eiirp` | `brain-ops` | A single filing request on named pages, not the post-session audit eiirp describes. |
+| t0653 | rows/gbrain.jsonl | heldout | `eiirp` | `query` | Grouping notes by what they say is a read over the notes, not the post-session audit eiirp describes. |
+| t0786 | rows/gbrain.jsonl | heldout | `strategic-reading` | `query` | Answerable from the user's saved reading, a notes lookup. |
+| t0823 | rows/gbrain.jsonl | heldout | `draft-in-voice` | `query` | Rewriting a bio from an earlier version in the notes reads to both as a notes lookup plus a rewrite, not writing in the user's voice. |
+| t0824 | rows/gbrain.jsonl | heldout | `brain-ops` | no skill | A small rename, merge or reorder of material the user names, which the assistant can do without a skill's procedure. |
+| t0909 | rows/gbrain.jsonl | heldout | `ingest` | `brain-ops` | The input type is clear, so both readers go straight to writing it into the right page instead of the router that detects input types. |
+| t0944 | rows/gbrain.jsonl | heldout | `ingest` | `media-ingest` | The input type is clear (a flyer image), so both readers go straight to media-ingest, the skill ingest would delegate to. |
+| t0964 | rows/gbrain.jsonl | heldout | `query` | no skill | Works only from text the user gives or a plan from stated facts, with no lookup in their notes. |
+| t0977 | rows/gbrain.jsonl | heldout | `brain-ops` | no skill | A small rename, merge or reorder of material the user names, which the assistant can do without a skill's procedure. |
+| t0984 | rows/gbrain.jsonl | heldout | `ingest` | `brain-ops` | The input type is clear, so both readers go straight to writing it into the right page instead of the router that detects input types. |
+| t1049 | rows/gbrain.jsonl | heldout | `eiirp` | `repo-architecture` | Deciding how files are grouped and where they live is repo-architecture's job; eiirp is a 7-phase audit after a work session. |
+| t1057 | rows/gbrain.jsonl | heldout | `eiirp` | `archive-data` | Archiving a finished set of files is archive-data's job; eiirp is a 7-phase audit after a work session. |
+| t1097 | rows/gbrain.jsonl | heldout | `eiirp` | no skill | A single sort or move of material the user names, which needs no skill; eiirp is a 7-phase audit after a work session. |
+| t1119 | rows/gbrain.jsonl | heldout | `query` | no skill | Works only from text the user gives or a plan from stated facts, with no lookup in their notes. |
+| t0207 | rows/gbrain.jsonl | dev | `eiirp` | no skill | A single sort or move of material the user names, which needs no skill; eiirp is a 7-phase audit after a work session. |
+| t0209 | rows/gbrain.jsonl | dev | `query` | `compendium-format` | Reorganises an existing document's structure, which both readers give to compendium-format. |
+| t0327 | rows/gbrain.jsonl | dev | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0339 | rows/gbrain.jsonl | dev | `brain-ops` | no skill | A small rename, merge or reorder of material the user names, which the assistant can do without a skill's procedure. |
+| t0380 | rows/gbrain.jsonl | dev | `cron-scheduler` | `perplexity-research` | The daily work is collecting newly announced items from the web; the schedule is secondary. |
+| t0395 | rows/gbrain.jsonl | dev | `eiirp` | `repo-architecture` | Deciding how files are grouped and where they live is repo-architecture's job; eiirp is a 7-phase audit after a work session. |
+| t0413 | rows/gbrain.jsonl | dev | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0466 | rows/gbrain.jsonl | dev | `daily-task-manager` | `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0584 | rows/gbrain.jsonl | dev | `ingest` | `brain-ingest-gate` | The input type is clear, and the request is about not creating a duplicate profile, which brain-ingest-gate guards. |
+| t0642 | rows/gbrain.jsonl | dev | `capture` | `correction-pipeline` | Corrects a fact already recorded, which correction-pipeline describes. |
+| t0658 | rows/gbrain.jsonl | dev | `meeting-ingestion` | `transcribe` | Asks for a timestamped transcript of interview audio, transcribe's job; it is not a meeting. |
+| t0677 | rows/gbrain.jsonl | dev | `ingest` | `repo-architecture` | The request is about where an attachment should be filed, which repo-architecture describes. |
+| t0689 | rows/gbrain.jsonl | dev | `eiirp` | `brain-ops` | A single filing request on named pages, not the post-session audit eiirp describes. |
+| t0758 | rows/gbrain.jsonl | dev | `ingest` | `redline-diff` | The request is to compare two versions of a rubric, which is redline-diff's job. |
+| t0836 | rows/gbrain.jsonl | dev | `brain-ops` | no skill | A small rename, merge or reorder of material the user names, which the assistant can do without a skill's procedure. |
+| t0954 | rows/gbrain.jsonl | dev | `idea-ingest` | `capture` | Saving highlights from an essay under a title is a plain save. |
+| t0974 | rows/gbrain.jsonl | dev | `daily-task-manager` | no skill | Renaming a list or drafting a plan from stated constraints needs no skill. |
+| t0990 | rows/gbrain.jsonl | dev | `ingest` | `pdf-ingest` | The input type is clear (a contract document), so both readers go straight to pdf-ingest, the skill ingest would delegate to. |
+| t1060 | rows/gbrain.jsonl | dev | `query` | no skill | Works only from text the user gives or a plan from stated facts, with no lookup in their notes. |
+| t1105 | rows/gbrain.jsonl | dev | `query` | `meeting-signal-pass` | Pulls the user's commitments and suggestions out of meeting notes, which meeting-signal-pass describes. |
+| t1138 | rows/gbrain.jsonl | dev | `daily-task-manager` | `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t1143 | rows/gbrain.jsonl | dev | `media-ingest` | no skill | Sorting photos by room and noting gaps needs no skill. |
+| t1158 | rows/gbrain.jsonl | dev | `brain-ops` | no skill | A small rename, merge or reorder of material the user names, which the assistant can do without a skill's procedure. |
+| t1165 | rows/gbrain.jsonl | dev | `query` | no skill | Works only from text the user gives or a plan from stated facts, with no lookup in their notes. |
+
+### Rows that gain an accepted skill
+
+| Row | File | Half | Before | After | Why |
+|---|---|---|---|---|---|
+| w2a-file-archive-ingestion-h6 | routing/w2a/file-archive-ingestion.jsonl | heldout | `file-archive-ingestion` | `file-archive-ingestion`, also `archive-crawler` | Working through a large archive a few folders at a time is the walk archive-crawler describes. |
+| w2a-file-archive-ingestion-h7 | routing/w2a/file-archive-ingestion.jsonl | heldout | `file-archive-ingestion` | `file-archive-ingestion`, also `migrate` | Bringing Evernote ENEX notebooks across is a migration from another notes app. |
+| w2a-file-archive-ingestion-d3 | routing/w2a/file-archive-ingestion.jsonl | dev | `file-archive-ingestion` | `file-archive-ingestion`, also `archive-crawler` | Working through a large archive a few folders at a time is the walk archive-crawler describes. |
+| w2b-exa-f3 | routing/w2b/exa.jsonl | heldout | `exa` | `exa`, also `firecrawl` | Fetching the clean text of known URLs; both skills describe it, and both readers prefer firecrawl. |
+| w2b-exa-h3 | routing/w2b/exa.jsonl | dev | `exa` | `exa`, also `firecrawl` | Fetching the clean text of known URLs; both skills describe it, and both readers prefer firecrawl. |
+| w2b-interview-prep-f4 | routing/w2b/interview-prep.jsonl | heldout | `interview-prep` | `interview-prep`, also `stage-interview-prep` | Preparing to moderate speakers on stage, which stage-interview-prep describes. |
+| w3-catch-up-d4 | routing/w3/catch-up.jsonl | dev | `catch-up` | `catch-up`, also `briefing` | Asks for the start-of-day brief, briefing's described output. |
+| w4b-declarative-document-voice-d6 | routing/w4b/declarative-document-voice.jsonl | dev | `declarative-document-voice` | `declarative-document-voice`, also `compendium-format` | Asks to turn a document into a decision memo, a change of format, which both readers give to compendium-format. |
+| w4b-leadership-confidence-update-d3 | routing/w4b/leadership-confidence-update.jsonl | dev | `leadership-confidence-update` | `leadership-confidence-update`, also `meeting-signal-pass` | 'update after a one-on-one' gives no leadership context, so both readers treat it as processing a meeting. |
+| w4b-restore-data-d4 | routing/w4b/restore-data.jsonl | dev | `restore-data` | `restore-data`, also `storage-manifest` | Asks where archived files are, a storage listing; nothing is being restored yet. |
+| w4b-single-page-html-d4 | routing/w4b/single-page-html.jsonl | dev | `single-page-html` | `single-page-html`, also `make-html` | A plain HTML version of a report; both readers pick make-html and list single-page-html as the alternate. |
+| w4b-tldraw-diagram-d3 | routing/w4b/tldraw-diagram.jsonl | dev | `tldraw-diagram` | `tldraw-diagram`, also `excalidraw` | An editable diagram; both readers prefer excalidraw and list tldraw-diagram as the alternate. |
+| w4c-browser-use-d2 | routing/w4c/browser-use.jsonl | dev | `browser-use` | `browser-use`, also `firecrawl` | Getting a table from a page that needs JavaScript is the scraping firecrawl describes; nothing needs clicking or signing in. |
+| w4c-make-html-d2 | routing/w4c/make-html.jsonl | dev | `make-html` | `make-html`, also `single-page-html` | Asks for one self-contained HTML file that works offline, which single-page-html describes. |
+| w4c-make-html-d3 | routing/w4c/make-html.jsonl | dev | `make-html` | `make-html`, also `single-page-html` | Asks for one self-contained HTML file that works offline, which single-page-html describes. |
+| w4c-media-enrichment-h3 | routing/w4c/media-enrichment.jsonl | heldout | `media-enrichment` | `media-enrichment`, also `article-enrichment` | The bookmark is an article, so both readers pick article-enrichment. |
+| t0033 | rows/gbrain.jsonl | heldout | `query` | `query`, also `redline-diff` | Compares two versions of a document and separates real changes from edits, which is redline-diff's job. |
+| t0036 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `meeting-signal-pass` | Pulls the user's commitments out of a meeting, which meeting-signal-pass describes. |
+| t0065 | rows/gbrain.jsonl | heldout | `capture` | `capture`, also `enrich` | Adds a detail to a person's record, which enrich describes. |
+| t0081 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0119 | rows/gbrain.jsonl | heldout | `brain-ops` | `brain-ops`, also `citation-fixer` | Adds source dates to claims on a page, which is citation-fixer's job. |
+| t0144 | rows/gbrain.jsonl | heldout | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0146 | rows/gbrain.jsonl | heldout | `query` | `query`, also `brain-ops` | Rewrites a page using other notes, a write rather than a question. |
+| t0147 | rows/gbrain.jsonl | heldout | `google-loops` | `google-loops`, also `query` | Asks which meeting commitments are overdue, answered from notes; no mail or calendar connector is needed. |
+| t0160 | rows/gbrain.jsonl | heldout | `query` | `query`, also `meeting-signal-pass` | Pulls the user's commitments and suggestions out of meeting notes, which meeting-signal-pass describes. |
+| t0187 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0252 | rows/gbrain.jsonl | heldout | `capture` | `capture`, also `brain-ops` | Adds a line to an existing page or record, the read-enrich-write loop brain-ops describes; capture is for saving new content. |
+| t0296 | rows/gbrain.jsonl | heldout | `query` | `query`, also `fact-check` | Checks claims or dates against saved sources, which fact-check describes. |
+| t0316 | rows/gbrain.jsonl | heldout | `cron-scheduler` | `cron-scheduler`, also `cronify` | Sets up a new recurring job, which cronify plans (including recurring checks); cron-scheduler manages timing of schedules that exist. |
+| t0342 | rows/gbrain.jsonl | heldout | `cron-scheduler` | `cron-scheduler`, also `cronify` | Sets up a new recurring job, which cronify plans (including recurring checks); cron-scheduler manages timing of schedules that exist. |
+| t0423 | rows/gbrain.jsonl | heldout | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0435 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t0530 | rows/gbrain.jsonl | heldout | `query` | `query`, also `redline-diff` | Compares two versions of a document and separates real changes from edits, which is redline-diff's job. |
+| t0543 | rows/gbrain.jsonl | heldout | `media-ingest` | `media-ingest`, also `brain-ops` | Folding notes into an existing record is a write to a page, which brain-ops describes. |
+| t0589 | rows/gbrain.jsonl | heldout | `maintain` | `maintain`, also `query` | Finding pages that still say something is a search, query's job. |
+| t0594 | rows/gbrain.jsonl | heldout | `enrich` | `enrich`, also `brain-ops` | Reconciling duplicate records is a write to existing pages, which brain-ops describes; nothing new is looked up. |
+| t0632 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `task-hygiene` | Finds promises from a meeting and tracks only the untracked ones, which task-hygiene describes. |
+| t0733 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0760 | rows/gbrain.jsonl | heldout | `ingest` | `ingest`, also `brain-ops` | The input type is clear, so both readers go straight to writing it into the right page instead of the router that detects input types. |
+| t0803 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0875 | rows/gbrain.jsonl | heldout | `cron-scheduler` | `cron-scheduler`, also `cronify` | Sets up a new recurring job, which cronify plans (including recurring checks); cron-scheduler manages timing of schedules that exist. |
+| t0919 | rows/gbrain.jsonl | heldout | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0923 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t0935 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t1073 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t1136 | rows/gbrain.jsonl | heldout | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t1169 | rows/gbrain.jsonl | heldout | `capture` | `capture`, also `brain-ops` | Adds a line to an existing page or record, the read-enrich-write loop brain-ops describes; capture is for saving new content. |
+| t1191 | rows/gbrain.jsonl | heldout | `perplexity-research` | `perplexity-research`, also `query` | Answerable from pages and notices the user saved, so a notes lookup. |
+| g-article-enrichment-2 | rows/gbrain.jsonl | dev | `article-enrichment` | `article-enrichment`, also `content-atom-extractor` | Pulls quotable lines out of a saved piece, which content-atom-extractor describes; nothing is enriched. |
+| g-brain-ops-2 | rows/gbrain.jsonl | dev | `brain-ops` | `brain-ops`, also `maintain` | Keeping both directions of links consistent across pages is the upkeep maintain describes. |
+| g-bulk-ingestion-2 | rows/gbrain.jsonl | dev | `bulk-ingestion` | `bulk-ingestion`, also `progressive-batch` | Run a pilot before scaling up is progressive-batch's pattern, not the import itself. |
+| g-reports-6 | rows/gbrain.jsonl | dev | `reports` | `reports`, also `report-quality-gate` | A check on a report's links before it is sent, which report-quality-gate describes. |
+| g-research-compendium-5 | rows/gbrain.jsonl | dev | `research-compendium` | `research-compendium`, also `web-archive` | Asks to archive the sources behind a page, which web-archive describes. |
+| t0050 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0080 | rows/gbrain.jsonl | dev | `query` | `query`, also `meeting-gold-standard` | Reads a recap against the discussion notes for things wrongly recorded as decided, which meeting-gold-standard describes. |
+| t0087 | rows/gbrain.jsonl | dev | `capture` | `capture`, also `brain-ops` | Adds a line to an existing page or record, the read-enrich-write loop brain-ops describes; capture is for saving new content. |
+| t0108 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0198 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `research-compendium` | An open research question that wants a gathered body of sources, which research-compendium describes. |
+| t0293 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0421 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0455 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t0456 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `exa` | Asks to find studies, reporting or arguments by idea, which exa describes; perplexity-research is described for freshness checks against the brain. |
+| t0490 | rows/gbrain.jsonl | dev | `capture` | `capture`, also `brain-ops` | Adds a line to an existing page or record, the read-enrich-write loop brain-ops describes; capture is for saving new content. |
+| t0503 | rows/gbrain.jsonl | dev | `idea-lineage` | `idea-lineage`, also `conversation-archive` | Asks when a topic first came up in past conversations, which conversation-archive holds. |
+| t0521 | rows/gbrain.jsonl | dev | `query` | `query`, also `brain-ops` | Rewrites a page using other notes, a write rather than a question. |
+| t0573 | rows/gbrain.jsonl | dev | `strategic-reading` | `strategic-reading`, also `query` | Answerable from the user's saved reading, a notes lookup. |
+| t0576 | rows/gbrain.jsonl | dev | `meeting-ingestion` | `meeting-ingestion`, also `meeting-signal-pass` | Pulls action items and who claimed them out of a recording, which meeting-signal-pass describes. |
+| t0621 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t0661 | rows/gbrain.jsonl | dev | `capture` | `capture`, also `enrich` | Adds a detail to a person's record, which enrich describes. |
+| t0785 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+| t0856 | rows/gbrain.jsonl | dev | `brain-ops` | `brain-ops`, also `query` | Sorting items by what the user's notes say is a lookup over the notes, query's job. |
+| t0930 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `brain-ops` | Fills details into a saved itinerary page, a write to an existing page. |
+| t0953 | rows/gbrain.jsonl | dev | `draft-in-voice` | `draft-in-voice`, also `query` | Rewriting a bio from an earlier version in the notes reads to both as a notes lookup plus a rewrite, not writing in the user's voice. |
+| t0998 | rows/gbrain.jsonl | dev | `media-ingest` | `media-ingest`, also `brain-storage` | Asks where a recording should be stored, which brain-storage describes. |
+| t1029 | rows/gbrain.jsonl | dev | `query` | `query`, also `fact-check` | Checks claims or dates against saved sources, which fact-check describes. |
+| t1038 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `cron-scheduler` | A reminder that fires at a set time; daily-task-manager's description covers a task list (add, complete, defer), not timed delivery. |
+| t1112 | rows/gbrain.jsonl | dev | `perplexity-research` | `perplexity-research`, also `query` | Answerable from pages and notices the user saved, so a notes lookup. |
+| t1127 | rows/gbrain.jsonl | dev | `daily-task-manager` | `daily-task-manager`, also `query` | A question about what is still outstanding, answered from notes; nothing is added, completed or deferred. |
+
+## Amendment 6, 2026-11-23
+
+Everything above this heading is unchanged. This note changes no bar and no row.
+
+1. **The row Amendment 5 made present.** Amendment 5's item 2 counts one held-out row that moves from a skill outside the catalog to one inside it, without naming it. It is `t0786` in rows/gbrain.jsonl, relabelled from `strategic-reading`, a GBrain skill that neither the default-set catalog nor the catalog with all sets carries, to `query`. It is scored in both catalogs from Amendment 5 on.
+2. **Symlinked skills.** Version 1's sentence "The resolver skips symlinks that leave a skill folder" describes GBrain releases before 0.60.765.0. From 0.60.765.0 the resolver follows a symlink that leaves the folder when it points at a skill folder or a SKILL.md file, so gstack, laid out as its installer leaves it, is indexed. By GBrain's release notes, earlier releases indexed 2 of gstack's 65 Claude Code skills and none of its Codex skills. Runs on 0.60.765.0 or later therefore measure the "with gstack" setups with gstack's skills in the catalog.
+3. **Paired rows.** The paired check pairs only held-out rows whose kind, expected skill and accepted alternates are the same in both runs; rows whose labels differ are left out and counted by reason in summary.md.
+
+## Amendment 7, 2026-11-23
+
+Everything above this heading is unchanged. This amendment was written before any run it describes and applies to runs after it.
+
+### Why
+
+A check of the repository before its public release found text that had to change in files the counted runs read. The phonetic-name-guard skill and three of its rows used realistic person names; a few skill texts and the bench's synthetic project skills used in-house words or had wording fixes; and the runner named the gskills plugin `gskills` while the installer installs it as `gsk`. The resolver indexes each skill's name, description, triggers and the start of its body, and the plugin name is part of each skill's id in the Claude Code setups, so every catalog changes and every published routing number is measured again.
+
+### What changes
+
+1. **Rows.** In bench/routing/w4c/phonetic-name-guard.jsonl, rows 7, 8 and 9 (`w4c-phonetic-name-guard-d1`, `-d2` and `-d3`) change only in their `intent` text: each person name is replaced by an invented, plainly fictional name, keeping any sound-alike pair the request depends on. No id, label, accepted skill, source, writer or half changes, and no row is added or removed. All three are dev rows, so they move only the dev-half numbers; counted numbers use held-out rows.
+2. **Catalog text.** These indexed texts change:
+   - phonetic-name-guard (media set): the two misheard-name examples in its description and the person names in its body, replaced by invented names; nothing else in the description or its triggers.
+   - exa (default and video sets): one sentence of its body on asking before a paid search, and its `mutating` field (not indexed).
+   - idea-miner (default set), fail-improve-loop (agent-upkeep set) and comedy-video-skit (video set): one or two sentences of body text each.
+   - bench/project-skills/*/SKILL.md: line 8 of all six synthetic project skills, which every setup carries, says "GBrain's skill-resolver hook" instead of "the hook lane".
+3. **Plugin name.** `bench/run.ts`'s `--plugin` default changes from `gskills` to `gsk`, the name the installer uses. Earlier runs, including the published ones, indexed gskills' skills in the Claude Code setups as `gskills:<name>`; runs after this amendment use `gsk:<name>`, as a user's install does. This also changes the Claude Code native listing estimate.
+4. **Kept-skills file.** coverage/gbrain-skills.json, the `--keep` file, changes only in the reason text of five entries; no disposition changes, so the kept catalog is the same, but its SHA-256 in the run receipts changes.
+
+The default-set runs are affected as well as the runs with optional sets: idea-miner and exa are in the default set, the project skills are in every setup, and the plugin name is in every Claude Code setup.
+
+### Runs measured again
+
+Further fixes from the same audit change the body text of more skills, several of them in the default set, in other pull requests; the first is PR 46, and the results pull request lists every one. Numbers measured before those merge would be out of date, so the published routing numbers are measured again once, on the commit of the main branch that contains this amendment and all of those fixes. Until then the published numbers stand, labelled with the commit and GBrain build they were measured on. Runs made on this amendment's own branch only test the procedure and the recount, and are not published.
+
+- The default-set counted run and the counted run with all 15 optional sets, each in all four setups, with `--previous` naming the published runs they replace (gskills commit 724349f, GBrain 0.60.765.0).
+- The 15 runs with one optional set each (`--sets <name>`), not counted, as before.
+- GBrain: the newest release on its main branch when the first of these runs starts; each result names its build. gstack: commit 50cc296, as in the published runs. Rows: this repository's rows only (Amendment 4).
+- The resolver uses no model, key or network, so these runs have no paid spend.
+
+### Where the numbers can be checked
+
+The results pull request commits each published run's `results.json`, `summary.md` and per-row results under bench/results/, and the main README and bench/README.md cite those files instead of commits. `bun bench/recount.ts` recounts the published numbers from them.
+
+The table in Amendment 5, item 4 re-scores the stored row results of the default-set counted run at gskills commit d600774 on GBrain 0.60.761.0. The results pull request commits that run's results and per-row results under bench/results/pub-1/, and `bun bench/recount.ts` re-scores them under the current labels.
+
+## Amendment 8, 2026-11-23
+
+Everything above this heading is unchanged. This amendment was written before any run it describes and applies to runs after it.
+
+### Why
+
+Amendment 7 measures the published routing numbers again on the main-branch commit that contains it and the other audit fixes. Two last fixes from the same audit change files the counted runs read, and they land in the results pull request itself, so the runs come from a commit on that pull request's branch. This amendment also lists the catalog text that changed after Amendment 7 was written, as Amendment 7 said the results pull request would.
+
+### What changes
+
+1. **Where the runs come from.** The runs in Amendment 7's "Runs measured again" run from a commit on the results pull request's branch. That commit contains main-branch commit 78add2b, which holds Amendment 7 (PR 45) and the other audit fixes (PR 46 and PR 47; PR 48 changes only the CI workflows), followed by the fixes in items 2 and 3 and other fixes to scripts the resolver doesn't read. The results pull request is merged with a merge commit, so the commit each run's receipt names stays on the main branch. Everything else in Amendment 7's list of runs is unchanged: the same runs, the same `--previous` runs, GBrain's newest release on its main branch when the first run starts, gstack commit 50cc296 and this repository's rows only.
+2. **Rows.** In bench/routing/w4c/phonetic-name-guard.jsonl, row 7 (`w4c-phonetic-name-guard-d1`) changes only in its `intent` text, to the same text as the first row of skills/phonetic-name-guard/routing-eval.jsonl. The two were identical before Amendment 7 and drifted apart when names were replaced. It is a dev row, so counted numbers don't move.
+3. **Catalog text**, beyond Amendment 7's list. No description, trigger or name changes in any of these; only body text:
+   - web-archive (default set): one row of the table of files it writes names two receipt fields.
+   - firecrawl (default set): two sentences on signed links. This changed in PR 45 and is missing from Amendment 7's list.
+   - Changed in PR 46 and PR 47, default set: book-mirror-synthesis, brain-librarian, brain-storage, brainstorm-lsd, catch-up, citation-gate, interview-prep, post-ingestion-enrichment, quote-card and web-screenshot.
+   - Changed in PR 46 and PR 47, optional sets: audio-archive-to-clips (media), cron-retrofit (scheduled-jobs), cross-modal-eval (publishing-checks), fail-improve-loop and model-bakeoff (agent-upkeep), hackathon-eval (events), qr-code (documents), reference-links (writing), repo-dev (coding), and supabase-hybrid-connections and upstream-skill-sync (self-host).
+4. **Rounding in the recount.** `bun bench/recount.ts` rounds every 95% interval it prints outward to a tenth of a point, the lower end down and the upper end up, so a published interval is never narrower than the rows give. Changes are rounded against gskills as before: a fall in right skills is rounded to a bigger fall, and a rise in skills shown when none was needed to a bigger rise.
+
+## Amendment 9, 2026-11-24
+
+Everything above this heading is unchanged. This amendment was written before any run it describes and applies to runs after it.
+
+### Why
+
+gskills carries 21 skills copied byte for byte from GBrain. A check of the repository before its public release found text in those copies that had to change, and gskills can't edit a copy, so GBrain changed its own skills and released them in v0.60.766.0, now a stable release. gskills now carries the copies from that release and requires it. The resolver indexes each skill's name, description, triggers and the start of its body, and all 21 copies are in the default set, so the published routing numbers are measured again.
+
+### What changes
+
+1. **Catalog text.** Every GBrain-origin folder under skills/ is replaced with GBrain's folder at v0.60.766.0 (commit ae4bef02), byte for byte. Two folders are unchanged: daily-task-prep and webhook-transforms. In the other 19, these indexed texts change, and no skill's name or triggers change:
+   - description and body: book-mirror, brain-pdf, cold-start and perplexity-research.
+   - body only: academic-verify, article-enrichment, ask-user, blog-ingest, company-brainify, conversation-archive, fact-check, meeting-ingestion, research-compendium, two-tier-extraction and voice-note-ingest.
+   - frontmatter fields the resolver doesn't index (such as a leftover source tag), and nothing it indexes: briefing, bulk-ingestion, citation-graph-ingest and daily-task-manager.
+   - files besides SKILL.md: skills/bulk-ingestion/MANIFEST-PATTERN.md changes and skills/company-brainify/HISTORY-PURGE.md is added; the resolver reads neither.
+2. **No other input changes.** No row, label, half, bar, set or gskills-native skill changes. The kept-skills file (coverage/gbrain-skills.json) and sets.json are unchanged, so the kept catalog and the default set are the same as in the published runs.
+
+### Runs measured again
+
+The published routing numbers are measured again once, from the commit on this amendment's pull request branch that holds the re-copy and this amendment. That pull request is merged with a merge commit, so the commit each run's receipt names stays on the main branch.
+
+- The default-set counted run and the counted run with all 15 optional sets, each in all four setups, with `--previous` naming the published runs they replace (gskills commit 783e5d2, GBrain 0.60.766.0).
+- The 15 runs with one optional set each (`--sets <name>`), not counted, as before.
+- GBrain: v0.60.769.0 (commit 38831bb6), the newest release on GBrain's main branch when these runs start; its tag was checked against GBrain's release list and main branch. Every result names its build. Between v0.60.766.0 and v0.60.769.0 no skill GBrain keeps changed; the resolver gained a model picker that is off by default, and session suggestions changed, which only the session replay reads. The bench runs the resolver with GBrain's defaults.
+- gstack: commit 50cc296, as in the published runs. Rows: this repository's rows only (Amendment 4).
+- The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 10, 2026-11-24
+
+Everything above this heading is unchanged, except that the pull request numbers in Amendments 7 and 8 are now written as "PR 45" instead of with a number sign (item 4). This amendment was written before any run it describes and applies to runs after it.
+
+### Why
+
+A second check of the repository before its public release found text in gskills' own skills that had to change. Several skills saved to the brain without asking, although GBrain's fact extraction is on by default and can make each save a paid model call once GBrain has a chat model key. A paid scraping skill was described as the automatic fallback when a plain fetch fails. A judge panel let another model replace a judge that declined. Smaller wording fixes touched a few more skills. GBrain's resolver indexes each skill's name, description, triggers and the start of its body, and many of these skills are in the default set, so the published routing numbers are measured again.
+
+### What changes
+
+1. **Catalog text.** 39 SKILL.md files change. No skill's name or triggers change, and no GBrain copy changes.
+   - Description and body: code-pr (coding set) now says its bundled check covers logins in links and that a secret scanner such as gitleaks covers keys; lesson-extractor (writing set) now says its rules lower the chance that the person advised is recognised, instead of promising they can't be.
+   - Body only, saving to the brain. Each of these skills now carries the same paragraph: a save can start GBrain's paid fact extraction when GBrain has a chat model key, and how to turn it off. Skills that saved on their own now ask once per session before the first save, list what they would have saved when nobody is there to answer, and add to an existing page instead of replacing it unless the skill says otherwise; skills that already asked before each save now say why when they ask.
+     - default set: atom-keep-delete, book-mirror-synthesis, brain-enrichment-pipeline, brain-image-embed, brain-plan, brain-storage, brainstorm-lsd, content-atom-extractor, exa, file-archive-ingestion, firecrawl, idea-miner, idea-registry, interview-prep, meeting-feedback-loop, meeting-signal-pass, newsletter-crawler, post-ingestion-enrichment, task-hygiene, techmeme and web-archive.
+     - optional sets: archive-data and recall (self-host), audio-archive-to-clips, media-enrichment and pdf-ingest (media), eli5-compendium (writing), meeting-gold-standard (meetings), slack-scan (comms) and stage-interview-prep (events).
+   - Body only, other fixes:
+     - firecrawl (default set): offered when a plain fetch fails instead of used automatically, and a call the agent chooses asks first with a rough cost.
+     - cross-modal-eval (publishing-checks): a judge that declines ends that judge's part of the run and is reported; another model may replace a judge only after a timeout or an error, and only on the user's choice.
+     - content-atom-extractor (default set): names the firecrawl skill instead of a tool gskills doesn't have.
+     - essay-review (default set): says how the script picks its two providers.
+     - brain-enrichment-pipeline, brain-image-embed, brain-librarian, brain-storage, file-archive-ingestion and post-ingestion-enrichment (default set): their commands start from the repository root (`node skills/<name>/scripts/...`).
+     - model-bakeoff (agent-upkeep), hackathon-eval (events), govuk-style (writing): one sentence each, removing a claim the skill doesn't support.
+     - recall and verify-release (self-host): the sentence crediting the project each one draws on.
+2. **No other input changes.** No row, label, half, bar or set changes. The kept-skills file (coverage/gbrain-skills.json) and sets.json are unchanged, so the kept catalog and the default set are the same as in the published runs.
+3. **Bench code that doesn't change a score.** `bench/run.ts --previous` reads the previous run's labels from its recorded row files in this tree when a file's SHA-256 still matches the one recorded, and from the recorded commit otherwise, so a published run can be the previous run in a clone that doesn't have its commit. `bun bench/recount.ts` also prints, for each optional set alone, the net change and the number of requests whose result flipped, so the main README can say which one it quotes.
+4. **Pull request numbers.** Amendments 7 and 8 name pull requests in gskills' development repository. On GitHub a number sign followed by a number links to a pull request in the repository being read, which would be the wrong one, so those references are now written as "PR 45" and so on. Nothing else in them changes.
+
+### Runs measured again
+
+The published routing numbers are measured again once, from a commit on this amendment's pull request branch that holds every change above. That pull request is merged with a merge commit, so the commit each run's receipt names stays on the main branch.
+
+- The default-set counted run and the counted run with all 15 optional sets, each in all four setups, labelled `pub-5` and `pub-5-all-sets`, with `--previous` naming the published runs they replace (`pub-4` and `pub-4-all-sets`: gskills commit 5f56175, GBrain 0.60.769.0).
+- The 15 runs with one optional set each (`--sets <name>`), not counted, as before.
+- GBrain: the newest release on its main branch when the first of these runs starts. When this amendment was written that was v0.60.769.0 (commit 38831bb6), the build the published runs used; every result names its build.
+- gstack: commit 50cc296, as in the published runs. Rows: this repository's rows only (Amendment 4).
+- The resolver uses no model, key or network, so these runs have no paid spend.
+- Runs made earlier on this branch, from a commit whose copy of this file had lost Amendments 6 to 9 and part of Amendment 5 by mistake, only tested the procedure. They are not published, and the published runs come from a commit that holds this whole file.
+
+## Amendment 11, 2026-11-24
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. It records one wording choice that was made on development rows only, before any held-out row was scored for it.
+
+### Why
+
+The pull request that carried Amendment 10 shipped two narrow problems that its review disclosed. A skill that saved on its own now said not to save when nobody is there to answer, so two routines the user had asked for (idea-miner's daily job and newsletter-crawler's standing offer) stopped saving, and idea-miner still told the agent to post a link to the page it no longer saved. The installer also counted a same-named skill in one harness's folder as installed for every harness. Fixing the first changes skill text, which GBrain's resolver indexes, so the published routing numbers are measured again.
+
+Its counted run (`pub-5`) also showed 3 to 5 fewer held-out requests getting the right skill than `pub-4`, with the GBrain build unchanged. The largest text change was the saving paragraph added to 30 skill bodies, so this amendment checks on development rows whether a shorter wording would recover anything.
+
+### The wording choice, on development rows
+
+Each variant was run with `bun bench/run.ts --half dev` (new in this amendment: it scores development rows only and a counted run refuses it) on GBrain 0.60.769.0 and gstack 50cc296, against the same rows. Held-out rows were not scored for any variant. Right skill shown, of 578 development requests that need a skill / a skill shown, of 423 development requests that need none:
+
+| Skill text | Claude Code | Claude Code with gstack | Codex | Codex with gstack |
+|---|---|---|---|---|
+| pub-4 (gskills 5f56175) | 289 / 188 | 273 / 248 | 289 / 188 | 282 / 173 |
+| pub-5 (gskills 6f1e81f, the full saving paragraph) | 291 / 189 | 271 / 249 | 291 / 189 | 282 / 170 |
+| the paragraph removed entirely | 289 / 188 | 271 / 248 | 289 / 188 | 283 / 172 |
+| one short line in its place | 290 / 188 | 272 / 248 | 290 / 188 | 281 / 172 |
+| the paragraph with the routine sentence below (this amendment) | 292 / 189 | 271 / 249 | 292 / 189 | 283 / 170 |
+
+Removing the paragraph, the lower bound for any shorter wording, recovers no right-skill requests on development rows (-2, 0, -2, +1 against `pub-5`'s text), and the short line recovers none either (-1, +1, -1, -1). So the paragraph stays, and no shared place for it is added. The text this amendment measures is the last row.
+
+### What changes
+
+1. **Catalog text.** 22 SKILL.md files change, in their bodies only. No skill's name, description or triggers change, and no GBrain copy changes.
+   - The saving paragraph in the 22 skills that save on their own gains one sentence and one word, so it now reads "... after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save ...":
+     - default set: atom-keep-delete, book-mirror-synthesis, brain-enrichment-pipeline, brain-image-embed, brain-plan, brain-storage, brainstorm-lsd, content-atom-extractor, exa, file-archive-ingestion, firecrawl, idea-miner, idea-registry, interview-prep, newsletter-crawler, post-ingestion-enrichment, techmeme and web-archive.
+     - optional sets: audio-archive-to-clips, media-enrichment and pdf-ingest (media), eli5-compendium (writing).
+   - The four skills with a routine say, where they offer it, that its saves can start GBrain's paid fact extraction and that the user's yes covers them: idea-miner (its daily job), newsletter-crawler (processing newsletters as they arrive), brain-enrichment-pipeline and post-ingestion-enrichment (their GBrain jobs). The other skills that carry the saving paragraph were checked for a scheduled or standing routine: none offers one, except meeting-feedback-loop and task-hygiene, which run at the start of a session while the user is there and ask before each save.
+2. **No other input changes.** No row, label, half, bar or set changes; coverage/gbrain-skills.json and sets.json are unchanged.
+3. **Bench code that doesn't change a score.** `bench/run.ts --half dev`, above. `--previous` reads a recorded row file from this tree only when it is a regular file inside the checkout whose SHA-256 matches, and otherwise from the recorded commit.
+
+### Runs measured again
+
+The published routing numbers are measured again once, from a commit on this amendment's pull request branch that holds every change above. That pull request is merged with a merge commit, so the commit each run's receipt names stays on the main branch.
+
+- The default-set counted run and the counted run with all 15 optional sets, each in all four setups, labelled `pub-6` and `pub-6-all-sets`, with `--previous` naming the published runs they replace (`pub-5` and `pub-5-all-sets`: gskills commit 6f1e81f, GBrain 0.60.769.0).
+- The 15 runs with one optional set each (`--sets <name>`), not counted, as before.
+- GBrain: the newest release on its main branch when the first of these runs starts. When this amendment was written that was v0.60.769.0 (commit 38831bb6). gstack: commit 50cc296. Rows: this repository's rows only (Amendment 4).
+- The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 12, 2026-11-24
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it.
+
+### Why
+
+The review of the pull request that carries Amendment 11 found that newsletter-crawler's standing request still read as consent before the user had heard about the cost: it told the agent to mention GBrain's paid fact extraction only after the user asked for newsletters to be processed as they arrive, and then to save without asking. The fix changes that skill's body text, which GBrain's resolver indexes, so the routing numbers `pub-6` published are measured again. No held-out or development row was opened or scored to write this amendment.
+
+### What changes
+
+1. **Catalog text.** One SKILL.md body changes: newsletter-crawler now says to tell the user first that saving each newsletter can start GBrain's paid fact extraction and to ask whether to go ahead, and that their yes covers those saves. No skill's name, description or triggers change, and no GBrain copy changes.
+2. **No other input changes.** No row, label, half, bar or set changes; coverage/gbrain-skills.json and sets.json are unchanged.
+3. **Bench code that doesn't change a score.** `--previous` now resolves a recorded row file's real path and reads it from this tree only when that path is inside the checkout and the file is a regular file whose SHA-256 matches. A path it can't read here (a parent folder that is now a file, or a folder linked from outside the checkout) falls back to the recorded commit instead of stopping the run.
+
+### Runs measured again
+
+The published routing numbers are measured again once, from a commit on this amendment's pull request branch that holds every change above. That pull request is merged with a merge commit, so the commit each run's receipt names stays on the main branch.
+
+- The default-set counted run and the counted run with all 15 optional sets, each in all four setups, labelled `pub-7` and `pub-7-all-sets`, with `--previous` naming `pub-6` and `pub-6-all-sets` (gskills commit eba5b92, GBrain 0.60.769.0), which they replace as the published runs.
+- The 15 runs with one optional set each (`--sets <name>`), not counted, as before.
+- GBrain: the newest release on its main branch when the first of these runs starts. When this amendment was written that was v0.60.769.0 (commit 38831bb6). gstack: commit 50cc296. Rows: this repository's rows only (Amendment 4).
+- The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 13, 2026-11-24
+
+Everything above this heading is unchanged. This amendment was written before anything it governs was counted: no counted run is described by it, and no held-out row was opened or scored to write it. It applies from the date it merges.
+
+### Why
+
+The approved skill-lifecycle plan opens gskills to outside proposals, trims and new skills after launch. Three gaps make the bench unfit to judge them as it stands. First, it has one bar for the public release and one regression check per batch, but no rule says which of them decides a merge and which decides a release. Second, the regression check compares each run with the run before it, allowing up to 3 points each time, so a series of small losses passes every check. That is what the last four counted runs show: on the same GBrain build and the same rows, right skill on held-out requests went from 360 of 664 (pub-4) to 352 (pub-7) in Claude Code. Paired on the committed per-row results, that is 10 requests lost and 2 gained, 1.2 points, with a paired 95% interval of −2.3 to −0.1 points; Codex shows the same, Codex with gstack 1.2 points and Claude Code with gstack 0.6. Third, once the repository is public every row is public, so a change can be tuned to the rows that judge it.
+
+### What changes
+
+#### 1. Two gates, and which one wins
+
+- **The launch gate** decides a public release, and nothing else decides it. It is bars 1 and 2 exactly as version 1 and Amendment 1 set them (right skill on at least 70% of held-out requests that need a skill, judged on the point estimate; the upper end of the 95% Wilson interval for a skill shown on held-out requests that need none at most 20%), with version 1's size rule, in a counted run on a GBrain stable release (the release GBrain's `stable` tag names when the run starts), in all four setups, for two installs: the default install (the gated table) and the install with every optional set (the run's second table, measured with `--sets all`). For this one decision the second table's release-bar verdict binds; for everything else it still gates nothing, as Amendment 3 says.
+- **The change gate** decides whether one change may merge: a proposal, a trim, a new skill, a move between sets, a fix. On the held-out rows of a counted run of the change, against the qualified baseline (item 2), each rate may move toward the bars freely and away from them by no more than 1 point, counted cumulatively from that baseline on its fixed paired rows (item 3), for both installs, in every setup. The 3-point check against the previous run (bar 4, as Amendment 1 recast it) still runs and must still hold. `bun bench/gate.ts` does not check it: the runner does, in the candidate's counted run itself (bench/run.ts writes each setup's `wave_gate` into results.json and exits 4 when any fails or could not run), so a change merges only when that run did not exit 4 and the gate passes.
+- **The launch gate wins.** Passing the change gate never counts as meeting the launch gate, and a run that meets the launch gate still needs the change gate for the change it carries. Nothing in this amendment changes the 70% and 20% bars or how they are measured.
+
+#### 2. The baseline, and what resets it
+
+- **A qualified baseline** is a pair of counted runs from one gskills commit and one GBrain build: the default-set run and the run with every optional set. Both measured all four setups with none left out; every in-process setup matched the CLI on its parity sample; the GBrain build is a tagged release (stable is not required here); the held-out per-row results are committed under bench/results/ and `bun bench/recount.ts` exits 0 on them. bench/gate.json names it, and only a dated amendment changes that file. The gate checks the run conditions itself; the recount condition is checked in CI, where test/bench/recount.test.ts runs `bun bench/recount.ts` over every committed run.
+- **Today's qualified baseline is pub-7 and pub-7-all-sets** (gskills commit c3b76aa, GBrain 0.60.769.0). They meet every condition above, and `bun bench/gate.ts bench/results/pub-7-all-sets` passes with nothing away. GBrain 0.60.769.0 is a prerelease, not GBrain's stable release (0.60.768.0 on this date), so pub-7 can serve as the change gate's baseline but not as a launch-gate run; it misses both bars anyway. The slide from pub-4 to pub-7 in the Why section happened before this gate existed and is not charged to it; it is recorded here so that it is never quoted as headroom.
+- **Three things reset the baseline, and nothing else does:** a new GBrain build for counted runs; a re-copy of GBrain's skills (the GBrain-origin folders replaced byte for byte from a GBrain release, as `coverage/identity.ts` checks); and a dated row change (rows added, removed or relabelled by an amendment). A rename recorded in bench/gate.json's `renames` is not a row change (item 3).
+- **How a reset works, in one dated amendment before anything is gated against the new baseline:**
+  1. *Close the old segment.* Run `bun bench/gate.ts` on the counted run of the last merged head H against the old baseline. For each install, setup and rate, append its rows away and its row count to bench/gate.json's `segments`, as whole numbers, under the keys the gate reads (`default` and `all-sets`; the four setup names; `right_skill` and `shown_when_none`; `away_rows` and `rows`). A segment must carry all 16 combinations, and the gate refuses a file with a missing or unknown key or an impossible count, so a mistyped carry can't count as zero.
+  2. *Bridge.* Make counted runs (default set and every set) of H' = H plus only the reset's inputs (the new build, the re-copied folders, the changed row files) under the new conditions. The commit H' may differ from H only in those inputs; any other change rides in its own pull request and is gated. H' becomes the new baseline.
+  3. *Report the step.* The movement from H to H' is not charged, but the amendment reports it for every setup and rate.
+- **The carry can't be laundered.** Each closed segment's movement stays in `segments` and counts against every later change: the total for a change is the sum of every carried segment, in points (100 × rows away / rows, each segment over its own denominator), plus the current segment's movement. Carries never expire and no reset clears them. A carry can be negative, because a move toward the bars made by a gskills change is real; a reset's own movement (a GBrain build, GBrain's text, rows) is never carried in either direction. A slow slide therefore accumulates across resets exactly as it would without them.
+- **The two planned changes fit without a rewrite.** The planned re-copy of GBrain's skills from a later stable release is a reset of the second kind, usually together with the first: one amendment closes the segment at the head before it and bridges with a commit that changes only the GBrain-origin folders and the build. The dated drop of about 54 rows on one subject plus a few single rows is a reset of the third kind: the segment closes on the old rows, so whatever those rows carried is kept, and the bridge is a run of the same head on the remaining rows.
+
+#### 3. How the cumulative limit is computed
+
+`bun bench/gate.ts <candidate run folder>` computes it from bench/gate.json and the committed per-row results (code in bench/lib/gate.ts, tests in test/bench/gate.test.ts). Two people running it on the same files get the same answer, because every step below is a count.
+
+1. **Paired rows.** For each install and setup, every baseline held-out row that needed a skill or needed none is paired with the candidate's row of the same id. Development rows are never paired. The denominators are the baseline's counts and stay fixed for the whole segment (664 and 456 in the default install at pub-7; 1,107 and 456 with every set).
+2. **Labels must match.** A paired row must have the same kind, expected skill and accepted alternates in both runs (read from the row files each run recorded, as `--previous` reads them), after applying `renames`. Any other difference, or a baseline row missing from the candidate, means the rows changed without a recorded reset, and the gate fails.
+3. **Targets that leave the gated catalog stay counted.** A row whose expected skill is absent from the candidate's default catalog:
+   - *moved to an optional set* (the candidate's catalog with every set still has it): both sides are read from the two runs' catalogs with every set. A pure move costs nothing there, because that catalog didn't change, and any loss on the moved skill's own requests is still charged.
+   - *removed* (absent from every catalog the candidate measured): it counts as a miss.
+   - *renamed*: listed in `renames` by the amendment that renames it, it pairs under the new name; unlisted, it is a label change and fails the gate.
+   - A request whose skill joins the catalog (a promotion) is counted in the output but not paired until the next reset adds it.
+4. **Movement.** For right skill, rows away = requests the baseline got right and the candidate misses, minus the reverse; for a skill shown when none was needed, rows away = requests that newly get a skill, minus the reverse. Points away = 100 × rows away / paired rows. Moves toward the bars subtract, so they offset moves away on the same rate; the two rates never offset each other.
+5. **The limit.** For each install, setup and rate: carried points + this segment's points away ≤ 1. Every one of the 16 combinations must pass, so the worst setup decides; the limit is per setup, never an average. At pub-7 that allows 6 of 664 and 4 of 456 rows away in the default install, and 11 of 1,107 and 4 of 456 with every set.
+6. **Sampling noise.** The resolver has no randomness, so the counts are exact for these rows, and the gate rules on them, as bars 1 and 4 rule on point estimates. Newcombe's paired 95% interval for the segment's movement is printed beside each count; it says how far the same change could move a fresh sample of requests, which is the reserve's job (item 5). The carried points shift the interval without widening it. Rounding in the output is against gskills: points away are rounded up, interval ends outward.
+7. **Who refuses what.** The gate exits 4 when any combination fails; when the candidate doesn't meet the baseline's run conditions (counted, all four setups, matching the CLI) or read anything other than this repository's skills folder, sets.json and coverage/gbrain-skills.json; when the candidate wasn't measured on the tree being gated, which means the commit its receipt records must be in the history of the checked-out tree and skills/, sets.json and coverage/gbrain-skills.json must be unchanged between that commit and the working tree, counting committed, uncommitted and untracked changes (codes GATE_RUN_NO_COMMIT, GATE_RUN_COMMIT_UNKNOWN, GATE_RUN_NOT_ANCESTOR, GATE_RUN_STALE); when the table standing for the install with every optional set leaves out any optional set sets.json names (GATE_SETS_PARTIAL); when a table passed with `--sets-dir` comes from another commit or GBrain build than the candidate, or fails any of these checks itself. In each of these cases the verdict is information only; or when the candidate's GBrain build differs from the baseline's (record the reset first). It stops with an error when bench/gate.json names a baseline that doesn't qualify or has a malformed carry.
+
+#### 4. The demotion checkpoint (decision BF)
+
+The question: can moving default skills to optional sets, together with GBrain's resolver work, reach the bars in all four setups? Settled with GBrain's maintainers on 2026-11-24, before any sweep result existed.
+
+- **Cohorts, fixed now.** For a set D of default skills moved to optional sets:
+  1. Requests that need no skill always count, all of them. A move never removes one.
+  2. Kept requests, whose expected skill stays in the default catalog, count for right skill exactly as bar 1 counts them.
+  3. Moved requests, whose expected skill is in D, leave the right-skill count. That is how the bars are already measured: Amendment 3, item 3 leaves rows for optional-set skills out of the gated table, and the runner marks a row absent when its expected skill is absent even when an accepted alternate is present. Nothing here changes that.
+  4. Moved requests are still counted, so a shrinking count can't pass for better routing. For every setup, beside each rate, the checkpoint reports how many moved requests there are and how many got the right skill before the move; the right-skill rate over every request that needed a skill before the move, with moved requests counted as misses; and how the moved requests route with every optional set installed.
+- **Binding conditions besides the threshold.** (1) Size: at least 400 held-out kept requests, with task-list rows at least a third of the held-out rows (version 1's size rule); on development rows the sweep stops before kept requests fall below 349 of 578 (400/664 of that count, rounded up). (2) The candidate passes the change gate against the qualified baseline.
+- **How the candidate is chosen, on development rows only.** A setup's shortfall, in points, is max(0, 70 − right skill on kept requests) + max(0, upper end of the 95% Wilson interval for a skill shown when none was needed − 20), the forms the two bars use. A leave-one-out pass removes each of the 54 default skills alone. A greedy pass then removes, at each step, the default skill whose removal lowers the sum of the four setups' shortfalls most (ties by skill name), and stops when no removal lowers it or a removal would break a binding condition. Per-setup passes are reported as ceilings, but the candidate is the joint pass's set, because one sets.json serves every setup. The candidate's skill list is frozen in its own dated amendment before any held-out row is scored for it.
+- **The test.** One counted run of the candidate catalog (the default set minus D, all four setups, this repository's rows only) on Thursday 2026-12-03, on GBrain's newest release that day, named in the run. The date may move once, by a dated amendment written before the run, if GBrain's maintainers report that their skill picker is not in a release by 2026-12-01. The run needs the gskills maintainers' go on the date.
+- **GO** when, in every one of the four setups, right skill on held-out kept requests is at least 70% − g_skill, the upper end of the 95% Wilson interval for a skill shown on held-out requests that need none is at most 20% + g_none, and both binding conditions hold. Otherwise **NO-GO**.
+- **GBrain's side, g_skill and g_none,** per setup: the gains GBrain's skill-picker work has measured on this bench's development rows (`--half dev`) against GBrain's newest build that day, each named with its release, and delivered to the gskills maintainers by 2026-12-02. A g above zero is only a number already measured that way; with no measurement, g is 0 and the test is the bars. The values are written into the candidate's dated amendment before any held-out row is scored; a value that arrives after that amendment is not used. A g is a forecast credit for the GO decision only and never counts toward the launch gate. The checkpoint's report shows each setup's result against the bars themselves beside its result against the threshold.
+- **On NO-GO,** the default-set check (Phase 2 of the plan, about $5,300) and public intake pause, as decision BF says. No skill moves on the strength of the sweep. The result goes to the maintainers with each setup's distance from the threshold and from the bars. A later checkpoint needs a new dated amendment and a fresh candidate chosen on development rows.
+- **On GO,** Phase 2 may start, in the sweep's order. A GO meets nothing else: no skill moves without the plan's per-skill evidence, and only the launch gate's own counted runs decide a release.
+
+#### 5. The sealed routing reserve (decision K)
+
+A set of routing requests that no builder sees, held encrypted by a custodian outside every builder's reach, so a change tuned to the public rows can be caught.
+
+- **What it judges.** Once per weekly batch of merged changes and once per release, the custodian runs the merged head on the reserve and applies the change gate's rules (items 2 and 3) to the reserve's rows: its own baseline run on the change gate's current qualified baseline, the same cohort and target rules, both installs, all four setups, and the carried points from bench/gate.json added in.
+- **Verdict.** FAIL when, for any install, setup and rate, the whole paired 95% interval of the carried points plus the reserve's movement lies more than 1 point away from the bars; otherwise PASS. It rules on the interval, not the point estimate, because the reserve is small (below): ruling on its point estimate would fail a change that moved nothing, by chance alone, on 5.46% of each right-skill check (400 requests) and 7.40% of each check on requests that need no skill (300 requests), when 2% of requests flip. That figure assumes each request flips away from the bars with probability 1% and toward them with probability 1%, independently, and counts the chance that flips away outnumber flips toward by more than 1 point (more than 4 of 400, or more than 3 of 300): the sum over a toward and b away with b − a > m of n! / (a! b! (n − a − b)!) × 0.01^(a+b) × 0.98^(n−a−b), with n = 400, m = 4 and n = 300, m = 3. A FAIL holds the next release until a fresh reserve passes on a fixed head; which merged changes to revert is the maintainers' call.
+- **Size.** At least 400 requests that need a skill in the default catalog at authoring time and 300 that need none, with task-list requests at least a third: version 1's size floor for a counted run, so a reserve verdict rests on at least as many requests as any counted run may. Labels are checked the way Amendment 5 checked the public rows, by two readers of different model families.
+- **What it can and can't detect.** The public rows' own runs show how often a change flips a request: one text version flipped 0 to 11 of 664 right-skill requests, and the three versions from pub-4 to pub-7 flipped 8 to 14 of 664 (1.2% to 2.1%) and 7 to 11 of 456 (1.5% to 2.4%). To detect a 1-point move away with 80% power at a 5% two-sided level, a paired comparison needs about 790 requests when every flip goes the same way, about 1,420 at the flip rate of the pub-4 to pub-7 slide, and 2,400 to 3,900 if changes flip 3% to 5% of requests both ways. That is more than this bench holds (664 and 456) and more than a reserve can be. At 400 and 300 requests and a 2% flip rate, the reserve can see a move of about 2.0 points on right skill and 2.3 points on a skill shown when none was needed; at a 5% flip rate, about 3.1 and 3.6 points. It catches a change tuned to the public rows when the tuning costs real requests at that scale. It can't see a 1-point move, can't say which skill or change caused a loss, and gives no per-skill result. The 1-point limit is enforced by the change gate on the public rows; the reserve is a check on tuning, not a second copy of that limit.
+- **Query cap and spending.** One query is one setup evaluated (both installs in that setup count as one query). The reserve's baseline run is 4 queries, a weekly or release run 4, and a new baseline after a reset 4. The reserve is spent at 48 queries (twelve four-setup runs, about a quarter of weekly batches), at its first FAIL, or on any suspected leak (a row span found in a transcript, a drive or a repository). A spent reserve refuses further runs, and the custodian seals a fresh one, whose baseline run counts toward its own cap.
+- **Receipt.** While a reserve is live, a verdict's receipt carries PASS or FAIL per setup and install, with the gskills commit, the GBrain build, the custody-code pin, the reserve id, its keyed hash, the opening-log head and the queries used. It does not carry the two rate changes or their intervals: each published number tells a builder more about the reserve than one pass or fail does, and twelve runs of exact movements would let a change be steered toward it. The custodian records both rate changes with their intervals for every run, and publishes them with the rows once the reserve is spent, so every verdict can then be checked.
+- **GBrain's conditions, which any reserve whose results GBrain uses must meet:**
+  1. The reserve's keyed hash (HMAC-SHA256 under that reserve's own key, over its canonical bytes), its row count and its byte length are published before GBrain's skill-picker work runs anything against the reserve.
+  2. No reserve row reaches the gbrain repository, GBrain's maintainers' drive or any builder thread until the reserve is spent.
+  3. When it is spent, its rows and its key are published, so anyone can recompute the earlier hash.
+- **Who writes it.** The custodian authors and seals every reserve row; the thread that owns this bench never sees a reserve row and writes none. Until a reserve is sealed and its hash published, no reserve verdict exists and nothing waits on one.
+
+#### 6. What this amendment does not change
+
+No row, label or half changes; no bar changes (70%, 20%, the size rule, bar 3 and the 3-point bar 4 are as before); no set, skill text or sets.json changes; no counted run is described by it. It adds bench/gate.json (naming pub-7 as the baseline, with no renames and no carried segments), `bun bench/gate.ts`, bench/lib/gate.ts and their tests, none of which changes a score the runner computes.
+
+## Amendment 14, 2026-11-25
+
+Everything above this heading is unchanged. This amendment was written before anything it governs was counted: no counted run is described by it, and no held-out row was opened or scored to write it. It applies from the date it merges.
+
+### Why
+
+The second-model read of Amendment 13 found two ways a run could pass the change gate without the checks that amendment describes. First, a counted run checked only that bench/ was committed. With uncommitted edits to skills/, sets.json or coverage/gbrain-skills.json, it recorded a clean commit it was not measured on, and once the edits were reverted the gate, which compares those inputs with that commit, accepted it. Second, a counted run made with `--first` skips the 3-point check against the previous run (bar 4, as Amendment 1 recast it), and the gate accepted such a run as a candidate, so Amendment 13's rule that a change merges only when its counted run did not exit 4 and the gate passes could hold with no previous-run check at all. Nothing is gated under Amendment 13 until both are closed.
+
+### What changes
+
+1. **A counted run measures only committed inputs.** Besides bench/, `bun bench/run.ts --counted` refuses to start unless skills/, sets.json and coverage/gbrain-skills.json match the commit it records, counting uncommitted, untracked and deleted files. It uses the change gate's own check (`staleRun` in bench/lib/gate.ts), so the runner and the gate can't disagree about which tree a run measured. A file git ignores still counts as a change there. While it measures, a counted run reads each gskills folder inside this repository from the commit it records rather than from the working tree, so an edit made there during the run, even one undone before the gate, can't reach what it measures. The repository root itself, or a path that reaches the checkout some other way, is still read from the working tree, and the gate refuses a candidate that measured such a path. sets.json is read once, and the run records the hash of the bytes it parsed, which the gate compares. The coverage file is read from the working tree for scoring and read again for the receipt's hash after measuring, so an edit to it that is made and undone during a run isn't caught. That is a known limit, left to a later dated amendment.
+2. **The change gate refuses a candidate counted with `--first`** (code GATE_RUN_FIRST), and refuses a `--sets-dir` run counted with `--first` the same way. A candidate's counted run names the previous counted run with `--previous`, so the runner's 3-point check ran on it and its exit code says whether that check held. The runner does not check which run `--previous` names, so the 3-point check is only as good as the run it is given; binding it to the run before the candidate is left to a later dated amendment.
+3. **The reset bridge.** A reset (Amendment 13, item 2) can leave no comparable previous run, because the rows or the build changed. The bridge runs of H' may then be counted with `--first`. They become the baseline only when the reset's dated amendment names them in bench/gate.json; the gate never accepts them as a candidate, and the baseline's run conditions (Amendment 13, item 2) neither require nor forbid `--first`. The first change after the reset is an ordinary candidate, counted with `--previous` naming the bridge run. Because no previous-run check covers the step from H to H', the reset amendment's report of that movement for every setup and rate (Amendment 13, item 2, step 3) is the only account of it and stays required.
+4. **Wording.** Where Amendment 13 says a change merges only when its counted run did not exit 4 and the gate passes, that counted run is one made with `--previous`, and item 7's refusals include GATE_RUN_FIRST. bench/README.md's `--sets` row no longer says the table with optional sets gates nothing: it decides the launch gate's all-sets verdict and supplies the change gate's all-sets rows, and it gets no paired regression check of its own.
+
+### What doesn't change
+
+No row, label, half, bar, set, sets.json, skill text or results file changes, and no counted run is described here. bench/gate.json is unchanged: pub-7 and pub-7-all-sets were counted with `--previous`, so they qualify as before. A run made only through the GBrain CLI still records its version as `gbrain <version>`, which the gate refuses; that stays an open note from the review of Amendment 13.
+
+## Amendment 15, 2026-11-25
+
+Everything above this heading is unchanged. This amendment was written before anything it governs was counted: no openclaw run has been counted, and no held-out row was opened or scored to write it. It applies from the date it merges.
+
+### Why
+
+gskills is being made to install into OpenClaw. There, GBrain's skill-resolver plugin for OpenClaw picks the skills shown each turn, and it ranks with different settings from the hook lane the bench measures: three suggestions instead of five, and a floor that drops matches weaker than a description match. An OpenClaw host can also carry many more skills than the bench's catalog. This amendment adds two setups that measure both, and fixes in advance what their numbers are used for.
+
+### What changes
+
+1. **The openclaw setup.** One catalog, `openclaw-main`, built with `--harness openclaw` over GBrain's kept skills and the gskills default set. Each turn sends `harness: openclaw`, `top_k: 3` and `min_match_strength: description`, with the no-skill gate at 0.6. These are the plugin's own settings at GBrain v0.60.773.0 (commit c248a868), the newest release when this was written:
+   - top_k 3 is `OPENCLAW_TOP_K_DEFAULT` (src/core/setup/openclaw-skill-plugin.ts:53), which the plugin falls back to at src/core/setup/openclaw-skill-plugin-code.ts:321.
+   - The description floor is `OPENCLAW_FLOOR_DEFAULT` (openclaw-skill-plugin.ts:54), passed to the resolver as `min_match_strength` (openclaw-skill-plugin-code.ts:71).
+   - The plugin sends no `top_gate` unless the host's config sets one, so the resolver's default applies: `TOP_GATE_DEFAULT` = 0.6 (src/core/skills/resolver/limits.ts:15).
+   - No vectors: OpenClaw plugin catalogs never get skill vectors (src/core/skills/resolver/vectors.ts:16–17 and 27).
+   The bench calls the same two library functions as the plugin's worker: `buildSkillIndex` with the openclaw harness (through `gbrain skills index build`) and `resolveSkills`. It leaves out the plugin's per-session wrapper (provenance and sender checks, the retry memo, pinned skills and the turn deadline), none of which changes how one turn ranks. The setup has no gstack and no project catalog.
+2. **A known gap, stated with the numbers.** The shipped plugin indexes only an agent's `<workspace>/skills` and `<OpenClaw state dir>/skills` (`openclawAgentSkillDirs`, openclaw-skill-plugin.ts:129–137), and GBrain refuses extra resolver folders for openclaw (`per_harness.<harness>.dirs` applies only to claude-code and codex, src/core/skills/resolver/config.ts:268). A skill folder added through OpenClaw's `skills.load.extraDirs`, or a plugin's skill root, is listed by OpenClaw but never indexed by the resolver. So the openclaw setup measures the resolver over the catalog it would index if GBrain's kept skills and gskills were both in its folders. Its numbers describe ranking quality at the plugin's settings, not what a host that installs gskills through extraDirs gets today. bench/README.md says so beside the table.
+3. **The crowded condition, openclaw+crowded.** The same setup plus 700 distractor skills in the same catalog. They are written by `bun bench/distractors/generate.ts` with the fixed seed `gskills-distractors-v1`, and the output is committed under bench/distractors/skills. A test checks that the committed folder is byte for byte what the script writes.
+   - Each distractor pairs one of 35 everyday household domains with one of 20 actions, and has a name, a one-line description and a one-sentence body under a heading, which is about as much as the resolver reads. They are invented. None is copied or paraphrased from another skill set, none names a real person, host or product, and none shares a name with a gskills or GBrain skill (also tested).
+   - They sit in four folders of 175, so no folder passes OpenClaw's default load caps of 300 candidates per root and 200 skills per source. The plugin's filter for skills OpenClaw hides from an agent is not modelled, because the bench has no host.
+   - They live under bench/, never under skills/, and no install ships them.
+4. **Scoring and rows.** Both setups use the same rows, halves and scoring as the other setups. Right skill counts when an accepted skill is in the block, here a block of at most three. Skill shown when none is needed counts a block on a no-skill row, and a distractor shown there counts like any other skill. Held-out rows are reported, and nothing measured on development rows is published. The release-bar verdict printed beside these setups is information only.
+5. **When they run.** Both are measured only when named with `--setups openclaw,openclaw+crowded`. The four existing setups, their default runs, both gates, bench/gate.json and the published table are unchanged. Neither setup is part of the launch gate or the change gate.
+6. **The counted run.** One counted run measures both setups with `--first`, since no earlier openclaw run exists. It runs in-process with `--parity 40` on the newest GBrain release on GBrain's main branch when it starts, and its receipt names that build. It is never a change-gate candidate.
+
+### What the numbers decide
+
+They gate nothing: not the gskills installer for OpenClaw, not turning gskills on for any host, and neither the launch gate nor the change gate. Two uses are fixed in advance:
+1. bench/README.md's OpenClaw section states the crowded numbers beside the uncrowded ones, so an operator of a crowded host knows what to expect.
+2. If right skill on openclaw+crowded is 5 points or more below openclaw on the same held-out rows, or skill shown when none is needed is 5 points or more above it, the project lead sends GBrain's maintainers a ranking finding, with development-row examples only.
+
+Nothing else follows from them.
+
+### What doesn't change
+
+No row, label, half, bar, set, sets.json, skill text, skill description or results file changes, and the resolver is not changed. The four existing setups measure exactly what they did before.
+
+### Added after the counted run, 2026-11-25
+
+Everything in this amendment above this heading is byte for byte what openclaw-1 was counted under (commit b4da61e). Review of the pull request that adds it found four faults in the bench tools. They were fixed after that run, and none changes a number it measured:
+
+1. **A parity mismatch now stops any counted run from counting.** The run is marked not counted and exits 4, in every setup, whether or not it has a previous run. Before, a `--first` run had no wave gate to fail, so a mismatch only failed the release-bar verdict, which is information only, and the run still recorded `counted: true`. The fault predates this amendment: the parity check came in with commit 10afded. Every counted run committed in bench/results checked 40 rows per setup with no mismatch: pub-1 to pub-7, their all-sets runs, and openclaw-1. The one-set runs under `per-set` aren't counted and ran no parity check.
+2. **A counted crowded run reads the distractor folder from the commit it records,** the way Amendment 14 reads gskills. A distractor folder that isn't committed unchanged in this repository makes the run not counted, and an empty folder stops it.
+3. **`--replay` sends each setup's own turn settings,** so an OpenClaw replay ranks with top_k 3 and the description floor.
+4. **The generator replaces only its own root-* folders,** and it refuses an output folder that holds anything else.
+
+Two faults found in review are left for the amendment that adds the next counted OpenClaw run, which fixes both before that run. First, a counted crowded run today accepts any distractor folder committed unchanged in this repository, not only bench/distractors/skills, as long as it holds at least one skill. Second, with `--previous`, a paired drop of more than 3 points in an OpenClaw setup fails that setup's wave gate, and any failed wave gate makes the whole run exit 4, though these setups gate nothing. The same amendment also makes a counted run finish as not counted, instead of stopping, when its distractor folder sits in this repository outside bench/ and isn't committed.
+
+## Amendment 16, 2026-11-25
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. It records one wording choice that was made on development rows only, before any held-out row was scored for it.
+
+### Why
+
+A new skill, page-layout, joins the optional documents set. It designs print pages, such as posters, flyers and programmes, from HTML and checks them for faults. Its name, description, trigger phrases and body are new catalog text that GBrain's resolver indexes, so it can change which skill other requests are shown when the documents set is installed. It is the first change judged by the change gate (Amendment 13, as Amendment 14 amended it).
+
+### The wording choice, on development rows
+
+Each wording was run with `bun bench/run.ts --half dev --sets all` on GBrain 0.60.769.0 and gstack 50cc296, against this repository's rows. Held-out rows were not scored for any wording. The default-set table is the same for every wording, because the skill is in an optional set: right skill on 292, 271, 292 and 283 of 578 development requests that need a skill, and a skill shown on 189, 249, 189 and 170 of 423 that need none. With every optional set installed, right skill shown, of 1,017 development requests that need a skill / a skill shown, of 423 development requests that need none:
+
+| Catalog text | Claude Code | Claude Code with gstack | Codex | Codex with gstack |
+|---|---|---|---|---|
+| without page-layout (the catalog pub-7 measured, unchanged on main at 3fe62c8) | 681 / 192 | 660 / 248 | 681 / 192 | 671 / 188 |
+| first wording: triggers "design a poster", "lay out a print page", "design a flyer", "print-ready layout", "lay out a brochure" | 681 / 193 | 661 / 249 | 681 / 193 | 670 / 186 |
+| the two "lay out" triggers replaced by "print layout" and "design a brochure" | 681 / 192 | 661 / 248 | 681 / 192 | 670 / 185 |
+| also "design a flyer" replaced by "typeset a page" (this amendment) | 681 / 192 | 661 / 248 | 681 / 192 | 670 / 185 |
+
+The first wording put page-layout in the block for two development requests: one that needs no skill (a grammar question using the word "lay") and one that needs GBrain's query skill (a calendar question about a flyer the user already has). Replacing the "lay out" triggers removed the first. The last two wordings give the same counts, but the second of them still shows page-layout for the calendar question, which counts against neither rate because that request's right skill wasn't shown before either; the last wording shows it for neither. The other moves, one more right skill in Claude Code with gstack, and one fewer right skill and three fewer skills shown when none was needed in Codex with gstack, are the same in every wording. The text this amendment measures is the last row.
+
+### What changes
+
+1. **Catalog text.** One new skill folder, skills/page-layout/ (its SKILL.md, a routing-eval.jsonl in GBrain's format, its scripts and its fonts), in the optional documents set. In sets.json the documents set lists page-layout, and its description adds "designed print pages". No other skill's text changes, no GBrain copy changes, and coverage/gbrain-skills.json is unchanged.
+2. **No row changes.** No row, label, half or bar changes. The runner doesn't read a skill's own routing-eval.jsonl, and adding page-layout's rows to bench/rows or bench/routing would be a dated row change, which resets the baseline (Amendment 13, item 2). So these runs measure how the new skill moves other requests, in both installs; how often page-layout itself is shown for requests that need it is not measured until a later row change adds its rows.
+3. **Tests that follow the files.** test/bench/prereg.test.ts records this file's new hash, and test/bench/recount.test.ts counts the per-row files the runs below add.
+
+### Runs measured
+
+The change is measured once, from a commit on this amendment's pull request branch that holds every change above.
+
+- The default-set counted run, labelled `page-layout`, with `--previous bench/results/pub-7`, and the counted run with all 15 optional sets (`--sets all`), labelled `page-layout-all-sets`, with `--previous bench/results/pub-7-all-sets`, each in all four setups with `--parity 40`.
+- GBrain: v0.60.769.0 (commit 38831bb6), the build of the change gate's baseline. The gate refuses a candidate measured on another build, and a new build is a reset that needs its own dated amendment (Amendment 13, item 2), so a newer GBrain release is left to that amendment. gstack: commit 50cc296. Rows: this repository's rows only (Amendment 4).
+- The decision is `bun bench/gate.ts` on the default-set run with `--sets-dir` naming the all-sets run, against the baseline bench/gate.json names (pub-7 and pub-7-all-sets), together with each run's own 3-point check against the run its `--previous` names. The gate is run once. If it refuses, page-layout does not merge with this text, and no other wording is measured under this amendment.
+- The held-out per-row results, results.json and summary.md of both runs are committed under bench/results/page-layout and bench/results/page-layout-all-sets, slimmed as pub-7's are. The 15 one-set runs are not made, and the routing numbers the main README publishes stay pub-7's.
+- bench/gate.json is unchanged: this is not a reset, so no segment closes and the baseline stays pub-7.
+- The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 17, 2026-11-25
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it and no held-out row was opened to write it.
+
+### Why
+
+Amendment 16's two counted runs, `page-layout` and `page-layout-all-sets`, were measured at commit 100efed, and its single gate run passed. Review of the pull request then changed seven files under skills/page-layout/scripts/: cdp.mjs, chart.mjs, compare.mjs, copycheck.mjs, grid.mjs, render.mjs and selftest.mjs. The change gate counts everything under skills/ as its input (bench/lib/gate.ts, `GATE_INPUTS`), so at the head that merges it reports both runs as stale and refuses. This amendment measures the change again at that head. It exists because of how the gate reads its inputs, not because the catalog text changed.
+
+### What is the same as Amendment 16's runs
+
+These files are byte for byte what they were at 100efed: skills/page-layout/SKILL.md, skills/page-layout/routing-eval.jsonl, every other file under skills/ outside skills/page-layout/scripts/, sets.json, coverage/gbrain-skills.json, bench/gate.json, and every row file under bench/rows and bench/routing. The resolver indexes skill names, descriptions, triggers and bodies, not scripts, so the routing numbers are expected to match Amendment 16's. A difference would be reported as it is.
+
+### Runs measured
+
+- One default-set counted run, labelled `page-layout-2`, with `--previous bench/results/pub-7`, and one counted run with all 15 optional sets (`--sets all`), labelled `page-layout-2-all-sets`, with `--previous bench/results/pub-7-all-sets`, each in all four setups with `--parity 40`. Both are made from one commit on this amendment's pull request branch that holds every change above, with nothing under skills/ changing after it.
+- GBrain v0.60.769.0 (commit 38831bb6), gstack commit 50cc296 and this repository's rows only, as in Amendment 16.
+- The decision is one `bun bench/gate.ts` run on `page-layout-2`, with `--sets-dir` naming `page-layout-2-all-sets`, against the baseline bench/gate.json names. If it refuses, page-layout does not merge with this text.
+- The results are committed under bench/results/page-layout-2 and bench/results/page-layout-2-all-sets, slimmed as pub-7's are. Amendment 16's results stay committed as the record of the first measurement, and their receipts name 100efed, which stays on this branch's history. They are not the gate's candidate.
+- bench/gate.json is unchanged and the published numbers stay pub-7's. The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 18, 2026-11-26
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it and no held-out row was opened to write it.
+
+### Why
+
+Six skills named their state folders as `~/.gskills/...` in their body text: archive-data, brain-enrichment-pipeline, browser-use, meeting-feedback-loop, post-ingestion-enrichment and upstream-skill-sync. An install whose `GSKILLS_HOME` is set elsewhere, as an OpenClaw install's must be (docs/install.md), keeps those folders under that home, so the text pointed at the wrong place. Two of the skills' scripts, brain-enrichment-pipeline's backlog.mjs and post-ingestion-enrichment's extract-signals.mjs, also ignored `GSKILLS_HOME` and always used `~/.gskills`. A skill's body is text GBrain's resolver indexes, and the change gate counts everything under skills/ as its input (Amendment 17), so the change is measured.
+
+### What changes
+
+1. **Catalog text.** In those six SKILL.md files every `~/.gskills` path becomes `$GSKILLS_HOME`, with one note per skill that `GSKILLS_HOME` defaults to `~/.gskills`. brain-enrichment-pipeline and post-ingestion-enrichment add `GSKILLS_HOME` to their `env:` lists. No skill's name, description or triggers change, no other skill's text changes, and sets.json, coverage/gbrain-skills.json and GBrain's copies are unchanged.
+2. **Two scripts.** backlog.mjs and extract-signals.mjs read `GSKILLS_HOME` for their default folders, each with a test. The resolver doesn't index scripts.
+3. **No row changes.** No row, label, half or bar changes.
+4. **Tests that follow the files.** test/bench/prereg.test.ts records this file's new hash, and test/bench/recount.test.ts counts the per-row files the runs below add.
+
+### Runs measured
+
+- One default-set counted run, labelled `gskills-home-paths`, with `--previous bench/results/page-layout-2`, and one counted run with all 15 optional sets (`--sets all`), labelled `gskills-home-paths-all-sets`, with `--previous bench/results/page-layout-2-all-sets`, each in all four setups with `--parity 40`. The two previous runs are the newest counted runs on main (Amendment 17). Both runs are made from one commit on this amendment's pull request branch that holds every change above, with nothing under skills/ changing after it.
+- GBrain v0.60.769.0 (commit 38831bb6), the build of the change gate's baseline; gstack commit 50cc296; this repository's rows only (Amendment 4).
+- The decision is one `bun bench/gate.ts` run on `gskills-home-paths`, with `--sets-dir` naming `gskills-home-paths-all-sets`, against the baseline bench/gate.json names (pub-7 and pub-7-all-sets), together with each run's own 3-point check against the run its `--previous` names. If the gate refuses, these six skills do not merge with this text, and no other wording is measured under this amendment.
+- Only paths in body text change, so the counts are expected to match page-layout-2's or move by a request or two. A difference is reported as it is.
+- The results are committed under bench/results/gskills-home-paths and bench/results/gskills-home-paths-all-sets, slimmed as pub-7's are. The 15 one-set runs are not made, and the routing numbers the main README publishes stay pub-7's.
+- bench/gate.json is unchanged. The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 19, 2026-11-26
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it and no held-out row was opened to write it.
+
+### Why
+
+Amendment 18's two counted runs, `gskills-home-paths` and `gskills-home-paths-all-sets`, were measured at commit 73949bb, and its single gate run passed. Review of the pull request then found that two of upstream-skill-sync's new paths are commands an agent types: step 1 lists `$GSKILLS_HOME/upgrade-diffs/` and step 5 runs `diff -ru $GSKILLS_HOME/skills/<skill> ...`. A default Claude Code or Codex install doesn't set `GSKILLS_HOME` in the agent's shell, so those commands would read `/upgrade-diffs/` and `/skills/<skill>`. Both now use `${GSKILLS_HOME:-$HOME/.gskills}`. That is skill body text the resolver indexes, and the change gate counts everything under skills/ as its input, so the change is measured again at the head that merges.
+
+### What is the same as Amendment 18's runs
+
+Every file under skills/ except skills/upstream-skill-sync/SKILL.md is byte for byte what it was at 73949bb, and so are sets.json, coverage/gbrain-skills.json, bench/gate.json and every row file under bench/rows and bench/routing. In upstream-skill-sync's SKILL.md only those two lines change.
+
+### Runs measured
+
+- One default-set counted run, labelled `gskills-home-paths-2`, with `--previous bench/results/page-layout-2`, and one counted run with all 15 optional sets (`--sets all`), labelled `gskills-home-paths-2-all-sets`, with `--previous bench/results/page-layout-2-all-sets`, each in all four setups with `--parity 40`. Both are made from one commit on this amendment's pull request branch that holds every change above, with nothing under skills/ changing after it.
+- GBrain v0.60.769.0 (commit 38831bb6), gstack commit 50cc296 and this repository's rows only, as in Amendment 18.
+- The decision is one `bun bench/gate.ts` run on `gskills-home-paths-2`, with `--sets-dir` naming `gskills-home-paths-2-all-sets`, against the baseline bench/gate.json names. If it refuses, these skills do not merge with this text.
+- The results are committed under bench/results/gskills-home-paths-2 and bench/results/gskills-home-paths-2-all-sets, slimmed as pub-7's are. Amendment 18's results stay committed as the record of the first measurement, and their receipts name 73949bb, which stays on this branch's history. They are not the gate's candidate.
+- bench/gate.json is unchanged and the published numbers stay pub-7's. The resolver uses no model, key or network, so these runs have no paid spend.
+## Amendment 20, 2026-11-26
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it and no held-out row was opened to write it.
+
+### Why
+
+GBrain's skill resolver for OpenClaw keeps a skill marked `audience: owner` in its frontmatter out of every turn that isn't in the agent owner's own sessions: it neither suggests nor pins it there. GBrain reads the line when it builds a catalog, from release 0.60.776.0. Fifteen gskills skills read the owner's mail, calendar, contacts or private pages, or run at the start of the owner's session, so they now carry that line. It sits under skills/, which the change gate counts as its input (Amendment 17), so the change is measured.
+
+### What changes
+
+1. **Catalog text.** One line, `audience: owner`, is added as the last line of the frontmatter of brain-export, catch-up, context-now, file-archive-ingestion, idea-miner, interview-prep, lesson-extractor, meeting-feedback-loop, meeting-gold-standard, meeting-signal-pass, message-enrichment, recall, slack-scan, stage-interview-prep and task-hygiene. Nothing else in any SKILL.md changes: no name, description, trigger or body text. GBrain's copies, sets.json and coverage/gbrain-skills.json are unchanged.
+2. **A public check.** The frontmatter check now fails a skill marked `proactive: session-start` that lacks `audience: owner`, and an `audience` line with any other value, with a test. The resolver doesn't read the checks.
+3. **No row changes.** No row, label, half or bar changes.
+4. **Tests that follow the files.** test/bench/prereg.test.ts records this file's new hash, and test/bench/recount.test.ts counts the per-row files the runs below add.
+
+### What the four measured setups do with the line
+
+The bench measures Claude Code and Codex, and neither passes an audience to the resolver, so an owner-marked skill is still ranked and suggested there on every build. On GBrain 0.60.776.0 a catalog built from a folder holding one owner-marked skill and one plain skill, for the claude-code and for the codex harness, recorded the mark on the owner-marked skill, and `gbrain skills resolve` with an invented request for it suggested it in both. GBrain v0.60.769.0, the build the runs below use, doesn't read the line at all, and it drops the frontmatter from the body text it indexes. So the counts are expected to match gskills-home-paths-2's exactly. A difference is reported as it is.
+
+### Runs measured
+
+- One default-set counted run, labelled `owner-only`, with `--previous bench/results/gskills-home-paths-2`, and one counted run with all 15 optional sets (`--sets all`), labelled `owner-only-all-sets`, with `--previous bench/results/gskills-home-paths-2-all-sets`, each in all four setups with `--parity 40`. The two previous runs are the newest counted runs on main (Amendment 19). Both runs are made from one commit on this amendment's pull request branch that holds every change above, with nothing under skills/ changing after it.
+- GBrain v0.60.769.0 (commit 38831bb6), the build of the change gate's baseline; gstack commit 50cc296; this repository's rows only (Amendment 4).
+- The decision is one `bun bench/gate.ts` run on `owner-only`, with `--sets-dir` naming `owner-only-all-sets`, against the baseline bench/gate.json names (pub-7 and pub-7-all-sets), together with each run's own 3-point check against the run its `--previous` names. If the gate refuses, these skills do not merge with this mark, and nothing else is measured under this amendment.
+- The results are committed under bench/results/owner-only and bench/results/owner-only-all-sets, slimmed as pub-7's are. The 15 one-set runs are not made, and the routing numbers the main README publishes stay pub-7's.
+- bench/gate.json is unchanged. The OpenClaw setups are not run: what the mark changes there is which turns see a skill, and the bench has no turn outside the owner's sessions. The resolver uses no model, key or network, so these runs have no paid spend.
+
+## Amendment 21, 2026-11-28
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it, and no held-out row was opened to write it: the row changes in item 3 were made by a helper that reported only line numbers and counts.
+
+This is a baseline reset under Amendment 13, item 2, of all three kinds at once: a re-copy of GBrain's skills, a new GBrain build for counted runs, and a dated row change.
+
+### Why
+
+gskills carries 21 skills copied unchanged from GBrain, until now from GBrain's v0.60.766.0 stable release. One of those copies, company-brainify's HISTORY-PURGE.md, stops the purge of an existing shared repository because it asks for an export list that only the new-team-brain path writes. GBrain fixed it, removed vendor names and private examples from its skill files, and marked six of the skills gskills copies `audience: owner`. All of that is in GBrain's v0.60.781.0, its newest stable release on this date. gskills copies the skills again from that release. Skill text is what the resolver ranks, so the copy is a counted input. In the same change, rows that were set aside earlier leave the bench (item 3), so the baseline is reset once for both.
+
+### What changes
+
+1. **Copied skill text.** Every GBrain-origin skill folder gskills carries is replaced byte for byte from GBrain v0.60.781.0 (commit 1c9e31a3), as `coverage/identity.ts` checks against a fresh clone of that tag. Thirteen files change, in twelve folders. The resolver indexes a skill's SKILL.md (its name, description, triggers and body), and these eleven SKILL.md files change: academic-verify, briefing, bulk-ingestion, cold-start, company-brainify, conversation-archive, daily-task-manager, daily-task-prep, meeting-ingestion, two-tier-extraction and voice-note-ingest. The other two files, book-mirror/routing-eval.jsonl and company-brainify/HISTORY-PURGE.md, are not indexed. The other nine copied folders are already identical to the tag. No skill of gskills' own changes, and sets.json and coverage/gbrain-skills.json are unchanged: GBrain v0.60.781.0 lists the same 76 skills, 50 kept and 26 moving.
+2. **Added files the resolver doesn't index.** Ten of GBrain's shared files, which the copied skills link to from their own folders, are added byte for byte from the same tag at the same relative paths: skills/_brain-filing-rules.md and nine files in skills/conventions/ (brain-first.md, cron-via-minions.md, cross-modal.yaml, model-routing.md, quality.md, regex-discipline.md, subagent-routing.md, test-before-bulk.md and untrusted-content.md). None of them is a SKILL.md. GBrain's catalog builder reads only files named SKILL.md (`src/core/skills/resolver/sources.ts`, the `name !== 'SKILL.md'` test in the directory walk), and the bench builds each catalog from the folders under skills/ that hold a SKILL.md (`listSkills` in bench/lib/skills.ts), so neither the catalog nor the bench reads them. They are still under skills/, which the change gate counts as its input, so they are part of this reset's commit.
+3. **Rows.** Line numbers are those at commit d23e31e.
+   - **Dropped by rule, 60 rows.** bench/rows/gbrain.jsonl lines 397-402 and 513-565 (59 rows; line 547 lies inside the second range) and bench/rows/no-skill.jsonl line 425. Lines 513-565 and no-skill.jsonl line 425 are requests written in the first person as an investor at a venture fund. Lines 397-402 and 547 were set aside by earlier review. Of the 59 gbrain.jsonl rows, 32 are held-out rows that need a skill, and 27 are development rows (26 need a skill, 1 needs none). The no-skill.jsonl row is a development row that needs no skill. No held-out request that needs no skill is dropped.
+   - **One name made fictional.** In bench/rows/gbrain.jsonl line 963 (id t1149, a held-out request that needs a skill), the one given name in the request text, which wasn't marked as invented, is replaced by a plainly fictional one. Its id, label, accepted skills, source, writer and half don't change.
+   - No other row is added, removed or relabelled, and no row's half changes.
+4. **What else the same pull request changes, which the bench doesn't read.** The installer places the ten shared files beside the skills, the identity check and the third-party notices cover them, the required GBrain release in gskills.json moves to v0.60.781.0, and the public checks, docs, CI and tests follow. None of these is read by bench/run.ts or changes a score. H' (Amendment 13, item 2) is therefore H plus items 1 to 3 and these files.
+5. **Tests that follow the files.** test/bench/prereg.test.ts records this file's new hash, and test/bench/recount.test.ts counts the per-row files the runs below add. The gate's tests that used pub-6 and pub-7 as their committed runs move to the new baseline: once the row files change, an older run's labels can only be read at the commit it recorded, and pub-7's (5cb61cab) was squash-merged and isn't on main. bench/recount.ts re-scores the earlier runs below under the remaining rows, and its Amendment 5 re-scoring of pub-1 leaves out, and counts, the rows this amendment drops instead of refusing.
+
+### How the reset is made
+
+1. **Close the old segment.** The last merged head, H, is main at 8bf210b. Its skills differ from those of owner-only, the newest counted run, only in scripts (skills/scratch-space/scripts/scratch-space.mjs and five files in skills/page-layout/scripts/), which the resolver doesn't read but the change gate counts. So H gets its own counted runs: one default-set run labelled `before-recopy`, with `--previous bench/results/owner-only`, and one with all 15 optional sets (`--sets all`) labelled `before-recopy-all-sets`, with `--previous bench/results/owner-only-all-sets`, each in all four setups with `--parity 40`, on GBrain v0.60.769.0 (commit 38831bb6), the old baseline's build, from a clean checkout of H. One `bun bench/gate.ts bench/results/before-recopy --sets-dir bench/results/before-recopy-all-sets` at H against pub-7 gives each install, setup and rate its rows away and row count, which are appended to bench/gate.json's `segments` as one segment of all 16 combinations.
+2. **Bridge.** One default-set counted run labelled `recopy-781` and one with all 15 optional sets (`--sets all`) labelled `recopy-781-all-sets`, each in all four setups with `--parity 40`, counted with `--first` (Amendment 14, item 3), because the rows and the build changed. Both are made from one commit on this amendment's pull request branch that holds every change in items 1 to 4, with nothing under skills/ changing after it, and the branch merges with a merge commit so that commit stays on main.
+   - **GBrain:** the newest release on GBrain's master branch when the first of the two runs starts, with both runs on that one build. When this was written that was v0.60.783.0 (commit 9972352d), a pre-release, and it changes nothing under skills/ or src/core/skills/ since v0.60.781.0. A newer release published before the runs start replaces it, and the receipts name the build.
+   - **gstack:** commit 50cc296, as for pub-7, installed in a scratch home. **Rows:** this repository's rows only (Amendment 4), after item 3.
+3. **Name the baseline.** bench/gate.json then names `recopy-781` and `recopy-781-all-sets` as the baseline, under this amendment, with no renames. Both must meet Amendment 13's conditions for a qualified baseline (all four setups, parity matched, a tagged GBrain release, committed held-out per-row results, and `bun bench/recount.ts` exiting 0).
+4. **Report the step.** `bun bench/recount.ts` prints, for each install and setup, right skill and a skill shown when none was needed for pub-7 (the old baseline) and for `before-recopy` (H), each re-scored on the rows that remain, beside `recopy-781`, with the paired change and its 95% interval on the same request ids. That movement is not charged to any change (Amendment 13), and it is reported in a section added below after the runs, as it comes out.
+
+### What the numbers decide
+
+The bridge runs become the change gate's fixed baseline for every later change until the next reset, and they feed the 2026-12-03 checkpoint (Amendment 13, item 4). A drop at the step isn't charged, but it is reported and stays on record, so a reset can't hide a slide. v0.60.783.0 is a pre-release, so these runs can't stand in for the launch gate, which needs a stable release.
+
+### What doesn't change
+
+No bar, set, sets.json, gskills skill text or coverage file changes. The routing numbers the main README publishes stay pub-7's, labelled with its build. The 15 one-set runs and the OpenClaw setups are not run. The resolver uses no model, key or network, so these runs have no paid spend: the planned paid cost is $0, so no interim look is needed.
+
+### Added after the counted runs, 2026-11-28
+
+Everything in this amendment above this heading is byte for byte what the bridge runs were counted under (commit 5ce6bc7). The runs went as planned, with no change of build or rows.
+
+1. **The old segment.** `before-recopy` and `before-recopy-all-sets` were counted at H (main at 8bf210b) on GBrain v0.60.769.0 (commit 38831bb6), with gstack 50cc296. Each passed its 3-point check against owner-only or owner-only-all-sets in all four setups, matched the CLI on all 40 parity rows per setup, and exited 3 because the release bars still fail, as every counted run so far has. Against pub-7, the change gate passed. On the default install, every setup was 0 rows away on both rates except Codex with gstack, which was 1 row closer to the bar on a skill shown when none was needed (-1 of 456). With every optional set, right skill was 1, 0, 1 and 2 rows away of 1107 (Claude Code, Claude Code with gstack, Codex, Codex with gstack), and a skill shown when none was needed was -1, 1, -1 and 1 of 456. Those 16 counts are the closed segment in bench/gate.json.
+2. **The bridge.** `recopy-781` and `recopy-781-all-sets` were counted with `--first` at commit 5ce6bc7 on GBrain v0.60.783.0 (commit 9972352d), still the newest release on GBrain's master branch when the first run started, with gstack 50cc296. Both matched the CLI on all 40 parity rows per setup and exited 3, for the release bars. bench/gate.json names them as the baseline.
+3. **The step.** `bun bench/recount.ts` exits 0 at the bridge's commit. On the 633 held-out rows that need a skill and the 456 that need none that remain (31 held-out rows of the earlier runs are left out as dropped), with paired 95% intervals on the same request ids:
+
+| Install and setup | Right skill, pub-7 | Right skill, before-recopy | Right skill, recopy-781 | Change from pub-7 | Shown when none, pub-7 | Shown when none, before-recopy | Shown when none, recopy-781 | Change from pub-7 |
+|---|---|---|---|---|---|---|---|---|
+| Default, Claude Code | 347 | 347 | 349 | +0.3 (-0.2 to 0.8) | 202 | 202 | 202 | +0.0 (-0.7 to 0.7) |
+| Default, Claude Code with gstack | 309 | 309 | 308 | -0.2 (-0.5 to 0.2) | 269 | 269 | 270 | +0.3 (-0.3 to 0.7) |
+| Default, Codex | 347 | 347 | 349 | +0.3 (-0.2 to 0.8) | 202 | 202 | 202 | +0.0 (-0.7 to 0.7) |
+| Default, Codex with gstack | 327 | 327 | 327 | +0.0 (-0.1 to 0.1) | 204 | 203 | 203 | -0.2 (-0.7 to 0.3) |
+| Every set, Claude Code | 684 | 682 | 681 | -0.3 (-0.7 to 0.1) | 227 | 226 | 226 | -0.2 (-1.0 to 0.6) |
+| Every set, Claude Code with gstack | 619 | 619 | 618 | -0.1 (-0.6 to 0.4) | 284 | 285 | 285 | +0.3 (-0.3 to 0.7) |
+| Every set, Codex | 684 | 682 | 681 | -0.3 (-0.7 to 0.1) | 227 | 226 | 226 | -0.2 (-1.0 to 0.6) |
+| Every set, Codex with gstack | 672 | 670 | 668 | -0.4 (-0.9 to 0.1) | 231 | 232 | 232 | +0.3 (-0.3 to 0.7) |
+
+Right skill counts are of 633 rows on the default install and 1076 with every set; shown-when-none counts are of 456, and lower is better. Changes are in points. Every interval includes zero: the re-copy and the newer build moved no rate by a detectable amount. Paired with before-recopy instead of pub-7, the largest change is -0.2 points (Codex with gstack, every set, right skill, -0.5 to 0.1). The full tables are in `bun bench/recount.ts`'s output.
+4. **Results.** The four runs are committed under bench/results, slimmed as pub-7's are. before-recopy and before-recopy-all-sets record their checkout's absolute paths, as the runner writes them, and their row files are read at commit 8bf210b.
+
+## Amendment 22, 2026-12-02
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No wording was tuned for it, and no held-out row was opened or scored to write it.
+
+This amendment sets the candidate `D`, frozen `g_skill`/`g_none` values, GBrain `v0.60.794.0` baseline reset, and direct held-out picker confirmation for the Thursday 2026-12-03 demotion checkpoint (Amendment 13, items 2 and 4).
+
+### Candidate `D` and frozen `g_skill` / `g_none`
+
+1. **Candidate `D = empty` (0 default skills moved to optional sets).** `skills/`, `sets.json`, `coverage/gbrain-skills.json`, and all row files stay unchanged. On GBrain `v0.60.794.0` (commit `54bee78af91a`, raising `PICKER_FULL_CATALOG_MAX` from 150 to 300 and restoring `BODY_CAP_BYTES` to 4 KB), all four default-install setups (`110`, `173`, `110`, and `172` indexed skills) remain in full-catalog picker mode. On development rows (`--half dev`, `n = 555` skill and `n = 421` no-skill at commit `f994029d58fe` with `gstack` `50cc296`), the `claude-haiku-5-5` picker already clears both bars across all four setups with zero shortfall (`83.4% / 78.6% / 86.7% / 83.8%` right skill; `4.5% / 3.8% / 5.7% / 3.8%` shown when none, upper 95% Wilson bounds `6.1%–8.3%`), and plain + frozen `g_skill`/`g_none` already has `0.0` shortfall at `D = empty` (`kept = 555 >= 351`, the scaled dev floor `ceil(555 * 400 / 633)` after Amendment 21's row cleanup). Leave-one-out and greedy demotion therefore stop at step 0 (`D = empty`, 0 moved rows).
+2. **Frozen `g_skill` and `g_none`.** Measured on GBrain `v0.60.794.0` (commit `54bee78af91a`), `claude-haiku-5-5`, `--half dev`, `gskills` `f994029d58fe`, and `gstack` `50cc296`, rounded down to 0.1 point against gskills per Amendment 8 (`floor((picker - plain) * 1000 / 555) / 10` for `g_skill`; `floor((plain - picker) * 1000 / 421) / 10` for `g_none`). Per Amendment 13 item 4, these credits apply only to the checkpoint GO/NO-GO decision and never count toward the launch gate.
+
+| Setup | Plain -> Picker right skill (of 555) | Frozen `g_skill` | Checkpoint threshold (`>= 70% - g_skill`) | Plain -> Picker shown when none (of 421) | Frozen `g_none` | Checkpoint threshold (`<= 20% + g_none`) |
+|---|---|---|---|---|---|---|
+| `claude-code` | 294 -> 463 | 30.4 pts | >= 39.6% | 188 -> 19 | 40.1 pts | <= 60.1% |
+| `claude-code+gstack` | 263 -> 436 | 31.1 pts | >= 38.9% | 243 -> 16 | 53.9 pts | <= 73.9% |
+| `codex` | 294 -> 481 | 33.6 pts | >= 36.4% | 188 -> 24 | 38.9 pts | <= 58.9% |
+| `codex+gstack` | 282 -> 465 | 32.9 pts | >= 37.1% | 188 -> 16 | 40.8 pts | <= 60.8% |
+
+### Counted runs on Thursday 2026-12-03
+
+All runs below are pinned to `gstack` `50cc296`, this repository's rows only, and a clean merged head `H` on `main` carrying this amendment with no subsequent changes to `skills/`, `sets.json`, `coverage/gbrain-skills.json`, or `bench/`.
+
+1. **Close the old `v0.60.783.0` segment (Amendment 13, item 2).** Run `before-checkpoint-794` (default, `--previous bench/results/recopy-781`) and `before-checkpoint-794-all-sets` (`--sets all`, `--previous bench/results/recopy-781-all-sets`) at `H` on GBrain `v0.60.783.0` (commit `9972352d`) with `--parity 40` ($0 API spend; only two non-indexed scripts changed under `skills/` since `5ce6bc7`: `skills/page-layout/scripts/copycheck.mjs` and `skills/upstream-skill-sync/scripts/merge.mjs`). Run `bun bench/gate.ts bench/results/before-checkpoint-794 --sets-dir bench/results/before-checkpoint-794-all-sets` against `recopy-781` and `recopy-781-all-sets`, and append all 16 combinations to `bench/gate.json`'s `segments`.
+2. **Baseline bridge and Amendment 13 item 4 checkpoint (plain resolver, $0 API spend).** Run `checkpoint-794` (default) and `checkpoint-794-all-sets` (`--sets all`) at `H` on GBrain `v0.60.794.0` (commit `54bee78af91a`) with `--first --parity 40`. Update `bench/gate.json` to name `checkpoint-794` and `checkpoint-794-all-sets` as the baseline (no renames) and report the uncharged step from `recopy-781` via `bun bench/recount.ts`.
+3. **Direct held-out picker confirmation (`claude-haiku-5-5`, planned paid API budget <= $10, expected ~$3.50, no half-N interim look needed under $500).** Immediately after the plain bridge runs on 2026-12-03, run one live `claude-haiku-5-5` picker pass on the exact same GBrain `v0.60.794.0` (commit `54bee78af91a`), `gstack` `50cc296`, and `H` catalogs across all four setups for both default (`110–173` indexed skills) and `--sets all` (`182–245` indexed skills), saving per-row outputs under `bench/results/checkpoint-794-picker` and `bench/results/checkpoint-794-picker-all-sets`. Saved outputs are verified by `bun bench/recount.ts`, kept outside `bench/gate.json` so the deterministic change gate stays unchanged, and record model id, prompt version, latency, timeout and fallback counts, prompt-cache hit rate, settled and ledger spend, and whether `v0.60.794.0` holds GBrain's `stable` tag at run time.
+
+### What the numbers decide
+
+- **Official Amendment 13 item 4 GO/NO-GO:** GO iff, on `checkpoint-794`'s held-out rows (`n = 633` skill, `n = 456` no-skill), every setup meets right skill `>= 70% - g_skill`, upper 95% Wilson shown-when-none `<= 20% + g_none`, kept size `>= 400` with `>= 1/3` task-list share, and `before-checkpoint-794` passes the change gate against `recopy-781` (including its 3-point check, testing the unchanged catalog at `H` on `v0.60.783.0` before the build reset). Otherwise NO-GO. Both raw bars (`70%` / `20%`) and threshold margins are reported side by side.
+- **Direct held-out picker confirmation:** Directly tests whether GBrain `v0.60.794.0` + `claude-haiku-5-5` meets bars 1 and 2 (`>= 70%` right-skill point estimate and `<= 20%` upper 95% Wilson shown-when-none) on held-out rows across all four setups for both default and `--sets all` (launch-gate qualification additionally requires GBrain's `stable` tag on `v0.60.794.0` at run time per Amendment 13 item 1).
+
+### What doesn't change
+
+No bar, skill text, `sets.json`, `coverage/gbrain-skills.json`, or row changes; main `README.md` stays on `pub-7` until a results pull request updates it; the 15 one-set runs and OpenClaw setups are not run; and the Thursday results pull request merges with a merge commit (`--merge`) so `H` stays in `main`'s history.
+## Amendment 23, 2026-12-03
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. It records wording choices made on development rows only, before any held-out row was scored for them.
+
+### Why
+
+Two default-set skills are updated and highlighted as featured skills: `book-mirror` moves from its monolithic v0.5.0 GBrain copy to a progressive-disclosure v0.7.0 layout (`SKILL.md` plus `references/01-trust-contract.md` and `references/02-quality-bar.md`) maintained in gskills, and `brainstorm-lsd` moves to v1.1.0 documenting GBrain v0.60.794.0's verified `gbrain lsd` / `gbrain brainstorm` flags, default exclusion of underscore atom folders (`atoms/_*`), and owner `holder=self` calibration with cold-start fallback. Because both `SKILL.md` files and `coverage/gbrain-skills.json` are counted inputs (`GATE_INPUTS` in `bench/lib/gate.ts`), the change is measured under the Amendment 13 change gate against the `checkpoint-794` baseline.
+
+### The wording choice, on development rows
+
+Each draft wording was run with `bun bench/run.ts --half dev --sets all` on GBrain 0.60.794.0 (commit `54bee78af91a`) and gstack `50cc296` against this repository's rows. Held-out rows were not scored for any wording. Counts below are right skill shown (of 555 default / 993 all-sets development requests that need a skill) / a skill shown (of 421 development requests that need none):
+
+| Catalog text | Default: Claude Code | Default: Claude Code + gstack | Default: Codex | Default: Codex + gstack | All-sets: Claude Code | All-sets: Claude Code + gstack | All-sets: Codex | All-sets: Codex + gstack |
+|---|---|---|---|---|---|---|---|---|
+| baseline on main (`5268869`, `checkpoint-794` dev) | 294 / 188 | 263 / 243 | 294 / 188 | 282 / 188 | 667 / 202 | 638 / 254 | 667 / 202 | 660 / 202 |
+| draft v1 (short 67-line `book-mirror` stub; `retired` repeated in `brainstorm-lsd` first 4 KB) | 291 / 188 | 261 / 242 | 291 / 188 | 281 / 192 | 668 / 202 | 638 / 255 | 668 / 202 | 661 / 204 |
+| draft v2 (expanded `book-mirror` with saving/decisions in first 4 KB; `culled` in `brainstorm-lsd`) | 292 / 189 | 261 / 242 | 292 / 189 | 280 / 193 | 667 / 202 | 639 / 255 | 667 / 202 | 658 / 204 |
+| chosen v3 (book-mirror domain prose in first 4 KB, Saving after 4 KB; brainstorm-lsd calibration section at end) | 293 / 189 | 261 / 243 | 293 / 189 | 279 / 189 | 666 / 201 | 637 / 254 | 666 / 201 | 659 / 203 |
+
+Draft v1 and v2 pushed `codex+gstack` default shown-when-none up by 4–5 dev rows because a short `book-mirror` body and generic layout/config words in its indexed first 4 KB boosted `book-mirror` on unrelated queries. Keeping the first 4 KB focused on book-mirror domain concepts and placing `brainstorm-lsd`'s GBrain 0.60.794.0 calibration section at the bottom cut that drift to +1 dev row while keeping all three featured skills at 100% on dev rows in Claude Code (`book-mirror` 3/3, `book-mirror-synthesis` 4/4, `brainstorm-lsd` 3/3). The text this amendment measures is the last row.
+
+### What changes
+
+1. **Catalog text.** `skills/book-mirror/SKILL.md` updates to v0.7.0 with companion files `skills/book-mirror/references/01-trust-contract.md` and `skills/book-mirror/references/02-quality-bar.md` (the resolver indexes only `SKILL.md`, not `references/`). `skills/brainstorm-lsd/SKILL.md` updates to v1.1.0, and `cases/brainstorm-lsd/contract-lines.json` is rebuilt to match it. No other skill changes, and `sets.json` is unchanged.
+2. **Kept-skills file.** `coverage/gbrain-skills.json` adds `maintained_in: "gskills"` and updates the reason text on `book-mirror`; no disposition changes, so GBrain's 50 kept skills are unchanged, while the file's SHA-256 in run receipts changes. `coverage/check.ts` and `coverage/identity.ts` recognize `maintained_in: "gskills"` so byte-identity checks continue enforcing exact copies for the remaining GBrain-origin skills.
+3. **Docs and checks.** `README.md` adds a `## Featured skills` section without touching `## What the routing bench measured`; `tools/jobs/jobs.json`, `tools/jobs/build.mjs`, `docs/jobs.md`, `docs/catalog.md`, `tools/check/allow.json`, and `CHANGELOG.md` update accordingly.
+4. **No row changes.** No row, label, half, or bar changes. `test/bench/prereg.test.ts` records this file's new hash, and `test/bench/recount.test.ts` updates the committed per-row file count for the two runs below.
+
+### Runs measured
+
+- One default-set counted run, labelled `featured-skills`, with `--previous bench/results/checkpoint-794`, and one counted run with all 15 optional sets (`--sets all`), labelled `featured-skills-all-sets`, with `--previous bench/results/checkpoint-794-all-sets`, each in all four setups with `--parity 40`. Both runs are made from one commit on this amendment's pull request branch that holds every change above, with nothing under `skills/`, `sets.json`, or `coverage/gbrain-skills.json` changing after it.
+- GBrain `v0.60.794.0` (commit `54bee78af91a`), the build of the change gate's baseline; gstack commit `50cc296` (`installed` mode); this repository's rows only (Amendment 4).
+- The decision is one `bun bench/gate.ts` run on `featured-skills`, with `--sets-dir` naming `featured-skills-all-sets`, against the baseline `bench/gate.json` names (`checkpoint-794` and `checkpoint-794-all-sets`), together with each run's own 3-point check against its `--previous` run (exit code != 4) and 40/40 CLI parity. If the gate refuses, the skill edits do not merge with this text.
+- The held-out per-row results, `results.json`, and `summary.md` of both runs are committed under `bench/results/featured-skills` and `bench/results/featured-skills-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are. The 15 one-set runs and OpenClaw setups are not run, `bench/gate.json` is unchanged, and the routing numbers in `README.md` stay `pub-7`'s. The resolver uses no model, key, or network, so these runs have $0 paid spend.
+
+## Amendment 24 (2026-12-03): re-measure featured skills after book-mirror reference review fixes
+
+Pre-landing review of the Amendment 23 featured-skills change identified six concrete issues in `skills/book-mirror/references/01-trust-contract.md` and `02-quality-bar.md`:
+
+1. Reader-derived atoms under `atoms/` lacked explicit `sensitivity: private` and `visibility: private` frontmatter markers needed for `brain-export` and sharing checks.
+2. Removing frontmatter files from `$WORK/chapters/` left non-contiguous EPUB spine prefixes (such as `003.txt`), misaligning Step 3b `retrieval/NNN.md` chapter tags against `gbrain book-mirror`'s 1..N chapter job numbers.
+3. The PDF extraction path did not create `$WORK` in shared setup, and its missing-`pdftotext` fallback pointed to `pdf-ingest`, which itself requires `pdftotext` and belongs to the optional `media` set.
+4. The EPUB extractor decoded XHTML bytes with `utf-8` replacement instead of honoring BOM and XML `encoding` declarations strictly, and fixed 3-digit filename padding broke alphabetical sort order past 999 spine items.
+5. Temporary `$WORK` directories holding extracted book text and private brain context had no cleanup step on successful delivery or `work_dir` field for resumes, and optional-set companions (`pdf-ingest`, `cross-modal-eval`) were linked without noting their optional sets.
+
+Because `skills/book-mirror/references/` sits inside `skills/`, editing those reference files invalidates the Amendment 23 runs measured at `95cc577` under `bench/lib/gate.ts`. This amendment records the second counted measurement after those fixes, alongside the accompanying documentation and jobs-generator updates (`README.md`, `tools/jobs/jobs.json`, `tools/jobs/build.mjs`, `docs/jobs.md`, `test/check/jobs.test.mjs`):
+
+- **Catalogs and GBrain build:** identical to Amendment 23 — GBrain `0.60.794.0` (`54bee78af91a`), installed `gstack` at `50cc29670097`, default set (54 skills, 50 kept GBrain skills) and every optional set (`--sets all`), across the four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), with `--parity 40`.
+- **Previous runs and gate baseline:** `--previous bench/results/checkpoint-794` and `--previous bench/results/checkpoint-794-all-sets`, gated by `bun bench/gate.ts` against `bench/gate.json` (Amendment 22).
+- **Results:** committed under `bench/results/featured-skills-2` and `bench/results/featured-skills-2-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are. Amendment 23's results (`bench/results/featured-skills` and `bench/results/featured-skills-all-sets`) stay committed as the record of the first measurement at `95cc577`, which stays on this branch's history. They are not the gate's candidate.
+- **No other bench files change:** `bench/gate.json`, held-out row files, and the `README.md` routing numbers stay unchanged.
+
+## Amendment 25 (2026-12-03): re-measure featured skills after Round 2 review fixes
+
+Round 2 review of the Amendment 24 tree (`1cce13e`) caught a security/data-loss issue in `skills/book-mirror/references/01-trust-contract.md` (`export WORK="${WORK:-$(mktemp -d)/$SLUG}"` paired with `rm -rf "$WORK"`, which could inherit and delete an unrelated shell `$WORK` directory) along with four smaller follow-ups:
+
+1. Switch the resume variable to `BOOK_MIRROR_WORK_DIR` in both `skills/book-mirror/SKILL.md` and `references/01-trust-contract.md`, and guard cleanup with a `$TMPDIR/*/$SLUG` non-symlink and `chapters/` directory check before `rm -rf`.
+2. Restore the parent-agent spend-approval rule, non-TTY exit-3 note, and deep-retrieval input-token cost note in `01-trust-contract.md`.
+3. Guard the chapter renumbering script against leftover `.renum-*.tmp` files from an interrupted pass and document recovery after a strict EPUB decoding failure.
+4. Support an optional `already_installed` override in `tools/jobs/jobs.json` / `tools/jobs/build.mjs` so `docs/jobs.md`'s `Already installed` line for `book-mirror` stays consistent with its GBrain bundled-copy skip note.
+
+Because this commit edits `skills/book-mirror/SKILL.md` and `references/01-trust-contract.md`, it records the final counted measurement for this change:
+
+- **Catalogs, GBrain build, and baseline:** identical to Amendments 23 and 24 — GBrain `0.60.794.0` (`54bee78af91a`), installed `gstack` at `50cc29670097`, default set and `--sets all`, across all four setups with `--parity 40`, gated against `bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets` (`bench/gate.json`, Amendment 22).
+- **Results:** committed under `bench/results/featured-skills-3` and `bench/results/featured-skills-3-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are. Earlier Amendment 23 and 24 results stay committed as the audit record of those heads; `featured-skills-3` is the gate candidate.
+
+
+
+
+## Amendment 26 (2026-12-03): re-measure featured skills after Pass 3 review fixes
+
+Pass 3 read-only review of the Amendment 25 tree (`c7209f5`) identified five security, privacy, and exit-status issues in `skills/book-mirror`'s companion guides (plus an unexported `WORK` wording fix in `skills/book-mirror/SKILL.md` and matching privacy/PDF updates in `02-quality-bar.md`). In addition, GBrain `0.60.794.0`'s resolver indexes `<skill>/references/*.md` headings as `refTriggers` (`src/core/skills/resolver/sources.ts`), causing `book-mirror`'s generic pipeline headings to compete with other skills; moving the two companion guides from `references/` to `sections/` (matching `tools/check/rules/contract-lines.mjs`) keeps progressive disclosure intact while stopping generic section titles from polluting resolver triggers:
+
+1. Canonicalize `$TMPDIR` and `$WORK` in both workspace setup and cleanup, verify owner and `0700` permissions plus a `.book-mirror-workspace` slug marker, reject empty/`/` temp roots and symlink/traversal paths, and fail closed instead of silently skipping cleanup or recreating a wiped resume workspace with `mkdir -p`.
+2. Require `visibility: private` and `sensitivity: private` on `media/books/<slug>-personalized.md` (alongside `validate: false`) and save any optional rendered PDF to a private user-only path outside `media/books/` (never committed beside shareable book notes, matching `book-mirror-synthesis`).
+3. Enforce per-member (`2 MiB` XML, `10 MiB` XHTML) and cumulative (`100 MiB`) expanded-size caps while streaming EPUB ZIP entries.
+4. Write `INDEX.tsv` atomically, clean partial chapter files on abort, and guard `cat "$WORK/INDEX.tsv"` with `&&` so a decode or size-limit failure never exits `0`.
+5. Export `WORK` in `skills/book-mirror/SKILL.md`'s Variables line, align its output-path and write-target wording with the private PDF path, and move the companion guides from `skills/book-mirror/references/` to `skills/book-mirror/sections/`. (Note: Amendment 24's historical header says "six concrete issues" for its five numbered items; prior amendment text is kept immutable.)
+
+Because this commit edits files under `skills/book-mirror/`, it records the final counted measurement for this change:
+
+- **Catalogs, GBrain build, and baseline:** identical to Amendments 23–25 — GBrain `0.60.794.0` (`54bee78af91a`), installed `gstack` at `50cc29670097`, default set and `--sets all`, across all four setups with `--parity 40`, gated against `bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets` (`bench/gate.json`, Amendment 22).
+- **Results:** committed under `bench/results/featured-skills-4` and `bench/results/featured-skills-4-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are. Earlier Amendment 23–25 results stay committed as the audit record of those heads; `featured-skills-4` is the gate candidate.
+
+## Amendment 27, 2026-12-04
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+### Why
+
+`skills/content-atom-extractor/SKILL.md` and `skills/content-atom-extractor/scripts/validate-atoms.mjs` are hardened with clearer safety guardrails and validator checks: the frontmatter description and top-of-file `Where it stops` section now state staging-first local card validation, reply-only zero-write restraint, one-time GBrain save confirmation with fact-extraction cost disclosure (without treating a first-turn save request as prior approval), paywall/teaser refusal without writing files, local-only draft suggestions that are never published, credential/secret redaction overriding verbatim quotes, and omitting `## Draft Angles` on `sensitivity: private` atoms while requiring `visibility: private` on private atoms and any run summary listing one. Because `skills/content-atom-extractor/SKILL.md` sits in `GATE_INPUTS` (`bench/lib/gate.ts`), the change is measured under the Amendment 13 change gate against the `checkpoint-794` baseline.
+
+### Development-half check
+
+Before committing this amendment, the updated skill was checked with `bun bench/run.ts --half dev --sets all` on GBrain `0.60.794.0` (commit `54bee78af91a`) and `gstack` `50cc29670097` against this repository's rows. Held-out rows were not scored. Counts below are right skill shown (of 555 default / 993 all-sets development requests that need a skill) / a skill shown (of 421 development requests that need none):
+
+| Catalog text | Default: Claude Code | Default: Claude Code + gstack | Default: Codex | Default: Codex + gstack | All-sets: Claude Code | All-sets: Claude Code + gstack | All-sets: Codex | All-sets: Codex + gstack |
+|---|---|---|---|---|---|---|---|---|
+| baseline on main (`cad7003`, `featured-skills-4` dev) | 294 / 189 | 262 / 243 | 294 / 189 | 282 / 187 | 667 / 201 | 638 / 254 | 667 / 201 | 660 / 202 |
+| updated `content-atom-extractor` | 294 / 191 | 262 / 244 | 294 / 191 | 282 / 190 | 666 / 203 | 637 / 255 | 666 / 203 | 660 / 204 |
+
+### What changes
+
+1. **Skill text and validator.** `skills/content-atom-extractor/SKILL.md` updates its description and body guardrails (keeping all 7 triggers unchanged), and `skills/content-atom-extractor/scripts/validate-atoms.mjs` preserves URL `#fragment` and quoted `#` values in frontmatter, recognizes `_extraction-*.md` run summaries without letting atom-marked files bypass validation, and requires `visibility: private` on run summaries in folders with private atoms. No other skill, `sets.json`, or `coverage/gbrain-skills.json` changes.
+2. **Generated metadata and tests.** `cases/content-atom-extractor/contract-lines.json` is rebuilt with the pinned runner's extractor, `tools/cases/cut-material.json` updates `content-atom-extractor`'s `SKILL.md` SHA-256 and line numbers, `docs/catalog.md` is regenerated with `node tools/catalog/build.mjs`, `test/skills/content-atom-extractor/content-atom-extractor.test.mjs` adds 5 validator edge-case tests, and `CHANGELOG.md` records the change under `Unreleased`.
+3. **No row, baseline, or README changes.** No row, label, half, bar, `bench/gate.json`, or `README.md` section changes. `test/bench/prereg.test.ts` records this file's new SHA-256, and `test/bench/recount.test.ts` updates the committed per-row file count for the two runs below.
+
+### Runs measured
+
+- One default-set counted run, labelled `content-atom-extractor-safety`, with `--previous bench/results/featured-skills-4`, and one counted run with all 15 optional sets (`--sets all`), labelled `content-atom-extractor-safety-all-sets`, with `--previous bench/results/featured-skills-4-all-sets`, each in all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`) with `--parity 40`. Both runs are made from one commit on this amendment's pull request branch that holds every change above, with nothing under `skills/`, `sets.json`, or `coverage/gbrain-skills.json` changing after it.
+- GBrain `v0.60.794.0` (commit `54bee78af91a`), the build of the change gate's baseline; `gstack` commit `50cc29670097` (`installed` mode); this repository's rows only (Amendment 4).
+- The decision is one `bun bench/gate.ts` run on `content-atom-extractor-safety`, with `--sets-dir` naming `content-atom-extractor-safety-all-sets`, against the baseline `bench/gate.json` names (`checkpoint-794` and `checkpoint-794-all-sets`, Amendment 22), together with each run's own 3-point check against its `--previous` run (exit code != 4) and 40/40 CLI parity. If the gate refuses, this change does not merge with this text.
+- The held-out per-row results, `results.json`, and `summary.md` of both runs are committed under `bench/results/content-atom-extractor-safety` and `bench/results/content-atom-extractor-safety-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are. The 15 one-set runs and OpenClaw setups are not run, `bench/gate.json` is unchanged, and the routing numbers in `README.md` stay `pub-7`'s. The resolver uses no model, key, or network, so these runs have $0 paid spend.
+
+## Amendment 28 (2026-12-04): re-measure content-atom-extractor after validator review fixes
+
+Pre-landing review of the Amendment 27 tree (`6ccd5df`) identified two blocking issues in `skills/content-atom-extractor/scripts/validate-atoms.mjs`:
+
+1. `frontmatter()` stripped double quotes but retained YAML single quotes (and did not unescape double-quoted `\"`), so a private atom or solo run summary written with `sensitivity: 'private'` missed the `=== "private"` privacy check.
+2. `validateFolder()` treated any non-empty `type` other than `atom` as a run summary even when atom markers (`atom_type` or `## The Atom`) were present or the type was a typo such as `type: atoms`, letting mistyped cards silently pass with `atoms: 0`.
+
+`validate-atoms.mjs` now parses both single-quoted (with `''` escapes) and double-quoted (with `\"` / `\\` escapes) frontmatter values, classifies a file as a run summary only when it carries no atom markers (`type: atom`, `atom_type`, or `## The Atom`) and either has `type: atom-extraction` or matches `_extraction*.md` with no `type`, and adds matching regression coverage in `test/skills/content-atom-extractor/content-atom-extractor.test.mjs`.
+
+`skills/content-atom-extractor/SKILL.md`, every other file under `skills/`, `cases/content-atom-extractor/contract-lines.json`, `tools/cases/cut-material.json`, `docs/catalog.md`, `sets.json`, `coverage/gbrain-skills.json`, `bench/gate.json`, and all row files are byte for byte identical to `83a3cde`. Because `skills/content-atom-extractor/scripts/validate-atoms.mjs` sits inside `GATE_INPUTS` (`skills/`), this amendment records the fresh counted measurement at the fixed head:
+
+- **Catalogs, GBrain build, and baseline:** identical to Amendment 27 — GBrain `v0.60.794.0` (`54bee78af91a`), installed `gstack` at `50cc29670097`, default set and `--sets all`, across all four setups with `--parity 40`, with `--previous bench/results/featured-skills-4` and `--previous bench/results/featured-skills-4-all-sets`, gated against `bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets` (`bench/gate.json`, Amendment 22).
+- **Results:** committed under `bench/results/content-atom-extractor-safety-2` and `bench/results/content-atom-extractor-safety-2-all-sets`, slimmed as `pub-7`'s and `checkpoint-794`'s are, with `test/bench/recount.test.ts` updated for the added per-row files. Amendment 27's results stay committed as the audit record of `83a3cde`; `content-atom-extractor-safety-2` is the gate candidate. The resolver does not index `scripts/`, so counts are expected to match Amendment 27 exactly; any difference is reported as it is.
+
+

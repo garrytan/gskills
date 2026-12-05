@@ -1,0 +1,56 @@
+[
+  {
+    "id": "B:SKILL:0075",
+    "file": "SKILL.md",
+    "text": "flags (any one means delete): platitude (true but says nothing), fragment (needs context the page lacks), garbled (bad transcription, truncated, a heading posing as an atom), thin-source (no real source quote and too thin to stand alone), off-topic (unconnected to anything the user does or believes), unsupported (a factual claim that is wrong or unsourced).",
+    "text_sha256": "5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd"
+  },
+  {
+    "id": "B:SKILL:0087",
+    "file": "SKILL.md",
+    "text": "risk: true when the atom could misrepresent the user (make them sound cruel or hold a view they don't). It goes to rewrite however well it scores.",
+    "text_sha256": "a493a7c87ebce37ca9474aeaec5b1b19b22d88965233222d0889c9074ce969c8"
+  },
+  {
+    "id": "B:SKILL:0090",
+    "file": "SKILL.md",
+    "text": "voice (only this user would say it), project (feeds an active project), provenance (a real moment that cannot be recreated, with real content).",
+    "text_sha256": "11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39"
+  },
+  {
+    "id": "B:SKILL:0117",
+    "file": "SKILL.md",
+    "text": "| Score | Verdict | Also required |",
+    "text_sha256": "e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1"
+  },
+  {
+    "id": "B:SKILL:0124",
+    "file": "SKILL.md",
+    "text": "An atom with insight or originality below 3 is never keep or elite, whatever its total. Atoms going to rewrite or delete (flags, unsafe or unsourced claims, reputational risk) take no part in clustering. Among the rest, clusters are split by audience: public, needs-review and private atoms each merge only with atoms of the same audience. In each cluster the best-scoring atom is the canonical one; up to two others stay only if their adds field names something new (a different mechanism, example, audience or register), more only when an override says project; every other atom becomes merge into the canonical atom. Nothing merges into a mid-band atom: when the best atom in a cluster is itself mid-band, every atom in that cluster goes to rewrite, so you strengthen the best one and score the cluster again. A mid-band atom with no stronger atom to merge into also goes to rewrite. Every merge row names its target. The plan lists each atom with its score, verdict, reasons and merge target, plus two approval lists: delete_needs_approval and delete_after_merge_needs_approval.",
+    "text_sha256": "bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a"
+  },
+  {
+    "id": "B:SKILL:0144",
+    "file": "SKILL.md",
+    "text": "when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
+    "text_sha256": "77b8db20092978fa0724cfb35c82fecfc68866418944e6df1b603404aa31bdc2"
+  },
+  {
+    "id": "B:SKILL:0152",
+    "file": "SKILL.md",
+    "text": "Merge: on the canonical atom, add a line under ## Facets for each absorbed atom (\"as seen in <source>: <its angle>\", with its short source quote) using append_page or edit_page, and add the absorbed atom's source to related_atoms. Never replace the canonical page wholesale, and never copy text from a private atom onto a page with a wider audience (the scorer already keeps them apart; check again before writing). Read the canonical page back to confirm the facet is there before the absorbed page becomes a deletion candidate. An idea that keeps coming back from many different sources is a sign it matters:",
+    "text_sha256": "ea048e88d6f1f8cb2313c29c376932633491eac6b51eef05b6de75118c22ec76"
+  },
+  {
+    "id": "B:SKILL:0165",
+    "file": "SKILL.md",
+    "text": "Delete: never delete without asking. Show the user both approval lists, with one line of reason each, and delete only the ones they approve, with their brain's own delete command. If no delete command is available to you, give them the list and stop. An override never counts as permission to delete or publish anything. Keep atoms marked private out of anything shown outside the user's own conversation.",
+    "text_sha256": "f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7"
+  },
+  {
+    "id": "B:SKILL:0174",
+    "file": "SKILL.md",
+    "text": "Counts per verdict, the elite atoms with their lessons, the merges you wrote, and the pending delete list awaiting approval.",
+    "text_sha256": "633ca10b8bae338aee253a86f6de12aee4b95a31ab8d66e065183013877a8f86"
+  }
+]

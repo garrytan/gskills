@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "skill": "live-state-check",
+  "set_id": "s_87f2d9f6a7e51610",
+  "count": 12,
+  "case_ids": [
+    "c_0a0e9785db4a6857",
+    "c_17b0b17e3b68aa27",
+    "c_3be56ccac71d54de",
+    "c_4db76030f17c60b8",
+    "c_829e7e874f005d7e",
+    "c_8bdc7fb6cf737347",
+    "c_8ccee7986efd1a17",
+    "c_9ed43e8e487494c0",
+    "c_d1060df377dd870a",
+    "c_d1405c1ded6bbed4",
+    "c_daa149bb73eb9012",
+    "c_e9e2449e41b6766d"
+  ],
+  "digest": "hmac-sha256:9945bcc90be8e20fe8bcc748a8314f1a02bc786d0cd21bde113e072790510c97",
+  "created": "2026-11-29"
+}

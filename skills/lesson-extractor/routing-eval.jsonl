@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/lesson-extractor. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"turn my advice into posts","expected_skill":"lesson-extractor"}
+{"intent":"lessons from my mentoring sessions","expected_skill":"lesson-extractor"}
+{"intent":"anonymised lesson posts","expected_skill":"lesson-extractor"}
+{"intent":"what lessons from my meetings could I share","expected_skill":"lesson-extractor"}
+{"intent":"lesson posts from my coaching notes","expected_skill":"lesson-extractor"}
+{"intent":"is a tomato a fruit","expected_skill":null}

@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "about": "What tools/cases/cut.mjs treats as script material in each Phase 1 skill with scripts: the lines (or one sentence of a line) whose only content is how to run a script or what its output means. text-only removes them, tools-only adds them to the core text. A contract line is never removed, so none is listed here. kept_references lists every line text-only keeps that still names a removed script, its flags or its output, and why it stays. Line numbers are for the SKILL.md whose sha256 is given; the cut refuses any other.",
+  "skills": {
+    "task-hygiene": {
+      "skill_md_sha256": "92d95c10b7b3577ece72e857760ea31d68ede9952a257af51fe24c9ea9645cf8",
+      "material": [
+        {
+          "lines": "48-51",
+          "why": "the code block that runs scripts/audit.mjs"
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 53,
+          "why": "contract line 53 to 58: what audit.mjs prints, starting \"It prints\""
+        }
+      ]
+    },
+    "atom-keep-delete": {
+      "skill_md_sha256": "925f744069e91d420337198552d64a756d7c117644b751b962d4952b57fbab99",
+      "material": [
+        {
+          "lines": "95",
+          "why": "the scorer's input: \"Write one JSON array for the batch:\""
+        },
+        {
+          "lines": "97-107",
+          "why": "the code block holding an example of the scorer's input"
+        },
+        {
+          "lines": "109-112",
+          "why": "the code block that runs scripts/score.mjs"
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 93,
+          "why": "heading \"4. Run the scorer\"; every heading is kept"
+        },
+        {
+          "line": 136,
+          "why": "contract line 124 to 139: \"The plan lists each atom ...\" describes the scorer's output"
+        },
+        {
+          "line": 157,
+          "why": "contract line 152 to 160: \"the scorer already keeps them apart\""
+        }
+      ]
+    },
+    "catch-up": {
+      "skill_md_sha256": "ea681beee61bffb7534e01244947079854500bde9f7241c0e26ad0b7538868a4",
+      "material": [
+        {
+          "lines": "43-46",
+          "why": "the code block that runs scripts/since.mjs"
+        },
+        {
+          "lines": "48",
+          "why": "\"Run it from the folder gskills installed this skill into. It prints JSON:\""
+        },
+        {
+          "lines": "50-51",
+          "why": "the script's output fields level, last_seen, away_hours and first_run"
+        },
+        {
+          "lines": "54-55",
+          "why": "the script's output field calendar"
+        },
+        {
+          "lines": "59",
+          "why": "the script's output field weekly_due"
+        },
+        {
+          "line": 107,
+          "text": " Then",
+          "why": "the first word of the sentence that runs since.mjs --weekly-done"
+        },
+        {
+          "lines": "108",
+          "why": "the rest of that sentence: \"record it: node skills/catch-up/scripts/since.mjs --weekly-done.\""
+        },
+        {
+          "lines": "130-131",
+          "why": "table rows for the script's statuses calendar.status: none and changed.status: more"
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 52,
+          "why": "contract line 52 to 53: the script's output field waiting"
+        },
+        {
+          "line": 56,
+          "why": "contract line 56 to 58: the script's output field changed"
+        },
+        {
+          "line": 80,
+          "why": "contract line 78 to 80: \"then run the script again with --peek\""
+        },
+        {
+          "line": 105,
+          "why": "numbered step 5 names the script's output field weekly_due"
+        },
+        {
+          "line": 125,
+          "why": "the header row \"What the script says\" of a table whose rows 127 to 129 are contract lines"
+        },
+        {
+          "line": 127,
+          "why": "contract line: the script's status waiting.status: not-connected"
+        },
+        {
+          "line": 128,
+          "why": "contract line: the script's status waiting.status: partial"
+        },
+        {
+          "line": 129,
+          "why": "contract line: the script's status unreadable"
+        }
+      ]
+    },
+    "content-atom-extractor": {
+      "skill_md_sha256": "d183b43f997736cba9d30afdfe567c4ed97cc84419be5fcee542990a356db91f",
+      "material": [
+        {
+          "lines": "100",
+          "why": "numbered step 6, \"Validate the staging folder:\", which only introduces the script"
+        },
+        {
+          "lines": "102-104",
+          "why": "the code block that runs scripts/validate-atoms.mjs"
+        },
+        {
+          "lines": "106-111",
+          "why": "what validate-atoms.mjs fails and warns on, ending \"Fix and re-run.\""
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 125,
+          "why": "numbered step 7 and contract line 113 to 129: \"store each passing file\" means each file the script passed"
+        }
+      ]
+    },
+    "file-archive-ingestion": {
+      "skill_md_sha256": "49362e051097b0c0536cf7bff944d1e2205cfe909ce8b22b53b4af1127e9e72e",
+      "material": [
+        {
+          "line": 63,
+          "text": "Point the crawler at a folder on disk (for a cloud account, use its desktop sync folder or an export the user downloaded). ",
+          "why": "the sentence that says where to point scripts/crawl.mjs"
+        },
+        {
+          "lines": "65-67",
+          "why": "the code block that runs scripts/crawl.mjs"
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 69,
+          "why": "contract line 69: what crawl.mjs writes, starting \"It writes\", with its flags --max-mb and --max-depth"
+        }
+      ]
+    },
+    "brain-librarian": {
+      "skill_md_sha256": "ead5d2d44b514451481e8ea5eeef461ed2074c550626aaaeeaf14191063e2ccc",
+      "material": [
+        {
+          "lines": "30-35",
+          "why": "the code block that runs scripts/librarian.mjs"
+        }
+      ],
+      "kept_references": [
+        {
+          "line": 28,
+          "why": "heading \"Run it\"; every heading is kept"
+        },
+        {
+          "line": 37,
+          "why": "contract line 37: the script's flags and exit codes, starting \"It reads\""
+        },
+        {
+          "line": 41,
+          "why": "contract line 41: \"With --fix it commits exactly those Markdown files\""
+        },
+        {
+          "line": 42,
+          "why": "numbered check 2 describes the sync the agent can run itself and names --fix in passing"
+        },
+        {
+          "line": 43,
+          "why": "numbered check 3 names --taxonomy in passing"
+        }
+      ]
+    }
+  }
+}

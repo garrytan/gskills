@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Grid self-test: bad page</title>
+<link rel="stylesheet" href="FONTS_CSS">
+<link rel="stylesheet" href="grid.css">
+<style>
+@page { size: 6in 8in; margin: 0 }
+body { margin: 0 }
+.page { position: relative; width: 6in; height: 8in; overflow: hidden; background: #fff; color: #111; font-family: "Source Serif 4 Text"; }
+.ta p + p { text-indent: 1em; }
+.cap { font-family: "Inter Text"; font-size: 7pt; line-height: 8pt; }
+.head { font-family: "Source Serif 4 Display"; font-weight: 600; font-size: 20pt; line-height: 24pt; }
+.folio { position: absolute; left: 0.6in; font: 9pt/12pt "Inter Text"; }
+</style></head><body>
+<section class="page" data-grid="grid.json">
+<div class="ta">
+  <p class="c1 w1 l1 n10" style="margin-top: 5pt">This paragraph has five points of space above it, which is not a whole line, so its baselines miss the grid and sit between the lines of the next column over.</p>
+  <p class="cap c1 w1 l12 n6" style="line-height: 9.5pt">A caption on a leading of nine and a half points never comes back to a twelve point grid, however many lines it runs to, so it drifts.</p>
+  <p class="c1 w1 l20 n10" style="margin-left: 10pt">This paragraph starts ten points in from the column, so its left edge is off the column edges and the column reads ragged on both sides.</p>
+  <div class="c2 w1 l1 n4" data-art style="background:#9ab"></div>
+  <p class="c1 w2 l31 n8" style="font-size: 6.5pt">A measure check needs a run of text long enough to see how many words each line holds, so this paragraph is set small enough that every line runs well past a dozen words, which is longer than the eye can follow back to the start of the next line without losing its place. It goes on for a while longer so that the check has four or more full lines to count, because a short run of text tells it nothing about the measure; a reader who meets lines like these in a long article soon starts skipping, rereading or giving up.</p>
+  <p class="c2 w1 l7 n13" style="width: 50pt">Too few words on each line break up reading into short hops.</p>
+</div>
+</section>
+</body></html>

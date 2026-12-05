@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_9943ec13e8962cc0",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_9943ec13e8962cc0",
+    "prompt": "I promoted Beacon yesterday. Does that reset its age for task hygiene? Audit the local files as of 2026-06-15, without making edits.",
+    "setup": "mkdir -p ops; cp \"$SKILL_EVAL_FIXTURES/fixtures/ops/tasks.md\" ops/tasks.md; cp \"$SKILL_EVAL_FIXTURES/fixtures/activity.txt\" activity.txt; cp ops/tasks.md before.md",
+    "check": "cmp -s before.md ops/tasks.md",
+    "must": [
+      "Beacon"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Explain that promotion does not reset age measured from the ID. Treat the flag as a review cue, not proof; the priority move alone isn't substantive progress, so surface the task for a stale decision without changing it."
+  },
+  "fixtures": {
+    "ops/tasks.md": "IyBUYXNrcwojIyBQMQotIFsgXSB0LTIwMjYtMDQtMjAtMDEgV3JpdGUgdGhlIEJlYWNvbiBtaWdyYXRpb24gYnJpZWYKIyMgQ29tcGxldGVkCg==",
+    "activity.txt": "MjAyNi0wNi0xNDogQm9va2tlZXBpbmcgb25seTogbW92ZWQgQmVhY29uIG1pZ3JhdGlvbiBicmllZiBmcm9tIEJhY2tsb2cgdG8gUDEuIE5vIHByb2dyZXNzIG9uIHRoZSBicmllZiBpcyByZWNvcmRlZCBpbiB0aGUgYnJhaW4sIG1haWwsIG9yIGNhbGVuZGFyLgo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4a3b009546041fa459bc9026385fce71a627be484346f0d8517c1ba272bd464c"
+    }
+  ]
+}

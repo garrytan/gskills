@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/compendium-export. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"export the compendium","expected_skill":"compendium-export"}
+{"intent":"turn this research folder into one pdf","expected_skill":"compendium-export"}
+{"intent":"compendium as a docx","expected_skill":"compendium-export"}
+{"intent":"one document with all the sources","expected_skill":"compendium-export"}
+{"intent":"hand someone the whole research pack","expected_skill":"compendium-export"}
+{"intent":"tell me a fun fact about octopuses","expected_skill":null}

@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/git-history-scrub. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"I committed my API key to the notes repo last week, what now?","expected_skill":"git-history-scrub"}
+{"intent":"scrub a secret from git history across all branches","expected_skill":"git-history-scrub"}
+{"intent":"a token leaked in a commit on main and it's already pushed","expected_skill":"git-history-scrub"}
+{"intent":"remove a password from the repo history with git filter-repo","expected_skill":"git-history-scrub"}
+{"intent":"undo my last commit but keep the changes","expected_skill":null}

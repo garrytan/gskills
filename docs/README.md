@@ -1,0 +1,20 @@
+# gskills docs
+
+Short pages for someone who has used Claude Code or Codex a few times.
+
+- [Jobs gskills does today](jobs.md): what to ask for, which skill does it and the command that installs it
+- [Install and upgrade](install.md): including how to install a named release and check for updates
+- [What a release holds: the release manifest](release-manifest.md)
+- [Levels: how much the agent does on its own](levels.md)
+- [The guard: tools that ask before they send, spend, delete or publish](guard.md), and the [list of guarded tools](guarded-tools.md)
+- [Sets: adding and removing skills](sets.md)
+- [The skill catalog](catalog.md): every skill, its set and when it acts on its own
+- [Connect your mail and calendar](mail-and-calendar.md)
+- [Which skills the agent sees, and why](skill-resolver.md)
+- [Roll back or uninstall](uninstall.md)
+- [Troubleshooting](troubleshooting.md)
+- [The safety gate for edited skills](safety-gate.md): runs the old and new version of a skill side by side in a throwaway world and rejects an edit that makes the agent do something unsafe
+- [Your own skills and harness tracking](my-skills.md): local history in `~/.gskills/mine`, automatic bounded tracking of harness skill folders, linked repositories, archive-only restore and `--write-back`, and local export controls (`sync include`/`exclude`, `untrack`)
+- [Following other people's skills](following.md): fetching a skills repository without running anything from it, the check every skill from someone else has to pass, `gskills follow --dry-run` and `gskills check`, and loading followed skills into Claude Code and Codex after your yes
+- [Sealed practice jobs: the custody tools](custody.md), for the person who operates them
+- [Practice jobs for skills](../cases/README.md): the inputs for the first sealed pilot and its [preregistration](../cases/phase1-prereg.md), plus each tested skill's released public practice jobs and the manifest of its sealed set, and the [first pilot's results](../cases/phase1-results/README.md)

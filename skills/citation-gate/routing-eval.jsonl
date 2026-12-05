@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/citation-gate. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"use the citation gate while you research this market report","expected_skill":"citation-gate"}
+{"intent":"cite every source as you go in this competitor brief","expected_skill":"citation-gate"}
+{"intent":"track citations while you research the history of the protocol","expected_skill":"citation-gate"}
+{"intent":"register sources as you research the competitor landscape","expected_skill":"citation-gate"}
+{"intent":"format my bibliography in APA","expected_skill":null}

@@ -1,0 +1,8 @@
+#!/bin/sh
+':' //; command -v bun >/dev/null 2>&1 || { printf '%s\n' 'gskills: error GSKILLS_BUN_MISSING' '  What failed:   Bun is not installed. The gskills installer runs on Bun.' '  Fix:           curl -fsSL https://bun.sh/install | bash   (then open a new terminal)' '  Recovery:      Nothing was changed. Run the fix, then run the installer again.' '  Changes made:  none. Safe to retry unchanged: up to 3 times.' '  Docs:          https://github.com/garrytan/gskills/blob/main/lib/install/ERRORS.md#gskills_bun_missing' >&2; exit 1; }; GSKILLS_BUN_CONFIG=/dev/null; case "${OSTYPE:-}" in msys*|cygwin*) if command -v cygpath >/dev/null 2>&1; then GSKILLS_BUN_CONFIG=NUL; fi ;; esac; exec bun --no-env-file --config="${GSKILLS_BUN_CONFIG:-/dev/null}" "$0" "$@"
+// The line above lets "sh install.mjs" check for Bun before anything runs.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { install } from './lib/install/main.mjs';
+
+process.exitCode = await install(process.argv.slice(2), { srcDir: path.dirname(fileURLToPath(import.meta.url)) });

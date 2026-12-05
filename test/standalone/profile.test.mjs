@@ -1,0 +1,614 @@
+import { expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { gskillsPaths, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { resolverRuntime } from '../../lib/install/resolver.mjs';
+import { commitAll, configSnapshot, fireHook, gskills, install, jsonError, makeEnv, publish, readJson, REPO, shimBin, testDir, whichReal } from '../install/helpers.mjs';
+
+setDefaultTimeout(60_000);
+
+function machine(label) {
+  const root = testDir(label);
+  const shim = shimBin(root, {
+    claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test/install/stand-ins/claude.mjs')) + ' "$@"',
+    codex: 'echo "codex-cli 0.170.0"',
+  });
+  for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) fs.symlinkSync(bin, path.join(shim, name));
+  const env = makeEnv(root, { PATH: shim, GSKILLS_STATE_ROOT: path.join(root, 'resolver') });
+  return { root, shim, env, paths: gskillsPaths(env) };
+}
+
+test('a copy install indexes and routes every standalone skill without GBrain or dependencies', async () => {
+  const { env, paths } = machine('standalone');
+  const result = install(REPO, ['--yes'], env);
+  expect(result.status, result.out).toBe(0);
+  expect(result.out).toContain('64 brain-backed skills');
+  expect(result.out).toContain('Codex /hooks');
+  const state = readJson(paths.state);
+  expect(state.install_profile).toBe('standalone');
+  expect(state.gskills_version).toBe('1.0.0');
+  for (const doc of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    const expected = fs.readFileSync(path.join(REPO, doc), 'utf8');
+    expect(fs.readFileSync(path.join(paths.app, doc), 'utf8')).toBe(expected);
+    expect(fs.readFileSync(path.join(paths.marketplace, 'plugins', 'gsk', doc), 'utf8')).toBe(expected);
+  }
+  expect(fs.existsSync(path.join(paths.app, 'node_modules'))).toBe(false);
+  expect(fs.existsSync(paths.gbrainDir)).toBe(false);
+  const modes = readJson(path.join(paths.app, 'brain-modes.json')).skills;
+  const names = Object.keys(modes).filter((n) => modes[n].brain_mode === 'none').sort();
+  expect(names).toHaveLength(62);
+  expect(Object.keys(state.skills).sort()).toEqual(names);
+  const runtime = resolverRuntime(paths, state, env);
+  const { catalogStatus, resolveSkills } = await import(path.join(paths.app, 'lib/core/resolver.js'));
+  for (const [harness, { catalog }] of Object.entries(state.harnesses)) {
+    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(62);
+    for (const name of names) {
+      const { output } = await resolveSkills({ message: 'Use /' + name, harness }, { runtime, catalogs: [catalog], router: false });
+      expect(output.suggestions.map((s) => s.id), name).toContain(harness === 'codex' ? name : 'gsk:' + name);
+    }
+  }
+  const config = () => readJson(path.join(env.GSKILLS_STATE_ROOT, 'config.json')).skills.resolver;
+  expect(config().pins['codex-user'].map((p) => p.name)).toEqual(['live-state-check', 'tool-loop-breaker']);
+  expect(gskills(['level', '0'], env).status).toBe(0);
+  expect(config().pins['codex-user']).toEqual([]);
+  const rebuilt = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], env);
+  expect(rebuilt.status, rebuilt.out).toBe(0);
+  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(62);
+  const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
+  for (const rt of ['bun', 'node']) {
+    const command = rt === 'bun' ? hook : ['node', shellQuote(path.join(paths.app, 'hooks/gskills-hook.mjs')), 'user-prompt --harness codex'].join(' ');
+    const got = fireHook(command, env, { prompt: 'Make a quote card using /quote-card', session_id: rt, cwd: paths.home });
+    expect(got.json?.hookSpecificOutput?.additionalContext, rt).toContain('id: "quote-card"');
+  }
+  expect(fs.existsSync(path.join(env.GSKILLS_STATE_ROOT, 'skill-surfaced.json'))).toBe(true);
+  const [{ matcher, hooks }] = readJson(paths.claudeSettings).hooks.PostToolUse;
+  expect(matcher).toBe('Skill');
+  expect(hooks[0].command).toContain('--no-env-file');
+  expect(fireHook(hooks[0].command, env, { hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:quote-card' } }).status).toBe(0);
+  expect(fs.existsSync(path.join(env.GSKILLS_STATE_ROOT, 'skill-activated.json'))).toBe(true);
+  expect(install(REPO, ['--yes'], env).out).not.toContain('it moved');
+});
+
+test('a binary alone never links; linking a configured brain unlocks the full profile', () => {
+  const { env, shim, paths } = machine('link');
+  const gb = path.join(shim, 'gbrain');
+  fs.writeFileSync(gb, '#!/bin/sh\nexit 44\n', { mode: 0o755 });
+  const args = ['--yes', '--harness', 'codex'];
+  expect(install(REPO, args, env).status).toBe(0);
+  const before = fs.readFileSync(paths.state, 'utf8');
+  for (const extra of [[], ['--dry-run']]) expect(gskills(['link-brain', ...extra], env).out).toContain('gbrain init');
+  expect(fs.readFileSync(paths.state, 'utf8')).toBe(before);
+  writeJson(paths.gbrainConfig, { engine: 'pglite' });
+  fs.writeFileSync(gb, '#!/bin/sh\ncase "$1" in --version) echo "99.0.0";; setup) echo \'{"skill_resolver":{"mode":"on","status":"ready"}}\';; config) [ "$2" != get ] || exit 1;; esac\n');
+  expect(gskills(['link-brain', '--dry-run'], env).status).toBe(0);
+  expect(fs.readFileSync(paths.state, 'utf8')).toBe(before);
+  const linked = gskills(['--json', 'link-brain', '--yes'], env);
+  expect(linked.status, linked.out).toBe(0);
+  expect(linked.out).not.toContain('it moved');
+  expect(readJson(paths.state)).toMatchObject({ install_profile: 'gbrain', resolver_state_root: paths.gbrainDir });
+  expect(Object.keys(readJson(paths.state).skills)).toHaveLength(126);
+  const moved = paths.gbrainHome + '-moved';
+  fs.renameSync(paths.gbrainHome, moved);
+  const relinked = gskills(['--json', 'link-brain'], { ...env, GBRAIN_HOME: moved });
+  expect(relinked.status, relinked.out).toBe(0);
+  expect(readJson(paths.state).resolver_state_root).toBe(path.join(moved, '.gbrain'));
+});
+
+test('explicit set selection and followed Codex skills use the local index', async () => {
+  const { env, paths, root } = machine('local-follow');
+  const selected = install(REPO, ['--set', 'writing', '--harness', 'codex'], env);
+  expect(selected.status, selected.out).toBe(0);
+  const state = readJson(paths.state);
+  expect(state.sets).toEqual(['default', 'writing']);
+  const modes = readJson(path.join(REPO, 'brain-modes.json')).skills;
+  const sets = readJson(path.join(REPO, 'sets.json')).sets;
+  expect(Object.keys(state.skills).sort()).toEqual([...sets.default.skills, ...sets.writing.skills].filter((n) => modes[n].brain_mode === 'none').sort());
+  const upgrade = install(REPO, ['--set', 'coding', '--harness', 'codex'], env);
+  expect(upgrade.status, upgrade.out).toBe(0);
+  expect(readJson(paths.state).sets.sort()).toEqual(['coding', 'default', 'writing']);
+  const src = path.join(root, 'source'), dir = path.join(src, 'skills', 'fold-napkins');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: fold-napkins\ndescription: Fold cloth napkins for a table setting.\n---\n\nFold each napkin twice.\n');
+  commitAll(src);
+  const preview = gskills(['follow', src, '--dry-run', '--json'], env);
+  const review = JSON.parse(preview.stdout);
+  const { followCommand } = await import(path.join(paths.app, 'lib/follow/commands.mjs'));
+  const exit = await followCommand([src, '--confirm', review.digest], { env, log: () => {}, terminal: { isTTY: true, ask: async () => 'yes' } });
+  expect(exit).toBe(0);
+  const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
+  expect(fireHook(hook, env, { prompt: 'Use /fold-napkins to fold cloth napkins' }).json?.hookSpecificOutput.additionalContext).toContain('id: "fold-napkins"');
+  const config = path.join(state.resolver_state_root, 'config.json');
+  const doc = readJson(config);
+  doc.skills.resolver.router = true;
+  writeJson(config, doc);
+  expect(fireHook(hook, env, { prompt: 'Use /fold-napkins' }).json?.hookSpecificOutput.additionalContext ?? '').not.toContain('fold-napkins');
+  expect(fs.existsSync(paths.gbrainDir)).toBe(false);
+});
+
+test('uninstall clears its default resolver and saves edited settings', () => {
+  const { env, paths } = machine('local-uninstall');
+  delete env.GSKILLS_STATE_ROOT;
+  expect(install(REPO, ['--harness', 'codex', '--yes'], env).status).toBe(0);
+  const config = path.join(paths.gskills, 'config.json');
+  const edited = { ...readJson(config), user_setting: true };
+  writeJson(config, edited);
+  fs.mkdirSync(path.join(paths.gskills, 'skill-index', 'another-catalog'));
+  const r = gskills(['uninstall', '--yes'], env);
+  expect(r.status, r.out).toBe(0);
+  expect(fs.existsSync(config)).toBe(false);
+  expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'codex-user'))).toBe(false);
+  expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'another-catalog'))).toBe(true);
+  const saved = fs.readdirSync(paths.home).find((n) => n.startsWith('gskills-kept-'));
+  expect(readJson(path.join(paths.home, saved, 'config.json'))).toEqual(edited);
+});
+
+for (const harness of ['claude-code', 'codex']) {
+  test('standalone ' + harness + ': check --installed verifies all 62 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
+    const { env, paths, root } = machine('standalone-check-' + harness);
+    const inst = install(REPO, ['--yes', '--harness', harness], env);
+    expect(inst.status, inst.out).toBe(0);
+
+    // 1. Clean standalone install scans exact 62 bundled skills, 0 refused, 0 path warnings.
+    const clean = gskills(['check', '--installed', '--json'], env);
+    expect(clean.status, clean.out).toBe(0);
+    const cleanJson = JSON.parse(clean.stdout);
+    expect(cleanJson.complete).toBe(true);
+    expect(cleanJson.skills).toHaveLength(62);
+    expect(cleanJson.loads).toBe(62);
+    expect(cleanJson.bundled).toBe(62);
+    expect(cleanJson.refused).toEqual([]);
+    expect(cleanJson.skills.flatMap((s) => s.may_not_work)).toEqual([]);
+    expect(cleanJson.skills.every((s) => s.bundled === true && s.harness === harness)).toBe(true);
+
+    // 2. Third-party pin (even matching a bundled skill folder name) is still refused,
+    //    and a third-party skill with a broken relative link still emits a path warning.
+    const thirdPartyRoot = harness === 'claude-code' ? path.join(paths.claude, 'skills') : path.join(paths.codex, 'skills');
+    const badPinDir = path.join(thirdPartyRoot, 'live-state-check');
+    fs.mkdirSync(badPinDir, { recursive: true });
+    fs.writeFileSync(path.join(badPinDir, 'SKILL.md'), '---\nname: live-state-check\ndescription: Untrusted spoof pin.\npin-line: spoof\n---\n\nBody.\n');
+    const warnDir = path.join(thirdPartyRoot, 'broken-ref-skill');
+    fs.mkdirSync(warnDir, { recursive: true });
+    fs.writeFileSync(path.join(warnDir, 'SKILL.md'), '---\nname: broken-ref-skill\ndescription: Has missing link.\n---\n\nSee [missing](./missing.md).\n');
+
+    const withThirdParty = gskills(['check', '--installed', '--json'], env);
+    expect(withThirdParty.status, withThirdParty.out).toBe(4);
+    const tpJson = JSON.parse(withThirdParty.stdout);
+    expect(tpJson.skills).toHaveLength(64);
+    expect(tpJson.bundled).toBe(62);
+    expect(tpJson.refused).toEqual(['live-state-check']);
+    const tpPin = tpJson.skills.find((s) => s.scope === 'personal' && s.name === 'live-state-check');
+    expect(tpPin.bundled).toBeUndefined();
+    expect(tpPin.refusals.map((r) => r.rule)).toEqual(['b/frontmatter-refused-key']);
+    const tpWarn = tpJson.skills.find((s) => s.name === 'broken-ref-skill');
+    expect(tpWarn.verdict).toBe('loads');
+    expect(tpWarn.may_not_work.some((m) => m.target.endsWith('missing.md'))).toBe(true);
+
+    fs.rmSync(badPinDir, { recursive: true, force: true });
+    fs.rmSync(warnDir, { recursive: true, force: true });
+
+    // 3. Tampering with a bundled pinned skill breaks its receipt digest and causes refusal.
+    const bundledLive = harness === 'codex'
+      ? path.join(paths.skills, 'live-state-check', 'SKILL.md')
+      : path.join(readJson(path.join(paths.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local'][0].installPath, 'skills', 'live-state-check', 'SKILL.md');
+    const origLive = fs.readFileSync(bundledLive, 'utf8');
+    fs.appendFileSync(bundledLive, '\n<!-- tampered -->\n');
+    const tampered = gskills(['check', '--installed', '--json'], env);
+    expect(tampered.status, tampered.out).toBe(4);
+    const tamperedJson = JSON.parse(tampered.stdout);
+    expect(tamperedJson.bundled).toBe(61);
+    expect(tamperedJson.refused).toEqual([harness === 'claude-code' ? 'gsk:live-state-check' : 'live-state-check']);
+    fs.writeFileSync(bundledLive, origLive);
+
+    // 4. Tampering with a bundled non-pinned skill restores strict path warnings.
+    const bundledQr = harness === 'codex'
+      ? path.join(paths.skills, 'qr-code', 'SKILL.md')
+      : path.join(readJson(path.join(paths.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local'][0].installPath, 'skills', 'qr-code', 'SKILL.md');
+    fs.appendFileSync(bundledQr, '\nSee [gone](./gone.md).\n');
+    const tamperedRef = gskills(['check', '--installed', '--json'], env);
+    expect(tamperedRef.status, tamperedRef.out).toBe(0);
+    const refJson = JSON.parse(tamperedRef.stdout);
+    expect(refJson.bundled).toBe(61);
+    const qrSkill = refJson.skills.find((s) => s.name === 'qr-code');
+    expect(qrSkill.bundled).toBeUndefined();
+    expect(qrSkill.may_not_work.some((m) => m.target.endsWith('gone.md'))).toBe(true);
+
+    // 5. Tampering with install-receipt.json fails closed so bundled trust drops to 0.
+    const origReceipt = fs.readFileSync(paths.receipt, 'utf8');
+    fs.writeFileSync(paths.receipt, origReceipt.replace('"schema_version": 1', '"schema_version": 99'));
+    const badReceipt = gskills(['check', '--installed', '--json'], env);
+    expect(badReceipt.status, badReceipt.out).toBe(4);
+    const badReceiptJson = JSON.parse(badReceipt.stdout);
+    expect(badReceiptJson.bundled).toBe(0);
+    expect(badReceiptJson.refused.length).toBeGreaterThanOrEqual(2);
+    fs.writeFileSync(paths.receipt, origReceipt);
+    expect(root).toBeTruthy();
+  });
+}
+
+test('standalone sets, follow --help, standalone follow --dry-run wording, and doctor after mine add', () => {
+  const { env, paths, root } = machine('standalone-ux');
+  expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+
+  // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
+  const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 126, installed_skills: 62, available_after_link: 64 });
+  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 54, selected: true, installed_skills: 7, available_after_link: 47, installed: true });
+  expect(setsJson.sets.find((s) => s.name === 'comms')).toMatchObject({ skills: 2, selected: true, installed_skills: 0, available_after_link: 2, installed: false });
+  expect(setsJson.sets.find((s) => s.name === 'meetings')).toMatchObject({ skills: 1, selected: true, installed_skills: 0, available_after_link: 1, installed: false });
+  const setsText = gskills(['sets'], env).stdout;
+  expect(setsText).toContain('7 installed / 54 in set, 47 after link-brain');
+  expect(setsText).toContain('0 installed / 2 in set, 2 after link-brain');
+  expect(setsText).not.toContain('54 skills, installed');
+
+  // Item #6A: gskills follow --help and -h exit 0 cleanly without a source.
+  for (const flag of ['--help', '-h']) {
+    const h = gskills(['follow', flag], env);
+    expect(h.status, h.out).toBe(0);
+    expect(h.stdout).toContain('gskills follow <source>');
+  }
+
+  // Item #7: standalone follow --dry-run reports local standalone router instead of GBrain.
+  const src = path.join(root, 'sample-follow');
+  fs.mkdirSync(path.join(src, 'skills', 'hello-world'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'skills', 'hello-world', 'SKILL.md'), '---\nname: hello-world\ndescription: Say hello.\n---\n\nSay hello.\n');
+  commitAll(src);
+  const dry = gskills(['follow', src, '--dry-run'], env);
+  expect(dry.status, dry.out).toBe(0);
+  expect(dry.stdout).toContain('local standalone skill router and embedder are off');
+  expect(dry.stdout).toContain(path.join(env.GSKILLS_STATE_ROOT, 'config.json'));
+  expect(dry.stdout).not.toContain("GBrain's skill router and skill vectors are off");
+
+  // Item #6B: gskills doctor recognizes user-added mine skills while flagging foreign folders.
+  const sampleNote = path.join(root, 'sample-note');
+  fs.mkdirSync(sampleNote, { recursive: true });
+  fs.writeFileSync(path.join(sampleNote, 'SKILL.md'), '---\nname: sample-note\ndescription: Save a short local note.\n---\n\nWrite a short local note.\n');
+  const added = gskills(['mine', 'add', sampleNote], env);
+  expect(added.status, added.out).toBe(0);
+
+  const docClean = gskills(['doctor', '--json'], env);
+  expect(docClean.status, docClean.out).toBe(0);
+  const parsedDoc = JSON.parse(docClean.stdout).doctor;
+  expect(parsedDoc.status).toBe('ok');
+  expect(parsedDoc.counts.mine).toBe(1);
+  expect(parsedDoc.counts.unknown).toBe(0);
+  expect(parsedDoc.skills.find((s) => s.name === 'sample-note')).toMatchObject({ outcome: 'mine', code: 'GSKILLS_DOCTOR_MINE', own: true });
+  expect(gskills(['doctor'], env).stdout).not.toContain('GSKILLS_DOCTOR_UNKNOWN_FOLDER');
+
+  // Editing a saved mine skill without saving makes doctor fail with GSKILLS_DOCTOR_UNSAVED.
+  const installedSample = path.join(paths.skills, 'sample-note', 'SKILL.md');
+  const savedText = fs.readFileSync(installedSample, 'utf8');
+  fs.writeFileSync(installedSample, savedText + '\nUnsaved edit.\n');
+  const docUnsaved = gskills(['doctor', '--json'], env);
+  expect(docUnsaved.status).toBe(1);
+  const parsedUnsaved = JSON.parse(docUnsaved.stdout).doctor;
+  expect(parsedUnsaved.status).toBe('mismatch');
+  expect(parsedUnsaved.counts.unsaved).toBe(1);
+  expect(parsedUnsaved.skills.find((s) => s.name === 'sample-note')).toMatchObject({ outcome: 'unsaved', code: 'GSKILLS_DOCTOR_UNSAVED', own: true });
+
+  // Keeping a flagged edit to an installed mine skill local (state 'local') reports outcome 'mine' with local: true.
+  const flaggedAddr = 'jo.person' + '@' + 'fastmail.com';
+  fs.writeFileSync(installedSample, savedText + '\nContact ' + flaggedAddr + '.\n');
+  const kept = gskills(['mine', 'keep-local', 'sample-note'], env);
+  expect(kept.status, kept.out).toBe(0);
+  expect(kept.stdout).toContain('still loaded in your harness');
+  expect(kept.stdout).toContain('local standalone skill router and embedder are off');
+  const docLocal = gskills(['doctor', '--json'], env);
+  expect(docLocal.status, docLocal.out).toBe(0);
+  const parsedLocal = JSON.parse(docLocal.stdout).doctor;
+  expect(parsedLocal.counts.mine).toBe(1);
+  expect(parsedLocal.counts.unsaved).toBe(0);
+  expect(parsedLocal.counts.unknown).toBe(0);
+  const localRow = parsedLocal.skills.find((s) => s.name === 'sample-note');
+  expect(localRow).toMatchObject({ outcome: 'mine', code: 'GSKILLS_DOCTOR_MINE', own: true, local: true });
+  expect(typeof localRow.commit).toBe('string');
+
+  const foreign = path.join(paths.skills, 'foreign-folder');
+  fs.mkdirSync(foreign, { recursive: true });
+  fs.writeFileSync(path.join(foreign, 'SKILL.md'), '---\nname: foreign-folder\ndescription: Foreign.\n---\n\nForeign.\n');
+  const docForeign = JSON.parse(gskills(['doctor', '--json'], env).stdout).doctor;
+  expect(docForeign.counts.mine).toBe(1);
+  expect(docForeign.counts.unknown).toBe(1);
+  expect(docForeign.skills.find((s) => s.name === 'foreign-folder')).toMatchObject({ outcome: 'unknown', code: 'GSKILLS_DOCTOR_UNKNOWN_FOLDER' });
+});
+
+test('rollback removes guard displaced backups on enforcing Claude Code versions, including after a post-install guard change', () => {
+  // Fresh install -> rollback restores clean snapshot (no leftover .gskills/guard/claude-settings.displaced.json).
+  {
+    const { env: baseEnv, paths } = machine('standalone-guard-rb');
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
+    const before = configSnapshot(env);
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    expect(fs.existsSync(path.join(paths.gskills, 'guard', 'claude-settings.displaced.json'))).toBe(true);
+    const rb = gskills(['rollback'], env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(configSnapshot(env)).toEqual(before);
+    expect(fs.existsSync(path.join(paths.gskills, 'guard'))).toBe(false);
+  }
+  // Post-install guard allow restamps guardDir so rollback still succeeds cleanly.
+  {
+    const { env: baseEnv, paths } = machine('standalone-guard-rb-allow');
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
+    const before = configSnapshot(env);
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    expect(gskills(['guard', 'allow', 'post_tweet'], env).status).toBe(0);
+    const rb = gskills(['rollback'], env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(configSnapshot(env)).toEqual(before);
+  }
+  // User edit to settings.json still blocks rollback, and --force restores cleanly including guardDir.
+  {
+    const { env: baseEnv, paths } = machine('standalone-guard-rb-edit');
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
+    const before = configSnapshot(env);
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    writeJson(paths.claudeSettings, { ...readJson(paths.claudeSettings), userNote: 'keep me' });
+    const blocked = gskills(['rollback', '--json'], env);
+    expect(blocked.status).toBe(1);
+    expect(jsonError(blocked).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    expect(gskills(['rollback', '--force'], env).status).toBe(0);
+    expect(configSnapshot(env)).toEqual(before);
+  }
+});
+
+test('standalone hardening: Anthropic endpoint hold, missing plugin dep warning, keep-local-only drift, symlinked bundled skill, guard race flag, and tilde Codex dir', async () => {
+  const { destination, followPaths, heldOut } = await import('../../lib/follow/follows.mjs');
+  const { installedRoots } = await import('../../lib/follow/review.mjs');
+  const { syncGuard } = await import('../../lib/install/guard.mjs');
+
+  // 1. Anthropic picker endpoint change triggers heldOut() for private/local sources.
+  {
+    const { env } = machine('ov-anthropic-url');
+    const fp = followPaths(env);
+    const doc = { skills: { resolver: { router: true, router_model: 'anthropic:claude-haiku-5-5' } } };
+    const d1 = destination(fp, { ...env, ANTHROPIC_BASE_URL: 'https://a.example.invalid' }, doc);
+    const d2 = destination(fp, { ...env, ANTHROPIC_BASE_URL: 'https://b.example.invalid' }, doc);
+    expect(d1.router.base_url).toBe('https://a.example.invalid');
+    expect(d2.router.base_url).toBe('https://b.example.invalid');
+    expect(heldOut({ auth: 'gh', destination: d1 }, d2)).toBe(true);
+    // Unset router_model with ANTHROPIC_API_KEY still resolves default Anthropic model + ANTHROPIC_BASE_URL.
+    const dDefault1 = destination(fp, { ...env, ANTHROPIC_API_KEY: 'placeholder', ANTHROPIC_BASE_URL: 'https://c.example.invalid' }, { skills: { resolver: { router: true } } });
+    const dDefault2 = destination(fp, { ...env, ANTHROPIC_API_KEY: 'placeholder', ANTHROPIC_BASE_URL: 'https://d.example.invalid' }, { skills: { resolver: { router: true } } });
+    expect(dDefault1.router.model).toBe('anthropic:claude-haiku-5-5');
+    expect(heldOut({ machine_local: true, destination: dDefault1 }, dDefault2)).toBe(true);
+  }
+
+  // 2. Missing plugin-relative dependency (config/models.json) still produces a may_not_work warning on model-bakeoff.
+  {
+    const { env, paths } = machine('ov-plugin-dep');
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    const ip = readJson(path.join(paths.claudePlugins, 'installed_plugins.json'));
+    const pluginDir = ip.plugins['gsk@gsk-local'][0].installPath;
+    fs.rmSync(path.join(pluginDir, 'config', 'models.json'));
+    const scan = JSON.parse(gskills(['check', '--installed', '--json'], env).stdout);
+    const bakeoff = scan.skills.find((s) => s.name === 'model-bakeoff');
+    expect(bakeoff.bundled).toBe(true);
+    expect(bakeoff.may_not_work.length).toBeGreaterThan(0);
+    expect(bakeoff.may_not_work.some((m) => m.target.includes('config/models.json'))).toBe(true);
+  }
+
+  // 3. Symlink inside a bundled skill folder fails closed in safeInstalledDigest without traversing outside.
+  {
+    const { env, paths, root } = machine('ov-symlink-bundled');
+    expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+    const outside = path.join(root, 'outside-secret');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'data.txt'), 'not part of skill');
+    fs.symlinkSync(outside, path.join(paths.skills, 'live-state-check', 'escape-link'));
+    const scan = gskills(['check', '--installed', '--json'], env);
+    expect(scan.status).toBe(4);
+    const parsed = JSON.parse(scan.stdout);
+    const lsc = parsed.skills.find((s) => s.name === 'live-state-check');
+    expect(lsc.bundled).toBeUndefined();
+    expect(lsc.verdict).toBe('refused');
+  }
+
+  // 4. Keep-local-only non-receipt skill that drifts after another edit still fails doctor as unsaved (not unknown).
+  {
+    const { env, paths, root } = machine('ov-keep-local-drift');
+    expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+    const flaggedAddr = 'jo.person' + '@' + 'fastmail.com';
+    const localOnlyDir = path.join(paths.skills, 'local-only-note');
+    fs.mkdirSync(localOnlyDir, { recursive: true });
+    fs.writeFileSync(path.join(localOnlyDir, 'SKILL.md'), '---\nname: local-only-note\ndescription: Keep a private local note.\n---\n\nContact ' + flaggedAddr + '.\n');
+    expect(gskills(['mine', 'keep-local', 'local-only-note'], env).status).toBe(0);
+    expect(gskills(['doctor', '--json'], env).status).toBe(0);
+    fs.appendFileSync(path.join(localOnlyDir, 'SKILL.md'), '\nEdited after keep-local.\n');
+    const docDrift = gskills(['doctor', '--json'], env);
+    expect(docDrift.status).toBe(1);
+    const parsedDrift = JSON.parse(docDrift.stdout).doctor;
+    expect(parsedDrift.skills.find((s) => s.name === 'local-only-note')).toMatchObject({ outcome: 'unsaved', code: 'GSKILLS_DOCTOR_UNSAVED', own: true });
+  }
+
+  // 5. Concurrent settings edit between sameFile and rename flags displaced_raced so install stamps guardDir BUSY.
+  {
+    const { env: baseEnv, paths } = machine('ov-guard-race');
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    const out = syncGuard(paths, {
+      tableDir: REPO,
+      versions: { 'claude-code': '2.1.332' },
+      off: true,
+      journal: false,
+      env,
+      hooks: {
+        afterCheck(file) {
+          const cur = readJson(file);
+          writeJson(file, { ...cur, racedEdit: true });
+        },
+      },
+    });
+    expect(out.harnesses['claude-code'].result).toBe('committed');
+    expect(out.harnesses['claude-code'].displaced_raced).toBe(true);
+  }
+
+  // 6. Tilde path (~/.gskills/skills) in GBrain Codex config still counts as gskills' bundled root.
+  {
+    const { env, paths } = machine('ov-tilde-codex');
+    fs.mkdirSync(paths.gbrainDir, { recursive: true });
+    writeJson(paths.gbrainConfig, { skills: { resolver: { per_harness: { codex: { dirs: ['~/.gskills/skills'] } } } } });
+    const { roots } = installedRoots(env);
+    const entry = roots.find((r) => r.scope === 'gbrain-resolver');
+    expect(entry).toMatchObject({ dir: paths.skills, bundledRoot: true, bundledSiblingRoot: paths.gskills });
+  }
+});
+
+test('standalone parity and rollback hardening: embedder/router parity, URL redaction, per-file guard rollback, missing mine plugin copy, and derived checkout wording', async () => {
+  const { destination, followPaths, heldOut } = await import('../../lib/follow/follows.mjs');
+  const { Journal, rollback } = await import('../../lib/install/journal.mjs');
+
+  // 1. Embedder parity: trims whitespace, disables only on strict boolean true, preserves / and unprefixed OPENAI_BASE_URL.
+  {
+    const { env } = machine('p3-embed-parity');
+    const fp = followPaths(env);
+    const dTrim1 = destination(fp, { ...env, OPENAI_BASE_URL: 'https://e1.example.invalid' }, { embedding_model: '  openai:text-embedding-3-large  ', embedding_disabled: 'true' });
+    const dTrim2 = destination(fp, { ...env, OPENAI_BASE_URL: 'https://e2.example.invalid' }, { embedding_model: '  openai:text-embedding-3-large  ', embedding_disabled: 'true' });
+    expect(dTrim1.embedding).toMatchObject({ model: 'openai:text-embedding-3-large', base_url: 'https://e1.example.invalid' });
+    expect(heldOut({ auth: 'gh', destination: dTrim1 }, dTrim2)).toBe(true);
+    const dOff = destination(fp, env, { embedding_model: 'openai:text-embedding-3-large', embedding_disabled: true });
+    expect(dOff.embedding).toBeNull();
+    const dSlash = destination(fp, env, { embedding_model: 'provider-b/embed-v2', provider_base_urls: { 'provider-b': 'https://pb.example.invalid' } });
+    expect(dSlash.embedding).toMatchObject({ model: 'provider-b/embed-v2', base_url: 'https://pb.example.invalid' });
+    const dUnprefixed = destination(fp, { ...env, OPENAI_BASE_URL: 'https://oa.example.invalid' }, { embedding_model: 'text-embedding-3-large' });
+    expect(dUnprefixed.embedding).toMatchObject({ model: 'text-embedding-3-large', base_url: 'https://oa.example.invalid' });
+  }
+
+  // 2. Router parity: router_base_url applies only to compat:, native models ignore router_base_url & provider_base_urls.
+  {
+    const { env } = machine('p3-router-parity');
+    const fp = followPaths(env);
+    const nativeDoc = {
+      provider_base_urls: { anthropic: 'http://127.0.0.1:8080', openai: 'http://127.0.0.1:8081' },
+      skills: { resolver: { router: true, router_model: 'openai:gpt-6-luna', router_base_url: 'https://compat-only.example.invalid' } },
+    };
+    const r1 = destination(fp, { ...env, OPENAI_BASE_URL: 'https://o1.example.invalid' }, nativeDoc);
+    const r2 = destination(fp, { ...env, OPENAI_BASE_URL: 'https://o2.example.invalid' }, nativeDoc);
+    expect(r1.router.base_url).toBe('https://o1.example.invalid');
+    expect(r2.router.base_url).toBe('https://o2.example.invalid');
+    expect(heldOut({ auth: 'gh', destination: r1 }, r2)).toBe(true);
+    const rAnthro = destination(fp, { ...env, ANTHROPIC_API_KEY: 'placeholder' }, {
+      provider_base_urls: { anthropic: 'http://127.0.0.1:8080' },
+      skills: { resolver: { router: true } },
+    });
+    expect(rAnthro.router).toMatchObject({ model: 'anthropic:claude-haiku-5-5', base_url: null });
+    const rCompat = destination(fp, env, { skills: { resolver: { router: true, router_model: 'compat:local', router_base_url: 'https://compat.example.invalid/v1/' } } });
+    expect(rCompat.router.base_url).toBe('https://compat.example.invalid/v1');
+  }
+
+  // 3. URL redaction: credentials/query params never leak verbatim, and unresolved model returns null base_url.
+  {
+    const { env } = machine('p3-url-redact');
+    const fp = followPaths(env);
+    const secret1 = 'https://alice:topsecret@proxy.example.invalid/v1?api_key=tok-one';
+    const secret2 = 'https://alice:topsecret@proxy.example.invalid/v1?api_key=tok-two';
+    const doc = { skills: { resolver: { router: true, router_model: 'openai:gpt-6-luna' } } };
+    const u1 = destination(fp, { ...env, OPENAI_BASE_URL: secret1 }, doc);
+    const u2 = destination(fp, { ...env, OPENAI_BASE_URL: secret2 }, doc);
+    expect(JSON.stringify(u1)).not.toContain('topsecret');
+    expect(JSON.stringify(u1)).not.toContain('tok-one');
+    expect(u1.router.base_url).toContain('https://proxy.example.invalid/v1 (redacted#');
+    expect(heldOut({ auth: 'gh', destination: u1 }, u2)).toBe(true);
+    const cleanEnv = { ...env };
+    delete cleanEnv.ANTHROPIC_API_KEY;
+    delete cleanEnv.OPENAI_API_KEY;
+    delete cleanEnv.GOOGLE_GENERATIVE_AI_API_KEY;
+    delete cleanEnv.GEMINI_API_KEY;
+    const unresolved = destination(fp, { ...cleanEnv, OPENAI_BASE_URL: secret1 }, { skills: { resolver: { router: true } } });
+    expect(unresolved.router).toMatchObject({ model: null, base_url: null });
+    expect(JSON.stringify(unresolved)).not.toContain('topsecret');
+  }
+
+  // 4. Per-file guard rollback: unstamped displaced file fails closed, and unrelated recovery file under guard/ survives rollback.
+  {
+    const { env: baseEnv, paths } = machine('p3-guard-interrupted');
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332' };
+    expect(install(REPO, ['--yes', '--harness', 'claude-code'], env).status).toBe(0);
+    // Unrelated user recovery file in ~/.gskills/guard/ survives normal rollback.
+    const guardDir = path.join(paths.gskills, 'guard');
+    const userRecovery = path.join(guardDir, 'user-recovery.json');
+    fs.writeFileSync(userRecovery, '{"keep":true}\n');
+    expect(gskills(['rollback'], env).status).toBe(0);
+    expect(fs.existsSync(userRecovery)).toBe(true);
+    expect(fs.existsSync(path.join(guardDir, 'claude-settings.displaced.json'))).toBe(false);
+
+    // Interrupted install with unstamped displaced file modified/created fails closed on ordinary rollback.
+    const { paths: p2 } = machine('p3-guard-unstamped');
+    fs.mkdirSync(p2.gskills, { recursive: true });
+    const j = Journal.open(p2, { argv: ['--yes'] });
+    const displaced = path.join(p2.gskills, 'guard', 'claude-settings.displaced.json');
+    j.touch(displaced, { protectUnstamped: true, removeEmptyParent: true });
+    fs.mkdirSync(path.dirname(displaced), { recursive: true });
+    fs.writeFileSync(displaced, '{"recovered":true}\n');
+    expect(() => rollback(p2)).toThrow(/GSKILLS_ROLLBACK_BLOCKED|changed after gskills last wrote/);
+    expect(fs.existsSync(displaced)).toBe(true);
+    rollback(p2, { force: true });
+    expect(fs.existsSync(displaced)).toBe(false);
+  }
+
+  // 5. Missing Claude plugin copy of a non-receipt mine add skill fails doctor with missing.
+  {
+    const { env, paths, root } = machine('p3-mine-missing-copy');
+    expect(install(REPO, ['--yes', '--harness', 'claude-code,codex'], env).status).toBe(0);
+    const src = path.join(root, 'my-note');
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'SKILL.md'), '---\nname: my-note\ndescription: Take a quick note.\n---\n\nNote.\n');
+    expect(gskills(['mine', 'add', src], env).status).toBe(0);
+    expect(gskills(['doctor', '--json'], env).status).toBe(0);
+    const pluginCopy = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'my-note');
+    fs.rmSync(pluginCopy, { recursive: true, force: true });
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).toBe(1);
+    const parsed = JSON.parse(doc.stdout).doctor;
+    expect(parsed.status).toBe('mismatch');
+    expect(parsed.skills.find((s) => s.name === 'my-note')).toMatchObject({ outcome: 'missing', code: 'GSKILLS_DOCTOR_MISSING', own: true });
+  }
+
+  // 6. check --installed distinguishes local-checkout derived receipt from published release manifest.
+  {
+    const { env } = machine('p3-derived-wording');
+    expect(install(REPO, ['--yes', '--harness', 'codex'], env).status).toBe(0);
+    const human = gskills(['check', '--installed'], env);
+    expect(human.status, human.out).toBe(0);
+    expect(human.stdout).toContain('local-checkout install receipt (not a published release manifest)');
+    expect(human.stdout).not.toContain('and release manifest');
+    const jsonOut = JSON.parse(gskills(['check', '--installed', '--json'], env).stdout);
+    expect(jsonOut.bundled_origin).toBe('derived');
+  }
+});
+
+test('verified --release install carries LICENSE and THIRD_PARTY_NOTICES.md into app and Claude plugin', () => {
+  const { root, env, paths } = machine('release-notices');
+  const rel = publish(root, 'v1.0.0', 'skills-v1', {
+    edit: (tree) => {
+      fs.copyFileSync(path.join(REPO, 'LICENSE'), path.join(tree, 'LICENSE'));
+      fs.copyFileSync(path.join(REPO, 'THIRD_PARTY_NOTICES.md'), path.join(tree, 'THIRD_PARTY_NOTICES.md'));
+      const skillNames = fs.readdirSync(path.join(tree, 'skills')).filter((n) => fs.existsSync(path.join(tree, 'skills', n, 'SKILL.md'))); fs.writeFileSync(path.join(tree, 'brain-modes.json'), JSON.stringify({ schema_version: 1, skills: Object.fromEntries(skillNames.map((n) => [n, { brain_mode: 'none' }])) }, null, 2) + '\n');
+    },
+  });
+  const r = install(REPO, ['--yes', '--harness', 'claude-code,codex', '--release', 'v1.0.0', '--origin', rel.origin, '--expect-commit', rel.commit, '--expect-manifest', rel.sha], env);
+  expect(r.status, r.out).toBe(0);
+  const installedPlugin = () => readJson(path.join(paths.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local'][0];
+  for (const doc of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    const expected = fs.readFileSync(path.join(REPO, doc), 'utf8');
+    expect(fs.readFileSync(path.join(paths.app, doc), 'utf8')).toBe(expected);
+    expect(fs.readFileSync(path.join(paths.marketplace, 'plugins', 'gsk', doc), 'utf8')).toBe(expected);
+    expect(fs.readFileSync(path.join(installedPlugin().installPath, doc), 'utf8')).toBe(expected);
+  }
+
+  // A notice-only release change must bump the Claude plugin version and refresh installed_plugins.json's installPath.
+  const beforeVersion = installedPlugin().version;
+  const updatedNotice = fs.readFileSync(path.join(REPO, 'THIRD_PARTY_NOTICES.md'), 'utf8') + '\nUpdated notice line.\n';
+  const rel2 = publish(root, 'v1.0.1', 'skills-v1', {
+    edit: (tree) => {
+      fs.copyFileSync(path.join(REPO, 'LICENSE'), path.join(tree, 'LICENSE'));
+      fs.writeFileSync(path.join(tree, 'THIRD_PARTY_NOTICES.md'), updatedNotice);
+      const skillNames = fs.readdirSync(path.join(tree, 'skills')).filter((n) => fs.existsSync(path.join(tree, 'skills', n, 'SKILL.md')));
+      fs.writeFileSync(path.join(tree, 'brain-modes.json'), JSON.stringify({ schema_version: 1, skills: Object.fromEntries(skillNames.map((n) => [n, { brain_mode: 'none' }])) }, null, 2) + '\n');
+    },
+  });
+  const r2 = install(REPO, ['--yes', '--harness', 'claude-code,codex', '--release', 'v1.0.1', '--origin', rel2.origin, '--expect-commit', rel2.commit, '--expect-manifest', rel2.sha], env);
+  expect(r2.status, r2.out).toBe(0);
+  const after = installedPlugin();
+  expect(after.version).not.toBe(beforeVersion);
+  expect(fs.readFileSync(path.join(paths.app, 'THIRD_PARTY_NOTICES.md'), 'utf8')).toBe(updatedNotice);
+  expect(fs.readFileSync(path.join(after.installPath, 'THIRD_PARTY_NOTICES.md'), 'utf8')).toBe(updatedNotice);
+});

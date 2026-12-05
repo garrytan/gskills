@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/upstream-skill-sync. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"merge the skill update into my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"gskills upgrade kept my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"update my customised skills","expected_skill":"upstream-skill-sync"}
+{"intent":"upstream skill changes conflict with my edits","expected_skill":"upstream-skill-sync"}
+{"intent":"three-way merge a skill","expected_skill":"upstream-skill-sync"}
+{"intent":"translate good morning into Spanish","expected_skill":null}

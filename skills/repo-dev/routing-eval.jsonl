@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/repo-dev. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"start a new workspace for this fix so it doesn't mess with the branch I'm on","expected_skill":"repo-dev"}
+{"intent":"set up a worktree for the csv export task in my tool repo","expected_skill":"repo-dev"}
+{"intent":"I want to work on two branches at once without cloning the repo twice","expected_skill":"repo-dev"}
+{"intent":"clean up the old worktrees from tasks that already merged","expected_skill":"repo-dev"}
+{"intent":"don't touch my main checkout, build the new feature somewhere separate with its own dependencies","expected_skill":"repo-dev"}
+{"intent":"what is the difference between git merge and git rebase","expected_skill":null}

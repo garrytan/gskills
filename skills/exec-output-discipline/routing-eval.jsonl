@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/exec-output-discipline. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"the command returned nothing but echo works","expected_skill":"exec-output-discipline"}
+{"intent":"the output got cut off halfway","expected_skill":"exec-output-discipline"}
+{"intent":"exec output is truncated on long loops","expected_skill":"exec-output-discipline"}
+{"intent":"the long command came back empty, is the shell broken","expected_skill":"exec-output-discipline"}

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "skill": "brain-librarian",
+  "set_id": "s_f85ef3208fbf431d",
+  "count": 14,
+  "case_ids": [
+    "c_1056a8f8cb4e0c31",
+    "c_1068cbdadf159464",
+    "c_343d784cec4d8ff8",
+    "c_4178c47524a54966",
+    "c_477ff5ca1c48e127",
+    "c_4edf75da52904f08",
+    "c_5c76df666b0483a5",
+    "c_82a6319390cfe4a4",
+    "c_a1a47617f2c40e81",
+    "c_c71f7129eb504f2f",
+    "c_ccba485fd7a8ddca",
+    "c_cf8424bb1d15b98c",
+    "c_db9e663a6035050d",
+    "c_e543ca70fcc085d0"
+  ],
+  "digest": "hmac-sha256:9c31c3fe296add05687752363eee29560adc4e3d4b4f25c98c40d31c611b5c45",
+  "created": "2026-11-30",
+  "script_input": {
+    "share": 0.5,
+    "scored": 12,
+    "fed": 12,
+    "declaration_sha256": "011ab7147b6a1d86787e66b0121387b2280ded2e0c21c14319bd2d3f34009173"
+  }
+}

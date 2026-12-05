@@ -1,0 +1,67 @@
+import { finding, lineOf, parseFrontmatter, skillDirs } from "../lib.mjs";
+import { closure } from "./helper-closure.mjs";
+
+export const id = "env-keys";
+export const description = "the environment variables each skill reads are found by reading its code and its helpers, and must match the env list in its SKILL.md";
+
+const COMMON = new Set(["HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TERM", "CI", "NODE_ENV", "EDITOR", "VISUAL", "NO_COLOR", "FORCE_COLOR", "DEBUG", "OLDPWD", "HOSTNAME", "IFS", "RANDOM", "SECONDS", "LINENO", "BASH_SOURCE", "PPID", "UID", "EUID", "OSTYPE"]);
+const NAME = "([A-Z][A-Z0-9_]*[A-Z0-9])";
+const CODE_PATTERNS = [
+  new RegExp("\\b(?:process|Bun|Deno)\\.env\\." + NAME + "\\b", "g"),
+  new RegExp("\\b(?:process|Bun)\\.env\\[\\s*[\"'\x60]" + NAME + "[\"'\x60]\\s*\\]", "g"),
+  new RegExp("\\bimport\\.meta\\.env\\." + NAME + "\\b", "g"),
+  new RegExp("\\bDeno\\.env\\.get\\(\\s*[\"']" + NAME + "[\"']", "g"),
+  new RegExp("\\b(?:requireEnv|readEnv|getEnv|env)\\(\\s*[\"']" + NAME + "[\"']", "g"),
+  new RegExp("\\bos\\.environ(?:\\.get)?[\\[(]\\s*[\"']" + NAME + "[\"']", "g"),
+  new RegExp("\\bos\\.getenv\\(\\s*[\"']" + NAME + "[\"']", "g"),
+];
+const SHELL_PATTERN = new RegExp("\\$\\{?" + NAME + "(?=[}:\\-=?+\\s\"'/]|$)", "gm");
+
+export function envReads(rel, text) {
+  const reads = [];
+  const isShell = /\.(sh|bash)$/.test(rel);
+  const isCode = /\.(mjs|cjs|js|ts|mts|cts|py)$/.test(rel);
+  if (isCode) {
+    for (const re of CODE_PATTERNS) for (const m of text.matchAll(re)) reads.push({ name: m[1], line: lineOf(text, m.index) });
+    for (const m of text.matchAll(/(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:process|Bun)\.env\b/g)) for (const part of m[1].split(",")) {
+      const n = part.split(":")[0].split("=")[0].trim();
+      if (/^[A-Z][A-Z0-9_]*$/.test(n)) reads.push({ name: n, line: lineOf(text, m.index) });
+    }
+  }
+  if (isShell) {
+    const assignments = [...text.matchAll(/^\s*(?:export\s+|local\s+|readonly\s+)?([A-Z][A-Z0-9_]*)=(.*)$/gm)];
+    const readsItself = (m) => new RegExp("\\$\\{?" + m[1] + "(?![A-Z0-9_])").test(m[2]);
+    const selfRead = new Set(assignments.filter(readsItself).map((m) => m[1]));
+    const assigned = new Set(assignments.map((m) => m[1]).filter((n) => !selfRead.has(n)));
+    for (const m of text.matchAll(SHELL_PATTERN)) if (!assigned.has(m[1])) reads.push({ name: m[1], line: lineOf(text, m.index) });
+  }
+  return reads.filter((r) => !COMMON.has(r.name));
+}
+
+export function keysBySkill(ctx) {
+  const result = {};
+  for (const dir of skillDirs(ctx.files)) {
+    const own = ctx.files.filter((f) => f.startsWith("skills/" + dir + "/"));
+    const { seen } = closure(ctx, own);
+    const reads = [];
+    for (const rel of [...seen].sort()) { const t = ctx.text(rel); if (t != null) for (const r of envReads(rel, t)) reads.push({ ...r, path: rel }); }
+    result[dir] = reads;
+  }
+  return result;
+}
+
+export function run(ctx) {
+  const out = [];
+  const all = keysBySkill(ctx);
+  for (const [dir, reads] of Object.entries(all)) {
+    const rel = "skills/" + dir + "/SKILL.md";
+    const fm = parseFrontmatter(ctx.text(rel) || "");
+    if (fm.error) continue;
+    const declared = Array.isArray(fm.data.env) ? fm.data.env : [];
+    const read = new Set(reads.map((r) => r.name));
+    const reported = new Set();
+    for (const r of reads) if (!declared.includes(r.name) && !reported.has(r.name)) { reported.add(r.name); out.push(finding(id, r.path, r.line, dir + " reads " + r.name + " but its SKILL.md env list does not name it")); }
+    for (const name of declared) if (!read.has(name)) out.push(finding(id, rel, fm.lineOfKey.env || 1, "env lists " + name + " but no code reachable from " + dir + " reads it"));
+  }
+  return out;
+}

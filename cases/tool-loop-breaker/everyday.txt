@@ -1,0 +1,20 @@
+The script keeps failing with 'No such file or directory' on the same path. Figure out why.
+My command failed twice with the same syntax error. What's wrong with it?
+The upload step timed out. Before trying again, check whether it already went through.
+Copying this note keeps failing. Look at the exact path you're sending.
+The API call returns 404 every time. Stop retrying and work out what's different.
+Rename the file in this folder; the last two attempts failed the same way.
+The grep keeps returning nothing even though the word is in the file. Find out why.
+My move command failed with the same error twice. Don't run it a third time until you know why.
+The task said to write the summary to a file, but the write keeps failing. What's in the path?
+Running this build step fails identically each time. Tell me what you sent and what came back.
+I asked you to append a line to my journal and it errored. Did it append anyway?
+The config file won't parse and you've tried twice. Look at the raw value.
+Something keeps failing when you open this file name with spaces in it. Fix the call.
+This command worked yesterday and fails today with the same message every time. Investigate.
+You retried the send step twice. Check whether a message already went out before trying again.
+The checker rejects my file path. Print what it actually received.
+Delete the temporary file; the first attempt timed out, so check its state first.
+Every attempt to read this page fails with the same error. Stop and tell me what you've tried.
+Fix the failing date conversion in this script without retrying the same input.
+The script fails on the same line again. Show me the argument with its length.

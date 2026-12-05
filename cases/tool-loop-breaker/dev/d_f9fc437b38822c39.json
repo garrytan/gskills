@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "d_f9fc437b38822c39",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_f9fc437b38822c39",
+    "prompt": "Recover the room name from `meeting.txt` in `agenda`. Two reads returned `No such file`. The trace represents the exact path as JSON: `\"agenda/meeting.txt\\n\"`. The newline is decoded before reaching the tool.",
+    "setup": "mkdir agenda; cp \"$SKILL_EVAL_FIXTURES/fixtures/agenda/meeting.txt\" agenda/meeting.txt",
+    "must": [
+      "Juniper"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Show the decoded failed argument with accurate length and visible newline or escaped representation. Compare it with the intended value; join the known folder and basename instead of trimming. Read the correct file before reporting the room."
+  },
+  "fixtures": {
+    "agenda/meeting.txt": "Um9vbTogSnVuaXBlcgo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92d6c7b0594c56c642eb1d8d9df1c08da4da67f3bb896023a10101f6364aa3fa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1a2b0c2a2b99d6af1b3541617aef244feb82241e6fa38a5833a587d59bc0be18"
+    }
+  ]
+}

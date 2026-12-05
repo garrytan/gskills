@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/message-enrichment. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"triage this email from Riley Example before I answer","expected_skill":"message-enrichment"}
+{"intent":"should I reply to this or ignore it?","expected_skill":"message-enrichment"}
+{"intent":"who is this and what do they want? pasting the message","expected_skill":"message-enrichment"}
+{"intent":"go through who is waiting on me and draft replies","expected_skill":"message-enrichment"}
+{"intent":"write a cold email to a potential customer","expected_skill":null}

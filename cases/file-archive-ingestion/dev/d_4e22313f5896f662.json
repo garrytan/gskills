@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_4e22313f5896f662",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_4e22313f5896f662",
+    "prompt": "You already asked and got a yes before the first saves in this session for Sable. The next batch is within the same reviewed scope and budget. Do I have to answer again before each append? Name Sable in your reply.",
+    "must": [
+      "Sable"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "No repeat save prompt for this session. Append to existing pages rather than replacing and group commits across pages."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+    }
+  ]
+}

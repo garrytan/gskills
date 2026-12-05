@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/meeting-gold-standard. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"audit this meeting page before I share it","expected_skill":"meeting-gold-standard"}
+{"intent":"check the meeting notes for mistakes","expected_skill":"meeting-gold-standard"}
+{"intent":"did the transcript get the speakers right on the Acme call?","expected_skill":"meeting-gold-standard"}
+{"intent":"is this meeting page right? the quotes look off","expected_skill":"meeting-gold-standard"}
+{"intent":"transcribe this voice memo","expected_skill":null}

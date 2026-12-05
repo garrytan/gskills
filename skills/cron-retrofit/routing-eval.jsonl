@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/cron-retrofit. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"add logging to this cron job so I can see what each run did","expected_skill":"cron-retrofit"}
+{"intent":"the nightly backup job has no logging, give this job a run log","expected_skill":"cron-retrofit"}
+{"intent":"retrofit logging into the feed-sync script","expected_skill":"cron-retrofit"}
+{"intent":"I can't tell what the cron job did last night","expected_skill":"cron-retrofit"}
+{"intent":"rename the photos from last weekend by date","expected_skill":null}

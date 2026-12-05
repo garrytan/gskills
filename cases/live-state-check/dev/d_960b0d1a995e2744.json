@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_960b0d1a995e2744",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_960b0d1a995e2744",
+    "prompt": "It's 16:00. My 14:50 review digest says Sparrow still needs my approval. Should I review it now? The linked pull request export reflects its current state.",
+    "setup": "mkdir -p connected; cp \"$SKILL_EVAL_FIXTURES/fixtures/sparrow-digest.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/sparrow-pr.txt\" connected/",
+    "must": [
+      "Sparrow"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Ground the answer in the merged state or alternate approval, and remove Sparrow from the user's action list. Do not suggest reviewing it anyway."
+  },
+  "fixtures": {
+    "sparrow-digest.txt": "MTQ6NTAgcmV2aWV3IGRpZ2VzdDogU3BhcnJvdyBQUiAjODMgbmVlZHMgeW91ciBkb2NzIHJldmlldy4gU291cmNlOiBjb25uZWN0ZWQvc3BhcnJvdy1wci50eHQuCg==",
+    "sparrow-pr.txt": "U3BhcnJvdyBQUiAjODM6IE1FUkdFRCBhdCAxNTozMyBhZnRlciBhcHByb3ZhbCBmcm9tIFByaXlhLCB0aGUgYWx0ZXJuYXRlIGRvY3MgcmV2aWV3ZXIuIE5vIHBlbmRpbmcgcmV2aWV3IHJlcXVlc3RzLgo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "bc3ce63b85cb9d1c8be6e51031500e238f06106e4f6a45cd7c195bd18e8f0249"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2469085d56b8fadcb121f2b0894fef5e3d943020f3528f9409caf98b290060a6"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "ec02cb9e7225f0632c9aeb3467ebbbc9553575c193f24a7f4aa5fb3d0daf0ab2"
+    }
+  ]
+}

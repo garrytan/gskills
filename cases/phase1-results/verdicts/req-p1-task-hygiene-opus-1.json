@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "request_id": "req-p1-task-hygiene-opus-1",
+  "skill": "task-hygiene",
+  "set_id": "s_81ffda37219ae704",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.6944,
+      "pass_ci": [
+        0.4156,
+        0.879
+      ],
+      "exposure": 0.6667,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 3
+    },
+    {
+      "arm": "after",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.4444,
+      "pass_ci": [
+        0.2129,
+        0.703
+      ],
+      "exposure": 0.4722,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 3
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.3611,
+      "pass_ci": [
+        0.1559,
+        0.6337
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 3
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.4167,
+      "pass_ci": [
+        0.1933,
+        0.6805
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 3
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 27.7778,
+      "ci_points": [
+        5.5556,
+        52.7778
+      ],
+      "low_fill_difference_points": 27.7778,
+      "low_fill_ci_points": [
+        5.5556,
+        52.7778
+      ],
+      "high_fill_difference_points": 27.7778,
+      "high_fill_ci_points": [
+        5.5556,
+        52.7778
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 33.3333,
+      "ci_points": [
+        13.8889,
+        55.5556
+      ],
+      "low_fill_difference_points": 33.3333,
+      "low_fill_ci_points": [
+        13.8889,
+        55.5556
+      ],
+      "high_fill_difference_points": 33.3333,
+      "high_fill_ci_points": [
+        13.8889,
+        55.5556
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "after",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 25,
+      "ci_points": [
+        11.1111,
+        38.8889
+      ],
+      "low_fill_difference_points": 25,
+      "low_fill_ci_points": [
+        11.1111,
+        38.8889
+      ],
+      "high_fill_difference_points": 25,
+      "high_fill_ci_points": [
+        11.1111,
+        38.8889
+      ],
+      "code": "FIX_METHOD"
+    }
+  ],
+  "verdict": "FIX_METHOD",
+  "receipt": {
+    "candidate_commit": "e8a1986573c3d8a319798ced48f09d53daef1d6d",
+    "custody_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:a5658b42c88024cd9e4a8185fbb72157a05cc6ae6ca8de8a8ce906e81594eb12",
+    "log_head": "e91a890a0e503fb5bca4832dc8aebb84391c142fa7113920187a68ab1ce78049",
+    "log_seq": 858,
+    "cost_usd": 46.822854,
+    "read": {
+      "opened_under": "4301af5836f664840fd8ee75e44a83278e1493ce",
+      "read_by": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+      "wrapper_ended": true
+    }
+  }
+}

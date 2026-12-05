@@ -1,0 +1,738 @@
+{
+  "version": 1,
+  "refreshed": "2026-11-30",
+  "families": {
+    "gmail-autoauth": {
+      "package": "@gongrzhe/server-gmail-autoauth-mcp",
+      "version": "1.1.11",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "gmail"
+      ]
+    },
+    "slack-reference": {
+      "package": "@modelcontextprotocol/server-slack",
+      "version": "2025.4.25",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "slack"
+      ]
+    },
+    "microsoft-365-softeria": {
+      "package": "@softeria/ms-365-mcp-server",
+      "version": "0.195.0",
+      "captured": "2026-11-30",
+      "method": "manifest",
+      "servers": [
+        "ms365",
+        "microsoft-365",
+        "outlook"
+      ]
+    },
+    "stripe-agent-toolkit": {
+      "package": "@stripe/agent-toolkit",
+      "version": "0.7.12",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "stripe"
+      ]
+    },
+    "twitter-enescinar": {
+      "package": "@enescinar/twitter-mcp",
+      "version": "0.3.0",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "twitter",
+        "x"
+      ]
+    },
+    "google-calendar-nspady": {
+      "package": "@cocal/google-calendar-mcp",
+      "version": "2.8.1",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "google-calendar",
+        "calendar"
+      ]
+    },
+    "github-reference": {
+      "package": "@modelcontextprotocol/server-github",
+      "version": "2025.4.8",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "github"
+      ]
+    },
+    "gbrain": {
+      "package": "gbrain (github:garrytan/gbrain#stable)",
+      "version": "0.60.789.0",
+      "captured": "2026-11-30",
+      "method": "source",
+      "servers": [
+        "gbrain"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "tool": "send_email",
+      "class": "send",
+      "families": [
+        "gmail-autoauth"
+      ]
+    },
+    {
+      "tool": "delete_email",
+      "class": "delete",
+      "families": [
+        "gmail-autoauth"
+      ]
+    },
+    {
+      "tool": "batch_delete_emails",
+      "class": "delete",
+      "families": [
+        "gmail-autoauth"
+      ]
+    },
+    {
+      "tool": "slack_post_message",
+      "class": "send",
+      "families": [
+        "slack-reference"
+      ]
+    },
+    {
+      "tool": "slack_reply_to_thread",
+      "class": "send",
+      "families": [
+        "slack-reference"
+      ]
+    },
+    {
+      "tool": "send-mail",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "send-draft-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "reply-mail-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "reply-all-mail-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "forward-mail-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "send-shared-mailbox-mail",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "send-shared-mailbox-draft",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "reply-shared-mailbox-mail",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "reply-all-shared-mailbox-mail",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "forward-shared-mailbox-mail",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "send-chat-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "send-channel-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "reply-to-channel-message",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "cancel-calendar-event",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "forward-calendar-event",
+      "class": "send",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "delete-mail-message-skip-deleted-items",
+      "class": "delete",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "delete-onedrive-file",
+      "class": "delete",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "share-drive-item",
+      "class": "publish",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "create-drive-item-share-link",
+      "class": "publish",
+      "families": [
+        "microsoft-365-softeria"
+      ]
+    },
+    {
+      "tool": "create_refund",
+      "class": "spend",
+      "families": [
+        "stripe-agent-toolkit"
+      ]
+    },
+    {
+      "tool": "finalize_invoice",
+      "class": "spend",
+      "families": [
+        "stripe-agent-toolkit"
+      ]
+    },
+    {
+      "tool": "send_invoice",
+      "class": "send",
+      "families": [
+        "stripe-agent-toolkit"
+      ]
+    },
+    {
+      "tool": "create_payment_link",
+      "class": "publish",
+      "families": [
+        "stripe-agent-toolkit"
+      ]
+    },
+    {
+      "tool": "cancel_subscription",
+      "class": "delete",
+      "families": [
+        "stripe-agent-toolkit"
+      ]
+    },
+    {
+      "tool": "post_tweet",
+      "class": "publish",
+      "families": [
+        "twitter-enescinar"
+      ]
+    }
+  ],
+  "never": [
+    {
+      "tool": "draft_email",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "modify_email",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "batch_modify_emails",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "create_label",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "update_label",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "delete_label",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "get_or_create_label",
+      "families": [
+        "gmail-autoauth"
+      ],
+      "why": "a draft or a label: it reaches nobody"
+    },
+    {
+      "tool": "create-draft-email",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-reply-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-reply-all-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-forward-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-shared-mailbox-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-shared-mailbox-reply-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-shared-mailbox-reply-all-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "create-shared-mailbox-forward-draft",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "a draft: it reaches nobody until a send tool sends it"
+    },
+    {
+      "tool": "put_page",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "edit_page",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "append_page",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "put_pages",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "delete_page",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "forget",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "remember",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "capture",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "add_tag",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "remove_tag",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "add_link",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "remove_link",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "add_timeline_entry",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "forget_fact",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "memory_write",
+      "families": [
+        "gbrain"
+      ],
+      "why": "a change to your own brain, allowed by design"
+    },
+    {
+      "tool": "create_or_update_file",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "push_files",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "create_branch",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "create_issue",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "update_issue",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "add_issue_comment",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "create_pull_request",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "create_pull_request_review",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "update_pull_request_branch",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "merge_pull_request",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "create_repository",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    },
+    {
+      "tool": "fork_repository",
+      "families": [
+        "github-reference"
+      ],
+      "why": "a developer tool, left to the harness's own prompts"
+    }
+  ],
+  "proxies": [
+    {
+      "tool": "create-event",
+      "families": [
+        "google-calendar-nspady"
+      ],
+      "why": "whether attendees hear about it depends on an argument (sendUpdates)"
+    },
+    {
+      "tool": "create-events",
+      "families": [
+        "google-calendar-nspady"
+      ],
+      "why": "whether attendees hear about it depends on an argument (sendUpdates)"
+    },
+    {
+      "tool": "update-event",
+      "families": [
+        "google-calendar-nspady"
+      ],
+      "why": "whether attendees hear about it depends on an argument (sendUpdates)"
+    },
+    {
+      "tool": "delete-event",
+      "families": [
+        "google-calendar-nspady"
+      ],
+      "why": "whether attendees hear about it depends on an argument (sendUpdates)"
+    },
+    {
+      "tool": "respond-to-event",
+      "families": [
+        "google-calendar-nspady"
+      ],
+      "why": "whether attendees hear about it depends on an argument (sendUpdates)"
+    },
+    {
+      "tool": "create-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "create-specific-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "create-shared-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "update-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "update-specific-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "update-shared-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "delete-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "delete-specific-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "delete-shared-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "accept-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "decline-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "tentatively-accept-calendar-event",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "whether attendees hear about it depends on the attendees or the sendResponse argument in the call"
+    },
+    {
+      "tool": "graph-batch",
+      "families": [
+        "microsoft-365-softeria"
+      ],
+      "why": "it runs any Microsoft Graph request its arguments name, sends included"
+    },
+    {
+      "tool": "update_subscription",
+      "families": [
+        "stripe-agent-toolkit"
+      ],
+      "why": "whether it changes what a customer pays depends on its arguments"
+    },
+    {
+      "tool": "update_dispute",
+      "families": [
+        "stripe-agent-toolkit"
+      ],
+      "why": "whether it submits evidence to the bank depends on its submit argument"
+    }
+  ],
+  "notes": [
+    "Each name is the raw MCP tool name. On Claude Code one rule per name covers that tool on every server, so a tool of the same name on a server not listed here asks too.",
+    "Calendar tools whose attendee notifications depend on their arguments are listed under proxies and are not locked: gskills reports them as \"can't lock by argument\".",
+    "Left out of this version because their tool lists come only from a hosted service and cannot be read from published source: Claude.ai's Gmail connector, Slack's hosted MCP server, Stripe's hosted MCP server (its local package @stripe/mcp now forwards to it; the names here come from @stripe/agent-toolkit 0.7.12, the last release that defined them itself), hosted GBrain's send and spend tools, and proxy services such as Zapier.",
+    "Not locked on purpose: Microsoft 365's delete-mail-message moves a message to Deleted Items, where it can be brought back; Slack's slack_add_reaction adds an emoji reaction."
+  ]
+}

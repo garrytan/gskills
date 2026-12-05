@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "skill": "brainstorm-lsd",
+  "set_id": "s_544b867d8d489e2d",
+  "count": 13,
+  "case_ids": [
+    "c_09c8e89735537ea7",
+    "c_129ec81e15359427",
+    "c_17b21480d9c625c8",
+    "c_1aeeddef574285fe",
+    "c_5d0e54123f3511cc",
+    "c_71d767139af1ba41",
+    "c_7a3eb05bf468440a",
+    "c_8e2367557f57de37",
+    "c_9248ce0f9efbabc2",
+    "c_a7bad05af55f3484",
+    "c_c3842b168bfa6802",
+    "c_e1b55d34b75a76fb",
+    "c_edbfd0f44c83e2ac"
+  ],
+  "digest": "hmac-sha256:a2fe24cb8bfb49f0bbcd7a33b58fbe04d508922349c790074c9fa712ac1298b1",
+  "created": "2026-11-30"
+}

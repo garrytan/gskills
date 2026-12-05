@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="../../assets/fonts.css">
+<style>
+@page { size: 6in 6in; margin: 0; }
+* { box-sizing: border-box; margin: 0; }
+body { font-family: "Inter Text"; font-size: 9pt; line-height: 12pt; }
+.page { width: 6in; height: 6in; position: relative; overflow: hidden; break-after: page; }
+.page:last-child { break-after: auto; }
+.a { position: absolute; }
+</style></head><body>
+<!-- Every error check in render.mjs must fire on this file. -->
+<section class="page">
+ <p class="a" style="left:0.5in;top:0.5in;width:2in;height:0.4in;overflow:hidden">overset: this box is far too short for this paragraph, which goes on line after line past the bottom of the box.</p>
+ <p class="a" style="left:3in;top:0.5in;width:0.6in;overflow-wrap:anywhere;hyphens:none">Unaccountabilities</p>
+ <p class="a" style="left:3in;top:1.2in;font-size:5.5pt">min-size: tiny print</p>
+ <p class="a" style="left:0.5in;top:1.2in">collision: this line</p>
+ <p class="a" style="left:0.6in;top:1.25in">sits on this one</p>
+ <p class="a" style="left:0.5in;top:1.7in;font-family:'Nonexistent Face'">font-fallback: a font that never loaded</p>
+ <p class="a" style="left:0.5in;top:1.9in">font-fallback: one glyph, &#x5D0;</p>
+ <img class="a" src="https://example.com/photo.jpg?key=abc" style="left:4in;top:0.15in;width:0.5in;height:0.3in">
+ <p class="a" style="left:0.04in;top:2.1in">trim-safety: at the edge</p>
+ <p class="a" style="left:7in;top:2.1in">off-page: outside the page</p>
+ <img class="a" src="busy.svg" style="left:4in;top:1.6in;width:1.5in;height:0.5in;object-fit:fill">
+ <img class="a" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAN0lEQVR4nN2MoQ0AMAyAesn+P6rHzGIbHEgSmAUPXP2ERyamL49MTF8emZi+PDIxfXlkYvrw6APlAUvusox/1wAAAABJRU5ErkJggg==" style="left:4in;top:2.3in;width:1.5in;height:1.5in">
+ <svg class="a" style="left:0.5in;top:2.5in" width="200" height="30" viewBox="0 0 200 30"><text x="0" y="20" font-family="Inter Text" font-size="6">min-size in a chart, 4.5 pt</text></svg>
+ <div class="a" style="left:0.5in;top:3in;width:1.2in;display:grid;grid-template-rows:12pt 12pt"><div style="grid-row:1">area-overflow: this grid item holds more copy than one row</div><div style="grid-row:2">next row</div></div>
+ <p class="a rs" style="left:2.2in;top:3in;width:1.5in">rule-strike: a rule through text</p>
+ <style>.rs::before{content:"";position:absolute;left:0;right:0;top:6pt;border-top:1pt solid #000}</style>
+ <div class="a" style="left:0.5in;top:4in;width:5in;height:1.5in" data-art><img src="busy.svg" style="width:100%;height:100%;object-fit:cover"><p class="a" style="left:0.1in;top:0.6in;width:3in;color:#111">overlap-contrast: small dark type on the busiest part of a dark picture.</p></div>
+</section>
+<section class="page" style="display:flex;flex-direction:column;padding:0.5in;gap:6pt">
+ <h2 style="font-size:14pt;line-height:18pt">area-overflow in a flex box, and covered</h2>
+ <div style="flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;column-gap:12pt">
+  <ol style="padding-left:12pt"><li>Step one, said at length so the column needs its room.</li><li>Step two, said at length so the column needs its room.</li><li>Step three, said at length so the column needs its room.</li><li>Step four, said at length so the column needs its room.</li><li>Step five, said at length so the column needs its room.</li><li>Step six, said at length so the column needs its room.</li><li>Step seven, said at length so the column needs its room.</li><li>Step eight, the last, runs past the box and over the table below.</li></ol>
+  <div style="position:relative"><p>covered: these words sit under a picture that is painted over them.</p><div data-art style="position:absolute;left:0;top:0;width:100%;height:36pt;background:#556"></div></div>
+ </div>
+ <table style="flex:0 0 auto;height:3.2in;width:100%;border-collapse:collapse;background:#eee"><tr><td>Full-width table</td><td>under the steps</td></tr></table>
+</section>
+<section class="page" style="height:7in">page-size: this page is taller than the paper and clips, so Chrome may print it as one cut-off sheet.</section>
+<section class="page" style="height:auto;overflow:visible;padding:0.5in"><p>pagination: this page grows with its text to taller than the paper, so Chrome breaks it onto an extra sheet.</p><script>for (let i = 0; i < 40; i++) document.currentScript.insertAdjacentHTML('beforebegin', '<p>Line ' + (i + 1) + ' of text that keeps the page growing.</p>');</script></section>
+</body></html>

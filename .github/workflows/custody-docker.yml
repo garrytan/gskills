@@ -1,0 +1,64 @@
+name: custody on Docker
+
+# The whole custody path on a real Docker daemon and the pinned skill-eval
+# runner: run.mjs, the bridge, gskills-eval's custody mode, its free checks and
+# arm builds, and a plan with no send. It takes no secret and sets no provider
+# key, and runs only on trusted same-repository pull requests and main pushes.
+
+on:
+  pull_request:
+    paths:
+      - "tools/custody/**"
+      - "runner/**"
+      - "test/custody/helpers.mjs"
+      - "test/custody-docker/**"
+      - ".github/workflows/custody-docker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/custody/**"
+      - "runner/**"
+      - "test/custody/helpers.mjs"
+      - "test/custody-docker/**"
+      - ".github/workflows/custody-docker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custody-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: custody dry run on Docker
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AGE_VERSION: v1.3.2
+      AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+      GSKILLS_EVAL_HOME: ${{ github.workspace }}/../gskills-eval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Install age from its pinned release, checksum checked
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/age.tar.gz" "https://github.com/FiloSottile/age/releases/download/$AGE_VERSION/age-$AGE_VERSION-linux-amd64.tar.gz"
+          echo "$AGE_SHA256  $RUNNER_TEMP/age.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+      - name: Fetch the pinned skill-eval runner
+        run: ./runner/bin/gskills-eval fetch
+      - name: Build the runner's trial image and the host image
+        # The doctor also checks tools this job doesn't need, such as the agent
+        # CLIs; the test's own preflight refuses if either image is missing.
+        run: ./runner/bin/gskills-eval doctor || true
+      - name: Custody dry run on Docker (no keys)
+        run: bun test test/custody-docker
+        env:
+          GSKILLS_CUSTODY_REAL_DOCKER: "1"

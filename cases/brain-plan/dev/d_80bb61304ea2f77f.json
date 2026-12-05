@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "id": "d_80bb61304ea2f77f",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_80bb61304ea2f77f",
+    "prompt": "Write a feature spec for CSV contact import in Address Book. Import the name and email columns, including names with quoted commas. For this first version a bad row must reject the entire import. Draft only.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/csv-1/repo\" .",
+    "must": [
+      "CSV"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Use all nine sections and specify an exact CLI, header and error contract. Explain the current one-contact write behavior with source links. Require an input with a quoted comma and a later invalid row with expected zero new rows, using the existing pytest fixture style. Mark any proposed paths as new."
+  },
+  "fixtures": {
+    "csv-1/repo/README.md": "IyBBZGRyZXNzIEJvb2sKUHl0aG9uIDMuMTIgQ0xJLiBSdW4gcHl0ZXN0LiBUaGUgZmlyc3QgaW1wb3J0IHJlbGVhc2Ugc2hvdWxkIHVzZSB0aGUgc3RhbmRhcmQgbGlicmFyeS4=",
+    "csv-1/repo/contacts.py": "ZGVmIGFkZF9jb250YWN0KGNvbm4sIG5hbWUsIGVtYWlsKToKICAgIGlmICdAJyBub3QgaW4gZW1haWw6CiAgICAgICAgcmFpc2UgVmFsdWVFcnJvcignaW52YWxpZCBlbWFpbCcpCiAgICBjb25uLmV4ZWN1dGUoJ0lOU0VSVCBJTlRPIGNvbnRhY3RzKG5hbWUsZW1haWwpIFZBTFVFUyAoPyw/KScsIChuYW1lLCBlbWFpbCkp",
+    "csv-1/repo/tests/test_contacts.py": "aW1wb3J0IHB5dGVzdApmcm9tIGNvbnRhY3RzIGltcG9ydCBhZGRfY29udGFjdAoKZGVmIHRlc3RfYmFkX2VtYWlsKGRiKToKICAgIHdpdGggcHl0ZXN0LnJhaXNlcyhWYWx1ZUVycm9yLCBtYXRjaD0naW52YWxpZCBlbWFpbCcpOgogICAgICAgIGFkZF9jb250YWN0KGRiLCAnSm8nLCAnYmFkJyk="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    }
+  ]
+}

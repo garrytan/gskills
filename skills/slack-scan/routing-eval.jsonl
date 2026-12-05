@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/slack-scan. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"slack digest for this morning","expected_skill":"slack-scan"}
+{"intent":"anything in slack for me since yesterday?","expected_skill":"slack-scan"}
+{"intent":"scan my slack channels for things that need me","expected_skill":"slack-scan"}
+{"intent":"what's new in the team channels since Friday","expected_skill":"slack-scan"}
+{"intent":"how do I create a Slack channel","expected_skill":null}

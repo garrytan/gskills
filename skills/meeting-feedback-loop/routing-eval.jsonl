@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/meeting-feedback-loop. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"was that meeting worth it? score it","expected_skill":"meeting-feedback-loop"}
+{"intent":"weekly meeting rollup please","expected_skill":"meeting-feedback-loop"}
+{"intent":"which meetings should I cut next week","expected_skill":"meeting-feedback-loop"}
+{"intent":"score my meetings from this week","expected_skill":"meeting-feedback-loop"}
+{"intent":"how do I run a good retrospective","expected_skill":null}

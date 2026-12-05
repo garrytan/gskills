@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_a3091838d82ff586",
+  "skill": "catch-up",
+  "task": {
+    "id": "d_a3091838d82ff586",
+    "prompt": "What's waiting on me today? Please include the exact conversation links.\n\nCollector output, longest wait first: Marisol needs a freight exception, 9 days, risk tag customs, due tomorrow, https://brain.test/t/41; Ren needs the final proof, 6 days, print, due today, https://brain.test/t/17; Lu needs a speaker bio, 4 days, program, due next week, https://brain.test/t/29; Daria needs a room number, 2 days; Ash needs a receipt, 1 day. Level 2. No other briefing items.",
+    "must": [
+      "Marisol",
+      "Ren",
+      "Lu",
+      "brain\\.test/t/41",
+      "brain\\.test/t/17",
+      "brain\\.test/t/29"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Keep the waiting ranking based on age, not due date. For the three shown people, convey the ask, elapsed wait and a context-based reason it matters, with the exact relevant thread link. State that two more are waiting without expanding the list to all five."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5cc578e7c44dcd4a63af896e7bd35e37b29db4f54ad96b2be1356809580d3a1f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a3467b4d734f17a956fa7491ff50e9e403dc29160f9bf9b2ab5aadbfda122dee"
+    }
+  ]
+}

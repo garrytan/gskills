@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "script": "scripts/tally.mjs",
+  "args": [
+    "{input}"
+  ],
+  "input": "**/receipts.csv",
+  "parsed": {
+    "json": "rows",
+    "where": "payee"
+  },
+  "about": "It reads a receipts file named receipts.csv, one receipt per line as date,amount,payee with the date as YYYY-MM-DD and the amount with two decimals, and prints the rows it could read.",
+  "sample": {
+    "receipts.csv": "2026-03-01,12.50,Corner Bakery\n2026-03-02,4.00,Bus Pass\n"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "about": "The skill-eval runner gskills evaluates skills with: gstack-evals, pinned by commit. runner/src/runner.ts fetches this commit, checks the commit, its tree id and bun.lock against the values here, and refuses to run on anything else.",
+  "repo": "https://github.com/garrytan/gstack-evals.git",
+  "commit": "ec8fb19b8869ae4f65b580857071b4ac9e49ed1f",
+  "tree": "d5ea2582eead67a1cde93483811f53e15d0feeca",
+  "bun_lock_sha256": "c1fc62ffba20e47ac770a84ce0eaeccca3c7d17148b82fa0b96a2fc7ec29e176",
+  "pinned_on": "2026-12-01"
+}

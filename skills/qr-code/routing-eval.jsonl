@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/qr-code. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a qr code for https://example.com/menu so people can scan it at the table","expected_skill":"qr-code"}
+{"intent":"wifi qr code for the guest network please, password is on the fridge note","expected_skill":"qr-code"}
+{"intent":"can you give me a qr code as text I can paste into our group chat","expected_skill":"qr-code"}
+{"intent":"I need a scannable code that opens the signup form at example.org/join","expected_skill":"qr-code"}
+{"intent":"what does QR stand for","expected_skill":null}

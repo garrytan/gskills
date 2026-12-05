@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/leadership-confidence-update. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"reassure leadership","expected_skill":"leadership-confidence-update"}
+{"intent":"leaders are worried about","expected_skill":"leadership-confidence-update"}
+{"intent":"update after a one-on-one","expected_skill":"leadership-confidence-update"}
+{"intent":"put the execs at ease","expected_skill":"leadership-confidence-update"}
+{"intent":"calm the leadership team down","expected_skill":"leadership-confidence-update"}
+{"intent":"how long should I boil an egg","expected_skill":null}

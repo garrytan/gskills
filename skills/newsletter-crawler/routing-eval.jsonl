@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/newsletter-crawler. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"crawl this newsletter https://example.com/issues/42","expected_skill":"newsletter-crawler"}
+{"intent":"read the links in this newsletter and tell me which matter","expected_skill":"newsletter-crawler"}
+{"intent":"summarize every article in this newsletter issue","expected_skill":"newsletter-crawler"}
+{"intent":"what's worth reading in this newsletter I got today","expected_skill":"newsletter-crawler"}
+{"intent":"unsubscribe me from nothing, just say hi","expected_skill":null}

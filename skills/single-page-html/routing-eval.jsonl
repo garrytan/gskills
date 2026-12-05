@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/single-page-html. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"single html file","expected_skill":"single-page-html"}
+{"intent":"self-contained html","expected_skill":"single-page-html"}
+{"intent":"make this an html page I can email","expected_skill":"single-page-html"}
+{"intent":"standalone html version of this report","expected_skill":"single-page-html"}
+{"intent":"offline html file","expected_skill":"single-page-html"}
+{"intent":"recommend a good stretch for a stiff neck","expected_skill":null}

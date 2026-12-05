@@ -1,0 +1,113 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { durationMinutes, fromAssembly, fromDeepgram, fromGroq, parseArgs, toMarkdown, transcribe } from "../../../skills/transcribe/scripts/transcribe.mjs";
+
+const probe = (minutes) => async (file) => (file === "ffprobe" ? { code: 0, stdout: String(minutes * 60) + "\n" } : { code: 1 });
+const json = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
+
+describe("transcribe", () => {
+  test("takes only local files and checks its options", () => {
+    expect(parseArgs(["a.m4a", "--speakers", "2"])).toMatchObject({ input: "a.m4a", engine: "assemblyai", speakers: 2, yes: false, maxMinutes: 180 });
+    expect(() => parseArgs(["https://example.com/watch?v=1"])).toThrow(/never downloads/);
+    expect(() => parseArgs(["a.m4a", "--engine", "other"])).toThrow(/--engine/);
+    expect(() => parseArgs(["a.m4a", "--speakers", "0"])).toThrow(/--speakers/);
+    expect(() => parseArgs([])).toThrow(/exactly one/);
+  });
+
+  test("uploads nothing without --yes, and refuses recordings over the cap", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-"));
+    writeFileSync(join(dir, "a.mp3"), "audio");
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return json({}); };
+    const plan = await transcribe(parseArgs([join(dir, "a.mp3")]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(12) });
+    expect(plan).toMatchObject({ ok: false, needs_yes: true, plan: { engine: "assemblyai", uploads_to: "api.assemblyai.com", minutes: 12 } });
+    const long = await transcribe(parseArgs([join(dir, "a.mp3"), "--yes"]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(200) });
+    expect(long.error).toContain("over the 180-minute limit");
+    expect(calls).toBe(0);
+  });
+
+  test("runs an AssemblyAI job end to end and writes the transcript", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-"));
+    writeFileSync(join(dir, "call.mp3"), "audio");
+    const seen = [];
+    let polls = 0;
+    const fetchImpl = async (url, init = {}) => {
+      seen.push(init.method || "GET");
+      if (url.endsWith("/upload")) return json({ upload_url: "https://cdn.example.com/u1" });
+      if (url.endsWith("/transcript")) { expect(JSON.parse(init.body)).toMatchObject({ speaker_labels: true, speakers_expected: 2 }); return json({ id: "j1" }); }
+      polls++;
+      return json(polls < 2 ? { status: "processing" } : { status: "completed", utterances: [{ speaker: "A", start: 0, text: "Hello there." }, { speaker: "B", start: 65000, text: "Hi." }] });
+    };
+    const out = join(dir, "out", "call.md");
+    const r = await transcribe(parseArgs([join(dir, "call.mp3"), "--speakers", "2", "--yes", "--out", out]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(3), sleep: async () => {}, pollMs: 0 });
+    expect(r).toMatchObject({ ok: true, speakers_found: 2, turns: 2, warnings: [] });
+    const md = readFileSync(out, "utf8");
+    expect(md).toContain("**[0:00] Speaker A:** Hello there.");
+    expect(md).toContain("**[1:05] Speaker B:** Hi.");
+    expect(seen).toEqual(["POST", "POST", "GET", "GET"]);
+  });
+
+  test("warns when speakers were merged, and fails without retrying", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-"));
+    writeFileSync(join(dir, "call.mp3"), "audio");
+    const one = await transcribe(parseArgs([join(dir, "call.mp3"), "--engine", "deepgram", "--speakers", "3", "--yes"]), { env: { DEEPGRAM_API_KEY: "k" }, fetchImpl: async () => json({ results: { utterances: [{ speaker: 0, start: 1, transcript: "All me." }] } }), run: probe(1) });
+    expect(one.ok).toBe(true);
+    expect(one.warnings[0]).toContain("expected 3 speakers");
+    let calls = 0;
+    const bad = await transcribe(parseArgs([join(dir, "call.mp3"), "--engine", "groq", "--yes"]), { env: { GROQ_API_KEY: "k" }, fetchImpl: async () => { calls++; return json({}, 500); }, run: probe(1) });
+    expect(bad).toMatchObject({ ok: false });
+    expect(calls).toBe(1);
+    const nokey = await transcribe(parseArgs([join(dir, "call.mp3"), "--yes"]), { env: {}, fetchImpl: async () => json({}), run: probe(1) });
+    expect(nokey.error).toContain("ASSEMBLYAI_API_KEY is not set");
+  });
+
+  test("normalises each engine and renders timestamped Markdown", () => {
+    expect(fromAssembly({ utterances: [{ speaker: "B", start: 1500, end: 2500, text: " x " }] })).toEqual([{ start: 1.5, end: 2.5, speaker: "Speaker B", text: "x" }]);
+    expect(fromDeepgram({ results: { utterances: [{ speaker: 1, start: 2, end: 3, transcript: "y" }] } })).toEqual([{ start: 2, end: 3, speaker: "Speaker B", text: "y" }]);
+    expect(fromGroq({ segments: [{ start: 3725, end: 3727, text: " z" }] })).toEqual([{ start: 3725, end: 3727, speaker: null, text: "z" }]);
+    const md = toMarkdown([{ start: 3725, speaker: null, text: "z" }], { title: "T", source: "a.mp3", engine: "groq", minutes: 62 });
+    expect(md).toContain("**[1:02:05]:** z");
+    expect(md).toContain("speaker_labels: false");
+  });
+
+  test("converts large or video files with ffmpeg before upload", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-"));
+    writeFileSync(join(dir, "talk.mov"), "video");
+    const ran = [];
+    const run = async (file, args) => { ran.push(file); if (file === "ffprobe") return { code: 0, stdout: "60" }; writeFileSync(args[args.length - 1], "mp3"); return { code: 0 }; };
+    const r = await transcribe(parseArgs([join(dir, "talk.mov"), "--engine", "groq", "--yes"]), { env: { GROQ_API_KEY: "k" }, fetchImpl: async () => json({ segments: [{ start: 0, text: "hi" }] }), run });
+    expect(r.ok).toBe(true);
+    expect(ran).toEqual(["ffprobe", "ffmpeg"]);
+    expect(existsSync(join(dir, "talk.mov"))).toBe(true);
+  });
+
+  test("flags missing speakers against the number asked for, and saves segments with end times for clipping", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-"));
+    writeFileSync(join(dir, "panel.mp3"), "audio");
+    const fetchImpl = async (url) => {
+      if (url.endsWith("/upload")) return json({ upload_url: "https://cdn.example.com/u2" });
+      if (url.endsWith("/transcript")) return json({ id: "j2" });
+      return json({ status: "completed", utterances: [{ speaker: "A", start: 0, end: 4000, text: "One." }, { speaker: "B", start: 4000, end: 9000, text: "Two." }] });
+    };
+    const seg = join(dir, "panel.segments.json");
+    const r = await transcribe(parseArgs([join(dir, "panel.mp3"), "--speakers", "4", "--yes", "--out", join(dir, "panel.md"), "--segments", seg]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(3), sleep: async () => {}, pollMs: 0 });
+    expect(r.warnings[0]).toContain("expected 4 speakers but the engine labelled only 2");
+    expect(JSON.parse(readFileSync(seg, "utf8")).segments).toEqual([{ start: 0, end: 4, speaker: "Speaker A", text: "One." }, { start: 4, end: 9, speaker: "Speaker B", text: "Two." }]);
+  });
+
+  test("lets ffprobe and ffmpeg open only local files", async () => {
+    const ran = [];
+    await durationMinutes("list.m3u", async (file, args) => { ran.push(args); return { code: 0, stdout: "60" }; });
+    expect(ran[0].slice(ran[0].indexOf("-protocol_whitelist"), ran[0].indexOf("-protocol_whitelist") + 2)).toEqual(["-protocol_whitelist", "file"]);
+  });
+  test("prints a long transcript in full when its output goes to a pipe", () => {
+    const url = new URL("../../../skills/transcribe/scripts/transcribe.mjs", import.meta.url).href;
+    const code = "const m = await import(" + JSON.stringify(url) + "); await m.main([\"talk.m4a\"], { run: async () => ({ ok: true, warnings: [], markdown: \"x\".repeat(1 << 20) }) });";
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", maxBuffer: 1 << 22 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.length).toBe(1 << 20);
+  });
+});

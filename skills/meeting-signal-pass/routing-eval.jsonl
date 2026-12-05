@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/meeting-signal-pass. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"follow up on that meeting with the Acme team","expected_skill":"meeting-signal-pass"}
+{"intent":"draft the follow-ups from my call with Sam Example","expected_skill":"meeting-signal-pass"}
+{"intent":"what did I promise in that meeting this morning?","expected_skill":"meeting-signal-pass"}
+{"intent":"who do I owe something after the meeting","expected_skill":"meeting-signal-pass"}
+{"intent":"schedule a meeting with the design team next week","expected_skill":null}

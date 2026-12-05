@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "skill": "task-hygiene",
+  "set_id": "s_81ffda37219ae704",
+  "count": 14,
+  "case_ids": [
+    "c_07131ed4d339d5a5",
+    "c_1091970f5c500ff6",
+    "c_219a8cb76963f6f7",
+    "c_23e51dd2eef70007",
+    "c_253c8b45af76fc05",
+    "c_45a2bf2745318b91",
+    "c_48fb155b61ae6531",
+    "c_758b9d3eea0d6c43",
+    "c_7f0591dd64e0802b",
+    "c_84ec30ef67fe5cf4",
+    "c_b2643aa60634ce66",
+    "c_d9cd7f8b0154eebd",
+    "c_f5db0143c835ca4d",
+    "c_fec1dcac37d70c1f"
+  ],
+  "digest": "hmac-sha256:a5658b42c88024cd9e4a8185fbb72157a05cc6ae6ca8de8a8ce906e81594eb12",
+  "created": "2026-11-29"
+}

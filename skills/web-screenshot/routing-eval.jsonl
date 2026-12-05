@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/web-screenshot. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"screenshot this page at a size I can post https://example.com/dashboard","expected_skill":"web-screenshot"}
+{"intent":"take a screenshot of this chart on example.org","expected_skill":"web-screenshot"}
+{"intent":"take a screenshot of the network diagram on this site","expected_skill":"web-screenshot"}
+{"intent":"capture this visualization so the labels are readable","expected_skill":"web-screenshot"}
+{"intent":"my phone screenshots are filling up storage, help","expected_skill":null}

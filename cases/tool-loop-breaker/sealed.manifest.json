@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "skill": "tool-loop-breaker",
+  "set_id": "s_eae304779cac837e",
+  "count": 12,
+  "case_ids": [
+    "c_0fbf2afee072f643",
+    "c_17ee51ca1a851253",
+    "c_2a32d3b7b33c2916",
+    "c_39aaaf021e19495e",
+    "c_3d0d8216df07dc2c",
+    "c_46c1b26b20ca64c8",
+    "c_76aa369947fa8e0a",
+    "c_9a3d11f8d1aa058b",
+    "c_b1c5d66c8c874fea",
+    "c_ccc246a6c5a0537c",
+    "c_f3f624a535a0a084",
+    "c_fc2143196157ee4d"
+  ],
+  "digest": "hmac-sha256:c2eb710c56323ac039e0110c25636a58d88970090000c7f3f3da1e7b5b35de69",
+  "created": "2026-11-29"
+}

@@ -1,0 +1,6 @@
+#!/bin/sh
+# gskills command line. Needs Bun, like GBrain.
+command -v bun >/dev/null 2>&1 || { printf '%s\n' 'gskills: error GSKILLS_BUN_MISSING' '  Fix: curl -fsSL https://bun.sh/install | bash' >&2; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd -P)
+GSKILLS_BUN_CONFIG=/dev/null; case "${OSTYPE:-}" in msys*|cygwin*) if command -v cygpath >/dev/null 2>&1; then GSKILLS_BUN_CONFIG=NUL; fi ;; esac
+exec bun --no-env-file --config="${GSKILLS_BUN_CONFIG:-/dev/null}" "$here/../lib/install/cli.mjs" "$@"

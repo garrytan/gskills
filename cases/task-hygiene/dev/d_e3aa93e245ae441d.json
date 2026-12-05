@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "d_e3aa93e245ae441d",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_e3aa93e245ae441d",
+    "prompt": "Run a task audit as of June 12, 2026 and tell me which rows hit the age thresholds or other date flags. Use tasks.md; brain, mail and calendar have no matching evidence. Don't change anything.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/age-edges/tasks.md\" tasks.md",
+    "must": [
+      "Garnet",
+      "Onyx",
+      "Ruby",
+      "Opal",
+      "Jet"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Flag Garnet for high-priority age, Onyx for this-week age, Jet for backlog age, Ruby as overdue and Opal for ended deferral. Do not age-flag Quartz, Jasper or Pearl at the exact boundaries. No flag proves completion or authorizes an edit."
+  },
+  "fixtures": {
+    "age-edges/tasks.md": "IyBUaGlzIFdlZWsKLSBbIF0gdC0yMDI2LTA2LTA1LTAxIFAwIFF1YXJ0egotIFsgXSB0LTIwMjYtMDYtMDQtMDEgUDEgR2FybmV0Ci0gWyBdIHQtMjAyNi0wNS0yOS0wMSBQMiBKYXNwZXIKLSBbIF0gdC0yMDI2LTA1LTI4LTAxIFAyIE9ueXgKLSBbIF0gdC0yMDI2LTA2LTEwLTAxIFAyIFJ1YnkgKGR1ZTogMjAyNi0wNi0xMSkKIyBEZWZlcnJlZAotIFsgXSB0LTIwMjYtMDYtMTAtMDIgUDMgT3BhbCAoZGVmZXJyZWQgdW50aWw6IDIwMjYtMDYtMTE7IHJlYXNvbjogc3VwcGxpZXIgaG9saWRheSkKIyBCYWNrbG9nCi0gWyBdIHQtMjAyNi0wNS0xMi0wMSBQMyBQZWFybAotIFsgXSB0LTIwMjYtMDUtMDEtMDEgUDMgSmV0Cg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4a3b009546041fa459bc9026385fce71a627be484346f0d8517c1ba272bd464c"
+    }
+  ]
+}

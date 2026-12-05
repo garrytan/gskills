@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/make-doc. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a word doc from the grant draft so my co-writer can track changes","expected_skill":"make-doc"}
+{"intent":"export to word: the meeting minutes in notes/minutes.md","expected_skill":"make-doc"}
+{"intent":"I need a google doc version of this proposal for the committee","expected_skill":"make-doc"}
+{"intent":"can you give me a docx of the volunteer handbook","expected_skill":"make-doc"}
+{"intent":"how do I turn on track changes in Word","expected_skill":null}

@@ -1,0 +1,163 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { loadRoster, validateRoster, modelFor, panel, askModel, crossLabModels } from "../../lib/models.mjs";
+import { MissingEnvError } from "../../lib/env.mjs";
+
+const roster = loadRoster({ env: {} });
+const KEYS = { ANTHROPIC_API_KEY: "test-a", OPENAI_API_KEY: "test-o", GEMINI_API_KEY: "test-g", XAI_API_KEY: "test-x" };
+
+function stub(...replies) {
+  const calls = [];
+  const impl = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    const [status, body] = replies[Math.min(calls.length - 1, replies.length - 1)];
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  };
+  return { impl, calls };
+}
+
+test("the shipped roster is valid and every role and panel seat is a listed model", () => {
+  expect(validateRoster(roster)).toEqual([]);
+  for (const id of Object.values(roster.roles)) expect(roster.models[id]).toBeDefined();
+  expect(panel(roster).length).toBeGreaterThanOrEqual(3);
+  expect(new Set(panel(roster).map((m) => m.provider)).size).toBe(panel(roster).length);
+});
+
+test("the roster format has no place for a second model per role", () => {
+  for (const extra of [{ fallback: "x" }, { failover: {} }, { on_refusal: "x" }]) expect(validateRoster({ ...roster, ...extra }).join(" ")).toContain("unknown top-level key");
+  const model = { ...roster.models["gpt-6.2-sol"], backup: "grok-4.7" };
+  expect(validateRoster({ ...roster, models: { ...roster.models, "gpt-6.2-sol": model } }).join(" ")).toContain("unknown key backup");
+  expect(validateRoster({ ...roster, roles: { writer: ["a", "b"] } }).length).toBeGreaterThan(0);
+});
+
+test("modelFor takes a role or an id", () => {
+  expect(modelFor("writer", roster).id).toBe(roster.roles.writer);
+  expect(modelFor("grok-4.7", roster).provider).toBe("xai");
+  expect(() => modelFor("nobody", roster)).toThrow("no role or model");
+});
+
+test("GSKILLS_MODELS_FILE points at a user's own roster", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "gskills-roster-")), "models.json");
+  writeFileSync(file, JSON.stringify({ models: { "m-1": { provider: "openai", label: "M1" } }, roles: { writer: "m-1" }, panel: ["m-1"] }));
+  expect(loadRoster({ env: { GSKILLS_MODELS_FILE: file } }).roles.writer).toBe("m-1");
+  writeFileSync(file, JSON.stringify({ models: {}, roles: { writer: "m-2" }, panel: [] }));
+  expect(() => loadRoster({ env: { GSKILLS_MODELS_FILE: file } })).toThrow("not valid");
+});
+
+const REFUSALS = {
+  "claude-opus-5-5": { stop_reason: "refusal", content: [] },
+  "gpt-6.2-sol": { output: [{ type: "message", content: [{ type: "refusal", refusal: "I can't help with that." }] }] },
+  "gemini-4-carbon": { candidates: [{ finishReason: "SAFETY", content: { parts: [] } }] },
+  "grok-4.7": { choices: [{ message: { content: null, refusal: "Declined." } }] },
+};
+
+for (const [id, body] of Object.entries(REFUSALS)) {
+  test("a refusal from " + id + " is recorded and ends the call after one request", async () => {
+    const { impl, calls } = stub([200, body], [200, {}]);
+    const seen = [];
+    const r = await askModel(id, "hello", { roster, env: KEYS, fetchImpl: impl, retries: 3, onRefusal: (rec) => seen.push(rec) });
+    expect(r).toMatchObject({ ok: false, refused: true, model: id });
+    expect(typeof r.reason).toBe("string");
+    expect(seen).toEqual([r]);
+    expect(calls).toHaveLength(1);
+  });
+}
+
+test("an OpenAI reply stopped by its content filter counts as a refusal", async () => {
+  const { impl, calls } = stub([200, { status: "incomplete", incomplete_details: { reason: "content_filter" }, output: [{ type: "message", content: [{ type: "output_text", text: "partial" }] }] }]);
+  const r = await askModel("judge", "hello", { roster, env: KEYS, fetchImpl: impl, retries: 3 });
+  expect(r).toMatchObject({ ok: false, refused: true, model: roster.roles.judge });
+  expect(calls).toHaveLength(1);
+});
+
+test("network error messages, which can hold request headers, are not passed through", async () => {
+  const impl = async () => { throw new TypeError("invalid header value test-a"); };
+  const r = await askModel("writer", "hello", { roster, env: KEYS, fetchImpl: impl, retries: 0 });
+  expect(r.error).toBe("request failed");
+  expect(JSON.stringify(r)).not.toContain("test-a");
+});
+
+test("a reply cut off at the token limit, or empty, is not a success", async () => {
+  const cases = [
+    ["claude-opus-5-5", { stop_reason: "max_tokens", content: [{ type: "text", text: "part" }] }],
+    ["gpt-6.2-sol", { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [] }],
+    ["gemini-4-carbon", { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] }],
+    ["grok-4.7", { choices: [{ finish_reason: "length", message: { content: "part" } }] }],
+  ];
+  for (const [id, body] of cases) {
+    const { impl } = stub([200, body]);
+    expect(await askModel(id, "hello", { roster, env: KEYS, fetchImpl: impl })).toMatchObject({ ok: false, truncated: true, model: id });
+  }
+  const { impl } = stub([200, { content: [], stop_reason: "end_turn" }]);
+  expect((await askModel("writer", "hello", { roster, env: KEYS, fetchImpl: impl })).error).toContain("empty reply");
+});
+
+test("role and model lookups ignore inherited object keys", () => {
+  expect(() => modelFor("constructor", roster)).toThrow("no role or model");
+  expect(validateRoster({ ...roster, roles: { writer: "toString" } }).length).toBeGreaterThan(0);
+});
+
+test("a passing outage is retried on the same model only", async () => {
+  const { impl, calls } = stub([503, {}], [200, { content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" }]);
+  const r = await askModel("writer", "hello", { roster, env: KEYS, fetchImpl: impl });
+  expect(r).toEqual({ ok: true, model: roster.roles.writer, text: "hi" });
+  expect(calls).toHaveLength(2);
+  expect(new Set(calls.map((c) => c.url + " " + c.body.model)).size).toBe(1);
+});
+
+test("each provider's reply text is read", async () => {
+  const replies = {
+    "gpt-6.2-astra": { output: [{ type: "message", content: [{ type: "output_text", text: "o" }] }] },
+    "gemini-4-hydrogen": { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "g" }] } }] },
+    "grok-4.7": { choices: [{ message: { content: "x" } }] },
+  };
+  for (const [id, body] of Object.entries(replies)) {
+    const { impl } = stub([200, body]);
+    expect((await askModel(id, "hello", { roster, env: KEYS, fetchImpl: impl })).text.length).toBe(1);
+  }
+});
+
+test("images are sent in each provider's format", async () => {
+  const img = { mediaType: "image/png", data: "iVBORw0KGgo=" };
+  const { impl, calls } = stub([200, { candidates: [{ content: { parts: [{ text: "ok" }] } }] }]);
+  await askModel("vision", "describe", { images: [img], roster, env: KEYS, fetchImpl: impl });
+  expect(JSON.stringify(calls[0].body)).toContain("inline_data");
+  for (const [id, mark] of [["claude-opus-5-5", '"type":"image"'], ["gpt-6.2-sol", '"type":"input_image"'], ["grok-4.7", '"type":"image_url"']]) {
+    const s = stub([200, {}]);
+    await askModel(id, "describe", { images: [img], roster, env: KEYS, fetchImpl: s.impl });
+    expect(JSON.stringify(s.calls[0].body)).toContain(mark);
+  }
+});
+
+test("a missing provider key is named", async () => {
+  await expect(askModel("writer", "hello", { roster, env: {}, fetchImpl: stub([200, {}]).impl })).rejects.toBeInstanceOf(MissingEnvError);
+});
+
+test("the roster file and helper hold no second-choice route", () => {
+  const text = readFileSync(new URL("../../config/models.json", import.meta.url), "utf8") + readFileSync(new URL("../../lib/models.mjs", import.meta.url), "utf8");
+  for (const word of ["fallback", "failover", "backup", "alternate"]) expect(text.toLowerCase()).not.toContain(word);
+});
+
+test("a role named like a different model is refused instead of quietly sending work to the role's lab", () => {
+  const shadowed = { ...roster, roles: { ...roster.roles, "gpt-6.2-astra": "claude-opus-5-5", "grok-4.7": "grok-4.7" } };
+  expect(() => modelFor("gpt-6.2-astra", shadowed)).toThrow("both a model in the roster and a role");
+  expect(modelFor("grok-4.7", shadowed).id).toBe("grok-4.7");
+  expect(modelFor("writer", shadowed).id).toBe(roster.roles.writer);
+});
+
+test("crossLabModels returns models from different labs and names the pair that share one", () => {
+  expect(crossLabModels(["writer", "judge"], roster).map((m) => m.provider)).toEqual(["anthropic", "openai"]);
+  expect(crossLabModels(["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon"], roster).map((m) => m.id)).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "gemini-4-carbon"]);
+  expect(() => crossLabModels(["judge", "reviewer"], roster)).toThrow('"judge" (gpt-6.2-astra) and "reviewer" (gpt-6.2-sol) are both from openai');
+  const aliased = { ...roster, roles: { ...roster.roles, judge: "claude-opus-5-5" } };
+  expect(() => crossLabModels(["writer", "judge"], aliased)).toThrow("both from anthropic");
+});
+
+test("a reply names the model the provider says served it, and nothing when the provider says nothing", async () => {
+  const served = stub([200, { model: "provider-model-2026-01", content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" }]);
+  expect(await askModel("writer", "hello", { roster, env: KEYS, fetchImpl: served.impl, retries: 0 })).toMatchObject({ ok: true, served: "provider-model-2026-01" });
+  const silent = stub([200, { content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" }]);
+  expect((await askModel("writer", "hello", { roster, env: KEYS, fetchImpl: silent.impl, retries: 0 })).served).toBeUndefined();
+});

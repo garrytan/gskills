@@ -1,0 +1,170 @@
+import { onTestFinished } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildManifest, dirSource, manifestText } from '../../lib/install/manifest.mjs';
+import { sha256 } from '../../lib/install/util.mjs';
+
+export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const FIXTURES = path.join(REPO, 'test', 'install', 'fixtures');
+
+// The real gskills.json once it is on main; the fixture copy until then.
+export const manifestPath = () => (fs.existsSync(path.join(REPO, 'gskills.json')) ? path.join(REPO, 'gskills.json') : path.join(FIXTURES, 'gskills.json'));
+
+export function tempDir(label) {
+  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'gskills-' + label + '-'));
+}
+
+// A temp folder for one test, removed when the test ends, whether it passed or failed.
+export function testDir(label) {
+  const dir = tempDir(label);
+  onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// A gskills checkout as a user would have it, with the given fixture skills and
+// the shared helpers (lib/) and their settings (config/). extraSkills adds
+// skill folders from other fixture sets.
+export function makeSource(root, skillsFixture = 'skills-v1', { name = skillsFixture, extraSkills = [] } = {}) {
+  const src = path.join(root, 'src-' + name);
+  fs.rmSync(src, { recursive: true, force: true });
+  for (const rel of ['install.mjs', 'bin', 'hooks', 'levels.json', 'guard.json', 'lib', 'config']) fs.cpSync(path.join(REPO, rel), path.join(src, rel), { recursive: true });
+  fs.copyFileSync(manifestPath(), path.join(src, 'gskills.json'));
+  if (skillsFixture) fs.cpSync(path.join(FIXTURES, skillsFixture), path.join(src, 'skills'), { recursive: true });
+  else fs.mkdirSync(path.join(src, 'skills'));
+  for (const rel of extraSkills) fs.cpSync(path.join(FIXTURES, rel), path.join(src, 'skills', path.basename(rel)), { recursive: true });
+  return src;
+}
+
+// A clean environment with HOME and GBRAIN_HOME in temp folders. Nothing from
+// the caller's harness or provider settings leaks in.
+export function makeEnv(root, extra = {}) {
+  const home = path.join(root, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: home, GBRAIN_HOME: path.join(root, 'gbrain-home'), LANG: 'C.UTF-8', TMPDIR: os.tmpdir(), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...extra };
+  if (process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR && !('GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR' in extra)) env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR = process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR;
+  return env;
+}
+
+export function makeLinkedEnv(root, extra = {}) {
+  const env = makeEnv(root, extra);
+  const dir = path.join(env.GBRAIN_HOME, '.gbrain');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ engine: 'pglite', database_path: path.join(dir, 'brain.pglite'), embedding_disabled: true }));
+  return env;
+}
+
+export function run(cmd, args, env, opts = {}) {
+  const r = spawnSync(cmd, args, { env, encoding: 'utf8', input: opts.input ?? '', cwd: opts.cwd ?? env.HOME, timeout: opts.timeout ?? 600_000 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', out: (r.stdout ?? '') + (r.stderr ?? '') };
+}
+
+export const bun = () => process.execPath;
+export const install = (src, args, env, opts) => run(bun(), [path.join(src, 'install.mjs'), ...args], env, opts);
+export const gskills = (args, env) => run(path.join(env.HOME, '.bun', 'bin', 'gskills'), args, env);
+
+export function jsonError(r) {
+  const line = r.stderr.trim().split('\n').reverse().find((l) => l.startsWith('{"error"'));
+  return line ? JSON.parse(line).error : null;
+}
+
+export const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+
+// Every file under a folder with its bytes, for before-and-after comparisons.
+export function snapshot(dir, { skip = [] } = {}) {
+  const out = {};
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(d, e.name);
+      if (skip.some((s) => p.includes(s))) continue;
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out[path.relative(dir, p)] = fs.readFileSync(p, 'utf8');
+      else if (e.isSymbolicLink()) out[path.relative(dir, p)] = '-> ' + fs.readlinkSync(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+// The files gskills and the setup it runs may change, for before-and-after
+// comparisons. Harness housekeeping (session logs, caches) is left out.
+export function configSnapshot(env) {
+  const h = env.HOME;
+  const out = {};
+  for (const p of ['.gskills', '.bun/bin', '.claude/settings.json', '.claude/plugins', '.claude/CLAUDE.md', '.claude/skills', '.codex/hooks.json', '.codex/config.toml', '.codex/AGENTS.md', '.agents']) {
+    const full = path.join(h, p);
+    if (!fs.existsSync(full)) continue;
+    if (fs.statSync(full).isDirectory()) for (const [k, v] of Object.entries(snapshot(full, { skip: ['/journal/', 'install-journal.json', 'upgrade-diffs', 'traces'] }))) out[p + '/' + k] = v;
+    else out[p] = fs.readFileSync(full, 'utf8');
+  }
+  const cfg = path.join(env.GBRAIN_HOME, '.gbrain', 'config.json');
+  if (fs.existsSync(cfg)) out['gbrain:config.json'] = fs.readFileSync(cfg, 'utf8');
+  return out;
+}
+
+// Runs a hook command the way the harness would, with a JSON event on stdin.
+export function fireHook(command, env, input) {
+  const r = spawnSync('/bin/sh', ['-c', command], { env, encoding: 'utf8', input: JSON.stringify(input) });
+  return { status: r.status, stdout: r.stdout, json: r.stdout.trim() ? JSON.parse(r.stdout) : null };
+}
+
+export const hookEntries = (settings, event, pick) => (settings.hooks?.[event] ?? []).flatMap((g) => g.hooks ?? []).filter(pick);
+
+// A shim directory that puts fake commands first on PATH.
+export function shimBin(root, scripts) {
+  const dir = path.join(root, 'shim-' + Object.keys(scripts).join('-'));
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, body] of Object.entries(scripts)) fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  return dir;
+}
+
+// git in a test folder, as a fixed test identity, with no system or user
+// settings that could sign or hook the commit.
+export function git(dir, ...args) {
+  const r = spawnSync('git', ['-C', dir, '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'gskills test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'gskills test', GIT_COMMITTER_EMAIL: 'test@example.invalid' } });
+  if (r.status !== 0) throw new Error('git ' + args.join(' ') + ' failed: ' + r.stderr);
+  return r.stdout.trim();
+}
+
+// Commits everything in a folder, making it a git repository first if needed,
+// and returns the new commit.
+export function commitAll(dir, message = 'release') {
+  if (!fs.existsSync(path.join(dir, '.git'))) git(dir, 'init', '-q');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', message);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+// Publishes release <tag> of a fixture skill set to a local origin repository
+// the way a release would: a commit, an annotated tag, and manifest/<tag>
+// pointing at the manifest's bytes. edit changes the tree before the manifest
+// is built; change edits it after (a tampered release).
+export function publish(root, tag, fixture, { edit, change } = {}) {
+  const origin = path.join(root, 'origin');
+  const tree = makeSource(root, fixture, { name: 'tree-' + tag });
+  edit?.(tree);
+  if (!fs.existsSync(origin)) { fs.mkdirSync(origin); git(origin, 'init', '-q'); }
+  for (const e of fs.readdirSync(origin)) if (e !== '.git') fs.rmSync(path.join(origin, e), { recursive: true, force: true });
+  fs.cpSync(tree, origin, { recursive: true });
+  let commit = commitAll(origin, tag);
+  const built = buildManifest(dirSource(origin, { tracked: true }), { commit, tag });
+  if (change) { change(origin); commit = commitAll(origin, tag + ' changed'); built.commit = commit; }
+  git(origin, 'tag', '-a', tag, '-m', tag);
+  const text = manifestText(built);
+  const file = path.join(root, tag + '.manifest.json');
+  fs.writeFileSync(file, text);
+  git(origin, 'tag', 'manifest/' + tag, git(origin, 'hash-object', '-w', file));
+  return { origin, commit, sha: sha256(text), text };
+}
+
+export function whichReal(name) {
+  for (const d of (process.env.PATH || '').split(':')) {
+    const p = path.join(d, name);
+    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch {}
+  }
+  return null;
+}

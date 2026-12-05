@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/skill-promise-audit. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"does this skill do what it says? check the digest skill against its code","expected_skill":"skill-promise-audit"}
+{"intent":"run a skill promise audit on everything in my agent folder","expected_skill":"skill-promise-audit"}
+{"intent":"audit the skills behind my cron jobs for doc drift","expected_skill":"skill-promise-audit"}
+{"intent":"are my skills' docs out of date compared to the scripts?","expected_skill":"skill-promise-audit"}
+{"intent":"how many ounces are in a liter","expected_skill":null}

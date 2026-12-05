@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/brain-storage. Each positive intent contains at least one trigger phrase.
+{"intent":"Which storage tier should a 2 GB workshop recording go in?","expected_skill":"brain-storage"}
+{"intent":"Do a bucket upload of the contract PDFs to my s3 bucket and note the keys.","expected_skill":"brain-storage"}
+{"intent":"My git repo too big now; what should move to database-only, and how does restore-only work?","expected_skill":"brain-storage"}
+{"intent":"how big is a gigabyte?","expected_skill":null}

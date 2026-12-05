@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/content-atom-extractor. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"extract atoms from this essay","expected_skill":"content-atom-extractor"}
+{"intent":"atomize this transcript of my talk","expected_skill":"content-atom-extractor"}
+{"intent":"what's quotable here? it's a book chapter I liked","expected_skill":"content-atom-extractor"}
+{"intent":"pull the best quotes and stories from this newsletter","expected_skill":"content-atom-extractor"}
+{"intent":"extract the zip file I downloaded","expected_skill":null}

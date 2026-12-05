@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/cron-script-first. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"this job runs the model for nothing most of the day, fix it","expected_skill":"cron-script-first"}
+{"intent":"gate a cron job so it only wakes the agent when there's mail","expected_skill":"cron-script-first"}
+{"intent":"our cron prompts are too long, move the rules into scripts","expected_skill":"cron-script-first"}
+{"intent":"make this cron job cheaper without changing what it posts","expected_skill":"cron-script-first"}
+{"intent":"translate this paragraph into French","expected_skill":null}

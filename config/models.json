@@ -1,0 +1,56 @@
+{
+  "about": "Current frontier models by role, from each provider's public model pages. Edit this file, or point GSKILLS_MODELS_FILE at your own copy, to change which model does each job.",
+  "updated": "2026-11-21",
+  "sources": [
+    "https://platform.claude.com/docs/en/models/overview",
+    "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+    "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+    "https://aistudio.google.com/docs/models",
+    "https://docs.x.ai/developers/models"
+  ],
+  "models": {
+    "claude-opus-5-5": {
+      "provider": "anthropic",
+      "label": "Claude Opus 5.5",
+      "images": true
+    },
+    "gpt-6.2-astra": {
+      "provider": "openai",
+      "label": "GPT-6.2 Astra",
+      "images": true
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai",
+      "label": "GPT-6.2 Sol",
+      "images": true
+    },
+    "gemini-4-carbon": {
+      "provider": "google",
+      "label": "Gemini 4 Carbon",
+      "images": true
+    },
+    "gemini-4-hydrogen": {
+      "provider": "google",
+      "label": "Gemini 4 Hydrogen",
+      "images": true
+    },
+    "grok-4.7": {
+      "provider": "xai",
+      "label": "Grok 4.7",
+      "images": true
+    }
+  },
+  "roles": {
+    "writer": "claude-opus-5-5",
+    "reviewer": "gpt-6.2-sol",
+    "judge": "gpt-6.2-astra",
+    "vision": "gemini-4-carbon",
+    "fast": "gemini-4-hydrogen"
+  },
+  "panel": [
+    "claude-opus-5-5",
+    "gpt-6.2-astra",
+    "gemini-4-carbon",
+    "grok-4.7"
+  ]
+}

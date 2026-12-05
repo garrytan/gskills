@@ -1,0 +1,208 @@
+// checks.js: runs inside the rendered page (print media) and returns faults a reader or printer would hit, as JSON.
+// Injected by render.mjs. Units: CSS px (96 per inch); pt = px * 0.75. No check here judges style.
+(() => {
+  const PT = 0.75;
+  const pages = [...document.querySelectorAll('.page')];
+  const issues = [];
+  const stats = { pages: [] };
+  const desc = el => {
+    if (!el || !el.tagName) return '';
+    let s = el.tagName.toLowerCase();
+    if (el.id) s += '#' + el.id;
+    if (el.classList && el.classList.length && typeof el.className === 'string') s += '.' + [...el.classList].join('.');
+    const t = (el.textContent || '').trim().replace(/\s+/g, ' ');
+    return t ? s + ' "' + t.slice(0, 48) + (t.length > 48 ? '…' : '') + '"' : s;
+  };
+  const pageNo = el => pages.indexOf(el.closest('.page')) + 1;
+  const add = (sev, check, el, msg) => issues.push({ sev, check, page: el ? pageNo(el) : 0, where: desc(el), msg });
+  const visible = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0; };
+  const flagged = (el, attr) => !!el.closest('[' + attr + ']');
+  const fs = el => parseFloat(getComputedStyle(el).fontSize);
+
+  function words(el) {
+    const out = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (!n.parentElement || !visible(n.parentElement)) continue;
+      const re = /\S+/g; let m;
+      while ((m = re.exec(n.data))) {
+        const r = document.createRange();
+        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        const rects = [...r.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+        if (rects.length) out.push({ text: m[0], rects });
+      }
+    }
+    return out;
+  }
+  function lines(el) {
+    const ws = words(el), ls = [];
+    let cur = null;
+    for (const w of ws) for (const r of w.rects) {
+      const newLine = !cur || Math.abs(r.top - cur.top) > Math.max(2, r.height * 0.4) && !(r.top > cur.top && r.top < cur.bottom - 2 && r.left >= cur.right - 1) || r.left < cur.right - 1 - r.height;
+      if (newLine) { cur = { top: r.top, bottom: r.bottom, left: r.left, right: r.right, words: [] }; ls.push(cur); }
+      cur.words.push(w.text);
+      cur.right = Math.max(cur.right, r.right); cur.bottom = Math.max(cur.bottom, r.bottom); cur.left = Math.min(cur.left, r.left);
+    }
+    return { ws, ls };
+  }
+  const directText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
+  const textEls = [...new Set([...document.querySelectorAll('.page p, .page h1, .page h2, .page h3, .page h4, .page h5, .page h6, .page li, .page figcaption, .page blockquote, .page dt, .page dd, .page td, .page th'),
+    ...[...document.querySelectorAll('.page *')].filter(el => directText(el) && !/^inline/.test(getComputedStyle(el).display) && !el.closest('svg'))])]
+    .filter(el => visible(el) && (el.textContent || '').trim() && !el.querySelector('p, h1, h2, h3, h4, li, blockquote'))
+    .filter(el => directText(el) || ![...el.children].some(c => directText(c) && !/^inline/.test(getComputedStyle(c).display)));
+
+  const lineCache = new Map();
+  for (const el of textEls) {
+    const { ws, ls } = lines(el);
+    lineCache.set(el, ls);
+    if (!ls.length) continue;
+    // A word cut in two with no hyphen: the reader sees two non-words.
+    for (const w of ws) {
+      const tops = new Set(w.rects.map(r => Math.round(r.top / 3)));
+      if (tops.size < 2) continue;
+      if (w.rects[0].height > w.rects[w.rects.length - 1].height * 1.8) continue;
+      if (getComputedStyle(el).hyphens === 'auto' && !/anywhere|break-word/.test(getComputedStyle(el).overflowWrap + getComputedStyle(el).wordBreak)) continue;
+      if (!w.text.includes('\u00AD') && !/[-–—/]/.test(w.text)) add('error', 'broken-word', el, 'word "' + w.text + '" is split across lines with no hyphen');
+    }
+    // Text too small to read. Inline spans count too: the smallest size in the block is the one tested.
+    let size = fs(el) * PT;
+    for (const s of el.querySelectorAll('*')) if (visible(s) && directText(s)) size = Math.min(size, fs(s) * PT);
+    if (size < 6.45) add('error', 'min-size', el, 'text at ' + size.toFixed(1) + ' pt; under 6.5 pt it does not print legibly');
+  }
+  for (const t of document.querySelectorAll('.page svg text')) {
+    if (!visible(t) || !(t.textContent || '').trim()) continue;
+    const m = t.getScreenCTM(); if (!m) continue;
+    const size = parseFloat(getComputedStyle(t).fontSize) * Math.hypot(m.a, m.b) * PT;
+    if (size < 6.45) add('error', 'min-size', t, 'chart or diagram text prints at ' + size.toFixed(1) + ' pt (its font size times the drawing\'s scale); under 6.5 pt it does not print legibly');
+  }
+
+  // A spread can be built as two pages that each hold the whole spread, shifted: then text cut off at one page's
+  // inner edge prints on the other page. Text whose words are shown on another page counts as shown.
+  const pageOf = el => el.closest('.page');
+  const inPage = (el, pg) => { const pr = pg.getBoundingClientRect(); return (lineCache.get(el) || []).some(l => l.left >= pr.left - 1 && l.right <= pr.right + 1 && l.top >= pr.top - 1 && l.bottom <= pr.bottom + 1); };
+  const keyOf = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
+  const shownOn = new Map();
+  for (const el of textEls) { const pg = pageOf(el); if (pg && inPage(el, pg)) { const k = keyOf(el); if (!shownOn.has(k)) shownOn.set(k, new Set()); shownOn.get(k).add(pg); } }
+  const shownElsewhere = el => [...(shownOn.get(keyOf(el)) || [])].some(pg => pg !== pageOf(el));
+
+  // Overset: a box that clips must hold its content, or the reader loses words.
+  for (const el of document.querySelectorAll('.page, .page *')) {
+    if (!visible(el) || el.closest('svg')) continue;
+    const cs = getComputedStyle(el);
+    if (!/hidden|clip/.test(cs.overflow + cs.overflowX + cs.overflowY) && !el.hasAttribute('data-frame')) continue;
+    if (!el.textContent.trim() && !el.matches('.page')) continue;
+    const r = el.getBoundingClientRect();
+    let over = 0;
+    for (const t of textEls) if (el.contains(t) && !shownElsewhere(t)) for (const l of lineCache.get(t) || []) { const inset = (l.bottom - l.top) * 0.22; over = Math.max(over, l.bottom - inset - r.bottom - 1, l.right - r.right - 1, r.top - l.top - inset - 1, r.left - l.left - 1); }
+    if (el.matches('.page')) over = Math.max(over, 0);
+    else over = Math.max(over, el.scrollHeight - el.clientHeight - 2, el.scrollWidth - el.clientWidth - 2);
+    if (over > 1) add('error', 'overset', el, 'text runs ' + (over * PT).toFixed(1) + ' pt past the box that clips it, so some of it is hidden');
+  }
+
+  // Grid and flex items whose content runs past their area or box land on what sits below or beside them (a flex
+  // item squeezed by flex: 1 and min-height: 0 keeps its height while its content spills out).
+  for (const el of document.querySelectorAll('.page *')) {
+    const p = el.parentElement; if (!p || !visible(el) || el.closest('svg')) continue;
+    const pd = getComputedStyle(p).display;
+    if (!/grid|flex/.test(pd)) continue;
+    const flex = /flex/.test(pd);
+    const r0 = el.getBoundingClientRect(); if (r0.height < 2) continue;
+    let bottom = r0.bottom, right = r0.right;
+    for (const t of textEls) if (el.contains(t)) for (const l of lineCache.get(t) || []) { const inset = (l.bottom - l.top) * 0.22; bottom = Math.max(bottom, l.bottom - inset); right = Math.max(right, l.right); }
+    const over = Math.max(bottom - r0.bottom, right - r0.right);
+    if (over > 2) add('error', 'area-overflow', el, 'content runs ' + (over * PT).toFixed(1) + ' pt past its ' + (flex ? 'flex box' : 'grid area') + ' and onto whatever sits below or beside it');
+  }
+
+  // Rules drawn with ::before or ::after are invisible to the collision test, so test them against each line of text.
+  for (const el of document.querySelectorAll('.page *')) {
+    if (!visible(el)) continue;
+    for (const pseudo of ['::before', '::after']) {
+      const ps = getComputedStyle(el, pseudo);
+      if (ps.content === 'none' || ps.position !== 'absolute') continue;
+      const bw = parseFloat(ps.borderTopWidth) || 0, hh = parseFloat(ps.height) || 0;
+      if (!(bw > 0 || (hh > 0 && hh < 6 && ps.backgroundColor !== 'rgba(0, 0, 0, 0)'))) continue;
+      const box = el.getBoundingClientRect();
+      const y = box.top + (parseFloat(ps.top) || 0), h = bw || hh;
+      const R = { y, h, left: box.left + (parseFloat(ps.left) || 0), right: box.right - (parseFloat(ps.right) || 0) };
+      let hit = null;
+      for (const t of textEls) { if (t.closest('.page') !== el.closest('.page')) continue;
+        for (const l of lineCache.get(t) || []) { const inset = (l.bottom - l.top) * 0.3; if (Math.min(l.right, R.right) - Math.max(l.left, R.left) > 2 && R.y + R.h > l.top + inset && R.y < l.bottom - inset) { hit = t; break; } }
+        if (hit) break; }
+      if (hit) add('error', 'rule-strike', el, 'a rule drawn by ' + pseudo + ' runs through the text of ' + desc(hit));
+    }
+  }
+
+  pages.forEach((pg, i) => {
+    const pr = pg.getBoundingClientRect();
+    const info = { page: i + 1, widthIn: +(pr.width / 96).toFixed(3), heightIn: +(pr.height / 96).toFixed(3) };
+    const safety = 0.125 * 96;
+    const blocks = [];
+    for (const el of textEls.filter(e => e.closest('.page') === pg)) {
+      const rects = (lineCache.get(el) || []).map(l => { const inset = (l.bottom - l.top) * 0.22; return { left: l.left, right: l.right, top: l.top + inset, bottom: l.bottom - inset }; });
+      if (rects.length) blocks.push({ el, rects });
+      const twin = shownElsewhere(el);
+      for (const r of rects) {
+        if (twin && (r.right < pr.left || r.left > pr.right || r.left < pr.left + safety || r.right > pr.right - safety) && r.top >= pr.top + safety && r.bottom <= pr.bottom - safety) continue;
+        if (r.right < pr.left || r.left > pr.right || r.bottom < pr.top || r.top > pr.bottom) { add('error', 'off-page', el, 'text sits outside the page and will not print'); break; }
+        if (r.left < pr.left + safety || r.right > pr.right - safety || r.top < pr.top + safety || r.bottom > pr.bottom - safety) { add('error', 'trim-safety', el, 'text within 0.125 in of the trim (or past it); the guillotine can cut it off'); break; }
+      }
+    }
+    for (const el of pg.querySelectorAll('img, svg, canvas, video, [data-art]')) {
+      if (!visible(el) || el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
+      const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
+      blocks.push({ el, rects: [r], art: true });
+    }
+    const coveredEls = new Set();
+    const inter = (a, b) => { const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); return w > 2 && h > 1.5 ? w * h : 0; };
+    for (let a = 0; a < blocks.length; a++) for (let b = a + 1; b < blocks.length; b++) {
+      const A = blocks[a], B = blocks[b];
+      if (A.el.contains(B.el) || B.el.contains(A.el)) continue;
+      if (A.art && B.art) continue;
+      let hit = 0;
+      for (const ra of A.rects) for (const rb of B.rects) hit = Math.max(hit, inter(ra, rb));
+      if (hit <= 4) continue;
+      // Type on a picture is a choice, not a fault: it gets the contrast test instead (render.mjs, overlap.js).
+      if (A.art || B.art) {
+        // Unless the picture is painted over the type: then the reader never sees those words.
+        const T = A.art ? B : A, R = A.art ? A : B;
+        let covered = false;
+        for (const rt of T.rects) for (const rr of R.rects) { if (covered || !inter(rt, rr)) continue;
+          const x = (Math.max(rt.left, rr.left) + Math.min(rt.right, rr.right)) / 2, y = (Math.max(rt.top, rr.top) + Math.min(rt.bottom, rr.bottom)) / 2;
+          const top = document.elementFromPoint(x, y); if (top && (R.el === top || R.el.contains(top)) && !T.el.contains(top)) covered = true; }
+        if (covered && coveredEls.has(T.el)) continue;
+        if (covered) { coveredEls.add(T.el); add('error', 'covered', T.el, 'a picture is painted over this text (' + desc(R.el) + '), so some of its words are hidden; move one of them or put the text above it'); continue; }
+        T.el.setAttribute('data-pl-on-art', ''); continue;
+      }
+      add('error', 'collision', A.el, 'overlaps ' + desc(B.el));
+    }
+    stats.pages.push(info);
+  });
+
+  for (const img of document.querySelectorAll('.page img')) {
+    if (!visible(img)) continue;
+    const r = img.getBoundingClientRect();
+    if (!img.naturalWidth) { const src = img.getAttribute('src') || ''; add('error', 'image-missing', img, 'image did not load: ' + (src.startsWith('data:') ? 'an inline data: image' : src.replace(/[?#].*$/, '').replace(/\/\/[^/@]*@/, '//'))); continue; }
+    const cs = getComputedStyle(img);
+    const nat = img.naturalWidth / img.naturalHeight, box = r.width / r.height;
+    if ((cs.objectFit === 'fill' || cs.objectFit === '') && Math.abs(nat / box - 1) > 0.02) add('error', 'image-stretched', img, 'image is stretched out of its proportions; use object-fit: cover (crop) or contain');
+    if (/\.svg(\?|$)/i.test(img.currentSrc || '')) continue;
+    let shownW = img.naturalWidth;
+    if (cs.objectFit === 'cover') shownW = nat > box ? img.naturalHeight * box : img.naturalWidth;
+    const ppi = shownW / (r.width / 96);
+    if (ppi < 120) add('error', 'image-ppi', img, 'image prints at ' + Math.round(ppi) + ' ppi; under 120 it is visibly soft');
+  }
+
+  const loaded = new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')));
+  const families = new Map();
+  for (const el of [...textEls, ...document.querySelectorAll('.page svg text')]) {
+    if (!visible(el) || !(el.textContent || '').trim()) continue;
+    const fam = getComputedStyle(el).fontFamily.split(',')[0].trim().replace(/["']/g, '');
+    families.set(fam, (families.get(fam) || 0) + 1);
+    if (!loaded.has(fam)) add('error', 'font-fallback', el, 'font "' + fam + '" is not a loaded webfont, so the page is set in whatever the machine has; use a face from assets/fonts.css or load your own static font file');
+  }
+  stats.families = Object.fromEntries(families);
+  const seen = new Set();
+  const dedup = issues.filter(x => { const k = x.check + x.page + x.where + x.msg; if (seen.has(k)) return false; seen.add(k); return true; });
+  return { issues: dedup, stats };
+})()

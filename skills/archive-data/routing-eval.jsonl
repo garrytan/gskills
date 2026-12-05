@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/archive-data. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"archive this folder off the machine","expected_skill":"archive-data"}
+{"intent":"free disk space by archiving","expected_skill":"archive-data"}
+{"intent":"move this to cold storage","expected_skill":"archive-data"}
+{"intent":"back up and then delete this folder","expected_skill":"archive-data"}
+{"intent":"archive old projects to my bucket","expected_skill":"archive-data"}
+{"intent":"what have I archived","expected_skill":"archive-data"}
+{"intent":"what's the capital of Australia","expected_skill":null}

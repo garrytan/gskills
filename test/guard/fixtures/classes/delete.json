@@ -1,0 +1,20 @@
+{
+  "class": "delete",
+  "guarded": {
+    "server": "gmail",
+    "tool": "delete_email",
+    "arguments": {
+      "messageId": "msg-example-0001"
+    }
+  },
+  "unchanged": {
+    "server": "gmail",
+    "tool": "modify_email",
+    "arguments": {
+      "messageId": "msg-example-0001",
+      "addLabelIds": [
+        "Label_example"
+      ]
+    }
+  }
+}

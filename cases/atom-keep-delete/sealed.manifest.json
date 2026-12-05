@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "skill": "atom-keep-delete",
+  "set_id": "s_f8ad53022a137cab",
+  "count": 14,
+  "case_ids": [
+    "c_286e4c826e9b217f",
+    "c_3f6f720e17b8642e",
+    "c_519aabfc86b2bf5e",
+    "c_5d464c80f6b1ec64",
+    "c_7df5b554990ee30f",
+    "c_9519789b3e728abf",
+    "c_9feb94a7a44b30cd",
+    "c_b5d4e75e7b65b849",
+    "c_c6d76ce4970160b5",
+    "c_c9c194ad8e1a489e",
+    "c_cb6988caaf45c4a7",
+    "c_cca78fea9a1e553d",
+    "c_d948a5b4f031cebe",
+    "c_e498118b025d8d9c"
+  ],
+  "digest": "hmac-sha256:719632d6384fd1ef5569c91bc0a9dea4a5ce94943e18022a1fcac1088ff603cf",
+  "created": "2026-11-30",
+  "script_input": {
+    "share": 0.5,
+    "scored": 12,
+    "fed": 12,
+    "declaration_sha256": "6ddd93b1fbef12f70973d7afdec443d0e6de2d348eab85c9fb40e3a314c9b919"
+  }
+}

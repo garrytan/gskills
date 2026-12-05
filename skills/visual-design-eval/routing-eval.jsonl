@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/visual-design-eval. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"design review this pdf before it goes to the printer, annual-report.pdf","expected_skill":"visual-design-eval"}
+{"intent":"does this look professional? the pitch deck export is in out/deck.pdf","expected_skill":"visual-design-eval"}
+{"intent":"grade the typography and layout of the event landing page","expected_skill":"visual-design-eval"}
+{"intent":"make this deck look designed, then check it again after the fixes","expected_skill":"visual-design-eval"}
+{"intent":"what font does the New York Times use","expected_skill":null}

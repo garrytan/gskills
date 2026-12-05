@@ -1,0 +1,172 @@
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pairedDiff, type PairedDiff } from './stats.ts';
+
+const REPO = resolve(import.meta.dir, '..', '..');
+/** The inputs besides bench/ that a counted run measures: a run counts only for a tree where they match its recorded commit (Amendments 13 and 14). */
+export const GATE_INPUTS = ['skills', 'sets.json', 'coverage/gbrain-skills.json'];
+
+/** True when a receipt marks the run as excluded from the deterministic gate or run with a model router/picker (anything other than absent or boolean false). */
+export function isGateExcluded(receipt: any): boolean {
+  const excluded = receipt?.gate_excluded;
+  const router = receipt?.settings?.router;
+  return (excluded !== undefined && excluded !== false) || (router !== undefined && router !== false);
+}
+
+/** Why a run wasn't measured on the tree being gated: its recorded commit is in the tree's history and skills/, sets.json and the coverage file are unchanged since, committed or not, counting files git ignores. */
+export function staleRun(head: unknown, label: string, tree = REPO): string[] {
+  const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { encoding: 'utf8' });
+  if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return ['GATE_RUN_NO_COMMIT: ' + label + ' records no commit'];
+  const at = head.slice(0, 12);
+  if (git('cat-file', '-e', head + '^{commit}').status !== 0) return ['GATE_RUN_COMMIT_UNKNOWN: ' + label + ' was measured at ' + at + ', which is not in this checkout (fetch it)'];
+  if (git('merge-base', '--is-ancestor', head, 'HEAD').status !== 0) return ['GATE_RUN_NOT_ANCESTOR: ' + label + ' was measured at ' + at + ', which is not in the history of the tree being gated'];
+  const diff = git('diff', '--name-only', head, '--', ...GATE_INPUTS), extra = git('ls-files', '--others', '--', ...GATE_INPUTS);
+  if (diff.status !== 0 || extra.status !== 0) return ['GATE_RUN_COMMIT_UNKNOWN: cannot compare the tree being gated with ' + at + ': ' + (diff.stderr || extra.stderr).trim()];
+  const changed = [...diff.stdout.split('\n'), ...extra.stdout.split('\n')].filter(Boolean);
+  if (changed.length) return ['GATE_RUN_STALE: ' + changed.slice(0, 5).join(', ') + (changed.length > 5 ? ' and ' + (changed.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated'];
+  return [];
+}
+
+/** One row of a run's per-row results, as committed under bench/results/. */
+export interface GateRow { id: string; half?: string; kind: 'skill' | 'no-skill' | 'absent'; expected: string | null; hit: boolean; block: boolean }
+
+/** One run's results for one setup: the catalog being gated, the same run's catalog with every optional set installed when it has one, and the labels it was scored against (each row's expected skill and accepted alternates; none for a request that needs no skill). */
+export interface GateSide { rows: GateRow[]; withSets?: GateRow[]; labels: Map<string, string[]> }
+
+export interface RateGate {
+  /** Paired rows: the baseline's rows of this kind, each matched to the candidate (PREREG.md, Amendment 13, item 3). */
+  n: number;
+  /** Rows that moved away from the bar minus rows that moved toward it, in this segment. */
+  awayRows: number;
+  /** awayRows as points (100 * awayRows / n). */
+  away: number;
+  /** Newcombe's paired 95% interval for the segment's movement away from the bar, in points. */
+  interval: [number, number];
+  /** Points carried from earlier segments (bench/gate.json). */
+  carried: number;
+  total: number;
+  pass: boolean;
+  paired: PairedDiff;
+}
+
+export interface SetupGate {
+  rightSkill: RateGate;
+  shownWhenNone: RateGate;
+  counts: { moved: number; removed: number; renamed: number; joined: number };
+  errors: string[];
+  pass: boolean;
+}
+
+export interface GateOptions { carried: { rightSkill: number; shownWhenNone: number }; limit: number; renames?: Record<string, string>; half?: 'heldout' | 'dev' }
+
+const sameSet = (a: string[], b: string[]) => { const x = [...new Set(a)].sort(), y = [...new Set(b)].sort(); return x.length === y.length && x.every((v, i) => v === y[i]); };
+
+function rate(pairs: Array<[boolean, boolean]>, sign: 1 | -1, carried: number, limit: number): RateGate {
+  const paired = pairedDiff(pairs);
+  const n = paired.n;
+  const awayRows = sign === 1 ? paired.onlyA - paired.onlyB : paired.onlyB - paired.onlyA;
+  const away = n ? (100 * awayRows) / n : 0;
+  const ends = n ? [sign * paired.lo * 100, sign * paired.hi * 100].sort((a, b) => a - b) as [number, number] : [0, 0] as [number, number];
+  const total = carried + away;
+  return { n, awayRows, away, interval: ends, carried, total, pass: total <= limit + 1e-9, paired };
+}
+
+/**
+ * The change gate for one setup and one install (PREREG.md, Amendment 13). Every baseline row of the half that needed a skill or
+ * needed none is paired with the candidate's row of the same id, so the denominators stay fixed at the baseline's. A row whose
+ * target left the gated catalog stays paired: when the candidate's catalog with every optional set still has the target, both
+ * sides are read from those catalogs, so a pure move between sets costs nothing and a slide on the moved skill still counts;
+ * otherwise the target was removed and the row counts as a miss. A target renamed through 'renames' pairs under its new name.
+ * Any other label difference means the rows changed without a recorded reset, which fails the gate.
+ */
+export function changeGate(base: GateSide, cand: GateSide, o: GateOptions): SetupGate {
+  const half = o.half ?? 'heldout';
+  const ren = o.renames ?? {};
+  const map = (s: string) => ren[s] ?? s;
+  const now = new Map(cand.rows.map(r => [r.id, r]));
+  const candAll = cand.withSets && new Map(cand.withSets.map(r => [r.id, r]));
+  const baseAll = base.withSets && new Map(base.withSets.map(r => [r.id, r]));
+  const skill: Array<[boolean, boolean]> = [], none: Array<[boolean, boolean]> = [];
+  const counts = { moved: 0, removed: 0, renamed: 0, joined: 0 };
+  const changed: string[] = [];
+  const errors: string[] = [];
+  const baseIds = new Set<string>();
+  for (const b of base.rows) {
+    if ((b.half ?? 'heldout') !== half || (b.kind !== 'skill' && b.kind !== 'no-skill')) continue;
+    baseIds.add(b.id);
+    const c = now.get(b.id);
+    const bl = base.labels.get(b.id), cl = cand.labels.get(b.id);
+    if (!c || !bl || !cl) { changed.push(b.id); continue; }
+    if (b.kind === 'no-skill') {
+      if (c.kind !== 'no-skill' || cl.length) { changed.push(b.id); continue; }
+      none.push([c.block, b.block]);
+      continue;
+    }
+    if (!b.expected || map(b.expected) !== c.expected || !sameSet(bl.map(map), cl)) { changed.push(b.id); continue; }
+    if (map(b.expected) !== b.expected) counts.renamed++;
+    if (c.kind === 'skill') { skill.push([c.hit, b.hit]); continue; }
+    if (c.kind !== 'absent') { changed.push(b.id); continue; }
+    const ca = candAll?.get(b.id);
+    if (ca?.kind === 'skill') {
+      const ba = baseAll?.get(b.id);
+      if (!ba || ba.kind !== 'skill') { errors.push(b.id + ' moved to an optional set, but the baseline has no all-sets result for it'); continue; }
+      counts.moved++;
+      skill.push([ca.hit, ba.hit]);
+      continue;
+    }
+    if (!candAll) { errors.push(b.id + ' has no target in the gated catalog, and the candidate has no all-sets table to tell a move from a removal'); continue; }
+    counts.removed++;
+    skill.push([false, b.hit]);
+  }
+  for (const c of cand.rows) if ((c.half ?? 'heldout') === half && c.kind === 'skill' && !baseIds.has(c.id)) counts.joined++;
+  if (changed.length) errors.push(changed.length + ' baseline rows changed label or went missing without a recorded reset (first: ' + changed.slice(0, 5).join(', ') + ')');
+  const rightSkill = rate(skill, -1, o.carried.rightSkill, o.limit);
+  const shownWhenNone = rate(none, 1, o.carried.shownWhenNone, o.limit);
+  return { rightSkill, shownWhenNone, counts, errors, pass: !errors.length && rightSkill.pass && shownWhenNone.pass };
+}
+
+/** Carried points from bench/gate.json's segments: the sum of 100 * away_rows / rows for one install, setup and rate. */
+export function carriedPoints(segments: GateSegment[], install: string, setup: string, r: 'right_skill' | 'shown_when_none'): number {
+  return segments.reduce((sum, s) => { const x = s.carry[install]?.[setup]?.[r]; return x ? sum + (100 * x.away_rows) / x.rows : sum; }, 0);
+}
+
+export const SETUPS = ['claude-code', 'claude-code+gstack', 'codex', 'codex+gstack'] as const;
+export const INSTALLS = ['default', 'all-sets'] as const;
+const RATES = ['right_skill', 'shown_when_none'] as const;
+
+/** Refuse a bench/gate.json a mistyped key or a bad count would make lighter: every segment carries every install, setup and rate, as whole rows over a positive row count. */
+export function validateConfig(cfg: any): GateConfig {
+  const bad = (msg: string): never => { throw new Error('bench/gate.json: ' + msg); };
+  const keys = (o: any, allowed: readonly string[], where: string) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) bad(where + ' must be an object');
+    for (const k of Object.keys(o)) if (!allowed.includes(k)) bad(where + ' has unknown key "' + k + '"');
+    for (const k of allowed) if (!(k in o)) bad(where + ' is missing "' + k + '"');
+  };
+  keys(cfg, ['limit_points', 'baseline', 'renames', 'segments'], 'the file');
+  if (cfg.limit_points !== 1) bad('limit_points must be 1, the limit Amendment 13 sets');
+  keys(cfg.baseline, ['default', 'all_sets', 'amendment'], 'baseline');
+  for (const k of ['default', 'all_sets', 'amendment']) if (typeof cfg.baseline[k] !== 'string' || !cfg.baseline[k]) bad('baseline.' + k + ' must be a non-empty string');
+  if (!cfg.renames || typeof cfg.renames !== 'object' || Array.isArray(cfg.renames) || Object.values(cfg.renames).some(v => typeof v !== 'string')) bad('renames must map old skill names to new ones');
+  if (!Array.isArray(cfg.segments)) bad('segments must be a list');
+  cfg.segments.forEach((s: any, i: number) => {
+    const w = 'segments[' + i + ']';
+    keys(s, ['amendment', 'reason', 'carry'], w);
+    if (typeof s.amendment !== 'string' || typeof s.reason !== 'string') bad(w + ' needs an amendment and a reason');
+    keys(s.carry, INSTALLS, w + '.carry');
+    for (const install of INSTALLS) {
+      keys(s.carry[install], SETUPS, w + '.carry.' + install);
+      for (const setup of SETUPS) {
+        keys(s.carry[install][setup], RATES, w + '.carry.' + install + '.' + setup);
+        for (const r of RATES) {
+          const x = s.carry[install][setup][r], at = w + '.carry.' + install + '.' + setup + '.' + r;
+          keys(x, ['away_rows', 'rows'], at);
+          if (!Number.isInteger(x.away_rows) || !Number.isInteger(x.rows) || x.rows <= 0 || Math.abs(x.away_rows) > x.rows) bad(at + ' needs whole away_rows within a positive whole rows');
+        }
+      }
+    }
+  });
+  return cfg as GateConfig;
+}
+
+export interface GateSegment { amendment: string; reason: string; carry: Record<string, Record<string, Record<string, { away_rows: number; rows: number }>>> }
+export interface GateConfig { limit_points: number; baseline: { default: string; all_sets: string; amendment: string }; renames: Record<string, string>; segments: GateSegment[] }

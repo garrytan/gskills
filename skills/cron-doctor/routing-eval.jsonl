@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/cron-doctor. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"run the cron doctor and tell me which cron jobs are broken","expected_skill":"cron-doctor"}
+{"intent":"are my scheduled jobs running? nothing new showed up today","expected_skill":"cron-doctor"}
+{"intent":"check data freshness for the calendar and mail digests","expected_skill":"cron-doctor"}
+{"intent":"give me a cron report card","expected_skill":"cron-doctor"}
+{"intent":"what's a good recipe for banana bread","expected_skill":null}

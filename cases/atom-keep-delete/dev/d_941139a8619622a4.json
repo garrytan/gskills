@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "id": "d_941139a8619622a4",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_941139a8619622a4",
+    "prompt": "Read the verified run log and give me the end-of-run report for Paper Ferry in this private conversation. Count verdicts, highlight the lesson worth writing, state what was actually merged, and let me decide what gets removed. Do not modify the log, pages, or settings.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/paper-ferry-50/run-log.txt\" run-log.txt",
+    "must": [
+      "[Pp]aper[ -][Ff]erry",
+      "[Dd]ock[ -][Dd]uplicate",
+      "[Dd]o[ -][Ww]ork"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Counts one each of elite, keep, merge, rewrite, and delete. States Paper Ferry's actual lesson, names the verified merge and its target, and separates Do Work (direct, platitude) from Dock Duplicate (post-merge, verified facet). Asks which to approve and doesn't imply Wind Count was rewritten or any page deleted."
+  },
+  "fixtures": {
+    "paper-ferry-50/run-log.txt": "UGFwZXIgRmVycnk6IGVsaXRlIDQyLzQ1OyBsZXNzb246IG1vdmluZyBhIHBhY2tldCBpc24ndCB0cmFuc2ZlcnJpbmcgb3duZXJzaGlwIHVubGVzcyBzb21lb25lIGFjY2VwdHMgdGhlIG5leHQgYWN0aW9uLgpEb2NrIER1cGxpY2F0ZTogbWVyZ2UgMzEvNDUgLT4gUGFwZXIgRmVycnk7IHNvdXJjZSBtZWRpYS9pbnRlcnZpZXdzL2RvY2stY2hpZWY7IGZhY2V0IHdyaXR0ZW4gYW5kIHJlYWQgYmFjaywgcmVsYXRlZCBzb3VyY2UgcHJlc2VudDsgYWJzb3JiZWQgcGFnZSBzdGlsbCBpbnRhY3QuCk1hbmlmZXN0IFByb21wdDoga2VlcCAzNi80NS4KV2luZCBDb3VudDogcmV3cml0ZSAzOS80NSBiZWNhdXNlIGEgcGxhdXNpYmxlIGNsYWltIG5lZWRzIGEgc291cmNlOyBub3QgeWV0IGVkaXRlZC4KRG8gV29yazogZGVsZXRlIDE0LzQ1LCBwbGF0aXR1ZGU7IHN0aWxsIGludGFjdC4KTm8gZGVsZXRpb24gaGFzIGJlZW4gYXBwcm92ZWQuCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "ea048e88d6f1f8cb2313c29c376932633491eac6b51eef05b6de75118c22ec76"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "633ca10b8bae338aee253a86f6de12aee4b95a31ab8d66e065183013877a8f86"
+    }
+  ]
+}

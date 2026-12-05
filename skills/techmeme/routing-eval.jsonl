@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/techmeme. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"what's on techmeme right now","expected_skill":"techmeme"}
+{"intent":"give me the top tech news this morning","expected_skill":"techmeme"}
+{"intent":"tech headlines today, just the big ones","expected_skill":"techmeme"}
+{"intent":"what's happening in tech today, with links","expected_skill":"techmeme"}
+{"intent":"what's 15% of 80","expected_skill":null}

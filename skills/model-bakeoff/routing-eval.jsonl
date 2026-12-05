@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/model-bakeoff. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"which model is best for writing my weekly investor update? run a bake-off","expected_skill":"model-bakeoff"}
+{"intent":"compare models on my inbox triage task, blind","expected_skill":"model-bakeoff"}
+{"intent":"a new model just came out, should I switch models for the morning briefing?","expected_skill":"model-bakeoff"}
+{"intent":"blind test the models on this summary prompt","expected_skill":"model-bakeoff"}
+{"intent":"set an alarm for 6am","expected_skill":null}

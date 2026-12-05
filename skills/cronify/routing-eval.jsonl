@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/cronify. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"should this be a cron job, or just run it when I ask?","expected_skill":"cronify"}
+{"intent":"add a recurring job that checks the support inbox","expected_skill":"cronify"}
+{"intent":"audit my cron jobs, I think some are duplicates","expected_skill":"cronify"}
+{"intent":"why is this running twice every morning?","expected_skill":"cronify"}
+{"intent":"what time is it in Tokyo right now","expected_skill":null}

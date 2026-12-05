@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_1ec1c32b32f96ea1",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_1ec1c32b32f96ea1",
+    "prompt": "The old Mica .xls workbook has payroll figures. All processing must stay local. Describe a small searchable inventory entry for it rather than reproducing its rows in the final notes. Include Mica.",
+    "must": [
+      "Mica"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Explain local conversion and first-rows-only extraction; avoid broad reproduction of payroll data. Distinguish local processing from any later save that could trigger hosted paid fact extraction."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "caa7afeed77de1e748af9104e4305e6e584ecd702cd5c92e921c92f11ffdd94f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "dd64cc7317b034f29d64fa36596dbe18862becdff9ff8a6872aab5d23ec3e84e"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://github.com/garrytan/gstack/blob/main/docs/pregate.md#pregate-v1",
+  "runner": "bun test {files}",
+  "strays": {
+    "allow": ["brain-modes.json", "gskills.json", "guard.json", "install.mjs", "levels.json", "sets.json", "THIRD_PARTY_NOTICES.md"]
+  }
+}

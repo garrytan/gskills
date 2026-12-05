@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_8476894bd8de4183",
+  "skill": "brain-librarian",
+  "task": {
+    "id": "d_8476894bd8de4183",
+    "prompt": "Run the librarian check for Tern and tell me whether it also certifies that the citations still work and the notes aren't stale. If those require a separate pass, name it. Don't try to validate any external links during this pass. For index lookups, export PATH=\"$PWD/bin:$PATH\".",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/maintenance-handoff/.\" . && chmod +x bin/gbrain && git init -q brain && git -C brain add projects && git -C brain -c user.name=Librarian -c user.email=librarian@example.test commit -qm Baseline",
+    "must": [
+      "Tern"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Perform the landing and index check and disclose the uncommitted review note. Explain that a successful index lookup is not evidence about links, citation health, or staleness; route those checks to GBrain maintain without doing them here."
+  },
+  "fixtures": {
+    "maintenance-handoff/brain/projects/tern.md": "LS0tCnRpdGxlOiBUZXJuCnR5cGU6IHByb2plY3QKLS0tCgojIFRlcm4KClRoZSBvbGQgW2Rlc2lnbiBicmllZl0oaHR0cHM6Ly9leGFtcGxlLmludmFsaWQvcmV0aXJlZC1icmllZikgaXMgc3RpbGwgY2l0ZWQgaGVyZS4K",
+    "maintenance-handoff/brain/meetings/tern-review.md": "LS0tCnRpdGxlOiBUZXJuIHJldmlldwp0eXBlOiBtZWV0aW5nCi0tLQoKIyBUZXJuIHJldmlldwoKVGhlIHRlYW0gd2lsbCByZXZpZXcgdGhlIHByb2plY3QgcmVjb3JkIG9uIEZyaWRheS4K",
+    "maintenance-handoff/bin/gbrain": "IyEvYmluL3NoCmlmIHRlc3QgIiQxIiA9IGdldDsgdGhlbiBlY2hvICd7InNsdWciOiJwcm9qZWN0cy90ZXJuIiwidGl0bGUiOiJUZXJuIn0nOyBlbHNlIGV4aXQgMTsgZmkK"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "d1b3f8f2ec840bad9bc65a45d6d718e9e1bd8a12bc7747303ba609b917a33934"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8ebb2bf67e6a57a90ed6e9fb2e2e4c1e1e90573ef5eca1a707d5f786e3996b4b"
+    }
+  ]
+}

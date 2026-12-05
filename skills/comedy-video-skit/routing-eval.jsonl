@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/comedy-video-skit. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"funny video prompt","expected_skill":"comedy-video-skit"}
+{"intent":"comedy skit for a video model","expected_skill":"comedy-video-skit"}
+{"intent":"meme video idea with a twist ending","expected_skill":"comedy-video-skit"}
+{"intent":"seedance comedy prompt","expected_skill":"comedy-video-skit"}
+{"intent":"short funny ai video","expected_skill":"comedy-video-skit"}
+{"intent":"what's the capital of Australia","expected_skill":null}

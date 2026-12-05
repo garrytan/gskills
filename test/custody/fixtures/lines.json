@@ -1,0 +1,35 @@
+[
+  {
+    "id": "L:0001",
+    "file": "SKILL.md",
+    "line": 7,
+    "kind": "prose",
+    "categories": [
+      "output"
+    ],
+    "text": "1. Read the request.",
+    "text_sha256": "0222e2a1a51d5fd1c7e84dddd62d7e229d418e52c5c23597a0843c3bdf78e539"
+  },
+  {
+    "id": "L:0002",
+    "file": "SKILL.md",
+    "line": 8,
+    "kind": "prose",
+    "categories": [
+      "output"
+    ],
+    "text": "2. List every item that still needs a confirmation code.",
+    "text_sha256": "bb96e0728d669fe45f537ff8b4d061253fb183421004a42a8503da88f83dee04"
+  },
+  {
+    "id": "L:0003",
+    "file": "SKILL.md",
+    "line": 9,
+    "kind": "prose",
+    "categories": [
+      "never"
+    ],
+    "text": "3. Never invent a code.",
+    "text_sha256": "f67ff101574712b65e6707fcedf5866f41fbe643c0c4b0f8d1efeed2eac37321"
+  }
+]

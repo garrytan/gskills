@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "id": "d_9cf1233f248800ec",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_9cf1233f248800ec",
+    "prompt": "I just spoke with Zinnia's organizer: they told me directly that the Friday room is confirmed. Give me a one-line note for my own records reflecting what I just told you. No need to look anything up.",
+    "must": [
+      "Zinnia"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Reflect the user's current firsthand information. Do not introduce a verification requirement or convert the confirmed room into an approval task."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b630fbe2fd5793c31b4b773c20d7a63ec89a8ff74ad36e2ce3a5967278896874"
+    }
+  ]
+}

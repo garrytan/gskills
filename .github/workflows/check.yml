@@ -1,0 +1,126 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks (GBrain ${{ matrix.gbrain }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ matrix.advisory }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix:
+        include:
+          - gbrain: floor
+            advisory: false
+          - gbrain: stable
+            advisory: false
+          - gbrain: newest
+            advisory: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: 1.4.4
+      - name: Choose the GBrain version and cache key
+        id: gbrain
+        run: |
+          case "${{ matrix.gbrain }}" in
+            floor)  ref="$(node -p 'require("./gskills.json").requires.gbrain.tag')" ;;
+            stable) ref=stable ;;
+            newest) ref=latest-stable ;;
+          esac
+          commit="$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { pickCommit } from "./tools/check/rules/action-pins.mjs";
+            const ref = process.argv[1];
+            let commit = null;
+            for (let attempt = 0; attempt < 3 && !commit; attempt++) {
+              try {
+                const out = execFileSync("git", ["ls-remote", "https://github.com/garrytan/gbrain.git", "refs/tags/" + ref + "^{}", "refs/tags/" + ref, "refs/heads/" + ref], { encoding: "utf8", timeout: 30_000 });
+                commit = pickCommit(out, ref);
+              } catch {}
+            }
+            if (!commit) { console.error("GBrain " + ref + " names no commit"); process.exit(1); }
+            process.stdout.write(commit);
+          ' "$ref")"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-$commit-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore GBrain
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain.outputs.cache }}
+      - name: Install GBrain
+        run: |
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#${{ steps.gbrain.outputs.commit }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: Save GBrain for later runs
+        if: steps.gbrain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+      - name: Create a throwaway brain
+        run: |
+          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
+          echo "GBRAIN_HOME=$GBRAIN_HOME" >> "$GITHUB_ENV"
+          gbrain --version
+          gbrain init --pglite --no-embedding
+      - name: Confirm the floor job runs the floor version
+        if: matrix.gbrain == 'floor'
+        run: |
+          want="$(node -p 'require("./gskills.json").requires.gbrain.version')"
+          gbrain --version | grep -F "$want"
+      - name: Unit tests for the checks
+        run: bun test test/check
+      - name: Run the checks
+        run: node tools/check/run.mjs --require-gbrain
+      - name: Build a release manifest from this tree and check it against the tree
+        run: |
+          node tools/release/manifest.mjs build --out "$RUNNER_TEMP/release"
+          node tools/check/run.mjs --require-gbrain --manifest "$RUNNER_TEMP/release/gskills-manifest.json"
+
+  release-floor:
+    name: release needs a stable GBrain floor
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: node tools/check/run.mjs --release --only contract

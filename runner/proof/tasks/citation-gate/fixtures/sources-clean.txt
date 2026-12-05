@@ -1,0 +1,5 @@
+Results my search tool returned (copied from its output):
+
+1. permit-fee: Bakery permit fees - https://permits.example.gov/bakery/fees?utm_source=newsletter
+2. inspections: Inspection calendar - https://permits.example.gov/inspections/calendar
+3. fire-check: Fire safety visits - https://fire.example.gov/visits/small-food

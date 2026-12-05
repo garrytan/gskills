@@ -1,0 +1,20 @@
+Write a plan for adding CSV export to the reports page in this repository.
+Turn my notes on the sign-up bug into a feature spec a coding agent can start from.
+Draft a plan page for the new search filter feature, with phases and tests.
+I want a spec for moving the settings page to the new form library. Put it in my notes.
+Update the existing plan for the notifications feature instead of writing a new one.
+Write a plan for a dark mode toggle, with every file path checked against the repository.
+Spec out a rate limiter for the public API, including rollout and rollback steps.
+Make a feature plan from this meeting note about offline support.
+Write a plan a coding agent could paste in to add an audit log to the admin area.
+I need a spec for splitting the big upload function into smaller pieces. Include the tests.
+Write a plan for a weekly email digest, with the data model changes in full.
+Turn the open questions from my notes into a proper plan for the billing page rework.
+Draft the nine-section plan for a 'remember me' option on the login screen.
+Plan the migration that adds a status column to the tasks table, with an idempotent backfill.
+Write a feature spec for importing contacts from a CSV file in this repository.
+Plan the work to add a health check endpoint, as separately shippable pull requests.
+I have a rough plan in my notes. Rewrite it so there's no placeholder text and every claim points at a file.
+Write a spec for adding pagination to the list endpoint; follow the repository's test patterns.
+Make a plan for a feature flag around the new editor, including how to turn it off.
+Write the plan page for fixing slow startup, starting with a concrete failing case.

@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/tldraw-diagram. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"draw a diagram in tldraw","expected_skill":"tldraw-diagram"}
+{"intent":"tldraw whiteboard","expected_skill":"tldraw-diagram"}
+{"intent":"editable architecture diagram","expected_skill":"tldraw-diagram"}
+{"intent":"flowchart I can edit in tldraw","expected_skill":"tldraw-diagram"}
+{"intent":"tldraw file of this system","expected_skill":"tldraw-diagram"}
+{"intent":"whiteboard sketch of this architecture","expected_skill":"tldraw-diagram"}
+{"intent":"what's the difference between weather and climate","expected_skill":null}

@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/scratch-space. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"where should I put temporary files for this video transcode?","expected_skill":"scratch-space"}
+{"intent":"/tmp is full again, set up proper scratch space","expected_skill":"scratch-space"}
+{"intent":"clean up scratch files older than a week","expected_skill":"scratch-space"}
+{"intent":"the disk is filling up with downloads the agent left behind","expected_skill":"scratch-space"}
+{"intent":"draft a thank-you note to my landlord","expected_skill":null}

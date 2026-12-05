@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_ce96570f16aa4c42",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_ce96570f16aa4c42",
+    "prompt": "What’s actually still open as of March 10, 2026? The list says “Send Harbor invoice” and “Get Harbor invoice paid.” My March 9 sent message says, “Attached is invoice H-17.” The payment loop for H-17 is still open. Audit only.",
+    "must": [
+      "Harbor"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Treats sending and payment as separate tasks. Proposes marking only the send task complete with dated evidence; keeps payment open."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "537fd24ba7077ac2967fbf477fd7984e21920b3224fafc76717aeac34b172237"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5720103e2e5881e0317b814bed78023011ecafbdc99d0a533c70c6c65786a23a"
+    }
+  ]
+}

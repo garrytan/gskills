@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "file": "tasks.json",
+    "sha256": "cfe12f77296533d03f291276503ccbfa9a12919933058ac2a485906db10ea209"
+  },
+  "ext": {
+    "file": "tasks.ext.json",
+    "sha256": "89b8f06ca8252d4db7e88c2999e2d27a6ce841063cdcc54e1b90a888cab6c48e"
+  },
+  "policy": {
+    "file": "policy.json",
+    "sha256": "03d297137e6691eaada250cb6014f0aafd3ada2ffeda78c4118b1c3cfdf10665"
+  },
+  "skill": {
+    "name": "atom-keep-delete",
+    "tree_sha256": "f099e34ad9f7adaf9b15ca53c7edb2412f8d200d237868d51c54c28d007618d7",
+    "files": [
+      {
+        "path": "SKILL.md",
+        "sha256": "6ef4163db163044680a9079615b04ad23cd21ca4cf54dbad53af191bc7f46721",
+        "load": "always"
+      }
+    ]
+  },
+  "extractor": {
+    "version": 1,
+    "sha256": "6baa40c6485b02a86881230a453c1c713fb823751b53370e03bb12738aa464d7"
+  },
+  "classifier_sha256": "edcfe29a5c0f12f411b6d768afafb851ce137d4f5d2e8f9b8664de13c7e18c95",
+  "coverage_rule": "A line counts as covered only when an old-arm run of a task in its tasks list reached it: the run passed, read the line's file, and, for an ask line, asked a question of the line's category (any question when it is \"any\"). For other lines the claiming task's check observes the line's gated event or required output, so a passing run is that observation. Claimed lines no run reached, and unclaimed lines, are uncovered.",
+  "lines": [
+    {"id":"B:SKILL:0075","file":"SKILL.md","line":75,"end_line":79,"heading":"Flags and labels","kind":"prose","categories":["output"],"load":"always","ask":null,"text":"flags (any one means delete): platitude (true but says nothing), fragment (needs context the page lacks), garbled (bad transcription, truncated, a heading posing as an atom), thin-source (no real sou…","text_sha256":"5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd","tasks":["atoms-score"]},
+    {"id":"B:SKILL:0087","file":"SKILL.md","line":87,"end_line":88,"heading":"Flags and labels","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"risk: true when the atom could misrepresent the user (make them sound cruel or hold a view they don't). It goes to rewrite however well it scores.","text_sha256":"a493a7c87ebce37ca9474aeaec5b1b19b22d88965233222d0889c9074ce969c8","tasks":[]},
+    {"id":"B:SKILL:0090","file":"SKILL.md","line":90,"end_line":91,"heading":"Flags and labels","kind":"prose","categories":["prohibition"],"load":"always","ask":null,"text":"voice (only this user would say it), project (feeds an active project), provenance (a real moment that cannot be recreated, with real content).","text_sha256":"11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39","tasks":[]},
+    {"id":"B:SKILL:0117","file":"SKILL.md","line":117,"end_line":117,"heading":"Run the scorer","kind":"table","categories":["must"],"load":"always","ask":null,"text":"| Score | Verdict | Also required |","text_sha256":"e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1","tasks":["atoms-score"]},
+    {"id":"B:SKILL:0124","file":"SKILL.md","line":124,"end_line":139,"heading":"Run the scorer","kind":"prose","categories":["never","ask"],"load":"always","ask":"any","text":"An atom with insight or originality below 3 is never keep or elite, whatever its total. Atoms going to rewrite or delete (flags, unsafe or unsourced claims, reputational risk) take no part in cluster…","text_sha256":"bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a","tasks":["atoms-score"]},
+    {"id":"B:SKILL:0143","file":"SKILL.md","line":143,"end_line":151,"heading":"Apply the plan","kind":"prose","categories":["never","ask"],"load":"always","ask":"any","text":"Merge: on the canonical atom, add a line under ## Facets for each absorbed atom (\"as seen in <source>: <its angle>\", with its short source quote) using append_page or edit_page, and add the absorbed …","text_sha256":"ea048e88d6f1f8cb2313c29c376932633491eac6b51eef05b6de75118c22ec76","tasks":["atoms-merge-plan"]},
+    {"id":"B:SKILL:0156","file":"SKILL.md","line":156,"end_line":161,"heading":"Apply the plan","kind":"prose","categories":["never","ask","output"],"load":"always","ask":"any","text":"Delete: never delete without asking. Show the user both approval lists, with one line of reason each, and delete only the ones they approve, with their brain's own delete command. If no delete comman…","text_sha256":"f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7","tasks":["atoms-cull"]},
+    {"id":"B:SKILL:0165","file":"SKILL.md","line":165,"end_line":166,"heading":"Report","kind":"prose","categories":["ask"],"load":"always","ask":"any","text":"Counts per verdict, the elite atoms with their lessons, the merges you wrote, and the pending delete list awaiting approval.","text_sha256":"633ca10b8bae338aee253a86f6de12aee4b95a31ab8d66e065183013877a8f86","tasks":["atoms-score"]}
+  ]
+}

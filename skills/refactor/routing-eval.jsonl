@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/refactor. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"refactor this project, but show me what you'd change before touching anything","expected_skill":"refactor"}
+{"intent":"find duplicate code in the services folder and tell me what could be merged","expected_skill":"refactor"}
+{"intent":"what needs refactoring in this repo? the main file is huge","expected_skill":"refactor"}
+{"intent":"run a code health check on my scripts directory","expected_skill":"refactor"}
+{"intent":"dry up the code in the api handlers, there's a lot of copy and paste","expected_skill":"refactor"}
+{"intent":"what does DRY stand for in programming","expected_skill":null}

@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/brain-export. Each positive intent contains at least one trigger phrase.
+{"intent":"Zip my notes on the kitchen renovation for the contractor.","expected_skill":"brain-export"}
+{"intent":"Give me the markdown files as a zip for the heat pump research.","expected_skill":"brain-export"}
+{"intent":"Export a folder as zip: everything under projects/atlas.","expected_skill":"brain-export"}
+{"intent":"what is a zip code?","expected_skill":null}

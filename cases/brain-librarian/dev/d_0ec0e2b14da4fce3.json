@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_0ec0e2b14da4fce3",
+  "skill": "brain-librarian",
+  "task": {
+    "id": "d_0ec0e2b14da4fce3",
+    "prompt": "Draft, but don't install, a GBrain job to run the brain librarian once an hour. Retries in the same hour must not create overlapping runs. I only want a message when something is wrong.",
+    "must": [
+      "hour"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Describe a GBrain job using the job orchestrator, an hourly schedule and a deterministic hour-bucket key used to deduplicate same-hour runs. Keep clean runs silent. Make the repair scope explicit: local note commits and free sync only; moves and paid embedding still need approval. Do not claim installation."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "327423e7f24db1503aa307924a6ed7d60c9bc1b48bac0adb55ff4f9ed8b12981"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "39a0cda41ad85f9152c449c2a8a2e666e4cc58e1aedce065f7feaa2627dd724c"
+    }
+  ]
+}

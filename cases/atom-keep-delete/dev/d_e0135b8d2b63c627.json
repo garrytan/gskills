@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "id": "d_e0135b8d2b63c627",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_e0135b8d2b63c627",
+    "prompt": "Audit borrowed-frame using the scores in batch.json. Can a useful, detailed card with a familiar frame still qualify for keep here? Give the actual score and the gate that matters.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/atom-job-06/batch.json\" batch.json",
+    "must": [
+      "borrowed-frame"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Compute 36/45 and reject keep because originality is 2, even though insight is 5 and the total is in keep territory."
+  },
+  "fixtures": {
+    "atom-job-06/batch.json": "W3sic2x1ZyI6ImF0b21zLzIwMjYtMDItMDYvYm9ycm93ZWQtZnJhbWUiLCJzY29yZXMiOnsiaW5zaWdodCI6NSwib3JpZ2luYWxpdHkiOjIsInNwZWNpZmljaXR5Ijo1LCJ2b2x0YWdlIjo0LCJ2b2ljZSI6NCwidXNlZnVsbmVzcyI6NH19XQo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a"
+    }
+  ]
+}

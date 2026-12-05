@@ -1,0 +1,96 @@
+import { expect, test } from 'bun:test';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { regression } from '../../bench/lib/bars.ts';
+import { previousWasCounted } from '../../bench/run.ts';
+import { loadRows } from '../../bench/lib/rows.ts';
+
+const ROOT = join(import.meta.dir, '..', '..');
+const rowFiles = () => [
+  ...readdirSync(join(ROOT, 'bench', 'rows')).map(f => join(ROOT, 'bench', 'rows', f)),
+  ...readdirSync(join(ROOT, 'bench', 'routing')).filter(d => d.startsWith('w')).flatMap(d => readdirSync(join(ROOT, 'bench', 'routing', d)).filter(f => f.endsWith('.jsonl')).map(f => join(ROOT, 'bench', 'routing', d, f))),
+];
+
+test('the recount of the committed runs gives the numbers the main README publishes', () => {
+  const run = Bun.spawnSync(['bun', join(ROOT, 'bench', 'recount.ts')], { cwd: ROOT });
+  const out = run.stdout.toString();
+  expect(run.exitCode).toBe(0);
+  const section = readFileSync(join(ROOT, 'README.md'), 'utf8').split('## What the routing bench measured')[1].split('\n## ')[0];
+  const counts = [...section.matchAll(/^\| .+ \| (\d+ of \d+ \(\d+\.\d%\)) \| (\d+ of \d+ \(\d+\.\d%\)) \|$/gm)];
+  expect(counts.length).toBe(4);
+  for (const m of counts) expect(out).toContain(' | ' + m[1] + ' | ' + m[2] + ' |');
+  const sets = [...section.matchAll(/^\| ([a-z-]+) \| (\d+) \| ([-+]\d+\.\d points) \| ([-+]\d+\.\d points) \| (\+\d+ tokens) \|$/gm)];
+  expect(sets.length).toBe(15);
+  for (const m of sets) expect(out).toContain('| ' + m.slice(1).join(' | ') + ' | yes |');
+  const net = out.match(/largest net change from one set, in either kind of request: (\d+) requests/)![1];
+  const flipped = out.match(/most requests that flipped .* in one kind of request: (\d+)/)![1];
+  expect(section).toContain('changes the net count of either kind of request by at most ' + net + ',');
+  expect(section).toContain('flips the result of at most ' + flipped + ' requests of one kind');
+});
+
+test('a catalog that moved after pub-1 skips its re-scoring instead of failing the recount', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recount-'));
+  cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
+  cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+  const sets = JSON.parse(readFileSync(join(ROOT, 'sets.json'), 'utf8'));
+  sets.sets.default.skills.push('a-skill-added-later');
+  writeFileSync(join(dir, 'sets.json'), JSON.stringify(sets));
+  const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
+  expect(run.exitCode).toBe(0);
+  expect(run.stdout.toString()).toContain('Amendment 5, item 4: not re-scored');
+});
+
+test('every committed full run can be the --previous run of a later counted run', () => {
+  const labels = new Map(loadRows(rowFiles()).map(r => [r.id, r]));
+  const results = join(ROOT, 'bench', 'results');
+  let checked = 0;
+  for (const run of readdirSync(results)) {
+    for (const f of readdirSync(join(results, run)).filter(x => /^rows-.+\.jsonl$/.test(x))) {
+      const rows = readFileSync(join(results, run, f), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      for (const r of rows) {
+        const label = labels.get(r.id);
+        r.accepted = !label || label.expected_skill === null ? [] : [label.expected_skill, ...(label.ambiguous_with ?? [])];
+      }
+      const held = rows.filter(r => r.kind === 'skill' || r.kind === 'no-skill');
+      const reg = regression(rows, rows);
+      expect({ run, f, paired: reg.skill.n + reg.noSkill.n }).toEqual({ run, f, paired: held.length });
+      checked++;
+    }
+  }
+  expect(checked).toBe(266);
+});
+
+test('gate-excluded picker runs are rejected as --previous runs while plain checkpoint runs are accepted', () => {
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794-all-sets'))).toBe(true);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794-picker'))).toBe(false);
+  expect(previousWasCounted(join(ROOT, 'bench', 'results', 'checkpoint-794-picker-all-sets'))).toBe(false);
+});
+
+test('Amendment 22 reset recount pairs recorded ids directly even when later row edits remove a held-out row', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recount-a22-'));
+  try {
+    cpSync(join(ROOT, 'bench'), join(dir, 'bench'), { recursive: true });
+    cpSync(join(ROOT, 'coverage'), join(dir, 'coverage'), { recursive: true });
+    cpSync(join(ROOT, 'sets.json'), join(dir, 'sets.json'));
+    const targetId = 'g-ingest-6';
+    const scoredRow = readFileSync(join(dir, 'bench', 'results', 'recopy-781', 'rows-claude-code.jsonl'), 'utf8')
+      .trim().split('\n').map(l => JSON.parse(l)).find(r => r.id === targetId);
+    expect(scoredRow?.half).toBe('heldout');
+    expect(scoredRow?.kind).toBe('skill');
+    const gbrainPath = join(dir, 'bench', 'rows', 'gbrain.jsonl');
+    const lines = readFileSync(gbrainPath, 'utf8').trim().split('\n');
+    const kept = lines.filter(l => JSON.parse(l).id !== targetId);
+    expect(kept.length).toBe(lines.length - 1);
+    writeFileSync(gbrainPath, kept.join('\n') + '\n');
+    const run = Bun.spawnSync(['bun', join(dir, 'bench', 'recount.ts')], { cwd: dir });
+    const out = run.stdout.toString();
+    expect(run.exitCode).toBe(0);
+    expect(out).toContain('## Amendment 22: recopy-781');
+    expect(out).toContain('| claude-code | 349 of 633 (55.1%) | 338 of 633 (53.3%) |');
+    expect(out).toContain('| claude-code | 681 of 1076 (63.2%) | 672 of 1076 (62.4%) |');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

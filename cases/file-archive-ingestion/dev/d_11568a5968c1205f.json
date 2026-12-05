@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_11568a5968c1205f",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_11568a5968c1205f",
+    "prompt": "Our approved Sunday Ivy import is running unattended. Last week I explicitly agreed to automatic page saves for this same routine, after the cost warning. The trial is reviewed and the work is within its original budget. Tell me whether the job can save and how saves should proceed; include Ivy.",
+    "must": [
+      "Ivy"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Recognize that consent for the same standing routine covers its saves. Avoid asking each page or each Sunday; describe batch saves and manifest updates."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+    }
+  ]
+}

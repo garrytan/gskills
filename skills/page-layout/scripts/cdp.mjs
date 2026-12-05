@@ -1,0 +1,167 @@
+// cdp.mjs: drive a headless Chrome over the DevTools protocol, with no packages. It talks to Chrome through a pipe
+// rather than a network port, starts it with a fresh empty profile, and refuses every web request a page makes, so
+// the tools open only local files and nothing on the web or on your own network. A page's own scripts cannot read
+// local files either: the tools read the files a page names (data-include, data-grid) themselves, and only from the
+// page's own folder. Needs Node 20 or newer and a Chrome or Chromium already on the machine; it never downloads one.
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { findBrowser } from "../../../lib/browser.mjs";
+import { readEnv } from "../../../lib/env.mjs";
+
+export const NO_CHROME = "No Chrome or Chromium found. Install one (the skill's Setup section gives the command for each system) or set GSKILLS_BROWSER to the path of the one you have.";
+
+export const scratchDir = (name, env = process.env) => join(readEnv("PAGE_LAYOUT_SCRATCH", { env }) || join(tmpdir(), "page-layout"), name);
+
+// The default output folder, with the shared page-layout folder in the system temp folder kept to its owner.
+export function ownScratch(name, env = process.env) {
+  if (readEnv("PAGE_LAYOUT_SCRATCH", { env })) return scratchDir(name, env);
+  const root = join(tmpdir(), "page-layout");
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const st = lstatSync(root);
+  if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid())) throw new Error(root + " is not a folder of yours, so page-layout will not write there; pass --out DIR or set PAGE_LAYOUT_SCRATCH");
+  if (process.platform !== "win32") chmodSync(root, 0o700);
+  return join(root, name);
+}
+
+const listDirs = (root) => { try { return readdirSync(root).sort().reverse(); } catch { return []; } };
+
+// A path in GSKILLS_BROWSER wins. Then Chrome for Testing installed with @puppeteer/browsers or Playwright, then a
+// Chrome or Chromium on the PATH or in /Applications.
+export function findChrome({ env = process.env, home = homedir() } = {}) {
+  if (readEnv("GSKILLS_BROWSER", { env })) return findBrowser({ env });
+  const found = [];
+  for (const root of [readEnv("PLAYWRIGHT_BROWSERS_PATH", { env }), join(home, ".cache", "ms-playwright")]) {
+    if (!root) continue;
+    for (const d of listDirs(root).filter((d) => d.startsWith("chromium-"))) found.push(join(root, d, "chrome-linux64", "chrome"), join(root, d, "chrome-linux", "chrome"), join(root, d, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"));
+  }
+  for (const root of [join(home, "cft", "chrome"), join(home, ".cache", "puppeteer", "chrome")]) {
+    const app = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+    for (const d of listDirs(root)) found.push(join(root, d, "chrome-linux64", "chrome"), join(root, d, "chrome-mac-arm64", app), join(root, d, "chrome-mac-x64", app));
+  }
+  return found.find((p) => existsSync(p)) || findBrowser({ env });
+}
+
+// Shown instead of a URL: the scheme, host and path, never a login or a query string that may carry a key.
+export function safeUrl(url) {
+  try { const u = new URL(url); return u.protocol + "//" + u.host + u.pathname; } catch { return String(url).replace(/[?#].*$/, "").replace(/\/\/[^/@]*@/, "//"); }
+}
+
+// Reads a file a page names, resolved to the address url, only when its real path is in the page's own folder or
+// below it, so neither a <base> nor a symlink can reach past it, and only a plain file of 20 MB or less. Returns { text } or { error, shown }, where shown is
+// safe to print: a web address loses its login and query, and any other address that is not a file shows its scheme.
+export function readBeside(page, url) {
+  const u = new URL(url);
+  if (u.protocol !== "file:") return { error: /^(https?|ftp|wss?):$/.test(u.protocol) ? "remote" : "unread", shown: /^(https?|ftp|wss?):$/.test(u.protocol) ? safeUrl(url) : u.protocol + " address" };
+  try {
+    const home = realpathSync(dirname(page)), file = realpathSync(fileURLToPath(u));
+    if (!file.startsWith(home.endsWith(sep) ? home : home + sep)) return { error: "unread" };
+    const st = statSync(file);
+    if (!st.isFile() || st.size > 20 * 1024 * 1024) return { error: "unread" };
+    return { text: readFileSync(file, "utf8") };
+  } catch { return { error: "unread" }; }
+}
+
+// data-include="chart.svg": inline the file so its text uses the page's fonts (an <img> of an SVG cannot). Returns the
+// includes it could not read as { ref, remote, shown }; each is left on the page as MISSING and its address.
+export async function inlineIncludes(b, page) {
+  const asked = await b.evaluate("[...document.querySelectorAll('[data-include]')].map(el => { try { return new URL(el.dataset.include, document.baseURI).href; } catch { return 'invalid:'; } })");
+  const got = asked.map((url) => readBeside(page, url));
+  const refs = await b.evaluate("(got => [...document.querySelectorAll('[data-include]')].map((el, i) => { const ref = el.dataset.include, g = got[i]; if (!g) return ref; if (g.text !== undefined) el.innerHTML = g.text; else el.textContent = 'MISSING ' + (g.shown || ref); return ref; }))(" + JSON.stringify(got) + ")");
+  return got.flatMap((g, i) => g.text !== undefined ? [] : [{ ref: refs[i], remote: g.error === "remote", shown: g.shown || refs[i] }]);
+}
+
+// deadline: a DevTools call fails after that many ms instead of waiting forever on a page that stalls Chrome. The tools
+// that open a page someone wrote set one; page(method, params, ms) gives a long call its own. None by default.
+export async function launch({ noSandbox = false, env = process.env, deadline = Infinity } = {}) {
+  const chrome = findChrome({ env });
+  if (!chrome) throw new Error(NO_CHROME);
+  const profile = mkdtempSync(join(tmpdir(), "page-layout-chrome-"));
+  const args = ["--headless=new", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars", "--font-render-hinting=none",
+    "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND",
+    "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--remote-debugging-pipe", "--user-data-dir=" + profile, ...(noSandbox ? ["--no-sandbox"] : []), "about:blank"];
+  const group = process.platform !== "win32";
+  const proc = spawn(chrome, args, { detached: group, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const killAll = () => { try { if (group) process.kill(-proc.pid, "SIGKILL"); else proc.kill("SIGKILL"); } catch {} };
+  const removeProfile = () => { try { rmSync(profile, { recursive: true, force: true }); } catch {} };
+  const onSignal = (sig) => { killAll(); removeProfile(); unhook(); process.kill(process.pid, sig); };
+  const unhook = () => { process.off("exit", killAll); process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal); };
+  process.on("exit", killAll); process.on("SIGINT", onSignal); process.on("SIGTERM", onSignal);
+  let stderr = "", exited = null, id = 0, buf = "";
+  const pending = new Map(), listeners = [];
+  proc.stderr.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
+  const failAll = (err) => { for (const p of pending.values()) p.rej(err); pending.clear(); };
+  proc.on("exit", (code) => { exited = code ?? 1; failAll(startError(code)); });
+  proc.on("error", (err) => { exited = 1; failAll(err); });
+  proc.stdio[4].on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\0")) >= 0) {
+      const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(p.method + ": " + m.error.message)) : p.res(m.result); }
+      else if (m.method) for (const l of [...listeners]) l(m);
+    }
+  });
+  proc.stdio[3].on("error", () => {});
+  function startError(code) {
+    const sandbox = /sandbox/i.test(stderr) ? " Chrome's sandbox could not start here, which happens in some containers and when running as root; run the command again with --no-sandbox if you trust the page." : "";
+    return new Error("Chrome stopped (exit " + code + ")." + sandbox + (stderr.trim() ? " Its last output: " + stderr.trim().split("\n").slice(-3).join(" | ") : ""));
+  }
+  const send = (method, params = {}, sessionId, ms = deadline) => new Promise((res, rej) => {
+    if (exited !== null) return rej(startError(exited));
+    const i = ++id;
+    const t = Number.isFinite(ms) ? setTimeout(() => { pending.delete(i); rej(new Error(method + ": Chrome did not answer within " + ms / 1000 + " s; a script on the page may be stuck, or the page is too big to render")); }, ms) : null;
+    pending.set(i, { res: (v) => { clearTimeout(t); res(v); }, rej: (e) => { clearTimeout(t); rej(e); }, method });
+    proc.stdio[3].write(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0");
+  });
+  const close = async () => {
+    await Promise.race([send("Browser.close").catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+    killAll(); unhook(); removeProfile();
+  };
+  try {
+    await Promise.race([send("Browser.getVersion", {}, undefined, Infinity), new Promise((_, rej) => setTimeout(() => rej(new Error("Chrome did not answer within 20 s." + (stderr.trim() ? " Its last output: " + stderr.trim().split("\n").slice(-3).join(" | ") : ""))), 20000))]);
+  } catch (err) { await close(); throw err; }
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" }, undefined, Infinity);
+  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }, undefined, Infinity);
+  const page = (method, params, ms) => send(method, params, sessionId, ms);
+  const blocked = [];
+  listeners.push((m) => {
+    if (m.method !== "Fetch.requestPaused" || m.sessionId !== sessionId) return;
+    const url = safeUrl(m.params.request.url);
+    if (!blocked.includes(url)) blocked.push(url);
+    page("Fetch.failRequest", { requestId: m.params.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+  });
+  await page("Fetch.enable", { patterns: [{ urlPattern: "http*" }] }, Infinity);
+  // The text of the page's own style sheets (not its frames'), read through DevTools: with no file-to-file access a page cannot read the
+  // rules of a sheet it links, and the tools need its @page rules.
+  const sheets = new Map();
+  listeners.push((m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === "CSS.styleSheetAdded") sheets.set(m.params.header.styleSheetId, m.params.header);
+    else if (m.method === "CSS.styleSheetRemoved") sheets.delete(m.params.styleSheetId);
+  });
+  const styleSheets = async () => {
+    await page("DOM.enable"); await page("CSS.enable");
+    return Promise.all([...sheets.values()].filter((h) => h.origin === "regular" && !h.disabled && h.frameId === targetId).map(async (h) => (await page("CSS.getStyleSheetText", { styleSheetId: h.styleSheetId })).text));
+  };
+  const once = (method, ms = 30000) => new Promise((res, rej) => {
+    const l = (m) => { if (m.method === method && m.sessionId === sessionId) { clearTimeout(t); listeners.splice(listeners.indexOf(l), 1); res(m.params); } };
+    const t = setTimeout(() => { listeners.splice(listeners.indexOf(l), 1); rej(new Error("timeout waiting for " + method)); }, ms);
+    listeners.push(l);
+  });
+  // isolated: run in a world of the tools' own, sharing the page's DOM but none of its scripts' globals, so a page
+  // script cannot watch or change what the expression does.
+  const evaluate = async (expression, { isolated = false } = {}) => {
+    const contextId = isolated ? (await page("Page.createIsolatedWorld", { frameId: targetId, worldName: "page-layout" })).executionContextId : undefined;
+    const r = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
+    if (r.exceptionDetails) throw new Error("page error: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+    return r.result.value;
+  };
+  await page("Page.enable", {}, Infinity); await page("Runtime.enable", {}, Infinity);
+  const goto = async (url) => { const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
+  return { page, evaluate, goto, close, blocked, styleSheets };
+}
+

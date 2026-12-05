@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/festival-guide. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"festival guide","expected_skill":"festival-guide"}
+{"intent":"what should we see at the festival","expected_skill":"festival-guide"}
+{"intent":"rank the festival films","expected_skill":"festival-guide"}
+{"intent":"plan our festival schedule","expected_skill":"festival-guide"}
+{"intent":"movies playing while we are there","expected_skill":"festival-guide"}
+{"intent":"build a film festival compendium","expected_skill":"festival-guide"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

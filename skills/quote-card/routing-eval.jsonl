@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/quote-card. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a quote card of this line from the ruling","expected_skill":"quote-card"}
+{"intent":"turn this quote into an image with the key phrase highlighted","expected_skill":"quote-card"}
+{"intent":"card for this quote, square, for a post","expected_skill":"quote-card"}
+{"intent":"make an image of this quote with the speaker's name","expected_skill":"quote-card"}
+{"intent":"what's the capital of Portugal","expected_skill":null}

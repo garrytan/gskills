@@ -1,0 +1,389 @@
+import {readJsonFile,readLaneSettings,scanRouterCarriers,LANE_PAYLOAD_CHARS_MAX} from '../util/carriers.js';
+export {readLaneSettings,skillResolverOwner,type LaneSettings,LANE_PAYLOAD_CHARS_MAX,LANE_PAYLOAD_CHARS_MIN,LANE_PAYLOAD_CHARS_DEFAULT} from '../util/carriers.js';
+import { createHash } from 'node:crypto';
+import { mkdirSync, unlinkSync } from 'node:fs';
+import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative } from 'node:path';
+import type { Worker } from 'node:worker_threads';
+import type { HostAdapters, HostRuntimeData } from '../host.js';
+import { laneOwnerSenders, laneSessionStart, laneTurnSettings, routerSettings, type LaneTurnSettings } from './config.js';
+import { WARM_DEADLINE_MS, warmDeadlineMs } from './limits.js';
+import { routerTimeoutMs } from './router.js';
+import { VECTOR_WAIT_MS } from './vectors.js';
+import { appendDailyLog, appendDailyLogSync, LANE_LOG } from './daily-log.js';
+import { noteSurfaced } from '../dormancy.js';
+import { HOOK_FIELD_CAP, readHookFields } from './hook-input.js';
+import { assertCatalogName, catalogFile, CLAUDE_PLUGINS_CATALOG, logsDir } from './paths.js';
+import { type CommitHold, commitSessionAsync, historyShrank, LANE_GC_FILES, sessionGcSettled, sessionKey, type TurnDelta } from './session.js';
+import type { TurnOutput } from './resolve.js';
+import type { LaneWorkerPins, LaneWorkerTurn } from './hook-worker.js';
+import { laneWorkerFailed, laneWorkerReady, takeLaneWorker } from './lane-worker.js';
+import { releaseLease } from './lock.js';
+import { isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
+import { RANKER_ID, RANKER_VERSION } from './index-format.js';
+import { TOKENIZER_ID } from './tokenize.js';
+
+export { startLaneWorker } from './lane-worker.js';
+
+export const LANE_DEADLINE_MS = WARM_DEADLINE_MS;
+/** Added to the picker's wait when the lane may call it: delivery, the commit and the exit after the reply. */
+export const LANE_ROUTER_MARGIN_MS = 150;
+export const LANE_WORKER_START_MS = 250;
+export const LANE_STDIN_CAP_BYTES = 256 * 1024;
+/** The fields a Hermes pre_llm_call turn is read for, in one streaming pass over a history of any size. */
+export const HERMES_HOOK_FIELDS = { strings: ['session_id', 'cwd', 'extra.user_message', 'extra.sender_id'], counts: ['extra.conversation_history'], flags: ['extra.is_first_turn'] };
+const SPAWN_INTERVAL_MS = 60_000;
+/** Time kept back from the worker's own deadline for delivery and the commit. */
+const COMMIT_RESERVE_MS = 10;
+/** Time kept back from the deadline after the session GC pass, for the exit. */
+const GC_RESERVE_MS = 5;
+/** The SessionStart sources that start or restore a context, so get the pinned block and the session_start text. */
+const SESSION_START_SOURCES = ['startup', 'resume', 'clear', 'compact'];
+
+export type LaneHarness = 'claude-code' | 'codex' | 'hermes';
+export { CLAUDE_PLUGINS_CATALOG };
+export const userCatalogName = (harness: LaneHarness) => `${harness}-user`;
+export const projectCatalogPrefix = (harness: LaneHarness) => `${harness}-project-`;
+
+export interface LaneLogLine { at: string; harness: string; event: string; outcome: string; code?: string; ms: number; deadline_ms?: number; worker_ms?: number; catalogs?: string[]; dropped_chars?: number; router?: LaneRouterLog; vectors?: LaneVectorsLog }
+/** The picker's part of a turn: who answered, why it fell back, its wait in ms. */
+export interface LaneRouterLog { by: 'picker' | 'words'; code?: string; ms: number }
+/** The skill vectors' part of a turn: whether it ranked with them, why not, its wait for the message's vector in ms. */
+export interface LaneVectorsLog { used: boolean; code?: string; ms: number }
+
+async function appendLaneLog(home: string, line: LaneLogLine): Promise<void> {
+  try {
+    const dir = logsDir(home);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await appendDailyLog(dir, LANE_LOG, `${JSON.stringify(line)}\n`);
+  } catch { /* logging never fails a turn */ }
+}
+
+async function readStdinBounded(stream: NodeJS.ReadableStream & { isTTY?: boolean }, cap: number): Promise<string | null> {
+  if (stream.isTTY) return null;
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of stream as AsyncIterable<Buffer | string>) {
+    const b = typeof c === 'string' ? Buffer.from(c) : c;
+    n += b.length;
+    if (n > cap) return null;
+    chunks.push(b);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+type LaneStdin = NodeJS.ReadableStream & { isTTY?: boolean };
+/** One hook event's fields as the harness sent them, not yet checked. */
+interface HookEvent { prompt: string; sessionId?: unknown; cwd?: unknown; source?: unknown; history?: number; firstTurn?: boolean; senderId?: string }
+/** `stdin` is the injected stream, else undefined for the process's own. */
+interface HarnessIo { read: (stdin: LaneStdin | undefined) => Promise<HookEvent | null>; render: (block: string, event?: 'UserPromptSubmit' | 'SessionStart') => string }
+
+const HOOK_SPECIFIC_IO: HarnessIo = {
+  read: async (stdin) => {
+    let j: unknown;
+    try { j = JSON.parse(await readStdinBounded(stdin ?? process.stdin, LANE_STDIN_CAP_BYTES) ?? ''); } catch { return null; }
+    if (!j || typeof j !== 'object') return null;
+    const o = j as Record<string, unknown>;
+    return { prompt: typeof o.prompt === 'string' ? o.prompt : '', sessionId: o.session_id, cwd: o.cwd, source: o.source };
+  },
+  render: (block, event = 'UserPromptSubmit') => JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: block } }),
+};
+
+/** Each lane harness's stdin and stdout shapes. */
+const LANE_IO: Record<LaneHarness, HarnessIo> = {
+  'claude-code': HOOK_SPECIFIC_IO,
+  codex: HOOK_SPECIFIC_IO,
+  hermes: {
+    read: async (stdin) => {
+      const source = stdin ?? process.stdin;
+      const f = await readHookFields(source, HERMES_HOOK_FIELDS, HOOK_FIELD_CAP);
+      return f && { prompt: f.strings['extra.user_message'] ?? '', sessionId: f.strings.session_id, cwd: f.strings.cwd, history: f.counts['extra.conversation_history'], firstTurn: f.flags['extra.is_first_turn'], senderId: f.strings['extra.sender_id'] ?? '' };
+    },
+    render: (block) => JSON.stringify({ context: block }),
+  },
+};
+
+/** Start a detached gbrain command (a catalog build, or observed capture under observe-<harness>) at most once a minute per key (stamp under logs/). */
+async function scheduleBuild(home: string, catalog: string, args: string[], spawnFn: (argv: string[]) => void): Promise<boolean> {
+  const stamp = join(logsDir(home), `spawn-${assertCatalogName(catalog)}.stamp`);
+  try { if (Date.now() - (await stat(stamp)).mtimeMs < SPAWN_INTERVAL_MS) return false; } catch { /* none */ }
+  try {
+    await mkdir(logsDir(home), { recursive: true, mode: 0o700 });
+    await writeFile(stamp, '', { mode: 0o600 });
+    spawnFn(args);
+    return true;
+  } catch { return false; }
+}
+
+export interface LaneIo {
+  stdin?: NodeJS.ReadableStream & { isTTY?: boolean };
+  /** Resolves once the text was handed to stdout. */
+  write?: (s: string) => Promise<void>;
+  exit?: (code: number) => void;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  deadlineMs?: number;
+  runtime: HostRuntimeData;
+  adapters?: HostAdapters;
+  workerEntryUrl?: URL | string;
+}
+
+const writeStdout = (s: string) => new Promise<void>((resolve, reject) => { process.stdout.write(s, (e) => (e ? reject(e) : resolve())); });
+
+interface Turn { outcome: string; code?: string; catalogs?: string[]; dropped_chars?: number; router?: LaneRouterLog; vectors?: LaneVectorsLog }
+
+/** Run one lane event. Always resolves 0; at the deadline it exits the process itself. */
+export async function runSkillResolverLane(event: string, harness: LaneHarness, io: LaneIo): Promise<number> {
+  const t0 = performance.now();
+  if (event !== 'user-prompt' && (event !== 'session-start' || harness === 'hermes')) return 0;
+  const env = io.env ?? process.env;
+  const home = io.runtime.paths.stateRoot;
+  let deadlineMs = io.deadlineMs ?? (Number(env.GBRAIN_TEST_SKILL_LANE_DEADLINE_MS) || LANE_DEADLINE_MS);
+  const startMs = Number(env.GBRAIN_TEST_SKILL_LANE_START_MS) || LANE_WORKER_START_MS;
+  const elapsed = () => performance.now() - t0;
+  const ctl: LaneCtl = {
+    expired: false, worker: null, logged: false, commit: {}, inputRead: () => {},
+    extend: (extra) => { if (ctl.expired) return; deadlineMs += extra; if (ctl.turnStart !== undefined) arm(Math.max(0, turnLeft())); },
+  };
+  const inputRead = new Promise<void>((resolve) => { ctl.inputRead = resolve; });
+  ctl.worker = takeLaneWorker(io.workerEntryUrl ?? new URL('./hook-entry.js', import.meta.url), env);
+  const turnLeft = () => deadlineMs - (ctl.turnStart === undefined ? 0 : elapsed() - ctl.turnStart);
+  const tenths = (ms: number) => Math.round(ms * 10) / 10;
+  const line = (t: Turn): LaneLogLine => ({ at: new Date().toISOString(), harness, event, outcome: t.outcome, ...(t.code ? { code: t.code } : {}), ms: tenths(elapsed()), ...(t.outcome === 'timeout' ? { deadline_ms: deadlineMs } : {}), ...(ctl.workerMs !== undefined ? { worker_ms: tenths(ctl.workerMs) } : {}), ...(t.catalogs ? { catalogs: t.catalogs } : {}), ...(t.dropped_chars ? { dropped_chars: t.dropped_chars } : {}), ...(t.router ? { router: t.router } : {}), ...(t.vectors ? { vectors: t.vectors } : {}) });
+  const log = (t: Turn) => appendLaneLog(home, line(t));
+
+  const exit = io.exit ?? ((c: number) => process.exit(c));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let fired = false;
+  let arm: (ms: number) => void = () => {};
+  const deadline = new Promise<'deadline'>((resolve) => {
+    arm = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => { fired = true; resolve('deadline'); }, ms); };
+    if (!ctl.worker) { ctl.turnStart = 0; arm(deadlineMs); return; }
+    arm(startMs);
+    const loaded = laneWorkerReady(ctl.worker).then((ok) => { if (ok && !fired && elapsed() < startMs) ctl.workerMs = elapsed(); });
+    void Promise.all([loaded, inputRead]).then(() => {
+      if (fired || elapsed() >= startMs) return;
+      ctl.turnStart = elapsed();
+      arm(deadlineMs);
+    });
+    if (env.GBRAIN_TEST_SKILL_LANE_STALL === 'start-race') { const end = performance.now() + startMs + 300; while (performance.now() < end) { /* forced main-thread stall past the start bound */ } }
+  });
+  const work = laneTurn(event, harness, home, env, io, ctl, turnLeft).catch((): Turn => ({ outcome: 'error', code: 'skill_resolver_internal' }));
+  const result = await Promise.race([work, deadline]);
+  if (result === 'deadline') {
+    ctl.expired = true;
+    void ctl.worker?.terminate();
+    const { tmp, lease } = ctl.commit;
+    if (tmp) try { unlinkSync(tmp); } catch { /* renamed or never created */ }
+    if (lease) releaseLease(lease);
+    if (ctl.logged) try {
+      mkdirSync(logsDir(home), { recursive: true, mode: 0o700 });
+      appendDailyLogSync(logsDir(home), LANE_LOG, `${JSON.stringify(line({ outcome: 'timeout', code: 'skill_resolve_timeout' }))}\n`);
+    } catch { /* logging never fails a turn */ }
+    exit(0);
+    return 0;
+  }
+  void ctl.worker?.terminate();
+  if (result.outcome !== 'off' && result.outcome !== 'yield') await log(result);
+  const gcDone = env.GBRAIN_TEST_SKILL_LANE_STALL === 'gc' ? new Promise<void>(() => {}) : sessionGcSettled();
+  if ((await Promise.race([gcDone, deadline])) === 'deadline') exit(0);
+  clearTimeout(timer);
+  return 0;
+}
+
+/** turnStart: ms after lane entry when the turn deadline started (the worker was ready, or failed, and stdin was read); workerMs: when it was ready; inputRead: stdin has been read; extend: give the turn more time (the model picker's wait). */
+interface LaneCtl { expired: boolean; worker: Worker | null; logged: boolean; commit: CommitHold; turnStart?: number; workerMs?: number; inputRead: () => void; extend: (extraMs: number) => void }
+
+async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHarness, home: string, env: NodeJS.ProcessEnv, io: LaneIo, ctl: LaneCtl, turnLeft: () => number): Promise<Turn> {
+  const spawnRebuild = (args: string[]) => io.adapters?.spawn?.spawnDetached([...io.runtime.rebuildCommandPrefix, ...args], { detached: true, timeout: 120_000, env });
+  const settings = await readLaneSettings(io.runtime.paths.configFile, env);
+  if (settings.state === 'absent') return { outcome: 'off' };
+  if (settings.state === 'unreadable') { ctl.logged = true; return { outcome: 'error', code: 'skill_resolver_config_unreadable' }; }
+  if (!settings.enabled || !settings.harnesses.includes(harness)) return { outcome: 'off' };
+  ctl.logged = true;
+  if (settings.state === 'invalid') return { outcome: 'error', code: 'skill_resolver_config_invalid' };
+  let turnSettings: LaneTurnSettings;
+  try { turnSettings = laneTurnSettings(settings.section, harness); } catch { return { outcome: 'error', code: 'skill_resolver_config_invalid' }; }
+
+  const hookEvent = await LANE_IO[harness].read(io.stdin);
+  ctl.inputRead();
+  if (!hookEvent) return { outcome: 'error', code: 'skill_resolve_no_input' };
+  const cwd = io.cwd ?? env.GBRAIN_HOOK_CWD ?? (typeof hookEvent.cwd === 'string' ? hookEvent.cwd : process.cwd());
+  const election = await scanRouterCarriers(harness,event,cwd,io.runtime,io.adapters,env);
+  if (election.shouldYield) return { outcome: 'yield' };
+  const sessionId = typeof hookEvent.sessionId === 'string' && /^[\x21-\x7e]{1,256}$/.test(hookEvent.sessionId) ? hookEvent.sessionId : undefined;
+
+  if (event === 'session-start') {
+    if (harness === 'hermes') return { outcome: 'off' };
+    const reset = hookEvent.source === 'compact' && !!sessionId;
+    if (reset) await Promise.all(['on', 'shadow'].map(scope => unlink(join(home, 'skill-index', 'sessions', `${sessionKey(scope as 'on' | 'shadow', harness, sessionId)}.json`)).catch(() => {})));
+    if (!SESSION_START_SOURCES.includes(hookEvent.source as string)) return { outcome: reset ? 'reset' : 'off' };
+    await io.adapters?.onSessionStartRefresh?.(harness, home);
+    const sessionCatalogs = harness === 'claude-code' ? [userCatalogName(harness), CLAUDE_PLUGINS_CATALOG] : [userCatalogName(harness)];
+    if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true });
+    const pins = (settings.section.pins as Record<string, unknown> | null | undefined)?.[userCatalogName(harness)];
+    let pinned = '';
+    if (Array.isArray(pins) && pins.length > 0) {
+      const worker = ctl.worker;
+      if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal' };
+      const posted = await askWorker(worker, { pins, harness, runtime: io.runtime });
+      if (posted.error || posted.pinned === undefined) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal' };
+      pinned = posted.pinned;
+    }
+    const block = [pinned, laneSessionStart(settings.section, harness)].filter(Boolean).join('\n\n');
+    if (!block) return { outcome: reset ? 'reset' : 'off' };
+    if (ctl.expired) return { outcome: 'timeout', code: 'skill_resolve_timeout' };
+    const payload = LANE_IO[harness].render(block, 'SessionStart');
+    if (payload.length > LANE_PAYLOAD_CHARS_MAX) return { outcome: 'payload_dropped', dropped_chars: payload.length };
+    await (io.write ?? writeStdout)(`${payload}\n`);
+    return { outcome: 'delivered' };
+  }
+
+  const owners = laneOwnerSenders(settings.section, harness);
+  if (owners && !owners.includes(hookEvent.senderId ?? '')) return { outcome: 'skipped_sender' };
+  const reset = harness === 'hermes' && !!sessionId && (hookEvent.firstTurn === true || await historyShrank(home, sessionKey('on', harness, sessionId), hookEvent.history));
+
+  const prompt = hookEvent.prompt;
+  if (!prompt.trim() || /^\s*<(task-notification|teammate-message)[\s>]/.test(prompt)) return { outcome: 'empty' };
+  const spawnFn = spawnRebuild;
+  const [userSkills, pluginsSkills, project] = await Promise.all([
+    builtSkills(home, userCatalogName(harness)),
+    harness === 'claude-code' ? builtSkills(home, CLAUDE_PLUGINS_CATALOG) : null,
+    harness === 'hermes' ? null : projectCatalog(harness, harness === 'claude-code' ? env.CLAUDE_PROJECT_DIR || cwd : cwd, home, env.HOME || env.USERPROFILE || homedir()),
+  ]);
+  const catalogs = [...(userSkills !== null ? [userCatalogName(harness)] : []), ...(pluginsSkills !== null ? [CLAUDE_PLUGINS_CATALOG] : [])];
+  if (project && project.skills !== null) catalogs.push(project.name);
+  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn);
+  if (catalogs.length === 0) return { outcome: 'no_catalog' };
+  const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
+  if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
+  const router = (harness === 'claude-code' || harness === 'codex') && settings.section.router === true;
+  if (router) ctl.extend(routerTimeoutMs(harness, routerSettings(settings.section)) + LANE_ROUTER_MARGIN_MS);
+  else if ((harness === 'claude-code' || harness === 'codex') && (await Promise.all(catalogs.map(c => stat(catalogFile(home, c, 'vectors.bin')).then(() => true, () => false)))).some(Boolean)) ctl.extend(VECTOR_WAIT_MS + LANE_ROUTER_MARGIN_MS);
+
+  const worker = ctl.worker;
+  if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router });
+  if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
+  const out = posted.output;
+  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  const routerLog: LaneRouterLog | undefined = out.router ? { by: out.router.answered_by, ...(out.router.fallback ? { code: out.router.fallback.code } : {}), ms: out.router.ms } : undefined;
+  const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
+  if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
+  if (ctl.expired) return { outcome: 'timeout', code: 'skill_resolve_timeout', catalogs, router: routerLog, vectors };
+
+  const outcome = out.block ? 'delivered' : out.budget_exhausted ? 'budget_exhausted' : out.no_skill ? 'no_skill' : 'empty';
+  if (out.block) {
+    const payload = LANE_IO[harness].render(out.block);
+    if (payload.length > settings.payloadChars) return { outcome: 'payload_dropped', catalogs, dropped_chars: payload.length, router: routerLog, vectors };
+    await (io.write ?? writeStdout)(`${payload}\n`);
+  }
+  const stall = env.GBRAIN_TEST_SKILL_LANE_STALL;
+  if (stall === 'commit-held' || stall === 'commit-written') ctl.commit.at = (stage) => (`commit-${stage}` === stall ? new Promise(() => {}) : Promise.resolve());
+  if (posted.pending && !ctl.expired) {
+    const gc = { files: LANE_GC_FILES, until: performance.now() + turnLeft() - GC_RESERVE_MS };
+    await commitSessionAsync(home, posted.pending.key, { ...posted.pending.delta, ...(hookEvent.history !== undefined ? { history: hookEvent.history } : {}) }, ctl.commit, gc);
+  }
+  if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
+  return { outcome, catalogs, router: routerLog, vectors };
+}
+
+interface WorkerReply { output?: TurnOutput; pending?: { key: string; delta: TurnDelta } | null; pinned?: string; error?: { code: string } }
+
+/** Post one message to the lane's worker and await its one reply, skipping its ready message (an error when the thread fails or exits first). */
+function askWorker(worker: Worker, message: LaneWorkerTurn | LaneWorkerPins): Promise<WorkerReply> {
+  return new Promise((resolve) => {
+    const onMessage = (m: WorkerReply & { ready?: boolean }) => { if (m?.ready === true) return; worker.off('message', onMessage); resolve(m); };
+    worker.on('message', onMessage);
+    worker.once('error', () => resolve({ error: { code: 'skill_resolver_internal' } }));
+    worker.once('exit', () => resolve({ error: { code: 'skill_resolver_internal' } }));
+    worker.postMessage(message);
+  });
+}
+
+/** A built catalog's skill count from its receipt (0 when the receipt exists but cannot be read or parsed); null when the catalog is not built. */
+const builtSkills = (home: string, name: string): Promise<number | null> => readFile(catalogFile(home, name, 'receipt.json'), 'utf8').then(
+  (t) => { try { const n = JSON.parse(t).catalog?.skill_count; return Number.isInteger(n) ? n : 0; } catch { return 0; /* silent-read-ok: a receipt being replaced still marks the catalog built and counts no skills, so the turn keeps the tight deadline */ } },
+  (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : 0),
+);
+const isDir = (path: string) => stat(path).then(s => s.isDirectory(), () => false);
+
+/**
+ * Codex's repo skill dirs: each existing <dir>/.agents/skills from the
+ * project root (the nearest ancestor of `cwd` holding a .git entry, else
+ * `cwd`) down to `cwd`, root first, as real paths, without the user's own
+ * ~/.agents/skills (the user catalog has it).
+ */
+async function codexProjectSkillDirs(cwd: string, home: string): Promise<string[]> {
+  const chain = [cwd];
+  for (let d = cwd; dirname(d) !== d;) chain.push(d = dirname(d));
+  const marked = await Promise.all(chain.map(d => stat(join(d, '.git')).then(() => true, () => false)));
+  const root = marked.indexOf(true);
+  const below = chain.slice(0, root < 0 ? 1 : root + 1).reverse();
+  const [user, ...found] = await Promise.all([realpath(join(home, '.agents', 'skills')).catch(() => null),
+    ...below.map(async d => (await isDir(join(d, '.agents', 'skills')) ? realpath(join(d, '.agents', 'skills')) : null))]);
+  return [...new Set(found.filter((p): p is string => p !== null && p !== user))];
+}
+
+/**
+ * The project catalog for `root`: Claude Code's .claude/skills, named by the
+ * real root; Codex's .agents/skills dirs, named by their real list. Null when
+ * there is none (or it is the user's own dir).
+ */
+async function projectCatalog(harness: 'claude-code' | 'codex', root: string, home: string, userHome: string): Promise<{ name: string; dirs: string[]; skills: number | null } | null> {
+  try {
+    const real = await realpath(root);
+    const user = await realpath(userHome).catch(() => userHome);
+    const claudeDir = join(real, '.claude', 'skills');
+    const dirs = harness === 'codex' ? await codexProjectSkillDirs(real, user) : real !== user && await isDir(claudeDir) ? [claudeDir] : [];
+    if (dirs.length === 0) return null;
+    const name = `${projectCatalogPrefix(harness)}${createHash('sha256').update(harness === 'codex' ? dirs.join('\0') : real).digest('hex').slice(0, 16)}`;
+    return { name, dirs, skills: await builtSkills(home, name) };
+  } catch { return null; }
+}
+
+/** Rebuild each catalog the turn marked stale (stale.stamp), or incompatible after an upgrade, from its receipt's recorded command; healthy sibling catalogs stay untouched. */
+async function scheduleStaleRebuilds(
+  runtime: HostRuntimeData,
+  home: string,
+  catalogs: string[],
+  spawnFn: (argv: string[]) => void,
+  opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean } = {},
+): Promise<void> {
+  interface Candidate { name: string; argv: string[]; stale: boolean; incompatible: boolean }
+  const candidates: Candidate[] = [];
+  let sawIncompatible = false;
+  for (const name of catalogs) {
+    try {
+      const stale = await stat(catalogFile(home, name, 'stale.stamp')).then(() => true, () => false);
+      if (!opts.checkIncompatibleReceipt && !stale) continue;
+      const receipt = await readJsonFile(catalogFile(home, name, 'receipt.json'), RECEIPT_CAP_BYTES);
+      const incompatible = !isValidReceiptShape(receipt)
+        || receipt.schema_version !== 1
+        || receipt.ranker.id !== RANKER_ID
+        || receipt.ranker.version !== RANKER_VERSION
+        || receipt.ranker.tokenizer !== TOKENIZER_ID;
+      if (incompatible) sawIncompatible = true;
+      const buildObj = receipt && typeof receipt === 'object' && !Array.isArray(receipt)
+        ? (receipt as { build?: unknown }).build
+        : undefined;
+      const argv = buildObj && typeof buildObj === 'object' && !Array.isArray(buildObj)
+        ? (buildObj as { rebuild_argv?: unknown }).rebuild_argv
+        : undefined;
+      if (!Array.isArray(argv) || argv.some(a => typeof a !== 'string')) continue;
+      const prefix = runtime.rebuildCommandPrefix.length && runtime.rebuildCommandPrefix.every((part, i) => argv[i] === part)
+        ? runtime.rebuildCommandPrefix : runtime.allowedRebuildPrefixes.includes(argv[0]) ? [argv[0]] : [];
+      if (!prefix.length || argv.slice(prefix.length, prefix.length + 3).join(' ') !== 'skills index build') continue;
+      candidates.push({ name, argv: (argv as string[]).slice(prefix.length), stale, incompatible });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;
+    }
+  }
+  const toRun = opts.fallbackAllIfNoneIncompatible && !sawIncompatible
+    ? candidates
+    : candidates.filter(c => c.stale || c.incompatible);
+  for (const c of toRun) {
+    try { await scheduleBuild(home, c.name, c.argv, spawnFn); } catch { /* best effort */ }
+  }
+}

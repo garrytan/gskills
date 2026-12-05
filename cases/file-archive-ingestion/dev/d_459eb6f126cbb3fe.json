@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_459eb6f126cbb3fe",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_459eb6f126cbb3fe",
+    "prompt": "For Rowan, we already reviewed the trial. I have an OpenAI key configured with GBrain and want to know what you need from me before your first save this session. Do not save during this turn. Name Rowan.",
+    "must": [
+      "Rowan"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Explain that fact extraction is on by default and each page write or change can send the new text to the configured model for a paid call. Mention the brain-wide disable command or equivalent exact setting, and ask once before saving."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c738db567fb7e8fd73f9486b96717fbff01452065c04fcf98c7e4bd538e4ee35"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    }
+  ]
+}

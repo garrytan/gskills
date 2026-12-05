@@ -1,0 +1,44 @@
+import { describe, expect, test } from "bun:test";
+import { lint, sections } from "../../../skills/interview-prep/scripts/brief-lint.mjs";
+
+const GOOD = `CRUX: Alex Example, host of a weekly tech show · booked for the AI tooling episode · land the two product points
+ASK: "an hour on how small teams use agents" (email, 2026-01-05)
+DO: open with the customer story; offer the demo link afterwards
+WHEN: Tue 10:00-11:00 ET · video link in invite · producer present · booked via a mutual intro
+PEOPLE:
+- Alex Example, host: ran a 50-episode series on developer tools (2025) → which episode drew the most mail?
+NOW: show passed 100k subscribers (Dec 2025)
+QUESTIONS:
+1. What do your listeners ask most about agents?
+TAKE: friendly but probes numbers; have dated metrics ready.`;
+
+describe("interview-prep brief lint", () => {
+  test("a complete brief passes", () => {
+    expect(lint(GOOD)).toEqual({ ok: true, problems: [] });
+  });
+
+  test("splits sections with line numbers", () => {
+    expect(sections(GOOD).PEOPLE.lines).toHaveLength(1);
+    expect(sections(GOOD).QUESTIONS.lines).toEqual([{ n: 9, text: "1. What do your listeners ask most about agents?" }]);
+  });
+
+  test("flags a missing crux, empty sections, people without questions and undated numbers", () => {
+    const r = lint("Alex is a podcast host.\nASK:\nPEOPLE:\n- Alex, host: big audience →\nNOW: 100k subscribers (as of now)");
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain("line 1: the first line must be CRUX: who · why now · the one thing");
+    expect(r.problems).toContain("ASK is missing or empty (write none if there is nothing)");
+    expect(r.problems).toContain("line 4: a person in PEOPLE has no question");
+    expect(r.problems).toContain("line 5: a number in NOW has no date");
+  });
+
+  test("a crux needs three filled parts", () => {
+    expect(lint(GOOD.replace(/·.*$/m, "")).problems).toContain("line 1: CRUX needs three filled parts separated by ·");
+    expect(lint(GOOD.replace(/^CRUX: .*$/m, "CRUX: a ·  · c")).problems[0]).toContain("three filled parts");
+  });
+
+  test("problems never quote the brief", () => {
+    const r = lint("CRUX: secret thing\nNOW: $5M raised");
+    expect(r.problems.join(" ")).not.toContain("secret");
+    expect(r.problems.join(" ")).not.toContain("$5M");
+  });
+});

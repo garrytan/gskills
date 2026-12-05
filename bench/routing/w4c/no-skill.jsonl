@@ -1,0 +1,24 @@
+{"id":"w4c-none-h1","intent":"What's the difference between a regular PDF and PDF/A?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h2","intent":"What's the one git command to list my local branches?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h3","intent":"Why does uncoated paper usually make colors look less saturated?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h4","intent":"What's the difference between an independent review and a consensus review?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h5","intent":"What are the three big squares in the corners of a QR code for?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h6","intent":"What does the little checkerboard behind a transparent PNG mean?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h7","intent":"What does TL;DR stand for in a memo?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h8","intent":"What's the difference between a count and a count of distinct values in SQL?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h9","intent":"What does the x in .docx stand for?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h10","intent":"What's the HTML tag for a line break?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h11","intent":"In a flowchart, what does the diamond shape usually mean?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none-h12","intent":"What's the difference between a refrain and a chorus?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h1","intent":"What file format do people usually use to distribute a podcast episode?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h2","intent":"What’s the difference between a verbatim transcript and an edited one?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h3","intent":"Why can I copy text from one PDF but not another?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h4","intent":"How long is an excerpt that starts at 12:38 and ends at 13:06?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h5","intent":"What does a logarithmic y-axis mean on a chart someone posted?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h6","intent":"What’s the one git command to show my current branch?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h7","intent":"What’s the difference between a draft pull request and a regular one?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h8","intent":"Can two local dev servers both listen on port 3000?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h9","intent":"What does headless mean when people talk about browsers?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h10","intent":"Does box-sizing: border-box include the padding in an element’s width?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h11","intent":"Is a behavior-preserving cleanup supposed to fix bugs at the same time?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w4c-none2-h12","intent":"How do you pronounce Priya?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}

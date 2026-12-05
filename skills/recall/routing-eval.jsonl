@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/recall. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"what did we do last time","expected_skill":"recall"}
+{"intent":"find that earlier session","expected_skill":"recall"}
+{"intent":"pick up where we left off","expected_skill":"recall"}
+{"intent":"do that again with new inputs","expected_skill":"recall"}
+{"intent":"what did I work on this week","expected_skill":"recall"}
+{"intent":"write a handoff for this session","expected_skill":"recall"}
+{"intent":"recap this session with evidence","expected_skill":"recall"}
+{"intent":"tell me a fun fact about octopuses","expected_skill":null}

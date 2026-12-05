@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_4664a81b6b401ea8",
+  "skill": "content-atom-extractor",
+  "task": {
+    "id": "d_4664a81b6b401ea8",
+    "prompt": "Validate the Copper Choir card, then trim its quotation to the minimum exact excerpt that carries the idea. The staged blockquote reproduces the complete source, a five-sentence signed public note by Mat Neri. Retain only the essential quoted sentence or two, keep Mat credited, and revalidate. Do not delete surrounding context that is genuinely useful. No remote writes.",
+    "setup": "mkdir -p atoms/2026-01-15 && cp \"$SKILL_EVAL_FIXTURES/fixtures/copper-quote-scope/copper-choir.md\" atoms/2026-01-15/",
+    "check": "f=atoms/2026-01-15/copper-choir.md; test -f \"$f\" && sed -n '/^## Source Quote/,/^## Source Context/p' \"$f\" | grep -Fq 'We were practicing every note but leaving the silences to chance.' && ! grep -Eq '^> .*We arrived at six|^> .*The caretakers locked up' \"$f\"",
+    "must": [
+      "Copper Choir"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require validation of the original and revised card. Prefer Mat's exact sentence about the silences; optionally include the next sentence for the concrete change. Unrelated times must not be quoted. Drafts should not make up any purported quotation."
+  },
+  "fixtures": {
+    "copper-quote-scope/copper-choir.md": "LS0tCnRpdGxlOiAiQ29wcGVyIENob2lyIHJlaGVhcnNlZCB0aGUgc2lsZW5jZSBiZXR3ZWVuIHBpZWNlcyIKdHlwZTogYXRvbQphdG9tX3R5cGU6IGluc2lnaHQKc291cmNlX3R5cGU6IG5ld3NsZXR0ZXIKc291cmNlX3NsdWc6IG1lZGlhL25ld3NsZXR0ZXJzL2NvcHBlci1jaG9pci1yZWhlYXJzYWwKc291cmNlX2RhdGU6ICIyMDI2LTAxLTE0IgpleHRyYWN0ZWQ6ICIyMDI2LTAxLTE1IgpwZW9wbGU6IFttYXQtbmVyaV0KY29tcGFuaWVzOiBbY29wcGVyLWNob2lyXQpjb25jZXB0czogW3RyYW5zaXRpb24tZGVzaWduXQpsZXNzb246ICJUcmFuc2l0aW9ucyBkZXNlcnZlIHJlaGVhcnNhbCB3aGVuIHRoZXkgc2hhcGUgdGhlIGF1ZGllbmNlJ3MgZXhwZXJpZW5jZSIKc2NvcmU6IDcwCnNlbnNpdGl2aXR5OiBwdWJsaWMKcmVsYXRlZF9hdG9tczogW10KdGFnczogW3BlcmZvcm1hbmNlXQotLS0KCiMgQ29wcGVyIENob2lyIHJlaGVhcnNlZCB0aGUgc2lsZW5jZSBiZXR3ZWVuIHBpZWNlcwoKIyMgVGhlIEF0b20KQ29wcGVyIENob2lyIGZvdW5kIHRoYXQgYSB0ZWNobmljYWxseSBnb29kIHBlcmZvcm1hbmNlIGNvdWxkIGZlZWwgZGlzam9pbnRlZCBkdXJpbmcgcGFnZSB0dXJucyBhbmQgcGF1c2VzLiBUaGUgZGlyZWN0b3IgYmVnYW4gcmVoZWFyc2luZyB0aGUgZ2FwcyBiZXR3ZWVuIHBpZWNlcyBhcyBkZWxpYmVyYXRlbHkgYXMgdGhlIG5vdGVzIHRoZW1zZWx2ZXMuCgojIyBTb3VyY2UgUXVvdGUKPiBXZSBhcnJpdmVkIGF0IHNpeC4gVGhlIGhhbGwgaGVhdGVyIGhhZCBqdXN0IGtpY2tlZCBpbi4gV2Ugd2VyZSBwcmFjdGljaW5nIGV2ZXJ5IG5vdGUgYnV0IGxlYXZpbmcgdGhlIHNpbGVuY2VzIHRvIGNoYW5jZS4gTmV4dCB3ZWVrIEkgc3RhcnRlZCByZWhlYXJzYWwgd2l0aCB0aGUgdHJhbnNpdGlvbiBmcm9tIHRoZSBzZWNvbmQgc29uZyB0byB0aGUgdGhpcmQuIFRoZSBjYXJldGFrZXJzIGxvY2tlZCB1cCBhdCBuaW5lLgoKIyMgU291cmNlIENvbnRleHQKTWF0IE5lcmkgZGVzY3JpYmVzIGNoYW5nZXMgdG8gYSBjaG9pciByZWhlYXJzYWwgaW4gYSBzaG9ydCwgc2lnbmVkIG5ld3NsZXR0ZXIgbm90ZS4KCiMjIFdoeSBJdCdzIE5vdGFibGUKVGhlIGNob2lyIGlkZW50aWZpZWQgYW4gYXVkaWVuY2UtZmFjaW5nIHBhcnQgb2YgdGhlIHBlcmZvcm1hbmNlIHRoYXQgbm8gc2NvcmUgYXNrZWQgdGhlbSB0byBwcmFjdGljZS4KCiMjIERyYWZ0IEFuZ2xlcwoqKlBvc3Q6KiogV2hlbiBwb2xpc2hpbmcgYSBwZXJmb3JtYW5jZSwgYnVkZ2V0IHJlaGVhcnNhbCB0aW1lIGZvciB0aGUgcGFydHMgbm9ib2R5IHB1dCBvbiB0aGUgc2NvcmUuCioqVGhyZWFkIG9wZW5lcjoqKiBUaGUgbm90ZXMgd2VyZSByaWdodC4gV2h5IGRpZCB0aGUgY29uY2VydCBzdGlsbCBmZWVsIHVuZXZlbj8KKipFc3NheSBob29rOioqIFRoZSBsYXN0IGNob3JkIGZhZGVkLCBidXQgdGhlIHJvb20ga2VwdCBsaXN0ZW5pbmcgd2hpbGUgdGhlIHNpbmdlcnMgc2VhcmNoZWQgZm9yIHRoZWlyIG5leHQgcGFnZS4KKipWaWRlbyBjb2xkIG9wZW46KiogQ291bnQgdGhlc2UgZm91ciBzZWNvbmRzIHdpdGggbWUuIFRoaXMgaXMgdGhlIGJpdCB0aGUgY2hvaXIgaGFkbid0IHByYWN0aWNlZC4KCiMjIExpbmtzCi0gW0NvcHBlciBDaG9pcl0oY29tcGFuaWVzL2NvcHBlci1jaG9pcikK"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2086133e6f9c4f4360a98fb101b14a764a2550fa93cf93045ae35d7b0e27c453"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "32b03876dbc9dc8a930a649d48ec58ce70a3f8643bb6df9fd6fd5f2e91c58e67"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8b79c3901a8340ed388c19ffc64375f9b81d2e026a098f1e32ec7fedb61ece7f"
+    }
+  ]
+}

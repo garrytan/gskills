@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/post-ingestion-enrichment. Each positive intent contains at least one trigger phrase.
+{"intent":"Link new articles to my concepts from this week's reading.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"Run post-ingestion enrichment on everything saved since Monday.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"Backfill concept links for the 300 articles I imported, dry run first.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"summarize this article in two lines","expected_skill":null}

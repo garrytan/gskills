@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "about": "Synthetic sets file for the change gate's tests: the committed runs' set names, with stand-in skills.",
+  "sets": {
+    "default": {
+      "description": "Stand-in set 1.",
+      "skills": [
+        "skill-1"
+      ]
+    },
+    "comms": {
+      "description": "Stand-in set 2.",
+      "skills": [
+        "skill-2"
+      ]
+    },
+    "meetings": {
+      "description": "Stand-in set 3.",
+      "skills": [
+        "skill-3"
+      ]
+    },
+    "work-habits": {
+      "description": "Stand-in set 4.",
+      "skills": [
+        "skill-4"
+      ]
+    },
+    "scheduled-jobs": {
+      "description": "Stand-in set 5.",
+      "skills": [
+        "skill-5"
+      ]
+    },
+    "agent-upkeep": {
+      "description": "Stand-in set 6.",
+      "skills": [
+        "skill-6"
+      ]
+    },
+    "publishing-checks": {
+      "description": "Stand-in set 7.",
+      "skills": [
+        "skill-7"
+      ]
+    },
+    "documents": {
+      "description": "Stand-in set 8.",
+      "skills": [
+        "skill-8"
+      ]
+    },
+    "writing": {
+      "description": "Stand-in set 9.",
+      "skills": [
+        "skill-9"
+      ]
+    },
+    "exports": {
+      "description": "Stand-in set 10.",
+      "skills": [
+        "skill-10"
+      ]
+    },
+    "comedy": {
+      "description": "Stand-in set 11.",
+      "skills": [
+        "skill-11"
+      ]
+    },
+    "media": {
+      "description": "Stand-in set 12.",
+      "skills": [
+        "skill-12"
+      ]
+    },
+    "coding": {
+      "description": "Stand-in set 13.",
+      "skills": [
+        "skill-13"
+      ]
+    },
+    "self-host": {
+      "description": "Stand-in set 14.",
+      "skills": [
+        "skill-14"
+      ]
+    },
+    "video": {
+      "description": "Stand-in set 15.",
+      "skills": [
+        "skill-15"
+      ]
+    },
+    "events": {
+      "description": "Stand-in set 16.",
+      "skills": [
+        "skill-16"
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/verify-release. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"verify the deploy","expected_skill":"verify-release"}
+{"intent":"is it live yet","expected_skill":"verify-release"}
+{"intent":"did the deploy work","expected_skill":"verify-release"}
+{"intent":"is the new version running","expected_skill":"verify-release"}
+{"intent":"check the release is serving","expected_skill":"verify-release"}
+{"intent":"prove the fix is in production","expected_skill":"verify-release"}
+{"intent":"what's 12 times 14","expected_skill":null}

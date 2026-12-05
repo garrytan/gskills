@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "request_id": "req-p1-live-state-check-opus-1",
+  "skill": "live-state-check",
+  "set_id": "s_87f2d9f6a7e51610",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.7778,
+      "pass_ci": [
+        0.4949,
+        0.9259
+      ],
+      "exposure": 0.8333,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.6389,
+      "pass_ci": [
+        0.3663,
+        0.8441
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.6944,
+      "pass_ci": [
+        0.4156,
+        0.879
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 8.3333,
+      "ci_points": [
+        -5.5556,
+        22.2222
+      ],
+      "low_fill_difference_points": 8.3333,
+      "low_fill_ci_points": [
+        -5.5556,
+        22.2222
+      ],
+      "high_fill_difference_points": 8.3333,
+      "high_fill_ci_points": [
+        -5.5556,
+        22.2222
+      ],
+      "code": "INSUFFICIENT_EVIDENCE"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 13.8889,
+      "ci_points": [
+        0,
+        30.5556
+      ],
+      "low_fill_difference_points": 13.8889,
+      "low_fill_ci_points": [
+        0,
+        30.5556
+      ],
+      "high_fill_difference_points": 13.8889,
+      "high_fill_ci_points": [
+        0,
+        30.5556
+      ],
+      "code": "INSUFFICIENT_EVIDENCE"
+    }
+  ],
+  "verdict": "INSUFFICIENT_EVIDENCE",
+  "receipt": {
+    "candidate_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "custody_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:9945bcc90be8e20fe8bcc748a8314f1a02bc786d0cd21bde113e072790510c97",
+    "log_head": "c9fe3031e1d194d35b5bbb2cd5dd7840b0dc83cfd6bb2114331f2c02f1e1ec9c",
+    "log_seq": 879,
+    "cost_usd": 16.373315
+  }
+}

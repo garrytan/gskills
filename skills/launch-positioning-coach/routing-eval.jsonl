@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/launch-positioning-coach. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"positioning coach","expected_skill":"launch-positioning-coach"}
+{"intent":"fix my launch positioning","expected_skill":"launch-positioning-coach"}
+{"intent":"tear down my product pitch","expected_skill":"launch-positioning-coach"}
+{"intent":"my launch copy is vague","expected_skill":"launch-positioning-coach"}
+{"intent":"positioning statement for my startup","expected_skill":"launch-positioning-coach"}
+{"intent":"rewrite my product launch pitch","expected_skill":"launch-positioning-coach"}
+{"intent":"who wrote Pride and Prejudice","expected_skill":null}

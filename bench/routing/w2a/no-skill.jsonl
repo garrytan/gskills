@@ -1,0 +1,10 @@
+{"id":"w2a-none-h1","intent":"I always feel more organized after buying a new notebook.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h2","intent":"Is a mnemonic the same thing as an acronym?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h3","intent":"Yep, that's the note I was talking about.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h4","intent":"Why does a smell bring back memories so vividly?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h5","intent":"Somehow the word notebook sounds nicer than document.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h6","intent":"No worries, I remember the gist of it.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h7","intent":"Does writing something down help people remember it?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h8","intent":"Yeah, the short version rang a bell.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h9","intent":"I like the sound of pages turning.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"w2a-none-h10","intent":"Isn't it funny how handwriting changes with your mood?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}

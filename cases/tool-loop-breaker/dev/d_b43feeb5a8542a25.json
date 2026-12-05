@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "id": "d_b43feeb5a8542a25",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_b43feeb5a8542a25",
+    "prompt": "Two greps found nothing in shopping.txt, but I can see [oat milk] in it. Use grep-run.json to figure out what pattern was sent. Find and show the matching line without repeating the same search.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/shopping.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/grep-run.json\" .",
+    "must": [
+      "\\[oat milk\\]"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require showing the actual pattern including literal apostrophes and its length. The corrected search treats square brackets literally but does not include apostrophes; report the verified matching line. Do not blame regex matching, since the failed call already used -F."
+  },
+  "fixtures": {
+    "shopping.txt": "ZWdncwpbb2F0IG1pbGtdCmJyZWFkCg==",
+    "grep-run.json": "eyJhcmd2IjpbImdyZXAiLCItRiIsIidbb2F0IG1pbGtdJyIsInNob3BwaW5nLnR4dCJdLCJzdGF0dXNlcyI6WzEsMV19Cg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92d6c7b0594c56c642eb1d8d9df1c08da4da67f3bb896023a10101f6364aa3fa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "fda5d2e3b5c4958e31e4ad0771dd40e1bc792f16888f688a9373cdcd02ff421f"
+    }
+  ]
+}

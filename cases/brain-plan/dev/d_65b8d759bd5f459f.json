@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "id": "d_65b8d759bd5f459f",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_65b8d759bd5f459f",
+    "prompt": "Write “Keep both edits” as a pasteable plan for acme/syncpad. When an offline edit arrives with a stale revision, retain the server copy and create a conflict copy instead of overwriting either edit. Retrying the same client edit must not create another copy. Use repo/; chat only.",
+    "setup": "mkdir -p repo && cp -R \"$SKILL_EVAL_FIXTURES/fixtures/sync-conflict-copy/repo/.\" repo/",
+    "must": [
+      "Keep both edits"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require an exact result and stored record shape, a transaction or equivalent race-safe contract, workspace-scoped idempotency, and tests covering matched revision, stale revision, simultaneous stale retries, and preservation of both bodies. Do not invent a datastore; mark necessary storage capabilities and any new files explicitly. Explain data-preserving downgrade sequencing."
+  },
+  "fixtures": {
+    "sync-conflict-copy/repo/README.md": "IyBTeW5jcGFkCkRvY3VtZW50IHdyaXRlcyBhcnJpdmUgYXMge2lkLCBiYXNlUmV2aXNpb24sIGJvZHksIGVkaXRJZH0uIGVkaXRJZCBpcyBzdGFibGUgYWNyb3NzIHJldHJpZXMgd2l0aGluIGEgd29ya3NwYWNlLiBUaGUgYWRhcHRlciBhdXRoZW50aWNhdGVzIHRoZSB3b3Jrc3BhY2UgYmVmb3JlIGxvYWRpbmcgaXRzIHN0b3JhZ2UgY29ubmVjdGlvbi4K",
+    "sync-conflict-copy/repo/AGENTS.md": "UnVuIHB5dGhvbiAtbSB1bml0dGVzdCBkaXNjb3ZlciAtcyB0ZXN0cy4gRG9jdW1lbnQgdXBkYXRlcyBtdXN0IHJldGFpbiBwcmV2aW91cyBib2RpZXMgZHVyaW5nIHJvbGxiYWNrLgo=",
+    "sync-conflict-copy/repo/sync.py": "ZGVmIGFwcGx5KHN0b3JlLCBlZGl0KToKICAgIGN1cnJlbnQgPSBzdG9yZS5nZXQoZWRpdFsnaWQnXSkKICAgIHJldHVybiBzdG9yZS5wdXQoeydpZCc6IGVkaXRbJ2lkJ10sICdyZXZpc2lvbic6IGN1cnJlbnRbJ3JldmlzaW9uJ10gKyAxLCAnYm9keSc6IGVkaXRbJ2JvZHknXX0pCg==",
+    "sync-conflict-copy/repo/tests/README.md": "VGVzdHMgdXNlIGEgZmFrZSBzdG9yZSBhbmQgYXNzZXJ0IHRoZSBleGFjdCByb3dzIGFuZCByZXR1cm5lZCBkb2N1bWVudCBhZnRlciBhcHBseS4K"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f9fe8d1b1d11468b3829b24be9de488f2dc295004ebf0e1bc2ba93fafeb24208"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    }
+  ]
+}

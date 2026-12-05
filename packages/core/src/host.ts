@@ -1,0 +1,70 @@
+import { isAbsolute, join, normalize } from 'node:path';
+import type { LaneHarness } from './resolver/hook-lane.js';
+import type { SourceRead } from './resolver/sources.js';
+import type { canonicalLookup, priceAtPromptSize } from './util/model-pricing.js';
+
+export interface HostPathsData {
+  readonly stateRoot: string;
+  readonly configFile: string;
+  readonly claudeUserSettings: string;
+  readonly claudeManagedSettings: readonly string[];
+  readonly claudeUserSkillsDir: string;
+  readonly codexHooksFile: string;
+  readonly codexManagedHooks?: readonly string[];
+  readonly codexConfigFile: string;
+}
+
+export interface HostRuntimeData {
+  readonly bundledContentHash?: string;
+  readonly hostId: string;
+  readonly hostVersion: string;
+  readonly hostCommit?: string | null;
+  readonly rebuildCommandPrefix: readonly string[];
+  readonly allowedRebuildPrefixes: readonly string[];
+  readonly paths: HostPathsData;
+}
+
+export interface BoundedSpawnOptions {
+  readonly cwd?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly timeout: number;
+  readonly detached?: boolean;
+}
+
+export interface HostSpawn {
+  spawnDetached(argv: readonly string[], opts: BoundedSpawnOptions): boolean;
+  spawnSync(argv: readonly string[], opts: BoundedSpawnOptions): {
+    status: number | null; stdout: string; stderr: string; timedOut: boolean;
+  };
+}
+
+export interface ModelPricingResolver {
+  canonicalLookup: typeof canonicalLookup;
+  priceAtPromptSize: typeof priceAtPromptSize;
+}
+
+export interface EffectiveCodexHook { readonly command: string }
+
+export interface HostAdapters {
+  readonly effectiveCodexHooks?: (event: 'SessionStart'|'UserPromptSubmit', cwd: string) => Promise<readonly EffectiveCodexHook[]>;
+  readonly budgetLedger?: import('./resolver/budget-ledger.js').BudgetLedgerAdapter;
+  readonly dormancy?: import('./dormancy.js').DormancyRecorder;
+  readonly resolveForeignConfigFile?: (stateRoot: string, vars: Readonly<Record<string, string>>) => string;
+  readonly spawn?: HostSpawn;
+  readonly bundledSource?: () => Promise<SourceRead>;
+  readonly onSessionStartRefresh?: (harness: LaneHarness, stateRoot: string) => Promise<void> | void;
+  readonly pricing?: ModelPricingResolver;
+}
+
+function absoluteRoot(path: string): string {
+  if (!isAbsolute(path) || path.split(/[\\/]/).includes('..')) throw new Error('State root must be absolute and contain no .. segments.');
+  return normalize(path);
+}
+
+export function gbrainStateRoot(env: NodeJS.ProcessEnv, userHome: string): string {
+  return join(absoluteRoot(env.GBRAIN_HOME?.trim() || userHome), '.gbrain');
+}
+
+export function gskillsStateRoot(env: NodeJS.ProcessEnv, userHome: string): string {
+  return absoluteRoot(env.GSKILLS_STATE_ROOT?.trim() || env.GSKILLS_HOME?.trim() || join(userHome, '.gskills'));
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "script": "scripts/validate-atoms.mjs",
+  "args": [
+    "{dir}"
+  ],
+  "input": [
+    "**/atoms/**/*.md"
+  ],
+  "exit": [
+    0
+  ],
+  "parsed": {
+    "json": "atoms"
+  },
+  "about": "It checks a staging folder of atom pages (one Markdown file per atom, under a folder named atoms/, usually atoms/<YYYY-MM-DD>/) against the atom page format: frontmatter with title, type: atom, atom_type, source_type, lesson, score (0 to 100), sensitivity and source_url or source_slug, then the sections The Atom (at least 140 characters), Source Quote (a blockquote), Source Context, Why It's Notable, Draft Angles (Post, Thread opener, Essay hook and Video cold open; none on a private atom) and Links. It lists every page that breaks a rule and exits 1 when any does, so only a folder whose pages all pass counts as input it read; a job that hands it broken pages to fix is kept but does not count toward the share.",
+  "sample": {
+    "atoms/2026-01-15/claims-clerks.md": "---\ntitle: \"A mid-size insurer has more claims clerks than salespeople\"\ntype: atom\natom_type: statistic\nsource_type: article\nsource_slug: media/articles/example-source\nsource_date: \"2026-01-10\"\nextracted: \"2026-01-15\"\npeople: [alex-example]\ncompanies: [example-insurance]\nconcepts: [hidden-labor-costs]\nlesson: \"Regulated industries hide large manual workloads that software can shrink\"\nscore: 62\nsensitivity: public\nrelated_atoms: []\ntags: [insurance, operations]\n---\n\n# A mid-size insurer has more claims clerks than salespeople\n\n## The Atom\nAn example insurer with about two thousand staff employs more people processing claims paperwork by hand than it employs selling policies, so most of its payroll goes to moving forms rather than winning customers.\n\n## Source Quote\n> We have more people pushing claim forms around than we have people selling anything.\n\n## Source Context\nAn operations lead describing the company in an invented trade-magazine interview about back-office costs.\n\n## Why It's Notable\nIt turns a vague complaint about paperwork into a headcount comparison anyone in the industry can check against their own company.\n\n## Draft Angles\n**Post:** One insurer has more claims clerks than salespeople. Paperwork is the real product.\n**Thread opener:** Ask any insurer where its payroll goes and the answer will surprise you.\n**Essay hook:** The claims floor was louder than the sales floor, and twice as crowded.\n**Video cold open:** Picture a company where forms outnumber customers on every desk.\n\n## Links\n- [Example Insurance](companies/example-insurance)\n"
+  }
+}

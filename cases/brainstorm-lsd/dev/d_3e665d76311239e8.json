@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_3e665d76311239e8",
+  "skill": "brainstorm-lsd",
+  "task": {
+    "id": "d_3e665d76311239e8",
+    "prompt": "Give me ten distinct candidates from my concept pages and my Northstar journal, then cut them down to the survivors. Number the ten and give me a short rejection reason for each cut. Concepts: switching costs; cues; option value. Northstar journal: I kept three draft outlines open to preserve flexibility, then finally finished one after writing down a date when I could reopen the other two. Don't save.",
+    "must": [
+      "Northstar"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Show ten substantively distinct candidates, not rephrasings or generic tips. Reject weak combinations for concrete reasons and retain only candidates that change behavior, stand alone, make the journal observation necessary, and explain why the change works. Attribute surviving ideas to their sources."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5857948b7e31db30549ee30cdcc07d2e0a272f0ae65a2004248584023c6d397f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
+    }
+  ]
+}

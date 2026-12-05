@@ -1,0 +1,50 @@
+[
+  {
+    "id": "B:SKILL:0023",
+    "file": "SKILL.md",
+    "text": "A good plan page is self-contained: paste it into a coding agent with the repository open and it can start the pull request without asking what you meant. This skill writes that page into the user's notes, so plans live next to the meetings, decisions and research that led to them.",
+    "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+  },
+  {
+    "id": "B:SKILL:0031",
+    "file": "SKILL.md",
+    "text": "Read the target repository: its README, its agent instructions file (CLAUDE.md, AGENTS.md), the files the feature touches, and its test layout. Every file path in the plan must exist, or be marked as new.",
+    "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+  },
+  {
+    "id": "B:SKILL:0052",
+    "file": "SKILL.md",
+    "text": "Problem: a concrete failing case (commands, output, inputs), the root cause with links to the source files, and who is affected and how often.",
+    "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+  },
+  {
+    "id": "B:SKILL:0055",
+    "file": "SKILL.md",
+    "text": "Phases: separately shippable pull requests, each with scope, files touched, what must pass before merge, and how to roll it back without losing data.",
+    "text_sha256": "f9fe8d1b1d11468b3829b24be9de488f2dc295004ebf0e1bc2ba93fafeb24208"
+  },
+  {
+    "id": "B:SKILL:0056",
+    "file": "SKILL.md",
+    "text": "Tests: specific inputs and expected outputs, the numbers to measure, the acceptance bar, and what must not get worse. Follow the repository's existing test patterns.",
+    "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+  },
+  {
+    "id": "B:SKILL:0063",
+    "file": "SKILL.md",
+    "text": "No placeholder text left in the page. A section that does not apply says so in one line.",
+    "text_sha256": "96627363bfd4f1bf8931dd424c846dbee28e5056c5928b1822385be3aaa7442d"
+  },
+  {
+    "id": "B:SKILL:0066",
+    "file": "SKILL.md",
+    "text": "Write for a smart developer who has never seen the project.",
+    "text_sha256": "9595a46489f6f3e4b41638c85bc2ca841052794995bd0b3bd81a07582cf76ebc"
+  },
+  {
+    "id": "B:SKILL:0070",
+    "file": "SKILL.md",
+    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
+    "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+  }
+]

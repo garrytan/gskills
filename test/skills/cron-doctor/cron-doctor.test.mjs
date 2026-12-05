@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkJob, checkSource, doctor, readRuns, render } from "../../../skills/cron-doctor/scripts/doctor.mjs";
+
+const DOC = join(import.meta.dir, "../../../skills/cron-doctor/scripts/doctor.mjs");
+const H = 3600000;
+const NOW = Date.UTC(2026, 0, 10, 12);
+
+function logs(dir, name, runs) {
+  mkdirSync(join(dir, name), { recursive: true });
+  const out = [];
+  runs.forEach((r, i) => {
+    const id = name + "-" + i;
+    out.push(JSON.stringify({ runId: id, event: "start", t: new Date(r.at).toISOString() }));
+    if (!r.unfinished) out.push(JSON.stringify({ runId: id, event: "finish", t: new Date(r.at + 60000).toISOString(), ok: r.ok !== false, summary: r.summary ?? "did things", errors: r.ok === false ? 1 : 0 }));
+  });
+  writeFileSync(join(dir, name, "runs.jsonl"), out.join("\n") + "\n");
+}
+
+const hourly = (n, last, extra = {}) => Array.from({ length: n }, (_, i) => ({ at: last - (n - 1 - i) * H, ...extra }));
+
+describe("cron doctor", () => {
+  test("healthy, failing streak, silent, ghost and unfinished jobs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "doctor-"));
+    logs(dir, "fine", hourly(5, NOW - 30 * 60000));
+    logs(dir, "failing", [...hourly(3, NOW - 3 * H), { at: NOW - 2 * H, ok: false }, { at: NOW - H, ok: false, summary: "token expired" }]);
+    logs(dir, "silent", hourly(5, NOW - 10 * H));
+    logs(dir, "ghost", hourly(4, NOW - 20 * 60000, { summary: "" }));
+    logs(dir, "crashed", [...hourly(3, NOW - 10 * H), { at: NOW - 8 * H, unfinished: true }]);
+    const r = doctor({ dir, now: NOW, jobs: ["fine", "failing", "silent", "ghost", "crashed"].map((name) => ({ name, script: "jobs/" + name + ".mjs" })) });
+    const by = Object.fromEntries(r.jobs.map((j) => [j.job, j]));
+    expect(by.fine.status).toBe("healthy");
+    expect(by.failing.status).toBe("broken");
+    expect(by.failing.findings[0]).toContain("2 failed runs in a row; last: token expired");
+    expect(by.silent.status).toBe("attention");
+    expect(by.silent.findings[0]).toMatch(/^silent: last run 10h ago/);
+    expect(by.ghost.findings[0]).toMatch(/^ghost/);
+    expect(by.crashed.status).toBe("broken");
+  });
+
+  test("an old crash followed by finished runs is not broken, and a wrapped job's plain ok is not a ghost", () => {
+    const runs = [{ runId: "a", start: NOW - 48 * H, unfinished: true }, ...[3, 2, 1].map((h) => ({ runId: "r" + h, start: NOW - h * H, end: NOW - h * H + 1000, ok: true, summary: "did work" }))];
+    expect(checkJob({ name: "j" }, runs, NOW).status).toBe("healthy");
+    const wrapped = [3, 2, 1].map((h) => ({ runId: "w" + h, start: NOW - h * H, end: NOW - h * H + 1000, ok: true, summary: "j: ok" }));
+    expect(checkJob({ name: "j" }, wrapped, NOW).status).toBe("healthy");
+  });
+
+  test("maxSilentHours overrides the usual gap, and disabled jobs are skipped", () => {
+    const runs = readRuns("/nonexistent") ?? [];
+    expect(runs).toEqual([]);
+    const two = [{ runId: "a", start: NOW - 5 * H, end: NOW - 5 * H, ok: true, summary: "x" }];
+    expect(checkJob({ name: "j", maxSilentHours: 4 }, two, NOW).findings[0]).toMatch(/^silent/);
+    expect(checkJob({ name: "j", enabled: false }, null, NOW).status).toBe("disabled");
+  });
+
+  test("bad index lines are skipped and output is checked without a log", () => {
+    const dir = mkdtempSync(join(tmpdir(), "doctor-bad-"));
+    mkdirSync(join(dir, "j"));
+    writeFileSync(join(dir, "j", "runs.jsonl"), '{"event":"start","runId":"a"}\n{"event":"finish","runId":"a","t":"not a date"}\nnot json\n{"event":"start","runId":"b","t":"2026-01-10T10:00:00Z"}\n{"event":"finish","runId":"b","t":"2026-01-10T10:01:00Z","ok":true,"summary":"x"}\n');
+    const r = doctor({ dir, now: NOW, jobs: [{ name: "j" }] });
+    expect(r.jobs[0].status).toBe("healthy");
+    const noLog = checkJob({ name: "p", output: join(dir, "nothing-here"), outputMaxAgeHours: 3 }, null, NOW);
+    expect(noLog.status).toBe("attention");
+    expect(noLog.findings[1]).toMatch(/^output missing/);
+  });
+
+  test("missing logging versus prompt-only jobs", () => {
+    expect(checkJob({ name: "a", script: "jobs/a.mjs" }, null, NOW).status).toBe("missing-logging");
+    expect(checkJob({ name: "b" }, null, NOW).status).toBe("unknown");
+  });
+
+  test("stale output and data freshness", () => {
+    const dir = mkdtempSync(join(tmpdir(), "doctor-out-"));
+    mkdirSync(join(dir, "cal", "2026"), { recursive: true });
+    const f = join(dir, "cal", "2026", "day.md");
+    writeFileSync(f, "x");
+    utimesSync(f, (NOW - 5 * H) / 1000, (NOW - 5 * H) / 1000);
+    expect(checkSource({ name: "cal", path: join(dir, "cal"), slaHours: 2 }, NOW)).toMatchObject({ status: "stale", ageHours: 5 });
+    expect(checkSource({ name: "cal", path: join(dir, "cal"), slaHours: 8 }, NOW).status).toBe("ok");
+    expect(checkSource({ name: "gone", path: join(dir, "nope"), slaHours: 8 }, NOW).status).toBe("error");
+    const job = checkJob({ name: "j", output: join(dir, "cal"), outputMaxAgeHours: 3 }, [{ runId: "a", start: NOW - H, end: NOW - H, ok: true, summary: "x" }], NOW);
+    expect(job.findings[0]).toMatch(/^stale output/);
+  });
+
+  test("renders groups and the CLI exits 1 on findings, 0 when clean, without writing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "doctor-cli-"));
+    logs(dir, "fine", hourly(5, Date.now() - 10 * 60000));
+    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: [{ name: "fine" }] }));
+    const ok = spawnSync("node", [DOC, "--jobs", join(dir, "jobs.json"), "--logs", dir], { encoding: "utf8" });
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain("## OK (1)");
+    writeFileSync(join(dir, "bare.json"), JSON.stringify([{ name: "fine" }]));
+    expect(spawnSync("node", [DOC, "--jobs", join(dir, "bare.json"), "--logs", dir], { encoding: "utf8" }).stdout).toContain("## OK (1)");
+    writeFileSync(join(dir, "wrong.json"), JSON.stringify({ job: [{ name: "fine" }] }));
+    const wrong = spawnSync("node", [DOC, "--jobs", join(dir, "wrong.json"), "--logs", dir], { encoding: "utf8" });
+    expect(wrong.status).toBe(2);
+    expect(wrong.stderr).toContain('has no "jobs" list');
+    writeFileSync(join(dir, "jobs2.json"), JSON.stringify({ jobs: [{ name: "nolog", script: "jobs/nolog.mjs" }] }));
+    const bad = spawnSync("node", [DOC, "--jobs", join(dir, "jobs2.json"), "--logs", dir], { encoding: "utf8" });
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toContain("## NO LOG (1)");
+    expect(render({ jobs: [], sources: [{ source: "s", status: "ok", ageHours: 1, slaHours: 2 }] }, { brokenOnly: true })).toBe("");
+  });
+});

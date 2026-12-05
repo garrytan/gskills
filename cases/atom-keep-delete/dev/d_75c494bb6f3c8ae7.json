@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "id": "d_75c494bb6f3c8ae7",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_75c494bb6f3c8ae7",
+    "prompt": "Use the script on agenda-static, the only card in batch.json. Its source marker points to a heading rather than a complete thought. Report the planned disposition and reason.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/atom-job-13/batch.json\" batch.json",
+    "must": [
+      "agenda-static"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "A source pointer and provenance override do not save a heading posing as an atom. Report a garbled-flag deletion proposal, not a completed deletion."
+  },
+  "fixtures": {
+    "atom-job-13/batch.json": "W3sic2x1ZyI6ImF0b21zLzIwMjYtMDItMTMvYWdlbmRhLXN0YXRpYyIsInNvdXJjZSI6Im1lZGlhL21lZXRpbmdzL3NwcmluZy1hZ2VuZGEiLCJmbGFncyI6WyJnYXJibGVkIl0sIm92ZXJyaWRlcyI6WyJwcm92ZW5hbmNlIl0sInNjb3JlcyI6eyJpbnNpZ2h0IjoyLCJvcmlnaW5hbGl0eSI6Miwic3BlY2lmaWNpdHkiOjEsInZvbHRhZ2UiOjIsInZvaWNlIjozLCJ1c2VmdWxuZXNzIjoxfX1dCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39"
+    }
+  ]
+}

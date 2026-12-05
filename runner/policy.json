@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "name": "gskills skill-eval policy",
+  "source": "gskills' own model policy (runner/README.md, Models), not gstack-evals' default. Subjects: Claude Opus 5.5 on Claude Code, GPT-6.2 Sol on Codex CLI, Gemini 4 Neon via OpenRouter pinned to google-vertex on Claude Code (needs a runner pin carrying its price row and Vertex routing before it can run), and particle-1 on Claude Code as the low-cost primary. GPT-6.2 Astra and Claude Fable 5.2 are named for later confirmation checks; Fable 5.2 needs --smoke or a rung, and has no price row in the pinned runner yet, so it cannot run until one lands. gpt-6.1-sol runs only with --smoke, for plumbing that publishes no number. The judge always comes from another family than the subjects: GPT-6.2 Astra for Claude and particle-1 subjects, Claude Opus 5.5 for GPT subjects, and either Claude Opus 5.5 or GPT-6.2 Astra for Gemini 4 Neon. gpt-6-luna answers the user simulator's free-form questions.",
+  "models": {
+    "claude-opus-5-5": {
+      "provider": "anthropic",
+      "roles": [
+        "subject",
+        "judge",
+        "adjudicator"
+      ]
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai",
+      "roles": [
+        "subject"
+      ]
+    },
+    "google/gemini-4-neon": {
+      "provider": "openrouter",
+      "roles": [
+        "subject"
+      ]
+    },
+    "particle-ai/particle-1": {
+      "provider": "openrouter",
+      "roles": [
+        "subject"
+      ]
+    },
+    "gpt-6.2-astra": {
+      "provider": "openai",
+      "roles": [
+        "subject",
+        "judge",
+        "adjudicator"
+      ]
+    },
+    "claude-fable-5-2": {
+      "provider": "anthropic",
+      "roles": [
+        "subject"
+      ],
+      "smoke_only": true
+    },
+    "gpt-6.1-sol": {
+      "provider": "openai",
+      "roles": [
+        "subject"
+      ],
+      "smoke_only": true
+    },
+    "gpt-6-luna": {
+      "provider": "openai",
+      "roles": [
+        "usersim"
+      ]
+    }
+  },
+  "defaults": {
+    "judge": {
+      "anthropic": "gpt-6.2-astra",
+      "openai": "claude-opus-5-5",
+      "openrouter": "gpt-6.2-astra"
+    },
+    "adjudicator": {
+      "anthropic": "gpt-6.2-astra",
+      "openai": "claude-opus-5-5",
+      "openrouter": "gpt-6.2-astra"
+    },
+    "usersim": "gpt-6-luna"
+  }
+}

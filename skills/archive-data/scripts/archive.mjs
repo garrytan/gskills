@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+// Move a folder or file off this machine into the user's own restic repository and prove it with a full test restore
+// compared entry by entry against the listing taken at backup time. --run never deletes; --remove <id> is the only
+// way to delete, and it re-checks the snapshot, the source and the guards first. Dry run by default.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, hostname } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const home = () => process.env.GSKILLS_HOME || join(homedir(), ".gskills");
+export const manifestPath = () => process.env.GSKILLS_ARCHIVE_MANIFEST || join(home(), "archive", "manifest.jsonl");
+
+export function real(p) {
+  p = resolve(p);
+  if (existsSync(p)) return realpathSync(p);
+  return dirname(p) === p ? p : join(real(dirname(p)), basename(p));
+}
+
+export function protectedPaths(h = homedir(), extra = []) {
+  const deep = [join(h, ".ssh"), join(h, ".gnupg"), join(h, ".config"), join(h, ".claude"), join(h, ".codex"), join(h, ".gbrain"), join(h, ".gskills"), join(h, ".aws"), home(), dirname(manifestPath()), "/etc", "/usr", "/bin", "/sbin", "/boot", "/proc", "/sys"];
+  return { roots: ["/", h, "/home", "/Users", "/var", "/opt"].map(real), deep: deep.concat((process.env.GSKILLS_ARCHIVE_PROTECT || "").split(":").filter(Boolean), extra).map(real) };
+}
+
+const within = (p, path) => p === path || p.startsWith(path === "/" ? "/" : path + sep);
+
+export function refusal(path, { roots, deep }) {
+  for (const p of roots.concat(deep)) {
+    if (path === p) return "it is a protected path (" + p + ")";
+    if (within(p, path)) return "it contains a protected path (" + p + ")";
+  }
+  for (const p of deep) if (path.startsWith(p + sep)) return "it is inside a protected path (" + p + ")";
+  return null;
+}
+
+const commandFile = (cmd) => {
+  const s = String(cmd || "").trim();
+  let word = "", quote = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = ""; else word += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === "\\" && i + 1 < s.length) word += s[++i];
+    else if (/\s/.test(c)) break;
+    else word += c;
+  }
+  if (!word) return "";
+  if (word.includes("/")) return resolve(word.replace(/^~(?=\/)/, homedir()));
+  return (process.env.PATH || "").split(":").map((d) => d && join(d, word)).find((p) => p && existsSync(p)) || "";
+};
+
+export function lifeline(path) {
+  let repo = "";
+  try { repo = repoAddress(); } catch {}
+  const scheme = /^([a-z0-9]+):/.exec(repo)?.[1];
+  const keys = [["the restic password file", process.env.RESTIC_PASSWORD_FILE], ["the program RESTIC_PASSWORD_COMMAND runs", commandFile(process.env.RESTIC_PASSWORD_COMMAND)], ["the storage credentials file", process.env.AWS_SHARED_CREDENTIALS_FILE || join(homedir(), ".aws")], ["the Google credentials file", process.env.GOOGLE_APPLICATION_CREDENTIALS], ["the restic repository file", process.env.RESTIC_REPOSITORY_FILE], ["the restic repository", !scheme ? repo : scheme === "local" ? repo.slice(6) : ""], ["the restic cache", process.env.RESTIC_CACHE_DIR]];
+  for (const [what, p] of keys) if (p && within(real(p), path)) return "refused: " + what + " is inside it, and deleting it would lose the way into the archive";
+  return null;
+}
+
+export function walk(root) {
+  const out = [];
+  const add = (abs, rel) => {
+    const s = lstatSync(abs);
+    const mode = s.mode & 0o7777, mtime = s.mtimeMs;
+    if (s.isSymbolicLink()) out.push({ path: rel, type: "symlink", target: readlinkSync(abs), mtime });
+    else if (s.isFile()) out.push({ path: rel, type: "file", size: s.size, mode, abs, mtime });
+    else if (s.isDirectory()) { out.push({ path: rel, type: "dir", mode, mtime }); for (const n of readdirSync(abs).sort()) add(join(abs, n), join(rel, n)); }
+    else out.push({ path: rel, type: "other", mode, mtime });
+  };
+  add(root, ".");
+  return out;
+}
+
+export async function fileHash(abs) {
+  const h = createHash("sha256");
+  for await (const chunk of createReadStream(abs)) h.update(chunk);
+  return h.digest("hex");
+}
+
+export async function tree(root, hash = fileHash) {
+  const lines = [];
+  let files = 0;
+  const entries = walk(root);
+  for (const { abs, mtime, ...e } of entries) {
+    if (abs) files++;
+    lines.push(JSON.stringify(abs ? { ...e, sha256: await hash(abs) } : e));
+  }
+  const text = lines.join("\n") + "\n";
+  return { text, files, digest: createHash("sha256").update(text).digest("hex"), seen: JSON.stringify(entries) };
+}
+
+export function firstDiff(a, b) {
+  const x = a.split("\n"), y = b.split("\n");
+  for (let i = 0; ; i++) if (x[i] !== y[i]) { try { return JSON.parse(x[i] || y[i]).path; } catch { return "an unreadable listing line"; } }
+}
+
+export function gitWork(root, run = sh) {
+  if (!lstatSync(root).isDirectory()) return [];
+  const found = [];
+  const check = (repo) => {
+    const git = (...a) => run("git", ["-C", repo, ...a]);
+    const head = git("symbolic-ref", "-q", "HEAD");
+    if (head.code === 1) return { repo, problem: "detached HEAD" };
+    const status = git("status", "--porcelain");
+    const log = git("log", "--branches", "--not", "--remotes", "--oneline");
+    if (head.code || status.code || log.code) return { repo, problem: "git could not check it" };
+    const dirty = status.stdout.trim(), unpushed = log.stdout.trim();
+    return dirty || unpushed ? { repo, uncommitted: dirty ? dirty.split("\n").length : 0, unpushed: unpushed ? unpushed.split("\n").length : 0 } : null;
+  };
+  const visit = (dir) => {
+    const names = readdirSync(dir);
+    if (["HEAD", "objects", "refs"].every((n) => names.includes(n))) return found.push({ repo: dir, problem: "bare repository" });
+    if (names.includes(".git")) found.push(check(dir));
+    for (const n of names) if (n !== ".git" && lstatSync(join(dir, n)).isDirectory()) visit(join(dir, n));
+  };
+  visit(root);
+  return found.filter(Boolean);
+}
+
+export function sh(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
+  return { code: r.error ? 127 : r.status, stdout: r.stdout || "", stderr: r.stderr || (r.error ? String(r.error.message) : "") };
+}
+
+const repoAddress = () => process.env.RESTIC_REPOSITORY || (process.env.RESTIC_REPOSITORY_FILE ? readFileSync(process.env.RESTIC_REPOSITORY_FILE, "utf8").trim() : "");
+
+export function repoKind() {
+  let repo;
+  try { repo = repoAddress(); } catch { return "other"; }
+  if (!repo) return null;
+  const scheme = /^([a-z0-9]+):/.exec(repo)?.[1];
+  return !scheme ? "local" : ["s3", "b2", "sftp", "local", "rest"].includes(scheme) ? scheme : "other";
+}
+
+export function resticError(stderr) {
+  const classes = [["restic not installed", /ENOENT/], ["wrong password", /wrong password|no key found/i], ["repository locked", /\block/i], ["repository not found", /does not exist|unable to open config|is there a repository/i], ["network", /connect|timeout|timed out|no such host|network|dial/i], ["access denied", /permission denied|access denied|forbidden|unauthori[sz]ed|\b403\b/i], ["out of space", /no space/i]];
+  return (classes.find(([, re]) => re.test(stderr)) || ["other"])[0];
+}
+
+export function readManifest(file = manifestPath()) {
+  if (!existsSync(file)) return [];
+  const latest = new Map();
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try { const r = JSON.parse(line); latest.set(r.id, { ...(latest.get(r.id) || {}), ...r }); } catch {}
+  }
+  return [...latest.values()];
+}
+
+export const list = () => readManifest().map((r) => (r.verified ? r : { ...r, unverified: true }));
+
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+
+export function plan(opts, { run = sh } = {}) {
+  if (!opts.path) return { ok: false, error: "name the folder or file with --path" };
+  if (!existsSync(opts.path)) return { ok: false, error: "nothing at " + opts.path };
+  const path = realpathSync(opts.path);
+  const why = refusal(path, protectedPaths(homedir(), opts.protect || []));
+  if (why) return { ok: false, error: "refused: " + why };
+  const lost = lifeline(path);
+  if (lost) return { ok: false, error: lost };
+  const id = opts.id ? slug(opts.id) : slug(path.split(sep).pop()) + "-" + new Date().toISOString().slice(0, 10);
+  if (readManifest().some((r) => r.id === id && r.verified)) return { ok: false, error: "an archived item already has the id " + id + "; pass another --id" };
+  const files = walk(path).filter((e) => e.type === "file");
+  const git = gitWork(path, run);
+  return { ok: true, id, path, files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), git_with_unsaved_work: git, repository: repoKind(), password_set: Boolean(process.env.RESTIC_PASSWORD_FILE || process.env.RESTIC_PASSWORD || process.env.RESTIC_PASSWORD_COMMAND), can_remove: git.length === 0 };
+}
+
+export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
+  const p = plan(opts, { run });
+  if (!p.ok) return p;
+  if (!p.repository || !p.password_set) return { ...p, ok: false, error: "set RESTIC_REPOSITORY (or RESTIC_REPOSITORY_FILE) and RESTIC_PASSWORD_FILE to the user's own restic repository first" };
+  if (!opts.run) return { ...p, dry_run: true };
+  const before = await tree(p.path);
+  const listFile = join(home(), "archive", "listings", p.id + ".jsonl");
+  mkdirSync(dirname(listFile), { recursive: true, mode: 0o700 });
+  writeFileSync(listFile, before.text, { mode: 0o600 });
+  const limit = opts.limitUpload ? ["--limit-upload", String(opts.limitUpload)] : [];
+  const backup = run("restic", ["backup", "--json", ...limit, "--tag", "gskills-archive", "--tag", "id=" + p.id, p.path, listFile]);
+  if (backup.code !== 0) return { ok: false, id: p.id, error: "restic backup failed (" + resticError(backup.stderr) + "); nothing was removed" };
+  const summary = backup.stdout.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((o) => o && o.message_type === "summary");
+  const snapshot = summary?.snapshot_id;
+  if (!snapshot) return { ok: false, id: p.id, error: "restic did not report a snapshot id; nothing was removed" };
+  const after = await tree(p.path);
+  const v = after.digest !== before.digest ? { ok: false, error: "the source changed during the backup; archive it again when nothing is writing to it" } : await verify({ snapshot, path: p.path, listFile, want: before }, { run });
+  const record = { id: p.id, title: opts.title || p.id, aliases: opts.aliases || [], reason: opts.reason || "", path: p.path, host: hostname(), files: p.files, bytes: p.bytes, tree_sha256: before.digest, listing: listFile, protect: (opts.protect || []).map((x) => resolve(x)), snapshot, repository: p.repository, archived_at: now().toISOString(), verified: v.ok, removed: false };
+  mkdirSync(dirname(manifestPath()), { recursive: true, mode: 0o700 });
+  appendFileSync(manifestPath(), JSON.stringify(record) + "\n", { mode: 0o600 });
+  if (!v.ok) return { ...record, ok: false, error: "verification failed: " + v.error + "; the local copy is untouched" };
+  return { ...record, ok: true, note: "verified; once the user says yes, delete the local copy with --remove " + p.id };
+}
+
+export async function verify({ snapshot, path, listFile, want }, { run = sh } = {}) {
+  const check = run("restic", ["check"]);
+  if (check.code !== 0) return { ok: false, error: "restic check failed (" + resticError(check.stderr) + ")" };
+  const stage = mkdtempSync(join(home(), "archive", "verify-"));
+  try {
+    const r = run("restic", ["restore", snapshot, "--target", stage]);
+    if (r.code !== 0) return { ok: false, error: "test restore failed (" + resticError(r.stderr) + ")" };
+    const listing = join(stage, listFile);
+    if (!existsSync(listing) || readFileSync(listing, "utf8") !== want.text) return { ok: false, error: "the restored listing differs from the one taken at backup" };
+    const got = existsSync(join(stage, path)) ? await tree(join(stage, path)) : null;
+    if (!got) return { ok: false, error: "the item is missing from the test restore" };
+    if (got.text !== want.text) return { ok: false, error: "the test restore differs at " + firstDiff(want.text, got.text) };
+    return { ok: true };
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+export async function remove({ id, protect = [] }, { run = sh, now = () => new Date(), hash = fileHash, rm = rmSync } = {}) {
+  const rec = readManifest().find((r) => r.id === id);
+  if (!rec) return { ok: false, error: "no archived item with id " + id };
+  if (rec.removed) return { ok: true, id, removed: true, note: "already removed" };
+  if (!rec.verified) return { ok: false, id, error: "not verified; the local copy stays" };
+  if (!existsSync(rec.path) || realpathSync(rec.path) !== rec.path) return { ok: false, id, error: "nothing at " + rec.path + " any more, or it now leads somewhere else" };
+  const why = refusal(rec.path, protectedPaths(homedir(), [...(rec.protect || []), ...protect]));
+  if (why) return { ok: false, id, error: "refused: " + why };
+  const lost = lifeline(rec.path);
+  if (lost) return { ok: false, id, error: lost };
+  const snaps = run("restic", ["snapshots", rec.snapshot, "--json"]);
+  let kept = false;
+  try { kept = JSON.parse(snaps.stdout).some((s) => (s.id === rec.snapshot || s.short_id === rec.snapshot) && (s.paths || []).includes(rec.path)); } catch {}
+  if (snaps.code !== 0 || !kept) return { ok: false, id, error: "can't confirm snapshot " + rec.snapshot + " is still in the repository" + (snaps.code ? " (" + resticError(snaps.stderr) + ")" : "") + "; the local copy stays" };
+  const git = gitWork(rec.path, run);
+  if (git.length) return { ok: false, id, git_with_unsaved_work: git, error: "a git repository inside has uncommitted, unpushed or unknown work; push it or make a git bundle first" };
+  if (!existsSync(rec.listing)) return { ok: false, id, error: "the listing taken at archive time is missing; the local copy stays" };
+  const v = await verify({ snapshot: rec.snapshot, path: rec.path, listFile: rec.listing, want: { text: readFileSync(rec.listing, "utf8") } }, { run });
+  if (!v.ok) return { ok: false, id, error: "the archive no longer passes a full test restore: " + v.error + "; the local copy stays" };
+  const now1 = await tree(rec.path, hash);
+  if (now1.digest !== rec.tree_sha256 || now1.seen !== JSON.stringify(walk(rec.path))) return { ok: false, id, error: "the folder changed since it was archived; archive it again before removing" };
+  const aside = rec.path + ".removing-" + id;
+  const listing = (p) => JSON.stringify(walk(p).map(({ abs, ...e }) => e));
+  const before = JSON.stringify(JSON.parse(now1.seen).map(({ abs, ...e }) => e));
+  if (existsSync(aside)) return { ok: false, id, error: aside + " already exists, probably left by an earlier run; look inside and move it away first" };
+  try { renameSync(rec.path, aside); } catch (e) { return { ok: false, id, error: "couldn't move the folder aside to remove it (" + e.code + "); nothing was deleted" }; }
+  if (listing(aside) !== before) {
+    try { renameSync(aside, rec.path); } catch (e) { return { ok: false, id, error: "the folder changed while it was being removed and moving it back failed (" + e.code + "); everything is at " + aside }; }
+    return { ok: false, id, error: "the folder changed while it was being removed; archive it again before removing" };
+  }
+  rm(aside, { recursive: true, force: true });
+  appendFileSync(manifestPath(), JSON.stringify({ id, removed: true, removed_at: now().toISOString() }) + "\n");
+  return { ok: true, id, removed: true, path: rec.path, bytes_freed: rec.bytes };
+}
+
+async function main() {
+  const a = process.argv.slice(2);
+  const opts = { aliases: [], protect: [] };
+  for (let i = 0; i < a.length; i++) {
+    const k = a[i], v = a[i + 1];
+    if (k === "--path") { opts.path = v; i++; }
+    else if (k === "--id") { opts.id = v; i++; }
+    else if (k === "--title") { opts.title = v; i++; }
+    else if (k === "--alias") { opts.aliases.push(v); i++; }
+    else if (k === "--reason") { opts.reason = v; i++; }
+    else if (k === "--protect") { opts.protect.push(v); i++; }
+    else if (k === "--limit-upload") { opts.limitUpload = v; i++; }
+    else if (k === "--remove") { opts.removeId = v; i++; }
+    else if (k === "--run") opts.run = true;
+    else if (k === "--list") { console.log(JSON.stringify(list(), null, 2)); return; }
+    else { console.error("unknown option " + k); process.exit(2); }
+  }
+  if (opts.limitUpload !== undefined && !/^[1-9]\d*$/.test(opts.limitUpload)) { console.error("--limit-upload takes a whole number of KiB/s"); process.exit(2); }
+  if (opts.removeId !== undefined && (opts.run || opts.path)) { console.error("--remove <id> runs on its own, after a verified --run"); process.exit(2); }
+  const out = opts.removeId !== undefined ? await remove({ id: opts.removeId, protect: opts.protect }) : await archive(opts);
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(out.ok ? 0 : 1);
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

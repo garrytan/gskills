@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/idea-registry. Each positive intent contains at least one trigger phrase.
+{"intent":"Log a feature idea in the idea registry: a weekly digest email.","expected_skill":"idea-registry"}
+{"intent":"Which ideas shipped from the feature idea list this quarter?","expected_skill":"idea-registry"}
+{"intent":"Update the IDEA_REGISTRY for the CLI project against the last release.","expected_skill":"idea-registry"}
+{"intent":"I have a dentist appointment at 3","expected_skill":null}

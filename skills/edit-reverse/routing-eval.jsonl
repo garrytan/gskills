@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/edit-reverse. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"match the pacing of this edit","expected_skill":"edit-reverse"}
+{"intent":"analyze the cuts in this video","expected_skill":"edit-reverse"}
+{"intent":"make my footage cut like this reference","expected_skill":"edit-reverse"}
+{"intent":"shot length breakdown of a video","expected_skill":"edit-reverse"}
+{"intent":"edit my video clips with this reference's cuts and pacing","expected_skill":"edit-reverse"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

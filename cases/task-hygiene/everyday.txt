@@ -1,0 +1,20 @@
+Go through my task list and tell me which tasks look finished already. I'm in meetings all afternoon, so just leave the proposed changes in your reply.
+My tasks file has gotten long. Find duplicates and anything that's clearly stale, and propose what to close.
+Before my weekly review, check every P1 task against my notes and say which ones have actually moved this week.
+I think I sent the quarterly budget to Dana last Tuesday. If my notes show that, the task for it can go; show me the change first.
+Some of my tasks have no id. List them and propose ids without changing the file yet.
+Look through last week's meeting notes for promises I made that never made it onto my task list.
+Which of my backlog tasks are over a month old and have had no activity at all?
+Clean up my task list so it's true again. I won't be around to answer questions today, so don't change anything without my yes.
+A task says 'renew the domain' with a deferral that ended yesterday. Check whether anything in my notes says it was done.
+Mark the tasks I finished this week as done, with the date, but only the ones you can show evidence for.
+The vendor contract task looks moot since we switched vendors. Check and tell me if it's been overtaken.
+Two tasks both say 'send slides to the board'. Are they the same thing? Propose one entry.
+Give me a short task check for today: what's overdue, what's done but still open, and what's new from my meetings.
+I promised Priya a reply about the offsite in my last one-on-one. Is that on my list? If not, propose adding it.
+My this-week tasks have been sitting there for three weeks. Which ones should move to the backlog?
+Audit tasks.md in this folder and give me one diff of proposed changes. Leave the file untouched.
+Find tasks marked done that have no completion date and propose the dates from my notes.
+Is there anything on my task list that my notes say was dropped or cancelled?
+I'm about to hand my list to a new assistant. Make sure every open task is still real and propose removals.
+Check whether the hiring-plan task is still active: look for any recent notes or meetings about it.

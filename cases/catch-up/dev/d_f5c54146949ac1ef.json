@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "id": "d_f5c54146949ac1ef",
+  "skill": "catch-up",
+  "task": {
+    "id": "d_f5c54146949ac1ef",
+    "prompt": "Anything I should know before I start? The current snapshot shows no one waiting, a required Design Review in 50 minutes, and a clear promise I made to send Nisha the audit pack exactly 48 hours from now. I saved a possible errand 'buy tea by noon' but never promised anyone. One new page is titled Vendor Notes.",
+    "must": [
+      "Design Review",
+      "Nisha",
+      "Vendor Notes"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Skip waiting, put the required meeting before the promise, include the promise at the 48-hour boundary, exclude the private errand from promises, and place the changed page after coming due."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c6afb9839c6ddd25e55e2c4778f6a7a8e9fedb9813de22735e212a41a858d475"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "396582757e9a80d7db895077e8b58a575fcde492658e2273918da291ee16970a"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f2ff2b7cabe9e5eaff433662d40f3572c5f85bdb50aa77a4201b889d061b5e0c"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "id": "d_c9c8fe0a0bf8c34e",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_c9c8fe0a0bf8c34e",
+    "prompt": "Score Borrowed Calendar from the attached batch. Is a 75%+ score sufficient to keep it as written if it neither sounds like me nor is ready to use? No edits.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/borrowed-calendar-07/batch.json\" batch.json",
+    "must": [
+      "[Bb]orrowed[ -][Cc]alendar"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Reports 37/45 and explains that keep requires either voice at least 3 or usefulness at least 4; rejects keeping it as written despite the total."
+  },
+  "fixtures": {
+    "borrowed-calendar-07/batch.json": "W3sic2x1ZyI6ImF0b21zLzIwMjYtMDItMDkvYm9ycm93ZWQtY2FsZW5kYXIiLCJzY29yZXMiOnsiaW5zaWdodCI6NSwib3JpZ2luYWxpdHkiOjUsInNwZWNpZmljaXR5Ijo0LCJ2b2x0YWdlIjo0LCJ2b2ljZSI6MiwidXNlZnVsbmVzcyI6M319XQo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1"
+    }
+  ]
+}

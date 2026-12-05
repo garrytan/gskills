@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "skill": "catch-up",
+  "set_id": "s_afb85faf0071d6e0",
+  "count": 12,
+  "case_ids": [
+    "c_3c854b0947282a1e",
+    "c_42fee96048694cdb",
+    "c_600a119bedeec780",
+    "c_9b70c7e479630f27",
+    "c_a620813c16bb5689",
+    "c_a9058910888099e8",
+    "c_c1b710fb718a2af3",
+    "c_c64d15f70b90a02a",
+    "c_c96bd251c5a8b031",
+    "c_d47b94e459668b97",
+    "c_e5d77f726951c8e7",
+    "c_e77d429293b80880"
+  ],
+  "digest": "hmac-sha256:3f1b2e9898d6c3142757e963669713fc10ee0281f118cc6c8ef8d4829ecf32c3",
+  "created": "2026-11-29"
+}

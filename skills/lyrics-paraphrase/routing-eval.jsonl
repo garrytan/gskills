@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/lyrics-paraphrase. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"write a toast for Maya's wedding and put the chorus in from their first-dance song","expected_skill":"lyrics-paraphrase"}
+{"intent":"quote the lyrics of the second verse in my journal page about that concert","expected_skill":"lyrics-paraphrase"}
+{"intent":"use a line from the song in the caption for our road trip photo","expected_skill":"lyrics-paraphrase"}
+{"intent":"what year did that band release their first album","expected_skill":null}

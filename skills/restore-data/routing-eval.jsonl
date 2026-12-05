@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/restore-data. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"bring back the archived folder","expected_skill":"restore-data"}
+{"intent":"restore something I archived","expected_skill":"restore-data"}
+{"intent":"unarchive that project","expected_skill":"restore-data"}
+{"intent":"where did my archived files go","expected_skill":"restore-data"}
+{"intent":"get the old project back from the archive","expected_skill":"restore-data"}
+{"intent":"convert 30 celsius to fahrenheit","expected_skill":null}

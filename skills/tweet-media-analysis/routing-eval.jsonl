@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/tweet-media-analysis. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"what's in the image on this post? https://x.com/someone/status/1234567890","expected_skill":"tweet-media-analysis"}
+{"intent":"analyze this tweet for me, it has a chart attached and I want to know what it actually shows","expected_skill":"tweet-media-analysis"}
+{"intent":"read the screenshot in this tweet and tell me what headline it's dunking on","expected_skill":"tweet-media-analysis"}
+{"intent":"what is this post responding to? it's just a picture and the word 'again'","expected_skill":"tweet-media-analysis"}
+{"intent":"how many characters can a post on X have","expected_skill":null}

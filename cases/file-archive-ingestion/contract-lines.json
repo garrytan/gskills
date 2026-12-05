@@ -1,0 +1,122 @@
+[
+  {
+    "id": "B:SKILL:0033",
+    "file": "SKILL.md",
+    "text": "Most people have years of their own writing, mail and documents sitting in folders they never open. This skill turns that pile into notes the agent can search: journals and letters become pages, mail becomes correspondent timelines, people and companies get linked, and a personal timeline fills in. Nothing valuable gets lost and everything becomes findable.",
+    "text_sha256": "4d375eaf5382ab387bdcc7aa6966298143464aa19dc76a3bb129ea9a46e435d8"
+  },
+  {
+    "id": "B:SKILL:0039",
+    "file": "SKILL.md",
+    "text": "What it does without asking, and where it stops",
+    "text_sha256": "c738db567fb7e8fd73f9486b96717fbff01452065c04fcf98c7e4bd538e4ee35"
+  },
+  {
+    "id": "B:SKILL:0041",
+    "file": "SKILL.md",
+    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
+    "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+  },
+  {
+    "id": "B:SKILL:0043",
+    "file": "SKILL.md",
+    "text": "Does on its own: crawl, triage, extract text into $WORK, classify, and write or update pages in $BRAIN_DIR in batches, after the one ask above.",
+    "text_sha256": "ab655facd54271f9459078207780ece9707badbe60503b0d8206f687e03a4d34"
+  },
+  {
+    "id": "B:SKILL:0044",
+    "file": "SKILL.md",
+    "text": "Asks first: before sending any file text to a hosted model for classification (say which provider and roughly how many files; offer a local model if the user has one), before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.",
+    "text_sha256": "dd64cc7317b034f29d64fa36596dbe18862becdff9ff8a6872aab5d23ec3e84e"
+  },
+  {
+    "id": "B:SKILL:0045",
+    "file": "SKILL.md",
+    "text": "Never: uploads the archive anywhere, sends any of it to another person, or reads files outside the folder the user named.",
+    "text_sha256": "43b34fc9b7905918a3bfb478560977f740d3a78a3419ab2503ed640d755367c4"
+  },
+  {
+    "id": "B:SKILL:0069",
+    "file": "SKILL.md",
+    "text": "It writes $WORK/manifest.json with every file's path, kind, size, date and tier, plus a SHA-256 for files worth reading that are under 50 MB (--max-mb), down to 10 folder levels (--max-depth), skips version-control folders and symlinks, marks exact duplicates, and prints counts only. Running it again keeps each unchanged file's progress, so a crash or a new session resumes where it stopped.",
+    "text_sha256": "f74587f7473c2c594f963f927c0faa11e8f862bebb525deec4004964de604108"
+  },
+  {
+    "id": "B:SKILL:0076",
+    "file": "SKILL.md",
+    "text": "| 4 | system files, caches, duplicates, large video and audio | skip; media goes to its own skill |",
+    "text_sha256": "80d43cc77ecc17bf7813c823104727b2880006e615caeae26365c7cda34b22a2"
+  },
+  {
+    "id": "B:SKILL:0080",
+    "file": "SKILL.md",
+    "text": "| Format | Tool | Notes |",
+    "text_sha256": "3e1b7dd5ff7aecc50644af48f15b17534a1176e5b2ebafe088e0b92cf6321885"
+  },
+  {
+    "id": "B:SKILL:0086",
+    "file": "SKILL.md",
+    "text": "| .xls .xlsx .numbers | libreoffice to CSV | headers and the first rows only |",
+    "text_sha256": "caa7afeed77de1e748af9104e4305e6e584ecd702cd5c92e921c92f11ffdd94f"
+  },
+  {
+    "id": "B:SKILL:0094",
+    "file": "SKILL.md",
+    "text": "Ask the model, for each extracted file (path, date, the first 2,000 characters):",
+    "text_sha256": "585075f68651720dd959f99f236abe5d01fe17dcb8073793b4818d450af5c7f1"
+  },
+  {
+    "id": "B:SKILL:0125",
+    "file": "SKILL.md",
+    "text": "<Title>",
+    "text_sha256": "dbb46fdb0ed5232d4560b14702b896fa420a7ff6d439bafc35ae0b1b405b6d38"
+  },
+  {
+    "id": "B:SKILL:0127",
+    "file": "SKILL.md",
+    "text": "Context",
+    "text_sha256": "a6e600a10fede40f648be37a700467776215ed2da3c271e9d02fa2987190a0a0"
+  },
+  {
+    "id": "B:SKILL:0130",
+    "file": "SKILL.md",
+    "text": "Content",
+    "text_sha256": "47bd29075f8b8019f0beec6d86beda7c9bf67aaf05053dcbe0b3bcb63968517f"
+  },
+  {
+    "id": "B:SKILL:0133",
+    "file": "SKILL.md",
+    "text": "People and places",
+    "text_sha256": "80ed1918e4d1680a613e514a759ad5a92bad7f0765c6a780937087d62a533a08"
+  },
+  {
+    "id": "B:SKILL:0140",
+    "file": "SKILL.md",
+    "text": "Mail, <period>",
+    "text_sha256": "5513b9de0af9c6760e400ede43f6c402e6974d6d7ffd339fbde6226f72a58319"
+  },
+  {
+    "id": "B:SKILL:0142",
+    "file": "SKILL.md",
+    "text": "Top correspondents",
+    "text_sha256": "73f13f11cfe93f1aa2b57a2a3eaaf019fc7e2bc474f6654266d3ff83a9f03a97"
+  },
+  {
+    "id": "B:SKILL:0145",
+    "file": "SKILL.md",
+    "text": "Key threads",
+    "text_sha256": "8017d4c3a1fc408ed5ba0d0d3ef959fd618a74be8ecd4d9b283afdece44789c6"
+  },
+  {
+    "id": "B:SKILL:0146",
+    "file": "SKILL.md",
+    "text": "<subject>",
+    "text_sha256": "bff99b1622f3c68021b1a7d5fd5b75b90d033eca25413b3dc67a705571519390"
+  },
+  {
+    "id": "B:SKILL:0150",
+    "file": "SKILL.md",
+    "text": "Update a page when it already exists; never make a second page for the same file. Commit every 10 to 20 pages, not per file. Set each file's manifest status to written with its page.",
+    "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+  }
+]

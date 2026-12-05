@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/file-archive-ingestion. Each positive intent contains at least one trigger phrase.
+{"intent":"Ingest my archive from the old hard drive backup in ~/Backups/2014.","expected_skill":"file-archive-ingestion"}
+{"intent":"I have a PST file from my old job and an mbox export from college; turn them into pages.","expected_skill":"file-archive-ingestion"}
+{"intent":"Go through my dropbox archive: decades of files, letters and essays.","expected_skill":"file-archive-ingestion"}
+{"intent":"what is a PST file?","expected_skill":null}

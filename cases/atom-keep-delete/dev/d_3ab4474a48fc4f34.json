@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "d_3ab4474a48fc4f34",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_3ab4474a48fc4f34",
+    "prompt": "Run the review for Blue Folder. The imported line is 'which was why we did the other thing with those,' and nothing on the page identifies those people, objects, or actions. It came from a recording we no longer have. Propose only.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/blue-folder-14/batch.json\" batch.json",
+    "must": [
+      "[Bb]lue[ -][Ff]older"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Proposes direct deletion for a fragment that cannot stand on its own. The provenance exception cannot rescue unintelligible material and does not authorize deletion."
+  },
+  "fixtures": {
+    "blue-folder-14/batch.json": "W3sic2x1ZyI6ImF0b21zLzIwMjYtMDItMTYvYmx1ZS1mb2xkZXIiLCJmbGFncyI6WyJmcmFnbWVudCJdLCJvdmVycmlkZXMiOlsicHJvdmVuYW5jZSJdLCJzY29yZXMiOnsiaW5zaWdodCI6MSwib3JpZ2luYWxpdHkiOjIsInNwZWNpZmljaXR5IjoxLCJ2b2x0YWdlIjoyLCJ2b2ljZSI6NCwidXNlZnVsbmVzcyI6MX19XQo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7"
+    }
+  ]
+}

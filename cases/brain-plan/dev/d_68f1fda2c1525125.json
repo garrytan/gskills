@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "id": "d_68f1fda2c1525125",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_68f1fda2c1525125",
+    "prompt": "Brain plan for web/filterbar: users should be able to dismiss the filter popover with Escape, and focus should return to the opener. Give me the pasteable spec in chat; no writes.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/filterbar-escape/repo\" .",
+    "must": [
+      "Escape"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Ground the concrete keyboard failure in the click-only handlers. Specify when Escape is handled and ignored, how focus returns and what happens if the opener no longer exists, and provide role-based Playwright assertions that preserve pointer behavior. Mark data changes and backfill inapplicable instead of leaving template filler."
+  },
+  "fixtures": {
+    "filterbar-escape/repo/README.md": "IyBGaWx0ZXJiYXIKQSBwb3BvdmVyIG9wZW5zIGZyb20gYSBGaWx0ZXIgYnV0dG9uLiBFeGlzdGluZyBVSSB0ZXN0cyB1c2UgUGxheXdyaWdodC4K",
+    "filterbar-escape/repo/AGENTS.md": "VXNlIHJvbGUtYmFzZWQgc2VsZWN0b3JzIGFuZCByZWFsIGtleWJvYXJkIGludGVyYWN0aW9ucy4gUHJlc2VydmUgcG9pbnRlciBpbnRlcmFjdGlvbnMuCg==",
+    "filterbar-escape/repo/src/filterbar.js": "ZXhwb3J0IGZ1bmN0aW9uIGNvbm5lY3QoYnV0dG9uLCBwb3BvdmVyLCBjbG9zZSkgewogIGJ1dHRvbi5vbmNsaWNrID0gKCkgPT4geyBwb3BvdmVyLmhpZGRlbiA9IGZhbHNlOyB9OwogIGNsb3NlLm9uY2xpY2sgPSAoKSA9PiB7IHBvcG92ZXIuaGlkZGVuID0gdHJ1ZTsgfTsKfQo=",
+    "filterbar-escape/repo/tests/filterbar.spec.js": "aW1wb3J0IHsgdGVzdCwgZXhwZWN0IH0gZnJvbSAnQHBsYXl3cmlnaHQvdGVzdCc7CnRlc3QoJ29wZW5zIGJ5IGNsaWNrJywgYXN5bmMgKHsgcGFnZSB9KSA9PiB7IGF3YWl0IHBhZ2UuZ290bygnLycpOyBhd2FpdCBwYWdlLmdldEJ5Um9sZSgnYnV0dG9uJywgeyBuYW1lOiAnRmlsdGVyJyB9KS5jbGljaygpOyBhd2FpdCBleHBlY3QocGFnZS5nZXRCeVJvbGUoJ2J1dHRvbicsIHsgbmFtZTogJ0Nsb3NlIGZpbHRlcnMnIH0pKS50b0JlVmlzaWJsZSgpOyB9KTsK"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "96627363bfd4f1bf8931dd424c846dbee28e5056c5928b1822385be3aaa7442d"
+    }
+  ]
+}

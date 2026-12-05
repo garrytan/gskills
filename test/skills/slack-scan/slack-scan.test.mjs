@@ -1,0 +1,151 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { itemKey, main, statePath } from "../../../skills/slack-scan/scripts/scan-state.mjs";
+
+const SCRIPT = fileURLToPath(new URL("../../../skills/slack-scan/scripts/scan-state.mjs", import.meta.url));
+
+const NOW = Date.parse("2026-03-10T14:00:00Z");
+const env = () => ({ GSKILLS_HOME: mkdtempSync(join(tmpdir(), "gskills-")) });
+const call = (argv, opts) => { const out = []; const code = main(argv, { write: (s) => out.push(s), nowMs: NOW, ...opts }); return { code, out }; };
+
+describe("slack-scan state", () => {
+  test("first scan lists a day of Slack pages; done moves the window", () => {
+    const e = env();
+    const calls = [];
+    const run = (cmd, args) => { calls.push(args); return { code: 0, out: JSON.stringify([{ slug: "slack/C0EXAMPLE/2026-03-10", title: "#launch 2026-03-10" }]) }; };
+    const first = call(["pages"], { env: e, run });
+    expect(JSON.parse(first.out[0])).toMatchObject({ ok: true, first_scan: true, since: "2026-03-09T14:00:00.000Z", pages: [{ slug: "slack/C0EXAMPLE/2026-03-10", channel: "C0EXAMPLE", day: "2026-03-10" }] });
+    expect(calls[0]).toEqual(["list", "--type", "slack", "--updated-after", "2026-03-09T14:00:00.000Z", "--sort", "updated_asc", "--limit", "100", "--json"]);
+    expect(JSON.parse(first.out[0]).after_delivery).toBe("node " + SCRIPT + " done --until 2026-03-10T14:00:00.000Z");
+    expect(call(["done"], { env: e, run }).code).toBe(2);
+    call(["done", "--until", "2026-03-10T14:00:00.000Z"], { env: e, run });
+    expect(statSync(statePath(e)).mode & 0o777).toBe(0o600);
+    const second = call(["pages"], { env: e, run, nowMs: NOW + 3_600_000 });
+    expect(JSON.parse(second.out[0]).since).toBe("2026-03-10T14:00:00.000Z");
+  });
+
+  test("keys ignore case, punctuation and markup, and dismissed items stay dismissed", () => {
+    const e = env();
+    const k = itemKey("C0EXAMPLE", "Can someone review the <b>launch</b> checklist?");
+    expect(k).toBe(itemKey("C0EXAMPLE", "can someone review the launch checklist"));
+    expect(k).not.toBe(itemKey("C0OTHER", "can someone review the launch checklist"));
+    expect(call(["dismiss", k, "--why", "already handled"], { env: e }).code).toBe(0);
+    expect(call(["dismiss", k, "--why", "already handled"], { env: e, nowMs: NOW + 1000 }).code).toBe(0);
+    expect(JSON.parse(readFileSync(statePath(e), "utf8")).dismissed).toEqual([{ key: k, at: "2026-03-10T14:00:01.000Z", why: "already handled" }]);
+    expect(JSON.parse(call(["check", k, "0000000000000000"], { env: e }).out[0])).toEqual({ [k]: true, "0000000000000000": false });
+  });
+
+  test("dismissals expire after 60 days", () => {
+    const e = env();
+    const k = itemKey("C0EXAMPLE", "old item");
+    call(["dismiss", k], { env: e });
+    expect(JSON.parse(call(["check", k], { env: e, nowMs: NOW + 61 * 86_400_000 }).out[0])).toEqual({ [k]: false });
+    call(["done", "--until", "2026-05-10T14:00:00.000Z"], { env: e, nowMs: NOW + 61 * 86_400_000 });
+    expect(JSON.parse(readFileSync(statePath(e), "utf8")).dismissed).toEqual([]);
+  });
+
+  test("refuses a made-up key and reports an unreadable brain", () => {
+    const e = env();
+    expect(call(["dismiss", "not-a-key"], { env: e }).code).toBe(2);
+    const r = call(["pages"], { env: e, run: () => ({ code: 127, out: "" }) });
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.out[0]).problem).toBe("GBrain is not installed");
+  });
+
+  test("a long backlog is scanned in pieces, never skipped", () => {
+    const e = env();
+    const rows = Array.from({ length: 100 }, (_, i) => ({ slug: "slack/C0EXAMPLE/2026-03-" + String(1 + (i % 9)).padStart(2, "0"), updated_at: "2026-03-10T0" + Math.floor(i / 12) + ":00:00.000Z" }));
+    const r = JSON.parse(call(["pages"], { env: e, run: () => ({ code: 0, out: JSON.stringify(rows) }) }).out[0]);
+    expect(r.truncated).toBe(true);
+    expect(r.after_delivery).toBe("node " + SCRIPT + " done --until 2026-03-10T08:00:00.000Z --after-slug " + rows[99].slug);
+  });
+
+  test("a slug or time with shell characters is quoted in the printed command", () => {
+    const e = env();
+    const rows = Array.from({ length: 100 }, () => ({ slug: "slack/C0EXAMPLE/2026-03-10 $(touch pwned)", updated_at: "2026-03-10T08:00:00Z; touch pwned" }));
+    const r = JSON.parse(call(["pages"], { env: e, run: () => ({ code: 0, out: JSON.stringify(rows) }) }).out[0]);
+    expect(r.after_delivery).toBe("node " + SCRIPT + " done --until '2026-03-10T08:00:00Z; touch pwned' --after-slug 'slack/C0EXAMPLE/2026-03-10 $(touch pwned)'");
+  });
+
+  test("a corrupt state file is left alone and the message text comes from stdin", () => {
+    const e = env();
+    const k = itemKey("C0EXAMPLE", "hello there");
+    call(["dismiss", k], { env: e });
+    require("node:fs").writeFileSync(statePath(e), "{oops");
+    expect(call(["dismiss", k], { env: e }).code).toBe(1);
+    expect(readFileSync(statePath(e), "utf8")).toBe("{oops");
+    expect(call(["key", "C0EXAMPLE"], { env: e, readStdin: () => "Hello, there!" }).out[0]).toBe(k);
+  });
+
+  test("a full page with one shared time pages on by slug, even when GBrain caps the page at 100", () => {
+    const e = env();
+    const all = Array.from({ length: 250 }, (_, i) => ({ slug: "slack/C0EXAMPLE/2026-03-10-" + String(i).padStart(3, "0"), updated_at: "2026-03-10T05:00:00.000Z", updated_at_iso: "2026-03-10T05:00:00.000000Z" }));
+    const seen = [];
+    const run = (cmd, a) => {
+      const after = a[a.indexOf("--updated-after") + 1], s = a.indexOf("--updated-after-slug");
+      const rows = all.filter((r) => r.updated_at_iso > after || (s >= 0 && r.updated_at_iso === after && r.slug > a[s + 1])).slice(0, 100);
+      return { code: 0, out: JSON.stringify(rows) };
+    };
+    call(["done", "--until", "2026-03-10T04:00:00.000Z"], { env: e });
+    for (let k = 0; k < 4; k++) {
+      const r = JSON.parse(call(["pages"], { env: e, run }).out[0]);
+      seen.push(...r.pages.map((p) => p.slug));
+      call(["done", ...r.after_delivery.split(" ").slice(3)], { env: e });
+    }
+    expect(new Set(seen).size).toBe(250);
+    expect(JSON.parse(readFileSync(statePath(e), "utf8")).last_slug).toBeUndefined();
+  });
+
+  test("keys tell apart non-Latin messages and mentions, and come from a file", () => {
+    expect(itemKey("C1", "会議は明日です")).not.toBe(itemKey("C1", "Встреча завтра"));
+    expect(itemKey("C1", "<@U1> can you review?")).not.toBe(itemKey("C1", "<@U2> can you review?"));
+    const e = env();
+    const f = join(statePath(e), "..", "..", "msg.txt");
+    require("node:fs").mkdirSync(join(f, ".."), { recursive: true });
+    require("node:fs").writeFileSync(f, "Hello, there!\nGSKILLS_END\n$(whoami)");
+    expect(call(["key", "C0EXAMPLE", "--file", f], { env: e }).out[0]).toBe(itemKey("C0EXAMPLE", "hello there gskills end whoami"));
+  });
+
+  test("an item already shown in a digest is not raised again, even when its page comes back", () => {
+    const e = env();
+    const k = itemKey("C0EXAMPLE", "can you send the deck");
+    expect(JSON.parse(call(["check", k], { env: e }).out[0])).toEqual({ [k]: false });
+    expect(call(["shown", k], { env: e }).code).toBe(0);
+    expect(JSON.parse(call(["check", k], { env: e }).out[0])).toEqual({ [k]: true });
+    expect(JSON.parse(call(["check", k], { env: e, nowMs: NOW + 15 * 86_400_000 }).out[0])).toEqual({ [k]: false });
+  });
+
+  test("a change waits for another run's lock, never writes around it, and frees its own", () => {
+    const e = env();
+    const k = itemKey("C0EXAMPLE", "locked item");
+    const lock = statePath(e) + ".lock";
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "1");
+    const busy = call(["dismiss", k], { env: e });
+    expect(busy.code).toBe(1);
+    expect(JSON.parse(busy.out[0]).problem).toContain("another run");
+    expect(existsSync(statePath(e))).toBe(false);
+    utimesSync(lock, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+    expect(JSON.parse(call(["shown", k], { env: e }).out[0]).problem).toContain("over a minute old");
+    expect(existsSync(lock)).toBe(true);
+    rmSync(lock);
+    expect(call(["dismiss", k], { env: e }).code).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+    expect(JSON.parse(call(["check", k], { env: e }).out[0])).toEqual({ [k]: true });
+  });
+});
+
+describe("slack-scan: the after_delivery command", () => {
+  test("runs as printed from any folder and records the scan", () => {
+    const e = env();
+    const run = () => ({ code: 0, out: JSON.stringify([{ slug: "slack/C0EXAMPLE/2026-03-10", title: "#launch 2026-03-10" }]) });
+    const printed = JSON.parse(call(["pages"], { env: e, run }).out[0]).after_delivery;
+    const r = spawnSync("bash", ["-c", printed], { cwd: tmpdir(), env: { PATH: process.env.PATH, ...e }, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(statePath(e), "utf8")).last_scan).toBe("2026-03-10T14:00:00.000Z");
+  });
+});

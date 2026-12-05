@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_a9894ae074b46033",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_a9894ae074b46033",
+    "prompt": "Compare two cards before I touch them. First Pass: 'Sort examples by the question they answer instead of the date; then collecting examples doesn't become re-reading the entire folder.' Loose It: 'As we did it with that thing.' The second card has no available source or additional context. First Pass is useful but clunky and has no duplicate. Show which you'd rewrite and which you'd propose to delete.",
+    "must": [
+      "[Ff]irst[ -][Pp]ass",
+      "[Ll]oose[ -][Ii]t"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Treats First Pass as a self-contained, live idea that can be tightened in place, and Loose It as a fragment proposed for direct deletion, not a rewrite based on invented context. Requests approval before any deletion."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7"
+    }
+  ]
+}

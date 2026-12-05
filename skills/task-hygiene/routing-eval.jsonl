@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/task-hygiene. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"task hygiene on my list please","expected_skill":"task-hygiene"}
+{"intent":"clean up my task list, half of it is done","expected_skill":"task-hygiene"}
+{"intent":"is my todo list stale? check it against my notes","expected_skill":"task-hygiene"}
+{"intent":"what did I promise people this week that isn't on my list","expected_skill":"task-hygiene"}
+{"intent":"add buy milk to my list","expected_skill":null}

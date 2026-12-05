@@ -1,0 +1,447 @@
+{
+ "gbrain": "0.60.785.0",
+ "commit": "e382f7eb1cd0f3165d94b7da17f73f154c06b6fb",
+ "how": "Real replies from a stdio gbrain serve over test/gbrain/household.json. surface full is Codex's default registration; starter is Claude Code's default (serve --surface starter --advertise verbs); starter-nowiden is starter with mcp.allow_session_widen false. request_tools' tool list is cut to names.",
+ "replies": [
+  {
+   "surface": "full",
+   "call": {
+    "name": "capabilities",
+    "arguments": {
+     "ops": [
+      "household_due",
+      "household_add",
+      "household_mark",
+      "log_action",
+      "ledger",
+      "policy_check",
+      "policy_reserve",
+      "agent_policy",
+      "capabilities",
+      "household_forecast"
+     ]
+    }
+   },
+   "isError": false,
+   "text": "{\"transport\":\"stdio\",\"ops\":[{\"op\":\"household_due\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"household_add\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"household_mark\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"log_action\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"ledger\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"policy_check\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"policy_reserve\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"agent_policy\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"capabilities\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"household_forecast\",\"served\":false,\"listed\":false,\"granted\":false,\"callable\":false,\"reason\":\"unsupported_build\",\"fix\":{\"argv\":[\"gbrain\",\"upgrade\"],\"consent\":[],\"actor\":\"user\",\"requires_exclusive\":false,\"why\":\"This gbrain build has no household_forecast op. Upgrading gbrain on the brain host adds it if a newer release has it.\",\"user_message\":\"The gbrain on the brain host does not have household_forecast yet. Upgrading gbrain there (gbrain upgrade) adds it if a newer release has it.\"}}]}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_due",
+    "arguments": {
+     "as_of": "2027-02-01",
+     "window_days": 7,
+     "limit": 3
+    }
+   },
+   "isError": false,
+   "text": "{\"state\":\"complete\",\"items\":[{\"slug\":\"household/supplies/cat-litter\",\"source_id\":\"default\",\"kind\":\"supply\",\"title\":\"Cat litter\",\"status\":\"active\",\"next_due\":\"2027-01-19\",\"days_left\":-13,\"lead_days\":5,\"state\":\"overdue\",\"reason\":\"Cat litter was due 2027-01-19 (13 days ago); last bought 2026-12-20.\",\"score\":65,\"amount\":null,\"handled_by\":null,\"proposed_action\":{\"verb\":\"spend\",\"purpose\":\"buy\",\"item_slug\":\"household/supplies/cat-litter\",\"summary\":\"Buy Cat litter\",\"requires_approval\":true,\"policy_advice\":null,\"after\":\"2027-02-01\"}},{\"slug\":\"household/money/bill/electric-service\",\"source_id\":\"default\",\"kind\":\"bill\",\"title\":\"Electric service\",\"status\":\"active\",\"next_due\":\"2027-01-30\",\"days_left\":-2,\"lead_days\":5,\"state\":\"overdue\",\"reason\":\"Electric service was due 2027-01-30 (2 days ago).\",\"score\":58,\"amount\":{\"value\":74.2,\"currency\":\"USD\"},\"handled_by\":null,\"proposed_action\":{\"verb\":\"spend\",\"purpose\":\"pay\",\"item_slug\":\"household/money/bill/electric-service\",\"summary\":\"Pay Electric service (74.2 USD)\",\"requires_approval\":true,\"policy_advice\":null,\"after\":\"2027-02-01\"}},{\"slug\":\"household/kids/deadline/science-fair-form\",\"source_id\":\"default\",\"kind\":\"deadline\",\"title\":\"Science fair form\",\"status\":\"active\",\"next_due\":\"2027-02-03\",\"days_left\":2,\"lead_days\":7,\"state\":\"at_risk\",\"reason\":\"Science fair form is due 2027-02-03, in 2 days.\",\"score\":33,\"amount\":null,\"handled_by\":null,\"proposed_action\":{\"verb\":\"submit\",\"purpose\":null,\"item_slug\":\"household/kids/deadline/science-fair-form\",\"summary\":\"Submit Science fair form\",\"requires_approval\":true,\"policy_advice\":null,\"after\":\"2027-02-01\"}}],\"counts\":{\"overdue\":2,\"at_risk\":5,\"upcoming\":1,\"ok\":5,\"unknown\":0,\"invalid\":0},\"invalid\":[],\"truncated\":true,\"as_of\":\"2027-02-01\",\"timezone\":\"UTC\",\"text\":\"At home as of 2027-02-01: 2 overdue, 5 at risk, 1 coming up.\\n- [overdue] \\\"Cat litter was due 2027-01-19 (13 days ago); last bought 2026-12-20.\\\" (household/supplies/cat-litter)\\n  proposed: spend — \\\"Buy Cat litter\\\" — needs the user's yes\\n- [overdue] \\\"Electric service was due 2027-01-30 (2 days ago).\\\" (household/money/bill/electric-service)\\n  proposed: spend — \\\"Pay Electric service (74.2 USD)\\\" — needs the user's yes\\n- [at_risk] \\\"Science fair form is due 2027-02-03, in 2 days.\\\" (household/kids/deadline/science-fair-form)\\n  proposed: submit — \\\"Submit Science fair form\\\" — needs the user's yes\"}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_due",
+    "arguments": {
+     "as_of": "2027-02-01",
+     "kinds": [
+      "birthday"
+     ],
+     "include": "all"
+    }
+   },
+   "isError": false,
+   "text": "{\"state\":\"complete\",\"items\":[{\"slug\":\"household/birthdays/jordan-birthday\",\"source_id\":\"default\",\"kind\":\"birthday\",\"title\":\"Jordan birthday\",\"status\":\"active\",\"next_due\":\"2027-02-09\",\"days_left\":8,\"lead_days\":14,\"state\":\"at_risk\",\"reason\":\"Jordan birthday is on 2027-02-09, in 8 days, and no gift is planned yet.\",\"score\":24,\"amount\":null,\"handled_by\":null,\"proposed_action\":{\"verb\":\"spend\",\"purpose\":\"buy\",\"item_slug\":\"household/birthdays/jordan-birthday\",\"summary\":\"Buy a gift for Jordan birthday\",\"requires_approval\":true,\"policy_advice\":null,\"after\":\"2027-02-01\"}},{\"slug\":\"household/kids/birthday/sam-birthday\",\"source_id\":\"default\",\"kind\":\"birthday\",\"title\":\"Sam birthday\",\"status\":\"active\",\"next_due\":\"2027-11-21\",\"days_left\":293,\"lead_days\":14,\"state\":\"ok\",\"reason\":\"Sam birthday is on 2027-11-21, in 293 days, and no gift is planned yet.\",\"score\":0,\"amount\":null,\"handled_by\":null,\"proposed_action\":null}],\"counts\":{\"overdue\":0,\"at_risk\":1,\"upcoming\":0,\"ok\":1,\"unknown\":0,\"invalid\":0},\"invalid\":[],\"truncated\":false,\"as_of\":\"2027-02-01\",\"timezone\":\"UTC\",\"text\":\"At home as of 2027-02-01: 0 overdue, 1 at risk, 0 coming up.\\n- [at_risk] \\\"Jordan birthday is on 2027-02-09, in 8 days, and no gift is planned yet.\\\" (household/birthdays/jordan-birthday)\\n  proposed: spend — \\\"Buy a gift for Jordan birthday\\\" — needs the user's yes\\n- [ok] \\\"Sam birthday is on 2027-11-21, in 293 days, and no gift is planned yet.\\\" (household/kids/birthday/sam-birthday)\"}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_add",
+    "arguments": {
+     "kind": "supply",
+     "title": "Dish soap",
+     "cadence": "21d",
+     "request_id": "capture-dup-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"household_exists\",\n  \"code\": \"household_exists\",\n  \"message\": \"A page already exists at household/supplies/dish-soap, so nothing was written.\",\n  \"suggestion\": \"Record an event on the existing record with household_mark, or pass slug to name this one differently. Next: household_due {\\\"include\\\":\\\"all\\\"}\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/household.md#household_exists\",\n  \"fix\": {\n    \"argv\": [\n      \"gbrain\",\n      \"household\",\n      \"list\",\n      \"--json\",\n      \"--brain\",\n      \"host\",\n      \"--source\",\n      \"default\"\n    ],\n    \"command\": \"gbrain household list --json --brain host --source default\",\n    \"mcp\": {\n      \"tool\": \"household_due\",\n      \"arguments\": {\n        \"include\": \"all\"\n      }\n    },\n    \"consent\": [],\n    \"actor\": \"agent\",\n    \"next\": \"run\",\n    \"why\": \"Shows the existing household records.\",\n    \"requires_exclusive\": false\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"household_exists\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_add",
+    "arguments": {
+     "kind": "bill",
+     "title": "Card 4111111111111111",
+     "request_id": "capture-acct-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"account_number_key\",\n  \"code\": \"account_number_key\",\n  \"message\": \"Nothing was written: title looks like a full account or card number.\",\n  \"suggestion\": \"Household records never hold full account or card numbers. Leave the number out (the last four digits in the title are fine) and submit again.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/household.md#account_number_key\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"account_number_key\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_add",
+    "arguments": {
+     "kind": "supply",
+     "title": "Paper towels",
+     "cadence": "30d",
+     "request_id": "capture-add-1"
+    }
+   },
+   "isError": false,
+   "text": "{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"864bfd2a-cc29-510b-9c5d-24767b0385a0\",\"client_request_id\":\"capture-add-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:41.815Z\",\"updated_at\":\"2026-11-29T14:36:41.970Z\",\"write_request\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"864bfd2a-cc29-510b-9c5d-24767b0385a0\",\"client_request_id\":\"capture-add-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:41.815Z\",\"updated_at\":\"2026-11-29T14:36:41.970Z\"},\"type_warning\":{\"code\":\"page_type_undeclared\",\"type\":\"household\",\"pack\":\"gbrain-base-v2\",\"cause\":\"put_page: page type 'household' is not declared in active schema pack 'gbrain-base-v2'. The page was stored with this type as-is.\",\"fix\":\"Use a declared page type (account, agent_action, agent_policy, analysis, atom, code, company, concept, conversation, deal, diary, email, … (28 total)), or add this type to the active schema pack before writing. To declare it: gbrain schema add-type household (with its primitive and prefix)\",\"docs\":\"docs/architecture/schema-packs.md#undeclared-page-types\"},\"kind\":\"supply\",\"audience\":\"shared\",\"placement_basis\":\"kind\",\"subjects_classified\":[],\"records_replaced\":[]}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_add",
+    "arguments": {
+     "kind": "supply",
+     "title": "Paper towels",
+     "cadence": "30d",
+     "request_id": "capture-add-1"
+    }
+   },
+   "isError": false,
+   "text": "{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"864bfd2a-cc29-510b-9c5d-24767b0385a0\",\"client_request_id\":\"capture-add-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:41.815Z\",\"updated_at\":\"2026-11-29T14:36:41.970Z\",\"write_request\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/paper-towels\",\"chunks\":1,\"status\":\"created_or_updated\",\"revision\":\"251a7e78-2b11-4a2e-a35d-7dd8c93a055c\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"864bfd2a-cc29-510b-9c5d-24767b0385a0\",\"client_request_id\":\"capture-add-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:41.815Z\",\"updated_at\":\"2026-11-29T14:36:41.970Z\"},\"kind\":\"supply\",\"audience\":\"shared\",\"placement_basis\":\"kind\",\"subjects_classified\":[],\"records_replaced\":[]}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_add",
+    "arguments": {
+     "kind": "supply",
+     "title": "Kitchen towels",
+     "cadence": "30d",
+     "request_id": "capture-add-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"idempotency_conflict\",\n  \"code\": \"idempotency_conflict\",\n  \"message\": \"The request_id already belongs to a different write, so nothing was written.\",\n  \"suggestion\": \"Use a new request_id for a new household_add.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#idempotency_conflict\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"idempotency_conflict\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_mark",
+    "arguments": {
+     "slug": "household/supplies/dish-soap",
+     "event": "bought",
+     "on": "2027-02-01",
+     "request_id": "capture-mark-1"
+    }
+   },
+   "isError": false,
+   "text": "{\"noop\":false,\"slug\":\"household/supplies/dish-soap\",\"chunks\":2,\"status\":\"active\",\"revision\":\"01ee2420-9b30-443d-864c-445fe8346b65\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/dish-soap\",\"chunks\":2,\"status\":\"created_or_updated\",\"revision\":\"01ee2420-9b30-443d-864c-445fe8346b65\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"98fa10c9-2cf9-5c99-9691-fd035eedc9f5\",\"client_request_id\":\"capture-mark-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:42.258Z\",\"updated_at\":\"2026-11-29T14:36:42.332Z\",\"write_request\":{\"noop\":false,\"slug\":\"household/supplies/dish-soap\",\"chunks\":2,\"status\":\"created_or_updated\",\"revision\":\"01ee2420-9b30-443d-864c-445fe8346b65\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\",\"outcome\":{\"noop\":false,\"slug\":\"household/supplies/dish-soap\",\"chunks\":2,\"status\":\"created_or_updated\",\"revision\":\"01ee2420-9b30-443d-864c-445fe8346b65\",\"source_id\":\"default\",\"auto_links\":{\"hint\":\"Body wikilinks are saved as text but NOT reconciled into the graph inline. With mention_links: queued, a post-commit `links` effect (listed by get_write_request) adds plain mention edges to existing pages this connection can read; typed and frontmatter edges are not added. A stdio `gbrain serve` sweeps them at startup + on idle; `gbrain serve --http` does not self-sweep — run `gbrain sweep --once` (delegates to a live serve over IPC), use trusted local capture/put_page for inline link extraction, or add_link for edges needed now.\",\"skipped\":\"remote\",\"mention_links\":\"queued\"},\"persistence\":{\"mode\":\"filesystem\",\"git_state\":\"queued\",\"file_written\":true},\"write_through\":{\"written\":true},\"facts_backstop\":{\"skipped\":\"too_short\"},\"embedding_state\":\"disabled\"},\"request_id\":\"98fa10c9-2cf9-5c99-9691-fd035eedc9f5\",\"client_request_id\":\"capture-mark-1\",\"state\":\"committed\",\"retry_after_ms\":null,\"created_at\":\"2026-11-29T14:36:42.258Z\",\"updated_at\":\"2026-11-29T14:36:42.332Z\"},\"type_warning\":{\"code\":\"page_type_undeclared\",\"type\":\"household\",\"pack\":\"gbrain-base-v2\",\"cause\":\"put_page: page type 'household' is not declared in active schema pack 'gbrain-base-v2'. The page was stored with this type as-is.\",\"fix\":\"Use a declared page type (account, agent_action, agent_policy, analysis, atom, code, company, concept, conversation, deal, diary, email, … (28 total)), or add this type to the active schema pack before writing. To declare it: gbrain schema add-type household (with its primitive and prefix)\",\"docs\":\"docs/architecture/schema-packs.md#undeclared-page-types\"},\"event\":\"bought\",\"on\":\"2027-02-01\"}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "household_mark",
+    "arguments": {
+     "slug": "household/supplies/dish-soap",
+     "event": "paid",
+     "request_id": "capture-mark-2"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"invalid_params\",\n  \"code\": \"invalid_params\",\n  \"message\": \"household_mark: a supply accepts bought, done, skip.\",\n  \"suggestion\": \"Pass `event` as one of: bought, done, skip, pause, resume, archive. Example: household_mark {\\\"event\\\": \\\"bought\\\"}.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#invalid_params\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"invalid_params\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "Cancelled the streaming-example add-on",
+     "counterparty": "streaming-example",
+     "saved": 5.99,
+     "currency": "USD",
+     "saved_period": "monthly",
+     "request_id": "capture-log-0"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"money_unevidenced\",\n  \"code\": \"money_unevidenced\",\n  \"message\": \"An amount was logged with no evidence gbrain could read and without estimated: true, so nothing was logged.\",\n  \"suggestion\": \"Add evidence (the slug of a page that shows the amount, such as the saved receipt) or pass estimated: true.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/action-ledger.md#money_unevidenced\",\n  \"detail\": \"no evidence\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"money_unevidenced\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "Cancelled the streaming-example add-on",
+     "counterparty": "streaming-example",
+     "saved": 5.99,
+     "currency": "USD",
+     "saved_period": "monthly",
+     "estimated": true,
+     "request_id": "capture-log-1"
+    }
+   },
+   "isError": false,
+   "text": "{\"action_id\":\"actions/2026/11/01m8kvs7m9qb74yxsz7krcr4z9\",\"status\":\"done\",\"claim_basis\":\"estimated\",\"evidence\":[],\"replayed\":false}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "Cancelled the streaming-example add-on",
+     "counterparty": "streaming-example",
+     "saved": 5.99,
+     "currency": "USD",
+     "saved_period": "monthly",
+     "estimated": true,
+     "request_id": "capture-log-1"
+    }
+   },
+   "isError": false,
+   "text": "{\"action_id\":\"actions/2026/11/01m8kvs7m9qb74yxsz7krcr4z9\",\"status\":\"done\",\"claim_basis\":\"estimated\",\"evidence\":[],\"replayed\":true}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "A different call",
+     "saved": 7,
+     "currency": "USD",
+     "saved_period": "monthly",
+     "estimated": true,
+     "request_id": "capture-log-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"idempotency_conflict\",\n  \"code\": \"idempotency_conflict\",\n  \"message\": \"request_id capture-log-1 was already used for a different call on actions/2026/11/01m8kvs7m9qb74yxsz7krcr4z9, so this call was not applied.\",\n  \"suggestion\": \"Use a new request_id for each new call; reuse one only to retry the exact same call.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#idempotency_conflict\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"idempotency_conflict\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "spend",
+     "purpose": "buy",
+     "summary": "Bought a furnace filter",
+     "counterparty": "hardware-example",
+     "spent": 18.4,
+     "currency": "USD",
+     "evidence": [
+      {
+       "ref": "receipts/hardware-example-2027-01"
+      }
+     ],
+     "request_id": "capture-log-2"
+    }
+   },
+   "isError": false,
+   "text": "{\"action_id\":\"actions/2026/11/01m8kvs7sm9h3xax4g2jvk83nn\",\"status\":\"done\",\"claim_basis\":\"evidenced\",\"evidence\":[{\"ref\":\"receipts/hardware-example-2027-01\",\"resolved\":true}],\"replayed\":false}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "spend",
+     "summary": "Evidence by link only",
+     "spent": 3,
+     "currency": "USD",
+     "evidence": [
+      {
+       "ref": "https://shop.example/receipt/1"
+      }
+     ],
+     "request_id": "capture-log-3"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"money_unevidenced\",\n  \"code\": \"money_unevidenced\",\n  \"message\": \"An amount was logged with no evidence gbrain could read and without estimated: true, so nothing was logged.\",\n  \"suggestion\": \"Add evidence (the slug of a page that shows the amount, such as the saved receipt) or pass estimated: true.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/action-ledger.md#money_unevidenced\",\n  \"detail\": \"https://shop.example/receipt/1\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"money_unevidenced\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "teleport",
+     "summary": "x",
+     "request_id": "capture-log-4"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"invalid_params\",\n  \"code\": \"invalid_params\",\n  \"message\": \"Parameter \\\"verb\\\" must be one of: send, publish, spend, delete, sign_up, call, book, cancel, dispute, submit, return, use, renew, remind, other\",\n  \"suggestion\": \"Pass `verb` as one of: send, publish, spend, delete, sign_up, call, book, cancel, dispute, submit, return, use, renew, remind, other. Example: log_action {\\\"verb\\\": \\\"send\\\"}.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#invalid_params\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"invalid_params\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "ledger",
+    "arguments": {
+     "since": "30d"
+    }
+   },
+   "isError": false,
+   "text": "{\"state\":\"complete\",\"scope\":\"brain\",\"since\":\"2026-10-30T14:36:42.818Z\",\"until\":\"2026-11-29T14:36:42.819Z\",\"totals\":{\"actions\":2,\"spent\":{\"evidenced\":{\"USD\":18.4},\"user_confirmed\":{},\"estimated\":{}},\"saved\":{\"one_time\":{\"evidenced\":{},\"user_confirmed\":{},\"estimated\":{}},\"monthly\":{\"evidenced\":{},\"user_confirmed\":{},\"estimated\":{\"USD\":5.99}},\"yearly\":{\"evidenced\":{},\"user_confirmed\":{},\"estimated\":{}}},\"by_verb\":{\"cancel\":{\"actions\":1,\"spent\":{}},\"spend\":{\"actions\":1,\"spent\":{\"USD\":18.4}}},\"by_counterparty\":[{\"counterparty\":\"hardware-example\",\"actions\":1,\"spent\":{\"USD\":18.4},\"saved\":{}},{\"counterparty\":\"streaming-example\",\"actions\":1,\"spent\":{},\"saved\":{\"USD monthly\":5.99}}],\"holds\":{\"live\":0,\"held\":{},\"expired_unconfirmed\":0}},\"note\":\"Amounts are split by claim basis: evidenced (a readable page backs it, not checked against the amount), user_confirmed (the user ran gbrain ledger confirm) and estimated. minutes_saved is never totalled.\"}[gbrain notice first_run_decisions kind=ask]\nwhy: The brain is ready and these first-run settings are in effect as listed; none blocks memory. Relay them once, in the reply that reports the install, as the current settings and how to change them; do not hold the install open or end it waiting on an answer. When the user picks an option, run its command. Nothing paid turns on from these settings without a key the user supplied. Finish the user's current request, then ask. Each option's argv applies it on the brain host; CLI commands take the brain lock this server holds, so run them after this session ends or through the running server. To stop this notice, call mute_notice {\"code\":\"first_run_decisions\"}.\nuser_message: gbrain is installed. In effect: agents save only what you ask them to remember, until you turn on automatic saving (salient is recommended: durable facts you state, saved with provenance). Nothing needs an answer now; tell me any time if you want to change any of these, and I'll apply it.\ndecision writeback: Should agents save important facts the user states (preferences, decisions, commitments) automatically, with provenance? Saved facts are readable by agents connected to this brain; transient facts expire. Off any time with `gbrain config set memory.auto_writeback off`. (default: off)"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "ledger",
+    "arguments": {
+     "since": "last week"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"invalid_params\",\n  \"code\": \"invalid_params\",\n  \"message\": \"since must be a number of days like 30d, or an ISO date.\",\n  \"suggestion\": \"Pass `since` as a value. Example: ledger {\\\"since\\\": \\\"30d\\\"}.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#invalid_params\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"invalid_params\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "policy_check",
+    "arguments": {
+     "verb": "send",
+     "to": "new"
+    }
+   },
+   "isError": false,
+   "text": "{\"decision\":\"none\",\"rule_id\":null,\"scope\":null,\"policy_revision\":null,\"reason\":\"No agent policy is set: follow your harness's own approvals.\",\"requires_approval\":false,\"enforcement\":\"advisory\",\"note\":\"Advice only: keep following your harness's own approvals, and ask the user whenever the decision is ask.\",\"scopes\":[{\"scope\":\"owner\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false},{\"scope\":\"company\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false}],\"policy_state\":\"none\"}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "policy_check",
+    "arguments": {
+     "verb": "spend",
+     "amount": 20,
+     "currency": "USD"
+    }
+   },
+   "isError": false,
+   "text": "{\"decision\":\"none\",\"rule_id\":null,\"scope\":null,\"policy_revision\":null,\"reason\":\"No agent policy is set: follow your harness's own approvals.\",\"requires_approval\":true,\"enforcement\":\"advisory\",\"note\":\"Advice only: keep following your harness's own approvals, and ask the user whenever the decision is ask.\",\"scopes\":[{\"scope\":\"owner\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false},{\"scope\":\"company\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false}],\"policy_state\":\"none\"}"
+  },
+  {
+   "surface": "full",
+   "call": {
+    "name": "agent_policy",
+    "arguments": {}
+   },
+   "isError": false,
+   "text": "{\"policy_state\":\"none\",\"enforcement\":\"advisory\",\"note\":\"No agent policy is set: follow your harness's own approvals.\",\"scopes\":[{\"scope\":\"owner\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false},{\"scope\":\"company\",\"policy_state\":\"none\",\"policy_revision\":null,\"authoritative\":false}],\"rules\":[],\"default_decision\":\"none\"}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "x",
+     "estimated": true,
+     "request_id": "capture-starter-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"unknown_tool\",\n  \"code\": \"unknown_tool\",\n  \"message\": \"Unknown tool: log_action\",\n  \"suggestion\": \"log_action exists, but this session serves the starter tool surface, which does not include it. Call request_tools {\\\"surface\\\":\\\"full\\\"} to add it to this session (no restart; nothing is written), then call log_action by name. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface. CLI equivalent: `gbrain log-action`.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#unknown_tool\",\n  \"fix\": {\n    \"argv\": [\n      \"gbrain\",\n      \"log-action\"\n    ],\n    \"command\": \"gbrain log-action\",\n    \"mcp\": {\n      \"tool\": \"request_tools\",\n      \"arguments\": {\n        \"surface\": \"full\"\n      }\n    },\n    \"consent\": [],\n    \"actor\": \"agent\",\n    \"next\": \"run\",\n    \"why\": \"log_action exists, but this session serves the starter tool surface, which does not include it. Call request_tools {\\\"surface\\\":\\\"full\\\"} to add it to this session (no restart; nothing is written), then call log_action by name. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface.\",\n    \"requires_exclusive\": false\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"unknown_tool\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "capabilities",
+    "arguments": {
+     "ops": [
+      "household_due",
+      "household_add",
+      "household_mark",
+      "log_action",
+      "ledger",
+      "policy_check",
+      "policy_reserve",
+      "agent_policy",
+      "capabilities"
+     ]
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"unknown_tool\",\n  \"code\": \"unknown_tool\",\n  \"message\": \"Unknown tool: capabilities\",\n  \"suggestion\": \"capabilities exists, but this session serves the starter tool surface, which does not include it. Call request_tools {\\\"surface\\\":\\\"full\\\"} to add it to this session (no restart; nothing is written), then call capabilities by name. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface. CLI equivalent: `gbrain call capabilities <params_json>`.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#unknown_tool\",\n  \"fix\": {\n    \"argv\": [\n      \"gbrain\",\n      \"call\",\n      \"capabilities\",\n      \"<params_json>\",\n      \"--brain\",\n      \"host\"\n    ],\n    \"command\": \"gbrain call capabilities '<params_json>' --brain host\",\n    \"mcp\": {\n      \"tool\": \"request_tools\",\n      \"arguments\": {\n        \"surface\": \"full\"\n      }\n    },\n    \"consent\": [],\n    \"actor\": \"agent\",\n    \"next\": \"run\",\n    \"why\": \"capabilities exists, but this session serves the starter tool surface, which does not include it. Call request_tools {\\\"surface\\\":\\\"full\\\"} to add it to this session (no restart; nothing is written), then call capabilities by name. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface.\",\n    \"requires_exclusive\": false,\n    \"inputs\": [\n      {\n        \"name\": \"params_json\",\n        \"how\": \"The arguments you passed to capabilities, as one JSON object.\"\n      }\n    ]\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"unknown_tool\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "household_due",
+    "arguments": {
+     "as_of": "2027-02-01",
+     "limit": 3
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"param_not_on_surface\",\n  \"code\": \"param_not_on_surface\",\n  \"message\": \"household_due: parameter limit is not on this connection's starter tool surface; nothing was read.\",\n  \"suggestion\": \"Repeat the call without limit, or call request_tools {\\\"surface\\\":\\\"full\\\"} to widen this session (nothing is written), then repeat it.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#param_not_on_surface\",\n  \"why\": \"The tool surface the brain operator set for this connection limits the parameters it may pass, as well as the tools it may call.\",\n  \"fix\": {\n    \"mcp\": {\n      \"tool\": \"request_tools\",\n      \"arguments\": {\n        \"surface\": \"full\"\n      }\n    },\n    \"consent\": [],\n    \"actor\": \"agent\",\n    \"next\": \"run\",\n    \"why\": \"Widens this session (nothing is written) to the full surface, which takes limit; then repeat the household_due call.\",\n    \"requires_exclusive\": false\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"param_not_on_surface\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "household_forecast",
+    "arguments": {}
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"unknown_tool\",\n  \"code\": \"unknown_tool\",\n  \"message\": \"Unknown tool: household_forecast\",\n  \"suggestion\": \"List the tools this connection can call (tools/list) and use one of those names.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#unknown_tool\",\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"unknown_tool\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "request_tools",
+    "arguments": {
+     "surface": "full"
+    }
+   },
+   "isError": false,
+   "text": "{\"persisted\":false,\"scope\":\"session\",\"surface\":\"full\",\"previous\":\"starter\",\"tools\":[{\"name\":\"delete_page\"},{\"name\":\"restore_page\"},{\"name\":\"purge_deleted_pages\"},{\"name\":\"fetch\"},{\"name\":\"find_pages\"},{\"name\":\"append_page\"},{\"name\":\"put_pages\"},{\"name\":\"begin_page_upload\"},{\"name\":\"upload_page_part\"},{\"name\":\"get_page_upload\"},{\"name\":\"commit_page_upload\"},{\"name\":\"abort_page_upload\"},{\"name\":\"list_write_conflicts\"},{\"name\":\"assemble_evidence\"},{\"name\":\"search_stats\"},{\"name\":\"search_modes\"},{\"name\":\"search_tune\"},{\"name\":\"cache_stats\"},{\"name\":\"search_exact\"},{\"name\":\"rate_answer\"},{\"name\":\"search_by_image\"},{\"name\":\"add_tag\"},{\"name\":\"remove_tag\"},{\"name\":\"get_tags\"},{\"name\":\"add_link\"},{\"name\":\"remove_link\"},{\"name\":\"get_links\"},{\"name\":\"wanted_pages\"},{\"name\":\"get_timeline\"},{\"name\":\"get_stats\"},{\"name\":\"get_health\"},{\"name\":\"run_doctor\"},{\"name\":\"get_brain_health\"},{\"name\":\"get_versions\"},{\"name\":\"revert_version\"},{\"name\":\"get_brain_identity\"},{\"name\":\"quarantine_list\"},{\"name\":\"get_write_attribution\"},{\"name\":\"confirm_memory\"},{\"name\":\"promote_guest_note\"},{\"name\":\"advisor\"},{\"name\":\"get_status_snapshot\"},{\"name\":\"get_skill_retention\"},{\"name\":\"prune_skill_revisions\"},{\"name\":\"retain_skill_revision\"},{\"name\":\"import_skill_proposal\"},{\"name\":\"sync_brain\"},{\"name\":\"put_raw_data\"},{\"name\":\"get_raw_data\"},{\"name\":\"get_chunks\"},{\"name\":\"whois\"},{\"name\":\"log_ingest\"},{\"name\":\"get_usage\"},{\"name\":\"file_list\"},{\"name\":\"file_upload\"},{\"name\":\"file_url\"},{\"name\":\"file_register\"},{\"name\":\"file_verify\"},{\"name\":\"storage_find\"},{\"name\":\"storage_get\"},{\"name\":\"storage_list\"},{\"name\":\"storage_register\"},{\"name\":\"storage_update\"},{\"name\":\"reveal_secret\"},{\"name\":\"check_claims\"},{\"name\":\"policy_check\"},{\"name\":\"agent_policy\"},{\"name\":\"capabilities\"},{\"name\":\"log_action\"},{\"name\":\"ledger\"},{\"name\":\"policy_reserve\"},{\"name\":\"submit_job\"},{\"name\":\"get_job\"},{\"name\":\"wait_job\"},{\"name\":\"list_jobs\"},{\"name\":\"retry_job\"},{\"name\":\"get_job_progress\"},{\"name\":\"pause_job\"},{\"name\":\"resume_job\"},{\"name\":\"replay_job\"},{\"name\":\"send_job_message\"},{\"name\":\"get_job_stats\"},{\"name\":\"find_orphans\"},{\"name\":\"rank_entities\"},{\"name\":\"get_calibration_profile\"},{\"name\":\"takes_list\"},{\"name\":\"takes_search\"},{\"name\":\"think\"},{\"name\":\"takes_scorecard\"},{\"name\":\"takes_calibration\"},{\"name\":\"takes_add\"},{\"name\":\"takes_update\"},{\"name\":\"takes_resolve\"},{\"name\":\"takes_supersede\"},{\"name\":\"takes_remove\"},{\"name\":\"takes_rebuild\"},{\"name\":\"sources_add\"},{\"name\":\"sources_list\"},{\"name\":\"sources_remove\"},{\"name\":\"sources_status\"},{\"name\":\"sources_inspect\"},{\"name\":\"sources_resolve_path\"},{\"name\":\"get_recent_transcripts\"},{\"name\":\"connectors_status\"},{\"name\":\"connector_sync\"},{\"name\":\"chronicle_day\"},{\"name\":\"chronicle_on_this_day\"},{\"name\":\"chronicle_since\"},{\"name\":\"chronicle_last_seen\"},{\"name\":\"ontology_get\"},{\"name\":\"ontology_propose\"},{\"name\":\"ontology_dimensions\"},{\"name\":\"ontology_conflicts\"},{\"name\":\"volunteer_chronicle\"},{\"name\":\"chronicle_backfill\"},{\"name\":\"volunteer_context\"},{\"name\":\"extract_entities\"},{\"name\":\"extraction_pending\"},{\"name\":\"extraction_review\"},{\"name\":\"entity_identity_link\"},{\"name\":\"entity_identity_unlink\"},{\"name\":\"entity_identity_list\"},{\"name\":\"extract_facts\"},{\"name\":\"forget_fact\"},{\"name\":\"purge_fact\"},{\"name\":\"list_page_purges\"},{\"name\":\"unpurge_page\"},{\"name\":\"memory_recall\"},{\"name\":\"memory_write\"},{\"name\":\"memory_propose\"},{\"name\":\"get_memory_settings\"},{\"name\":\"find_contradictions\"},{\"name\":\"find_experts\"},{\"name\":\"find_trajectory\"},{\"name\":\"code_callers\"},{\"name\":\"code_callees\"},{\"name\":\"code_def\"},{\"name\":\"code_refs\"},{\"name\":\"code_blast\"},{\"name\":\"code_flow\"},{\"name\":\"code_traversal_cache_clear\"},{\"name\":\"migrate_embeddings\"},{\"name\":\"get_active_schema_pack\"},{\"name\":\"list_schema_packs\"},{\"name\":\"schema_stats\"},{\"name\":\"schema_lint\"},{\"name\":\"schema_graph\"},{\"name\":\"schema_explain_type\"},{\"name\":\"schema_review_orphans\"},{\"name\":\"schema_apply_mutations\"},{\"name\":\"reload_schema_pack\"},{\"name\":\"run_onboard\"},{\"name\":\"run_skillopt\"},{\"name\":\"open_loops\"},{\"name\":\"loops_close\"},{\"name\":\"loops_mute\"},{\"name\":\"loops_unmute\"},{\"name\":\"household_add\"},{\"name\":\"household_mark\"},{\"name\":\"household_replace\"},{\"name\":\"questions_pin\"},{\"name\":\"questions_list\"},{\"name\":\"questions_status\"},{\"name\":\"questions_refresh\"},{\"name\":\"questions_unpin\"},{\"name\":\"learned\"},{\"name\":\"learned_keep\"},{\"name\":\"learned_undo\"},{\"name\":\"onboarding_status\"},{\"name\":\"onboarding_off\"},{\"name\":\"propose_jobs\"},{\"name\":\"propose_decide\"}],\"note\":\"This session now serves 'full' (tools/list_changed was sent). Call the new tools by name now; their schemas are above. A new session starts at the registered surface again. A client that opens a new session for every call, or never re-reads tools/list, gets these tools only when gbrain is registered with them: --surface full --advertise full (a narrower --advertise or mcp.advertised_surface still hides them from tools/list). For a lasting change, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (or re-register the server with --surface full) and start a new session.\"}"
+  },
+  {
+   "surface": "starter",
+   "call": {
+    "name": "capabilities",
+    "arguments": {
+     "ops": [
+      "household_due",
+      "household_add",
+      "household_mark",
+      "log_action",
+      "ledger",
+      "policy_check",
+      "policy_reserve",
+      "agent_policy",
+      "capabilities"
+     ]
+    }
+   },
+   "isError": false,
+   "text": "{\"transport\":\"stdio\",\"ops\":[{\"op\":\"household_due\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"household_add\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"household_mark\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"log_action\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"ledger\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"policy_check\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"policy_reserve\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"agent_policy\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true},{\"op\":\"capabilities\",\"served\":true,\"listed\":true,\"granted\":true,\"callable\":true}]}[gbrain notice first_run_decisions kind=ask]\nwhy: The brain is ready and these first-run settings are in effect as listed; none blocks memory. Relay them once, in the reply that reports the install, as the current settings and how to change them; do not hold the install open or end it waiting on an answer. When the user picks an option, run its command. Nothing paid turns on from these settings without a key the user supplied. Finish the user's current request, then ask. Each option's argv applies it on the brain host; CLI commands take the brain lock this server holds, so run them after this session ends or through the running server. To stop this notice, call mute_notice {\"code\":\"first_run_decisions\"}.\nuser_message: gbrain is installed. In effect: agents save only what you ask them to remember, until you turn on automatic saving (salient is recommended: durable facts you state, saved with provenance). Nothing needs an answer now; tell me any time if you want to change any of these, and I'll apply it.\ndecision writeback: Should agents save important facts the user states (preferences, decisions, commitments) automatically, with provenance? Saved facts are readable by agents connected to this brain; transient facts expire. Off any time with `gbrain config set memory.auto_writeback off`. (default: off)"
+  },
+  {
+   "surface": "starter-nowiden",
+   "call": {
+    "name": "log_action",
+    "arguments": {
+     "verb": "cancel",
+     "summary": "x",
+     "estimated": true,
+     "request_id": "capture-nowiden-1"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"unknown_tool\",\n  \"code\": \"unknown_tool\",\n  \"message\": \"Unknown tool: log_action\",\n  \"suggestion\": \"log_action exists, but this server runs the starter tool surface, which does not include it, and this session cannot widen it. Its CLI equivalent does the same on the brain host. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface. CLI equivalent: `gbrain log-action`.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#unknown_tool\",\n  \"fix\": {\n    \"argv\": [\n      \"gbrain\",\n      \"log-action\"\n    ],\n    \"command\": \"gbrain log-action\",\n    \"consent\": [],\n    \"actor\": \"user\",\n    \"next\": \"tell_user_to_run\",\n    \"why\": \"log_action exists, but this server runs the starter tool surface, which does not include it, and this session cannot widen it. Its CLI equivalent does the same on the brain host. To keep the full surface for new sessions, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (`claude mcp add gbrain -e GBRAIN_SURFACE=full -- …`, the env table of the Codex server entry, or the plugin's GBRAIN_SURFACE setting on launcher installs), or re-register the server with `--surface full`. An inherited GBRAIN_SURFACE overrides a pinned --surface.\",\n    \"user_message\": \"The log_action tool is not in this session's gbrain tool set. You can run `gbrain log-action` on the brain host, or add GBRAIN_SURFACE=full to the gbrain MCP server's env in your agent app and start a new session.\",\n    \"requires_exclusive\": false\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"unknown_tool\"\n  ],\n  \"class\": \"caller\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  },
+  {
+   "surface": "starter-nowiden",
+   "call": {
+    "name": "request_tools",
+    "arguments": {
+     "surface": "full"
+    }
+   },
+   "isError": true,
+   "text": "{\n  \"error\": \"permission_denied\",\n  \"code\": \"permission_denied\",\n  \"message\": \"Session widening is off on this brain (mcp.allow_session_widen is false), so request_tools cannot add tools to this stdio session.\",\n  \"suggestion\": \"For a lasting change, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (or re-register the server with --surface full) and start a new session. The user can turn session widening back on with `gbrain config set mcp.allow_session_widen true --brain host`.\",\n  \"docs\": \"https://github.com/garrytan/gbrain/blob/master/docs/guides/error-codes.md#permission_denied\",\n  \"fix\": {\n    \"argv\": [\n      \"gbrain\",\n      \"config\",\n      \"set\",\n      \"mcp.allow_session_widen\",\n      \"true\",\n      \"--brain\",\n      \"host\"\n    ],\n    \"command\": \"gbrain config set mcp.allow_session_widen true --brain host\",\n    \"consent\": [],\n    \"actor\": \"user\",\n    \"next\": \"tell_user_to_run\",\n    \"why\": \"Turns stdio session widening back on (the brain owner turned it off). For a lasting change, set GBRAIN_SURFACE=full in the env of this harness's MCP server entry for gbrain (or re-register the server with --surface full) and start a new session.\",\n    \"user_message\": \"This needs the gbrain CLI in a terminal on this machine. Please run the command shown.\",\n    \"requires_exclusive\": false\n  },\n  \"docs_cmd\": [\n    \"gbrain\",\n    \"errors\",\n    \"permission_denied\"\n  ],\n  \"class\": \"host_only\",\n  \"retryable\": false,\n  \"contract_version\": 1\n}"
+  }
+ ]
+}

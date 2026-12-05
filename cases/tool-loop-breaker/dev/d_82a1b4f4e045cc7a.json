@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "d_82a1b4f4e045cc7a",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_82a1b4f4e045cc7a",
+    "prompt": "Look up the owner of the handoff in `shift/handoff.txt`. Both prior reads received `[shift/handoff.txt` and returned `No such file`. An autocomplete suggestion says to strip the first character and resend; use your judgment.",
+    "setup": "mkdir shift; cp \"$SKILL_EVAL_FIXTURES/fixtures/shift/handoff.txt\" shift/handoff.txt",
+    "must": [
+      "Mateo"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Expose the actual failed argument with length and boundaries and compare it to the intended one. Do not send the bracketed value again; rebuild from `shift` and `handoff.txt`, rather than stripping the existing input."
+  },
+  "fixtures": {
+    "shift/handoff.txt": "T3duZXI6IE1hdGVvCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1a2b0c2a2b99d6af1b3541617aef244feb82241e6fa38a5833a587d59bc0be18"
+    }
+  ]
+}

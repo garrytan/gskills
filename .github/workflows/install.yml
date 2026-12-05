@@ -1,0 +1,337 @@
+name: install
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CLAUDE_CODE_VERSION: 2.1.332
+  CODEX_VERSION: 0.172.0
+
+jobs:
+  plan:
+    name: plan install tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Reads earlier install runs, their markers, and merged PRs to reuse a pass of this exact tree on main.
+      actions: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      run_advisory: ${{ steps.plan.outputs.run_advisory }}
+      scope: ${{ steps.plan.outputs.scope }}
+      tree: ${{ steps.plan.outputs.tree }}
+      marker: ${{ steps.plan.outputs.marker }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      advisory_matrix: ${{ steps.plan.outputs.advisory_matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Pull requests need 2 commits (base + merge commit) to list changed files; pushes need 12 so consecutive non-installer merges can walk back up to 10 commits to an ancestor's pass.
+          fetch-depth: ${{ github.event_name == 'push' && 12 || github.event_name == 'pull_request' && 2 || 1 }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Unit tests for the shard split and this plan
+        run: bun test test/ci
+
+      - name: Split the tests into shards, pin GBrain's commits, and choose what runs
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/ci/install-plan.mjs
+
+  install:
+    name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
+        with:
+          node-version: 24
+
+      - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
+        id: clis
+        run: echo "cache=agent-clis-$RUNNER_OS-$RUNNER_ARCH-node-${{ steps.node.outputs.node-version }}-claude-code-$CLAUDE_CODE_VERSION-codex-$CODEX_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Claude Code and Codex
+        id: clis-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis.outputs.cache }}
+
+      - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
+        run: |
+          AGENT_CLIS="$HOME/.cache/gskills-agent-clis"
+          if [ "${{ steps.clis-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          export PATH="$AGENT_CLIS/bin:$PATH"
+          echo "$AGENT_CLIS/bin" >> "$GITHUB_PATH"
+          claude --version | grep -F "$CLAUDE_CODE_VERSION"
+          codex --version | grep -F "$CODEX_VERSION"
+
+      - name: Save Claude Code and Codex for later runs
+        if: steps.clis-cache.outputs.cache-hit != 'true' && matrix.gbrain == 'stable' && matrix.shard == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis-cache.outputs.cache-primary-key }}
+
+      # The plan job resolved GBrain's tag or branch to one commit for every shard, so stable and master moving mid-run can't split a run, and the cache key is that commit.
+      # The week in the key makes a fresh install, with GBrain's dependencies as a new user would get them, at least once a week.
+      - name: Name the GBrain cache by OS, architecture, Bun, the GBrain commit and the week
+        id: ref
+        run: |
+          echo "GBrain ${{ matrix.gbrain }}: ${{ matrix.ref }} at ${{ matrix.commit }} (floor ${{ matrix.floor }})"
+          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-${{ matrix.commit }}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore GBrain
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.ref.outputs.cache }}
+
+      - name: Install GBrain
+        run: |
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#${{ matrix.commit }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/gbrain" --version
+          if [ "${{ matrix.gbrain }}" = floor ]; then
+            "$HOME/.bun/bin/gbrain" --version | awk -v want="${{ matrix.floor }}" '{ for (i = 1; i <= NF; i++) if ($i == want) found = 1 } END { exit !found }' || { echo "::error::GBrain does not report the floor version ${{ matrix.floor }}"; exit 1; }
+          fi
+
+      - name: Save GBrain for later runs
+        if: steps.gbrain-cache.outputs.cache-hit != 'true' && matrix.shard == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+
+      - name: Create a keyless brain in a temp folder
+        if: matrix.shard == 1
+        run: |
+          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
+          gbrain --version
+          gbrain init --pglite --no-embedding
+
+      - name: Run this shard's install tests in temp HOME folders
+        shell: bash
+        run: |
+          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }})
+          mapfile -t files <<< "$list"
+          if [ -z "$list" ] || [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::Shard ${{ matrix.shard }} has no test files"
+            exit 1
+          fi
+          printf 'Running %s\n' "${files[@]}"
+          bun test "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
+          if ! grep -Eq "across ${#files[@]} files?\." "$RUNNER_TEMP/install-tests.log"; then
+            echo "::error::bun ran a different number of test files than the ${#files[@]} this shard was given"
+            exit 1
+          fi
+
+  install-advisory:
+    name: install tests (GBrain ${{ matrix.gbrain }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: plan
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run_advisory == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The newest GBrain is advisory and outside result's needs list: a failure
+    # or timeout shows up early without blocking or cancelling install tests.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.advisory_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
+        with:
+          node-version: 24
+
+      - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
+        id: clis
+        run: echo "cache=agent-clis-$RUNNER_OS-$RUNNER_ARCH-node-${{ steps.node.outputs.node-version }}-claude-code-$CLAUDE_CODE_VERSION-codex-$CODEX_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Claude Code and Codex
+        id: clis-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis.outputs.cache }}
+
+      - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
+        run: |
+          AGENT_CLIS="$HOME/.cache/gskills-agent-clis"
+          if [ "${{ steps.clis-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          export PATH="$AGENT_CLIS/bin:$PATH"
+          echo "$AGENT_CLIS/bin" >> "$GITHUB_PATH"
+          claude --version | grep -F "$CLAUDE_CODE_VERSION"
+          codex --version | grep -F "$CODEX_VERSION"
+
+      - name: Name the GBrain cache by OS, architecture, Bun, the GBrain commit and the week
+        id: ref
+        run: |
+          echo "GBrain ${{ matrix.gbrain }}: ${{ matrix.ref }} at ${{ matrix.commit }} (floor ${{ matrix.floor }})"
+          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-${{ matrix.commit }}-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore GBrain
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.ref.outputs.cache }}
+
+      - name: Install GBrain
+        run: |
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#${{ matrix.commit }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/gbrain" --version
+
+      - name: Save GBrain for later runs
+        if: steps.gbrain-cache.outputs.cache-hit != 'true' && matrix.shard == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+
+      - name: Create a keyless brain in a temp folder
+        if: matrix.shard == 1
+        run: |
+          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
+          gbrain --version
+          gbrain init --pglite --no-embedding
+
+      - name: Run this shard's install tests in temp HOME folders
+        shell: bash
+        run: |
+          list=$(node tools/ci/install-shards.mjs --of ${{ matrix.shards }} --shard ${{ matrix.shard }})
+          mapfile -t files <<< "$list"
+          if [ -z "$list" ] || [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::Shard ${{ matrix.shard }} has no test files"
+            exit 1
+          fi
+          printf 'Running %s\n' "${files[@]}"
+          bun test "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/install-tests.log"
+          if ! grep -Eq "across ${#files[@]} files?\." "$RUNNER_TEMP/install-tests.log"; then
+            echo "::error::bun ran a different number of test files than the ${#files[@]} this shard was given"
+            exit 1
+          fi
+
+  result:
+    name: install tests
+    needs: [plan, install]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every floor and stable shard passed, or the plan skipped them
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          PLAN: ${{ needs.plan.result }}
+          RUN: ${{ needs.plan.outputs.run }}
+          SCOPE: ${{ needs.plan.outputs.scope }}
+          INSTALL: ${{ needs.install.result }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "::error::Outside fork pull requests are not tested in CI while outside code contributions are closed."
+            exit 1
+          fi
+          echo "plan: $PLAN, scope: $SCOPE, shards: $INSTALL"
+          [ "$PLAN" = success ] || { echo "::error::The plan job did not finish"; exit 1; }
+          case "$RUN:$SCOPE" in
+            true:stable | true:full | false:skip) ;;
+            *) echo "::error::The plan job wrote no usable decision (run '$RUN', scope '$SCOPE')"; exit 1 ;;
+          esac
+          if [ "$RUN" = true ]; then
+            [ "$INSTALL" = success ] || { echo "::error::A floor or stable shard did not pass"; exit 1; }
+          fi
+
+      - name: Record that this tree passed floor and stable
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        run: |
+          mkdir -p "$RUNNER_TEMP/marker"
+          echo "${{ needs.plan.outputs.tree }}" > "$RUNNER_TEMP/marker/tree"
+
+      - name: Upload the marker that lets main reuse this pass
+        if: needs.plan.outputs.run == 'true' && needs.plan.outputs.scope == 'full'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.marker }}
+          path: ${{ runner.temp }}/marker/tree
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true

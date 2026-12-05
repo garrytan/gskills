@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/firecrawl. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"firecrawl https://example.com/app and give me markdown","expected_skill":"firecrawl"}
+{"intent":"crawl the docs at docs.example.com/guide, about 30 pages","expected_skill":"firecrawl"}
+{"intent":"map all the pages on this site: https://example.org","expected_skill":"firecrawl"}
+{"intent":"extract structured data from these pages: plan names and prices","expected_skill":"firecrawl"}
+{"intent":"summarize this pdf I attached","expected_skill":null}

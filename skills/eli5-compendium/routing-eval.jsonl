@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/eli5-compendium. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"eli5 this paper","expected_skill":"eli5-compendium"}
+{"intent":"prerequisite ladder","expected_skill":"eli5-compendium"}
+{"intent":"what do I need to know before reading this paper","expected_skill":"eli5-compendium"}
+{"intent":"build me up from the basics on this paper","expected_skill":"eli5-compendium"}
+{"intent":"teach me this paper step by step","expected_skill":"eli5-compendium"}
+{"intent":"eli5 compendium","expected_skill":"eli5-compendium"}
+{"intent":"translate good morning into Spanish","expected_skill":null}

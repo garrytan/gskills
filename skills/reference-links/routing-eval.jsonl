@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/reference-links. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"link the sources","expected_skill":"reference-links"}
+{"intent":"no bare urls","expected_skill":"reference-links"}
+{"intent":"stop slack link previews","expected_skill":"reference-links"}
+{"intent":"labelled links","expected_skill":"reference-links"}
+{"intent":"put links on the titles","expected_skill":"reference-links"}
+{"intent":"what day of the week was 1 January 2000","expected_skill":null}

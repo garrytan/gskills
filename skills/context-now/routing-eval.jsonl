@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/context-now. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"how long until my next meeting?","expected_skill":"context-now"}
+{"intent":"am I late for the Acme call?","expected_skill":"context-now"}
+{"intent":"what's next on my calendar","expected_skill":"context-now"}
+{"intent":"when is my next call today","expected_skill":"context-now"}
+{"intent":"what time zone is Tokyo in","expected_skill":null}

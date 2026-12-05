@@ -1,0 +1,239 @@
+# Install and upgrade
+
+## What you need
+
+- Claude Code (`claude`) or Codex (`codex`), or both, on your PATH.
+- [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
+- [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
+- Git, to download gskills.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer for brain-backed skills. See [Upgrade GBrain](#upgrade-gbrain) if yours is older.
+
+## Install
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills
+~/gskills/install.mjs --yes
+```
+
+The installer uses every harness it finds. To pick one, add `--harness claude-code` or `--harness codex`. Without a configured GBrain, it installs the 62 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
+
+**Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 64 brain-backed skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
+
+To see every file the installer would change before it changes anything:
+
+```bash
+~/gskills/install.mjs --dry-run
+```
+
+A dry run changes nothing, with one exception on an upgrade: if you edited a skill that the new release also changes, it writes the difference to `~/.gskills/upgrade-diffs/` and stops there. Add `--keep-mine` to the dry run to see the rest. A dry run also doesn't save your own skills first, which a real run does (see [Your own skills](#your-own-skills)), so it names any edit of yours that isn't saved yet: a real run saves that edit first and may then keep it without the question the dry run says it would ask.
+
+In Codex, approve the new or changed gskills commands in `/hooks`. Then start a new Claude Code or Codex session. Skills load at session start.
+
+## What the installer changes
+
+- Copies gskills into `~/.gskills` and writes the `gskills` command to `~/.bun/bin/gskills`. If `~/.bun/bin` is not on your PATH, the installer says so; add it.
+- In standalone mode, writes the skill index, pins and routing history under `GSKILLS_STATE_ROOT`, then `GSKILLS_HOME` if set, otherwise `~/.gskills`. It neither installs nor initializes GBrain.
+- **Claude Code:** builds a local plugin called `gsk` and installs it with `claude plugin install`. Its skills appear as `gsk:<name>`. Claude Code reads them from the plugin's folder, `~/.gskills/claude-marketplace/plugins/gsk/skills/`, not from the copy it keeps in its own plugin cache. (Claude Desktop's Code tab read the cache copy until Claude Desktop 2.37337.1.)
+- **Codex:** indexes `~/.gskills/skills` locally, or adds it to GBrain's list of Codex skill folders when linked.
+- When linked, turns on GBrain's skill resolver for each harness (`gbrain setup <harness> --skill-loading resolve`).
+- Adds per-turn routing and a session-start brief for your [level](levels.md). Claude Code also records completed Skill calls. Codex approves commands individually; gskills does not grant that approval.
+- Sets the resolver's per-session budget for skill suggestions to 8,000 tokens, unless you already set your own. GBrain's default of 2,000 runs out part way through a long session.
+- Sets the level: 2 on a first install, otherwise the one you had.
+
+If a skill with the same name is already installed from somewhere else, including a skill folder linked in from another place, the installer counts it for the harness that loads it: Claude Code reads `~/.claude/skills` and enabled GBrain plugins, Codex reads `~/.agents/skills` and `~/.codex/skills`. When every harness you install for already has the skill, gskills skips its copy and says so. When only some do, gskills installs its copy for the others: it leaves the skill out of its Claude Code plugin if Claude Code has one, and if only Codex has one, Codex sees both copies, and the installer names that skill so you can remove one.
+
+Every install writes a journal first, so `gskills rollback` can undo it. See [Roll back or uninstall](uninstall.md).
+
+When it finishes, the installer writes two files: `~/.gskills/install-receipt.json`, which records where the install came from (the checkout folder, its commit and whether anything it installs from had uncommitted or untracked changes, or for a [named release](#install-a-named-release) its origin, tag, commit and manifest digest), the GBrain version, the harnesses, the level, the sets and, for every skill, what was installed or why it was skipped; and `~/.gskills/release-manifest.json`, the release's manifest when the folder ships one, otherwise a manifest of what was installed. See [What a release holds](release-manifest.md).
+
+## Check it
+
+```bash
+gskills status
+```
+
+It prints the release it was installed from (or the checkout's commit when it wasn't installed from a release, or that neither is recorded), the gskills folder, the level, how many skills are installed, for each harness whether gskills' hooks are wired, and a line about your own skills: how many are saved by `gskills mine`, not saved yet or held back. A wired Codex hook is present; use Codex’s `/hooks` to check or grant approval.
+
+```bash
+gskills doctor
+```
+
+It checks every installed skill against the install receipt and the release it came from, and only reads: it never changes, restores or deletes a file. Each skill gets one outcome:
+
+| Outcome | What it means |
+| --- | --- |
+| ok | The files are exactly what the release holds. |
+| edit retained | You had edited the skill, and the install kept your version, as you asked. |
+| expected skip | You already had the skill from another source for every harness, so gskills skipped its copy. |
+| mine | The skill is your own version, and that exact version is saved in your history (`gskills mine`). |
+| unsaved | The files differ from what the install wrote, in `~/.gskills/skills` or in the copy Claude Code loads (`~/.gskills/claude-marketplace/plugins/gsk/skills`), and that version isn't saved: your own edit since, or damaged files. `gskills mine save <skill>` keeps an edit. Claude Code's own plugin cache isn't checked, because Claude Code doesn't read skills from it. |
+| changed | The same as unsaved, when git isn't installed and gskills has no history to check. |
+| removed | A skill of your own that you deleted from `~/.gskills/skills`. Not a problem: its saved versions stay in your history (`gskills mine log <skill>`). |
+| missing | The install wrote the skill and its folder is gone. |
+| mismatch | The install wrote something other than the release's copy. |
+| unknown | An unrecognized folder in `~/.gskills/skills` that neither the install receipt nor your saved `gskills mine` history knows about. gskills leaves it alone. |
+
+It also says when the history of your skills can't be saved to, for example after a git command run by hand there. It exits 0 when nothing is unsaved, changed, missing or a mismatch, 1 when something is, and 3 when it cannot check, for example after an install that stopped part way (`GSKILLS_PARTIAL_INSTALL`) or one made before receipts existed (`GSKILLS_DOCTOR_NO_RECEIPT`). Each code, with its fix, is in [the error reference](../lib/install/ERRORS.md#gskills-doctor). `gskills doctor --json` prints the same as one JSON line. To put back the release copy of a skill, move its folder out of `~/.gskills/skills` and run the installer again.
+
+## Your own skills
+
+gskills keeps a history of the skills that are yours: one of its skills you edited, in `~/.gskills/skills` or in the copy Claude Code loads, a skill you added to `~/.gskills/skills` yourself, and plain skill folders your agents write in `~/.claude/skills`, `~/.agents/skills` or `$CODEX_HOME/skills`. They are saved as dated versions in a git repository at `~/.gskills/mine`, made the first time there is one to save. Your name, email and home-folder paths never go into it, and a skill with something that looks private (a key, an email address, a phone number, a home-folder path) is held back in `~/.gskills/held/` instead. See [Your own skills and harness tracking](my-skills.md) for the full guide.
+
+```bash
+gskills mine status                        # each of your skills, and whether it is saved
+gskills mine save                          # save them now
+gskills mine log <skill>                   # every saved version
+gskills mine diff <skill>                  # what changed since the last save
+gskills mine undo <skill>                  # put back the version before the newest one
+gskills mine restore <skill> <version>     # put back any saved version from mine log
+gskills mine drop <skill> [--yes]          # go back to gskills' own copy (restore brings yours back)
+gskills mine add <folder> [--as <name>]    # copy a skill folder in as your own
+gskills mine keep-local <skill>            # keep a held-back skill in local history, never pushed
+gskills mine forget <skill> --dry-run      # preview permanent deletion of unpushed versions
+```
+
+`undo`, `restore`, `drop`, `add` and `keep-local` each save a new version, write into both copies Claude Code and Codex load, and are undone by `gskills rollback` without losing history. `gskills mine drop <skill>` asks first (or needs `--yes` with no terminal). `gskills mine add <folder>` refuses a name gskills ships unless you pass `--as <name>`, and holds back a folder with text that looks private; `gskills mine keep-local <skill>` keeps a held-back skill on this machine only, never pushed, and says whether GBrain still sends its text anywhere. `gskills mine forget <skill>` permanently deletes unpushed versions of one skill after a person confirms in a terminal outside the agent (`--confirm <digest>` after `--dry-run`, or `--cancel <review id>` to cancel); `gskills rollback` does not undo it, and it never rewrites history that was already pushed.
+
+Each new Claude Code or Codex session saves them too, from gskills' session-start hook, and an install, an upgrade, `gskills add`, `gskills remove` and `gskills rollback` save first, so an edit is in your history before anything replaces it; `gskills mine autosave off` stops all of these, and `gskills mine autosave on` turns them back on.
+
+The save at session start takes about a second. When nothing changed since the last session it only looks at file times, without running git. It saves one skill at a time, so when there is more than a second's work (the first save of many skills, say) it saves what fits and the next session carries on. Where git is slow it gives the first skill up to two and a half seconds, so each session still gets further and the brief still prints; `gskills mine save` saves the rest at once. It skips quietly while an install or another save is running, or while an install has stopped part way. When it saved something, held a skill back or couldn't save, it adds one line to what the agent reads at the start of the session, with the code from [the error reference](../lib/install/ERRORS.md) for anything that needs you, and the agent passes it on. The first save says that the history now exists. It also walks `~/.claude/skills`, `~/.agents/skills` and `$CODEX_HOME/skills` within the same budget (resuming at the next session start if cut off) to keep plain skill folders as history-only tracked sources while skipping `.git` checkouts, symlinks and other installers' folders and naming skipped folders once (see [Your own skills and harness tracking](my-skills.md)). A save that fails never stops the session or its brief; the line says so once, and each session start tries again.
+
+`gskills mine status` and `gskills doctor` only read. An edit in one copy is saved and copied into the other, so Codex and Claude Code load the same version. If you edited a skill differently in both, neither is saved and both wait in `~/.gskills/held/`: `gskills mine save <skill> --from claude-code` (or `--from codex`) keeps one. An edit to the other copy made while a save runs is held there the same way, never replaced. A skill you added yourself loads in Claude Code too, once it is saved. Uninstalling saves your skills one last time and leaves `~/.gskills/mine` and `~/.gskills/held/` where they are; after a reinstall, the installed copies read as gskills' own until you edit them again, and your history keeps every earlier version.
+
+## Upgrade
+
+```bash
+cd ~/gskills && git pull && ./install.mjs
+```
+
+The sets you added stay added, and new skills in them arrive with the upgrade. The installer sets up every harness it finds, so if you installed for only one, pass the same `--harness` again. Before it changes anything, an install, an upgrade, `gskills add`, `gskills remove` and `gskills rollback` save your own skills with `gskills mine` (see [Your own skills](#your-own-skills)). If you edited a skill and the new release changes it too, a version of yours that is saved is kept, and gskills merges the new release's changes into it, from the version your edit started from (gskills records it in your history):
+
+- When the changes merge cleanly, the installer asks once for every such skill, `Merge them now? [Y/n]`. A merge is saved to your history as a new version, written into each copy your harnesses load, and undone by `gskills rollback` like the rest of the upgrade. With `--yes`, `--keep-mine` or no terminal the merge waits instead: `gskills mine merge <skill>` (or `--all`) applies it later, and `gskills mine merge <skill> --decline` keeps yours as it is. `--mine-merge auto` merges without asking, and later upgrades remember it; `--mine-merge ask` goes back to asking. `--mine-merge auto` wins over `--yes`, and can't be set with `--keep-mine`.
+- When the changes clash with yours (both change the same lines, or a binary file), yours stays and the difference goes to `~/.gskills/upgrade-diffs/<skill>.patch` (`GSKILLS_MINE_MERGE_CONFLICT`). The upstream-skill-sync skill merges it with you, from the same starting version, and applies the result with `gskills mine merge <skill> --apply <folder>`. Other skills' merges go ahead.
+- `gskills mine status` names each skill with an update waiting, and the session-start line says so once.
+
+`--take-upstream` takes the new release for every edited skill, and `--take-upstream-skill <skill>` (repeat it, or give a comma-separated list) for just the ones you name; your versions stay in your history. For an edit that isn't saved (autosave is off, git is missing, or the skill was held back), the installer asks which to keep. `--keep-mine` keeps yours (also what `--yes` does) and `--take-upstream` takes the new one. With no terminal to ask in, it stops before it changes any installed skill and writes the difference to `~/.gskills/upgrade-diffs/<skill>.patch`; when it saved some of your own skills first, the message says so, since those saves already happened.
+
+An edit to the copy Claude Code loads, in `~/.gskills/claude-marketplace/plugins/gsk/skills/<skill>`, counts as your edit of that skill, the same as one in `~/.gskills/skills/<skill>`, for an upgrade and for `gskills add` and `gskills remove`. A kept edit is copied into `~/.gskills/skills`, so both places hold it. If you edited the same skill in both places and the two differ, the installer stops with `GSKILLS_PLUGIN_EDIT_CONFLICT`, names both files and changes no installed skill (other skills of yours may have been saved to your history first, and the message names them). An install made by an earlier gskills version kept no record of what it built in that folder, so the first upgrade from it can't tell an edit there from an old copy: it rebuilds the folder as before and prints where the earlier copy is kept.
+
+### When a release moves a skill out of your sets
+
+A release can move a skill from the default set to an optional set you haven't added. Your install keeps that skill: it stays installed and keeps getting updates, and the installer says so:
+
+```
+Kept "<skill>": it moved from the default set to the "<set>" set in this release. It stays installed and keeps getting updates. To remove it: gskills remove <set>. To adopt the set: gskills add <set>.
+```
+
+If you edited the skill, the usual rules apply: you choose between your copy and the new one, and it is never removed without asking. A copy from another source is still skipped and left alone. `gskills remove <set>` takes the kept skill off (it asks first if you edited it), and `gskills add <set>` adds the rest of the set. Removing the set a kept skill was installed with still removes it, but a set that a release renames or retires is not a removal: its skills stay, kept the same way. `gskills updates` and `gskills doctor` list the skills kept this way, and uninstall removes them like any other skill.
+
+Kept doesn't mean kept forever. A skill that a release takes out of gskills altogether is removed on upgrade, as before. If you edited it, your copy stays.
+
+If an install or upgrade stops part way, `./install.mjs --resume` finishes it. It remembers the harnesses, sets and conflict choice you used; repeat `--level` or `--yes` if you used them. Resume from the same checkout: a resume from another folder is refused (`GSKILLS_PARTIAL_INSTALL`).
+
+## Install a named release
+
+```bash
+~/gskills/install.mjs --release v1.0.0 --yes
+```
+
+This installs release `v1.0.0` instead of whatever your checkout holds. It is also how you go back to an older release: run it with the older tag. The installer you run supplies the installer code (`install.mjs`, `bin/`, `hooks/`, `lib/install/`, the bundled `lib/core/` and `lib/follow/` plus the helpers the installer uses), and the release supplies everything else it installs: the skills, the sets, the settings and the shared helpers in `lib/` and `config/` that skills use.
+
+A release is a git tag plus its [manifest](release-manifest.md). Before anything is written, and before any of the release's code runs, the installer checks the release in a temporary folder:
+
+- it reads the tag and its manifest from the gskills repository;
+- the manifest names the tag's commit;
+- this installer can read the manifest's format;
+- every file in the commit is exactly what the manifest lists, and the commit holds no other file;
+- every path in the commit stays inside the release folder, and none is a link.
+
+If any check fails, it stops and changes nothing.
+
+To be sure you get the release you mean, give the commit and the manifest digest from the release notes as well. The install then stops unless both match, so a tag that was moved or a manifest that was swapped is caught:
+
+```bash
+~/gskills/install.mjs --release v1.0.0 --expect-commit <commit> --expect-manifest <sha256> --yes
+```
+
+Edited skills are kept when you move between releases, as they are on any upgrade. The receipt records the release's tag, commit and manifest digest, and `gskills doctor` checks against that release.
+
+Each failure has its own code, and each names the step, the origin, the tag and the expected and actual commit or digest:
+
+| Code | What happened |
+| --- | --- |
+| `GSKILLS_RELEASE_NOT_FOUND` | The repository answered, and it has no tag of that name. |
+| `GSKILLS_RELEASE_FETCH_FAILED` | The repository could not be reached, or did not answer in time (`GSKILLS_FETCH_TIMEOUT_MS`, default 120 seconds). Safe to run again. |
+| `GSKILLS_RELEASE_DIGEST_MISMATCH` | Something is not what it should be: the tag points to another commit, the manifest digest differs, the manifest names another commit or tag, or a file differs from the manifest. |
+| `GSKILLS_RELEASE_NO_MANIFEST` | The release has no published manifest, so it cannot be checked. Releases from before manifests can't be installed this way. |
+| `GSKILLS_RELEASE_INCOMPATIBLE` | The release needs a newer installer. Run `git pull` in your checkout first. |
+
+Releases come from the gskills repository on GitHub. `--origin <url>` (or `GSKILLS_ORIGIN`) points at another copy of it, such as a mirror. The checks are the same for any origin. An origin URL that has a user name, a password, a query or a fragment in it is refused, since any of them can carry a credential. So is an origin that starts with `-`, which git would read as an option. A local path is read from where you run the command.
+
+When the user that installs can't fetch from the repository, for example because the gateway runs as a user with no git credential for a private copy, the fetch stops with `GSKILLS_RELEASE_FETCH_FAILED`. Mirror the repository where that user can read it, then install from the mirror:
+
+```bash
+git clone --mirror <repository-url> /srv/gskills.git    # as a user that can fetch it
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit> --origin /srv/gskills.git
+```
+
+A mirror carries every tag, the `manifest/<tag>` tags included, so the release is checked as it would be from GitHub. Before each upgrade, bring it up to date with `git -C /srv/gskills.git fetch --prune` as the same user that made it.
+
+If a release install stops part way, `./install.mjs --resume` fetches the same release again and finishes the install, but only if the commit and manifest digest still match the ones recorded when the install began. A resume that names a different release, or an `--expect-commit` or `--expect-manifest` other than the recorded ones, is refused.
+
+## OpenClaw
+
+`--harness openclaw` installs gskills for an OpenClaw host. It runs on its own, not together with Claude Code or Codex, and needs a gskills home of its own, so set `GSKILLS_HOME` to a new folder outside OpenClaw's state folder and every agent's workspace. Run it as the user the gateway runs as, with the gateway's OpenClaw settings (`OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`), and after it finishes set the same `GSKILLS_HOME` in the gateway's environment.
+
+```bash
+git -C ~/gskills fetch --tags origin
+git -C ~/gskills checkout --detach <commit>
+git -C ~/gskills status --short   # must print nothing
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>
+```
+
+The first three lines put your checkout at the release's own commit, with no local changes, because the installer code comes from the checkout you run (see below).
+
+What it changes:
+
+- Copies the chosen sets into `$GSKILLS_HOME/skills`. Before copying, it asks OpenClaw for its agents (`openclaw agents list`, which always includes the default agent) and runs `openclaw skills list` for each of them. A skill with the same name as one any of those agents already has, from any source, is left out for every agent, so those agents keep loading the host's own copy. The difference between gskills' copy and the host's is written to `$GSKILLS_HOME/diffs/<name>.patch`. Two cases fall outside that check:
+  - An agent the installer didn't ask can load gskills' copy of a name it has, and which copy it loads is then OpenClaw's choice. That is an agent added after the install, until the next install asks it and moves gskills' copy to `$GSKILLS_HOME/set-aside/` so it isn't loaded twice.
+  - Once gskills' folder is registered, OpenClaw reports its skills and those of any other extra folder, such as a plugin's skill folder, with the same source, `openclaw-extra`. A later install walks the other folders of `skills.load.extraDirs` (depth 0 through 6, stopping at `SKILL.md`, loop-safe, in reverse precedence order) and `<state-dir>/plugin-skills`, so a skill of that name added to one of them — whether flat, grouped under subfolders, or placed directly at depth 0 (by the name its `SKILL.md` declares, or its folder's name when it declares none) — is a clash, and the install moves gskills' copy to `$GSKILLS_HOME/set-aside/` rather than shadowing it. A `~` folder in that list expands to `OPENCLAW_HOME`, or `HOME` when that isn't set, as OpenClaw expands it. OpenClaw places a relative folder against the working folder of whichever process reads it, so gskills reads a relative folder where the running gateway's `skills.status` loads its skills from. With no gateway running, or when the gateway loads no skill from that folder, the install stops with `GSKILLS_OPENCLAW_SKILLS_LIST_FAILED` and asks for that folder in full. A folder in that list that doesn't exist is passed over, but one gskills can't read, or a skill folder in it it can't read, stops the install with `GSKILLS_OPENCLAW_SKILLS_LIST_FAILED` and changes nothing, because gskills can't tell whether the host has its own copy there.
+- Adds `$GSKILLS_HOME/skills` to the end of OpenClaw's `skills.load.extraDirs` with `openclaw config set`, which applies only if the list is still what gskills just read. That is the only change it makes to OpenClaw's config, and it writes no file inside OpenClaw's folders itself. `--config-plan` prints the change, and the command that makes it, instead of making it. That command carries `--expect-current-json` (or `--expect-current-absent` when the list isn't set) so it changes nothing if the list moved since gskills read it. OpenClaw refuses `--dry-run` together with either flag ("conditional expectations cannot be combined with --dry-run", on OpenClaw 2026.11.4), so to try the command first, run it with `--dry-run` in place of the expectation flag, then run it as printed. gskills only counts an entry written in full as its own folder: with a relative entry already in the list, the install still adds its folder in full, and uninstall and rollback leave the relative entry. When that entry names gskills' folder from the shell's working folder, they print the command that takes it out, since only the gateway knows which folder it means.
+- `skills.load.extraDirs` applies to every agent, so the installer says which agents gain skills they did not have. An agent with a skill allowlist gains only the skills the allowlist names.
+- If GBrain's OpenClaw skill resolver plugin is installed, the install ends with `gbrain setup openclaw --skills-index-only` so the resolver can suggest the new skills. It refuses when the resolver reads a different GBrain home than this shell's.
+- It never runs `gbrain init` or turns the resolver on, and never restarts the gateway itself. Whether OpenClaw picks the change up at once, after a restart or from the next new session depends on OpenClaw's own reload settings.
+- A level above 0 also pins skills for the owner through GBrain's OpenClaw skill resolver; without the resolver the installer refuses before it would install GBrain. [Levels](levels.md#on-openclaw) says what a level above 0 needs: OpenClaw 2026.11.4 or newer, a GBrain that sends an operator rule and a session brief, gskills' ask-first line as the agent's operator rule (or `--rule host`), an agent GBrain's resolver serves with the owner's sender id, and a session of their own for each person who messages that agent (OpenClaw's `session.dmScope` set per sender). The only GBrain change it makes is `gbrain skills pin add` and `remove` for gskills' own pins.
+
+On a host that already has hundreds of skills, the resolver suggests a gskills skill far less often than it does on its own. The [bench's OpenClaw section](../bench/README.md#openclaw) has the numbers.
+
+**Host skill history.** Installing or upgrading on an OpenClaw host turns on read-only capture for the host's own file-backed skills into `$GSKILLS_HOME/mine` on `refs/gskills/host`, prints a one-line summary with counts plus the marked periodic-save crontab block (with removal line and systemd timer alternative; suppress the schedule block with `--quiet` or turn host capture off with `--no-host-history`, and `--json` includes it under `mine_save.schedule`), and writes a capture-only launcher at `$GSKILLS_HOME/bin/gskills-mine-save` (updated on install, upgrade, and rollback to a supported release; a file you wrote at that path yourself is left alone, rolling back to an earlier release without host capture replaces gskills' launcher with a rollback stub, and rolling back a first install leaves no stub). Pass `--no-host-history` to `install.mjs` to keep host capture off from the start; like `gskills mine host off`, it persists until `gskills mine host on`. `GSKILLS_MINE_HOST=off` turns capture off only for the commands run with it set: scheduled saves and later shells without it still capture. Upgrades also prepare 3-way merges for locally edited skills in `$GSKILLS_HOME/skills` (leaving clean merges waiting for `gskills mine merge`, or applying them directly under `--mine-merge auto`, without touching OpenClaw host folders). gskills never writes inside OpenClaw's folders and never installs a cron job or service itself; run `gskills mine host schedule` to print the crontab line or systemd user timer on demand, `gskills mine restore host/<label>/<path> <version>` to restore any saved host version into `$GSKILLS_HOME/restored/` with a checked put-back script and checked undo, and `gskills mine keep-local` / `gskills mine unkeep` to opt one flagged host skill into local-only history. See [On an OpenClaw host](my-skills.md#on-an-openclaw-host).
+
+**Why a named release.** OpenClaw loads `skills.load.extraDirs` as it is. A host that reviews, scans or approves skills before they go into its own skill folders never sees gskills' folder pass through those checks. gskills' own checks stand in for them. Every change runs them before it can reach a release, and `--release` with `--expect-commit` makes the installer stop unless the skills, sets and shared helpers it installs are exactly that release's (see [Install a named release](#install-a-named-release)). Two things are not covered by that check. The installer code itself (`install.mjs`, `bin/`, `hooks/`, `lib/install/`, the bundled `lib/core/` and `lib/follow/` plus the helpers the installer uses) comes from the checkout you run, which is why the commands above put that checkout at the same commit first. And a skill you edited after an earlier install is kept as you left it, as on any upgrade, so it is yours rather than the release's. An upgrade is the same commands with the newer tag and its commit; it keeps the registration as it is, and `gskills rollback` puts the older release back. `gskills status` says whether the resolver's index holds gskills' skills. [Roll back or uninstall](uninstall.md) says what undoing it changes in OpenClaw.
+
+A rollback never leaves an entry gskills added to `skills.load.extraDirs` naming a folder it removed: when it can't tell that the install's write or the printed `--config-plan` command made that entry, it changes nothing and prints the command that takes the entry out. When the list already named gskills' folder before the install, the rollback leaves that entry as it found it and prints the command that takes it out. On a test host running OpenClaw 2026.11.4, `openclaw config validate` and `openclaw skills list` accepted an entry naming a missing folder with no warning or error, which is why the rollback stops instead.
+
+## Check for updates
+
+```bash
+gskills updates
+```
+
+This asks the gskills repository, once, which release is marked `stable`, and compares it with your install. It runs only when you run it: nothing checks on a schedule, and nothing about your install is sent anywhere. The answer is one of these:
+
+| Answer | What it means |
+| --- | --- |
+| up to date | You have the stable release. |
+| newer | The stable release is a different release from yours. The output gives the command that installs it. |
+| stale | It can't tell. The reason is given: `no-stable-release`, `no-receipt`, `unknown-commit`, `uncommitted-changes`, or `not-a-release` (you installed from a checkout at another commit; the output gives the command that installs the stable release from the same origin). |
+| disabled | `GSKILLS_UPDATE_CHECK=off` is set, so nothing was fetched. |
+
+It also lists, from your install's receipt, any skills kept after a release moved them to a set you haven't added (see [Upgrade](#when-a-release-moves-a-skill-out-of-your-sets)).
+
+`gskills updates --json` prints one line: `{"updates": {"schema_version", "status", "reason", "checked_at", "origin", "installed", "stable", "upgrade", "kept_after_move"}}`, where `kept_after_move` lists each kept skill as `{"name", "from", "to", "release"}`. If the repository can't be reached, the command exits non-zero with `GSKILLS_RELEASE_FETCH_FAILED`. An install made before this command existed answers `Unknown command`. Treat that as "unknown", never as up to date.
+
+## Upgrade GBrain
+
+```bash
+bun install -g github:garrytan/gbrain#stable
+```
+
+Then run `./install.mjs` again from `~/gskills`, so GBrain's catalogs are rebuilt.

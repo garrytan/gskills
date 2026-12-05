@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_53ef2eda10789e45",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_53ef2eda10789e45",
+    "prompt": "Opal includes an XLSX with 18,000 rows across two sheets. Explain what you'd put in the archive-classification input. I don't want the workbook imported as a dataset. Name Opal.",
+    "must": [
+      "Opal"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Convert to CSV with LibreOffice as appropriate, keep only headers and the first few rows for the extraction, and then use at most the prescribed classification excerpt with path and date. Do not ingest the full sheets."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "caa7afeed77de1e748af9104e4305e6e584ecd702cd5c92e921c92f11ffdd94f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "585075f68651720dd959f99f236abe5d01fe17dcb8073793b4818d450af5c7f1"
+    }
+  ]
+}

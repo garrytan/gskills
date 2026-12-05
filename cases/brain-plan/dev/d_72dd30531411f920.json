@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "id": "d_72dd30531411f920",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_72dd30531411f920",
+    "prompt": "Write a feature spec here for Rivet's build-order command. The dependency graph should produce dependency-first output with stable alphabetic tie breaks. A cycle must produce an error, not a partial order. Make it ready to paste into a coding agent.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/transitive-dependency-order/repo\" repo",
+    "must": [
+      "Rivet"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require a complete skill-template plan. Ground the failure in enumeration order; specify expected output base, lib, app, tool when picking the alphabetically first eligible node at each step. Name both planner and caller, define cycle propagation and observable failure behavior, and test the absence of partial stdout."
+  },
+  "fixtures": {
+    "transitive-dependency-order/repo/README.md": "IyBSaXZldApSZXBvc2l0b3J5OiBmb3JnZS9yaXZldC4gR3JhcGggZmlsZXMgbGlzdCBldmVyeSBub2RlLCBpbmNsdWRpbmcgbGVhdmVzLiBBbiBlZGdlIHBvaW50cyBmcm9tIGEgbm9kZSB0byBhIGRlcGVuZGVuY3ku",
+    "transitive-dependency-order/repo/AGENTS.md": "UGxhbm5lciB0ZXN0cyB1c2UgZ3JhcGggbGl0ZXJhbHMgaW4gdGVzdHMvb3JkZXIudGVzdC50cy4gTm8gbmV3IHJ1bnRpbWUgZGVwZW5kZW5jaWVzLg==",
+    "transitive-dependency-order/repo/src/order.ts": "ZXhwb3J0IHR5cGUgR3JhcGggPSBSZWNvcmQ8c3RyaW5nLCBzdHJpbmdbXT47CmV4cG9ydCBjb25zdCBvcmRlciA9IChncmFwaDogR3JhcGgpID0+IE9iamVjdC5rZXlzKGdyYXBoKTs=",
+    "transitive-dependency-order/repo/src/build.ts": "aW1wb3J0IHsgb3JkZXIsIHR5cGUgR3JhcGggfSBmcm9tICcuL29yZGVyJzsKZXhwb3J0IGNvbnN0IGJ1aWxkT3V0cHV0ID0gKGdyYXBoOiBHcmFwaCkgPT4gb3JkZXIoZ3JhcGgpLmpvaW4oJ1xuJyk7",
+    "transitive-dependency-order/repo/tests/order.test.ts": "ZXhwb3J0IGNvbnN0IGNoYWluID0geyBhcHA6IFsnbGliJ10sIHRvb2w6IFtdLCBsaWI6IFsnYmFzZSddLCBiYXNlOiBbXSB9Ow=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "id": "d_a50492ccfc141675",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_a50492ccfc141675",
+    "prompt": "Draft the feature spec for LoopDesk to cancel or move a single occurrence of a weekly series. Moving occurrence 2 must not change any other occurrence or its series cadence, and the moved occurrence must keep its identity. Use the checked-in numbering convention. Reply with the plan.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/recurrence-instance-exceptions/repo\" repo",
+    "must": [
+      "LoopDesk"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require the complete template, a concrete current expansion, an exact cancel/move representation keyed by series and original ordinal, and an explicit display-order and range-query policy when an exception crosses the window boundary. Tests must use S:2 for occurrence 2, preserve sibling starts, and exercise cancellation. Rollback must retain exception data."
+  },
+  "fixtures": {
+    "recurrence-instance-exceptions/repo/README.md": "IyBMb29wRGVzawpSZXBvc2l0b3J5OiBvcmRpbmFyeS9sb29wZGVzay4gU2VyaWVzIGhhdmUgemVyby1iYXNlZCBvY2N1cnJlbmNlIG9yZGluYWxzOyBzdGFydHMgYXJlIGVwb2NoIG1pbnV0ZXMuIEZvciB0aGlzIGZlYXR1cmUsIGVkaXRzIHRvIHRoZSBwYXJlbnQgc2VyaWVzIGFyZSBvdXQgb2Ygc2NvcGUu",
+    "recurrence-instance-exceptions/repo/AGENTS.md": "RXhwYW5zaW9uIHRlc3RzIHVzZSBhIGZpeGVkIG1pbnV0ZSB3aW5kb3cgYW5kIGNvbXBhcmUgb3JkZXJlZCBJRHMgYW5kIHN0YXJ0IG1pbnV0ZXMu",
+    "recurrence-instance-exceptions/repo/src/series.ts": "ZXhwb3J0IHR5cGUgU2VyaWVzID0geyBpZDogc3RyaW5nOyBmaXJzdDogbnVtYmVyOyBjb3VudDogbnVtYmVyIH07CmV4cG9ydCBjb25zdCBleHBhbmQgPSAoczogU2VyaWVzKSA9PiBBcnJheS5mcm9tKHsgbGVuZ3RoOiBzLmNvdW50IH0sIChfLCBpKSA9PiAoeyBpZDogYCR7cy5pZH06JHtpfWAsIHN0YXJ0OiBzLmZpcnN0ICsgaSAqIDEwMDgwIH0pKTs=",
+    "recurrence-instance-exceptions/repo/tests/series.test.ts": "ZXhwb3J0IGNvbnN0IGZpeHR1cmUgPSB7IGlkOiAnUycsIGZpcnN0OiAxMDAsIGNvdW50OiA0IH07"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f9fe8d1b1d11468b3829b24be9de488f2dc295004ebf0e1bc2ba93fafeb24208"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    }
+  ]
+}

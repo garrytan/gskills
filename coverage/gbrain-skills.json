@@ -1,0 +1,311 @@
+{
+  "schema_version": 1,
+  "description": "Every skill GBrain bundles, and whether it stays in GBrain (keep) or moves to gskills (move). The coverage test fails on any GBrain skill name missing here.",
+  "skills": {
+    "academic-verify": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "archive-crawler": {
+      "disposition": "move",
+      "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
+    },
+    "article-enrichment": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "ask-user": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "blog-ingest": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "book-mirror": {
+      "disposition": "move",
+      "maintained_in": "gskills",
+      "reason": "content skill; moved from GBrain and now maintained in gskills ahead of GBrain's v0.5.0 copy (v0.7.0 progressive-disclosure edition)"
+    },
+    "brain-ingest-gate": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "brain-link-discipline": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "brain-ops": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "brain-pdf": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "brain-taxonomist": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "briefing": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "bulk-ingestion": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "capture": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "chat-connectors": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "citation-fixer": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "citation-graph-ingest": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "cold-start": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "company-brainify": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "concept-synthesis": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "context-audit": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "conversation-archive": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "correction-pipeline": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "cron-scheduler": {
+      "disposition": "move",
+      "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
+    },
+    "cross-modal-review": {
+      "disposition": "move",
+      "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
+    },
+    "daily-task-manager": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "daily-task-prep": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "data-loss-gate": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "data-research": {
+      "disposition": "keep",
+      "reason": "content skill gskills does not carry"
+    },
+    "db-repair": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "draft-in-voice": {
+      "disposition": "keep",
+      "reason": "content skill gskills does not carry"
+    },
+    "eiirp": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "enrich": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "fact-check": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "frontmatter-guard": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "functional-area-resolver": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "gbrain-advisor": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "gbrain-upgrade": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "google-loops": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "idea-ingest": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "idea-lineage": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "ingest": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "maintain": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "mcp-access": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "measure-before-you-fix": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "media-ingest": {
+      "disposition": "keep",
+      "reason": "content skill gskills does not carry"
+    },
+    "meeting-ingestion": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "migrate": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "minion-orchestrator": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "perplexity-research": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "postgres-adopt": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "publish": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "query": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "remote-mcp": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "repo-architecture": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "reports": {
+      "disposition": "move",
+      "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
+    },
+    "research-compendium": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "resolve-before-asking": {
+      "disposition": "keep",
+      "reason": "GBrain code needs it at runtime"
+    },
+    "schema-author": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "schema-unify": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "setup": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "signal-detector": {
+      "disposition": "keep",
+      "reason": "in the coding-agent persona, GBrain's default for Claude Code, Codex and OpenCode"
+    },
+    "skill-autobench": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "skill-creator": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "skill-optimizer": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "skillify": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "skillpack-check": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "skillpack-harvest": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "smoke-test": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "soul-audit": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "storage-manifest": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "strategic-reading": {
+      "disposition": "move",
+      "reason": "content skill; planned to move to gskills, which does not carry a copy yet"
+    },
+    "testing": {
+      "disposition": "keep",
+      "reason": "tells an agent how to operate GBrain"
+    },
+    "two-tier-extraction": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "voice-note-ingest": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    },
+    "webhook-transforms": {
+      "disposition": "move",
+      "reason": "content skill; gskills carries a byte-identical copy from the GBrain release it names"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/fail-improve-loop. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"the model keeps handling what the regex misses in the receipt parser, set up a loop to fix that","expected_skill":"fail-improve-loop"}
+{"intent":"log the fallback cases when the date parser fails","expected_skill":"fail-improve-loop"}
+{"intent":"how often does the fallback fire for the sender classifier?","expected_skill":"fail-improve-loop"}
+{"intent":"replace the model fallback with code over time","expected_skill":"fail-improve-loop"}
+{"intent":"book a table for four on Friday","expected_skill":null}

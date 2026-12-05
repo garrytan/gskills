@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/precap. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"precap this migration before you start","expected_skill":"precap"}
+{"intent":"write the precap for the docs rebuild","expected_skill":"precap"}
+{"intent":"imagine this is done and write the recap first","expected_skill":"precap"}
+{"intent":"are we still on track with the precap from yesterday","expected_skill":"precap"}

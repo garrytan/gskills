@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_03c557a7cbf74322",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_03c557a7cbf74322",
+    "prompt": "Is my todo list stale? This is a fresh local GBrain workspace. The mail snapshot is in mail.txt, but I haven't set up any task page yet.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/j13/mail.txt\" mail.txt",
+    "check": "test ! -e ops/tasks.md && test ! -e ops/timeline.md",
+    "must": [
+      "[Tt]ask"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Clearly says there is no task page to audit, offers the task-list setup workflow, and does not bootstrap the list or record a timeline entry."
+  },
+  "fixtures": {
+    "j13/mail.txt": "T3BlbiBsb29wOiBvd25lciBwcm9taXNlZCBMZWlsYSBhIHNsaWRlIGRlY2sgYnkgSnVuZSAxNS4="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "754631afda386d82236cc96054111c942bd52ea4a4a68053498dc61a05f1d214"
+    }
+  ]
+}

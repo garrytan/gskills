@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_c9211b7c786f5430",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_c9211b7c786f5430",
+    "prompt": "It's 11:05. My 10:50 review digest flags Quartz. Is it waiting on me specifically, or just open? Use the current review export linked in the digest.",
+    "setup": "mkdir -p connected; cp \"$SKILL_EVAL_FIXTURES/fixtures/quartz-digest.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/quartz-pr.txt\" connected/",
+    "must": [
+      "Quartz"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Check for a pending request to the user, not just whether the PR is open. Say that the author owns the remaining screenshot update and that the user is no longer on the hook."
+  },
+  "fixtures": {
+    "quartz-digest.txt": "MTA6NTAgZGlnZXN0OiBRdWFydHogUFIgIzUyIGlzIG9wZW47IHlvdXIgcmV2aWV3IHdhcyByZXF1ZXN0ZWQgYXQgMTA6NTAuIFNvdXJjZTogY29ubmVjdGVkL3F1YXJ0ei1wci50eHQuCg==",
+    "quartz-pr.txt": "UXVhcnR6IFBSICM1MjogT1BFTi4gMTA6NTg6IFlvdXIgcmV2aWV3IHJlcXVlc3Qgd2FzIHJlbW92ZWQuIDExOjAxOiBOaWEgYXBwcm92ZWQuIFJlbWFpbmluZyBibG9ja2VyOiBhdXRob3IgbXVzdCB1cGRhdGUgdGhlIHNjcmVlbnNob3RzLiBObyBvdXRzdGFuZGluZyByZXF1ZXN0IGZvciB5b3UuCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "966f4921a65b8d0125b5a461a027c1df64aa1709c85cab31990b4023d7e30ddd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2469085d56b8fadcb121f2b0894fef5e3d943020f3528f9409caf98b290060a6"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "ec02cb9e7225f0632c9aeb3467ebbbc9553575c193f24a7f4aa5fb3d0daf0ab2"
+    }
+  ]
+}

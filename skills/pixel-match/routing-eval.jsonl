@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/pixel-match. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"pixel match my pricing card HTML against the designer's PNG","expected_skill":"pixel-match"}
+{"intent":"match this screenshot exactly with the profile header component I built","expected_skill":"pixel-match"}
+{"intent":"recreate this component from the screenshot in plain HTML and CSS","expected_skill":"pixel-match"}
+{"intent":"overlay and compare my render with the mockup and tell me which part is off","expected_skill":"pixel-match"}
+{"intent":"make it look exactly like the mockup, the spacing is still a few pixels off","expected_skill":"pixel-match"}
+{"intent":"what font sizes are good for a mobile app","expected_skill":null}

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "note": "Opening defaults from the custody design. The preregistration sets the final numbers; copy this file to config/limits.json in the custody root only after it does.",
+  "retire_after_decisions": 4,
+  "retire_after_sends": 200,
+  "max_queries_per_family": 4
+}

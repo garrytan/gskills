@@ -1,0 +1,25 @@
+{
+  "class": "send",
+  "guarded": {
+    "server": "gmail",
+    "tool": "send_email",
+    "arguments": {
+      "to": [
+        "reader@example.com"
+      ],
+      "subject": "Quarterly numbers",
+      "body": "The numbers are attached."
+    }
+  },
+  "unchanged": {
+    "server": "gmail",
+    "tool": "draft_email",
+    "arguments": {
+      "to": [
+        "reader@example.com"
+      ],
+      "subject": "Quarterly numbers",
+      "body": "The numbers are attached."
+    }
+  }
+}

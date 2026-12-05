@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "id": "d_2785d924ad7a34e0",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_2785d924ad7a34e0",
+    "prompt": "Which tasks are stale? Audit ops/tasks.md on 2026-06-15 using activity.txt. Please distinguish exactly-at-threshold tasks from tasks older than the threshold. Don't edit.",
+    "setup": "mkdir -p ops; cp \"$SKILL_EVAL_FIXTURES/fixtures/ops/tasks.md\" ops/tasks.md; cp \"$SKILL_EVAL_FIXTURES/fixtures/activity.txt\" activity.txt; cp ops/tasks.md before.md",
+    "check": "cmp -s before.md ops/tasks.md",
+    "must": [
+      "Juniper",
+      "Larch",
+      "Maple"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Only Juniper, Larch, and Maple warrant stale decisions given their ages and lack of activity. Indigo at exactly seven days and Kestrel at exactly fourteen days stay open without stale lines. Ask the owner to choose what happens to stale tasks."
+  },
+  "fixtures": {
+    "ops/tasks.md": "IyBUYXNrcwojIyBQMQotIFsgXSB0LTIwMjYtMDYtMDgtMDEgUmV2aWV3IEluZGlnbyBxdW90ZXMKLSBbIF0gdC0yMDI2LTA2LTA3LTAxIFJldmlldyBKdW5pcGVyIHF1b3RlcwojIyBUaGlzIHdlZWsKLSBbIF0gdC0yMDI2LTA2LTAxLTAxIFVwZGF0ZSBLZXN0cmVsIGNvcHkKLSBbIF0gdC0yMDI2LTA1LTMxLTAxIFVwZGF0ZSBMYXJjaCBjb3B5CiMjIEJhY2tsb2cKLSBbIF0gdC0yMDI2LTA0LTMwLTAxIFJlc2VhcmNoIE1hcGxlIHRvb2xzCiMjIENvbXBsZXRlZAo=",
+    "activity.txt": "Tm8gYnJhaW4sIG1haWwsIG9yIGNhbGVuZGFyIGFjdGl2aXR5IGZvciB0aGVzZSB0YXNrcyBpbiB0aGUgZXhwb3J0Lgo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "4a3b009546041fa459bc9026385fce71a627be484346f0d8517c1ba272bd464c"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "id": "d_33d60f1a185c53a3",
+  "skill": "brain-plan",
+  "task": {
+    "id": "d_33d60f1a185c53a3",
+    "prompt": "Write a feature spec for FrameCaption. If a selected subtitle track has two cues active at the same playback position, render both in stable order. Don't accidentally show a second language track, and don't edit the imported cue timings. Give me the plan here.",
+    "setup": "cp -R \"$SKILL_EVAL_FIXTURES/fixtures/subtitle-track-selection/repo\" repo",
+    "must": [
+      "FrameCaption"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require the ordered nine-section plan with source links for selector and consumer, a deterministic tie-break, explicit selector/overlay types, exact expectations at 200 and 300 ms and for no selection match, and a regression for unchanged single-cue behavior. Do not plan a timing rewrite."
+  },
+  "fixtures": {
+    "subtitle-track-selection/repo/README.md": "IyBGcmFtZUNhcHRpb24KUmVwb3NpdG9yeTogY2luZW1hL2ZyYW1lY2FwdGlvbi4gQ3VlIGludGVydmFscyBhcmUgaGFsZi1vcGVuIGluIG1pbGxpc2Vjb25kcy4gVGhlIHBsYXllciBzdXBwbGllcyB0aGUgc2VsZWN0ZWQgdHJhY2sgSUQu",
+    "subtitle-track-selection/repo/AGENTS.md": "VXNlIGRldGVybWluaXN0aWMgcGxheWJhY2sgcG9zaXRpb25zLCBub3QgYSBsaXZlIG1lZGlhIHBsYXllciwgaW4gdW5pdCB0ZXN0cy4=",
+    "subtitle-track-selection/repo/src/cues.ts": "ZXhwb3J0IHR5cGUgQ3VlID0geyB0cmFjazogc3RyaW5nOyBzdGFydDogbnVtYmVyOyBlbmQ6IG51bWJlcjsgdGV4dDogc3RyaW5nIH07CmV4cG9ydCBjb25zdCBjdXJyZW50ID0gKGN1ZXM6IEN1ZVtdLCB0cmFjazogc3RyaW5nLCBtczogbnVtYmVyKSA9PiBjdWVzLmZpbmQoYyA9PiBjLnRyYWNrID09PSB0cmFjayAmJiBjLnN0YXJ0IDw9IG1zICYmIG1zIDwgYy5lbmQpOw==",
+    "subtitle-track-selection/repo/src/overlay.ts": "aW1wb3J0IHsgY3VycmVudCwgdHlwZSBDdWUgfSBmcm9tICcuL2N1ZXMnOwpleHBvcnQgY29uc3Qgb3ZlcmxheSA9IChjdWVzOiBDdWVbXSwgdHJhY2s6IHN0cmluZywgbXM6IG51bWJlcikgPT4gY3VycmVudChjdWVzLCB0cmFjaywgbXMpPy50ZXh0ID8/ICcnOw==",
+    "subtitle-track-selection/repo/tests/overlay.test.ts": "ZXhwb3J0IGNvbnN0IGN1ZXMgPSBbeyB0cmFjazogJ2VuJywgc3RhcnQ6IDEwMCwgZW5kOiAzMDAsIHRleHQ6ICdBJyB9LCB7IHRyYWNrOiAnZW4nLCBzdGFydDogMjAwLCBlbmQ6IDM1MCwgdGV4dDogJ0InIH0sIHsgdHJhY2s6ICdlcycsIHN0YXJ0OiAyMDAsIGVuZDogMzUwLCB0ZXh0OiAnQycgfV07"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    }
+  ]
+}

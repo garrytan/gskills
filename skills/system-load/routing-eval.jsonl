@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/system-load. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"check cpu and memory before I start the video encode","expected_skill":"system-load"}
+{"intent":"is the machine busy right now? everything feels slow","expected_skill":"system-load"}
+{"intent":"what's using the cpu on this box","expected_skill":"system-load"}
+{"intent":"make the backfill wait until the machine is free","expected_skill":"system-load"}
+{"intent":"summarize this article about electric cars","expected_skill":null}

@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/resolve-dont-report-gaps. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"stop flagging the missing channel ID and fix it","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"you keep warning about the same stale setting, just fix it","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"just look up the folder ID yourself","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"fix the gap instead of reporting it again","expected_skill":"resolve-dont-report-gaps"}

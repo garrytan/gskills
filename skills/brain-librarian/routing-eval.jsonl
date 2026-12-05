@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/brain-librarian. Each positive intent contains at least one trigger phrase.
+{"intent":"Run the brain librarian and tell me if there are uncommitted notes.","expected_skill":"brain-librarian"}
+{"intent":"Some pages seem missing from the index; check brain integrity.","expected_skill":"brain-librarian"}
+{"intent":"Look for misfiled pages and anything with an outgrown title.","expected_skill":"brain-librarian"}
+{"intent":"what time is it in Tokyo?","expected_skill":null}

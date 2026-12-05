@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "script": "scripts/score.mjs",
+  "args": [
+    "{input}"
+  ],
+  "input": [
+    "**/batch*.json"
+  ],
+  "exit": [
+    0
+  ],
+  "parsed": {
+    "json": "atoms",
+    "where": "slug"
+  },
+  "about": "It scores one batch of atoms (short ideas saved from sources) and plans keep, rewrite, merge or delete for each. Its input is one JSON file named like batch.json: an array of atoms, each with a unique slug and scores for insight, originality, specificity, voltage, voice and usefulness, each a whole number from 1 to 5, and optionally cluster, source, adds, sensitivity (public, needs-review or private), grounding (verified, opinion, needs-source or unsafe), flags (platitude, fragment, garbled, thin-source, off-topic, unsupported) and overrides (voice, project, provenance). A batch with any invalid atom is refused whole.",
+  "sample": {
+    "batch.json": "[\n  {\n    \"slug\": \"atoms/2026-01-15/claims-clerks\",\n    \"cluster\": \"hidden-labor\",\n    \"source\": \"media/articles/example-source\",\n    \"sensitivity\": \"public\",\n    \"grounding\": \"verified\",\n    \"scores\": {\n      \"insight\": 4,\n      \"originality\": 4,\n      \"specificity\": 5,\n      \"voltage\": 3,\n      \"voice\": 3,\n      \"usefulness\": 4\n    }\n  },\n  {\n    \"slug\": \"atoms/2026-01-15/paperwork-again\",\n    \"cluster\": \"hidden-labor\",\n    \"source\": \"media/articles/another-source\",\n    \"adds\": \"\",\n    \"scores\": {\n      \"insight\": 3,\n      \"originality\": 2,\n      \"specificity\": 3,\n      \"voltage\": 2,\n      \"voice\": 2,\n      \"usefulness\": 2\n    }\n  },\n  {\n    \"slug\": \"atoms/2026-01-16/cake-mix-egg\",\n    \"cluster\": \"effort-and-value\",\n    \"source\": \"media/books/example-book\",\n    \"sensitivity\": \"needs-review\",\n    \"grounding\": \"needs-source\",\n    \"scores\": {\n      \"insight\": 4,\n      \"originality\": 3,\n      \"specificity\": 4,\n      \"voltage\": 4,\n      \"voice\": 3,\n      \"usefulness\": 3\n    }\n  }\n]\n"
+  }
+}

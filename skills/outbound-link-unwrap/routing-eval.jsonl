@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/outbound-link-unwrap. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"use the local path not the link for this note","expected_skill":"outbound-link-unwrap"}
+{"intent":"turn this link into a local file path before you edit it","expected_skill":"outbound-link-unwrap"}
+{"intent":"open this github link in my checkout","expected_skill":"outbound-link-unwrap"}
+{"intent":"the editor got a url instead of a path, fix it","expected_skill":"outbound-link-unwrap"}

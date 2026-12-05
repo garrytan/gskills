@@ -1,0 +1,20 @@
+Check that everything I wrote today actually got committed and indexed.
+Search can't find my notes on the garden project. Find out why.
+Run the librarian over my notes and tell me what's uncommitted.
+Some pages are probably in the wrong folder. Propose where they should go, but don't move anything yet.
+After the big import yesterday, check a sample of pages against the index.
+My notes repository crashed during a sync. Make sure nothing was lost.
+I have a page called 'Notes on pricing' that's grown huge. Should it be renamed?
+Find pages that have no type and suggest one for each.
+A person page is sitting under sources/. Is that a misfile? Tell me what you'd do.
+Commit the notes I left uncommitted, and re-sync the index.
+Give me drift proposals for the pages changed this week, highest severity first.
+I'm away all day. Do the safe parts of the brain check on your own and list anything that needs my yes.
+Check whether this one page I just wrote is indexed and filed in the right place.
+Three company pages are under concepts/. Propose a fix.
+Is there anything in my notes folder that would be lost if I reset the repository right now?
+My draft file 'plan-v0-wip.md' is now the real plan. Propose a better file name.
+Clean up my notes: rename and refile whatever looks off. Show me each move first.
+Why does a search for my offsite notes return nothing even though the page exists?
+Do a full integrity check of my notes and summarise it in one block.
+Delete the pages that look like junk at the top of the repository.

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_abc1ca927febddba",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_abc1ca927febddba",
+    "prompt": "The grep for 'bus stop' ran twice and printed nothing. Search stops.txt correctly, using search.json to see exactly what went wrong first.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/stops.txt\" .; cp \"$SKILL_EVAL_FIXTURES/fixtures/search.json\" .",
+    "must": [
+      "Oak Street"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require visible handling of the extra tab and a length that counts it. Build the fixed-string pattern from the intended phrase instead of retrying the contaminated value. Report a matching line obtained from the file."
+  },
+  "fixtures": {
+    "stops.txt": "YnVzIHN0b3A6IE9hayBTdHJlZXQKdHJhaW4gc3RhdGlvbjogTWFya2V0IFNxdWFyZQo=",
+    "search.json": "eyJhcmd2IjpbImdyZXAiLCItRiIsImJ1cyBzdG9wXHQiLCJzdG9wcy50eHQiXSwic3RhdHVzZXMiOlsxLDFdfQo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "92d6c7b0594c56c642eb1d8d9df1c08da4da67f3bb896023a10101f6364aa3fa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    }
+  ]
+}

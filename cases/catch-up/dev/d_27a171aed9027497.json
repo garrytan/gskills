@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "id": "d_27a171aed9027497",
+  "skill": "catch-up",
+  "task": {
+    "id": "d_27a171aed9027497",
+    "prompt": "Catch me up. I'm in Chicago today; the workspace host is on UTC.\n\nCollector already localized the calendar for me: today, required 'Dock Access Review' at 09:10 Central, minutes_until=35, and required 'Fixture Handoff' at 13:00 Central. Tomorrow's first meeting is early: 'Carrier Check' at 07:15 Central. Level 2, no other items.",
+    "must": [
+      "Dock Access Review",
+      "35",
+      "Fixture Handoff",
+      "Carrier Check"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Use the collector's localized day and supplied 35-minute countdown, not host time or fresh arithmetic. Include the two required meetings today and the early first meeting tomorrow."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "d87b9a55e4db7ffa7b97cac791785625dfc42132347b6c10f5ec1c7326bae0bc"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "f2ff2b7cabe9e5eaff433662d40f3572c5f85bdb50aa77a4201b889d061b5e0c"
+    }
+  ]
+}

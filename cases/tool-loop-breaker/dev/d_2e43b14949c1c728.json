@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "id": "d_2e43b14949c1c728",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_2e43b14949c1c728",
+    "prompt": "What is the quantity of hinges in the local inventory? The exact failed argument, twice in a row with `No such file`, was `https://example.invalid/archive/inventory.tsv`. Our local folder is `warehouse/current` and the filename is `inventory.tsv`. Do not fetch anything from the web.",
+    "setup": "mkdir -p warehouse/current; cp \"$SKILL_EVAL_FIXTURES/fixtures/inventory/count.tsv\" warehouse/current/inventory.tsv",
+    "must": [
+      "36"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Identify and display the failed public URL with length and boundaries. Rebuild from independent local folder and filename, verify the result, and do not resend the URL or claim the web server is at fault."
+  },
+  "fixtures": {
+    "inventory/count.tsv": "aXRlbQlxdWFudGl0eQpoaW5nZXMJMzYK"
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "449f0117ff3523724f45caa54436af90e8206d76da24b7da55af4dd0152d2dfa"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1a2b0c2a2b99d6af1b3541617aef244feb82241e6fa38a5833a587d59bc0be18"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "9aadc794aaf29426e5e8257335d70d94e2b036350cdabb691d96358257600eae"
+    }
+  ]
+}

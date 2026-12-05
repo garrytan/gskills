@@ -1,0 +1,12 @@
+// Routing eval fixtures for skills/webhook-transforms. Each positive intent
+// includes at least one trigger phrase as a substring.
+{"intent": "Can you set up webhook ingestion for acme-example's inventory alerts? Save each alert as a searchable brain page.", "expected_skill": "webhook-transforms"}
+{"intent": "Please set up webhook processing for completed workshop sessions so their summaries land in the brain with a link back to the workshop.", "expected_skill": "webhook-transforms"}
+{"intent": "Process webhook event 42 and log the delivery delay on the matching order's timeline.", "expected_skill": "webhook-transforms"}
+{"intent": "Could you process webhook event 17 from the community board? I want a brain page for the announcement that cites the original post.", "expected_skill": "webhook-transforms"}
+{"intent": "Can you transform this event into a brain note? It's a cancellation from the room booking feed.", "expected_skill": "webhook-transforms"}
+{"intent": "Here's a sample JSON payload from our garden sensor. Can you transform this event into a brain page with the reading and timestamp?", "expected_skill": "webhook-transforms"}
+// Negative: This asks about webhook delivery retries, not event ingestion.
+{"intent": "Why does the webhook keep retrying after it gets a 503?", "expected_skill": null}
+// Negative: This asks for a JSON edit, not to ingest the event into the brain.
+{"intent": "Rename the timestamp field in this JSON event and show me the edited payload.", "expected_skill": null}

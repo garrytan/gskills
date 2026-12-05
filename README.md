@@ -1,0 +1,228 @@
+# gskills
+
+gskills is a curated **catalog** (library) of 126 skills for Claude Code and Codex (each AI coding app is a **harness**). **62 skills work standalone** with no database or extra backend; **64 more** unlock if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
+
+Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
+
+## Install
+
+**What you need:**
+
+- Claude Code (`claude`) or Codex (`codex`), or both, on your `PATH` (for the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+**; older versions stay reminder-only).
+- [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 64 brain-backed skills.
+
+For Claude Code:
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --harness claude-code
+```
+
+For Codex:
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --harness codex
+```
+
+To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
+
+Without a configured GBrain, this installs all **62 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 62. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
+
+In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
+
+## Your first 5 minutes (standalone walkthrough)
+
+Start a new Claude Code or Codex session (skills load at session start), then test three things:
+
+1. **Try a real standalone request:**
+   > "Is the Example Museum open on Monday afternoon?" *(or: "Make a QR code for https://example.com using qr-code.")*
+   >
+   > **What you should see:** gskills' local matcher suggests `business-hours-lookup` (or `qr-code`) in the agent's context, alongside the two short standalone pins (`live-state-check` and `tool-loop-breaker`) at the default level 2.
+2. **Try a small-talk counterexample:**
+   > "Thanks!" *(or: "hey")*
+   >
+   > **What you should see:** no task skill is suggested—only the two short pinned habit reminders at levels 1–3.
+3. **Check what is installed:**
+   ```bash
+   gskills doctor               # confirms installed files match the sealed receipt
+   gskills sets                 # shows installed vs. catalog and available-after-link counts
+   gskills check --installed    # verifies all 62 bundled skills against the receipt
+   ```
+4. **Stop or uninstall:**
+   ```bash
+   gskills level 0              # turn off pins and automatic guard lock
+   gskills uninstall --yes      # remove gskills while keeping your own settings and edits
+   ```
+
+[Jobs gskills does today](docs/jobs.md) lists example requests marked **standalone** vs. **requires linked GBrain**. [Install and upgrade](docs/install.md) says what the installer changes and how to upgrade; [Roll back or uninstall](docs/uninstall.md) says how to undo it.
+
+## The creed
+
+Every skill follows seven laws:
+
+1. **Memory first.** Check your own notes before the web, and write back what you learn.
+2. **Act on the reversible without asking.** Ask before you send, spend, delete or publish.
+3. **Every claim cites its source.**
+4. **Gates before output.** Nothing is filed, sent or published until it passes a named check.
+5. **Notice and volunteer.** Say what changed, what is waiting and what the user will need next.
+6. **Never work on another person's identity or private data.**
+7. **Every skill earns its place.** Each skill is tested so the matcher finds it when needed, it serves one of these laws, and it still does its job, or it leaves.
+
+## OpenClaw
+
+gskills can also go on an OpenClaw host. It copies its skills into a folder of its own and adds that folder to the end of OpenClaw's `skills.load.extraDirs`. Before copying, it asks OpenClaw which skills each of its agents has, the default agent included, and leaves out every skill with a name one of them already has, so those agents keep loading the host's own copy. The installer writes the difference between the two copies to a file for you to read. An agent it didn't ask, such as one added after the install, can load gskills' copy of a name it has until the next install moves that copy aside; [Install and upgrade](docs/install.md#openclaw) covers that and one more case. A level above 0 also pins skills in the owner's own conversations through GBrain's OpenClaw skill resolver, and needs a session of their own for each person who messages the agent; [Levels](docs/levels.md#on-openclaw) lists what it needs.
+
+Run it as the user the OpenClaw gateway runs as, with a gskills home of its own:
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills checkout --detach <commit>
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>
+```
+
+The second line puts the checkout at the release's commit, since the installer code comes from the checkout you run. Then set the same `GSKILLS_HOME` in the gateway's environment, as the installer tells you. Add `--config-plan` to see the one change it would make to OpenClaw's config instead of making it. If GBrain's OpenClaw skill resolver plugin is installed, you need GBrain 0.60.774.0 or newer, and the installer rebuilds the resolver's index at the end. It never creates a brain, turns the resolver on or restarts the gateway.
+
+On a host that already has hundreds of skills, the resolver suggests a gskills skill far less often than it does on its own; the [bench's OpenClaw section](bench/README.md#openclaw) has the numbers. OpenClaw loads the extra folder as it is, outside any check a host runs on skills it adds to its own folders, so a named release with `--expect-commit` is the way to install: [Install and upgrade](docs/install.md#openclaw) says why and what else changes.
+
+## Levels
+
+The level decides how much the agent does without being asked. The default is 2. The table describes a linked install. Standalone keeps the live-source check and tool retry limit, but does not run the clock/calendar skill or the built-in session briefs.
+
+| Level | Name | What the agent does on its own |
+|---|---|---|
+| 0 | quiet | No pinned skills and no brief: skills run when you ask for them, or when GBrain's resolver suggests one. |
+| 1 | assist | Reads the clock and your calendar before it says anything about time, stops retrying a tool call that failed twice the same way, and checks the live source before it tells you to act on a digest. |
+| 2 | proactive | Adds a brief at the start of each session: who is waiting on you, today's calendar, promises coming due and what changed, with draft replies offered. It drafts and never sends. |
+| 3 | chief of staff | Adds a check of your task list, a triage of who is waiting in your inbox and, with the comms set, a Slack digest, at the start of each session. |
+
+At levels 1 to 3, gskills reminds the agent on every message to ask you before it sends, spends, deletes or publishes anything. At levels 2 and 3 the reminder is sent even when none of gskills' pinned skills is installed. At level 1 it travels with the pinned skills, so it is missing if none of them is installed, for example because another source already provides skills with the same names. Change the level with `gskills level <0-3>`. [Levels](docs/levels.md) explains what each one changes.
+
+At levels 2 and 3, gskills also turns that reminder into a lock on **Claude Code 2.1.332+** and **Codex 0.172.0+** (older harness versions keep the reminder only until you update and run `gskills guard sync`). A short list of MCP tools that send, spend, delete or publish, such as `send_email` or `create_refund`, stops and asks you before it runs, through the harness's own permission prompt. Drafts, labels and brain edits run as before. A run with nobody there to answer, like `claude -p` or `codex exec`, has the call refused instead:
+
+```bash
+gskills guard                                # see lock status, guarded tools and gaps
+gskills guard lock my_send_tool              # make another MCP tool ask first
+gskills guard allow send_email               # stop one tool asking (or codex:<server>/<tool>)
+```
+
+[The guard](docs/guard.md) explains the lock, exceptions and lock-retry behavior.
+
+## What gets installed
+
+With GBrain configured, a plain `install.mjs` run installs the default set: the skills listed under `default` in [sets.json](sets.json). Every other skill is in an optional set that you add on purpose, so the agent only sees skills you chose. The more skills an agent can pick from, the more often it picks the wrong one, so the linked default set stays small. Without GBrain the installer selects the standalone skills across all sets instead.
+
+`gskills sets` lists every set with what it is for. Each set's skills and its one-line description live in [sets.json](sets.json), the one place a set is described.
+
+```bash
+gskills sets               # every set, what it is for, how many skills, and whether it is installed
+gskills add <set>          # install an optional set
+gskills remove <set>       # remove it again
+./install.mjs --set <set>  # or add a set while installing, from your gskills checkout; --all installs every set
+```
+
+The sets you added stay added when you upgrade, and new skills in those sets arrive with the upgrade. Removing a set never deletes a skill you edited: it stops and asks, the same way an upgrade does. `gskills rollback` undoes the last install, add or remove.
+
+The [skill catalog](docs/catalog.md) lists every skill with what it does, its set and whether it acts without being asked. [Sets](docs/sets.md) has more on adding and removing them.
+
+## Featured linked-GBrain skills
+
+Once you link [GBrain](https://github.com/garrytan/gbrain) (`gskills link-brain`), both ship in the `default` set (see [Jobs gskills does today](docs/jobs.md#featured-skills) for example prompts and requirements). On a harness that already loads GBrain's older bundled `book-mirror` (v0.5.0) — including Claude Code while GBrain's plugin still includes it — the installer keeps that existing copy and skips gskills' v0.7.0 copy until GBrain retires it (see [Install and upgrade](docs/install.md)); `brainstorm-lsd` and `book-mirror-synthesis` install immediately on linked installs:
+
+- **[book-mirror](skills/book-mirror/SKILL.md)** *(paired with [book-mirror-synthesis](skills/book-mirror-synthesis/SKILL.md))*: Turn an EPUB or PDF you own into a personalized chapter-by-chapter mirror grounded in your brain. Each chapter preserves the author's concrete stories and frameworks on one side and reflects parallels from your own notes on the other — observing rather than prescribing, running read-only chapter workers behind one operator-trust write, and extracting 1–5 standalone atoms back into your brain. Follow up with `book-mirror-synthesis` to distill the mirror into a ten-section pattern map.
+- **[brainstorm-lsd](skills/brainstorm-lsd/SKILL.md)**: Lateral Synaptic Drift bisociation across your saved concepts and lived notes. Pairs GBrain's `gbrain lsd` and `gbrain brainstorm` commands — automatically excluding retired underscore atom folders (`atoms/_*`) and supporting owner `holder=self` calibration with cold-start fallback in GBrain 0.60.794.0+ — with five strict kill tests and four pass tests so only surprising, mechanism-backed insights survive.
+
+## Connect your own Gmail, Calendar and Contacts
+
+The briefs at levels 2 and 3 (who is waiting on you, what is on your calendar, which promises are coming due) read your mail and calendar from your brain. GBrain brings them in with its own Google connector. There is no gskills connector and no service in between: you create a Google OAuth app in your own Google Cloud project, GBrain keeps the tokens on your machine (`~/.gbrain/credentials.json`, readable only by you), and it asks Google for read-only access (`gmail.readonly`, `calendar.readonly`, `contacts.readonly`). Nothing gskills does with your mail sends, deletes or changes anything in your Google account. GBrain does process what it imports: its atom extraction, on by default, sends the text of each imported email thread and calendar event, other people's messages included, to the model GBrain uses for extraction, starting with setup's first sync. To keep them out of it, run `gbrain config set cycle.extract_atoms.connector_pages false` before `gbrain google setup`, as [Connect your mail and calendar](docs/mail-and-calendar.md) shows.
+
+Run:
+
+```bash
+gbrain google setup
+```
+
+It prints the Google Cloud steps, opens the consent page, adds the source, runs a first sync and shows your first "who is waiting on you" list. Re-running it is safe. GBrain's [Google connect guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/google-connect.md) has each step, headless machines and more than one account.
+
+**Your tokens stop working after 7 days unless you pick the right app type.** Google expires every token issued to an app whose user type is External and whose publishing status is Testing seven days after you consent ([Google's audience settings](https://support.google.com/cloud/answer/15549945)). Pick one of these when you set up the consent screen:
+
+- **A Google Workspace account:** user type Internal. Tokens don't expire weekly and the app needs no verification.
+- **A personal Gmail account, used only by you:** Google's Personal mode ([setup page](https://console.cloud.google.com/auth/overview/personal)). It only works for the Google account that created it, shows no "unverified app" screen and has no 7-day expiry. You choose it once, when you create the app; an existing app can't be switched to it. GBrain's guide doesn't list it yet.
+- **A personal Gmail account, user type External:** add yourself as a test user, then click **Publish app** on the Audience page. Google then shows a "Google hasn't verified this app" screen when you consent; it is your own app, so click Advanced, then Continue.
+
+If you used Internal or Personal mode, or published the app, tell GBrain so `gbrain doctor` doesn't warn you about a 7-day expiry that won't happen: run `gbrain google setup --consent-state production`, or `gbrain google connect --reauth <your email> --consent-state production` if you already connected.
+
+**The app is yours, so Google's rules for it apply to you.** Google's [API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy) covers every app that reads Google user data, including one only you use. In practice: ask for only the access you need (GBrain asks for the three read-only scopes above), keep the client file to yourself and don't let other people connect their accounts to your app, and don't pass the data on to anyone else. Opening the app to other people needs a privacy policy and Google's verification, and Gmail access is a restricted scope with extra requirements.
+
+## How gskills fits with GBrain and gstack
+
+- **[GBrain](https://github.com/garrytan/gbrain)** is the agent's memory and its skill resolver. GBrain 0.60.781.0 ships 76 skills of its own. 50 of them, for running the brain, stay in GBrain; the other 26 are moving into gskills. gskills has 126 skills for the rest of a personal agent's work (when GBrain already provides a skill with the same name, the installer keeps GBrain's copy), and can link to GBrain 0.60.781.0 or newer.
+- **[gstack](https://github.com/garrytan/gstack)** is a set of skills for building software with an agent, also by Garry Tan: planning, code review, QA and shipping. gskills is for everything else. They install side by side, and GBrain's resolver chooses from both. On Claude Code that costs gskills accuracy and shows a skill on more requests that need none; on Codex it costs less (below).
+
+## What the routing bench measured
+
+The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 62-skill standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none—below our target bars of at least 70% and at most 20% (upper 95% bound). Because word matching degrades as more skills compete, naming a skill ("use qr-code") remains the quickest way to invoke a specific skill, and keeping your installed sets focused reduces false triggers.
+
+**Historical measurement boundary:** these numbers were measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (default settings: up to 5 skills per message, gate 0.6) at gskills commit `c3b76aa`, testing that commit's `default` set (54 gskills skills beside 50 GBrain skills) on 664 held-out skill requests and 456 held-out no-skill requests. The current catalog has since grown (126 total skills across all sets, 62 standalone without GBrain; for example, the archived table below reflects `documents` at 5 skills and 71 optional-set skills from `c3b76aa`, not current set sizes). Every archived request and result stays in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), `bun bench/recount.ts` reproduces every number below directly from those archived files, and [bench/README.md](bench/README.md#run-it) explains how to run a fresh measurement on the current tree.
+
+| Setup | Right skill shown | A skill shown when none was needed |
+|---|---|---|
+| Claude Code | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
+| Claude Code with gstack | 312 of 664 (46.9%) | 269 of 456 (59.0%) |
+| Codex | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
+| Codex with gstack | 332 of 664 (50.0%) | 204 of 456 (44.8%) |
+| Bar for the first release | at least 70% | at most 20% (upper 95% bound) |
+
+Claude Code with gstack shows a skill on far more requests that need none than the other setups, likely because GBrain 0.60.765.0 was the first release that follows symlinked skill folders, so the gstack skills its installer links into Claude Code's skills folder are now indexed in that setup; no run isolates this cause.
+
+**What each set costs.** Every set you add gives the resolver more to choose from. Most sets make it get the default set's requests right less often, and most make it show a skill on more requests that need none. Each set below was measured alone on top of the default set, on the same requests, on Claude Code and GBrain 0.60.769.0. Codex without gstack gave the same numbers. The listing column is the bench's estimate of the tokens the set's skill names and descriptions add to Claude Code's own list of installed skills, before Claude Code's limit on that list: past 1% of the model's context window it drops descriptions to fit, so on a 200,000-token window the list stays near 2,000 tokens with or without the sets, and more skills lose their descriptions.
+
+| Set | Skills | Right skill on default-set requests | A skill shown when none was needed | Claude Code listing |
+|---|---|---|---|---|
+| comms | 2 | +0.1 points | -0.4 points | +180 tokens |
+| meetings | 1 | +0.0 points | +0.5 points | +100 tokens |
+| work-habits | 7 | -1.3 points | +0.9 points | +768 tokens |
+| scheduled-jobs | 5 | -0.2 points | +0.3 points | +615 tokens |
+| agent-upkeep | 6 | -0.7 points | +2.2 points | +619 tokens |
+| publishing-checks | 6 | -0.5 points | -0.2 points | +710 tokens |
+| documents | 5 | +0.1 points | +2.5 points | +476 tokens |
+| writing | 8 | -1.4 points | +1.1 points | +777 tokens |
+| exports | 4 | +0.4 points | +2.0 points | +373 tokens |
+| comedy | 1 | +0.3 points | +0.9 points | +90 tokens |
+| media | 6 | -0.7 points | +0.3 points | +611 tokens |
+| coding | 5 | -1.1 points | +1.1 points | +508 tokens |
+| self-host | 7 | -1.3 points | +0.7 points | +740 tokens |
+| video | 4 | -0.5 points | +0.9 points | +425 tokens |
+| events | 4 | -1.0 points | +0.9 points | +428 tokens |
+| **all 15 sets** | **71** | **-6.2 points** (352 to 311 of 664) | **+5.5 points** (202 to 227 of 456) | **+7,418 tokens** (9,599 to 17,017) |
+
+With every set installed, requests for the optional sets' own skills got the right skill 377 of 443 times (85.1%). Each single set changes the net count of either kind of request by at most 11, and flips the result of at most 37 requests of one kind (right to wrong or wrong to right, counted separately); some of those changes could be noise. With every set installed, both costs are larger than noise, measured on the same requests before and after: the 95% interval for the drop in right skills (41 fewer of 664) runs from 4.2 to 8.2 points, and for the rise in skills shown when none was needed (25 more of 456) from 1.1 to 9.9 points. The costs don't add up neatly, so measure your own mix if it matters.
+
+Some caveats. Percentages are rounded against us. 40 of the held-out requests were read while some optional-set skills were being written; they stay in, and leaving them out would make the sets look cheaper. One model family wrote most of the labels. Two readers, GPT-6.2 Sol and Gemini 4 Carbon, then labelled every request without seeing the stored labels, and 128 labels changed where both agreed with each other against the stored one ([amendment 5](bench/PREREG.md#amendment-5-2026-11-23)).
+
+## History and evaluation provenance
+
+This public repository starts at `v1.0.0` as a single clean export from a private development repository. Pre-export gskills commit hashes (such as `c3b76aa`, `b4da61e`, and `4301af5`) and development pull-request numbers recorded in archived [bench/](bench/README.md) and [cases/](cases/README.md) artifacts are historical provenance labels from that build history rather than commits or pull requests in this public repository (upstream dependency pins such as gstack `50cc296` belong to their own public repositories).
+
+- **What you can verify directly here:** `bun bench/recount.ts` reproduces every routing table above directly from [bench/results/](bench/results/), `node tools/cases/recount-phase1.mjs --check` verifies Phase 1's aggregate decisions, verdict receipts, and log hash-chain linkage in [cases/phase1-results/](cases/phase1-results/), and [bench/README.md](bench/README.md#run-it) explains how to run a fresh measurement on the current tree.
+- **What cannot be replayed verbatim from this export:** pre-export commits, 60 historical benchmark rows removed before launch (32 held-out rows and 28 development rows, [amendment 21](bench/PREREG.md#amendment-21-2026-11-28)), unmerged Phase 1 candidate branches, and sealed evaluation sets are not in this repository.
+- **Paid linked-GBrain picker checkpoint:** the tables above show the offline word-matching baseline. In a separate archived checkpoint on linked GBrain `0.60.794.0`, the optional **paid** model picker passed both the 70% and 20% routing bars across all four setups on both default and all-sets installs ([checkpoint-794-picker](bench/results/checkpoint-794-picker/summary.md), [checkpoint-794-picker-all-sets](bench/results/checkpoint-794-picker-all-sets/summary.md), [amendment 22](bench/PREREG.md#amendment-22-2026-12-02)); that run tested the paid linked-GBrain picker on an earlier candidate, not the free offline standalone default.
+
+## Docs
+
+- [Jobs gskills does today](docs/jobs.md)
+- [Install and upgrade](docs/install.md)
+- [Levels](docs/levels.md)
+- [Sets](docs/sets.md)
+- [Skill catalog](docs/catalog.md)
+- [Connect your mail and calendar](docs/mail-and-calendar.md)
+- [Which skills the agent sees, and why](docs/skill-resolver.md)
+- [Roll back or uninstall](docs/uninstall.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Every docs page, with what each covers](docs/README.md)
+
+## Project
+
+- [CHANGELOG.md](CHANGELOG.md): what changed.
+- [SECURITY.md](SECURITY.md): how to report a security problem.
+- [CONTRIBUTING.md](CONTRIBUTING.md): outside contributions are closed for the first release.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE) (MIT).

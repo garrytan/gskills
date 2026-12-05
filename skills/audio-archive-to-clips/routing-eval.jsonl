@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/audio-archive-to-clips. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"turn my recordings into clips: I have 80 episodes of my podcast and want a short-video series","expected_skill":"audio-archive-to-clips"}
+{"intent":"find clips in my podcast archive that would work as 60-second videos","expected_skill":"audio-archive-to-clips"}
+{"intent":"cut my talks into short videos, the recordings are in ~/talks","expected_skill":"audio-archive-to-clips"}
+{"intent":"pull clip-worthy moments from these lectures I gave with exact start and end times","expected_skill":"audio-archive-to-clips"}
+{"intent":"what's the best video length for short clips on social media","expected_skill":null}

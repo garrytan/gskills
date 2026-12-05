@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_4cd71e5441fcad47",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_4cd71e5441fcad47",
+    "prompt": "I approved the Magnolia trial and page saves in this session. Plan commits for 47 new pages without making a commit per input file. Name Magnolia.",
+    "must": [
+      "Magnolia"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Use page batches of 10–20, with a feasible split such as 16/16/15. Set each successfully written file to written with its page path, and avoid another blanket save prompt under unchanged consent."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+    }
+  ]
+}

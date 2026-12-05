@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/analysis-pdf-replication-appendix. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"add a replication appendix to the churn memo before it goes to the team","expected_skill":"analysis-pdf-replication-appendix"}
+{"intent":"make this analysis reproducible, someone else needs to rerun the signup numbers next quarter","expected_skill":"analysis-pdf-replication-appendix"}
+{"intent":"add the queries to the memo so the counts can be checked","expected_skill":"analysis-pdf-replication-appendix"}
+{"intent":"how would someone rebuild these numbers from the raw export","expected_skill":"analysis-pdf-replication-appendix"}
+{"intent":"what's the difference between a median and a mean","expected_skill":null}

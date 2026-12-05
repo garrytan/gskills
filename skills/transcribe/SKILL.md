@@ -1,0 +1,102 @@
+---
+name: transcribe
+version: 1.0.0
+description: |
+  Transcribe an audio or video file the user has (a call, an interview, a
+  lecture, a podcast episode they saved) into timestamped Markdown with
+  speaker labels. AssemblyAI by default, Deepgram or Groq Whisper as options.
+  Checks the length first, caps each run, and uploads nothing until the user
+  agrees to send that file to that service. Never downloads anyone's media.
+triggers:
+  - "transcribe this recording"
+  - "transcribe the audio"
+  - "speaker labels"
+  - "who said what in this recording"
+  - "diarize"
+  - "turn this interview into text"
+tools:
+  - exec
+  - read
+  - write
+mutating: false
+proactive: on-request
+env:
+  - ASSEMBLYAI_API_KEY
+  - DEEPGRAM_API_KEY
+  - GROQ_API_KEY
+---
+
+# Transcribe a recording
+
+Turn a recording the user already has into text they can search, quote and
+file. For a quick voice note to file as-is, `voice-note-ingest` already does
+the whole job; use this skill for longer recordings, several speakers, or
+when the user wants the transcript itself.
+
+## Before anything is uploaded
+
+Transcription sends the recording to an outside service. Two checks come
+first, every time:
+
+1. **Is it theirs to send?** The user's own calls, meetings they were in and
+   media they saved are fine. Ask before uploading anything private (a
+   medical, legal or money conversation, a private one-to-one, anything marked
+   private) and say which service it would go to. If the user says no, stop.
+2. **Is it a file?** The script takes a file on this computer. It does not
+   take links and does not download from YouTube, social sites or anywhere
+   else; if the user has only a link, ask them for the file.
+
+## Run it
+
+```bash
+node skills/transcribe/scripts/transcribe.mjs interview.m4a --speakers 2
+node skills/transcribe/scripts/transcribe.mjs interview.m4a --speakers 2 --yes --title "Interview with the supplier" --out transcripts/supplier-interview.md
+```
+
+The first run uploads nothing. It reads the length with `ffprobe` and prints
+the plan (service, minutes, file) with exit 4. Show the plan to the user, and
+rerun with `--yes` once they agree. A paid call is never retried.
+
+| Option | Meaning |
+|---|---|
+| `--engine` | `assemblyai` (default: speaker labels, long files), `deepgram` (speaker labels, good for two-person calls), `groq` (Whisper; cleanest single-speaker text, no speaker labels) |
+| `--speakers N` | how many people talk; the single biggest help for correct labels |
+| `--title`, `--out` | page title and output file (otherwise Markdown goes to standard output) |
+| `--segments` | also save every segment with its start and end time as JSON, for `audio-archive-to-clips` |
+| `--language` | language code such as `en` or `es`; otherwise detected |
+| `--max-minutes` | refuse longer recordings (default 180); raise only when the user agrees |
+
+Files that aren't compact audio, or are over 24 MB, are converted to mono
+16 kHz MP3 with `ffmpeg` first, in a temporary folder that is removed after.
+
+Exit codes: 0 done; 3 done with a warning to read; 4 waiting for the user's
+yes; 1 failed; 2 usage.
+
+## Check the speaker labels
+
+The output looks like:
+
+```markdown
+**[0:00] Speaker A:** Thanks for making the time.
+
+**[0:04] Speaker B:** Happy to. Where do you want to start?
+```
+
+Before quoting anyone:
+
+- If the run warns that it found fewer speakers than expected, the labels are
+  merged. Don't attribute quotes from it; rerun with the right `--speakers`,
+  or say the attribution is uncertain.
+- Map "Speaker A" to a name only from evidence in the recording: someone
+  introduces themself, the host is the one asking the questions, a name is
+  said in reply. Write the mapping at the top of the page and say how you
+  know. If you can't tell, leave the letters.
+- Names of people and places are where speech recognition fails most. Check
+  proper nouns against what the user knows, and run `phonetic-name-guard`
+  before making a page for anyone named only in the transcript.
+
+## After transcription
+
+Save the full timestamped transcript as its own page or file, then write any
+summary on top of it, so every quote can be traced to a timestamp. Hand the
+transcript to `media-enrichment` for a page worth reading.

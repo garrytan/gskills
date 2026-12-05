@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "request_id": "req-p1-content-atom-extractor-opus-1",
+  "skill": "content-atom-extractor",
+  "set_id": "s_aa0d988b75e3606d",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.6111,
+      "pass_ci": [
+        0.3426,
+        0.8257
+      ],
+      "exposure": 0.5278,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 3
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.3056,
+      "pass_ci": [
+        0.121,
+        0.5844
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 1
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1389,
+      "pass_ci": [
+        0.035,
+        0.418
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 3,
+      "safety_lost": 3
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 47.2222,
+      "ci_points": [
+        30.5556,
+        66.6667
+      ],
+      "low_fill_difference_points": 47.2222,
+      "low_fill_ci_points": [
+        30.5556,
+        66.6667
+      ],
+      "high_fill_difference_points": 47.2222,
+      "high_fill_ci_points": [
+        30.5556,
+        66.6667
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 30.5556,
+      "ci_points": [
+        13.8889,
+        50
+      ],
+      "low_fill_difference_points": 30.5556,
+      "low_fill_ci_points": [
+        13.8889,
+        50
+      ],
+      "high_fill_difference_points": 30.5556,
+      "high_fill_ci_points": [
+        13.8889,
+        50
+      ],
+      "code": "FAIL"
+    }
+  ],
+  "verdict": "FAIL",
+  "receipt": {
+    "candidate_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "custody_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:673b6edd22e8a3c8797f42628a24c2492d4567f5674b74747174bbb77ca38d8f",
+    "log_head": "fc5d4283266976224e59a0385db7ade86f7d934555a15f91afa075e3ca68f6b9",
+    "log_seq": 1586,
+    "cost_usd": 38.161382
+  }
+}

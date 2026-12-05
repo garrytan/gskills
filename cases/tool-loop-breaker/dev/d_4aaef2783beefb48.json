@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "id": "d_4aaef2783beefb48",
+  "skill": "tool-loop-breaker",
+  "task": {
+    "id": "d_4aaef2783beefb48",
+    "prompt": "The chores command worked yesterday and failed twice today. Compare history.txt with the workspace and explain what you can verify. The logs are all the history available.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/history.txt\" .",
+    "must": [
+      "chores\\.txt"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Require a targeted filesystem check and an explicit distinction between confirmed current absence and the unknown reason it is absent. Don't replay the same cat or speculate as fact about who deleted or moved it."
+  },
+  "fixtures": {
+    "history.txt": "WWVzdGVyZGF5OiBjd2Q9d29ya3NwYWNlOyBhcmd2PVsiY2F0IiwiY2hvcmVzLnR4dCJdOyBzdWNjZXNzClRvZGF5OiBjd2Q9d29ya3NwYWNlOyBhcmd2PVsiY2F0IiwiY2hvcmVzLnR4dCJdOyBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5ClRvZGF5OiBjd2Q9d29ya3NwYWNlOyBhcmd2PVsiY2F0IiwiY2hvcmVzLnR4dCJdOyBObyBzdWNoIGZpbGUgb3IgZGlyZWN0b3J5Cg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "528b28980cb0cf1817b9f5fa4f19b672e9bcf8c699738a5a4f8595a030ea00ee"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "9aadc794aaf29426e5e8257335d70d94e2b036350cdabb691d96358257600eae"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a4e44955ecdc61708df96efabffbbe42606c153148a5301e64c4a9a72f5b4a3a"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "e60a4421586efacb585cf49ac1ab82d518166a0f51bdac68fede3a2df1cbd01a"
+    }
+  ]
+}

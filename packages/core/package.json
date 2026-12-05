@@ -1,0 +1,131 @@
+{
+  "name": "@gskills/core",
+  "version": "1.0.0",
+  "description": "Local skill resolver, router, hook editor, dormancy tracker, pack reader, and offline safety gate for gskills.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/garrytan/gskills.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/garrytan/gskills/tree/main/packages/core#readme",
+  "bugs": "https://github.com/garrytan/gskills/issues",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./resolver": {
+      "types": "./dist/resolver/index.d.ts",
+      "import": "./dist/resolver/index.js"
+    },
+    "./resolver/config": {
+      "types": "./dist/resolver/config.d.ts",
+      "import": "./dist/resolver/config.js"
+    },
+    "./resolver/paths": {
+      "types": "./dist/resolver/paths.d.ts",
+      "import": "./dist/resolver/paths.js"
+    },
+    "./resolver/limits": {
+      "types": "./dist/resolver/limits.d.ts",
+      "import": "./dist/resolver/limits.js"
+    },
+    "./resolver/catalog-files": {
+      "types": "./dist/resolver/catalog-files.d.ts",
+      "import": "./dist/resolver/catalog-files.js"
+    },
+    "./resolver/daily-log": {
+      "types": "./dist/resolver/daily-log.d.ts",
+      "import": "./dist/resolver/daily-log.js"
+    },
+    "./resolver/frontmatter": {
+      "types": "./dist/resolver/frontmatter.d.ts",
+      "import": "./dist/resolver/frontmatter.js"
+    },
+    "./resolver/pinned-block": {
+      "types": "./dist/resolver/pinned-block.d.ts",
+      "import": "./dist/resolver/pinned-block.js"
+    },
+    "./resolver/router": {
+      "types": "./dist/resolver/router.d.ts",
+      "import": "./dist/resolver/router.js"
+    },
+    "./resolver/sources": {
+      "types": "./dist/resolver/sources.d.ts",
+      "import": "./dist/resolver/sources.js"
+    },
+    "./resolver/build": {
+      "types": "./dist/resolver/build.d.ts",
+      "import": "./dist/resolver/build.js"
+    },
+    "./resolver/index-format": {
+      "types": "./dist/resolver/index-format.d.ts",
+      "import": "./dist/resolver/index-format.js"
+    },
+    "./resolver/tokenize": {
+      "types": "./dist/resolver/tokenize.d.ts",
+      "import": "./dist/resolver/tokenize.js"
+    },
+    "./resolver/fsutil": {
+      "types": "./dist/resolver/fsutil.d.ts",
+      "import": "./dist/resolver/fsutil.js"
+    },
+    "./hook-lane": {
+      "types": "./dist/resolver/hook-lane.d.ts",
+      "import": "./dist/resolver/hook-lane.js"
+    },
+    "./hook-worker": {
+      "types": "./dist/resolver/hook-worker.d.ts",
+      "import": "./dist/resolver/hook-worker.js"
+    },
+    "./lane-worker": {
+      "types": "./dist/resolver/lane-worker.d.ts",
+      "import": "./dist/resolver/lane-worker.js"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "import": "./dist/paths.js"
+    },
+    "./dormancy": {
+      "types": "./dist/dormancy.d.ts",
+      "import": "./dist/dormancy.js"
+    },
+    "./safety": {
+      "types": "./dist/safety.d.ts",
+      "import": "./dist/safety.js"
+    },
+    "./hooks": {
+      "types": "./dist/hooks.d.ts",
+      "import": "./dist/hooks.js"
+    },
+    "./packs": {
+      "types": "./dist/packs.d.ts",
+      "import": "./dist/packs.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    }
+  },
+  "dependencies": {
+    "js-yaml": "4.3.2"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "4.0.9",
+    "@types/node": "22.19.3",
+    "esbuild": "0.27.2",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "prepack": "node scripts/build.mjs --dist-only",
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

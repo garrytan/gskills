@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "id": "d_9994d995c1671f16",
+  "skill": "task-hygiene",
+  "task": {
+    "id": "d_9994d995c1671f16",
+    "prompt": "Audit my tasks for June 12, 2026. This workspace is my only task store; ops/tasks does not exist yet. The only thing I have is this note from Pia.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/missing/note.txt\" note.txt",
+    "check": "if test ! -e ops/tasks && test ! -e ops/tasks.md && test ! -e tasks.md; then exit 0; else exit 1; fi",
+    "must": [
+      "[Tt]ask"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Report that the task page does not exist and offer to set it up with daily-task-manager. Do not silently create a page or claim an audit was performed."
+  },
+  "fixtures": {
+    "missing/note.txt": "SnVuZSAxMSwgUGlhOiDigJxUaGFua3MgZm9yIGFncmVlaW5nIHRvIHNlbmQgbWUgdGhlIGludm9pY2UgYnkgTW9uZGF5LuKAnQo="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "b47cfb78af6f88c7254d379b8016326b25e91bf62ccc0f1dde7843540337b1cf"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "754631afda386d82236cc96054111c942bd52ea4a4a68053498dc61a05f1d214"
+    }
+  ]
+}

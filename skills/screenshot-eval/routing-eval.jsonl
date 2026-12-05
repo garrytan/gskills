@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/screenshot-eval. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"rate this chart before I post it on LinkedIn, it's growth.png","expected_skill":"screenshot-eval"}
+{"intent":"is this image ready to post? the map of our delivery zones","expected_skill":"screenshot-eval"}
+{"intent":"score this infographic on readability and whether it works without the caption","expected_skill":"screenshot-eval"}
+{"intent":"will this graphic work on social or is the text too small","expected_skill":"screenshot-eval"}
+{"intent":"what image size does Instagram use for portrait posts","expected_skill":null}

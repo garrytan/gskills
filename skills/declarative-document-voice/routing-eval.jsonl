@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/declarative-document-voice. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"state the findings first","expected_skill":"declarative-document-voice"}
+{"intent":"stop narrating your process","expected_skill":"declarative-document-voice"}
+{"intent":"put the method in a methodology section","expected_skill":"declarative-document-voice"}
+{"intent":"make this report declarative","expected_skill":"declarative-document-voice"}
+{"intent":"open with the conclusions and move the procedure to the end","expected_skill":"declarative-document-voice"}
+{"intent":"this reads like a diary, make it a decision memo","expected_skill":"declarative-document-voice"}
+{"intent":"convert 30 celsius to fahrenheit","expected_skill":null}

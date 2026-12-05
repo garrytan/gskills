@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/audience-track-planning. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"plan the conference tracks","expected_skill":"audience-track-planning"}
+{"intent":"group these talks into tracks","expected_skill":"audience-track-planning"}
+{"intent":"check the schedule for audience clashes","expected_skill":"audience-track-planning"}
+{"intent":"build a room by slot grid for the event","expected_skill":"audience-track-planning"}
+{"intent":"which talks clash for the same audience","expected_skill":"audience-track-planning"}
+{"intent":"what's the capital of Australia","expected_skill":null}

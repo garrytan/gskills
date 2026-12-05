@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/live-state-check. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"the digest says I need to answer the venue, is this still open","expected_skill":"live-state-check"}
+{"intent":"has anyone already handled the release question from this morning's summary","expected_skill":"live-state-check"}
+{"intent":"check before you tell me to act on that item from the brief","expected_skill":"live-state-check"}
+{"intent":"is that still waiting on me or was it answered","expected_skill":"live-state-check"}

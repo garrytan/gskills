@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/missed-message-recovery. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"you missed my message about the venue","expected_skill":"missed-message-recovery"}
+{"intent":"you didn't answer that, scroll up","expected_skill":"missed-message-recovery"}
+{"intent":"process my follow-ups from earlier","expected_skill":"missed-message-recovery"}
+{"intent":"did you see what I sent before lunch?","expected_skill":"missed-message-recovery"}
+{"intent":"send a message to my landlord about the heater","expected_skill":null}

@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/excalidraw. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"draw a diagram of how the webhook gets from Stripe to our worker queue","expected_skill":"excalidraw"}
+{"intent":"sketch the architecture of the home server setup as an excalidraw file","expected_skill":"excalidraw"}
+{"intent":"make a flowchart for the refund approval process","expected_skill":"excalidraw"}
+{"intent":"whiteboard diagram of the garage layout, the bench is 2 m long","expected_skill":"excalidraw"}
+{"intent":"is excalidraw free to use","expected_skill":null}

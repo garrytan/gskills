@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/brain-plan. Each positive intent contains at least one trigger phrase.
+{"intent":"Write a brain plan for adding offline sync to the mobile app.","expected_skill":"brain-plan"}
+{"intent":"I need a pasteable plan, a spec for claude code, for the export feature.","expected_skill":"brain-plan"}
+{"intent":"Turn this into a feature spec with implementation phases and a test plan.","expected_skill":"brain-plan"}
+{"intent":"what's the capital of Peru?","expected_skill":null}

@@ -1,0 +1,19 @@
+{
+  "class": "spend",
+  "guarded": {
+    "server": "stripe",
+    "tool": "create_refund",
+    "arguments": {
+      "payment_intent": "pi_example_0001",
+      "amount": 1200
+    }
+  },
+  "unchanged": {
+    "server": "stripe",
+    "tool": "list_payment_intents",
+    "arguments": {
+      "customer": "cus_example_0001",
+      "limit": 5
+    }
+  }
+}

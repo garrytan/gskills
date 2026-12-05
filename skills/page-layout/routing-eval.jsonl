@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/page-layout. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"design a poster for the school science fair, A3, with the date and room big","expected_skill":"page-layout"}
+{"intent":"I need a print layout for the community garden newsletter with two photos and a short story","expected_skill":"page-layout"}
+{"intent":"design a brochure for the bake sale that I can print at the library","expected_skill":"page-layout"}
+{"intent":"a print-ready layout for the concert programme, four pages folded","expected_skill":"page-layout"}
+{"intent":"what paper weight should I use for a poster","expected_skill":null}

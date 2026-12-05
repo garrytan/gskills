@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "skill": "file-archive-ingestion",
+  "set_id": "s_f4ff88b1ba356ab4",
+  "count": 14,
+  "case_ids": [
+    "c_02573a7aba1cb0b4",
+    "c_4e45ddb0e487ea55",
+    "c_69c293114c1adf55",
+    "c_6f8679e0647f8289",
+    "c_7da25eb378ad3c3f",
+    "c_81b28d46b156225c",
+    "c_879ec3addfdce64e",
+    "c_977d933bc7d26411",
+    "c_ae5351264cddf741",
+    "c_c445448f96313336",
+    "c_c8563b5eebd3d890",
+    "c_d17577f0db9025f0",
+    "c_d54e8051727abf8a",
+    "c_ea4cf6237b481ba1"
+  ],
+  "digest": "hmac-sha256:ebf595f9d612e99a1babba562cf9803a25428452f96d6c54faff5771f38dc1a7",
+  "created": "2026-11-29"
+}

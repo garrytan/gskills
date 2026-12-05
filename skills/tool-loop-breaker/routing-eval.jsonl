@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/tool-loop-breaker. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"you ran the same command twice and got the same error, stop retrying","expected_skill":"tool-loop-breaker"}
+{"intent":"stop retrying the same command and show me the exact argument you sent","expected_skill":"tool-loop-breaker"}
+{"intent":"it failed again the same way, what did the tool actually receive","expected_skill":"tool-loop-breaker"}
+{"intent":"you're stuck in a loop on this file write, break out of it","expected_skill":"tool-loop-breaker"}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Grid self-test: clean page</title>
+<link rel="stylesheet" href="FONTS_CSS">
+<link rel="stylesheet" href="grid.css">
+<style>
+@page { size: 6in 8in; margin: 0 }
+body { margin: 0 }
+.page { position: relative; width: 6in; height: 8in; overflow: hidden; background: #fff; color: #111; font-family: "Source Serif 4 Text"; }
+.ta p + p { text-indent: 1em; }
+.cap { font-family: "Inter Text"; font-size: 7pt; line-height: 8pt; }
+.head { font-family: "Source Serif 4 Display"; font-weight: 600; font-size: 20pt; line-height: 24pt; }
+.folio { position: absolute; left: 0.6in; font: 9pt/12pt "Inter Text"; }
+</style></head><body>
+<section class="page" data-grid="grid.json">
+<div class="ta">
+  <h1 class="head sit c1 w1 l1 n4">A clean page that sits on its grid</h1>
+  <div class="c1 w1 l6 n33"><p>This column is set at the body size on the body leading, so every line sits on the baseline grid. The paragraphs follow each other with an indent rather than a space, which keeps the lines of both columns level with one another across the gutter.</p><p>The test text has no meaning beyond the measure it fills; it is here to give the check enough lines to read. Each line holds about six or seven words, which is the measure the column was drawn for.</p></div>
+  <div class="pic c2 f1 h1" data-art><svg viewBox="0 0 10 10" preserveAspectRatio="none"><rect width="10" height="10" fill="#9ab"/></svg></div>
+  <p class="cap sit c2 l13 n3">A caption set smaller, three of its lines to two body lines, so it comes back to the grid every second line.</p>
+  <div class="pic c2 f3 h1" data-art><svg viewBox="0 0 10 10" preserveAspectRatio="none"><rect width="10" height="10" fill="#cba"/></svg></div>
+</div>
+<div class="folio" style="top: calc(GRID_FOLIO_TOP)">7</div>
+</section>
+</body></html>

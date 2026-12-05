@@ -1,0 +1,59 @@
+name: skill runtime
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core (Node ${{ matrix.node }}, Bun ${{ matrix.bun }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - node: 22
+            bun: 1.4.2
+          - node: 24
+            bun: 1.4.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ matrix.bun }}
+      - name: Route the standalone skill catalog without GBrain or installed dependencies
+        run: bun --no-env-file --config=/dev/null test test/standalone
+      - run: npm ci --ignore-scripts
+      - run: node packages/core/scripts/build.mjs --check
+      - run: npm test -w packages/core
+      - run: bun --no-env-file --config=/dev/null test packages/core/test/*.test.mjs
+      - run: node packages/core/scripts/package-smoke.mjs
+      - name: Compare indexes against both GBrain readers
+        if: matrix.node == 24
+        run: |
+          current="$RUNNER_TEMP/current"
+          legacy="$RUNNER_TEMP/legacy"
+          git init -q "$current"
+          git -C "$current" remote add origin https://github.com/garrytan/gbrain.git
+          git -C "$current" sparse-checkout set src/core src/version.ts --skip-checks
+          git -C "$current" fetch --depth=1 --filter=blob:none origin 70d7b1f6f6acd1f6a619a1b235256e35cfcc8dde
+          git -C "$current" checkout --detach FETCH_HEAD
+          git -C "$current" fetch --depth=1 --filter=blob:none origin 54bee78af91a07f14aee87af707d9a72a7592f32
+          git -C "$current" worktree add --detach "$legacy" FETCH_HEAD
+          ln -s "$PWD/node_modules" "$current/node_modules"
+          ln -s "$PWD/node_modules" "$legacy/node_modules"
+          bun --no-env-file --config=/dev/null packages/core/scripts/parity.mjs "$current" "$legacy"

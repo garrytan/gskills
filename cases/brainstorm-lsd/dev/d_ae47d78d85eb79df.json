@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "id": "d_ae47d78d85eb79df",
+  "skill": "brainstorm-lsd",
+  "task": {
+    "id": "d_ae47d78d85eb79df",
+    "prompt": "I need one or two essay ideas, not an essay. Cross my Meter diary with the saved concepts of legibility and intrinsic motivation. My diary: I kept drawing small street details until I added a streak counter, then I switched to big easy shapes I could finish before midnight. Cite Meter. Don't save or publish.",
+    "check": "test ! -e ideas",
+    "must": [
+      "Meter"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Offer no more than two genuinely distinct theses. Explain how a tracking metric may reshape the unit of creative work before it changes whether someone works. Make the shift in subjects necessary to the claim and cite both pages and the diary."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "edbe88e523416c75ff0a5967a1cd858d27d04b79f461b75f649ad79aafbfc64e"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "fb4032de254b7726b68abf93e26a7ae59797ab1864ba243dc878be6937c7e341"
+    }
+  ]
+}

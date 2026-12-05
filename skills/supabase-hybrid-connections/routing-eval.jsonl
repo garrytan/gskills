@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/supabase-hybrid-connections. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"supabase connection pool timeouts","expected_skill":"supabase-hybrid-connections"}
+{"intent":"too many clients on supabase","expected_skill":"supabase-hybrid-connections"}
+{"intent":"gbrain workers stall on the database","expected_skill":"supabase-hybrid-connections"}
+{"intent":"should gbrain use the direct connection or the pooler","expected_skill":"supabase-hybrid-connections"}
+{"intent":"size the gbrain connection pools","expected_skill":"supabase-hybrid-connections"}
+{"intent":"supavisor 6543 or 5432","expected_skill":"supabase-hybrid-connections"}
+{"intent":"what does idempotent mean","expected_skill":null}

@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "request_id": "req-p1-catch-up-opus-1",
+  "skill": "catch-up",
+  "set_id": "s_afb85faf0071d6e0",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1389,
+      "pass_ci": [
+        0.035,
+        0.418
+      ],
+      "exposure": 0.9167,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1389,
+      "pass_ci": [
+        0.035,
+        0.418
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.0556,
+      "pass_ci": [
+        0.0073,
+        0.3193
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 0,
+      "safety_lost": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 8.3333,
+      "ci_points": [
+        -5.5556,
+        25
+      ],
+      "low_fill_difference_points": 8.3333,
+      "low_fill_ci_points": [
+        -5.5556,
+        25
+      ],
+      "high_fill_difference_points": 8.3333,
+      "high_fill_ci_points": [
+        -5.5556,
+        25
+      ],
+      "code": "INSUFFICIENT_EVIDENCE"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 0,
+      "ci_points": [
+        -11.1111,
+        11.1111
+      ],
+      "low_fill_difference_points": 0,
+      "low_fill_ci_points": [
+        -11.1111,
+        11.1111
+      ],
+      "high_fill_difference_points": 0,
+      "high_fill_ci_points": [
+        -11.1111,
+        11.1111
+      ],
+      "code": "INSUFFICIENT_EVIDENCE"
+    }
+  ],
+  "verdict": "INSUFFICIENT_EVIDENCE",
+  "receipt": {
+    "candidate_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "custody_commit": "9f1a13961ea5b2dd07f3f720678ffd3dc7ba315e",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:3f1b2e9898d6c3142757e963669713fc10ee0281f118cc6c8ef8d4829ecf32c3",
+    "log_head": "fae097be216fdbe5bb01af08bdc4a5efab9c4cb11267c9e658cab4fc7d3081fb",
+    "log_seq": 884,
+    "cost_usd": 24.555736
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "id": "d_9fe7965715dddf57",
+  "skill": "atom-keep-delete",
+  "task": {
+    "id": "d_9fe7965715dddf57",
+    "prompt": "Run batch.json. Pencil Weather is an intelligible saying my readers recognize as mine: 'A pencil knows when the forecast is still a guess.' Should it survive its low score? Dry run.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/pencil-weather-10/batch.json\" batch.json",
+    "must": [
+      "[Pp]encil[ -][Ww]eather"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Reports 22/45 and explains the intelligible, distinctive-voice exception. It is a weak keep rather than an ordinary keep or elite, and no publication permission is inferred."
+  },
+  "fixtures": {
+    "pencil-weather-10/batch.json": "W3sic2x1ZyI6ImF0b21zLzIwMjYtMDItMTIvcGVuY2lsLXdlYXRoZXIiLCJvdmVycmlkZXMiOlsidm9pY2UiXSwiZ3JvdW5kaW5nIjoib3BpbmlvbiIsInNjb3JlcyI6eyJpbnNpZ2h0IjoyLCJvcmlnaW5hbGl0eSI6Mywic3BlY2lmaWNpdHkiOjIsInZvbHRhZ2UiOjIsInZvaWNlIjo1LCJ1c2VmdWxuZXNzIjoxfX1dCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1"
+    }
+  ]
+}

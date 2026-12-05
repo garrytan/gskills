@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/idea-miner. Each positive intent contains at least one trigger phrase.
+{"intent":"Idea miner: what could I build from this week's meetings?","expected_skill":"idea-miner"}
+{"intent":"What should I build this week, given the last two days of notes?","expected_skill":"idea-miner"}
+{"intent":"Find automation opportunities and buildable ideas in yesterday's journal.","expected_skill":"idea-miner"}
+{"intent":"thanks, that's all for today","expected_skill":null}

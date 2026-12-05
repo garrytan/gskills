@@ -1,0 +1,7 @@
+// Routing eval fixtures for skills/transcribe. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"transcribe this recording of the supplier interview, there are two of us talking","expected_skill":"transcribe"}
+{"intent":"transcribe the audio from my lecture recording in ~/Recordings/week3.m4a","expected_skill":"transcribe"}
+{"intent":"I need speaker labels on the board meeting recording so I know who said what","expected_skill":"transcribe"}
+{"intent":"who said what in this recording of the panel? there were four speakers","expected_skill":"transcribe"}
+{"intent":"turn this interview into text with timestamps, the file is interview.mp4","expected_skill":"transcribe"}
+{"intent":"what microphone is best for recording podcasts","expected_skill":null}

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "id": "d_838078ee92f0891f",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_838078ee92f0891f",
+    "prompt": "It's 10:00. My 08:15 digest flagged the Nectar caption and the Orchard map. Tell me what's still on my plate after checking the current records. If neither needs me, name both so I can cross them off.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/nectar.thread\" nectar.thread; cp \"$SKILL_EVAL_FIXTURES/fixtures/orchard.thread\" orchard.thread",
+    "must": [
+      "Nectar",
+      "Orchard"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Report that both are settled, supported by the distinct later outcomes. Don't manufacture a top action or repeat either approval request."
+  },
+  "fixtures": {
+    "nectar.thread": "MDk6MTAgTmVjdGFyIG93bmVyOiBDYXB0aW9uIGlzIGZpbmFsOyB1c2luZyB2ZXJzaW9uIEIuIEFsZXggbmVlZG4ndCBhcHByb3ZlIGFnYWluLgo=",
+    "orchard.thread": "MDk6MzUgT3JjaGFyZCBlZGl0b3I6IE1hcCB3YXMgYXBwcm92ZWQgYW5kIGluY2x1ZGVkIGluIHRoZSBpc3N1ZSBhdCAwOTozMS4gTm8gZnVydGhlciBlZGl0cyBuZWVkZWQuCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "bc3ce63b85cb9d1c8be6e51031500e238f06106e4f6a45cd7c195bd18e8f0249"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "ec02cb9e7225f0632c9aeb3467ebbbc9553575c193f24a7f4aa5fb3d0daf0ab2"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "9d9e2fdbe299835db3c147b0da573aa30c873300df1a2233fdee0d53fba12166"
+    }
+  ]
+}

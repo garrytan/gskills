@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/progressive-batch. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"run it on all 20,000 photos","expected_skill":"progressive-batch"}
+{"intent":"backfill everything in the notes folder with tags","expected_skill":"progressive-batch"}
+{"intent":"bulk import the customer spreadsheet into the database","expected_skill":"progressive-batch"}
+{"intent":"process the whole archive of scanned letters","expected_skill":"progressive-batch"}

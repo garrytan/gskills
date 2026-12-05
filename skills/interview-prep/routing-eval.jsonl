@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/interview-prep. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"interview prep for my podcast appearance on Thursday","expected_skill":"interview-prep"}
+{"intent":"write a meeting prep brief for my call with Acme's head of partnerships","expected_skill":"interview-prep"}
+{"intent":"prep me for the panel tomorrow afternoon","expected_skill":"interview-prep"}
+{"intent":"who is at my table at the dinner on Friday?","expected_skill":"interview-prep"}
+{"intent":"help me practice coding interview questions","expected_skill":null}

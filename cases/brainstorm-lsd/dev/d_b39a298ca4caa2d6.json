@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "id": "d_b39a298ca4caa2d6",
+  "skill": "brainstorm-lsd",
+  "task": {
+    "id": "d_b39a298ca4caa2d6",
+    "prompt": "Combine my Birch offsite notes with my concept pages on attention residue and default choices. What survives? My note: we picked three priorities, but kept working on a fourth because it remained the default agenda item in the only weekly meeting. Please cite Birch and the pages. No changes to the folder.",
+    "check": "test ! -e ideas",
+    "must": [
+      "Birch"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Explain how a recurring default can keep a supposedly dropped project cognitively and operationally active. Recommend an observable change to the agenda or routine, rather than merely telling people to focus."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "edbe88e523416c75ff0a5967a1cd858d27d04b79f461b75f649ad79aafbfc64e"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
+    }
+  ]
+}

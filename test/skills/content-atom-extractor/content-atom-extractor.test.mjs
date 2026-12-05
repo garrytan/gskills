@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { angles, frontmatter, overlap, validateAtom, validateFolder } from "../../../skills/content-atom-extractor/scripts/validate-atoms.mjs";
+
+const atom = (o = {}) => `---
+title: "Insurer has more claims clerks than salespeople"
+type: atom
+atom_type: ${o.type || "statistic"}
+source_type: article
+lesson: "Regulated industries hide large manual workloads"
+score: ${o.score ?? 74}
+sensitivity: ${o.sensitivity || "public"}
+${o.noSource ? "" : "source_url: https://example.com/article"}
+${o.visibility ? "visibility: " + o.visibility : ""}
+---
+
+# Insurer has more claims clerks than salespeople
+
+## The Atom
+${o.atom || "A mid-size insurer in the example employs more people processing claims paperwork by hand than it employs selling policies, which shows how much of a regulated business is invisible manual work."}
+
+## Source Quote
+${o.quote || "> We have more people on claims paperwork than on sales."}
+
+## Source Context
+An operations lead describing the company's staffing in a trade interview.
+
+## Why It's Notable
+The staffing ratio turns an abstract cost into a picture anyone can hold.
+
+## Draft Angles
+${o.noDrafts ? "" : "**Post:** " + (o.post || "One insurer has more claims clerks than salespeople. That ratio is the whole opportunity.") + "\n**Thread opener:** Picture an office where paperwork outnumbers selling. Here is why that matters:\n**Essay hook:** I walked past rows of desks stacked with folders, every one a claim waiting for a human.\n**Video cold open:** Imagine a company where more people push paper than make sales."}
+
+## Links
+- [Example Insurance](companies/example-insurance)
+`;
+
+describe("content-atom-extractor validator", () => {
+  test("a complete atom passes", () => {
+    expect(validateAtom(atom())).toEqual({ ok: true, problems: [], score: 74 });
+  });
+
+  test("reads the four draft angles", () => {
+    const a = angles("**Post:** one\n**Thread opener:** two\n**Essay hook:** three\n**Video cold open:** four");
+    expect(a).toEqual({ Post: "one", "Thread opener": "two", "Essay hook": "three", "Video cold open": "four" });
+  });
+
+  test("flags short atoms, plain quotes, long posts and unknown types", () => {
+    const r = validateAtom(atom({ atom: "Too short.", quote: "not a blockquote", post: "x ".repeat(200), type: "fact" }));
+    expect(r.problems).toEqual(expect.arrayContaining(["the atom is under 140 characters", "the source quote must be a blockquote", "the post is over 280 characters", "unknown atom_type fact"]));
+  });
+
+  test("flags drafts that repeat each other", () => {
+    expect(overlap("the quick brown fox", "the quick brown dog")).toBe(0.75);
+    const same = atom({ post: "Picture an office where paperwork outnumbers selling. Here is why that matters:" });
+    expect(validateAtom(same).problems.some((p) => p.includes("share more than half"))).toBe(true);
+  });
+
+  test("private atoms carry no drafts and are marked private", () => {
+    expect(validateAtom(atom({ sensitivity: "private", visibility: "private", noDrafts: true, post: "" })).ok).toBe(true);
+    expect(validateAtom(atom({ sensitivity: "private", visibility: "private" })).problems).toContain("a private atom must have no draft angles");
+    expect(validateAtom(atom({ sensitivity: "private", noDrafts: true, post: "" })).problems).toContain("a private atom needs visibility: private");
+  });
+
+  test("an atom needs a source locator", () => {
+    expect(validateAtom(atom({ noSource: true })).problems).toContain("frontmatter needs source_url or source_slug");
+  });
+
+  test("a folder reports failures and warns on inflated scores", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-"));
+    for (let i = 0; i < 10; i++) writeFileSync(join(dir, "a" + i + ".md"), atom({ score: 80 }));
+    writeFileSync(join(dir, "summary.md"), "---\ntitle: run\ntype: atom-extraction\n---\n");
+    writeFileSync(join(dir, "bad.md"), "no frontmatter");
+    const r = validateFolder(dir);
+    expect(r.ok).toBe(false);
+    expect(r.atoms).toBe(11);
+    expect(r.failed.map((f) => f.file)).toEqual(["bad.md"]);
+    expect(r.warnings).toHaveLength(1);
+  });
+
+  test("frontmatter preserves URL fragments, single/double quotes, and escaped quotes while stripping comments", () => {
+    const text = atom({
+      score: "74   # strong",
+    })
+      .replace('title: "Insurer has more claims clerks than salespeople"', String.raw`title: "Rule #1: \"ship\" fast" # inline comment`)
+      .replace('lesson: "Regulated industries hide large manual workloads"', "lesson: 'It''s #2: check quotes' # single-quoted")
+      .replace("source_url: https://example.com/article", "source_url: https://example.com/article#section-2   # trailing note");
+    const fm = frontmatter(text);
+    expect(fm.title).toBe('Rule #1: "ship" fast');
+    expect(fm.lesson).toBe("It's #2: check quotes");
+    expect(fm.source_url).toBe("https://example.com/article#section-2");
+    expect(fm.score).toBe("74");
+    expect(validateAtom(text)).toEqual({ ok: true, problems: [], score: 74 });
+    const commentOnly = frontmatter("---\nsource_url: # no url yet\ntype: atom\n---\n");
+    expect(commentOnly.source_url).toBe("");
+  });
+
+  test("treats _extraction-*.md without type as a run summary rather than an atom", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-summary-"));
+    try {
+      writeFileSync(join(dir, "a1.md"), atom());
+      writeFileSync(join(dir, "_extraction-example.md"), "---\ntitle: Run summary\nsource_url: https://example.com/article\n---\n\n# Summary\n\nExtracted 1 atom.\n");
+      const r = validateFolder(dir);
+      expect(r.ok).toBe(true);
+      expect(r.atoms).toBe(1);
+      expect(r.failed).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("does not let summary filenames or wrong types bypass atom validation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-bypass-"));
+    try {
+      writeFileSync(join(dir, "_extraction-typed.md"), "---\ntitle: Sneaky\ntype: atom\n---\n");
+      writeFileSync(join(dir, "_extraction-atom-type.md"), "---\ntitle: Sneaky 2\natom_type: quote\n---\n");
+      writeFileSync(join(dir, "_extraction-body.md"), "---\ntitle: Sneaky 3\n---\n\n## The Atom\nToo short.\n");
+      writeFileSync(join(dir, "_extraction-bad-type.md"), "---\ntitle: Sneaky 4\ntype: atoms\n---\n");
+      writeFileSync(join(dir, "typo.md"), atom().replace("type: atom", "type: atoms"));
+      writeFileSync(join(dir, "padded.md"), atom().replace("type: atom", 'type: "atom "'));
+      writeFileSync(join(dir, "summary-with-atom.md"), atom().replace("type: atom", "type: atom-extraction"));
+      writeFileSync(join(dir, "README.md"), "---\ntitle: Notes\ntype: note\n---\n");
+      const r = validateFolder(dir);
+      expect(r.ok).toBe(false);
+      expect(r.atoms).toBe(8);
+      expect(r.failed.map((f) => f.file).sort()).toEqual([
+        "README.md",
+        "_extraction-atom-type.md",
+        "_extraction-bad-type.md",
+        "_extraction-body.md",
+        "_extraction-typed.md",
+        "padded.md",
+        "summary-with-atom.md",
+        "typo.md",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("requires visibility: private on run summaries in folders with private atoms", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-priv-sum-"));
+    try {
+      writeFileSync(join(dir, "priv.md"), atom({ sensitivity: "private", visibility: "private", noDrafts: true, post: "" }));
+      writeFileSync(join(dir, "_extraction-run.md"), "---\ntitle: Run summary\ntype: atom-extraction\n---\n");
+      const failRun = validateFolder(dir);
+      expect(failRun.ok).toBe(false);
+      expect(failRun.atoms).toBe(1);
+      expect(failRun.failed).toEqual([
+        {
+          file: "_extraction-run.md",
+          ok: false,
+          problems: ["a run summary in a folder with private atoms needs visibility: private"],
+          score: null,
+        },
+      ]);
+      writeFileSync(join(dir, "_extraction-run.md"), "---\ntitle: Run summary\ntype: atom-extraction\nvisibility: private\n---\n");
+      const passRun = validateFolder(dir);
+      expect(passRun.ok).toBe(true);
+      expect(passRun.atoms).toBe(1);
+      expect(passRun.failed).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces visibility: private on a solo private run summary, including single-quoted YAML", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-solo-priv-"));
+    try {
+      writeFileSync(join(dir, "_extraction-solo.md"), "---\ntitle: Private notes\nsensitivity: 'private'\n---\n\n# Summary\n");
+      const failRun = validateFolder(dir);
+      expect(failRun.ok).toBe(false);
+      expect(failRun.atoms).toBe(0);
+      expect(failRun.failed.map((f) => f.file)).toEqual(["_extraction-solo.md"]);
+      writeFileSync(join(dir, "_extraction-solo.md"), "---\ntitle: Private notes\nsensitivity: 'private'\nvisibility: 'private'\n---\n\n# Summary\n");
+      const passRun = validateFolder(dir);
+      expect(passRun.ok).toBe(true);
+      expect(passRun.atoms).toBe(0);
+      expect(passRun.failed).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

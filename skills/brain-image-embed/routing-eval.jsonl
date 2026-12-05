@@ -1,0 +1,5 @@
+// Routing eval fixtures for skills/brain-image-embed. Each positive intent contains at least one trigger phrase.
+{"intent":"Embed the screenshot I just sent on the competitor page with good alt text.","expected_skill":"brain-image-embed"}
+{"intent":"Fix the broken images on my trip page.","expected_skill":"brain-image-embed"}
+{"intent":"Make the site-visit photos inline images, an image gallery on the page.","expected_skill":"brain-image-embed"}
+{"intent":"is this photo blurry?","expected_skill":null}

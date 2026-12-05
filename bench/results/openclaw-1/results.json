@@ -1,0 +1,1435 @@
+{
+  "receipt": {
+    "label": "run",
+    "gbrain_version": "0.60.773.0",
+    "gbrain_cli_version": "gbrain 0.60.773.0",
+    "engine": "lib",
+    "counted": true,
+    "not_counted_reason": null,
+    "first": true,
+    "prereg": {
+      "sha256": "128d7a48701eed6ef56205d114b8982d229b7c0b0b655d18ab0d8699772b0d38",
+      "committed_in": "b4da61ed4dced8e71e36fe5fe595c1c304e5644d",
+      "head": "b4da61ed4dced8e71e36fe5fe595c1c304e5644d",
+      "bench_clean": true
+    },
+    "rows": {
+      "count": 1807,
+      "sha256": "0ac18d6e981d78f1e9dc5d8ffcd0ed14a3a186c49e936ec076907959196fa6f9",
+      "files": [
+        {
+          "path": "bench/rows/gbrain.jsonl",
+          "sha256": "e4f03e46afefd5f2d2c1d5fb1a35d83e7bb2754f65f934325c2bd42cc6abaa09"
+        },
+        {
+          "path": "bench/rows/no-skill.jsonl",
+          "sha256": "ee576f3c4a36ec4522cba812a0a73bdcd668ebb67817006c367f2349729b2f89"
+        }
+      ]
+    },
+    "keep": {
+      "path": "/workspace/gskills/coverage/gbrain-skills.json",
+      "sha256": "22a84e0f5fcda6742f02c5e4a24e79a04739d44f73537eb8fef1a6d46a5d194e",
+      "names": 50
+    },
+    "gskills": [
+      "/workspace/gskills/skills"
+    ],
+    "previous": null,
+    "setups_left_out": [
+      {
+        "setup": "claude-code",
+        "reason": "not chosen with --setups"
+      },
+      {
+        "setup": "claude-code+gstack",
+        "reason": "not chosen with --setups"
+      },
+      {
+        "setup": "codex",
+        "reason": "not chosen with --setups"
+      },
+      {
+        "setup": "codex+gstack",
+        "reason": "not chosen with --setups"
+      }
+    ],
+    "sets": {
+      "path": "/workspace/gskills/sets.json",
+      "sha256": "127405e4e2b1299c3c8ceb41540647642d5f0853623cd8216f300e9d4a65de44",
+      "default_size": 54,
+      "with_sets": null
+    },
+    "settings": {
+      "top_k": 5,
+      "top_gate": 0.6,
+      "openclaw": {
+        "top_k": 3,
+        "min_match_strength": "description",
+        "top_gate": 0.6
+      }
+    },
+    "gstack_mode": "installed",
+    "distractors": "/workspace/gskills/bench/distractors/skills"
+  },
+  "setups": [
+    {
+      "setup": "openclaw",
+      "catalogs": [
+        "openclaw-main"
+      ],
+      "catalog_hash": "48ad9f839821083e2f7de25d638604c536c25485d8ac41247d4256fa7572444a",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 0,
+        "project": 0,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 163,
+          "n": 455,
+          "p": 0.35824175824175825,
+          "lo": 0.3155402008920658,
+          "hi": 0.4033169391502629
+        },
+        "noSkill": {
+          "k": 185,
+          "n": 422,
+          "p": 0.43838862559241704,
+          "lo": 0.39181392884860516,
+          "hi": 0.4860748982655833
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 135,
+              "n": 222,
+              "p": 0.6081081081081081,
+              "lo": 0.5425748969077258,
+              "hi": 0.6699635814152884
+            },
+            "noSkill": {
+              "k": 83,
+              "n": 174,
+              "p": 0.47701149425287354,
+              "lo": 0.40409859919759505,
+              "hi": 0.5509175142944458
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 28,
+              "n": 233,
+              "p": 0.12017167381974249,
+              "lo": 0.08446523431634452,
+              "hi": 0.16819939255541605
+            },
+            "noSkill": {
+              "k": 102,
+              "n": 248,
+              "p": 0.4112903225806452,
+              "lo": 0.3518555827442637,
+              "hi": 0.47343132511419556
+            }
+          }
+        },
+        "absent": 35,
+        "medianBlockTokens": 260
+      },
+      "task_list_share": 0.548460661345496,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 163/455 held-out skill rows, under 70%",
+          "block on 185/422 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": null,
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "context-now",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 44,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "exa",
+            "heldout": 1,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 20,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "context-now",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 44,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "exa",
+            "heldout": 1,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 20,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": null
+    },
+    {
+      "setup": "openclaw+crowded",
+      "catalogs": [
+        "openclaw-main"
+      ],
+      "catalog_hash": "8dffa00be347a18886fba02cfefde5ff792a7e9da400d44752c202c30ceed77d",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 0,
+        "project": 0,
+        "distractor": 700
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 73,
+          "n": 455,
+          "p": 0.16043956043956045,
+          "lo": 0.12958089836966463,
+          "hi": 0.1969838789410298
+        },
+        "noSkill": {
+          "k": 37,
+          "n": 422,
+          "p": 0.08767772511848342,
+          "lo": 0.06427865844195568,
+          "hi": 0.11851579993761291
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 62,
+              "n": 222,
+              "p": 0.27927927927927926,
+              "lo": 0.22440075207906038,
+              "hi": 0.3416665213447855
+            },
+            "noSkill": {
+              "k": 25,
+              "n": 174,
+              "p": 0.14367816091954022,
+              "lo": 0.09925149087054001,
+              "hi": 0.20349826825609274
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 11,
+              "n": 233,
+              "p": 0.04721030042918455,
+              "lo": 0.026563022790421286,
+              "hi": 0.0825456567007735
+            },
+            "noSkill": {
+              "k": 12,
+              "n": 248,
+              "p": 0.04838709677419355,
+              "lo": 0.02789306550302135,
+              "hi": 0.08265846541277067
+            }
+          }
+        },
+        "absent": 35,
+        "medianBlockTokens": 267
+      },
+      "task_list_share": 0.548460661345496,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": true,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 73/455 held-out skill rows, under 70%"
+        ]
+      },
+      "wave_gate": null,
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 6,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "context-now",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 44,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "exa",
+            "heldout": 1,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 20,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 6,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "context-now",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 44,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "exa",
+            "heldout": 1,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 20,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": null
+    }
+  ],
+  "with_sets": null
+}

@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/media-enrichment. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a page for this podcast episode, the transcript is in transcripts/ep42.md","expected_skill":"media-enrichment"}
+{"intent":"enrich this transcript of the conference keynote into something I'd actually reread","expected_skill":"media-enrichment"}
+{"intent":"pull the best quotes from this talk, word for word, with timestamps","expected_skill":"media-enrichment"}
+{"intent":"what's worth remembering from this video? I saved the transcript","expected_skill":"media-enrichment"}
+{"intent":"recommend a few good podcasts about history","expected_skill":null}

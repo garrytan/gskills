@@ -1,0 +1,382 @@
+{
+  "skills": {
+    "academic-verify": {
+      "brain_mode": "required"
+    },
+    "analysis-pdf-replication-appendix": {
+      "brain_mode": "none"
+    },
+    "archive-data": {
+      "brain_mode": "required"
+    },
+    "article-enrichment": {
+      "brain_mode": "required"
+    },
+    "ask-user": {
+      "brain_mode": "required"
+    },
+    "atom-keep-delete": {
+      "brain_mode": "required"
+    },
+    "audience-track-planning": {
+      "brain_mode": "none"
+    },
+    "audio-archive-to-clips": {
+      "brain_mode": "required"
+    },
+    "back-catalog-check": {
+      "brain_mode": "required"
+    },
+    "blog-ingest": {
+      "brain_mode": "required"
+    },
+    "book-mirror": {
+      "brain_mode": "required"
+    },
+    "book-mirror-synthesis": {
+      "brain_mode": "required"
+    },
+    "brain-enrichment-pipeline": {
+      "brain_mode": "required"
+    },
+    "brain-export": {
+      "brain_mode": "required"
+    },
+    "brain-image-embed": {
+      "brain_mode": "required"
+    },
+    "brain-librarian": {
+      "brain_mode": "required"
+    },
+    "brain-pdf": {
+      "brain_mode": "required"
+    },
+    "brain-plan": {
+      "brain_mode": "required"
+    },
+    "brain-storage": {
+      "brain_mode": "required"
+    },
+    "brainstorm-lsd": {
+      "brain_mode": "required"
+    },
+    "briefing": {
+      "brain_mode": "required"
+    },
+    "browser-use": {
+      "brain_mode": "none"
+    },
+    "bulk-ingestion": {
+      "brain_mode": "required"
+    },
+    "business-hours-lookup": {
+      "brain_mode": "none"
+    },
+    "catch-up": {
+      "brain_mode": "required"
+    },
+    "citation-gate": {
+      "brain_mode": "none"
+    },
+    "citation-graph-ingest": {
+      "brain_mode": "required"
+    },
+    "code-pr": {
+      "brain_mode": "none"
+    },
+    "codex-gbrain-access": {
+      "brain_mode": "required"
+    },
+    "cold-start": {
+      "brain_mode": "required"
+    },
+    "comedy-punch-up": {
+      "brain_mode": "none"
+    },
+    "comedy-video-skit": {
+      "brain_mode": "none"
+    },
+    "company-brainify": {
+      "brain_mode": "required"
+    },
+    "compendium-export": {
+      "brain_mode": "none"
+    },
+    "compendium-format": {
+      "brain_mode": "none"
+    },
+    "content-atom-extractor": {
+      "brain_mode": "required"
+    },
+    "context-now": {
+      "brain_mode": "required"
+    },
+    "conversation-archive": {
+      "brain_mode": "required"
+    },
+    "cron-doctor": {
+      "brain_mode": "none"
+    },
+    "cron-feedback-loop": {
+      "brain_mode": "none"
+    },
+    "cron-retrofit": {
+      "brain_mode": "none"
+    },
+    "cron-script-first": {
+      "brain_mode": "none"
+    },
+    "cronify": {
+      "brain_mode": "required"
+    },
+    "cross-modal-eval": {
+      "brain_mode": "none"
+    },
+    "daily-task-manager": {
+      "brain_mode": "required"
+    },
+    "daily-task-prep": {
+      "brain_mode": "required"
+    },
+    "declarative-document-voice": {
+      "brain_mode": "none"
+    },
+    "edit-reverse": {
+      "brain_mode": "none"
+    },
+    "eli5-compendium": {
+      "brain_mode": "required"
+    },
+    "essay-review": {
+      "brain_mode": "none"
+    },
+    "exa": {
+      "brain_mode": "required"
+    },
+    "excalidraw": {
+      "brain_mode": "none"
+    },
+    "exec-output-discipline": {
+      "brain_mode": "none"
+    },
+    "fact-check": {
+      "brain_mode": "required"
+    },
+    "fail-improve-loop": {
+      "brain_mode": "none"
+    },
+    "festival-guide": {
+      "brain_mode": "none"
+    },
+    "file-archive-ingestion": {
+      "brain_mode": "required"
+    },
+    "firecrawl": {
+      "brain_mode": "required"
+    },
+    "git-history-scrub": {
+      "brain_mode": "none"
+    },
+    "govuk-style": {
+      "brain_mode": "none"
+    },
+    "hackathon-eval": {
+      "brain_mode": "none"
+    },
+    "idea-miner": {
+      "brain_mode": "required"
+    },
+    "idea-registry": {
+      "brain_mode": "required"
+    },
+    "interview-prep": {
+      "brain_mode": "required"
+    },
+    "launch-positioning-coach": {
+      "brain_mode": "none"
+    },
+    "launch-video": {
+      "brain_mode": "none"
+    },
+    "leadership-confidence-update": {
+      "brain_mode": "none"
+    },
+    "lesson-extractor": {
+      "brain_mode": "required"
+    },
+    "live-state-check": {
+      "brain_mode": "none"
+    },
+    "lyrics-paraphrase": {
+      "brain_mode": "none"
+    },
+    "make-doc": {
+      "brain_mode": "none"
+    },
+    "make-html": {
+      "brain_mode": "none"
+    },
+    "media-enrichment": {
+      "brain_mode": "required"
+    },
+    "meeting-feedback-loop": {
+      "brain_mode": "required"
+    },
+    "meeting-gold-standard": {
+      "brain_mode": "required"
+    },
+    "meeting-ingestion": {
+      "brain_mode": "required"
+    },
+    "meeting-signal-pass": {
+      "brain_mode": "required"
+    },
+    "message-enrichment": {
+      "brain_mode": "required"
+    },
+    "missed-message-recovery": {
+      "brain_mode": "required"
+    },
+    "model-bakeoff": {
+      "brain_mode": "none"
+    },
+    "newsletter-crawler": {
+      "brain_mode": "required"
+    },
+    "outbound-link-unwrap": {
+      "brain_mode": "none"
+    },
+    "page-layout": {
+      "brain_mode": "none"
+    },
+    "pdf-ingest": {
+      "brain_mode": "required"
+    },
+    "perplexity-research": {
+      "brain_mode": "required"
+    },
+    "phonetic-name-guard": {
+      "brain_mode": "required"
+    },
+    "pixel-match": {
+      "brain_mode": "none"
+    },
+    "post-ingestion-enrichment": {
+      "brain_mode": "required"
+    },
+    "precap": {
+      "brain_mode": "none"
+    },
+    "progressive-batch": {
+      "brain_mode": "none"
+    },
+    "qr-code": {
+      "brain_mode": "none"
+    },
+    "quote-card": {
+      "brain_mode": "none"
+    },
+    "recall": {
+      "brain_mode": "required"
+    },
+    "redline-diff": {
+      "brain_mode": "required"
+    },
+    "refactor": {
+      "brain_mode": "none"
+    },
+    "reference-links": {
+      "brain_mode": "none"
+    },
+    "regex-discipline": {
+      "brain_mode": "none"
+    },
+    "render-pdf": {
+      "brain_mode": "none"
+    },
+    "repo-dev": {
+      "brain_mode": "none"
+    },
+    "report-quality-gate": {
+      "brain_mode": "none"
+    },
+    "research-compendium": {
+      "brain_mode": "required"
+    },
+    "resolve-dont-report-gaps": {
+      "brain_mode": "none"
+    },
+    "restore-data": {
+      "brain_mode": "none"
+    },
+    "scratch-space": {
+      "brain_mode": "none"
+    },
+    "screenshot-eval": {
+      "brain_mode": "none"
+    },
+    "single-page-html": {
+      "brain_mode": "none"
+    },
+    "skill-promise-audit": {
+      "brain_mode": "none"
+    },
+    "slack-scan": {
+      "brain_mode": "required"
+    },
+    "stage-interview-prep": {
+      "brain_mode": "required"
+    },
+    "supabase-hybrid-connections": {
+      "brain_mode": "required"
+    },
+    "system-load": {
+      "brain_mode": "none"
+    },
+    "task-hygiene": {
+      "brain_mode": "required"
+    },
+    "techmeme": {
+      "brain_mode": "required"
+    },
+    "tldraw-diagram": {
+      "brain_mode": "none"
+    },
+    "tool-loop-breaker": {
+      "brain_mode": "none"
+    },
+    "transcribe": {
+      "brain_mode": "none"
+    },
+    "tweet-media-analysis": {
+      "brain_mode": "none"
+    },
+    "two-tier-extraction": {
+      "brain_mode": "required"
+    },
+    "upstream-skill-sync": {
+      "brain_mode": "none"
+    },
+    "verify-release": {
+      "brain_mode": "none"
+    },
+    "video-clip": {
+      "brain_mode": "none"
+    },
+    "visual-design-eval": {
+      "brain_mode": "none"
+    },
+    "voice-note-ingest": {
+      "brain_mode": "required"
+    },
+    "web-archive": {
+      "brain_mode": "required"
+    },
+    "web-screenshot": {
+      "brain_mode": "none"
+    },
+    "webhook-transforms": {
+      "brain_mode": "required"
+    }
+  }
+}

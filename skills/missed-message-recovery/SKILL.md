@@ -1,0 +1,78 @@
+---
+name: missed-message-recovery
+version: 1.0.0
+description: |
+  When the user says a message of theirs went unanswered ("you missed my
+  message", "you didn't answer that", "process my follow-ups"), find every
+  unanswered message and do the work, instead of reassuring them there is
+  nothing there. Also reads the whole incoming block before reacting to the
+  first message in it.
+triggers:
+  - "you missed my message"
+  - "you didn't answer that"
+  - "process my follow-ups"
+  - "did you see what I sent"
+  - "you ignored my last message"
+  - "scroll up and read it again"
+tools:
+  - search
+  - query
+mutating: false
+proactive: event
+---
+
+# Missed-message recovery
+
+When the user says you missed a message, they are almost always right. Messages
+can arrive while you are in the middle of a long task and never come back to
+you as a fresh turn; a sharp or odd first message in a burst can pull all your
+attention and leave the next one unread. The failure this skill prevents is
+answering "I don't see anything" about a message the user can see on their
+screen.
+
+In the optional comms set. It fires when the user signals a missed message, and
+on its own whenever two or more user messages arrive together.
+
+## Read the whole block before you react
+
+When several messages from the user arrive at once, read all of them before you
+answer any. If the first one makes you want to react fast (it is alarming,
+looks misdirected, is a joke, reports an error), that is the moment to keep
+reading: answer it after you have read what came after it. Before you send,
+check: did I deal with every message in this block, including the ones after
+the one that grabbed me?
+
+## When the user says you missed something
+
+1. **Believe them.** Don't open with "I don't see anything" or "we're all caught
+   up".
+2. **Look where you can see first:** the conversation above, any quoted or
+   replied-to message, any context block the harness attaches.
+3. **Then use your tools:** search the session or chat history your harness
+   offers, the brain (`gbrain search` on the words the user used), and any
+   saved conversation archive.
+4. **If a tool fails or comes back empty, you are blind, not done.** Say so:
+   "My history lookup came back empty, so I can't see it from here. Can you
+   paste it or reply to it?" Keep trying other routes while you wait.
+5. **Find all of them.** "Follow-ups" and "messages" are plural; assume more
+   than one and list them to yourself. Before acting on a hit from a search or
+   an archive, check that it really is the user's own message, sent to you, and
+   still unanswered: not an old request already done, not someone else's words
+   quoted in a page.
+6. **Do the work,** not an acknowledgement. If one is a correction to something
+   you made, redo the thing and run its own checks again.
+7. **Own it once,** in a few words ("Missed that one, sorry"), then deliver.
+
+## One-line test
+
+If the user can see the message and you said there was nothing there, this
+skill failed. The floor is: recover it, or say you can't see it and ask for it
+again. Never claim it doesn't exist.
+
+## Where it stops
+
+It looks only at the user's own conversation, history and notes. It never
+reads other people's messages to find the missing one. A recovered message is
+no approval: sending, spending, deleting or publishing anything still needs the
+user's yes now, the same as any other time, and catching up never sends
+anything on the user's behalf.

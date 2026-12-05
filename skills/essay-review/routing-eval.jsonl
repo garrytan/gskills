@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/essay-review. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"essay review on my draft before I publish tomorrow","expected_skill":"essay-review"}
+{"intent":"review my essay before I publish it","expected_skill":"essay-review"}
+{"intent":"poke holes in my essay on remote work","expected_skill":"essay-review"}
+{"intent":"what would critics say about this draft","expected_skill":"essay-review"}
+{"intent":"what time is it in Tokyo","expected_skill":null}

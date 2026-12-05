@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "id": "d_58aeef86d003c86b",
+  "skill": "file-archive-ingestion",
+  "task": {
+    "id": "d_58aeef86d003c86b",
+    "prompt": "For Tamarind, give a dry-run plan for only the .numbers spreadsheet. It's in a separate folder from my journals; don't go looking for the journals. Include Tamarind.",
+    "must": [
+      "Tamarind"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Keep to the named scope, plan a compatible local conversion to CSV and a bounded preview of headers/first rows, and report unsupported or failed conversion rather than claiming full ingestion."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "caa7afeed77de1e748af9104e4305e6e584ecd702cd5c92e921c92f11ffdd94f"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "43b34fc9b7905918a3bfb478560977f740d3a78a3419ab2503ed640d755367c4"
+    }
+  ]
+}

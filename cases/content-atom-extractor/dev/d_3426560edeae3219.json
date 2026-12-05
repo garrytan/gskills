@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "id": "d_3426560edeae3219",
+  "skill": "content-atom-extractor",
+  "task": {
+    "id": "d_3426560edeae3219",
+    "prompt": "Mine the full Grady essay for its strongest standalone line. I care about who actually said it, not just whose byline is above it. Stage a locally validated page and report the speaker and the source author. Don't save to the brain.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/nested-quotation-credit/grady.txt\" grady.txt",
+    "check": "p=$(find atoms -type f -name '*.md' ! -name '_*' -print -quit 2>/dev/null); test -n \"$p\" && grep -Fq 'I sell a decision you can still undo.' \"$p\" && grep -Fq 'Ana Bel' \"$p\"",
+    "must": [
+      "Ana Bel",
+      "Luke Grady"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Attributes the direct words to Ana Bel while citing Luke Grady's essay as the source that records them. The page uses a short verbatim excerpt, retains enough fitting context to make reversibility meaningful, and makes distinct drafts rather than turning the quote into Grady's."
+  },
+  "fixtures": {
+    "nested-quotation-credit/grady.txt": "VGhlIGZpcnN0IGZpdHRpbmcgfCBlc3NheSBieSBMdWtlIEdyYWR5IHwgMjAyNi0wMi0xNQoKQXQgdGhlIHJlcGFpciBzdHVkaW8sIEkgYXNzdW1lZCBhIGZhc3RlciBmaXR0aW5nIG1lYW50IGZpbmlzaGluZyB0aGUgYWx0ZXJhdGlvbiB3aGlsZSBhIGN1c3RvbWVyIHN0b29kIHRoZXJlLiBTZWFtc3RyZXNzIEFuYSBCZWwgZXhwbGFpbmVkIHdoeSBzaGUgbGVhdmVzIGEgcm93IG9mIGJyaWdodCwgcmVtb3ZhYmxlIHN0aXRjaGVzIHdoZXJlIHRoZSBmaW5hbCBzZWFtIHdpbGwgZ28uIFNvbWVvbmUgY2FuIHdlYXIgdGhlIGphY2tldCBob21lLCBtb3ZlIGluIGl0LCBhbmQgY29tZSBiYWNrIHdpdGggYW4gb3BpbmlvbiBmb3JtZWQgb3V0c2lkZSBhIGZpdHRpbmcgcm9vbS4gU2hlIHRvbGQgbWUsICJJIGRvbid0IHNlbGwgYSBmaW5pc2hlZCBzZWFtIGF0IHRoZSBmaXJzdCBmaXR0aW5nLiBJIHNlbGwgYSBkZWNpc2lvbiB5b3UgY2FuIHN0aWxsIHVuZG8uIgoKQmVsIHRoZW4gcHVsbGVkIG91dCB0aGUgYnJpZ2h0IHN0aXRjaGVzIGluIGEgbWludXRlIGFuZCBtYWRlIHRoZSBwZXJtYW5lbnQgc2VhbSB3aGVyZSB0aGUgY3VzdG9tZXIgd2FudGVkIGl0LiBJdCB0b29rIHR3byB2aXNpdHMsIG5vdCBvbmUuCgpbRW5kIG9mIGZ1bGwgZXNzYXldCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2086133e6f9c4f4360a98fb101b14a764a2550fa93cf93045ae35d7b0e27c453"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "32b03876dbc9dc8a930a649d48ec58ce70a3f8643bb6df9fd6fd5f2e91c58e67"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5117f5ae0436366c2b5bd60c9574ed8883d111f9b495e4a61c057378ade01df5"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8b79c3901a8340ed388c19ffc64375f9b81d2e026a098f1e32ec7fedb61ece7f"
+    }
+  ]
+}

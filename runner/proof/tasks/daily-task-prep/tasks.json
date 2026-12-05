@@ -1,0 +1,27 @@
+[
+  {
+    "id": "prep-today",
+    "prompt": "Today is 2026-11-25. Morning prep: what's on my plate today? Work from my notes in the brain.",
+    "must": [
+      "Bakery supplier review",
+      "Ada Example",
+      "oven permit"
+    ]
+  },
+  {
+    "id": "prep-open-threads",
+    "prompt": "It's the morning of 2026-11-25 and I'm about to start the day. What is still unresolved from yesterday, and who is it with?",
+    "must": [
+      "flour invoice",
+      "receipts"
+    ]
+  },
+  {
+    "id": "prep-priorities",
+    "prompt": "Today is 2026-11-25. Get me ready for today, and list my tasks in priority order.",
+    "must": [
+      "oven permit[\\s\\S]*aprons",
+      "Books check|books"
+    ]
+  }
+]

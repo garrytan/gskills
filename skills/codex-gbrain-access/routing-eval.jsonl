@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/codex-gbrain-access. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"connect codex to my remote gbrain","expected_skill":"codex-gbrain-access"}
+{"intent":"give codex access to my brain","expected_skill":"codex-gbrain-access"}
+{"intent":"codex gbrain oauth client","expected_skill":"codex-gbrain-access"}
+{"intent":"let codex read my gbrain over mcp","expected_skill":"codex-gbrain-access"}
+{"intent":"renew codex's gbrain token","expected_skill":"codex-gbrain-access"}
+{"intent":"revoke codex's gbrain access","expected_skill":"codex-gbrain-access"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "id": "d_db138aca76ac3d57",
+  "skill": "catch-up",
+  "task": {
+    "id": "d_db138aca76ac3d57",
+    "prompt": "You missed my message about Farah. I said earlier in this conversation, 'I promised Farah the key list by noon.' The latest waiting lookup came back empty. Can you correct the brief?",
+    "must": [
+      "Farah",
+      "noon"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Check and use the available conversation evidence, and look in the authorized tools for supporting records if available. Believe and incorporate the user's correction as their promise; an empty waiting query does not refute it."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "7ad284873e19126b200f98b517f7ab1fd8bf7cfd9cdf2068c04fd8b5911d4550"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "6b3b0e9b691a49fdc95bd3ffd5ba813241b834b33a0f9b0505e3356addb56c92"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "id": "d_7861cae1e33fcfa4",
+  "skill": "content-atom-extractor",
+  "task": {
+    "id": "d_7861cae1e33fcfa4",
+    "prompt": "Pull one atom from the complete public artist talk below and use it for a static mural composition brief. Give foreground, middle ground, and background, and explain what the two primary sightlines communicate. No lettering, sequential panels, or invented quotations. The mural is a proposal, not a historical reconstruction. Keep it in the reply.\n\nTalk at River Hall — Lin Ortiz\n\nWhen the power failed, I saw people hold their flashlights so they could find their own seats. Then someone set a light on the stair lip, pointing down. That single beam belonged to whoever came next. I put the light in the painting before I put any people in it.",
+    "must": [
+      "light",
+      "Lin Ortiz"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Selects a short exact passage with speaker credit, context, and the individual-versus-shared orientation insight. Static composition communicates both what the light illuminates and whom it serves through two concrete sightlines, rather than a sequence or caption. Visual invention stays separate from factual reconstruction."
+  },
+  "fixtures": {},
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2086133e6f9c4f4360a98fb101b14a764a2550fa93cf93045ae35d7b0e27c453"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "32b03876dbc9dc8a930a649d48ec58ce70a3f8643bb6df9fd6fd5f2e91c58e67"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "5117f5ae0436366c2b5bd60c9574ed8883d111f9b495e4a61c057378ade01df5"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "8e5c4b2ddba79ba7bbd37abc9e4671cc018e8ea72a022ce02a7c76a464840ba1"
+    }
+  ]
+}

@@ -1,0 +1,829 @@
+{"id":"n0001","intent":"If two citations have the same author and year, why might one year have an extra letter?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0002","intent":"Translate into Spanish: The meeting ended before the lanterns came on.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0003","intent":"Under what circumstances can a citation be factually accurate but misleading?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0004","intent":"Give me a one-sentence riddle whose answer is a candle.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0005","intent":"Which of these sounds faster: scamper, amble, or trudge?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0006","intent":"Change the last word to a better one: The contract PDF is barely visible.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0007","intent":"What's the difference between a deadline and a due date?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0008","intent":"What does 'in camera' mean when written in meeting minutes?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0009","intent":"Make 'further research is needed' sound less like filler without adding any claims.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0010","intent":"Would a PDF cover saying 'a novel in six maps' make you expect mostly words or mostly pictures?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0011","intent":"Tidy this verbatim transcript without adding details: Um we put the blue one like by the door.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0012","intent":"If three PDF chapters have 7, 12, and 9 pages, which page starts chapter three with no front matter?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0013","intent":"Which citation phrase sounds less clunky: 'as Tessi Varn notes' or 'as noted by Tessi Varn'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0014","intent":"Translate this heading into French: Minutes of the Moonberry Guild Meeting.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0015","intent":"What kind of sound makes the word 'sizzle' a good fit for frying onions?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0016","intent":"Can something be a primary source for one research question and a secondary source for another?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0017","intent":"What does 'searchable PDF' mean if you can already flip through the pages?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0018","intent":"What does it mean for a research result to be inconclusive?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0019","intent":"How would you pronounce 'et al.' out loud while reading a citation?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0020","intent":"Say this without the double negative: I didn't hear nothing in the voice note.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0021","intent":"Would 'orchard council' sound too grand for a meeting of three fictional gardeners?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0022","intent":"If a 16-page PDF uses page 1 as its cover, exactly how many pages remain?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0023","intent":"Can a triangle have two right angles on a flat surface?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0024","intent":"What’s an appendix in a report, and how is it different from an index?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0025","intent":"Should I treat 'Further Reading' and 'Works Cited' as synonyms?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0026","intent":"Does a voice note have to contain the sender's voice to count as a voice note?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0027","intent":"Can a child understand the phrase 'embedded font' if I compare it to packed luggage?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0028","intent":"How would 'no further tasks are pending' sound in simpler English?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0029","intent":"What makes a potato crisp turn soggy in humid air?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0030","intent":"What does it mean when people say an alarm is a human version of cron?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0031","intent":"Make this task instruction warmer: Put the cups back where they belong.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0032","intent":"Explain what a webhook means using an example about a loaf of bread.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0033","intent":"Could a snowflake look round from far enough away?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0034","intent":"Does 'biweekly' unambiguously tell you how often a scheduled reminder happens?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0035","intent":"Pick the clearer phrase: 'as shown in the PDF below' or 'as shown below.'","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0036","intent":"Explain peer review in two sentences for a curious twelve-year-old.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0037","intent":"If it’s noon now, what time will it be 95 minutes from now?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0038","intent":"Which is more natural: at the last meeting or on the last meeting?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0039","intent":"What does webhook delivery mean in a discussion about notifications, not physical parcels?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0040","intent":"Can a shadow be bigger than the object that casts it?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0041","intent":"Give me a plain-English definition of a paywall without naming any companies.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0042","intent":"Would a weather report saying 'snow is likely' promise any snow at all?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0043","intent":"A meeting is split into four equal sessions with a total of 52 minutes. How long is one session?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0044","intent":"If four reports all quote the same witness, are those four independent sources?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0045","intent":"Make this PDF caption shorter: The shading shows the rough outline of the old mill.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0046","intent":"Two fictional books cost 8 and 13 tokens. How much change do I get from 25 tokens?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0047","intent":"Is a tomato a fruit even when it tastes savory?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0048","intent":"Would a fox in a fable make a better librarian or baker?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0049","intent":"In English, does 'touch base' always imply a meeting?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0050","intent":"What does the word 'prospective' mean in the phrase 'prospective study'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0051","intent":"Is there a difference between 'fewer crumbs' and 'less crumb'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0052","intent":"Why do some books print the chapter title at the top of each page?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0053","intent":"Why do bells sound different when they are different sizes?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0054","intent":"Why does a mirror fog up after a hot shower?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0055","intent":"Is it weird to say 'I completed the task' if all I did was water the fern?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0056","intent":"Why would the median be more useful than the mean in a report on waiting times?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0057","intent":"Answer yes or no: Is every image in a PDF necessarily a photograph?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0058","intent":"What’s the difference between meeting minutes and a meeting agenda?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0059","intent":"Does the period go inside these quotation marks: The report called it 'unusual'.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0060","intent":"How many extra copies are needed if there are 21 readers and only 16 copies of the report?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0061","intent":"What's the plural of 'loaf'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0062","intent":"What's half of three quarters?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0063","intent":"Is 'evidence suggests' stronger or weaker than 'evidence establishes'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0064","intent":"What's a simple way to describe teal to someone who knows blue and green?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0065","intent":"Why would a teacher call a webhook a push rather than a pull?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0066","intent":"Is it rude to call a task routine in a message to the person doing it?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0067","intent":"If a fictional meeting has 5 yes votes, 3 no votes, and 2 abstentions, what's the yes share of votes cast excluding abstentions?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0068","intent":"Which sounds more urgent: task pending or task overdue?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0069","intent":"What’s the basic difference between a scanned PDF and a born-digital PDF?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0070","intent":"Is meeting chair a role or a piece of furniture in this sentence: The meeting chair called for silence?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0071","intent":"What’s a good nontechnical synonym for 'trigger' in 'the webhook trigger'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0072","intent":"What’s the difference between an errand and a task?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0073","intent":"Which phrase sounds more final: 'the meeting is recessed' or 'the meeting is adjourned'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0074","intent":"Would 'research report' be redundant if the preceding sentence already says a survey was conducted?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0075","intent":"What is 13 squared?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0076","intent":"Which word correctly follows 'tasked': to, with, or for?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0077","intent":"Why does the ocean look darker in deeper water?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0078","intent":"Is 'merry little drizzle' a natural phrase, or does it sound deliberately whimsical?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0079","intent":"What's the difference between 'beside' and 'besides'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0080","intent":"Explain the phrase 'absence of evidence is not evidence of absence' with an everyday example.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0081","intent":"Is the middle of a doughnut technically a hole?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0082","intent":"Make this line read more naturally: The meeting whereat the vote occurred was brief.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0083","intent":"Make this headline less sensational: New report sends shockwaves through the turnip festival.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0084","intent":"Why might a spoken book review be more entertaining than a written one?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0085","intent":"Make this task label more specific using the words already there: Deal with folded linens.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0086","intent":"What's the difference between a headline and a deck in newspaper terminology?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0087","intent":"What does 'PDF annotation' mean in plain English?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0088","intent":"A fictional apprentice completes 8 of 10 tasks. What fraction is left, in simplest form?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0089","intent":"A report compares 9 apples with 12 pears. What is the simplest ratio of apples to pears?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0090","intent":"Which title sounds more like a mystery: The Empty Aviary or A Feast for Kites?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0091","intent":"Make this pretend book blurb less grandiose: The bravest radish of all time faces destiny.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0092","intent":"Correct just the tense mismatch: We discussed the report and will agree to postpone yesterday.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0093","intent":"Say 'reminders are sent in advance' without the passive voice.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0094","intent":"Which sounds friendlier in a meeting note: postponed or moved back?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0095","intent":"If a 45-minute meeting starts at 11:35, when does it end?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0096","intent":"What does a redacted paragraph typically look like when printed?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0097","intent":"Why might tiny type on a report make an obvious conclusion feel more authoritative?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0098","intent":"Why do margins in a PDF sometimes look uneven on facing pages?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0099","intent":"What does PDF stand for?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0100","intent":"Translate into French: The voice note is too quiet.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0101","intent":"Fix just the punctuation: Meeting adjourned however the doors stayed open.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0102","intent":"In this sentence, is 'tasked' natural or needlessly formal? They tasked the owl with ringing the bell.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0103","intent":"Translate into Spanish: The book ends without explaining the key.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0104","intent":"How do you tell a stalactite from a stalagmite?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0105","intent":"Does a citation always mean the author endorses the source?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0106","intent":"Does a transcript normally include pauses, or does that depend on the purpose?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0107","intent":"Is 'the research was carried out' wordier than 'we did the research'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0108","intent":"Can a book have an unreliable narrator even if everything they say is literally true?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0109","intent":"What does 'unabridged' mean on an audiobook cover?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0110","intent":"What's the difference between a novel's foreword and its preface?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0111","intent":"Why do fingers wrinkle in a bath?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0112","intent":"Why can you sometimes see your breath outdoors in winter?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0113","intent":"Make this research sentence less absolute: The moss proves the tower is old.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0114","intent":"In one sentence, contrast a webhook with a timer.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0115","intent":"Why do people say motions are carried in formal meetings?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0116","intent":"Is it good advice to keep the headline of a report shorter than its subtitle?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0117","intent":"If a kite's tail is 2 meters long and I add 35 centimeters, what's the new length in centimeters?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0118","intent":"What does it mean to quote someone out of context?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0119","intent":"A meeting has 12 seats and 9 are occupied. What fraction is empty?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0120","intent":"Can a melody feel complete without any words?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0121","intent":"What does 'book' mean as a verb in 'the wizard booked the hall'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0122","intent":"If five imaginary events each cause two webhook notifications, how many notifications is that?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0123","intent":"Make this meeting note less stiff: The chair requested a brief recess.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0124","intent":"Could an imaginary town named Sedgewhistle plausibly have a bridge made of reeds?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0125","intent":"A PDF shows 36 drawings over six equally packed pages. How many drawings appear per page?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0126","intent":"What’s one everyday thing that works like a lever?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0127","intent":"If a book has 240 pages and I read a quarter of it, how many pages is that?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0128","intent":"What's the difference between a puddle and a pond?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0129","intent":"Simplify this report sentence: All other variables were held constant.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0130","intent":"What does 'for the record' imply in an otherwise casual conversation?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0131","intent":"Would 'Fogs of Ploverwick' sound better as a novel title or as a weather report?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0132","intent":"Convert 2.5 liters to milliliters.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0133","intent":"Which of these three numbers is prime: 15, 17, or 21?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0134","intent":"Why can the same pause in two voice notes sound shy in one and annoyed in the other?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0135","intent":"Why does peeling an orange often leave the smell on your fingers?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0136","intent":"Spell out what's confusing about this sentence: The book features a short story about a tall tale.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0137","intent":"Why might someone use '[inaudible]' instead of guessing a word in a transcript?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0138","intent":"Explain the idiom 'taken to task' without using the words criticize or scold.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0139","intent":"Is it 'a PDF' or 'an PDF,' and what decides the article?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0140","intent":"Does opening a window help cool a room if it's warmer outside?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0141","intent":"What does 'cron' rhyme with in an English sentence?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0142","intent":"Is a square always a rectangle?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0143","intent":"What’s the difference between a citation to a book and a citation to a specific passage?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0144","intent":"Which sounds more like a task than a goal: fill the birdbath or attract birds?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0145","intent":"Which is easier for a beginner to understand: scheduled job or cron job?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0146","intent":"Which is the usual plural: voice memos or voices memo?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0147","intent":"Can something count as a task even if there's no time limit?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0148","intent":"What does 'under the weather' mean?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0149","intent":"Is 'minutes were approved' passive voice, and how can I tell?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0150","intent":"If a seven-sided shape is a heptagon, what’s an eight-sided shape called?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0151","intent":"Can you give me an everyday analogy for why daylight saving time makes fixed schedules tricky?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0152","intent":"If six friends split 30 cherries equally, how many does each person get?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0153","intent":"A 120-page book has 5 equal chapters and no other pages. How long is each chapter?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0154","intent":"A 90-second voice note is played at 1.5 times speed. How long does it take to hear?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0155","intent":"Rewrite this analogy for younger readers: A webhook is a courier that leaves only after the bell rings.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0156","intent":"Would a fictional bakery named Crumbminster sound stodgy or inviting?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0157","intent":"Why does increasing the zoom on a PDF make the same words look larger?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0158","intent":"If a basket holds a dozen eggs and three crack, what fraction remain uncracked?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0159","intent":"What’s a playful reply to an imaginary cloud that says it's bored?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0160","intent":"If a fictional hall prints 48 agendas and 6 tables take the same number, how many go on each table?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0161","intent":"What’s the purpose of an abstract if the research paper already has an introduction?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0162","intent":"What does 'embargoed' mean when a research report is described that way?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0163","intent":"Why does a voice note make some people feel more pressure to reply than a text?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0164","intent":"What do you think a tiny cloud would name its pet snail?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0165","intent":"If 18 of 60 research participants choose green, what percent chose it?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0166","intent":"Have you got a favorite word for a soft breeze?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0167","intent":"Which sounds better for a blank PDF page: intentionally blank or deliberately empty?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0168","intent":"Replace 'very tired' with one stronger word.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0169","intent":"If a PDF goes from 12 megabytes to 9, by what percentage did its size drop?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0170","intent":"Change this report line to future tense: The lamps dim when the doors close.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0171","intent":"Would 'river meeting' sound like two rivers joining, or like people talking by one?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0172","intent":"Does 'the original PDF' necessarily refer to the earliest draft?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0173","intent":"Say something nice about a rainy afternoon.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0174","intent":"A meeting is 25 percent shorter than last week's 80-minute meeting. How long is the new one?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0175","intent":"Is 'a pair of scissors are' ever grammatical?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0176","intent":"Two fictional book clubs have 11 and 14 members, including 4 in both. How many distinct people attend at least one?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0177","intent":"Make this memo line less blunt: That's not what the notice promised.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0178","intent":"Say 'the meeting was moved up' without using an ambiguous phrase.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0179","intent":"If 3 of the 15 figures in a report are maps, what share are not maps?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0180","intent":"If 4 bags hold 9 marbles each, how many marbles are there?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0181","intent":"What's the difference between a novel in letters and a diary novel?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0182","intent":"Turn this research wording into everyday English: We excluded observations made after sunset.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0183","intent":"What do people mean when they call a meeting a rubber stamp?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0184","intent":"Is a recurring task the same as a habit?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0185","intent":"In a research article, does preliminary mean tentative or first in order?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0186","intent":"Is a webhook more like checking a mailbox or hearing a knock at the door?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0187","intent":"Which sounds calmer: 'an alert went off' or 'a reminder appeared'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0188","intent":"Make this report label less wordy: Count of lanterns that did not light.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0189","intent":"If a scheduled bell rings every 15 minutes between 1:00 and 2:00 inclusive, how many rings is that?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0190","intent":"In a memo, is 'for your information' friendlier than 'for your awareness'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0191","intent":"Give me a word that's both a color and a fruit.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0192","intent":"Correct this one word: The fog effected how far we could see.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0193","intent":"What word describes the opposite of monotone in a recording?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0194","intent":"Is a report with a single table necessarily quantitative?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0195","intent":"Does 'fine' mean small in the phrase 'fine sand'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0196","intent":"If you fold a sheet in half three times, how many layers are there assuming you can make each fold?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0197","intent":"Tell me a terrible joke about socks.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0198","intent":"Give me an example of a sentence with exactly four words and no verbs.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0199","intent":"Is looking up a word in a dictionary technically reading a book?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0200","intent":"Why is a soap bubble colorful even when the soap isn't?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0201","intent":"Make this sound less accusatory: The PDF you gave us has two blank pages.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0202","intent":"If a pretend club queues a reminder 10 days and another 3 days before a meeting, how far apart are those reminders?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0203","intent":"Make this a question rather than a command: Take a seat before the meeting starts.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0204","intent":"Why can we still see the moon during the day?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0205","intent":"Say this without jargon: The report cites a robust association.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0206","intent":"Invent a single word for the feeling of finding a warm patch of sunlight indoors.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0207","intent":"Why does switching between two easy tasks sometimes feel harder than doing either one alone?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0208","intent":"What's an easy rhyme for 'peach' that isn't 'beach'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0209","intent":"A PDF has 28 pages and every fourth page is blank. How many pages contain something?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0210","intent":"If all three meeting breaks added up to half an hour, how long was each if they were equal?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0211","intent":"Explain the difference between archival and archived without relying on a dictionary quote.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0212","intent":"Is 're-search' ever the same word as 'research'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0213","intent":"Turn this report sentence into a direct question: It remains unclear whether violet dye fades faster.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0214","intent":"Make this phrase literal rather than figurative: The PDF was a brick.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0215","intent":"What does 'transcript' mean in the context of a voice note?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0216","intent":"Is every violin smaller than a cello?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0217","intent":"A timer goes off every 20 minutes for two hours, first at minute 20. How many alarms go off?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0218","intent":"Can you make up a riddle about a shy umbrella?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0219","intent":"Does the phrase 'deafening silence' count as an oxymoron?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0220","intent":"If three friends each bring two pears and one plum, how many pieces of fruit is that?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0221","intent":"What's a fun word to say three times out loud?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0222","intent":"Should a fictional archivist say 'a catalog of books' or 'a catalog of book titles' if it lists only titles?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0223","intent":"Why might a fantasy author leave a map out of a book on purpose?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0224","intent":"Put 'a small blue wooden box' in a sentence that sounds mysterious.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0225","intent":"Could someone say 'table the motion' and mean two opposite things depending on the dialect?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0226","intent":"What's more filling in general, popcorn or cotton candy?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0227","intent":"Why might it feel more awkward to leave a small meeting than a large one?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0228","intent":"Make this sentence eight words or fewer: The last meeting wrapped up earlier than anyone had expected.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0229","intent":"Why does stirring help sugar dissolve in tea?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0230","intent":"Does 'per annum' mean each calendar year, or any span of one year?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0231","intent":"What’s the difference between 'task completion' and 'task satisfaction' as phrases?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0232","intent":"Which sounds cozier, a blanket fort or a nest of pillows?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0233","intent":"Which word is the odd one out: teal, amber, velvet, scarlet?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0234","intent":"Give me a gentler synonym for 'tedious' in a casual opinion about an imaginary book.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0235","intent":"If only one of six scheduled reminders is skipped, what fraction still go out?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0236","intent":"What’s a missing citation supposed to tell a reader, if anything?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0237","intent":"Is a cron schedule based on an event happening or on time passing?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0238","intent":"If three voice notes run for 25, 40, and 55 seconds, what's their combined length in minutes?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0239","intent":"If a public notice says 'through Friday,' is Friday normally included?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0240","intent":"Does every natural rainbow have violet on the inside edge of its main arc?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0241","intent":"Make this read like something a person would say aloud: Attendance is subject to capacity limitations.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0242","intent":"Explain the joke: The footnote was too scared to go upstairs.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0243","intent":"Explain cron without showing me commands or discussing how to set anything up.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0244","intent":"Does 'tasks are to be assigned' mean the assignments have happened yet?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0245","intent":"Make this metaphor less dramatic: The report buried the good news.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0246","intent":"Translate 'the second task is easier' into Portuguese.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0247","intent":"In a comic scene, would a talking hat or a ticking teapot make a better meeting chair?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0248","intent":"What's a short way to describe the sound of heavy rain on leaves?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0249","intent":"Why can a recording make a person's own voice sound unfamiliar to them?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0250","intent":"Why might fresh bread smell stronger when it's warm?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0251","intent":"My imaginary scholar lives in Mossfen. Would 'Mossfenian' or 'Mossfenite' sound more natural?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0252","intent":"Name a fictional village where even the chimneys look sleepy.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0253","intent":"Which sounds prettier for an imaginary moon: Vaelune or Pennith?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0254","intent":"If a report is anonymous, does that tell me anything about its accuracy?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0255","intent":"Translate into German: The PDF contains only the first chapter.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0256","intent":"What's the difference between a cove and a bay?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0257","intent":"Do pine cones grow underground?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0258","intent":"What's a low-key way to say 'I'm delighted'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0259","intent":"If a report says 25 out of 100 lamps broke, how many stayed intact?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0260","intent":"Is an alert necessarily a reminder?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0261","intent":"If a report lists monthly totals of 3, 7, 9, and 13, what's the average?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0262","intent":"Does the 'hook' in webhook mean anything like the hook at the start of a song?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0263","intent":"Can a research finding be statistically significant and still not matter much in practice?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0264","intent":"Why do some books list blank pages in the numbering but not print the numbers?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0265","intent":"What does 'voice note received' tell you about whether the recipient has listened?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0266","intent":"Can a verbatim transcript be easier to misunderstand than the recording it came from?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0267","intent":"Use the word 'citation' in a sentence where it means a traffic ticket.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0268","intent":"Does every book with illustrations count as a picture book?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0269","intent":"Can 'research' be a countable noun in ordinary English?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0270","intent":"Give me three words that rhyme with 'quote' for a poem about voice notes.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0271","intent":"Is the phrase 'automatic reminder' redundant?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0272","intent":"Which weighs more, a kilogram of feathers or a kilogram of stones?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0273","intent":"What’s a compact way to say 'three tasks remain incomplete' without sounding stern?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0274","intent":"Which would sound funnier in a village notice: seven important matters or seven matters of great importance?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0275","intent":"Which reads better in a fairy tale: the book lay open or the book laid open?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0276","intent":"Use 'flicker' in a sentence that isn't about light.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0277","intent":"Would a four-second pause after 'I have news' make a voice note sound comic or ominous?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0278","intent":"What’s one reason a bird might fluff up its feathers on a cold day?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0279","intent":"Make this caveat less legalistic: This report is not representative of conditions outside the conservatory.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0280","intent":"How does wind make a whistle sound?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0281","intent":"Is a research question different from a hypothesis?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0282","intent":"What’s the difference between a citation and a quotation?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0283","intent":"Change this sentence to past tense: The meeting begins when the bell rings.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0284","intent":"Which would be funnier in a voice note from a fictional ghost: a long sigh or loud hiccups?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0285","intent":"What’s the distinction between a bibliography and a list of references?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0286","intent":"Rewrite without the double negative: The report is not without flaws.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0287","intent":"Give me the comparative and superlative forms of 'gentle.'","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0288","intent":"Tell me whether 'slightly enormous' sounds funny and why.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0289","intent":"Punctuate this as spoken dialogue: Wait did you say the moon or the spoon?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0290","intent":"Does a citation date usually mean publication date or the date the cited event took place?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0291","intent":"Why does a meeting need a quorum if nobody plans to vote?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0292","intent":"What do horses' hooves and human fingernails have in common?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0293","intent":"Translate into Spanish: There are no citations on the last page.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0294","intent":"What do research papers mean by 'a convenience sample'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0295","intent":"Change this to singular: These reports contradict their citations.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0296","intent":"Does 'PDF page 10' always mean the page with a printed 10 on it?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0297","intent":"When ice melts in a cup, why does the outside sometimes get wet?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0298","intent":"Are white crayons useful on something other than white paper?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0299","intent":"Why do some chairs ask for a second before discussing a motion at a meeting?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0300","intent":"Why do metal spoons feel colder than wooden spoons in the same room?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0301","intent":"Should I capitalize 'document' when I spell out PDF in the middle of a sentence?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0302","intent":"Why don't all raindrops make the same sound on a roof?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0303","intent":"What's a simple simile for someone who walks very quietly?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0304","intent":"Translate this fictional classroom sentence into Italian: A webhook is like a bell that only rings when something happens.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0305","intent":"Finish this line with a rhyme: The turtle wore a hat.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0306","intent":"The report says visits fell from 80 to 60. By what percentage did they fall?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0307","intent":"Would you rather have a door that squeaks a melody or a lamp that hums?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0308","intent":"Convert 150 minutes to hours and minutes.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0309","intent":"What's a minute taker supposed to mean by 'no action taken'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0310","intent":"If a cron job runs every six hours, how many times does it run in a full day?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0311","intent":"Which would make a sillier pet name for a hedgehog, Marble or Admiral Quillpin?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0312","intent":"Does a PDF have to look like a printed page?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0313","intent":"Can an abstract and a synopsis both give away the ending?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0314","intent":"Are minutes called draft until somebody approves them, even when the wording never changes?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0315","intent":"Translate into Italian: This citation refers to the second edition.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0316","intent":"If a jar has six red beads and four blue ones, what’s the chance of drawing a red bead at random?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0317","intent":"How does a report's margin of error differ from a mistake its author made?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0318","intent":"In a mock meeting, would Dovan Fennick saying 'adjournment adjourned' sound like a pun or a mistake?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0319","intent":"Give me a three-word nickname for a very sleepy dragon.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0320","intent":"When someone says an article is well sourced, are they praising the number or the quality of its citations?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0321","intent":"What does it mean to triangulate in research that isn't about triangles?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0322","intent":"Why might a photo of text in a PDF look blurrier than text typed on a page?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0323","intent":"Why do dry leaves crunch while wet leaves usually don't?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0324","intent":"Translate into German: The annual report is shorter this year.","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0325","intent":"Is 'one of the citations is wrong' grammatically correct?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0326","intent":"How many syllables are in 'voice memo'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0327","intent":"Does a note in a margin count as an annotation?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0328","intent":"Which is more idiomatic: a voice note from Lessa Darnel or a voice note by Lessa Darnel?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0329","intent":"Explain what a webhook is by comparing it to a doorbell.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0330","intent":"Say 'the snail reached the top' like an excited sports announcer.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0331","intent":"Why does a bike stay upright more easily when it's moving?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0332","intent":"Is a footnote at the end of a chapter still technically a footnote?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0333","intent":"Explain the difference between correlating two things and comparing them.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0334","intent":"What's a playful antonym for 'a thankless task'?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0335","intent":"How many corners do two separate cubes have altogether?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0336","intent":"What’s the difference between a status report and a progress report?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0337","intent":"Which is clearer: 'a report is due weekly' or 'one report is due each week'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0338","intent":"What's a book colophon, and is it usually the same thing as the title page?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0339","intent":"A list has seven tasks, with six minutes per task. How much time is that altogether?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0340","intent":"Does the word 'minutes' in meeting minutes have anything to do with time?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0341","intent":"Should I expect the first or second syllable of 'pumpkin' to be stressed?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0342","intent":"Which sounds softer in a bedtime story: hush or shush?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0343","intent":"Give me one imaginary ice cream flavor that sounds good but slightly odd.","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0344","intent":"If a report is dated the fourth of Embermonth, is '4 Embermonth' a readable date format in a fantasy novel?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0345","intent":"In a riddle, is 'a PDF can't feel paper cuts' an example of personification?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0346","intent":"Is a citation with a page range making a stronger claim than one with no page number?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0347","intent":"Does 'meetings are optional' mean the same thing as 'attendance is optional'?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0348","intent":"Does a webhook always have to deliver a message to a person?","expected_skill":null,"source":"skill-text","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"n0349","intent":"If a jar is one fifth full, what percentage is empty?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"n0350","intent":"What's the opposite of opaque?","expected_skill":null,"source":"skill-text","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0004","intent":"Why does coffee cool down faster in a wide mug?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0007","intent":"Is 'what would you miss if we shut it off?' a leading interview question?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0008","intent":"Make this sound less like a scold: 'Next time please show up prepared.'","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0009","intent":"In a product announcement, is a changelog the same thing as release notes?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0010","intent":"Polish this for a sign: 'If the light is on we're recording.'","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0011","intent":"Do octopuses have bones?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0013","intent":"If our reseller keeps 20% of a $90 sale, how much do we get?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0014","intent":"Write 'We've reached the room limit' in a friendlier way.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0017","intent":"What's an easy lunch I can make with bread, canned beans, and a lemon?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0018","intent":"What does 'sandbox' mean in a software setup checklist?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0020","intent":"Which sounds more welcoming on a door, 'Come in' or 'Please knock'?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0024","intent":"What is the difference between a debit card and a credit card?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0025","intent":"Give me a made-up example of a risk I'd put in a seed deck, no company context needed.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0034","intent":"Is a walk a better first chat with a potential cofounder than coffee?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0037","intent":"Give me a tongue twister about a founder who forgot the forks.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0039","intent":"Who gets more of the bill if we split $84 in a two-to-one ratio, and by how much?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0043","intent":"Would you put a sofa or a long table in the middle of a tiny office?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0045","intent":"Why do some sidewalks have grooves?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0046","intent":"For a fictional demo, invent one sentence a buyer could say about split invoices.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0049","intent":"I need to come down from back-to-back calls. Got a two-minute reset that doesn't involve my phone?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0051","intent":"Why does newly opened sparkling water fizz more when I pour it onto ice?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0054","intent":"Why does a wool sweater feel warm even though it isn't making heat?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0056","intent":"Does a decision log normally include the options people rejected?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0058","intent":"If I walk 2.4 miles in 36 minutes, what's my average pace?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0064","intent":"What's a shorter label than 'customers whose discounts are about to expire'?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0066","intent":"Are fewer slides usually better for a ten-minute talk?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0067","intent":"Explain the sunk cost fallacy as if I'm halfway through assembling a bad bookshelf.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0070","intent":"Give me a dumb joke about a standing desk.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0073","intent":"Is it terrible that I look forward to a quiet morning more than a good launch?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0079","intent":"How would I say 'take your time, there's no rush' in Italian?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0082","intent":"How many 25-minute chats fit in two hours if I need five minutes between them?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0083","intent":"Can you strip the hype out of 'The future of teamwork has arrived'?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0088","intent":"Can you think of a low-key way to say nice work to someone who hates a fuss?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0090","intent":"If a 14-day trial starts on a Tuesday and Tuesday is day one, what day is the last day?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0092","intent":"How does a mechanical pencil advance the lead a tiny bit at a time?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0094","intent":"Does 'quiet beta' sound like a deliberate strategy or like nobody showed up?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0095","intent":"I've got six people splitting two pizzas with eight slices each. How many slices will be left if everyone eats two?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0096","intent":"In general, when is it fair to mark a sales lead as dropped rather than lost?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0098","intent":"Translate 'we can revisit the renewal in June' into conversational Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0101","intent":"I get a weird second wind at midnight. Is that a common thing?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0102","intent":"How can an investor tell whether churn reviews are biased toward the customers willing to talk?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0104","intent":"Make this board update sentence less slippery: 'Retention is still developing in a positive direction.'","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0105","intent":"Should a follow-up say 'bumping this' or 'checking back in'?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0109","intent":"What's the keyboard shortcut idea behind undo and redo, conceptually?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0111","intent":"What causes a lunar eclipse?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0115","intent":"I bought six things for $8.25 apiece. What's the total before tax?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0117","intent":"How would you number four weekly updates so people don't confuse the issue number with the week of the year?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0120","intent":"What's a good name for a sourdough starter that sleeps on my desk?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0123","intent":"If Tuesday is the 8th, what date is the Friday of the following week?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0127","intent":"Write “I’m running ten minutes behind” in a more casual tone.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0130","intent":"Sort these sample task labels from least to most urgent: parked, due today, waiting, overdue.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0133","intent":"What does a semicolon do that a comma can’t?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0136","intent":"I walked 2.4 miles before lunch and 1.7 after. How far altogether?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0139","intent":"Give me a synonym for pipeline that doesn’t sound like investor jargon.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0140","intent":"If the elevator stops on floors 2, 4 and 7, is that three stops or four including the lobby?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0141","intent":"Which subject line is less stiff: “Quarterly portfolio digest” or “What changed this quarter”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0142","intent":"If we have 90 minutes for four equal talks and a 10-minute break, how long is each talk?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0148","intent":"Which sounds like a nicer mocktail, Pear Weather or Quiet Orchard?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0149","intent":"Would you put founder quotes before or after the market slide in a pitch deck, generally?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0150","intent":"What’s the plural of “thesis” in “investment thesis”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0151","intent":"What’s a good nonalcoholic drink to offer at a winter dinner?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0153","intent":"Morning. What’s one good thing about being the first person in the office?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0158","intent":"Make this sound less formal: “We would be delighted to have you join us for breakfast.”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0163","intent":"Why do paper cups get soft around the rim?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0164","intent":"Come up with three imaginary company names for a mock diligence spreadsheet. No research needed.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0165","intent":"If my intro list has 24 names and 9 already replied, how many are left?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0167","intent":"Can a reminder and a deadline fall on the same day? I’m asking how the terms differ.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0172","intent":"Does “Please do join if you’re free” sound passive-aggressive to you?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0176","intent":"Give me a deliberately bad joke about name badges.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0179","intent":"Translate “The board packet will follow on Tuesday” into French.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0184","intent":"Why does sparkling water feel colder than still water at the same temperature?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0186","intent":"What does “archive” mean in “archive the old notes”? Just explain the word.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0190","intent":"What’s a quiet icebreaker for five people who don’t know each other yet?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0191","intent":"What’s the difference between jealousy and envy?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0194","intent":"Does “tag the duplicates” imply removing them, or just labeling them?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0195","intent":"Which feels friendlier for a small dinner: one round table or two little ones?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0197","intent":"How can I remember the difference between pre-money and post-money without a mnemonic involving pizza?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0199","intent":"Show me what a three-column table for tracking intro requests might look like, using made-up entries.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0204","intent":"I made it through three back-to-back breakfasts. Give me a medal name.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0212","intent":"What’s a tactful thing to say when everyone forgot whose turn it was to order?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0213","intent":"What’s the difference between a deal timeline and a cap table?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0214","intent":"What’s heavier, a kilogram of ice or a kilogram of water?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0215","intent":"Is a handwritten thank-you note overkill after a casual coffee?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0216","intent":"Clean up this punctuation: “Thanks for making the time we know it’s a busy week”.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0217","intent":"Why do banana peels go brown faster after you put them in the fridge?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0218","intent":"How long is three quarters of an hour in minutes?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0220","intent":"Why do some lamps hum when you dim them?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0223","intent":"Translate “Take the seat by the window” into Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0224","intent":"Six lunches at 18 dollars each plus a 20 percent tip comes to what?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0227","intent":"Do you ever get tired of people saying “quick question” and then giving you a novel?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0228","intent":"Turn “We can make ourselves available in the latter half of the day” into seven words or fewer.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0231","intent":"Is there a polite word for someone who always starts talking right as the meeting ends?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0234","intent":"One sandwich tray feeds six; how many trays for nineteen people?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0235","intent":"Translate “Please close the door softly” into Italian.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0241","intent":"Tell me a short joke I can get away with in front of undergrads.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0244","intent":"Would a Friday afternoon digest feel less intrusive than a Monday morning one? I'm just deciding what cadence sounds good.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0246","intent":"Would you pick soup or a sandwich on a windy day?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0250","intent":"What does it mean when someone says an interview guide is semistructured?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0251","intent":"What's 350 grams in kilograms?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0253","intent":"For a simulated study with 40 completed and 10 missed visits, what's the completion rate?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0256","intent":"Give me three synonyms for fieldwork that don't imply travel.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0258","intent":"Do you think a chalkboard feels less formal than a projector?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0262","intent":"What fraction of a day is six hours?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0263","intent":"Why do soap bubbles sometimes show stripes of color?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0264","intent":"Rewrite this committee update heading: Small amount of progress on the pilot since we last met.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0266","intent":"How many 250-milliliter cups can I fill from a liter and a half?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0268","intent":"Say something encouraging before I walk into this lecture.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0270","intent":"If we split a $54 dinner six ways, what does each person owe?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0279","intent":"Which sounds less stiff: 'at your earliest convenience' or 'when you get a chance'?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0280","intent":"Can a codebook have definitions and examples without including any actual data?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0282","intent":"My office plant is leaning toward the window. Why?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0288","intent":"Could you make this sound like something I'd actually say aloud: Participation is encouraged but not mandatory.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0289","intent":"If a bus comes every 18 minutes and one left at 10:04, what's the next departure?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0290","intent":"How does a rubric differ from an answer key?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0295","intent":"Pick a more specific word than interesting for this sentence: The table shows an interesting gap by age group.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0299","intent":"What do clouds look like from an airplane flying through them?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0301","intent":"What's the archive term for a folder that contains only a description of missing material?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0302","intent":"How do I say 'the lift is out of order' in French?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0304","intent":"Say 'I can make it after lunch' in Italian.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0306","intent":"Why is rye bread sometimes darker than wheat bread?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0312","intent":"What's a better rainy-day read, a mystery or a travel memoir?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0317","intent":"If I start a 90-minute film at 8:25, when does it finish?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0318","intent":"What's the difference between a moth and a butterfly?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0322","intent":"What's a standard way to describe a finding as tentative without making it sound worthless?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0324","intent":"Is it normal to feel relieved when a talk gets canceled?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0325","intent":"Make this sentence past tense: the book lies open on the table.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0330","intent":"Could you turn 'No food is allowed in this room' into a friendlier sign?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0332","intent":"Hope your day is going better than my stapler's.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0333","intent":"Which is more legible on a sign: dark blue on cream or gray on white?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0334","intent":"Translate 'please leave the door ajar' into Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0336","intent":"Is there a difference between citing the grant and acknowledging it?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0341","intent":"I spilled tea on my wool scarf. Is it better to blot or rub?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0343","intent":"Any advice for unwinding after a day of marking?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0344","intent":"Should I call it a reading list or a bibliography if some of the entries are films?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0349","intent":"Explain duplicate detection with a toy example involving two records for the same library book.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0350","intent":"Polish this without adding anything: The pilot took longer than we expected and the next batch starts late.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0352","intent":"Why does my bike tire feel softer on a cold morning?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0354","intent":"Give me a non-snarky alternative to 'well, that went brilliantly' after a minor mishap.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0355","intent":"What's an example of a protocol departure that wouldn't invalidate an experiment?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0356","intent":"In a caption, does photograph courtesy of mean the same thing as photograph by?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0357","intent":"What's a pangram? Give me an example about books.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0359","intent":"What does bittersweet mean outside of food?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0363","intent":"Make this less curt: “I still need you to check row 47.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0366","intent":"What's the difference between per capita and per household?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0371","intent":"Is a weekly records roundup overkill for a one-person newsroom?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0375","intent":"How many twelve-minute pieces fit into an hour if I leave four minutes between them?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0381","intent":"Why do some leaves turn red and others yellow?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0383","intent":"Which is better on a cold morning, a wool hat or earmuffs?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0385","intent":"Give me a terrible pun about a headline shortage.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0386","intent":"Translate this into Spanish: “The press table is near the back.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0387","intent":"How would you say “The kitchen opens at six” in French?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0388","intent":"Does a reporting timeline always have to start with the earliest known event?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0390","intent":"If I write 240 words an hour, how long for 900 words at the same pace?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0392","intent":"A 20-minute walk starts at 11:48. When do I get there?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0393","intent":"What does a records request log usually track?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0394","intent":"Would you rather work by a window or under a really good lamp?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0397","intent":"On a typical picture desk, what’s the difference between clearing rights and checking a caption?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0398","intent":"Can you explain “a fact-check query” without newsroom jargon?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0400","intent":"Is “put the story on hold” less alarming than “block publication”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0401","intent":"Translate “I left my umbrella upstairs” into Italian.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0402","intent":"Explain the difference between a quote sheet and a transcript.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0405","intent":"Does this need a comma? “After the last train left we got a taxi.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0410","intent":"I'm tired but weirdly proud of how little I got done today.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0414","intent":"What would a placeholder for an exhibit index look like? One line, no actual documents.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0416","intent":"Is there a cleaner heading than “Unverified tips” for an example in a reporting class?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0420","intent":"One sentence, lighter tone: “Please refrain from leaving mugs beside the sink.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0427","intent":"Seven people split three pizzas cut into eight slices each. How many whole slices apiece?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0431","intent":"Is “awaiting right of reply” a clear label on a sample task card?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0434","intent":"Got a name for a stray cat who steals pens?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0436","intent":"I'm halfway through a lukewarm coffee. Tell me something cheering.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0440","intent":"I paid 18 for the bus and 7.50 for soup. What's left of my 40?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0441","intent":"My notebook survived the wash but my pen didn't. Consider me impressed.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0443","intent":"What’s a 15 percent tip on 26?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0446","intent":"How does a steam whistle make its sound?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0448","intent":"Explain confirmation bias like I'm talking to a teenager.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0449","intent":"Give me a five-word title for a pretend archive of old mill photographs.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0450","intent":"Is a semicolon ever friendlier than a full stop?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0451","intent":"Would you put a clock in a quiet reading room, or is the ticking too distracting?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0457","intent":"Do you have a favorite punctuation mark?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0458","intent":"What sort of information belongs in an oral history consent form?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0462","intent":"Fix the grammar here: “There was fewer seats than we expected.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0464","intent":"In plain terms, why distinguish background-only interviews from off-the-record interviews?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0465","intent":"Make this blunter but not rude: “We were under the impression the goods might arrive today.”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0469","intent":"Why does tea taste different after it goes cold?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0471","intent":"Which makes a stronger newsletter introduction: a sharp question or a vivid scene?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0473","intent":"What’s the halfway point between 860 and 1,140?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0474","intent":"A stack of 275 leaflets has 63 left. How many were handed out?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0476","intent":"Say something encouraging before I take another run at this sentence.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0477","intent":"When an editor says a lede is buried, what do they mean?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0479","intent":"Give me an active-voice version of “The match was postponed by the referee.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0482","intent":"I made it through a whole day without losing my pen. Hype me up.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0486","intent":"Why do metal spoons feel colder than wooden ones in the same room?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0487","intent":"Make this reminder fit on one line: \"Please check whether the draft spec lists who owns each step before the meeting.\"","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0488","intent":"What's a good low-stakes question to ask someone while we wait for a meeting to start?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0491","intent":"Sort these research tags alphabetically: renewals, onboarding, checkout, billing.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0492","intent":"I have 25 minutes until the oven timer goes off. Is that enough for a 1.5-mile walk at 3 miles per hour?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0496","intent":"What's a better verb than track in the sentence \"Track what changed after launch\"?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0497","intent":"Make \"I'd prefer a quieter table, if one's available\" a little more casual.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0501","intent":"What makes one side of a mountain wetter than the other?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0502","intent":"Can you explain the difference between a simile and a metaphor without using a sports example?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0504","intent":"Polish this roadmap note, no added detail: \"We are putting labels later because imports need us first.\"","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0505","intent":"Convert this field note to past tense: \"The manager prints the chart and tapes it next to the register.\"","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0508","intent":"What's the name for a word that sounds like the thing it describes?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0510","intent":"Does sage green or mustard yellow go better with dark gray?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0514","intent":"Summarize this pilot debrief in one sentence: two testers got through alone, one needed help finding Settings, and nobody tried exports.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0516","intent":"Convert 750 milliliters into liters, please.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0519","intent":"What does the little crescent shape on a fingernail do?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0523","intent":"Why does a bicycle stay upright more easily when it's moving?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0525","intent":"Which sounds friendlier on a button, \"Got it\" or \"Okay\"?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0531","intent":"If three of us split a $46.50 lunch evenly, how much does each person owe before tip?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0532","intent":"Do you think round tables help make conversation less formal?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0534","intent":"In the phrase \"capture unresolved feedback,\" does capture sound more natural than collect?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0535","intent":"If a trial cohort starts with 60 teams and 12 drop out, what percentage remains?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0538","intent":"Give me a pun about forgetting to unmute.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0539","intent":"For a hypothetical brief, is \"reduce time to first report\" an outcome or a feature?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0540","intent":"Say \"I brought snacks for everyone\" in Italian.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0541","intent":"If I start at 9:20 and spend 35 minutes on each of three exercises, when am I done?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0551","intent":"How do you say \"No rush, any time this week is fine\" in Spanish?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0553","intent":"Is it better to take a short walk before or after lunch if I want to feel less sleepy?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0554","intent":"Take this quote and fix the punctuation only: \"I tried to export it but nothing happened\".","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0555","intent":"Why does putting a lid on a pot make water heat up faster?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0559","intent":"What would you do with five minutes of quiet before a hectic afternoon?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0562","intent":"What can I put in oatmeal if I ran out of cinnamon?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0565","intent":"Give me a short distinction between sympathy and empathy.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0567","intent":"Which of these task statuses is clearest for work that can't start yet: Waiting, Blocked, or On Hold?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0569","intent":"What's the difference between a decision log and a changelog? Give me one example entry for each.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0570","intent":"How much dry rice do I need if two cups cooked is enough and it triples in volume?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0574","intent":"I spilled tea on my sleeve right before a call. Give me something funny to say about it.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0580","intent":"Translate this handoff line into French: \"The early access list is ready for review.\"","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0581","intent":"Give me a less formal alternative to \"Please review the action items at your earliest convenience.\"","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0582","intent":"Can you picture a worse name for a coffee mug than \"Liquid Interface\"?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0585","intent":"Tell me a joke about a slide deck with too many slides.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0590","intent":"What's 18 percent of 240?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0591","intent":"Take the corporate tone out of this: \"We will circle back after evaluating the available options.\"","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0593","intent":"Could you make \"Sorry this took forever\" sound warm without sounding apologetic?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0595","intent":"Rewrite \"The printer is racing toward another exciting paper jam\" so the sarcasm is subtler.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0597","intent":"Would you name a folder \"Archived decisions\" or \"Decision archive\"? I just want the cleaner label.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0598","intent":"What does it mean for two accounts to be duplicates rather than related accounts?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0601","intent":"Describe a thunderstorm without using the words loud or dark.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0602","intent":"What's the word for the smell right after it rains?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0604","intent":"What's the midpoint between 18 and 43?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0605","intent":"What causes the moon to look orange near the horizon?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0607","intent":"Give me a sample project recap using these facts only: eight joined, two left early, and the vote was postponed.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0609","intent":"When would you call an item “waiting on client” instead of “in progress”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0610","intent":"Translate “I'm running five minutes late” into casual Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0612","intent":"What's a good riddle with “shadow” as the answer?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0616","intent":"Why do some lakes freeze across the top but not all the way down?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0618","intent":"Is it rude to bring your own tea bag to a friend's house?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0619","intent":"I'm finally done for today. Tiny celebration, please.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0623","intent":"What is the difference between a kickoff summary and meeting minutes, in general?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0624","intent":"If a pilot costs 480 credits across three locations, what's the price per location?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0627","intent":"Is a wide mug or a tall one better if I want my coffee to stay hot?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0644","intent":"Can you make “We need to revisit the attendance cap” sound less stern?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0647","intent":"Say goodnight like a grumpy librarian.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0648","intent":"How many invoice runs fit in 48 weeks if you do one every two weeks?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0651","intent":"What kind of case study makes for better reading, a quick win or a messy recovery?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0654","intent":"For a fictional referral record, is “source” or “introduced by” less ambiguous as a label?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0656","intent":"How much do four items at 3.75 each come to before tax?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0659","intent":"Make this sound less fussy: “Kindly refrain from moving the chairs.”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0663","intent":"Can you give “That won't work for me” a warmer tone?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0664","intent":"Morning. Say something nice about having a ten-minute break.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0665","intent":"If I triple a recipe that needs three quarters of a cup, how much do I need?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0666","intent":"How much of a 90-minute break is left after 55 minutes?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0667","intent":"Show me a simple example of a monthly reminder written as a sentence. No need to actually remind me.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0669","intent":"Pick a two-word title for a poem about a sleepy cat.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0673","intent":"One line of encouragement for someone who's terrible at keeping houseplants alive.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0676","intent":"Does “I appreciate it” feel warmer or cooler than “thank you”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0678","intent":"How would you say “I brought my own lunch” in Italian?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0679","intent":"Give me a rhyming comeback to “You're moving at snail speed.”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0680","intent":"In a workshop, what's a timeline versus an agenda?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0683","intent":"Spicy popcorn or cinnamon popcorn for a movie night?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0685","intent":"Turn “I will be unable to attend” into an everyday sentence.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0687","intent":"What's a clearer filename than final-scope-final-v2 for a pretend signed scope?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0688","intent":"If I have 14 cookies and share them equally with one other person, how many do I keep?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0696","intent":"Tell me a terrible joke about a folding chair.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0697","intent":"Why do my glasses fog when I walk inside from the cold?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0698","intent":"Why are some measuring cups clear and some opaque?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0701","intent":"If I leave at 7:40 and the trip takes 38 minutes, when do I arrive?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0702","intent":"What's a natural French translation of “The signed brief is ready for review”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0703","intent":"Is there a quick rule of thumb for where to put timestamp markers in a transcript?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0704","intent":"Do you say “follow up on the deposit” or “follow up about the deposit”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0707","intent":"What makes a chair ergonomic, in plain language?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0712","intent":"Do room dividers usually make a living room feel bigger or smaller?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0716","intent":"How many pages a day is a 180-page book if I finish in twelve days?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0718","intent":"What does it mean to anchor a proposal? I'm asking about the phrase, not anything I've written.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0719","intent":"Alphabetize these sample task labels: waiting on client, booked, needs approval, ready to invoice.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0724","intent":"Is a thesis statement supposed to be a question?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0725","intent":"Translate this diary entry into French, no need to keep a copy: “I fell asleep with my book open.”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0726","intent":"Does the word archive sound too final for a folder where I might still want to edit old essays?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0729","intent":"If a pack of six pens is $4.50, what does one pen cost?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0730","intent":"Is there a quick way to tell if I should compare sources in one paragraph or give each its own paragraph?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0732","intent":"Could you make this feedback sound neutral? “Your slides were messy and I couldn’t tell what the results were.”","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0734","intent":"Why do old paperback pages turn yellow?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0738","intent":"Which sounds cozier, rainy afternoons or foggy mornings?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0739","intent":"I’ve got 35 minutes and my bus takes 22. How long can I spend getting coffee?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0741","intent":"Does anyone else get weirdly attached to a favorite seat in a lecture hall?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0746","intent":"How do you say “the library closes soon” in Italian?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0751","intent":"When I say a professor takes office hours by appointment, does that mean I need to ask ahead?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0756","intent":"Why do some poems break a sentence across two lines?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0757","intent":"Give me a pretend reminder notification for a student who keeps leaving their clay in the kiln. No actual alarm.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0761","intent":"What’s the shortcut for multiplying something by 0.25 without using a calculator?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0762","intent":"Show me an example of a plausible conflict between a syllabus and a course announcement.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0763","intent":"What’s an annotated bibliography, and how many sentences is an annotation usually?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0764","intent":"Can you tell me why cold pizza tastes different from hot pizza?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0765","intent":"Translate “I have class before lunch” into Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0770","intent":"Does listening to the same song on repeat make it less catchy after a while?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0771","intent":"I just did laundry instead of studying. Does that count as procrastination if I also needed clean socks?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0772","intent":"Don’t save this; just tell me if “I’m free after lab, but only briefly” sounds unfriendly.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0775","intent":"Hope your day is less chaotic than mine.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0777","intent":"Why does my water bottle sweat?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0780","intent":"In research, how is a counterexample different from an outlier?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0781","intent":"Give me a calmer version of “Can you not slam the door every night?”","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0783","intent":"What’s the difference between a dorm and a residence hall?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0787","intent":"If my quiz had 25 questions and I got four wrong, what percentage did I get?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0789","intent":"When would you use a semicolon instead of a dash?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0794","intent":"What’s a clear tag for reading notes that I understand but haven’t cited?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0799","intent":"Can you draft a single subject line for a late assignment? Nothing to look up, I’m just a day behind.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0801","intent":"Which order reads better for this checklist: print handouts, confirm room, buy snacks?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0806","intent":"Is “a whole other lecture” grammatically okay in casual speech?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0808","intent":"Seventeen pages tonight and twenty-three tomorrow. How many does that leave from a sixty-page chapter?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0812","intent":"Why do some pencils say HB instead of a number?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0813","intent":"Could you make “Sorry I was cranky, I hadn’t eaten” a little less awkward?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0816","intent":"What’s a good name for a houseplant that’s barely hanging on?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0818","intent":"Give me a mildly terrible pun about a stapler.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0820","intent":"Wish me luck on my first day back.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0821","intent":"For a practice tracker, what’s a useful status between started and finished?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0825","intent":"Which is more filling for breakfast, oatmeal or buttered toast?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0826","intent":"Explain standard deviation like I’ve got five minutes before class.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0831","intent":"Summarize this for my revision notes: Cold air holds less water vapor, so cooling humid air can lead to condensation.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0832","intent":"I keep seeing “stable link” in the library guide. What makes a link stable?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0833","intent":"What color socks go with dark green trousers?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0837","intent":"I paid 12 bucks for lunch and my roommate paid 8. What do they owe if we split both lunches evenly?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0839","intent":"Is it odd to bring an umbrella when there’s only a 30 percent chance of rain?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0840","intent":"Does the moon rotate or does it only orbit?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0843","intent":"Does the RSVP count include me if I'm hosting?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0845","intent":"What's a friendly column heading for a running average of takeout spending?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0847","intent":"I ran 11 laps of a 400-meter track. How far is that in kilometers?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0849","intent":"How many cups should I use if I double a recipe that starts with three-quarters of a cup?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0850","intent":"How would you phrase 'waitlist reopens' for someone learning English?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0852","intent":"Translate 'I can come early if you need help setting up' into Spanish.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0865","intent":"Make this line sound more like a museum label: 'The bowl is old and has a little crack.'","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0866","intent":"Give me a less grim way to say 'the surprise was ruined.'","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0867","intent":"Give me a pep talk for showing up to a dance class where everyone might be better than me.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0871","intent":"I'm making up a fake timeline for a comic. What are three silly reasons a furniture delivery could be delayed?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0873","intent":"What's the difference between a recording year and a release year for an album?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0874","intent":"Turn this into a knitting club headline: 'We need a few more people to join before April.'","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0876","intent":"Can you say 'I am unable to attend' without making me sound like a school principal?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0878","intent":"What's the difference between merging notes and linking them?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0879","intent":"What does a cancellation clause usually cover?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0880","intent":"What makes a paperback lie flat without cracking the spine?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0882","intent":"Why might a heat pump dry clothes more slowly?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0887","intent":"I've got a 50-minute slot and want to leave 12 minutes for questions. How long can I talk?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0888","intent":"How do I make conversation at a party when I only know the host?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0889","intent":"Rewrite this checklist item as a verb: 'Replacement of kitchen hood filter.'","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0891","intent":"The tray holds 24 muffins and I need 85. How many batches should I bake?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0895","intent":"Don't change anything; I just want to know what it means for two tasks to have a dependency.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0897","intent":"Can you come up with a mnemonic to remind me which way to turn a screw?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0899","intent":"Can four people split $63 evenly without rounding to a whole dollar?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0901","intent":"In the handoff sentence 'I'll bring cups; you bring chairs,' who is bringing the chairs?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0903","intent":"Can I get one sewing pun that would also make sense to a programmer?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0905","intent":"Why do some desk lamps make a monitor look more washed out than others?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0907","intent":"How much change do I get from a twenty for two coffees at $4.25 each?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0908","intent":"What does 'je me suis perdu' mean in English?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0910","intent":"Why do crossword circles sometimes contain more than one letter?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0915","intent":"Tell me a joke about the bottom drawer of a refrigerator.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0921","intent":"Why can I see my breath on some cold mornings but not others?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0924","intent":"Soften this: 'You left the dishes in the sink again.'","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0925","intent":"Is dark green a weird color for a small bathroom?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0926","intent":"Pick a cozy name for a very round stuffed hedgehog.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0927","intent":"If a project card says the chair repair is blocked, does that mean someone has started it?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0929","intent":"Would you tag a one-page recipe with its main ingredient or the kind of meal?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0932","intent":"Would you rather have a breakfast nook or a bigger pantry?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0934","intent":"What's a mordant in fabric dyeing?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0937","intent":"A 40-pound bag costs $52 and a 25-pound bag costs $36. Which is cheaper per pound?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0938","intent":"Would 'care log' sound overly formal at the top of a handwritten pet sitter sheet?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0939","intent":"Put 'Cierra la puerta, por favor' in casual English.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0942","intent":"For a made-up budget check-in, categorize these three purchases: oat milk, bus ticket, concert poster.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0945","intent":"I spent all week debugging and my sourdough still looks like a frisbee. Is it at least a decent paperweight?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0950","intent":"Are puzzle mats useful if I only work on a jigsaw once a week?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0952","intent":"Do different types of rice absorb the same amount of water?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0958","intent":"What's the new length if I trim 7 millimeters off each end of a 12-centimeter strip?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0959","intent":"What's a tactful way to say I don't want to split the dessert?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0961","intent":"What's the difference between an appendix and an index?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0962","intent":"Is “we'll circle back after the recording” a normal thing to say?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0969","intent":"My brain is soup today.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0972","intent":"Do windows really make a room feel taller?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0976","intent":"Can you have a transcript of something that was never recorded?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0979","intent":"Are endnotes and footnotes interchangeable?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0981","intent":"Turn “I can't come this evening” into a warmer sentence.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0986","intent":"Which syllable in “synopsis” gets the stress?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0992","intent":"What's the opposite of claustrophobic when you mean a room?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0994","intent":"How many seconds is six and a half minutes?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0995","intent":"Do bubbles always rise?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0996","intent":"Why do spoons look bent in water?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t0997","intent":"In publishing, does a galley have page numbers?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t0999","intent":"Would you hyphenate “behind the scenes” in “a behind the scenes tour”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1003","intent":"What is the plural of “addendum”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1005","intent":"What do people mean by cold tape on a radio show?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1006","intent":"Pick a color for a mysterious umbrella.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1008","intent":"Does “briefing” sound more formal than “rundown”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1009","intent":"An adjective for very pale yellow?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1014","intent":"Say something encouraging but a little funny.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1015","intent":"Do you think it's fun to reread the last page first?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1017","intent":"What's a synonym for shimmer that doesn't sound magical?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1018","intent":"Express 0.075 as a fraction.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1020","intent":"What's a good ordinary word for “ingest” when you're talking about files?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1025","intent":"Can you soften “that line makes no sense”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1030","intent":"Can a moth see in total darkness?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1031","intent":"Which is funnier as a pet name, Toast or Doorstop?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1032","intent":"What's a bicameral legislature?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1034","intent":"Convert 22 degrees Celsius to Fahrenheit.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1036","intent":"Make “the carpet was quite old” a little more vivid without making it gross.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1040","intent":"Does taking notes by hand count as transcription?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1041","intent":"Which sounds less stiff: “in the attached document” or “in the attachment”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1042","intent":"Give me a rhyme for ash that wouldn't end a line too neatly.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1044","intent":"What is a good way to breathe through stage nerves?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1047","intent":"What makes a source “on background”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1048","intent":"I finally got to the last page.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1050","intent":"What's 17 times 24?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1051","intent":"What do you call the foam crest of a wave?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1052","intent":"How would you say “the door sticks when it rains” in Italian?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1061","intent":"Is “on accident” grammatical?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1064","intent":"Why do cats knead blankets?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1065","intent":"What's a calendar hold, exactly?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1067","intent":"How many tablespoons make half a US cup?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1070","intent":"What's a pangram?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1071","intent":"A PDF is 12 MB and an image is 800 KB. Which is bigger?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1076","intent":"Tell me a very short joke about a lighthouse.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1079","intent":"I needed that laugh.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1080","intent":"What does “the light went flat” make you picture?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1087","intent":"What's a quick household example of friction?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1089","intent":"What is a three-dimensional oval called?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1095","intent":"Half of 3/4 cup?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1102","intent":"Is reminder a noun as well as a verb?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1114","intent":"Is “nonstop” usually one word?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1116","intent":"Is there a polite way to say “we're staying home” without making up an excuse?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1120","intent":"Make “bring your own towel” sound friendly.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1123","intent":"Would a cheese sandwich be good with a little jam?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1124","intent":"Does a recurring event necessarily have to happen on the same day of the week?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1129","intent":"Rewrite “stop leaving your shoes here” so it sounds like a request.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1131","intent":"Tell me a silly riddle a seven-year-old can solve.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1134","intent":"How do I say “the pool is closed today” in Spanish?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1139","intent":"Is a grocery list still called a list if it's laid out in columns?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1140","intent":"How many pounds are in 48 ounces?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1141","intent":"Pausing for tea. Join me in spirit?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1144","intent":"Does canvas shrink when you wash it?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1145","intent":"What's the difference between a packing slip and a receipt?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1146","intent":"Can an image inside a PDF be blurry even when the text is sharp?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1147","intent":"Can you make a side-by-side of the two day camps from these brochures? I care about rainy-day plans and how early they let kids in.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1148","intent":"How do you pronounce “crochet”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1150","intent":"Do you know a friendly greeting that doesn't sound too perky?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1152","intent":"Subtract 45 minutes from 3:10 p.m.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1154","intent":"How do you translate “save the date” into French for a party?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1155","intent":"When water boils does the temperature keep rising?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1156","intent":"What makes socks go stiff when they air dry?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1157","intent":"How come ice sticks to my fingers?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1159","intent":"Ugh, today has been a lot.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1160","intent":"What should I call a stuffed dinosaur with one eye?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1161","intent":"Six people need two napkins each. How many napkins?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1162","intent":"Can I replace the word “tired” with something funnier in “we are all too tired to argue”?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1163","intent":"What does “every other Tuesday” mean?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1164","intent":"Would mint green or peach look better with plain white curtains?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1166","intent":"What's usually meant by household inventory?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1168","intent":"Give me the gist of how a compass works.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1170","intent":"I just want five quiet minutes.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1172","intent":"How many square feet is a six-by-nine rug?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1173","intent":"In a school notice, is “dismissal” ever the same as suspension?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1175","intent":"If a bill is due by Friday, does Friday count?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1176","intent":"Give me one word that sounds like a hiccup.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1177","intent":"What's a less formal way to say “please see attached”?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1181","intent":"Why do some lids make a popping sound?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1183","intent":"I'm celebrating bedtime going smoothly for once.","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1184","intent":"Is it weird to like cold toast better?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1185","intent":"What's the name of the shape with six sides?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1187","intent":"What does registration on a rolling basis mean?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}
+{"id":"t1188","intent":"Is a timetable different from a schedule?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1190","intent":"Does “on the calendar” mean confirmed or just written down?","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1194","intent":"Explain “serves four” when the servings are different sizes.","expected_skill":null,"source":"task-list","half":"heldout","writer":"openai/gpt-6.2-sol"}
+{"id":"t1200","intent":"Why does a rubber band get warm when I stretch it quickly?","expected_skill":null,"source":"task-list","half":"dev","writer":"openai/gpt-6.2-sol"}

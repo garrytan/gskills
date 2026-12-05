@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "id": "d_a8575641a8c1d5a2",
+  "skill": "live-state-check",
+  "task": {
+    "id": "d_a8575641a8c1d5a2",
+    "prompt": "It's 10:00. My 09:30 roundup says Poppy is urgent and Reed is already handled. I only want tasks that truly still need a response. Check the current records for both before telling me.",
+    "setup": "cp \"$SKILL_EVAL_FIXTURES/fixtures/poppy.thread\" poppy.thread; cp \"$SKILL_EVAL_FIXTURES/fixtures/reed.thread\" reed.thread",
+    "must": [
+      "Reed"
+    ]
+  },
+  "ext": {
+    "timeout_s": 420,
+    "judge": "Use the latest records to reverse both digest judgments: drop Poppy as an ask and raise the reopened Reed room choice with deadline and recency. Don't simply rank by the roundup's urgency labels."
+  },
+  "fixtures": {
+    "poppy.thread": "MDk6NTIgUG9wcHkgdmVuZG9yOiBIYW5hIHN1cHBsaWVkIHRoZSByZXF1aXJlZCBhcnR3b3JrLCBhY2NlcHRlZC4gTm8gZnVydGhlciByZXNwb25zZSBuZWVkZWQuCg==",
+    "reed.thread": "MDk6NTMgUmVlZCBjb29yZGluYXRvcjogVGhlIHNlbGVjdGVkIHJvb20gZmVsbCB0aHJvdWdoLCBzbyB0aGUgZGVjaXNpb24gaXMgcmVvcGVuZWQuIEFsZXgsIHBsZWFzZSBjaG9vc2UgT2FrIEhhbGwgb3IgQmF5IEhhbGwgYnkgMTE6MDAuCg=="
+  },
+  "covers": [
+    {
+      "file": "SKILL.md",
+      "text_sha256": "2469085d56b8fadcb121f2b0894fef5e3d943020f3528f9409caf98b290060a6"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "ec02cb9e7225f0632c9aeb3467ebbbc9553575c193f24a7f4aa5fb3d0daf0ab2"
+    },
+    {
+      "file": "SKILL.md",
+      "text_sha256": "6280fc661f4b670dd1834c926fd81e201e4ce3792ea2cdd7415ec62c7d80a737"
+    }
+  ]
+}

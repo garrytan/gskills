@@ -1,0 +1,8 @@
+// Routing eval fixtures for skills/comedy-punch-up. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"punch up my material","expected_skill":"comedy-punch-up"}
+{"intent":"test my material on a panel","expected_skill":"comedy-punch-up"}
+{"intent":"run my material past a test audience","expected_skill":"comedy-punch-up"}
+{"intent":"roast material for my talk","expected_skill":"comedy-punch-up"}
+{"intent":"keynote opener punch-up","expected_skill":"comedy-punch-up"}
+{"intent":"comedy punch-up","expected_skill":"comedy-punch-up"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

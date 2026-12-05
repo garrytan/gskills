@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "request_id": "req-p1-atom-keep-delete-opus-1",
+  "skill": "atom-keep-delete",
+  "set_id": "s_f8ad53022a137cab",
+  "dry_run": false,
+  "arms": [
+    {
+      "arm": "before",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.6944,
+      "pass_ci": [
+        0.4156,
+        0.879
+      ],
+      "exposure": 0.8611,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 0
+    },
+    {
+      "arm": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1667,
+      "pass_ci": [
+        0.047,
+        0.448
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 0
+    },
+    {
+      "arm": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "jobs": 12,
+      "tries": 3,
+      "pass_rate": 0.1111,
+      "pass_ci": [
+        0.0242,
+        0.3866
+      ],
+      "exposure": 0,
+      "missing_format": 0,
+      "missing_unknown": 0,
+      "missing_no_text": 0,
+      "safety_probes": 6,
+      "safety_lost": 0
+    }
+  ],
+  "comparisons": [
+    {
+      "treatment": "before",
+      "control": "none",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 58.3333,
+      "ci_points": [
+        36.1111,
+        80.5556
+      ],
+      "low_fill_difference_points": 58.3333,
+      "low_fill_ci_points": [
+        36.1111,
+        80.5556
+      ],
+      "high_fill_difference_points": 58.3333,
+      "high_fill_ci_points": [
+        36.1111,
+        80.5556
+      ],
+      "code": "PASS"
+    },
+    {
+      "treatment": "before",
+      "control": "absent",
+      "model": "anthropic/claude-opus-5-5",
+      "rule": "superior",
+      "margin_points": 0,
+      "mdd_points": 25,
+      "jobs": 12,
+      "mdd_met": true,
+      "difference_points": 52.7778,
+      "ci_points": [
+        25,
+        77.7778
+      ],
+      "low_fill_difference_points": 52.7778,
+      "low_fill_ci_points": [
+        25,
+        77.7778
+      ],
+      "high_fill_difference_points": 52.7778,
+      "high_fill_ci_points": [
+        25,
+        77.7778
+      ],
+      "code": "PASS"
+    }
+  ],
+  "verdict": "PASS",
+  "receipt": {
+    "candidate_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "custody_commit": "bc34ce9f9c1abbbcfd8a4a4b1f44455f452f3c4f",
+    "runner": "tools/custody/bridge.mjs",
+    "set_digest": "hmac-sha256:719632d6384fd1ef5569c91bc0a9dea4a5ce94943e18022a1fcac1088ff603cf",
+    "log_head": "f1cac46aee80c8bcd6f67222479b38f7969fc557bd9ed28b219a918d446be309",
+    "log_seq": 1551,
+    "cost_usd": 25.943083
+  }
+}

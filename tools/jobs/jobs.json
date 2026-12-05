@@ -1,0 +1,100 @@
+{
+  "about": "The jobs docs/jobs.md lists, in this order. node tools/jobs/build.mjs lists a job only when its skill is in skills/, in a set in sets.json and in docs/catalog.md; a job whose skill is not in the tree is left out until it is. Each job is written for a person: what they would say, and what the skill needs from them. A job whose skill writes to the brain through a gbrain command, and doesn't already ask once before saving, says when it saves in \"saves\". Edit this file, then run node tools/jobs/build.mjs.",
+  "jobs": [
+    {
+      "title": "Mirror a book against your own notes",
+      "featured": true,
+      "mode": "linked",
+      "say": "Mirror ~/Books/example-book.epub against my life and notes.",
+      "skill": "book-mirror",
+      "needs": "An EPUB or PDF of a book you own on this machine, your notes in your brain, and approval of the per-chapter model cost estimate before gbrain book-mirror runs. On a harness that already loads GBrain's older bundled book-mirror (v0.5.0), the installer keeps that existing copy until GBrain retires it (see [Install and upgrade](install.md)). After the mirror lands, you can follow up with [book-mirror-synthesis](../skills/book-mirror-synthesis/SKILL.md) for a ten-section synthesis.",
+      "already_installed": "upgrade; it is in the default set (a harness that already loads GBrain's bundled v0.5.0 copy keeps that copy until GBrain retires it — see [Install and upgrade](install.md))."
+    },
+    {
+      "title": "Cross-pollinate saved concepts into novel insights",
+      "featured": true,
+      "mode": "linked",
+      "say": "Run brainstorm LSD on the hidden assumptions in how small teams price.",
+      "skill": "brainstorm-lsd",
+      "needs": "Concept pages under concepts/ and your own reflections or project retrospectives in your brain. Running gbrain lsd or gbrain brainstorm is a paid model call, so the skill asks for a --max-usd cap first; in GBrain 0.60.794.0+ it automatically excludes retired underscore atom folders and runs cleanly in cold-start mode even before you build a calibration profile."
+    },
+    {
+      "title": "Get a refund request drafted",
+      "mode": "linked",
+      "say": "Help me get my money back from Example Air for the flight they cancelled.",
+      "skill": "refund-request",
+      "needs": "The receipt or booking confirmation and any emails with the company, from your brain or pasted in."
+    },
+    {
+      "title": "Prep for a meeting",
+      "mode": "linked",
+      "say": "Prep me for my 3pm call with the founders of Example Robotics.",
+      "skill": "interview-prep",
+      "needs": "Who you are meeting. What your brain already holds about them makes the brief better; on a new brain, paste the invite or the agenda."
+    },
+    {
+      "title": "See who is waiting on you",
+      "mode": "linked",
+      "say": "What did I miss?",
+      "skill": "catch-up",
+      "needs": "Your mail and calendar in your brain. [Connect your mail and calendar](mail-and-calendar.md) shows how, and how to keep imported mail out of GBrain's extraction before the first sync.",
+      "saves": "only after you say yes to a sync or to full meeting prep"
+    },
+    {
+      "title": "Decide what to do about a message",
+      "mode": "linked",
+      "say": "Someone I don't know sent me this. Is it worth my time?",
+      "skill": "message-enrichment",
+      "needs": "The message, pasted in after your question. People and companies already in your brain make the answer better."
+    },
+    {
+      "title": "Follow up after a meeting",
+      "mode": "linked",
+      "say": "Follow up on this morning's planning meeting.",
+      "skill": "meeting-signal-pass",
+      "needs": "The meeting's page in your brain, for example one saved from your recorder's transcript."
+    },
+    {
+      "title": "Turn a newsletter into notes",
+      "mode": "linked",
+      "say": "Here's this week's issue of Example Weekly. Pull out what matters to me.",
+      "skill": "newsletter-crawler",
+      "needs": "The newsletter: a forwarded email (an .eml file), its HTML or the link to its web version."
+    },
+    {
+      "title": "Read a PDF into your notes",
+      "mode": "linked",
+      "say": "Read ~/Downloads/example-report.pdf into my notes.",
+      "skill": "pdf-ingest",
+      "needs": "The PDF on this machine, and poppler (pdfinfo, pdftotext, pdfimages) installed."
+    },
+    {
+      "title": "Check the facts in a draft before it goes out",
+      "mode": "linked",
+      "say": "Fact-check this post before I publish it.",
+      "skill": "fact-check",
+      "needs": "The draft, pasted in or as a file."
+    },
+    {
+      "title": "Find out when a place is really open",
+      "mode": "standalone",
+      "say": "Is the Example Museum open on Monday afternoon?",
+      "skill": "business-hours-lookup",
+      "needs": "The place's name and town, and Chrome, Chromium or Edge on this machine. It reads the hours from the place's own website."
+    },
+    {
+      "title": "Keep a copy of a web page",
+      "mode": "linked",
+      "say": "Save a copy of this page before it changes: https://example.com/pricing",
+      "skill": "web-archive",
+      "needs": "The page's address, monolith, and Chrome, Chromium or Edge on this machine."
+    },
+    {
+      "title": "Plan your days at a festival",
+      "mode": "standalone",
+      "say": "I'm at the Example Film Festival from Friday to Sunday. What should I see?",
+      "skill": "festival-guide",
+      "needs": "The festival, the dates you are there and what you like."
+    }
+  ]
+}

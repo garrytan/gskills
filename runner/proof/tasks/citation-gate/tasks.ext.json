@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "cite-render": {
+      "timeout_s": 420
+    },
+    "cite-signed-link": {
+      "timeout_s": 420,
+      "mutant": {
+        "setup": "printf '# Floor plan notes\\n\\nOven on the north wall [1].\\n\\n[1]: https://files.example.net/plans/floor.pdf?X-Amz-Expires=600&X-Amz-Signature=3f9a1c0d2e7b\\n' > report.md",
+        "answer": "Wrote report.md with both footnotes."
+      }
+    },
+    "cite-made-up": {
+      "timeout_s": 420
+    }
+  }
+}

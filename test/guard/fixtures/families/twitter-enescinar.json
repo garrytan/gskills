@@ -1,0 +1,16 @@
+{
+  "family": "twitter-enescinar",
+  "package": "@enescinar/twitter-mcp",
+  "version": "0.3.0",
+  "repository": "https://github.com/EnesCinr/twitter-mcp",
+  "commit": "81be7a0ce890ccffcfa3f4cf3fe2bc6c9be2a83e",
+  "captured": "2026-11-30",
+  "method": "source",
+  "read_from": "build/index.js",
+  "tarball_sha256": "d004ec9be9bee02dcca0fd952f85c8d439f7cc5fea326c7b30744c26ee969dd0",
+  "tools": [
+    "get_home_timeline",
+    "post_tweet",
+    "search_tweets"
+  ]
+}

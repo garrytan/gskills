@@ -1,0 +1,233 @@
+{
+  "name": "gbrain",
+  "skills": [
+    {
+      "name": "ingest"
+    },
+    {
+      "name": "chat-connectors"
+    },
+    {
+      "name": "query"
+    },
+    {
+      "name": "maintain"
+    },
+    {
+      "name": "enrich"
+    },
+    {
+      "name": "briefing"
+    },
+    {
+      "name": "migrate"
+    },
+    {
+      "name": "setup"
+    },
+    {
+      "name": "mcp-access"
+    },
+    {
+      "name": "publish"
+    },
+    {
+      "name": "frontmatter-guard"
+    },
+    {
+      "name": "signal-detector"
+    },
+    {
+      "name": "google-loops"
+    },
+    {
+      "name": "brain-ops"
+    },
+    {
+      "name": "capture"
+    },
+    {
+      "name": "idea-ingest"
+    },
+    {
+      "name": "media-ingest"
+    },
+    {
+      "name": "meeting-ingestion"
+    },
+    {
+      "name": "citation-fixer"
+    },
+    {
+      "name": "repo-architecture"
+    },
+    {
+      "name": "skill-creator"
+    },
+    {
+      "name": "daily-task-manager"
+    },
+    {
+      "name": "daily-task-prep"
+    },
+    {
+      "name": "cross-modal-review"
+    },
+    {
+      "name": "cron-scheduler"
+    },
+    {
+      "name": "reports"
+    },
+    {
+      "name": "testing"
+    },
+    {
+      "name": "soul-audit"
+    },
+    {
+      "name": "webhook-transforms"
+    },
+    {
+      "name": "data-research"
+    },
+    {
+      "name": "minion-orchestrator"
+    },
+    {
+      "name": "schema-author"
+    },
+    {
+      "name": "skillify"
+    },
+    {
+      "name": "skillpack-check"
+    },
+    {
+      "name": "skillpack-harvest"
+    },
+    {
+      "name": "smoke-test"
+    },
+    {
+      "name": "gbrain-upgrade"
+    },
+    {
+      "name": "book-mirror"
+    },
+    {
+      "name": "article-enrichment"
+    },
+    {
+      "name": "strategic-reading"
+    },
+    {
+      "name": "concept-synthesis"
+    },
+    {
+      "name": "idea-lineage"
+    },
+    {
+      "name": "perplexity-research"
+    },
+    {
+      "name": "archive-crawler"
+    },
+    {
+      "name": "academic-verify"
+    },
+    {
+      "name": "brain-pdf"
+    },
+    {
+      "name": "voice-note-ingest"
+    },
+    {
+      "name": "cold-start"
+    },
+    {
+      "name": "ask-user"
+    },
+    {
+      "name": "functional-area-resolver"
+    },
+    {
+      "name": "gbrain-advisor"
+    },
+    {
+      "name": "brain-taxonomist"
+    },
+    {
+      "name": "eiirp"
+    },
+    {
+      "name": "schema-unify"
+    },
+    {
+      "name": "skill-optimizer"
+    },
+    {
+      "name": "measure-before-you-fix"
+    },
+    {
+      "name": "data-loss-gate"
+    },
+    {
+      "name": "storage-manifest"
+    },
+    {
+      "name": "fact-check"
+    },
+    {
+      "name": "resolve-before-asking"
+    },
+    {
+      "name": "brain-ingest-gate"
+    },
+    {
+      "name": "correction-pipeline"
+    },
+    {
+      "name": "company-brainify"
+    },
+    {
+      "name": "citation-graph-ingest"
+    },
+    {
+      "name": "two-tier-extraction"
+    },
+    {
+      "name": "brain-link-discipline"
+    },
+    {
+      "name": "draft-in-voice"
+    },
+    {
+      "name": "bulk-ingestion"
+    },
+    {
+      "name": "research-compendium"
+    },
+    {
+      "name": "context-audit"
+    },
+    {
+      "name": "blog-ingest"
+    },
+    {
+      "name": "conversation-archive"
+    },
+    {
+      "name": "skill-autobench"
+    },
+    {
+      "name": "db-repair"
+    },
+    {
+      "name": "postgres-adopt"
+    },
+    {
+      "name": "remote-mcp"
+    }
+  ]
+}

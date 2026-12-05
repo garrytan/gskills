@@ -1,0 +1,6 @@
+// Routing eval fixtures for skills/atom-keep-delete. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"audit my atoms from last week's extraction","expected_skill":"atom-keep-delete"}
+{"intent":"cull my atoms on the pricing topic","expected_skill":"atom-keep-delete"}
+{"intent":"which atoms should I keep from that podcast","expected_skill":"atom-keep-delete"}
+{"intent":"should I delete this atom or merge it","expected_skill":"atom-keep-delete"}
+{"intent":"rename this file to notes.txt","expected_skill":null}

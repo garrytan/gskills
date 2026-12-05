@@ -1,0 +1,25 @@
+{
+  "family": "google-calendar-nspady",
+  "package": "@cocal/google-calendar-mcp",
+  "version": "2.8.1",
+  "repository": "https://github.com/nspady/google-calendar-mcp",
+  "commit": "29a7090d17175745c2b3a9aa10d0ff464432f3ca",
+  "captured": "2026-11-30",
+  "method": "source",
+  "read_from": "build/index.js",
+  "tarball_sha256": "f9422f462f05d1f298455da32cf888130315c64867dd67eb308522359b7d7591",
+  "tools": [
+    "create-event",
+    "create-events",
+    "delete-event",
+    "get-current-time",
+    "get-event",
+    "get-freebusy",
+    "list-calendars",
+    "list-colors",
+    "list-events",
+    "respond-to-event",
+    "search-events",
+    "update-event"
+  ]
+}
