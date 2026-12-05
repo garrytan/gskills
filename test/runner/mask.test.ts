@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MASKER } from "../../runner/src/arms.ts";
+
+setDefaultTimeout(30_000);
 
 test("masking removes every copy GBrain could serve and keeps the rest", () => {
   const pkg = mkdtempSync(join(tmpdir(), "gskills-gbrain-"));

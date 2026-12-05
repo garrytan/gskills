@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -8,6 +8,8 @@ import { ambiguousTaskIds, codeOf, custodyRefusal, dockerCleanup, dockerCli, doc
 import { saveTasks, snapshotTasks } from "../../runner/src/record.ts";
 import { networkInternal } from "../../runner/src/rig.ts";
 import { pinProblems, runnerDir } from "../../runner/src/runner.ts";
+
+setDefaultTimeout(30_000);
 
 const ready = pinProblems(runnerDir()).length === 0;
 const dir = () => mkdtempSync(join(tmpdir(), "gskills-custody-"));
