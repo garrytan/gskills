@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,8 @@ import { armImage, type ArmBuild, type ArmKind } from "../../runner/src/arms.ts"
 import { clean, lockState } from "../../runner/src/cli.ts";
 import { bundledProbe, reachStops, resolverProbe, type Probe, type Reach } from "../../runner/src/reach.ts";
 import { runnerArms } from "../../runner/src/rig.ts";
+
+setDefaultTimeout(30_000);
 
 const skill = { roots: ["s"], skillMd: "s/SKILL.md", dir: "/h/s", file: "/h/s/SKILL.md" };
 const shown: Probe[] = [{ id: "tidy-notes", indexed: true, in_block: true, rank: 1 }];

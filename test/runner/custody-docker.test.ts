@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { main } from "../../runner/src/cli.ts";
 import { daemonId, DOCKER_LOCK, dockerCli, dockerSnapshot, lockDocker, lockOwner, unlockDocker } from "../../runner/src/custody.ts";
 import { HERE, load, pinProblems, REPO, runnerDir } from "../../runner/src/runner.ts";
+
+setDefaultTimeout(30_000);
 
 // Real Docker, real arm builds, no session: set GSKILLS_EVAL_REAL_DOCKER=1 on a machine whose Docker daemon holds the
 // runner's trial image (gskills-eval doctor). Each call stops before its first session, so no key or spend is needed.

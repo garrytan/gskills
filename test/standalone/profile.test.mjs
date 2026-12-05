@@ -14,7 +14,7 @@ function machine(label) {
     codex: 'echo "codex-cli 0.170.0"',
   });
   for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) fs.symlinkSync(bin, path.join(shim, name));
-  const env = makeEnv(root, { PATH: shim, GSKILLS_STATE_ROOT: path.join(root, 'resolver') });
+  const env = makeEnv(root, { PATH: shim, GSKILLS_STATE_ROOT: path.join(root, 'resolver'), GBRAIN_TEST_SKILL_LANE_DEADLINE_MS: '10000', GBRAIN_TEST_SKILL_LANE_START_MS: '10000' });
   return { root, shim, env, paths: gskillsPaths(env) };
 }
 
