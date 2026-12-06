@@ -695,14 +695,18 @@ describe('oss-radar-compendium: review fixes', () => {
     const dir = testDir('radar-discover-pin');
     const gh = stubGh(dir, { routes: [
       { prefix: 'search/', json: { items: [{ full_name: GEM, private: false, visibility: 'public', stargazers_count: 45, default_branch: 'main', pushed_at: '2026-01-01T00:00:00Z' }] } },
-      { prefix: 'repos/' + GEM + '/git/trees/', json: { tree: [{ path: 'evals/run.mjs', type: 'blob' }, { path: 'test/a.test.mjs', type: 'blob' }] } },
+      { prefix: 'repos/' + GEM + '/git/trees/' + sha, json: { tree: [{ path: 'evals/run.mjs', type: 'blob' }, { path: 'test/a.test.mjs', type: 'blob' }] } },
       { prefix: 'repos/' + GEM + '/commits/', json: { sha } },
     ] });
     const out = path.join(dir, 'c.json');
-    const r = await cli('discover', '--out', out, '--gh', gh, '--json');
+    const bundleOut = path.join(dir, 'bundle.json');
+    const r = await cli('discover', '--out', out, '--bundle-out', bundleOut, '--gh', gh, '--json');
     expect(r.code, r.stderr).toBe(0);
     const c = JSON.parse(fs.readFileSync(out, 'utf8'));
     expect(c.candidates.map((x) => [x.repo, x.sha])).toEqual([[GEM, sha]]);
+    expect(c.candidates[0].artifacts).toEqual({ evals: 1, ci: 0, tests: 1 });
+    const replay = await cli('discover-merge', '--input', bundleOut, '--json');
+    expect(JSON.parse(replay.stdout).result.candidates.map((x) => [x.repo, x.sha])).toEqual([[GEM, sha]]);
     const state = path.join(dir, 'state');
     const p = statePaths(state, 'alpha');
     writeJson(p.snapshot, { schema_version: 1, target: 'alpha', date: '2026-01-05', delivery_id: 'd1', repos: [{ repo: GEM, sha, inspection_completeness: 'complete', verdict: 'P2', baseline_fingerprint: 'fp1', profile_hash: null }] });
@@ -749,7 +753,7 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
     const r = await cli('inspect', GEM, '--sha', sha, '--gh', gh, '--out', path.join(dir, 'f.json'));
     expect(r.code, r.stderr).toBe(0);
     const f = JSON.parse(fs.readFileSync(path.join(dir, 'f.json'), 'utf8'));
-    expect(f.inspection_completeness).toBe('blobs_unread');
+    expect(f.inspection_completeness).toBe('reads_incomplete');
     expect(f.blobs_unread).toEqual(['README.md']);
     expect(f.detected_license_spdx).toBe('AGPL-3.0-only');
     const w = { ...worker(GEM), sha, access_status: 'ok', license_spdx: 'MIT' };
@@ -765,6 +769,8 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
     await cli('inspect', GEM, '--sha', sha, '--gh', noLicence, '--out', path.join(dir, 'g.json'));
     const g = JSON.parse(fs.readFileSync(path.join(dir, 'g.json'), 'utf8'));
     expect(g.detected_license_spdx).toBe('NOASSERTION');
+    expect(g.license_read).toBe(false);
+    expect(g.inspection_completeness).toBe('reads_incomplete');
     expect(classifySpdx(g.detected_license_spdx).ip_risk).toBe('unknown');
   });
 
@@ -886,6 +892,91 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
     expect(fs.readFileSync(p.snapshot, 'utf8')).toBe(before);
     expect(fs.readFileSync(path.join(k.outDir, k.target + '-oss-radar-' + k.date + '.md'), 'utf8')).toBe(k.report);
     expect(lockStatus({ stateDir: k.stateDir, target: k.target }).held).toBe(false);
+  });
+});
+
+describe('oss-radar-compendium: review fixes, round 2', () => {
+  const kitWith = (dir, ws, date) => {
+    const f = fx();
+    const plan = planFor(ws);
+    return { ...deliveryKit(dir, { workers: ws }), date, plan, workers: ws, report: renderReport({ workers: ws, mode: 'weekly', target: f.target, date, plan }) };
+  };
+
+  test('a single-repo delivery takes the lock before it reads the ledger or the report folder', () => {
+    const dir = testDir('radar-single-lock-first');
+    const k = deliveryKit(dir);
+    const { token } = lockAcquire({ stateDir: k.stateDir, target: k.target });
+    deliver({ ...k, token });
+    const s = deliveryKit(dir, { mode: 'single-repo', workers: [worker(GEM)] });
+    expect(() => deliver({ ...s, overwrite: true })).toThrow(expect.objectContaining({ code: 'ORC_LOCK_HELD' }));
+  });
+
+  test('resuming an interrupted first revision never replaces the snapshot of a later revision on the same date', () => {
+    const dir = testDir('radar-same-date');
+    const f = fx();
+    const r1 = kitWith(dir, [worker(GEM, f)], f.date);
+    const { token } = lockAcquire({ stateDir: r1.stateDir, target: r1.target });
+    expect(() => deliver({ ...r1, token, failAt: 'after-ledger' })).toThrow(/injected/);
+    const r2 = kitWith(dir, [worker(HASH, f)], f.date);
+    const second = deliver({ ...r2, token, revision: 2 });
+    deliver({ ...r1, token });
+    expect(JSON.parse(fs.readFileSync(statePaths(r1.stateDir, r1.target).snapshot, 'utf8')).delivery_id).toBe(second.delivery_id);
+  });
+
+  test('a refused link is reported by line and kind, never echoed, and scheme-relative images or reference links are refused', () => {
+    const f = fx();
+    const workers = f.workers;
+    const plan = planFor(workers);
+    const report = renderReport({ workers, mode: 'weekly', target: f.target, date: f.date, plan });
+    const add = (extra) => report.replace('## Method and Coverage\n', '## Method and Coverage\n\n' + extra + '\n');
+    const check = (r) => validateReport({ report: r, workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations;
+    const v = check(add('see https://example.net/x?token=hunter2-value'));
+    expect(codes(v)).toContain('R_FOREIGN_URL');
+    expect(JSON.stringify(v)).not.toContain('hunter2');
+    expect(codes(check(add('![p](//example.net/p.png)')))).toContain('R_FOREIGN_URL');
+    expect(codes(check(add('[ref]: //example.net/p.png')))).toContain('R_FOREIGN_URL');
+  });
+
+  test('a size-capped file read leaves the inspection incomplete', () => {
+    const inv = clone(fx().inventories.find((i) => i.repo === GEM));
+    expect(factsFromInventory(inv).inspection_completeness).toBe('complete');
+    expect(factsFromInventory({ ...inv, blobs_capped: true }).inspection_completeness).toBe('reads_incomplete');
+  });
+
+  test('a missing snapshot is rebuilt on rerun instead of reported skipped_idempotent', () => {
+    const dir = testDir('radar-rebuild-snapshot');
+    const k = deliveryKit(dir);
+    const { token } = lockAcquire({ stateDir: k.stateDir, target: k.target });
+    const first = deliver({ ...k, token });
+    const p = statePaths(k.stateDir, k.target);
+    fs.renameSync(p.snapshot, p.snapshot + '.aside');
+    const again = deliver({ ...k, token });
+    expect(again.status).toBe('written');
+    expect(JSON.parse(fs.readFileSync(p.snapshot, 'utf8')).delivery_id).toBe(first.delivery_id);
+    expect(deliver({ ...k, token }).status).toBe('skipped_idempotent');
+  });
+
+  test('a failure before the ledger entry is recorded without the ledger stage, so a retry writes it', () => {
+    const dir = testDir('radar-ledger-fail');
+    const k = deliveryKit(dir, { mode: 'single-repo', workers: [worker(GEM)] });
+    expect(() => deliver({ ...k, failAt: 'during-ledger' })).toThrow(/injected/);
+    const p = statePaths(k.stateDir, k.target);
+    const rows = readJsonl(p.ledger);
+    expect(rows.map((r) => r.status)).toEqual(['failed']);
+    expect(rows[0].stages_completed).toEqual(['report']);
+    const r = deliver(k);
+    expect(r.status).toBe('written');
+    expect(readJsonl(p.ledger).filter((x) => x.status === 'written').length).toBeGreaterThan(0);
+  });
+
+  test('a worker whose evidence columns are not lists fails validation instead of crashing the report check', () => {
+    const f = fx();
+    const workers = clone(f.workers);
+    const plan = planFor(workers);
+    const report = renderReport({ workers, mode: 'weekly', target: f.target, date: f.date, plan });
+    workers.find((w) => w.repo === GEM).evidence.author_reported = 'a string';
+    const v = validateReport({ report, workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations;
+    expect(codes(v)).toContain('W_EVIDENCE');
   });
 });
 
