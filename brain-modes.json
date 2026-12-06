@@ -249,6 +249,9 @@
     "newsletter-crawler": {
       "brain_mode": "required"
     },
+    "oss-radar-compendium": {
+      "brain_mode": "none"
+    },
     "outbound-link-unwrap": {
       "brain_mode": "none"
     },
