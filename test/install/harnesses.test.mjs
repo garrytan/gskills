@@ -230,6 +230,13 @@ describe('explicit --harness pre-filtering and formatHarnessUnion', () => {
     expect(() => detectHarnesses(['grok'], envUnknown)).toThrow('Unknown harness grok.');
     expect(fs.existsSync(unknownMarker)).toBe(false);
 
+    const binOpenclaw = shimBin(path.join(root, 'd'), {
+      openclaw: 'echo "openclaw 1.2.3"',
+      claude: 'touch ' + JSON.stringify(unknownMarker) + '; echo "2.1.337"',
+    });
+    const envOpenclaw = makeEnv(path.join(root, 'env-d'), { PATH: binOpenclaw + ':/usr/bin:/bin' });
+    expect(detectHarnesses('openclaw', envOpenclaw)).toEqual({ openclaw: '1.2.3' });
+    expect(() => detectHarnesses('openclaw,claude-code', envOpenclaw)).toThrow('OpenClaw installs on its own');
     expect(() => detectHarnesses(['openclaw', 'claude-code'], envUnknown)).toThrow('OpenClaw installs on its own');
     expect(fs.existsSync(unknownMarker)).toBe(false);
 
@@ -258,6 +265,11 @@ describe('anti-ternary check rule (harness-ternary)', () => {
       "const m = (h === 'codex')\n  ? 'Codex'\n  : 'Claude Code';",
       "const s = `Guard in ${h === 'codex' ? 'Codex' : 'Claude Code'}`;",
       "const src = harness === 'codex' ? { dirs } : { claudePlugins: paths.claude };",
+      "const idx = args[0] === 'codex' ? 'Codex' : 'Claude Code';",
+      "const call = getHarnessId(req) === 'codex' ? codex.CATALOG : claude.CATALOG;",
+      "const revIdx = 'codex' === list[i] ? 'Codex' : 'Claude Code';",
+      "const revCall = 'codex' === getId() ? paths.codexConfig : paths.claudeSettings;",
+      "const opt = arr[0]?.harness === 'codex' ? 'Codex' : 'Claude Code';",
     ];
     for (const code of cases) {
       const hits = scanSource(code, 'lib/install/example.mjs');
@@ -275,6 +287,9 @@ describe('anti-ternary check rule (harness-ternary)', () => {
       "const noSemi = h === 'codex' ? { a: 1 } : {}\nconst y = 2",
       "const withComment = h === 'codex' ? { a: 1 } : {} // no-op",
       "const copyLabel = (state, k) => (k === 'codex' && state?.harnesses?.openclaw ? 'openclaw' : k);",
+      "const idxPass = list[0] === 'codex' && ok ? 'openclaw' : list[0];",
+      "const idxAdd = { ...(args[0] === 'codex' ? { path: p } : {}) };",
+      "if (getId() === 'codex') { const x = ok ? 'a' : 'b'; }",
       "// h === 'codex' ? 'Codex' : 'Claude Code'",
       "/* h !== 'codex' ? 'Claude Code' : 'Codex' */",
       'const msg = "h === \'codex\' ? \'Codex\' : \'Claude Code\'";',

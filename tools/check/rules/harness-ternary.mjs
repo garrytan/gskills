@@ -5,7 +5,8 @@ export const description = "no binary codex harness ternaries in lib/install/ or
 
 const TARGET = /^(?:lib\/install|lib\/follow)\/.*\.m?js$/;
 const REGISTRY = "lib/install/harnesses.mjs";
-const COMPARE = /(?:\b([A-Za-z_$][\w$.]*)\s*(===|==|!==|!=)\s*(['"])codex\3|(['"])codex\4\s*(===|==|!==|!=)\s*([A-Za-z_$][\w$.]*))/g;
+const COMPARE_OP = /(?:(===|==|!==|!=)\s*(['"])codex\2|(['"])codex\3\s*(===|==|!==|!=))/g;
+const STOP_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else", "const", "let", "var", "if", "while", "for", "switch"]);
 const EMPTY_LITERAL = /^(?:\{\s*\}|\[\s*\]|''|""|``|null|undefined|false|0)$/;
 const EXPR_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else"]);
 const STMT_START = /^(?:const|let|var|if|for|while|do|switch|try|catch|finally|return|throw|function|async|class|export|import|break|continue)\b/;
@@ -183,16 +184,128 @@ function isAllowedNonCodexBranch(branch, comparedExpr) {
   return false;
 }
 
+function extractLeftOperand(masked, opStart) {
+  let i = opStart - 1;
+  while (i >= 0 && /\s/.test(masked[i])) i--;
+  const end = i + 1;
+  while (i >= 0) {
+    const ch = masked[i];
+    if (ch === ")" || ch === "]") {
+      const open = ch === ")" ? "(" : "[";
+      let d = 1;
+      i--;
+      while (i >= 0 && d > 0) {
+        if (masked[i] === ch) d++;
+        else if (masked[i] === open) d--;
+        i--;
+      }
+      if (d !== 0) break;
+      while (i >= 0 && /\s/.test(masked[i])) i--;
+      continue;
+    }
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      let k = i;
+      while (k >= 0 && /[A-Za-z0-9_$]/.test(masked[k])) k--;
+      const word = masked.slice(k + 1, i + 1);
+      if (STOP_KEYWORDS.has(word)) break;
+      i = k;
+      while (i >= 0 && /\s/.test(masked[i])) i--;
+      if (i >= 0 && masked[i] === ".") {
+        i--;
+        if (i >= 0 && masked[i] === "?") i--;
+        while (i >= 0 && /\s/.test(masked[i])) i--;
+        continue;
+      }
+      break;
+    }
+    if (ch === ".") {
+      i--;
+      if (i >= 0 && masked[i] === "?") i--;
+      while (i >= 0 && /\s/.test(masked[i])) i--;
+      continue;
+    }
+    break;
+  }
+  let start = i + 1;
+  while (start < end && /\s/.test(masked[start])) start++;
+  return { start, expr: masked.slice(start, end).trim() };
+}
+
+function extractRightOperand(masked, opEnd) {
+  let i = opEnd;
+  while (i < masked.length && /\s/.test(masked[i])) i++;
+  const start = i;
+  while (i < masked.length) {
+    const ch = masked[i];
+    if (ch === "(" || ch === "[") {
+      const close = ch === "(" ? ")" : "]";
+      let d = 1;
+      i++;
+      while (i < masked.length && d > 0) {
+        if (masked[i] === ch) d++;
+        else if (masked[i] === close) d--;
+        i++;
+      }
+      if (d !== 0) break;
+      let j = i;
+      while (j < masked.length && /\s/.test(masked[j])) j++;
+      if (masked[j] === "." || (masked[j] === "?" && masked[j + 1] === ".") || masked[j] === "(" || masked[j] === "[") {
+        i = j;
+        continue;
+      }
+      break;
+    }
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      while (i < masked.length && /[A-Za-z0-9_$]/.test(masked[i])) i++;
+      let j = i;
+      while (j < masked.length && /\s/.test(masked[j])) j++;
+      if (masked[j] === "." || (masked[j] === "?" && masked[j + 1] === ".") || masked[j] === "(" || masked[j] === "[") {
+        i = j;
+        continue;
+      }
+      break;
+    }
+    if (ch === ".") {
+      i++;
+      while (i < masked.length && /\s/.test(masked[i])) i++;
+      continue;
+    }
+    if (ch === "?" && masked[i + 1] === ".") {
+      i += 2;
+      while (i < masked.length && /\s/.test(masked[i])) i++;
+      continue;
+    }
+    break;
+  }
+  return { end: i, expr: masked.slice(start, i).trim() };
+}
+
 export function scanSource(text, rel) {
   const masked = maskJs(text);
   const findings = [];
-  COMPARE.lastIndex = 0;
+  COMPARE_OP.lastIndex = 0;
+  let lastEnd = -1;
   let m;
-  while ((m = COMPARE.exec(masked)) !== null) {
-    const matchStart = m.index;
-    const matchEnd = matchStart + m[0].length;
-    const comparedExpr = m[1] ?? m[6] ?? "";
-    const op = m[2] ?? m[5];
+  while ((m = COMPARE_OP.exec(masked)) !== null) {
+    if (m.index < lastEnd) continue;
+    let matchStart;
+    let matchEnd;
+    let comparedExpr;
+    let op;
+    if (m[1]) {
+      op = m[1];
+      const left = extractLeftOperand(masked, m.index);
+      matchStart = left.start;
+      matchEnd = m.index + m[0].length;
+      comparedExpr = left.expr;
+    } else {
+      op = m[4];
+      const right = extractRightOperand(masked, m.index + m[0].length);
+      matchStart = m.index;
+      matchEnd = right.end;
+      comparedExpr = right.expr;
+    }
+    lastEnd = matchEnd;
 
     let depth = 0;
     let remainingGroups = countOpenGroupParens(masked, matchStart);
