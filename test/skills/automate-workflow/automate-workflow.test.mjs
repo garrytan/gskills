@@ -913,7 +913,7 @@ describe('automate-workflow CLI & validator', () => {
     }
   });
 
-  test('Item 11: standalone (63) and full-catalog (127) discovery via resolveSkills hits >=80% positive activation and 0 neighbor hijack', async () => {
+  test('Item 11: standalone (64) and full-catalog (128) discovery via resolveSkills hits >=80% positive activation and 0 neighbor hijack', async () => {
     const resolverMod = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const { buildSkillIndex, catalogStatus, resolveSkills } = resolverMod;
 
@@ -950,8 +950,8 @@ describe('automate-workflow CLI & validator', () => {
     };
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(63);
-    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(127);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(64);
+    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(128);
 
     const evalLines = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
@@ -964,7 +964,7 @@ describe('automate-workflow CLI & validator', () => {
     const allNeighbors = evalLines.filter((r) => ['cronify', 'browser-use', 'idea-miner', 'cron-script-first', 'skill-promise-audit', 'brain-plan'].includes(r.expected_skill));
     const nulls = evalLines.filter((r) => r.expected_skill === null);
 
-    // Standalone (63 skills)
+    // Standalone (64 skills)
     let standaloneHits = 0;
     for (const row of positives) {
       const { output } = await resolveSkills(
@@ -989,7 +989,7 @@ describe('automate-workflow CLI & validator', () => {
       expect(output.suggestions ?? []).toEqual([]);
     }
 
-    // Full catalog (127 skills, linked GBrain with scheduled-jobs)
+    // Full catalog (128 skills, linked GBrain with scheduled-jobs)
     let fullHits = 0;
     for (const row of positives) {
       const { output } = await resolveSkills(

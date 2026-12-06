@@ -38,7 +38,7 @@ Each job says whether and when it saves. Skills that save as they work tell you 
 
 ## Install
 
-Without a configured GBrain, a plain `install.mjs --yes` installs all 63 standalone skills across every set, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 63. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
+Without a configured GBrain, a plain `install.mjs --yes` installs all 64 standalone skills across every set, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of 64. Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.
 
 Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.
 
@@ -61,14 +61,14 @@ Flagship workflows you can try right away.
 Say something like: "Turn my weekly client-intake routine into a verified, reusable automation skill."
 
 - **Skill:** [automate-workflow](../skills/automate-workflow/SKILL.md), in the scheduled-jobs set. Turn a repeated work or personal workflow into a reusable, event-driven agent skill.
-- **Works:** standalone (no GBrain needed; included in a default 63-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 64-skill standalone install).
 - **It needs:** Your goal and a plain-English walkthrough of how you do the task today (plus Node.js 20.11+ to run the spec and skill validator). Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use automate-workflow".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add scheduled-jobs`.
 
 ```bash
-# Full standalone install (all 63 standalone skills, includes automate-workflow):
+# Full standalone install (all 64 standalone skills, includes automate-workflow):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + scheduled-jobs standalone skills):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set scheduled-jobs
@@ -229,7 +229,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 Say something like: "Is the Example Museum open on Monday afternoon?"
 
 - **Skill:** [business-hours-lookup](../skills/business-hours-lookup/SKILL.md), in the work-habits set. Find when a business, venue or attraction is actually open before the user plans around it: read the full week's hours live from the operator's own website or booking page, never...
-- **Works:** standalone (no GBrain needed; included in a default 63-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 64-skill standalone install).
 - **It needs:** The place's name and town, and Chrome, Chromium or Edge on this machine. It reads the hours from the place's own website.
 - **Saves to your brain:** no.
 - **Runs on its own:** on a matching input, any level.
@@ -237,7 +237,7 @@ Say something like: "Is the Example Museum open on Monday afternoon?"
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add work-habits`.
 
 ```bash
-# Full standalone install (all 63 standalone skills, includes business-hours-lookup):
+# Full standalone install (all 64 standalone skills, includes business-hours-lookup):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + work-habits standalone skills):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set work-habits
@@ -264,14 +264,14 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 Say something like: "I'm at the Example Film Festival from Friday to Sunday. What should I see?"
 
 - **Skill:** [festival-guide](../skills/festival-guide/SKILL.md), in the events set. Build a decision-grade guide to a film, music or arts festival for the dates the user is there: every screening or set they can actually get to, each work's identity and credits...
-- **Works:** standalone (no GBrain needed; included in a default 63-skill standalone install).
+- **Works:** standalone (no GBrain needed; included in a default 64-skill standalone install).
 - **It needs:** The festival, the dates you are there and what you like.
 - **Saves to your brain:** no.
 - **If the agent doesn't pick it:** say "use festival-guide".
 - **Already installed:** included in a full standalone install; if you narrowed sets or linked GBrain, upgrade then run `gskills add events`.
 
 ```bash
-# Full standalone install (all 63 standalone skills, includes festival-guide):
+# Full standalone install (all 64 standalone skills, includes festival-guide):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 # Or narrower standalone first install (only default + events standalone skills):
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --set events

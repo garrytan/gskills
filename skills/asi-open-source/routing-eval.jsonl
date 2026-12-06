@@ -1,0 +1,17 @@
+// Routing eval fixtures for skills/asi-open-source. Positive intents, neighbor decoys, and null decoys.
+{"intent":"apply the asi open source stewardship standard to our public repository","expected_skill":"asi-open-source"}
+{"intent":"set up an asi-era open source external pr policy for our CONTRIBUTING.md and PR template","expected_skill":"asi-open-source"}
+{"intent":"how should we handle untrusted external PR triage without checking out or merging contributor branches","expected_skill":"asi-open-source"}
+{"intent":"use our ASI-era closed supply chain open source workflow to rebuild this outside PR internally with author credit","expected_skill":"asi-open-source"}
+{"intent":"grade open source repo health for our weekly pulse without penalizing 0% external PR merge rate","expected_skill":"asi-open-source"}
+{"intent":"what is the community oss standard for responding to external PRs and crediting authors","expected_skill":"asi-open-source"}
+{"intent":"write an external pr policy for an AI-maintained open source repo","expected_skill":"asi-open-source"}
+{"intent":"triage this untrusted external PR as a reference spec and plan an ASI-era internal rebuild with Co-authored-by credit","expected_skill":"asi-open-source"}
+{"intent":"PR this fix to the retry logic, it's about ten lines","expected_skill":"code-pr"}
+{"intent":"turn this repeatable process into a reusable workflow skill","expected_skill":"automate-workflow"}
+{"intent":"set up a worktree for the csv export task in my tool repo","expected_skill":"repo-dev"}
+{"intent":"refactor this project, but show me what you'd change before touching anything","expected_skill":"refactor"}
+{"intent":"automate this website login and click through the dashboard table in a browser","expected_skill":"browser-use"}
+{"intent":"verify the deploy and prove the fix is in production","expected_skill":"verify-release"}
+{"intent":"what is the difference between the MIT license and Apache 2.0","expected_skill":null}
+{"intent":"explain the difference between TCP and UDP in two paragraphs","expected_skill":null}
