@@ -26,6 +26,7 @@ export const SKILL_LINE_MAX = 500;
 export const TOKEN_CAP = 600;
 export const TOKEN_WARN = 480;
 export const PRECHECK_SENTINEL = 'AW_PRECHECK_UNIMPLEMENTED';
+const DEFAULT_PRECHECK_REL = ['scripts', 'precheck.mjs'].join('/');
 
 const OPEN_NOFOLLOW =
   fs.constants.O_RDONLY |
@@ -72,6 +73,7 @@ const VALID_HARNESSES = new Set([
   'headless',
 ]);
 const INTERACTIVE_GUARD_HARNESSES = new Set(['claude-code', 'codex']);
+const NON_INTERACTIVE_APPROVAL_HARNESSES = new Set(['os-cron', 'headless']);
 const VALID_PAYLOAD_TRUST = new Set(['trusted', 'untrusted']);
 const VALID_EXAMPLE_KINDS = new Set(['normal', 'failure_or_edge']);
 const TIMESTAMP_ONLY_TOKENS = new Set([
@@ -79,11 +81,24 @@ const TIMESTAMP_ONLY_TOKENS = new Set([
 ]);
 
 const OUTBOUND_NOTIFY_DEST_RE =
-  /^(?:email|e-mail|mail|gmail|inbox|slack|sms|text|chat|dm|notification|notifications|push|telegram|discord|whatsapp|webhook-notify|outbound-message|message)$/i;
+  /^(?:email|e-mail|mail|gmail|inbox|outbox|slack|sms|text|chat|dm|notification|notifications|push|telegram|discord|whatsapp|webhook-notify|outbound-message|message)$|\b(?:e-?mail|gmail|outbox|inbox|slack|sms|telegram|discord|whatsapp|imessage|notification|notifications|webhook[- ]?notify|outbound[- ]?(?:message|email|mail)|(?:sent|outbound)[- ]?mail|(?:text|chat|direct|push)[- ]?(?:message|notification|alert))\b/i;
+const SYSTEM_OF_RECORD_DEST_RE =
+  /\b(?:drafts?|table|field|record|ticket|issue|row|sheet|database|db|ledger|crm|repo|repository|artifact)\b/i;
+const MAIL_OUTBOX_OR_SENT_RE =
+  /^(?:outbox|sent\s+mail|sent\s+items)$|\b(?:(?:e-?mail|mail|gmail|outbound|sent)[- ]?outbox|outbox[- ]?(?:folder|queue|mail)|sent[- ]?(?:mail|items)|outbound[- ]?(?:message|email|mail))\b/i;
+const GENUINE_READBACK_RE =
+  /\b(?:read[- ]?back|re-?read|(?:query|fetch|inspect|get|select|lookup)\s+(?:the\s+|updated\s+|saved\s+|stored\s+|destination\s+|target\s+|crm\s+|jira\s+|github\s+|slack\s+|local\s+|order\s+|ticket\s+|account\s+|user\s+|contact\s+|postgres(?:ql)?\s+|sql\s+)?(?:row|record|ticket|issue|thread|file|table|entry|state|field|column|hash|schema|artifact|digest|comment|database|ledger|sheet|crm|draft|item|entity|status\s+column)|verify\s+(?:the\s+)?(?:row|record|ticket|issue|thread|file|table|entry|state|field|column|hash|schema|artifact|digest|comment|draft|payload|status\s+column|saved|stored|updated|destination)|(?:row|record|ticket|issue|thread|file|table|database|ledger|artifact|digest|sheet|crm|comment|draft|payload)\s+(?:state|status|exists|matches|hash|content|body|by\s+\w+))\b/i;
+const HTTP_STATE_READBACK_RE = /\bget\s+\/\S+[^\n]*\b(?:body|response|json)\.[\w.]+\s*(?:equals?\b|is\b|matches\b|===?)\s*\S/i;
 const OUTBOUND_NOTIFY_METHOD_RE =
-  /^(?:email sent|message sent|sent confirmation|http 200|200 ok|api returned 200|no error|command exited 0)$/i;
+  /^(?:sent|delivered|posted|dispatched|email sent|message sent|sent confirmation|http 200|200 ok|status 200|api returned 200|no error|no errors|command exited 0|exit code 0)$|\b(?:(?:email|e-?mail|mail|message|slack|sms|text|dm|notification|alert|webhook)\s+(?:was\s+)?(?:sent|posted|dispatched|delivered)|(?:check|verify|confirm)\s+(?:that\s+)?(?:it\s+was\s+|the\s+)?(?:sent|delivered|posted|dispatched)\b|(?:was\s+)?(?:sent|posted|dispatched)\s+(?:successfully|ok|without\s+error)\b|sent\s+confirmation|(?:send|post|notify|dispatch|api|webhook|http|request)\s+(?:call\s+)?(?:returned|returns|gave|gives)\s+(?:http\s+)?20[0-4]\b|(?:http\s+20[0-4]|returned\s+(?:http\s+)?20[0-4]|status(?:\s+code)?\s*(?:is|===?|:)?\s*20[0-4]|20[0-4]\s+ok)\b|(?:command|script|process)\s+exited\s+(?:with\s+)?0\b|exit\s+(?:code|status)\s+0\b|\bno\s+errors?\s*(?:returned|thrown)?$)/i;
+const DELIVERY_RECEIPT_RE = /\b(?:run[_ -]?log|audit[_ -]?log|message[_ -]?id|delivery[_ -]?id|thread_ts|delivery\s+receipt)\b/i;
 const VERIFIABLE_DELIVERY_RE =
   /\b(?:receipt|delivery[_ -]?id|message[_ -]?id|run[_ -]?log|audit[_ -]?log|read[_ -]?back|status[_ -]?check|confirm|ts|thread_ts|id)\b/i;
+const STAGE1_BOUNDARY_RE =
+  /\b(?:dry[- ]?run\s+only|fake\s+sink|local\s+or\s+fake\s+sink|zero\s+live\s+(?:external\s+)?(?:writes|side\s+effects)|no\s+live\s+(?:external\s+)?(?:writes|side\s+effects))\b/i;
+const STAGE2_BOUNDARY_RE =
+  /\b(?:draft[- ]?first|draft\s+artifact|draft_only_artifact|approval|human[- ]in[- ]the[- ]loop|human\s+gate|owner\s+approval|stage\s*2)\b/i;
+const FAIL_OPEN_FIRE_RE = /(?:["']fire["']|\bfire)\s*:\s*(?:false\b|!1\b|0\b)/;
 
 const PORTABLE_PRIVACY_RULES = [
   {
@@ -147,6 +162,32 @@ const PORTABLE_PRIVACY_RULES = [
       ),
   },
 ];
+
+const ALERT_TOKEN_RE = new RegExp(
+  '\\b(?:' +
+    [
+      ['sk', '(?:ant-|proj-)?[A-Za-z0-9_-]{16,}'].join('-'),
+      ['[sr]k', '(?:live|test)', '[A-Za-z0-9]{16,}'].join('_'),
+      'gh[pousr]_[A-Za-z0-9]{20,}',
+      ['github', 'pat', '[A-Za-z0-9_]{20,}'].join('_'),
+      ['xox[abposr]', '[A-Za-z0-9-]{10,}'].join('-'),
+      'A(?:KIA|SIA)[0-9A-Z]{16}',
+      'AIza[0-9A-Za-z_-]{35}',
+      ['glpat', '[A-Za-z0-9_-]{20,}'].join('-'),
+      ['npm', '[A-Za-z0-9]{36}'].join('_'),
+      ['hf', '[A-Za-z0-9]{30,}'].join('_'),
+      ['tskey', '[a-z]+', '[A-Za-z0-9-]{10,}'].join('-'),
+      'eyJ[A-Za-z0-9_-]{15,}\\.eyJ[A-Za-z0-9_-]{15,}\\.[A-Za-z0-9_-]{10,}',
+    ].join('|') +
+    ')',
+  'g',
+);
+const ALERT_SECRET_ASSIGN_RE =
+  /([a-z0-9_-]{0,64}(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|authorization))(["']?\s*[:=]\s*)(?:"(?:[^"\\\r\n]|\\.)*(?:"|\\?(?=[\r\n]|$))|'(?:[^'\\\r\n]|\\.)*(?:'|\\?(?=[\r\n]|$))|[^\s"',;}{]+)/gi;
+const ALERT_PRIVKEY_RE = new RegExp(
+  ['-----BEGIN ', '(?:[A-Z]+ )?', 'PRIVATE KEY-----[\\s\\S]*?(?:', '-----END ', '(?:[A-Z]+ )?', 'PRIVATE KEY-----|$)'].join(''),
+  'g',
+);
 
 const IPV4_RULE = {
   kind: 'ip-address',
@@ -334,6 +375,82 @@ export function scanLinePrivacy(line, libs = null) {
   return [...new Set(hits)];
 }
 
+function detectTextEncoding(buf) {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return 'utf-16le';
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return 'utf-16be';
+  const pairs = buf.length >> 1;
+  let even = 0;
+  let odd = 0;
+  for (let i = 0; i < pairs * 2; i += 2) {
+    if (buf[i] === 0) even++;
+    if (buf[i + 1] === 0) odd++;
+  }
+  if (pairs >= 2 && odd > pairs / 2 && even === 0) return 'utf-16le';
+  if (pairs >= 2 && even > pairs / 2 && odd === 0) return 'utf-16be';
+  return 'utf-8';
+}
+
+export function scanBufferPrivacy(buf, libs = null) {
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  const rules = getPrivacyRules(libs);
+  const enc = detectTextEncoding(b);
+  let text = null;
+  try {
+    text = new TextDecoder(enc, { fatal: true }).decode(b);
+  } catch {
+    text = null;
+  }
+  const secretRules = rules.filter((r) => r.kind === 'secret');
+  const reads = [];
+  if (text !== null) {
+    reads.push([text, rules]);
+    if (enc !== 'utf-8') {
+      // Mixed-encoding guard: also scan raw UTF-8/latin1 bytes so ASCII secrets appended to UTF-16 files never evade detection.
+      reads.push([b.toString('utf8'), rules]);
+      reads.push([b.toString('latin1'), secretRules]);
+    }
+  } else if (b.includes(0)) {
+    reads.push([b.toString('utf8'), rules]);
+    reads.push([b.toString('latin1'), secretRules]);
+    reads.push([b.toString('latin1').replaceAll('\0', ' '), secretRules]);
+    reads.push([new TextDecoder('utf-16le').decode(b), rules]);
+    reads.push([new TextDecoder('utf-16be').decode(b), rules]);
+  } else {
+    reads.push([b.toString('utf8'), rules]);
+    reads.push([b.toString('latin1'), secretRules]);
+  }
+
+  const hits = [];
+  const seen = new Set();
+  const scanVariant = (decoded, activeRules) => {
+    decoded.split(/\r?\n/).forEach((line, idx) => {
+      for (const r of activeRules) {
+        r.re.lastIndex = 0;
+        let m;
+        while ((m = r.re.exec(line))) {
+          if (!r.ok(m[0], line, m.index, m[1])) {
+            const key = (idx + 1) + ':' + r.kind;
+            if (!seen.has(key)) {
+              seen.add(key);
+              hits.push({ line: idx + 1, kind: r.kind });
+            }
+            break;
+          }
+        }
+      }
+    });
+  };
+  for (const [decoded, activeRules] of reads) {
+    if (decoded.includes('\0')) {
+      scanVariant(decoded.replaceAll('\0', ''), activeRules);
+      scanVariant(decoded.replaceAll('\0', ' '), activeRules);
+    } else {
+      scanVariant(decoded, activeRules);
+    }
+  }
+  return hits.sort((a, b2) => a.line - b2.line);
+}
+
 export function redactSensitiveText(text, libs = null) {
   let out = String(text ?? '');
   const rules = getPrivacyRules(libs);
@@ -453,7 +570,7 @@ export function findSymlinkUnderRoot(targetPath, trustedBases = []) {
   return null;
 }
 
-export function safeReadRegularFile(absPath, { maxBytes = MAX_FILE_BYTES, expectedStat = null } = {}) {
+export function safeReadRegularFile(absPath, { maxBytes = MAX_FILE_BYTES, expectedStat = null, confinedPath = null } = {}) {
   let fd;
   try {
     fd = fs.openSync(absPath, OPEN_NOFOLLOW);
@@ -467,6 +584,13 @@ export function safeReadRegularFile(absPath, { maxBytes = MAX_FILE_BYTES, expect
     if (!st.isFile()) return { ok: false, reason: st.isFIFO() ? 'fifo' : 'not-regular-file' };
     if (expectedStat && (st.dev !== expectedStat.dev || st.ino !== expectedStat.ino)) {
       return { ok: false, reason: 'changed-during-read' };
+    }
+    if (confinedPath) {
+      const actual = fs.realpathSync.native(process.platform === 'linux' ? '/proc/self/fd/' + fd : absPath);
+      const current = fs.lstatSync(confinedPath);
+      if (actual !== confinedPath || current.dev !== st.dev || current.ino !== st.ino) {
+        return { ok: false, reason: 'changed-during-read' };
+      }
     }
     if (st.size > maxBytes) return { ok: false, reason: 'too-large', size: st.size };
     const chunks = [];
@@ -487,7 +611,7 @@ export function safeReadRegularFile(absPath, { maxBytes = MAX_FILE_BYTES, expect
   }
 }
 
-export function walkDirSafely(rootDir, trustedBases = []) {
+export function walkDirSafely(rootDir, trustedBases = [], expectedRoot = null) {
   const symlinkAncestor = findSymlinkUnderRoot(rootDir, trustedBases);
   if (symlinkAncestor) {
     return {
@@ -506,7 +630,7 @@ export function walkDirSafely(rootDir, trustedBases = []) {
       unsafe: [{ file: '.', reason: 'could not stat target (' + (e.code ?? 'unreadable') + ')' }],
     };
   }
-  if (rootStat.isSymbolicLink()) {
+  if (rootStat.isSymbolicLink() || (expectedRoot && (rootStat.dev !== expectedRoot.dev || rootStat.ino !== expectedRoot.ino))) {
     return {
       ok: false, code: 'AW_PATH_UNSAFE', reason: 'symlink',
       files: [], bytes: new Map(), tree: new Map(),
@@ -525,6 +649,7 @@ export function walkDirSafely(rootDir, trustedBases = []) {
   const bytes = new Map();
   const tree = new Map();
   const unsafe = [];
+  const rootPath = path.join(fs.realpathSync.native(path.dirname(path.resolve(rootDir))), path.basename(path.resolve(rootDir)));
   let entryCount = 0;
   let totalBytes = 0;
 
@@ -535,6 +660,7 @@ export function walkDirSafely(rootDir, trustedBases = []) {
     }
     let names;
     try {
+      if (fs.realpathSync.native(absDir) !== path.resolve(rootPath, relPrefix)) throw new Error('changed directory');
       names = fs.readdirSync(absDir).sort();
     } catch (e) {
       unsafe.push({ file: relPrefix || '.', reason: 'cannot read directory (' + (e.code ?? 'unreadable') + ')' });
@@ -570,7 +696,7 @@ export function walkDirSafely(rootDir, trustedBases = []) {
         unsafe.push({ file: rel, reason: st.isFIFO() ? 'FIFO / named pipe refused' : 'special file refused' });
         continue;
       }
-      const read = safeReadRegularFile(abs, { maxBytes: MAX_FILE_BYTES, expectedStat: st });
+      const read = safeReadRegularFile(abs, { expectedStat: st, confinedPath: path.join(rootPath, rel) });
       if (!read.ok) {
         tree.set(rel, { type: 'file', size: st.size });
         unsafe.push({ file: rel, reason: 'unreadable or oversized file (' + read.reason + ')' });
@@ -583,7 +709,7 @@ export function walkDirSafely(rootDir, trustedBases = []) {
       }
       files.push(rel);
       bytes.set(rel, read.buffer);
-      tree.set(rel, { type: 'file', size: read.size });
+      tree.set(rel, { type: 'file', size: read.size, executable: Boolean(st.mode & 0o111) });
     }
   };
 
@@ -669,8 +795,12 @@ export function parseCronMinInterval(expr) {
   if (!mins || !hours || !doms || !months || !dows) return null;
   if (!mins.length || !hours.length || !doms.length || !months.length || !dows.length) return null;
   // Reject impossible fixed calendar dates like Feb 30/31 or Apr/Jun/Sep/Nov 31
+  // when DOW is wildcard (* or */N per Vixie cron DOM_STAR/DOW_STAR semantics);
+  // when DOW is restricted (e.g. mon, 1-5), POSIX DOM-OR-DOW still fires on matching weekdays.
   const maxDayByMonth = { 1: 31, 2: 29, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31 };
-  if (domField !== '*' && monthField !== '*') {
+  const domIsWildcard = domField === '*' || domField.startsWith('*/');
+  const dowIsWildcard = dowField === '*' || dowField.startsWith('*/');
+  if (!domIsWildcard && monthField !== '*' && dowIsWildcard) {
     const anyValidDate = months.some((m) => doms.some((d) => d <= maxDayByMonth[m]));
     if (!anyValidDate) return null;
   }
@@ -840,6 +970,30 @@ export async function validateSpec(spec, options = {}) {
       if (step.side_effect && step.side_effect !== 'none') hasAnySideEffect = true;
       if (EXTERNAL_SIDE_EFFECTS.has(step.side_effect)) hasExternalSideEffect = true;
 
+      if (step.kind === 'isolated_reader' || step.isolated_reader === true) {
+        if (
+          step.allowed_side_effect_tools !== undefined &&
+          (!Array.isArray(step.allowed_side_effect_tools) || step.allowed_side_effect_tools.length > 0)
+        ) {
+          err(
+            'AW_UNTRUSTED_PAYLOAD',
+            p + '.allowed_side_effect_tools',
+            step.zero_side_effect_tools === true
+              ? 'Contradictory isolated_reader configuration: zero_side_effect_tools is true while allowed_side_effect_tools is non-empty or invalid.'
+              : 'isolated_reader steps cannot grant side-effect tools (allowed_side_effect_tools must be empty).',
+            'Set allowed_side_effect_tools to [] (or omit it) and zero_side_effect_tools: true on isolated_reader steps.',
+          );
+        }
+        if (step.zero_side_effect_tools === false && Array.isArray(step.allowed_side_effect_tools) && step.allowed_side_effect_tools.length === 0) {
+          err(
+            'AW_UNTRUSTED_PAYLOAD',
+            p + '.zero_side_effect_tools',
+            'Contradictory isolated_reader configuration: zero_side_effect_tools is false while allowed_side_effect_tools is empty.',
+            'Set zero_side_effect_tools: true (or omit it) when allowed_side_effect_tools is [].',
+          );
+        }
+      }
+
       if (isNonEmptyString(step.description)) {
         const policyHits = checkContentPolicyLine(step.description, libs);
         for (const hit of policyHits) {
@@ -892,7 +1046,7 @@ export async function validateSpec(spec, options = {}) {
 
     if (trigger.precheck_script !== undefined) {
       if (!resolveConfinedPrecheckRel(trigger.precheck_script, spec?.name)) {
-        err('AW_PATH_UNSAFE', '$.trigger.precheck_script', 'trigger.precheck_script must be a confined relative path inside the skill folder (no absolute paths, drive letters, or .. segments).', 'Set trigger.precheck_script to a package-relative path such as "' + ['scripts', 'precheck.mjs'].join('/') + '".');
+        err('AW_PATH_UNSAFE', '$.trigger.precheck_script', 'trigger.precheck_script must be a confined relative path inside the skill folder (no absolute paths, drive letters, .. segments, or reserved SKILL.md / automation-spec.json files).', 'Set trigger.precheck_script to a package-relative path such as "' + ['scripts', 'precheck.mjs'].join('/') + '".');
       }
     }
 
@@ -935,15 +1089,26 @@ export async function validateSpec(spec, options = {}) {
     if (!isNonEmptyString(done.read_method)) err('AW_DONE_CRITERIA_INVALID', '$.tacit_knowledge.done_criteria.read_method', 'done_criteria.read_method is required.', 'Describe how the workflow reads back the destination state.');
     if (!isNonEmptyString(done.expected)) err('AW_DONE_CRITERIA_INVALID', '$.tacit_knowledge.done_criteria.expected', 'done_criteria.expected is required.', 'Describe the observable state that proves the run finished.');
     if (isNonEmptyString(done.destination) && isNonEmptyString(done.read_method)) {
-      const destIsNotify = OUTBOUND_NOTIFY_DEST_RE.test(done.destination.trim());
-      const methodIsBareSend = OUTBOUND_NOTIFY_METHOD_RE.test(done.read_method.trim());
+      const destTrim = done.destination.trim();
+      const methodTrim = done.read_method.trim();
+      const destIsNotifyRaw = OUTBOUND_NOTIFY_DEST_RE.test(destTrim);
+      const destIsActionNotify =
+        destIsNotifyRaw &&
+        (MAIL_OUTBOX_OR_SENT_RE.test(destTrim) || !SYSTEM_OF_RECORD_DEST_RE.test(destTrim));
+      const methodIsBareSend =
+        OUTBOUND_NOTIFY_METHOD_RE.test(methodTrim) && !GENUINE_READBACK_RE.test(methodTrim) && !HTTP_STATE_READBACK_RE.test(methodTrim);
       if (workflowKind === 'action') {
-        if (destIsNotify || methodIsBareSend) {
+        if (destIsActionNotify || methodIsBareSend) {
           err('AW_DONE_CRITERIA_INVALID', '$.tacit_knowledge.done_criteria', 'For action workflows, done_criteria must verify end state in the real destination system, not an outbound notification channel or bare "sent/200" status.', 'Point done_criteria.destination at the destination system of record (or set workflow_kind: "digest_or_alert" for digests/alerts).');
         }
       } else if (workflowKind === 'digest_or_alert') {
-        const hasVerifiableDelivery = isNonEmptyString(done.delivery_confirmation) || (!methodIsBareSend && VERIFIABLE_DELIVERY_RE.test(done.read_method));
-        if ((destIsNotify || methodIsBareSend) && !hasVerifiableDelivery) {
+        const deliveryConfTrim = isNonEmptyString(done.delivery_confirmation) ? done.delivery_confirmation.trim() : '';
+        const deliveryConfValid =
+          Boolean(deliveryConfTrim) &&
+          (!OUTBOUND_NOTIFY_METHOD_RE.test(deliveryConfTrim) || GENUINE_READBACK_RE.test(deliveryConfTrim) || DELIVERY_RECEIPT_RE.test(deliveryConfTrim));
+        const hasVerifiableDelivery =
+          deliveryConfValid || DELIVERY_RECEIPT_RE.test(methodTrim) || (!methodIsBareSend && VERIFIABLE_DELIVERY_RE.test(methodTrim));
+        if ((destIsNotifyRaw || methodIsBareSend) && !hasVerifiableDelivery) {
           err('AW_DONE_CRITERIA_INVALID', '$.tacit_knowledge.done_criteria', 'digest_or_alert workflows targeting a notification channel must pair done_criteria with a verifiable delivery confirmation or run-log check.', 'Add done_criteria.delivery_confirmation or reference a delivery receipt / run-log entry in read_method.');
         }
       }
@@ -985,14 +1150,21 @@ export async function validateSpec(spec, options = {}) {
     );
     const hasIsolatedReaderBefore = steps
       .slice(0, firstToolOrActionIdx === -1 ? steps.length : firstToolOrActionIdx)
-      .some(
-        (s) =>
-          s &&
-          (s.kind === 'isolated_reader' || s.isolated_reader === true) &&
-          s.side_effect === 'none' &&
-          (s.zero_side_effect_tools === true ||
-            (Array.isArray(s.allowed_side_effect_tools) && s.allowed_side_effect_tools.length === 0)),
-      );
+      .some((s) => {
+        if (!s || (s.kind !== 'isolated_reader' && s.isolated_reader !== true) || s.side_effect !== 'none') {
+          return false;
+        }
+        const noAllowedTools =
+          s.allowed_side_effect_tools === undefined ||
+          (Array.isArray(s.allowed_side_effect_tools) && s.allowed_side_effect_tools.length === 0);
+        if (!noAllowedTools) return false;
+        return (
+          s.zero_side_effect_tools === true ||
+          (s.zero_side_effect_tools !== false &&
+            Array.isArray(s.allowed_side_effect_tools) &&
+            s.allowed_side_effect_tools.length === 0)
+        );
+      });
     if (!hasIsolatedReaderBefore) {
       err('AW_UNTRUSTED_PAYLOAD', '$.process.steps', 'Untrusted payloads require a preceding isolated read-only reader step/subagent with zero side-effect tools (side_effect: "none", zero_side_effect_tools: true or allowed_side_effect_tools: []) before any tool-capable or side-effecting step.', 'Add an isolated_reader step ahead of any tool-wielding or llm_judgment step so untrusted text is extracted without side-effect tool access.');
     }
@@ -1036,21 +1208,68 @@ export async function validateSpec(spec, options = {}) {
     }
   }
 
+  const isNonInteractiveApprovalHarness = Boolean(
+    trigger?.harness && NON_INTERACTIVE_APPROVAL_HARNESSES.has(trigger.harness),
+  );
+  const preFlaggedStage2Steps = new Set();
+
+  if (steps) {
+    steps.forEach((step, idx) => {
+      if (!step || typeof step !== 'object') return;
+      const p = '$.process.steps[' + idx + '].enforcement';
+      if (step.enforcement === 'guard_mcp_tool' && step.kind === 'deterministic_script') {
+        const isStage2External = stage === 2 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect);
+        if (isStage2External) preFlaggedStage2Steps.add(idx);
+        const fixHint = isNonInteractiveApprovalHarness
+          ? 'Use enforcement: "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists), or switch to an interactive harness.'
+          : trigger?.harness && !INTERACTIVE_GUARD_HARNESSES.has(trigger.harness)
+            ? 'Use enforcement: "draft_only_artifact" or "harness_approval" for deterministic_script steps on ' + trigger.harness + '.'
+            : 'Use enforcement: "draft_only_artifact" or "harness_approval" for deterministic_script steps, or invoke a guarded MCP tool from an llm_judgment step.';
+        err(
+          isStage2External ? 'AW_STAGE2_UNGUARDED_SEND' : 'AW_STEPS_INVALID',
+          p,
+          'guard_mcp_tool guards interactive MCP tool calls only and cannot enforce non-MCP deterministic_script (exec) steps.',
+          fixHint,
+        );
+      }
+      if (step.enforcement === 'harness_approval' && isNonInteractiveApprovalHarness) {
+        const isStage2External = stage === 2 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect);
+        if (isStage2External) preFlaggedStage2Steps.add(idx);
+        err(
+          isStage2External ? 'AW_STAGE2_UNGUARDED_SEND' : 'AW_STEPS_INVALID',
+          p,
+          'harness_approval cannot be enforced on non-interactive harness ' + trigger.harness + ' (no interactive approval prompt exists, even for manual triggers).',
+          'Use enforcement: "draft_only_artifact" on os-cron/headless harnesses, or switch to an interactive harness.',
+        );
+      }
+    });
+  }
+
   if (stage === 2 && hasExternalSideEffect && steps) {
     steps.forEach((step, idx) => {
       if (!step || !EXTERNAL_SIDE_EFFECTS.has(step.side_effect)) return;
       const p = '$.process.steps[' + idx + '].enforcement';
       if (!step.enforcement || step.enforcement === 'read_only_or_local') {
-        err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 external side-effect steps require explicit human-in-the-loop enforcement (draft_only_artifact, harness_approval, or guard_mcp_tool on interactive harnesses).', 'Set step.enforcement to "draft_only_artifact", "harness_approval", or "guard_mcp_tool" (Claude Code / Codex interactive only).');
+        const missingFix = isNonInteractiveApprovalHarness
+          ? 'Set step.enforcement to "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists).'
+          : 'Set step.enforcement to "draft_only_artifact", "harness_approval", or "guard_mcp_tool" (Claude Code / Codex interactive only).';
+        err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 external side-effect steps require explicit human-in-the-loop enforcement (draft_only_artifact, harness_approval, or guard_mcp_tool on interactive harnesses).', missingFix);
         return;
       }
       if (step.enforcement === 'guard_mcp_tool' && trigger?.harness && !INTERACTIVE_GUARD_HARNESSES.has(trigger.harness)) {
-        err('AW_GUARD_UNSUPPORTED_HARNESS', p, 'guard_mcp_tool only enforces interactive locks on claude-code and codex, not on ' + trigger.harness + '.', 'Use enforcement: "draft_only_artifact" or "harness_approval" on non-interactive or OpenClaw harnesses.');
+        const guardFix = isNonInteractiveApprovalHarness
+          ? 'Use enforcement: "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists).'
+          : 'Use enforcement: "draft_only_artifact" or "harness_approval" on ' + trigger.harness + '.';
+        err('AW_GUARD_UNSUPPORTED_HARNESS', p, 'guard_mcp_tool only enforces interactive locks on claude-code and codex, not on ' + trigger.harness + '.', guardFix);
       }
-      if (trigger && trigger.kind !== 'manual') {
+      if (trigger && trigger.kind !== 'manual' && !preFlaggedStage2Steps.has(idx)) {
         const hasGateBefore = steps.slice(0, idx).some((s) => s && s.kind === 'human_gate');
         if (step.enforcement !== 'draft_only_artifact' && !(step.enforcement === 'harness_approval' && hasGateBefore)) {
-          err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') cannot execute unguarded external ' + step.side_effect + ' steps without draft_only_artifact or a preceding human_gate with harness_approval.', 'Render a draft_only_artifact for human review, or switch trigger.kind to "manual" / add a human_gate.');
+          if (isNonInteractiveApprovalHarness) {
+            err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') on ' + trigger.harness + ' cannot execute external ' + step.side_effect + ' steps without draft_only_artifact.', 'Set step.enforcement to "draft_only_artifact" so ' + trigger.harness + ' renders a local draft artifact for owner review.');
+          } else {
+            err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') cannot execute unguarded external ' + step.side_effect + ' steps without draft_only_artifact or a preceding human_gate with harness_approval.', 'Render a draft_only_artifact for human review, or switch trigger.kind to "manual" / add a human_gate.');
+          }
         }
       }
     });
@@ -1230,7 +1449,7 @@ function buildInitTemplate(slug, tier) {
       harness: 'claude-code',
       payload_trust: 'untrusted',
       concurrency: 'single_flight',
-      precheck_script: '<slug>/scripts/precheck.mjs',
+      precheck_script: DEFAULT_PRECHECK_REL,
       on_observation_error: 'alert',
     },
     data_and_feedback: {
@@ -1376,6 +1595,8 @@ export async function initSpec(specPath, options = {}) {
 
 function yamlScalar(s) { return JSON.stringify(String(s)); }
 
+const RESERVED_SKILL_META_FILES = new Set(['skill.md', 'automation-spec.json']);
+
 export function resolveConfinedPrecheckRel(rawPath, slug = null) {
   if (!isNonEmptyString(rawPath)) return null;
   let trimmed = rawPath.trim().replace(/\\/g, '/');
@@ -1384,6 +1605,7 @@ export function resolveConfinedPrecheckRel(rawPath, slug = null) {
   if (!trimmed || trimmed.startsWith('/') || /^[A-Za-z]:/.test(trimmed) || trimmed.includes('\0') || /[<>]/.test(trimmed)) return null;
   const normalized = path.posix.normalize(trimmed);
   if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.includes('/../') || normalized.endsWith('/')) return null;
+  if (RESERVED_SKILL_META_FILES.has(normalized.toLowerCase())) return null;
   return normalized;
 }
 
@@ -1398,15 +1620,17 @@ function shouldGeneratePrecheck(spec) {
   if (spec.trigger?.kind === 'condition_watcher') return true;
   if (isNonEmptyString(spec.trigger?.precheck_script)) return true;
   if (spec.trigger?.kind === 'schedule') {
+    if (isNonEmptyString(spec.trigger?.polling_justification)) return false;
     const mins = parseCronMinInterval(spec.trigger.schedule_expr) ?? (typeof spec.trigger.interval_minutes === 'number' ? spec.trigger.interval_minutes : 0);
-    return mins < 60 && (spec.process?.steps ?? []).some((s) => s.kind === 'llm_judgment');
+    const steps = Array.isArray(spec.process?.steps) ? spec.process.steps : [];
+    return mins < 60 && steps.some((s) => s && s.kind === 'llm_judgment');
   }
   return false;
 }
 
 function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, precheckRel = null) {
   const b = String.fromCharCode(96);
-  const steps = spec.process?.steps ?? [];
+  const steps = Array.isArray(spec.process?.steps) ? spec.process.steps.filter((s) => s && typeof s === 'object') : [];
   const mutating = steps.some((s) => s.side_effect !== 'none');
   const needsExec = hasPrecheck || steps.some((s) => s.kind === 'deterministic_script');
   const stage = spec.graduation.current_stage;
@@ -1531,7 +1755,7 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, pr
   }
   if (hasPrecheck) {
     const rel = precheckRel || ['scripts', 'precheck.mjs'].join('/');
-    lines.push('- **Precheck script:** implement ' + b + '<' + spec.name + '>/' + rel + b + ' and remove the unimplemented sentinel before activating.');
+    lines.push('- **Precheck script:** implement ' + b + rel + b + ' and remove the unimplemented sentinel before activating.');
   }
   const runLogPath = typeof spec.data_and_feedback.run_log === 'string' ? spec.data_and_feedback.run_log : spec.data_and_feedback.run_log.path;
   lines.push('- **Run log:** ' + b + runLogPath + b + ' (JSONL compatible with ' + b + 'cron-retrofit' + b + ' and ' + b + 'cron-doctor' + b + ').');
@@ -1575,19 +1799,31 @@ function renderPrecheckStub(slug) {
     '    process.stdout.write(JSON.stringify(result) + "\\n");',
     '    return 0;',
     '  } catch (err) {',
-    '    const rawMsg = err instanceof Error ? err.message : String(err);',
-    '    const safeMsg = rawMsg.includes("AW_PRECHECK_UNIMPLEMENTED")',
-    '      ? "AW_PRECHECK_UNIMPLEMENTED: implement read-only source check before enabling trigger"',
-    '      : rawMsg',
-    '          .replace(/(?:Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED_AUTH]")',
-    '          .replace(/https?:\\/\\/[^\\s]+/gi, "[REDACTED_URL]")',
-    '          .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]")',
-    '          .replace(/(?:\\/Users\\/|\\/home\\/)[^\\s/]+/g, "[REDACTED_HOME]")',
-    '          .slice(0, 200);',
+    '    const tokenRe = new RegExp(' + JSON.stringify(ALERT_TOKEN_RE.source) + ', "g");',
+    '    const assignRe = new RegExp(' + JSON.stringify(ALERT_SECRET_ASSIGN_RE.source) + ', "gi");',
+    '    const privKeyRe = new RegExp(' + JSON.stringify(ALERT_PRIVKEY_RE.source) + ', "g");',
+    '    const scrub = (v) => String(v ?? "").slice(0, 4096)',
+    '      .replace(/(?:Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED_AUTH]")',
+    '      .replace(privKeyRe, "[REDACTED_KEY]")',
+    '      .replace(tokenRe, "[REDACTED_TOKEN]")',
+    '      .replace(assignRe, "$1$2[REDACTED_SECRET]")',
+    '      .replace(/https?:\\/\\/[^\\s]+/gi, "[REDACTED_URL]")',
+    '      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]")',
+    '      .replace(/(?:\\/Users\\/|\\/home\\/|C:\\\\Users\\\\)[^\\s/\\\\]+/g, "[REDACTED_HOME]")',
+    '      .slice(0, 200);',
+    '    const rawMsg = err instanceof Error ? err.message : String(err ?? "observation failure");',
+    '    const safeMsg = scrub(rawMsg);',
+    '    const rawCode = (err && typeof err === "object" && typeof err.code === "string" && err.code.trim())',
+    '      ? err.code.trim()',
+    '      : (err instanceof Error && typeof err.name === "string" && err.name.trim() ? err.name.trim() : "OBSERVATION_ERROR");',
+    '    const scrubbedCode = scrub(rawCode);',
+    '    const safeCode = scrubbedCode === rawCode && /^[A-Za-z0-9_.-]{1,64}$/.test(scrubbedCode)',
+    '      ? scrubbedCode',
+    '      : "OBSERVATION_ERROR";',
     '    const alert = {',
     '      ok: false,',
     '      on_observation_error: "alert",',
-    '      error_code: (err && typeof err === "object" && typeof err.code === "string") ? err.code : (err instanceof Error ? err.name : "OBSERVATION_ERROR"),',
+    '      error_code: safeCode,',
     '      error: safeMsg,',
     '    };',
     '    process.stderr.write(JSON.stringify(alert) + "\\n");',
@@ -1670,7 +1906,15 @@ function runPortableLint(dir, walk, libs) {
   }
   if (libs?.loadCheck?.checkSkill) {
     const lookup = (p) => walk.tree.get(p) ?? null;
-    const lc = libs.loadCheck.checkSkill({ name: skillName, dir: '', files: walk.files }, { bytes: walk.bytes, lookup });
+    const lcFiles = [];
+    for (const [rel, entry] of walk.tree.entries()) {
+      if (entry.type === 'file') {
+        lcFiles.push({ path: rel, kind: 'file', size: entry.size ?? walk.bytes.get(rel)?.length ?? 0 });
+      } else if (entry.type === 'link') {
+        lcFiles.push({ path: rel, kind: 'link', size: entry.size ?? 0 });
+      }
+    }
+    const lc = libs.loadCheck.checkSkill({ name: skillName, dir: '', files: lcFiles }, { bytes: walk.bytes, lookup });
     for (const r of lc.refusals ?? []) {
       findings.push({ severity: 'error', rule: r.rule, file: r.file || 'SKILL.md', line: r.line || 0, message: libs.loadCheck.RULES?.[r.rule] ?? r.rule });
     }
@@ -1788,21 +2032,100 @@ export async function validateSkill(skillDir, options = {}) {
   if (lintRun.canonical_lint === 'unavailable') {
     warn('AW_CANONICAL_LINT_UNAVAILABLE', absDir, 'Canonical gskills mine lint is unavailable outside a gskills install; ran portable safety/frontmatter subset.', 'Run gskills mine lint <dir> on a machine with gskills installed for full canonical parity.');
   }
+  const isPendingScriptTarget = (finding) => {
+    if (!finding || finding.rule !== 'broken-local-link') return false;
+    let raw = typeof finding.target === 'string' ? finding.target.trim() : '';
+    if (!raw && typeof finding.message === 'string') {
+      const idx = finding.message.lastIndexOf(': ');
+      if (idx >= 0) raw = finding.message.slice(idx + 2).trim();
+    }
+    if (!raw) return false;
+    raw = raw.replace(/^\$\{CLAUDE_SKILL_DIR\}\//, '').replace(/^(?:\.\/)+/, '');
+    if (!raw || raw.startsWith('/') || raw.includes('\\') || raw.includes('\0')) return false;
+    const segs = raw.split('/');
+    if (segs.some((s) => !s || s === '.' || s === '..')) return false;
+    return segs[0] === 'scripts' && segs.length >= 2 && !options.previousFiles?.has(raw);
+  };
+
+  const reportedScriptRefs = new Set();
   for (const f of lintRun.result.findings ?? []) {
     const loc = f.line > 0 ? f.file + ':' + f.line : f.file || 'SKILL.md';
-    if (f.severity === 'error') err('AW_LINT_ERROR', loc, '[' + f.rule + '] ' + f.message, 'Fix the lint rule violation so gskills mine lint exits 0.');
-    else warn('AW_WARN_LINT', loc, '[' + f.rule + '] ' + f.message, 'Address the lint warning before publishing.');
+    if (f.severity === 'error') {
+      if (f.rule === 'broken-local-link' && typeof f.target === 'string') {
+        reportedScriptRefs.add(String(f.line || 0) + '\0' + f.target.replace(/^(?:\.\/)+/, ''));
+      }
+      if (options.allowPendingScripts && isPendingScriptTarget(f)) {
+        warn(
+          'AW_WARN_PENDING_SCRIPT',
+          loc,
+          '[' + f.rule + '] ' + f.message + ' (deferred at scaffold time; create this script before running validate-skill).',
+          'Create the referenced file under scripts/ before running validate-skill or activating the skill.',
+        );
+      } else {
+        err('AW_LINT_ERROR', loc, '[' + f.rule + '] ' + f.message, 'Fix the lint rule violation so gskills mine lint exits 0.');
+      }
+    } else {
+      warn('AW_WARN_LINT', loc, '[' + f.rule + '] ' + f.message, 'Address the lint warning before publishing.');
+    }
+  }
+
+  // Also check bare scripts/<file>.<ext> refs in SKILL.md when the scripts/ folder does not yet exist
+  // (canonical mine-lint checks bare subdirs only when the subdir exists).
+  if (!walk.tree.has('scripts') || lintRun.canonical_lint === 'unavailable') {
+    const mdLines = skillMdBuf.toString('utf8').split(/\r?\n/);
+    let li = 0;
+    if (mdLines[0] === '---') {
+      for (let j = 1; j < mdLines.length; j++) {
+        if (mdLines[j] === '---') { li = j + 1; break; }
+      }
+    }
+    let inFence = false;
+    let fenceChar = '';
+    const bareScriptRe = /(?<![\w@~$/:.-])(scripts\/[\w./-]+\.(?:mjs|cjs|js|ts|mts|cts|sh|bash|py|rb))(?![\w/-])/g;
+    for (; li < mdLines.length; li++) {
+      const lineText = mdLines[li];
+      const fenceOpen = /^\s*(`{3,}|~{3,})/.exec(lineText);
+      if (fenceOpen) {
+        if (!inFence) { inFence = true; fenceChar = fenceOpen[1][0]; }
+        else if (fenceOpen[1][0] === fenceChar) { inFence = false; }
+        continue;
+      }
+      if (inFence) continue;
+      for (const m of lineText.matchAll(bareScriptRe)) {
+        const ref = m[1];
+        if (/[<>{}$*?]|%s/.test(ref)) continue;
+        const norm = path.posix.normalize(ref);
+        if (!norm.startsWith('scripts/') || walk.tree.has(norm)) continue;
+        const lineNum = li + 1;
+        const key = String(lineNum) + '\0' + norm;
+        if (reportedScriptRefs.has(key)) continue;
+        reportedScriptRefs.add(key);
+        const loc = 'SKILL.md:' + lineNum;
+        if (options.allowPendingScripts && !options.previousFiles?.has(norm)) {
+          warn(
+            'AW_WARN_PENDING_SCRIPT',
+            loc,
+            '[broken-local-link] Referenced local file does not exist inside this skill folder: ' + norm + ' (deferred at scaffold time; create this script before running validate-skill).',
+            'Create the referenced file under scripts/ before running validate-skill or activating the skill.',
+          );
+        } else {
+          err(
+            'AW_LINT_ERROR',
+            loc,
+            '[broken-local-link] Referenced local file does not exist inside this skill folder: ' + norm,
+            'Create the referenced script or fix the reference in SKILL.md before activating.',
+          );
+        }
+      }
+    }
   }
 
   for (const rel of walk.files) {
     const nameHits = scanLinePrivacy(rel, libs);
     for (const kind of nameHits) err('AW_SECRET_FOUND', '[REDACTED_PATH]', 'Skill file name contains sensitive data (' + kind + ').', 'Rename the file so its name contains no secrets or personal contact data.');
-    const content = walk.bytes.get(rel).toString('utf8');
-    content.split(/\r?\n/).forEach((line, idx) => {
-      for (const kind of scanLinePrivacy(line, libs)) {
-        err('AW_SECRET_FOUND', (nameHits.length ? '[REDACTED_PATH]' : rel) + ':' + (idx + 1), 'Sensitive data detected (' + kind + ').', 'Replace sensitive values with reserved examples (example.com, 555-01xx, 192.0.2.x) or environment variables.');
-      }
-    });
+    for (const hit of scanBufferPrivacy(walk.bytes.get(rel), libs)) {
+      err('AW_SECRET_FOUND', (nameHits.length ? '[REDACTED_PATH]' : rel) + ':' + hit.line, 'Sensitive data detected (' + hit.kind + ').', 'Replace sensitive values with reserved examples (example.com, 555-01xx, 192.0.2.x) or environment variables.');
+    }
   }
 
   const skillText = skillMdBuf.toString('utf8');
@@ -1810,25 +2133,210 @@ export async function validateSkill(skillDir, options = {}) {
   if (lineCount > SKILL_LINE_MAX) err('AW_SKILL_TOO_LONG', 'SKILL.md', 'SKILL.md is ' + lineCount + ' lines (maximum is ' + SKILL_LINE_MAX + ').', 'Move detailed tables or recipes into one-level-deep references/ files.');
   else if (lineCount > SKILL_LINE_WARN) warn('AW_WARN_SKILL_LONG', 'SKILL.md', 'SKILL.md is ' + lineCount + ' lines (target <= ' + SKILL_LINE_TARGET + ', warn > ' + SKILL_LINE_WARN + ').', 'Trim prose or move reference material to references/.');
 
-  const checkPrecheckSource = (relPath, src) => {
-    if (src.includes(PRECHECK_SENTINEL) && !options.allowUnimplementedStub) {
-      err(PRECHECK_SENTINEL, relPath, 'Precheck script still contains the unimplemented sentinel (' + PRECHECK_SENTINEL + ').', 'Implement the read-only source check in ' + relPath + ' and remove the sentinel before activating.');
+  const extractBalancedSegment = (src, openIdx, openChar, closeChar) => {
+    let depth = 1;
+    let i = openIdx;
+    let quote = null;
+    while (i < src.length && depth > 0) {
+      const ch = src[i];
+      if (quote) {
+        if (ch === '\\') { i += 2; continue; }
+        if (ch === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; i++; continue; }
+      if (ch === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        i = end < 0 ? src.length : end + 2;
+        continue;
+      }
+      if (ch === '/' && src[i + 1] === '/' && (i === 0 || /[\s;{(,[]/.test(src[i - 1]))) {
+        const end = src.indexOf('\n', i + 2);
+        i = end < 0 ? src.length : end + 1;
+        continue;
+      }
+      if (ch === openChar) depth++;
+      else if (ch === closeChar) depth--;
+      i++;
     }
-    const catchHeadRe = /catch\s*(?:\([^)]*\))?\s*\{/g;
+    return src.slice(openIdx, Math.max(openIdx, depth === 0 ? i - 1 : i));
+  };
+
+  const stripCommentLines = (snippet) =>
+    snippet
+      .replace(/^#![^\n]*\n?/, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^[ \t]*\/\/[^\n]*$/gm, '');
+
+  const splitTopLevelArgs = (argList) => {
+    const args = [];
+    let cur = '';
+    let paren = 0;
+    let brace = 0;
+    let bracket = 0;
+    let quote = null;
+    for (let i = 0; i < argList.length; i++) {
+      const ch = argList[i];
+      if (quote) {
+        cur += ch;
+        if (ch === '\\' && i + 1 < argList.length) { cur += argList[++i]; continue; }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; cur += ch; continue; }
+      if (ch === '(') paren++;
+      else if (ch === ')') paren--;
+      else if (ch === '{') brace++;
+      else if (ch === '}') brace--;
+      else if (ch === '[') bracket++;
+      else if (ch === ']') bracket--;
+      else if (ch === ',' && paren === 0 && brace === 0 && bracket === 0) {
+        args.push(cur);
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) args.push(cur);
+    return args;
+  };
+
+  const checkPrecheckSource = (relPath, src) => {
+    if (!stripCommentLines(src).trim()) {
+      err(
+        PRECHECK_SENTINEL,
+        relPath,
+        'Precheck script is empty or contains no executable code.',
+        'Implement a fail-closed read-only source check in ' + relPath + ' that outputs { fire: boolean } and exits non-zero on observation errors.',
+      );
+      return;
+    }
+    const sentinelLines = [];
+    src.split(/\r?\n/).forEach((line, idx) => {
+      if (line.includes(PRECHECK_SENTINEL)) sentinelLines.push(idx + 1);
+    });
+    if (sentinelLines.length > 0 && !options.allowUnimplementedStub) {
+      const lineLabel = sentinelLines.length === 1 ? 'line ' + sentinelLines[0] : 'lines ' + sentinelLines.join(', ');
+      err(
+        PRECHECK_SENTINEL,
+        relPath + ':' + sentinelLines[0],
+        'Precheck script still contains the unimplemented sentinel (' + PRECHECK_SENTINEL + ') at ' + lineLabel + '.',
+        'Implement the read-only source check in ' + relPath + ' and remove the sentinel at ' + lineLabel + ' before activating.',
+      );
+    }
+    const jsTokens = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|[\w$]+|[^\s]/g;
+    const regexLiteral = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/y;
+    let masked = '';
+    let last = 0;
+    let operandExpected = true;
+    let token;
+    while ((token = jsTokens.exec(src))) {
+      let value = token[0];
+      const comment = value.startsWith('//') || value.startsWith('/*');
+      if (value === '/' && operandExpected) {
+        regexLiteral.lastIndex = token.index;
+        const literal = regexLiteral.exec(src);
+        if (literal) {
+          value = literal[0];
+          jsTokens.lastIndex = regexLiteral.lastIndex;
+        }
+      }
+      masked += src.slice(last, token.index);
+      if (comment) masked += value.replace(/[^\n]/g, ' ');
+      else if ((/^["'`]/.test(value) && value !== '"fire"' && value !== "'fire'") || (value[0] === '/' && value.length > 1)) masked += '0';
+      else masked += value;
+      last = jsTokens.lastIndex;
+      if (!comment) operandExpected = /^(?:[=({[!,:;?&|+*%\-~^<>/]|return|throw|case|typeof|void|yield|await)$/.test(value);
+    }
+    src = masked + src.slice(last);
+    const logs = /\b(?:console\.(?:log|error|warn|info|debug)|process\.stderr\.write)\s*\(/g;
+    let diagnostic;
+    while ((diagnostic = logs.exec(src))) {
+      const args = extractBalancedSegment(src, logs.lastIndex, '(', ')');
+      const end = logs.lastIndex + args.length + 1;
+      if (/^\s*;?\s*(?:throw\b|process\.exit\s*\(\s*[1-9]\d*\s*\))/.test(src.slice(end))) {
+        src = src.slice(0, diagnostic.index) + ' '.repeat(end - diagnostic.index) + src.slice(end);
+      }
+      logs.lastIndex = end;
+    }
+    const isDeclaredFunctionFailOpen = (fnName) => {
+      if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(fnName)) return false;
+      const escaped = fnName.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+      const fnDeclRe = new RegExp('\\bfunction\\s+' + escaped + '\\s*\\([^)]*\\)\\s*\\{', 'g');
+      let dm;
+      while ((dm = fnDeclRe.exec(src))) {
+        const body = stripCommentLines(extractBalancedSegment(src, dm.index + dm[0].length, '{', '}'));
+        if (FAIL_OPEN_FIRE_RE.test(body)) return true;
+      }
+      const varFnRe = new RegExp('\\b(?:const|let|var)\\s+' + escaped + '\\s*=\\s*(?:async\\s+)?(?:function\\b[^{]*\\{|(?:\\([^)]*\\)|[A-Za-z_$][A-Za-z0-9_$]*)\\s*=>\\s*)', 'g');
+      while ((dm = varFnRe.exec(src))) {
+        const after = dm.index + dm[0].length;
+        if (dm[0].endsWith('{')) {
+          const body = stripCommentLines(extractBalancedSegment(src, after, '{', '}'));
+          if (FAIL_OPEN_FIRE_RE.test(body)) return true;
+        } else if (src[after] === '{') {
+          const body = stripCommentLines(extractBalancedSegment(src, after + 1, '{', '}'));
+          if (FAIL_OPEN_FIRE_RE.test(body)) return true;
+        } else if (src[after] === '(') {
+          const body = stripCommentLines(extractBalancedSegment(src, after + 1, '(', ')'));
+          if (FAIL_OPEN_FIRE_RE.test(body)) return true;
+        } else {
+          const endIdx = src.indexOf('\n', after);
+          const exprLine = stripCommentLines(src.slice(after, endIdx < 0 ? src.length : endIdx));
+          if (FAIL_OPEN_FIRE_RE.test(exprLine)) return true;
+        }
+      }
+      return false;
+    };
+    const isNamedHandlerFailOpen = (handlerExpr) => {
+      const clean = stripCommentLines(handlerExpr).trim();
+      if (FAIL_OPEN_FIRE_RE.test(clean)) return true;
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(clean)) return isDeclaredFunctionFailOpen(clean);
+      const calledRe = /(?<![.\w$])([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g;
+      const checked = new Set();
+      let cm;
+      while ((cm = calledRe.exec(clean))) {
+        const callee = cm[1];
+        if (checked.has(callee)) continue;
+        checked.add(callee);
+        if (isDeclaredFunctionFailOpen(callee)) return true;
+      }
+      return false;
+    };
+    let failOpen = false;
+    const catchHeadRe = /\bcatch\s*(?:\([^)]*\))?\s*\{/g;
     let m;
     while ((m = catchHeadRe.exec(src))) {
-      let depth = 1;
-      let i = m.index + m[0].length;
-      while (i < src.length && depth > 0) {
-        if (src[i] === '{') depth++;
-        else if (src[i] === '}') depth--;
-        i++;
-      }
-      const block = src.slice(m.index + m[0].length, Math.max(m.index + m[0].length, i - 1));
-      if (/\bfire\s*:\s*(?:false|!1|0)\b/.test(block)) {
-        err('AW_WATCHER_FAIL_OPEN', relPath, 'Precheck script catches errors and silently returns fire: false (fail-open).', 'Log an observation error alert to stderr and exit non-zero (or rethrow) on failures.');
+      const block = extractBalancedSegment(src, m.index + m[0].length, '{', '}');
+      if (isNamedHandlerFailOpen(block)) {
+        failOpen = true;
         break;
       }
+    }
+    if (!failOpen) {
+      const promiseCatchRe = /\.\s*catch\s*\(/g;
+      while ((m = promiseCatchRe.exec(src))) {
+        const argBody = extractBalancedSegment(src, m.index + m[0].length, '(', ')');
+        if (isNamedHandlerFailOpen(argBody)) {
+          failOpen = true;
+          break;
+        }
+      }
+    }
+    if (!failOpen) {
+      const promiseThenRe = /\.\s*then\s*\(/g;
+      while ((m = promiseThenRe.exec(src))) {
+        const argBody = extractBalancedSegment(src, m.index + m[0].length, '(', ')');
+        const parts = splitTopLevelArgs(argBody);
+        if (parts.length >= 2 && isNamedHandlerFailOpen(parts[1])) {
+          failOpen = true;
+          break;
+        }
+      }
+    }
+    if (failOpen) {
+      err('AW_WATCHER_FAIL_OPEN', relPath, 'Precheck script catches errors and silently returns fire: false (fail-open).', 'Log an observation error alert to stderr and exit non-zero (or rethrow) on failures.');
     }
   };
 
@@ -1898,9 +2406,41 @@ export async function validateSkill(skillDir, options = {}) {
       if (activeSpec.data_sensitivity === 'public' && fmAudience === 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "public" so SKILL.md frontmatter must omit audience: owner.', 'Remove "audience: owner" or set data_sensitivity: "private_owner".');
       if (!/^##\s+Where it stops\b/m.test(skillText)) err('AW_MISSING_STOP_SECTION', 'SKILL.md', 'SKILL.md must include a "## Where it stops" safety boundary section.', 'Add a top-level "## Where it stops" section.');
       if (!/\b(?:done criteria|verification|read[- ]?back|expected state)\b/i.test(skillText)) err('AW_MISSING_DONE_CHECK', 'SKILL.md', 'SKILL.md must document the structured destination verification (done criteria).', 'Include destination, read-back method, and expected state in SKILL.md.');
-      if (sv.effective_tier === 'full' && (activeSpec.process?.steps ?? []).some((s) => EXTERNAL_SIDE_EFFECTS.has(s.side_effect))) {
+      const activeSteps = Array.isArray(activeSpec.process?.steps) ? activeSpec.process.steps : [];
+      if (sv.effective_tier === 'full' && activeSteps.some((s) => s && typeof s === 'object' && EXTERNAL_SIDE_EFFECTS.has(s.side_effect))) {
         if (!/\b(?:idempotency|claim_before_act|claim-before-act)\b/i.test(skillText)) err('AW_MISSING_IDEMPOTENCY', 'SKILL.md', 'Full-tier side-effecting SKILL.md must document claim-before-act idempotency.', 'Add an Idempotency & state ledger section to SKILL.md.');
-        if (!/\b(?:draft|approval|human-in-the-loop|owner approval|stage 2|fake sink|local or fake sink)\b/i.test(skillText)) err('AW_MISSING_BOUNDARY', 'SKILL.md', 'Side-effecting SKILL.md must state its dry-run / draft-first / approval boundary.', 'Document the dry-run or human-in-the-loop boundary for every external send/delete/publish step.');
+        const activeStage = activeSpec.graduation?.current_stage;
+        const declaredStages = [...skillText.matchAll(/\*\*Stage:\*\*\s*([123])\b|\*\*Stage\s+([123])\s*\(/gi)].map((dm) =>
+          Number(dm[1] ?? dm[2]),
+        );
+        const conflictingStage = declaredStages.find((st) => st !== activeStage);
+        if (activeStage === 1) {
+          const hasStage1Boundary = STAGE1_BOUNDARY_RE.test(skillText);
+          if (!hasStage1Boundary || conflictingStage !== undefined) {
+            err(
+              'AW_MISSING_BOUNDARY',
+              'SKILL.md',
+              conflictingStage !== undefined
+                ? 'SKILL.md declares Stage ' + conflictingStage + ', which conflicts with the Stage 1 (Dry-Run only) spec.'
+                : 'Stage 1 side-effecting SKILL.md must explicitly state its dry-run / fake-sink / zero-live-writes boundary.',
+              'Re-scaffold SKILL.md for Stage 1 or document the Stage 1 dry-run (local/fake sink only, zero live external writes) boundary.',
+            );
+          }
+        } else if (activeStage === 2) {
+          const hasStage2Boundary = STAGE2_BOUNDARY_RE.test(skillText);
+          if (!hasStage2Boundary || conflictingStage !== undefined) {
+            err(
+              'AW_MISSING_BOUNDARY',
+              'SKILL.md',
+              conflictingStage !== undefined
+                ? 'SKILL.md declares Stage ' + conflictingStage + ', which conflicts with the Stage 2 (Draft-First / Human-in-the-Loop) spec.'
+                : 'Stage 2 side-effecting SKILL.md must state its draft-first / approval / human-in-the-loop boundary.',
+              'Re-scaffold SKILL.md for Stage 2 or document the draft-first / owner-approval boundary for every external send/delete/publish step.',
+            );
+          }
+        } else if (conflictingStage !== undefined || (!STAGE1_BOUNDARY_RE.test(skillText) && !STAGE2_BOUNDARY_RE.test(skillText))) {
+          err('AW_MISSING_BOUNDARY', 'SKILL.md', 'Side-effecting SKILL.md must state its dry-run / draft-first / approval boundary matching the spec stage.', 'Document the dry-run or human-in-the-loop boundary for every external send/delete/publish step.');
+        }
       }
       if (activeSpec.trigger?.payload_trust === 'untrusted' && !/\b(?:isolated|read-only reader|zero side-effect)\b/i.test(skillText)) {
         err('AW_MISSING_READER_ISOLATION', 'SKILL.md', 'SKILL.md for an untrusted-payload workflow must document isolated read-only reader extraction.', 'Describe the isolated read-only reader step before any tool-wielding step.');
@@ -1934,7 +2474,8 @@ function checkPendingRecovery(parentDir, slug, libs) {
   const markerStat = fs.lstatSync(markerPath, { throwIfNoEntry: false });
   let orphanedBackups = [];
   for (const dir of [parentDir, backupsRoot]) {
-    if (!fs.existsSync(dir)) continue;
+    const dirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
     try {
       for (const n of fs.readdirSync(dir)) {
         if (n.startsWith(slug + '.bak-')) orphanedBackups.push(path.join(dir, n));
@@ -2001,7 +2542,69 @@ export async function scaffoldSkill(specPath, options = {}) {
     if (!options.force) {
       return { ok: false, command: 'scaffold-skill', code: 'AW_TARGET_EXISTS', errors: [makeIssue('AW_TARGET_EXISTS', targetDir, 'Skill folder already exists; refusing to overwrite without --force.', 'Update the existing skill in place, choose a fresh --out parent, or pass --force.', libs)], warnings: [], side_effects: 'none', retries_safe: true };
     }
+    const preBackupsRoot = path.join(outParent, '.aw-backups');
+    const preBackupsStat = fs.lstatSync(preBackupsRoot, { throwIfNoEntry: false });
+    if (preBackupsStat && (preBackupsStat.isSymbolicLink() || !preBackupsStat.isDirectory())) {
+      return {
+        ok: false, command: 'scaffold-skill', code: 'AW_PATH_UNSAFE',
+        errors: [makeIssue('AW_PATH_UNSAFE', preBackupsRoot, 'Backup directory (.aw-backups) is a symbolic link or not a plain directory; refusing --force swap.', 'Remove the unsafe .aw-backups entry before re-running scaffold-skill --force.', libs)],
+        warnings: [], side_effects: 'none', retries_safe: true,
+      };
+    }
   }
+
+  const extractLocalRelativeImports = (jsText) => {
+    const stripped = jsText
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^[ \t]*\/\/[^\n]*$/gm, '');
+    const specs = [];
+    const importRe = /(?:\b(?:import|export)\s+(?:[^'"]*?\bfrom\s+)?|\b(?:import|require)\s*\(\s*)['"](\.\.?\/[^'"\n]+)['"]/g;
+    for (const m of stripped.matchAll(importRe)) specs.push(m[1]);
+    return [...new Set(specs)];
+  };
+
+  const getPreservedPrecheck = (previous, relPath) => {
+    const content = previous.bytes.get(relPath);
+    if (!content) return { preserved: false };
+    const text = content.toString('utf8');
+    const executableCode = text
+      .replace(/^#![^\n]*\n?/, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^[ \t]*\/\/[^\n]*$/gm, '')
+      .trim();
+    if (!executableCode || text.includes(PRECHECK_SENTINEL)) return { preserved: false };
+
+    // Transitively collect confined local sibling helper files imported by the preserved precheck.
+    const extras = new Map();
+    const queue = [{ fromRel: relPath, src: text }];
+    const seen = new Set([relPath]);
+    while (queue.length > 0) {
+      const { fromRel, src } = queue.shift();
+      const fromDir = path.posix.dirname(fromRel);
+      for (const specStr of extractLocalRelativeImports(src)) {
+        const cleaned = specStr.split(/[?#]/)[0];
+        if (!cleaned) continue;
+        const joined = fromDir === '.' ? cleaned : fromDir + '/' + cleaned;
+        const resolved = path.posix.normalize(joined);
+        if (!resolved || resolved === '.' || resolved === '..' || resolved.startsWith('../') || RESERVED_SKILL_META_FILES.has(resolved.toLowerCase())) {
+          return { preserved: false, unsafeDep: resolved || specStr };
+        }
+        const candidates = path.posix.extname(resolved)
+          ? [resolved]
+          : [resolved, resolved + '.mjs', resolved + '.js', resolved + '.cjs', resolved + '.json'];
+        const matchedRel = candidates.find((candidate) => previous.bytes.has(candidate));
+        if (!matchedRel || RESERVED_SKILL_META_FILES.has(matchedRel.toLowerCase())) return { unsafeDep: resolved };
+        if (seen.has(matchedRel)) continue;
+        seen.add(matchedRel);
+        const dep = previous.bytes.get(matchedRel);
+        extras.set(matchedRel, dep);
+        if (/\.(?:mjs|cjs|js|ts|mts|cts)$/i.test(matchedRel)) {
+          queue.push({ fromRel: matchedRel, src: dep.toString('utf8') });
+        }
+      }
+    }
+    return { preserved: true, content, extras };
+  };
 
   const stageRoot = path.join(outParent, '.aw-stage-' + crypto.randomBytes(6).toString('hex'));
   const stagedSlugDir = path.join(stageRoot, slug);
@@ -2012,6 +2615,9 @@ export async function scaffoldSkill(specPath, options = {}) {
   const fileMode = isPrivateOwner ? 0o600 : 0o644;
   const execMode = isPrivateOwner ? 0o700 : 0o755;
   const warnings = [...specRes.warnings];
+  let precheckPreserved = false;
+  let precheckStubGenerated = false;
+  let stubWarningIndex = -1;
 
   try {
     fs.mkdirSync(stageRoot, { recursive: true, mode: 0o700 });
@@ -2024,17 +2630,77 @@ export async function scaffoldSkill(specPath, options = {}) {
     try { fs.chmodSync(skillMdPath, fileMode); } catch {}
     fs.writeFileSync(bundledSpecPath, JSON.stringify(spec, null, 2) + '\n', { mode: fileMode });
     try { fs.chmodSync(bundledSpecPath, fileMode); } catch {}
+    const previous = existingTarget ? walkDirSafely(targetDir, [outParent], existingTarget) : null;
+    if (previous && !previous.ok) {
+      fs.rmSync(stageRoot, { recursive: true, force: true });
+      return { ok: false, command: 'scaffold-skill', code: 'AW_PATH_UNSAFE',
+        errors: previous.unsafe.map((entry) => makeIssue('AW_PATH_UNSAFE', entry.file, entry.reason, 'Make the previous folder safe to read before replacing it.', libs)),
+        warnings, side_effects: 'none', retries_safe: true };
+    }
+    let previousSpec = null;
+    if (previous?.bytes.has('automation-spec.json')) {
+      try { previousSpec = JSON.parse(previous.bytes.get('automation-spec.json').toString('utf8')); } catch {}
+    }
+    const canCopy = previousSpec?.name === slug && (isPrivateOwner || previousSpec.data_sensitivity === 'public') &&
+      (await validateSpec(previousSpec, { libs })).ok;
+    const previousPrecheck = canCopy ? getExpectedPrecheckRel(previousSpec) : null;
+    const retained = canCopy ? new Map([...previous.bytes].filter(([rel]) =>
+      rel.startsWith('scripts/') && rel !== precheckRel && rel !== previousPrecheck)) : new Map();
     if (hasPrecheck && precheckRel) {
       const precheckAbs = path.join(stagedSlugDir, ...precheckRel.split('/'));
       const precheckParent = path.dirname(precheckAbs);
       fs.mkdirSync(precheckParent, { recursive: true, mode: dirMode });
       try { fs.chmodSync(precheckParent, dirMode); } catch {}
-      fs.writeFileSync(precheckAbs, renderPrecheckStub(slug), { mode: execMode });
-      try { fs.chmodSync(precheckAbs, execMode); } catch {}
-      warnings.push(makeIssue('AW_WARN_PRECHECK_STUB', path.posix.join(slug, precheckRel), 'Generated fail-closed precheck stub throws ' + PRECHECK_SENTINEL + ' until implemented and will fail regular validate-skill.', 'Implement the read-only source check in ' + path.posix.join(slug, precheckRel) + ' and remove the sentinel before running validate-skill.', libs));
+      const preserved = canCopy && previousPrecheck === precheckRel ? getPreservedPrecheck(previous, precheckRel) : { preserved: false };
+      if (preserved.unsafeDep) {
+        fs.rmSync(stageRoot, { recursive: true, force: true });
+        return {
+          ok: false,
+          command: 'scaffold-skill',
+          code: 'AW_PATH_UNSAFE',
+          errors: [
+            makeIssue(
+              'AW_PATH_UNSAFE',
+              preserved.unsafeDep,
+              'Existing precheck script imports a missing, symlinked, reserved, or out-of-folder local dependency (' + preserved.unsafeDep + '); refusing --force swap.',
+              'Fix the local import in ' + precheckRel + ' or update the skill manually before re-running scaffold-skill --force.',
+              libs,
+            ),
+          ],
+          warnings,
+          side_effects: 'none',
+          retries_safe: true,
+        };
+      }
+      if (preserved.preserved) {
+        fs.writeFileSync(precheckAbs, preserved.content, { mode: execMode });
+        try { fs.chmodSync(precheckAbs, execMode); } catch {}
+        for (const [rel, buf] of preserved.extras) retained.set(rel, buf);
+        precheckPreserved = true;
+      } else {
+        fs.writeFileSync(precheckAbs, renderPrecheckStub(slug), { mode: execMode });
+        try { fs.chmodSync(precheckAbs, execMode); } catch {}
+        precheckStubGenerated = true;
+        stubWarningIndex = warnings.length;
+        warnings.push(makeIssue('AW_WARN_PRECHECK_STUB', precheckRel, 'Generated fail-closed precheck stub throws ' + PRECHECK_SENTINEL + ' until implemented and will fail regular validate-skill.', 'Implement the read-only source check in ' + precheckRel + ' and remove the sentinel before running validate-skill.', libs));
+      }
     }
 
-    const preCheck = await validateSkill(stagedSlugDir, { ...options, libs, allowUnimplementedStub: true, trustedBases: [outParent, ...(options.trustedBases ?? [])] });
+    for (const [rel, buf] of retained) {
+      const dest = path.join(stagedSlugDir, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true, mode: dirMode });
+      fs.writeFileSync(dest, buf, { mode: previous.tree.get(rel).executable ? execMode : fileMode, flag: 'wx' });
+    }
+
+    const preCheck = await validateSkill(stagedSlugDir, {
+      libs,
+      disableCanonicalLint: options.disableCanonicalLint,
+      gskillsBin: options.gskillsBin,
+      allowUnimplementedStub: true,
+      allowPendingScripts: true,
+      previousFiles: previous?.bytes,
+      trustedBases: [outParent, ...(options.trustedBases ?? [])],
+    });
     if (!preCheck.ok) {
       fs.rmSync(stageRoot, { recursive: true, force: true });
       return { ok: false, command: 'scaffold-skill', code: preCheck.code, canonical_lint: preCheck.canonical_lint, errors: preCheck.errors, warnings: [...warnings, ...preCheck.warnings], side_effects: 'none', retries_safe: true };
@@ -2046,13 +2712,32 @@ export async function scaffoldSkill(specPath, options = {}) {
       fs.rmSync(stageRoot, { recursive: true, force: true });
       return {
         ok: true, command: 'scaffold-skill', skill_dir: targetDir, canonical_lint: preCheck.canonical_lint,
-        precheck_stub_generated: hasPrecheck, errors: [], warnings, side_effects: 'complete', retries_safe: false,
-        next_step: hasPrecheck ? 'Implement the precheck script, then run validate-skill ' + targetDir : 'Run validate-skill ' + targetDir,
+        precheck_stub_generated: precheckStubGenerated, precheck_preserved: false,
+        errors: [], warnings, side_effects: 'complete', retries_safe: false,
+        next_step: precheckStubGenerated ? 'Implement ' + precheckRel + ', then run validate-skill ' + targetDir : 'Run validate-skill ' + targetDir,
       };
     }
 
     const backupsRoot = path.join(outParent, '.aw-backups');
+    const backupsPreStat = fs.lstatSync(backupsRoot, { throwIfNoEntry: false });
+    if (backupsPreStat && (backupsPreStat.isSymbolicLink() || !backupsPreStat.isDirectory())) {
+      fs.rmSync(stageRoot, { recursive: true, force: true });
+      return {
+        ok: false, command: 'scaffold-skill', code: 'AW_PATH_UNSAFE',
+        errors: [makeIssue('AW_PATH_UNSAFE', backupsRoot, 'Backup directory (.aw-backups) is a symbolic link or not a plain directory; refusing --force swap.', 'Remove the unsafe .aw-backups entry before re-running scaffold-skill --force.', libs)],
+        warnings, side_effects: 'none', retries_safe: true,
+      };
+    }
     fs.mkdirSync(backupsRoot, { recursive: true, mode: 0o700 });
+    const backupsPostStat = fs.lstatSync(backupsRoot);
+    if (backupsPostStat.isSymbolicLink() || !backupsPostStat.isDirectory()) {
+      fs.rmSync(stageRoot, { recursive: true, force: true });
+      return {
+        ok: false, command: 'scaffold-skill', code: 'AW_PATH_UNSAFE',
+        errors: [makeIssue('AW_PATH_UNSAFE', backupsRoot, 'Backup directory (.aw-backups) is not a plain directory; refusing --force swap.', 'Remove the unsafe .aw-backups entry before re-running scaffold-skill --force.', libs)],
+        warnings, side_effects: 'none', retries_safe: true,
+      };
+    }
     try { fs.chmodSync(backupsRoot, 0o700); } catch {}
     const backupDir = path.join(backupsRoot, slug + '.bak-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'));
     const markerPath = path.join(outParent, '.aw-swap-' + slug + '.json');
@@ -2082,10 +2767,26 @@ export async function scaffoldSkill(specPath, options = {}) {
 
     fs.rmSync(markerPath, { force: true });
     fs.rmSync(stageRoot, { recursive: true, force: true });
+    const backupRel = path.relative(outParent, backupDir);
+    if (precheckStubGenerated && stubWarningIndex >= 0) {
+      warnings[stubWarningIndex] = makeIssue(
+        'AW_WARN_PRECHECK_STUB',
+        precheckRel,
+        'Generated fail-closed precheck stub throws ' + PRECHECK_SENTINEL + ' until implemented and will fail regular validate-skill (previous folder backed up at ' + backupRel + ').',
+        'Implement the read-only source check in ' + precheckRel + ' (or inspect backup at ' + backupRel + ') and remove the sentinel before running validate-skill.',
+        libs,
+      );
+    }
     return {
       ok: true, command: 'scaffold-skill', skill_dir: targetDir, backup_path: backupDir, canonical_lint: preCheck.canonical_lint,
-      precheck_stub_generated: hasPrecheck, errors: [], warnings, side_effects: 'complete', retries_safe: false,
-      next_step: hasPrecheck ? 'Implement the precheck script, then run validate-skill ' + targetDir : 'Run validate-skill ' + targetDir,
+      precheck_stub_generated: precheckStubGenerated, precheck_preserved: precheckPreserved,
+      ...(precheckPreserved ? { precheck_path: precheckRel } : {}),
+      errors: [], warnings, side_effects: 'complete', retries_safe: false,
+      next_step: precheckStubGenerated
+        ? 'Implement ' + precheckRel + ' (previous folder backed up at ' + backupRel + '), then run validate-skill ' + targetDir
+        : precheckPreserved
+          ? 'Preserved existing ' + precheckRel + ' (previous folder backed up at ' + backupRel + '); run validate-skill ' + targetDir
+          : 'Run validate-skill ' + targetDir,
     };
   } catch (e) {
     try { fs.rmSync(stageRoot, { recursive: true, force: true }); } catch {}
@@ -2135,10 +2836,24 @@ export function updateClaimStateAtomic(claimPath, nextState, extra = {}) {
 
 export function sanitizeAlertError(err, libs = null) {
   const rawMsg = err instanceof Error ? err.message : String(err ?? 'observation failure');
-  const stripped = rawMsg
+  const stripped = rawMsg.slice(0, 4096)
     .replace(/(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+/gi, '[REDACTED_AUTH]')
+    .replace(ALERT_PRIVKEY_RE, '[REDACTED_KEY]')
+    .replace(ALERT_TOKEN_RE, '[REDACTED_TOKEN]')
+    .replace(ALERT_SECRET_ASSIGN_RE, '$1$2[REDACTED_SECRET]')
     .replace(/https?:\/\/[^\s]+/gi, '[REDACTED_URL]');
   return redactSensitiveText(stripped, libs).slice(0, 200);
+}
+
+function sanitizeAlertCode(err, libs = null) {
+  const rawCode =
+    err && typeof err === 'object' && typeof err.code === 'string' && err.code.trim()
+      ? err.code.trim()
+      : err instanceof Error && typeof err.name === 'string' && err.name.trim()
+        ? err.name.trim()
+        : 'OBSERVATION_ERROR';
+  const scrubbed = sanitizeAlertError(rawCode, libs);
+  return scrubbed === rawCode && /^[A-Za-z0-9_.-]{1,64}$/.test(scrubbed) ? scrubbed : 'OBSERVATION_ERROR';
 }
 
 export async function runConditionWatcher(observeFn, { onAlert, libs = null } = {}) {
@@ -2153,7 +2868,7 @@ export async function runConditionWatcher(observeFn, { onAlert, libs = null } = 
       ok: false,
       exitCode: 1,
       on_observation_error: 'alert',
-      error_code: (err && typeof err === 'object' && typeof err.code === 'string') ? err.code : (err instanceof Error ? err.name : 'OBSERVATION_ERROR'),
+      error_code: sanitizeAlertCode(err, libs),
       error: sanitizeAlertError(err, libs),
     };
     if (typeof onAlert === 'function') onAlert(alert);
@@ -2212,6 +2927,7 @@ function formatHumanOutput(res) {
     if (res.spec_path) lines.push('  spec: ' + res.spec_path);
     if (res.skill_dir) lines.push('  skill: ' + res.skill_dir);
     if (res.backup_path) lines.push('  backup: ' + res.backup_path);
+    if (res.precheck_preserved) lines.push('  precheck: preserved existing implementation (' + (res.precheck_path || DEFAULT_PRECHECK_REL) + ')');
     if (res.next_step) lines.push('  next: ' + res.next_step);
   }
   const errLines = [];
@@ -2222,6 +2938,13 @@ function formatHumanOutput(res) {
   for (const w of res.warnings ?? []) {
     errLines.push('WARN  ' + w.code + ' [' + w.path + ']: ' + w.message);
     if (w.fix) errLines.push('  fix: ' + w.fix);
+  }
+  if (!res.ok && (res.errors?.length ?? 0) === 0 && res.code === 'AW_STRICT_WARNINGS') {
+    const n = res.warnings?.length ?? 0;
+    errLines.push(
+      'FAIL (' + res.command + ' --strict): ' + n + ' warning' + (n === 1 ? '' : 's') +
+      ' treated as error under --strict (0 errors, code ' + res.code + ').',
+    );
   }
   return { stdout: lines.join('\n'), stderr: errLines.join('\n') };
 }
