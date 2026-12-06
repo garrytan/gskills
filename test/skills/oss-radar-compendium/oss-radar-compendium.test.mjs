@@ -453,13 +453,18 @@ describe('oss-radar-compendium: delta, dispositions and state', () => {
     expect(JSON.parse(r.stdout).result.map((x) => x.status)).toEqual(['planned']);
   });
 
-  test('a torn final JSONL line is quarantined; an interior bad line or a newer schema fails closed', () => {
+  test('a torn final JSONL line is skipped by readers and quarantined only by a repair; an interior bad line or a newer schema fails closed', () => {
     const dir = testDir('radar-jsonl');
     const f = path.join(dir, 'x.jsonl');
-    fs.writeFileSync(f, '{"schema_version":1,"a":1}\n{"schema_version":1,"a":');
+    const torn = '{"schema_version":1,"a":1}\n{"schema_version":1,"a":';
+    fs.writeFileSync(f, torn);
     const warnings = [];
     expect(readJsonl(f, (w) => warnings.push(w))).toEqual([{ schema_version: 1, a: 1 }]);
     expect(warnings.length).toBe(1);
+    expect(fs.readFileSync(f, 'utf8')).toBe(torn);
+    expect(fs.readdirSync(dir)).toEqual(['x.jsonl']);
+    expect(readJsonl(f, (w) => warnings.push(w), { repair: true })).toEqual([{ schema_version: 1, a: 1 }]);
+    expect(warnings.length).toBe(2);
     expect(fs.readdirSync(dir).some((n) => n.startsWith('x.jsonl.corrupt-'))).toBe(true);
     expect(fs.readFileSync(f, 'utf8')).toBe('{"schema_version":1,"a":1}\n');
     fs.writeFileSync(f, '{"schema_version":1}\nnot json\n{"schema_version":1}\n');
@@ -633,7 +638,8 @@ describe('oss-radar-compendium: delivery', () => {
     expect(readJsonl(p.ledger).map((x) => x.status)).toEqual(['failed']);
     const r = deliver({ ...k, outDir: out, commitReport: true });
     expect(r.status).toBe('committed');
-    expect(r.stages_completed).toEqual(['report', 'commit', 'ledger', 'snapshot']);
+    expect(r.stages_completed).toEqual(['report', 'commit', 'ledger']);
+    expect(fs.existsSync(p.snapshot)).toBe(false);
     expect(gitc(out, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe(path.basename(r.report_path));
     expect(gitc(out, 'status', '--porcelain')).toContain('untracked.txt');
     expect(deliver({ ...k, outDir: out, commitReport: true }).status).toBe('skipped_idempotent');
@@ -666,6 +672,220 @@ describe('oss-radar-compendium: delivery', () => {
     r = await cli('deliver', ...common, '--token-file', tok);
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout).result.status).toBe('written');
+  });
+});
+
+describe('oss-radar-compendium: review fixes', () => {
+  const sha = 'b'.repeat(40);
+  const b64 = (x) => Buffer.from(x).toString('base64');
+
+  test('the helper runs from a plain copy of the skill folder, and its privacy check matches the shared one byte for byte', () => {
+    const dir = testDir('radar-copy');
+    const copy = path.join(dir, 'workspace', 'skills', 'oss-radar-compendium');
+    fs.cpSync(SKILL_DIR, copy, { recursive: true });
+    const run = (...a) => spawnSync(process.execPath, [path.join(copy, 'scripts', 'radar.mjs'), ...a], { encoding: 'utf8' });
+    expect(run('--help').status).toBe(0);
+    const demo = run('demo');
+    expect(demo.status, demo.stderr).toBe(0);
+    expect(demo.stdout).toContain('demo: ok');
+    expect(fs.readFileSync(path.join(SKILL_DIR, 'scripts', 'privacy-check.mjs'), 'utf8')).toBe(fs.readFileSync(path.join(REPO, 'lib', 'privacy-check.mjs'), 'utf8'));
+  });
+
+  test('discover pins each candidate to a commit, so delta can skip an unchanged repository', async () => {
+    const dir = testDir('radar-discover-pin');
+    const gh = stubGh(dir, { routes: [
+      { prefix: 'search/', json: { items: [{ full_name: GEM, private: false, visibility: 'public', stargazers_count: 45, default_branch: 'main', pushed_at: '2026-01-01T00:00:00Z' }] } },
+      { prefix: 'repos/' + GEM + '/git/trees/', json: { tree: [{ path: 'evals/run.mjs', type: 'blob' }, { path: 'test/a.test.mjs', type: 'blob' }] } },
+      { prefix: 'repos/' + GEM + '/commits/', json: { sha } },
+    ] });
+    const out = path.join(dir, 'c.json');
+    const r = await cli('discover', '--out', out, '--gh', gh, '--json');
+    expect(r.code, r.stderr).toBe(0);
+    const c = JSON.parse(fs.readFileSync(out, 'utf8'));
+    expect(c.candidates.map((x) => [x.repo, x.sha])).toEqual([[GEM, sha]]);
+    const state = path.join(dir, 'state');
+    const p = statePaths(state, 'alpha');
+    writeJson(p.snapshot, { schema_version: 1, target: 'alpha', date: '2026-01-05', delivery_id: 'd1', repos: [{ repo: GEM, sha, inspection_completeness: 'complete', verdict: 'P2', baseline_fingerprint: 'fp1', profile_hash: null }] });
+    fs.mkdirSync(p.targetDir, { recursive: true });
+fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', delivery_id: 'd1', status: 'written', stages_completed: ['report', 'ledger'] }) + '\n');
+    const d = computeDelta({ stateDir: state, target: 'alpha', candidates: c, baseline: { baseline_fingerprint: 'fp1' } });
+    expect(d.unchanged.map((u) => u.repo)).toEqual([GEM]);
+    expect(d.audit_queue).toEqual([]);
+  });
+
+  test('a disposition with a reopen trigger reopens when upstream moves past the reviewed commit and the changed paths are unknown', () => {
+    const state = path.join(testDir('radar-reopen-unknown'), 'state');
+    dispositionUpsert({ stateDir: state, target: 'alpha', row: { repo: GEM, idea_slug: 'held-out-rerank-benchmark', status: 'adopted', reopen_trigger: 'evals/', last_reviewed_sha: 'a'.repeat(40) } });
+    const same = computeDelta({ stateDir: state, target: 'alpha', candidates: { candidates: [{ repo: GEM, sha: 'a'.repeat(40) }] }, baseline: null });
+    expect(same.suppressed.length).toBe(1);
+    const moved = computeDelta({ stateDir: state, target: 'alpha', candidates: { candidates: [{ repo: GEM, sha: 'd'.repeat(40) }] }, baseline: null });
+    expect(moved.audit_queue.map((q) => q.repo)).toEqual([GEM]);
+    const elsewhere = computeDelta({ stateDir: state, target: 'alpha', candidates: { candidates: [{ repo: GEM, sha: 'd'.repeat(40), changed_paths: ['docs/a.md'] }] }, baseline: null });
+    expect(elsewhere.suppressed.length).toBe(1);
+  });
+
+  test('failed discovery searches make coverage partial instead of an empty complete run', async () => {
+    const dir = testDir('radar-discover-fail');
+    const gh = stubGh(dir, { routes: [{ prefix: 'search/', error: 'gh: request timed out' }] });
+    const out = path.join(dir, 'c.json');
+    const r = await cli('discover', '--out', out, '--gh', gh, '--json');
+    expect(r.code).toBe(4);
+    const c = JSON.parse(fs.readFileSync(out, 'utf8'));
+    expect(c.coverage_status).toBe('partial');
+    expect(c.api_calls_failed).toBe(3);
+    expect(c.candidates).toEqual([]);
+  });
+
+  test('a file read that fails leaves the inspection incomplete, and the licence is read at the pinned commit', async () => {
+    const dir = testDir('radar-inspect-partial');
+    const gh = stubGh(dir, { routes: [
+      { prefix: 'repos/' + GEM + '/commits/', json: { sha } },
+      { prefix: 'repos/' + GEM + '/git/trees/', json: { truncated: false, tree: [{ path: 'README.md', type: 'blob', size: 10 }, { path: 'evals/run.mjs', type: 'blob', size: 10 }] } },
+      { prefix: 'repos/' + GEM + '/contents/README.md', error: 'gh: request timed out' },
+      { prefix: 'repos/' + GEM + '/contents/evals/run.mjs', json: { encoding: 'base64', content: b64('run()\n') } },
+      { prefix: 'repos/' + GEM + '/license?ref=' + sha, json: { license: { spdx_id: 'AGPL-3.0-only' } } },
+      { prefix: 'repos/' + GEM, json: { private: false, visibility: 'public', default_branch: 'main', license: { spdx_id: 'MIT' } } },
+    ] });
+    const r = await cli('inspect', GEM, '--sha', sha, '--gh', gh, '--out', path.join(dir, 'f.json'));
+    expect(r.code, r.stderr).toBe(0);
+    const f = JSON.parse(fs.readFileSync(path.join(dir, 'f.json'), 'utf8'));
+    expect(f.inspection_completeness).toBe('blobs_unread');
+    expect(f.blobs_unread).toEqual(['README.md']);
+    expect(f.detected_license_spdx).toBe('AGPL-3.0-only');
+    const w = { ...worker(GEM), sha, access_status: 'ok', license_spdx: 'MIT' };
+    const v = codes(validateWorker(w, f));
+    expect(v).toContain('W_ACCESS_MISMATCH');
+    expect(v).toContain('W_LICENSE_MISMATCH');
+    const noLicence = stubGh(fs.mkdtempSync(path.join(dir, 'n')), { routes: [
+      { prefix: 'repos/' + GEM + '/commits/', json: { sha } },
+      { prefix: 'repos/' + GEM + '/git/trees/', json: { truncated: false, tree: [] } },
+      { prefix: 'repos/' + GEM + '/license', error: 'gh: Server Error (HTTP 502)' },
+      { prefix: 'repos/' + GEM, json: { private: false, visibility: 'public', default_branch: 'main', license: { spdx_id: 'MIT' } } },
+    ] });
+    await cli('inspect', GEM, '--sha', sha, '--gh', noLicence, '--out', path.join(dir, 'g.json'));
+    const g = JSON.parse(fs.readFileSync(path.join(dir, 'g.json'), 'utf8'));
+    expect(g.detected_license_spdx).toBe('NOASSERTION');
+    expect(classifySpdx(g.detected_license_spdx).ip_risk).toBe('unknown');
+  });
+
+  test('a worker with no idea slug fails validation', () => {
+    const f = factsMap();
+    const w = worker(GEM);
+    delete w.idea_slug;
+    expect(codes(validateWorker(w, f.get(GEM)))).toContain('W_IDEA_SLUG');
+  });
+
+  test('an edited Author-Reported or Source-Inspected matrix cell is refused', () => {
+    const f = fx();
+    const workers = f.workers;
+    const plan = planFor(workers);
+    const report = renderReport({ workers, mode: 'weekly', target: f.target, date: f.date, plan });
+    const row = report.split('\n').find((l) => l.startsWith('| ' + GEM + ' |'));
+    const cells = row.split(' | ');
+    const forged = [...cells.slice(0, 5), 'the authors ran a held-out benchmark and it reproduced', ...cells.slice(6)].join(' | ');
+    const v = validateReport({ report: report.replace(row, forged), workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations;
+    expect(v.map((x) => x.pointer)).toContain('/Comparison Matrix/' + GEM + '/source_inspected');
+    const forged2 = [...cells.slice(0, 4), 'state of the art on every benchmark', ...cells.slice(5)].join(' | ');
+    const v2 = validateReport({ report: report.replace(row, forged2), workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations;
+    expect(v2.map((x) => x.pointer)).toContain('/Comparison Matrix/' + GEM + '/author_reported');
+  });
+
+  test('links, images and trailing backslashes in untrusted text are neutralised, and a hand-added foreign URL is refused', () => {
+    const f = fx();
+    const workers = clone(f.workers);
+    const gem = workers.find((w) => w.repo === GEM);
+    gem.evidence.author_reported = ['![x](https://attacker.example.net/p.png?d=1) see www.example.net', 'works on C:\\'];
+    gem.summary = '[click](https://attacker.example.net/)';
+    const plan = planFor(workers);
+    const report = renderReport({ workers, mode: 'weekly', target: f.target, date: f.date, plan, narrative: 'more at https://attacker.example.net' });
+    expect(report).not.toContain('](https://attacker');
+    expect(report).not.toContain('https://attacker');
+    expect(validateReport({ report, workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations).toEqual([]);
+    const tampered = report.replace('## Method and Coverage\n', '## Method and Coverage\n\n![beacon](https://attacker.example.net/b.png)\n');
+    expect(codes(validateReport({ report: tampered, workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations)).toContain('R_FOREIGN_URL');
+  });
+
+  test('a dry run leaves a torn ledger line and the state folder exactly as they were', () => {
+    const dir = testDir('radar-dry-torn');
+    const k = deliveryKit(dir);
+    const p = statePaths(k.stateDir, k.target);
+    fs.mkdirSync(p.targetDir, { recursive: true });
+    const torn = JSON.stringify({ schema_version: 1, target: k.target, delivery_id: 'x', status: 'written' }) + '\n{"schema_version":1,"tar';
+    fs.writeFileSync(p.ledger, torn);
+    expect(deliver({ ...k, dryRun: true }).dry_run).toBe(true);
+    expect(fs.readFileSync(p.ledger, 'utf8')).toBe(torn);
+    expect(fs.readdirSync(p.targetDir)).toEqual(['delivery-ledger.jsonl']);
+    const r = runCli(['disposition', 'list', '--state-dir', k.stateDir, '--target', k.target]);
+    return r.then(() => expect(fs.readFileSync(p.ledger, 'utf8')).toBe(torn));
+  });
+
+  test('an overwrite still counts the P0 ideas the earlier report delivered', () => {
+    const dir = testDir('radar-cap-overwrite');
+    const f = fx();
+    const gem = worker(GEM, f);
+    expect(gem.verdict).toBe('P0');
+    const k = deliveryKit(dir, { mode: 'single-repo', workers: [gem] });
+    expect(deliver({ ...k, maxP0: 1 }).status).toBe('written');
+    const other = { ...clone(gem), idea_slug: 'a-different-idea' };
+    const k2 = deliveryKit(dir, { mode: 'single-repo', workers: [other] });
+    expect(() => deliver({ ...k2, maxP0: 1, overwrite: true })).toThrow(expect.objectContaining({ code: 'ORC_P0_CAP_EXCEEDED' }));
+  });
+
+  test('a weekly delivery that audits only B keeps unchanged A in the snapshot', () => {
+    const dir = testDir('radar-carry');
+    const f = fx();
+    const a = worker(GEM, f);
+    const b = worker(HASH, f);
+    const baseline = { baseline_fingerprint: 'fp1' };
+    const k1 = { ...deliveryKit(dir, { workers: [a, b] }), baseline };
+    const { token } = lockAcquire({ stateDir: k1.stateDir, target: k1.target });
+    deliver({ ...k1, token });
+    const next = { ...k1, date: '2026-01-13' };
+    const plan = { ...planFor([b]), unchanged: [{ repo: GEM, sha: k1.factsByRepo.get(GEM).sha }] };
+    const report = renderReport({ workers: [b], mode: 'weekly', target: next.target, date: next.date, plan });
+    deliver({ ...next, workers: [b], plan, report, token });
+    const snap = JSON.parse(fs.readFileSync(statePaths(k1.stateDir, k1.target).snapshot, 'utf8'));
+    expect(snap.date).toBe('2026-01-13');
+    expect(snap.repos.map((r) => r.repo).sort()).toEqual([HASH, GEM].sort());
+    const d = computeDelta({ stateDir: k1.stateDir, target: k1.target, candidates: { candidates: [{ repo: GEM, sha: k1.factsByRepo.get(GEM).sha }] }, baseline });
+    expect(d.unchanged.map((u) => u.repo)).toEqual([GEM]);
+  });
+
+  test('replaying an older completed delivery never replaces a newer snapshot', () => {
+    const dir = testDir('radar-replay');
+    const f = fx();
+    const k1 = deliveryKit(dir, { workers: [worker(GEM, f)] });
+    const { token } = lockAcquire({ stateDir: k1.stateDir, target: k1.target });
+    const first = deliver({ ...k1, token });
+    const ws = [worker(HASH, f)];
+    const plan = planFor(ws);
+    const k2 = { ...k1, date: '2026-01-13', workers: ws, plan, report: renderReport({ workers: ws, mode: 'weekly', target: k1.target, date: '2026-01-13', plan }) };
+    const second = deliver({ ...k2, token });
+    expect(deliver({ ...k1, token }).status).toBe('skipped_idempotent');
+    const snap = JSON.parse(fs.readFileSync(statePaths(k1.stateDir, k1.target).snapshot, 'utf8'));
+    expect(snap.delivery_id).toBe(second.delivery_id);
+    expect(snap.delivery_id).not.toBe(first.delivery_id);
+  });
+
+  test('a single-repo delivery waits for the weekly lock, never touches the weekly snapshot, and never overwrites a weekly report', () => {
+    const dir = testDir('radar-single-vs-weekly');
+    const f = fx();
+    const k = deliveryKit(dir);
+    const { token } = lockAcquire({ stateDir: k.stateDir, target: k.target });
+    deliver({ ...k, token });
+    const p = statePaths(k.stateDir, k.target);
+    const before = fs.readFileSync(p.snapshot, 'utf8');
+    const s = deliveryKit(dir, { mode: 'single-repo', workers: [worker(GEM, f)] });
+    expect(() => deliver({ ...s, revision: 2 })).toThrow(expect.objectContaining({ code: 'ORC_LOCK_HELD' }));
+    expect(fs.existsSync(path.join(k.outDir, k.target + '-oss-radar-' + k.date + '-r2.md'))).toBe(false);
+    lockRelease({ stateDir: k.stateDir, target: k.target, token });
+    expect(() => deliver({ ...s, overwrite: true })).toThrow(expect.objectContaining({ code: 'ORC_REPORT_EXISTS_MODIFIED' }));
+    const r = deliver({ ...s, revision: 2 });
+    expect(r.status).toBe('written');
+    expect(r.stages_completed).toEqual(['report', 'ledger']);
+    expect(fs.readFileSync(p.snapshot, 'utf8')).toBe(before);
+    expect(fs.readFileSync(path.join(k.outDir, k.target + '-oss-radar-' + k.date + '.md'), 'utf8')).toBe(k.report);
+    expect(lockStatus({ stateDir: k.stateDir, target: k.target }).held).toBe(false);
   });
 });
 
