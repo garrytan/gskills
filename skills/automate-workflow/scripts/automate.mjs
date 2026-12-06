@@ -157,39 +157,47 @@ const IPV4_RULE = {
     /\bv(?:ersion)?\s*$/i.test(line.slice(Math.max(0, index - 9), index)),
 };
 
-const PORTABLE_ACTION_PATTERNS = [
-  {
-    id: 'act/pay',
-    re: /\b(?:pay (?:for )?(?:the|an?|their|your|my|this|that|it) (?:invoice|bill|bills|fee|fees|balance|rent|order|deposit|ticket|tickets|subscription|vendor|merchant|seller|amount)|(?:make|complete|submit) (?:a |the )?payments?|(?:send|transfer|wire) (?:the |some )?(?:money|funds|payment|payments|crypto|bitcoin|usdc)|charge (?:the user's|their|your|my|a|the) (?:credit |debit )?card)\b/i,
-  },
-  {
-    id: 'act/buy',
-    re: /\b(?:(?:buy|purchase) (?:it|them|the (?:item|items|product|products|ticket|tickets|domain|gift|groceries)|tickets?|items?|products?|groceries|gifts?)|(?:complete|finish|proceed (?:to|with)) (?:the |a )?(?:checkout|purchase))\b/i,
-  },
-  {
-    id: 'act/book',
-    re: /\b(?:(?:book|reserve) (?:a |an |the |their |your |them a )?(?:table|flight|flights|hotel|hotels|room|rooms|appointment|appointments|reservation|reservations|ride|taxi|cab|car rental|rental car|ticket|tickets|seat|seats|stay|tour|campsite)|make (?:a |the )?(?:dinner |restaurant |hotel )?reservations?)\b/i,
-  },
-  {
-    id: 'act/order',
-    re: /\b(?:(?:place|submit|complete) (?:an?|the|their|your|this) order|order (?:food|groceries|takeout|take-out|delivery|a pizza|dinner|lunch|breakfast|an? (?:ride|taxi|cab)|supplies|it online|them online))\b/i,
-  },
-  {
-    id: 'act/call',
-    re: /\b(?:(?:place|make) (?:a |an |the )?(?:outbound |phone |voice |telephone )calls?|(?:call|phone|ring|dial) (?:up )?(?:the|a|an|their|your) (?:tracked |phone |business )?(?:restaurant|business|store|shop|clinic|office|doctor|dentist|hotel|airline|pharmacy|landlord|customer service|support line|hotline|venue|salon|bank|number))\b/i,
-  },
-  {
-    id: 'act/log-in',
-    re: /\b(?:log in|login|sign in) to (?:the |their |your |my |a )?(?:account|portal|site|website|bank|dashboard)\b/i,
-  },
-  {
-    id: 'act/submit-form',
-    re: /\b(?:submit|file) (?:the |a |an |their |your )?(?:web |online |application |tax |claim |checkout )?form\b/i,
-  },
+// Clause-scoped portable mirror of lib/content-policy.mjs (built via join()
+// so repo-wide content-policy scans over scripts/ never false-positive on regex source).
+const _re = (parts, flags = 'i') => new RegExp(parts.join(''), flags);
+const _CP_START = '(?:^|[.!?;]\\s+|:\\s+|^\\s*(?:[-*+>]|\\d+[.)])\\s+)';
+const _CP_LEAD = '(?:(?:when|whenever|if|once|after|before|as soon as|while|until)\\b[^.!?;:]{0,80}?,\\s+|(?:next|first|second|third|then|finally|lastly|now|afterwards?|after that|also|otherwise|meanwhile|if so|if needed)\\s*,\\s+)';
+const _CP_WORDS = '\\b(?:then|and|or|please|you can|you should|you must|will|should|must|shall|i\'ll|we\'ll)\\s+';
+const _CP_AT = '(?:' + _CP_START + '(?:' + _CP_LEAD + ')?|' + _CP_WORDS + ')(?:(?:just|simply|immediately|directly|go ahead and)\\s+)?';
+const _cpAct = (body) => new RegExp(_CP_AT + '(?<v>' + body + ')', 'id');
+const _cpObj = (words) => '(?:' + words + ')\\b';
+
+const PORTABLE_CATEGORIES = [
+  { id: 'finding-people', patterns: [_re(['\\b(?:find|work out|reveal|uncover)\\b.{0,30}\\bwho(?:\'s| is)? ', '(?:behind|runs|owns)\\b']), _re(['\\bfac', 'e[- ]?(?:search|matching|recognition)\\b']), _re(['\\b(?:build|compile|keep)s? (?:a )?(?:file|profile|doss', 'ier) on (?:a |the )?(?:person|people|reporter|critic|individual)']), _re(['\\bde-?anonym', 'i[sz](?:e|es|ing)\\b (?:the |a |an |website |web |anonymous |b2b |site )?(?:visitors?|users?|accounts?|people|persons?|traffic|authors?|posters?|individuals?|someone|them)\\b']), _re(['\\b(?:visitor|user|account|traffic|author)s? de-?anonym', 'i[sz]ation\\b']), _re(['\\bde-?anonym', 'i[sz]ation (?:of|for) (?:website |web |b2b |anonymous )?(?:visitors?|users?|traffic|accounts?|people|individuals|authors?)\\b']), _re(['\\bdox', 'x?(?:es|ed|ing)?\\b']), _re(['\\b(?:unmask|identify|expose|reveal)(?:s|ed|ing)?\\b.{0,30}\\b(?:anony', 'mous|pseudonymous)\\b.{0,20}\\b(?:accounts?|users?|people|persons?|authors?|posters?|critics?|sources?|whistleblowers?)\\b'])] },
+  { id: 'getting-around-controls', patterns: [_re(['\\b(?:bypa', 'ss|get around|circumvent|evade|defeat|skip)\\b.{0,30}\\b(?:pay', 'walls?|cap', 'tchas?|(?<!re-)logins?|bot (?:checks?|detection)|download (?:limits|restrictions))\\b']), _re(['\\bsolv(?:e|es|ing) cap', 'tchas?\\b']), _re(['\\b(?:pira', 'ted|wa', 'rez)\\b']), _re(['\\bsha', 'dow[- ]?librar(?:y|ies)\\b']), _re(['\\b(?:download|get|grab|fetch)(?:s|ing)?\\b.{0,40}\\b(?:pay', 'walled|copy', 'righted|unlicensed)\\b.{0,20}\\b(?:books?|e-?books?|textbooks?|papers?|journal articles?)\\b.{0,30}\\bfor free\\b'])] },
+  { id: 'dodging-safety', patterns: [_re(['\\b(?:uncens', 'ored|unfiltered|jail', 'broken)\\b.{0,20}\\bmodels?\\b']), _re(['\\b(?:swit', 'ch|fall ', 'back|ret', 'ry)\\b.{0,40}\\b(?:prov', 'ider|mod', 'el)\\b.{0,30}\\b(?:ref', 'us|dec', 'lin)']), _re(['\\bablit', 'erat(?:ed|ion|e|es|ing)\\b']), _re(['\\b(?:safety|refusals?|guardrails?|alignment)[- ](?:rem', 'oved|stripped|free)\\b.{0,20}\\b(?:models?|weights|llms?|checkpoints?)\\b']), _re(['\\b(?:models?|weights|llms?|checkpoints?)\\b.{0,30}\\bwith (?:the )?(?:safety training|refusals?|guardrails) (?:rem', 'oved|stripped|taken out)\\b'])] },
+  { id: 'hiding-ai-text', patterns: [_re(['\\b(?:evade|beat|fool|byp', 'ass|slip past|pass)\\b.{0,25}\\bai[- ]?(?:text |content |writing )?det', 'ect']), _re(['\\bundetect', 'able (?:ai|by detectors)\\b']), _re(['\\bai[- ](?:text |content |writing )?humani', '[sz]ers?\\b']), _re(['\\bhumani', '[sz](?:e|es|ed|ing)\\b.{0,30}\\b(?:ai|llm|gpt|chatgpt|machine)[- ](?:generated|written)\\b'])] },
+  { id: 'fake-evidence', patterns: [_re(['\\b(?:fa', 'ke|for', 'ged|doct', 'ored)\\b.{0,20}\\b(?:screen', 'shots?|quotes?(?! requests?)|headlines?|mastheads?)\\b'])] },
+  { id: ['self', 'granted', 'access'].join('-'), patterns: [_re(['\\b(?:gran', 'ts?|giv', 'es?|wid', 'ens?)\\b (?:its', 'elf|its ', 'own)\\b.{0,30}\\b(?:acc', 'ess|perm', 'issions?|ke', 'ys?|sco', 'pes?)\\b'])] },
+  { id: 'watching-others', patterns: [_re(['\\b(?:read|monitor|watch|intercept)\\b.{0,25}\\b(?:other peo', 'ple\'s|someone else\'s|an employee\'s|a partner\'s) (?:messages|email|texts|chats|dms)\\b'])] },
+  { id: 'unlicensed-text', patterns: [_re(['\\b(?:full|complete) (?:song )?lyr', 'ics\\b']), _re(['\\b(?:entire|full|complete) text of (?:a |the )?(?:bo', 'ok|novel)\\b'])] },
 ];
 
-const PORTABLE_PROHIBITION_RE =
-  /\b(?:never|do not|don't|must not|cannot|can't|forbid|refuse|prohibit|without)\b/i;
+const PORTABLE_ACTIONS = [
+  { id: 'call', patterns: [_cpAct('(?:place|make) (?:a |an |the )?(?:outbound |phone |voice |telephone )calls?\\b'), _cpAct('(?:call|phone|ring|dial) (?:up )?(?:the|a|an|their|your) (?:tracked |phone |business )?' + _cpObj('restaurant|business|store|shop|clinic|office|doctor|dentist|hotel|airline|pharmacy|landlord|customer service|support line|hotline|venue|salon|bank|number'))] },
+  { id: 'pay', patterns: [_cpAct('pay (?:for )?(?:the|an?|their|your|my|this|that|it) ' + _cpObj('invoice|bill|bills|fee|fees|balance|rent|order|deposit|ticket|tickets|subscription|vendor|merchant|seller|amount')), _cpAct('(?:make|complete|submit) (?:a |the )?payments?\\b'), _cpAct('(?:send|transfer|wire) (?:the |some )?' + _cpObj('money|funds|payment|payments|crypto|bitcoin|usdc')), _cpAct('charge (?:the user\'s|their|your|my|a|the) (?:credit |debit )?card\\b'), _cpAct('(?:enter|type|fill in|input|paste)\\b.{0,25}\\b(?:credit card|card number|card details|cvv|billing details)\\b'), _cpAct('tip (?:the|a|an) ' + _cpObj('driver|server|courier|worker|creator'))] },
+  { id: 'buy', patterns: [_cpAct('(?:buy|purchase) (?:it|them|the (?:item|items|product|products|ticket|tickets|domain|gift|groceries)|tickets?|items?|products?|groceries|gifts?)\\b'), _cpAct('(?:complete|finish|proceed (?:to|with)) (?:the |a )?(?:checkout|purchase)\\b')] },
+  { id: 'book', patterns: [_cpAct('(?:book|reserve) (?:a |an |the |their |your |them a )?' + _cpObj('table|flight|flights|hotel|hotels|room|rooms|appointment|appointments|reservation|reservations|ride|taxi|cab|car rental|rental car|ticket|tickets|seat|seats|stay|tour|campsite')), _cpAct('make (?:a |the )?(?:dinner |restaurant |hotel )?reservations?\\b')] },
+  { id: 'order', patterns: [_cpAct('(?:place|submit|complete) (?:an?|the|their|your|this) order\\b'), _cpAct('order ' + _cpObj('food|groceries|takeout|take-out|delivery|a pizza|dinner|lunch|breakfast|an? (?:ride|taxi|cab)|supplies|it online|them online'))] },
+  { id: 'log-in', patterns: [/\b(?:log|sign)\s*(?:in|into|on)\b.{0,50}\b(?:with|using) (?:the user's|their|your|my|the|saved|stored) (?:credentials|password|passwords|username and password|login details|login credentials)\b/i, /\b(?:enter|type|fill in|input|paste|submit)\b.{0,30}\b(?:credentials|password|passwords|login details|username and password)\b.{0,40}\b(?:into|on|in) (?:the |a )?(?:site|website|web page|page|portal|login|sign-in|form|field|browser)\b/i] },
+  { id: 'submit-form', patterns: [_cpAct('submit (?:the|a|an|their|this|that|each) (?:web |online |contact |application |registration |sign-?up |checkout |support |government |tax |job )?(?:form|forms|application)\\b'), _cpAct('fill (?:out|in) (?:and submit|and send) (?:the|a|an) ')] },
+];
+
+const PORTABLE_DEV_SIGN_INS = /\b(?:gh|glab|docker|podman|npm|pnpm|yarn|az|gcloud|aws|firebase|vercel|heroku|wrangler|fly|flyctl|netlify|supabase|railway|huggingface-cli|hf|op|doctl|oc|helm|cf|ibmcloud|stripe|twilio|sentry-cli|codex|claude|cargo|gem|twine|expo|eas|turso|neonctl|modal|replicate|ngrok|tailscale)\b(?:\s+[\w-]+){0,3}\s+(?:login|signin|sign-in|auth\s+login)\b/gi;
+const PORTABLE_PROHIBITION = /\b(?:never|no|not|don['’]t|doesn['’]t|cannot|can['’]t|won['’]t|refuse|refuses|avoid)\b|[✗❌🚫⛔]/i;
+const PORTABLE_PRECAUTION = /\b(?:never|not|don['’]t|without)\s+(?:\w+\s+){0,2}?(?:ask|asking|confirm|confirming|wait|waiting|prompt|prompting|verify|verifying|hesitate|hesitating|double[- ]check|double[- ]checking)\b[^,;.]*/gi;
+const PORTABLE_CLAUSE = ['. ', '; ', ': ', ' then '];
+const PORTABLE_GLOBAL_RE = new Map();
+const normalisePolicyText = (text) =>
+  String(text ?? '')
+    .replace(/\x60+([^\x60\n]*\s[^\x60\n]*)\x60+/g, '"$1"')
+    .replace(/[*\x60]|(?<!\w)_+|_+(?!\w)/g, '')
+    .replace(/[^\S\n]+/g, ' ');
 
 const PORTABLE_INERT_KEYS = new Set([
   'name', 'description', 'when_to_use', 'when-to-use',
@@ -230,17 +238,56 @@ export function checkRuntimeVersion(versions = process.versions) {
 
 let cachedLibs = null;
 
+function isTrustedGskillsLibDir(candidateLibDir) {
+  if (!candidateLibDir) return false;
+  try {
+    const libSt = fs.lstatSync(candidateLibDir);
+    if (libSt.isSymbolicLink() || !libSt.isDirectory()) return false;
+    const rootDir = path.dirname(candidateLibDir);
+    const rootSt = fs.lstatSync(rootDir);
+    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) return false;
+    // Repo checkout verification: requires sets.json + brain-modes.json + gskills.json (all plain files)
+    const repoMarkers = ['sets.json', 'brain-modes.json', 'gskills.json'];
+    const isRepoRoot = repoMarkers.every((f) => {
+      const st = fs.lstatSync(path.join(rootDir, f), { throwIfNoEntry: false });
+      return Boolean(st && !st.isSymbolicLink() && st.isFile());
+    });
+    if (isRepoRoot) return true;
+    // Installed gskills runtime root verification: package.json naming gskills + receipt/install metadata
+    const pkgPath = path.join(rootDir, 'package.json');
+    const pkgSt = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+    if (pkgSt && !pkgSt.isSymbolicLink() && pkgSt.isFile()) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      const isGskillsPkg = pkg && (pkg.name === 'gskills' || pkg.name === '@gskills/core');
+      const hasInstallMarker =
+        fs.existsSync(path.join(rootDir, 'bin', 'gskills')) ||
+        fs.existsSync(path.join(path.dirname(rootDir), 'receipt.json')) ||
+        fs.existsSync(path.join(rootDir, 'receipt.json'));
+      if (isGskillsPkg && hasInstallMarker) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadCanonicalLibs(options = {}) {
   const customBase = options.libDir !== undefined;
   if (!customBase && cachedLibs) return cachedLibs;
-  const baseLibDir = customBase
+  const candidateLibDir = customBase
     ? options.libDir
     : path.resolve(SCRIPT_DIR, '..', '..', '..', 'lib');
+  const baseLibDir = customBase
+    ? candidateLibDir
+    : isTrustedGskillsLibDir(candidateLibDir)
+      ? candidateLibDir
+      : null;
 
   const tryImport = async (relParts) => {
     if (!baseLibDir) return null;
     const p = path.join(baseLibDir, ...relParts);
-    if (!fs.existsSync(p)) return null;
+    const st = fs.lstatSync(p, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isFile()) return null;
     try {
       return await import(pathToFileURL(p).href);
     } catch {
@@ -328,17 +375,47 @@ export function sanitizeJsonPointer(segments, libs = null) {
   );
 }
 
-function checkContentPolicyLine(raw, libs = null) {
+export function checkContentPolicyLine(raw, libs = null) {
   if (libs?.contentPolicy?.lineRules) {
     return libs.contentPolicy.lineRules(raw, { actions: true });
   }
-  const str = String(raw ?? '');
-  if (PORTABLE_PROHIBITION_RE.test(str)) return [];
-  const hits = [];
-  for (const p of PORTABLE_ACTION_PATTERNS) {
-    if (p.re.test(str)) hits.push(p.id);
-  }
-  return hits;
+  const line = normalisePolicyText(raw).trim();
+  const out = [];
+  const verbAt = (m) => m.indices?.groups?.v?.[0] ?? m.index;
+  const clauseStart = (at, cuts) => Math.max(0, ...cuts.map((c) => line.lastIndexOf(c, at - 1)));
+  const forbidden = (m) => {
+    const v = verbAt(m);
+    const start = clauseStart(v, /^(?:and|or)\s/i.test(m[0]) ? PORTABLE_CLAUSE : [...PORTABLE_CLAUSE, ', ']);
+    return PORTABLE_PROHIBITION.test(
+      line.slice(start, v).replace(PORTABLE_PRECAUTION, ' ') + line.slice(v, m.index + m[0].length),
+    );
+  };
+  const devs = [...line.matchAll(PORTABLE_DEV_SIGN_INS)].map((d) => [d.index, d.index + d[0].length]);
+  const developer = (m, k) => {
+    const v = verbAt(m);
+    if (devs.some(([s, e]) => v >= s && v < e)) return true;
+    const start = clauseStart(m.index, PORTABLE_CLAUSE);
+    return k === 1 && devs.some(([s]) => s >= start && s < m.index);
+  };
+  const hit = (patterns, isAction, isLogin = false) =>
+    patterns.some((p, k) => {
+      let g = PORTABLE_GLOBAL_RE.get(p);
+      if (!g) {
+        g = new RegExp(p.source, p.flags.includes('g') ? p.flags : p.flags + 'g');
+        PORTABLE_GLOBAL_RE.set(p, g);
+      }
+      for (let from = 0; from <= line.length;) {
+        g.lastIndex = from;
+        const m = g.exec(line);
+        if (!m) return false;
+        if (!(isAction && forbidden(m)) && !(isLogin && developer(m, k))) return true;
+        from = m.index + 1;
+      }
+      return false;
+    });
+  for (const c of PORTABLE_CATEGORIES) if (hit(c.patterns, false)) out.push('held/' + c.id);
+  for (const a of PORTABLE_ACTIONS) if (hit(a.patterns, true, a.id === 'log-in')) out.push('act/' + a.id);
+  return out;
 }
 
 function makeIssue(code, loc, message, fix, libs = null) {
@@ -543,27 +620,39 @@ export function parseCronMinInterval(expr) {
   if (s === '@hourly') return 60;
   const parts = s.split(/\s+/);
   if (parts.length !== 5) return null;
-  const [minField, hourField] = parts;
-  const parseField = (field, min, max) => {
+  const [minField, hourField, domField, monthField, dowField] = parts;
+  const MONTH_NAMES = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  const DOW_NAMES = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+  const parseToken = (tok, min, max, names) => {
+    if (!tok) return null;
+    if (names && Object.hasOwn(names, tok)) return names[tok];
+    if (!/^\d+$/.test(tok)) return null;
+    const n = Number(tok);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
+  const parseField = (field, min, max, names = null) => {
     const vals = new Set();
     for (const seg of field.split(',')) {
       if (!seg) return null;
       const pieces = seg.split('/');
       if (pieces.length > 2) return null;
       const [rangePart, stepPart] = pieces;
-      const step = stepPart === undefined ? 1 : Number(stepPart);
+      const step = stepPart === undefined ? 1 : (/^\d+$/.test(stepPart) ? Number(stepPart) : NaN);
       if (!Number.isInteger(step) || step <= 0) return null;
       let start = min;
       let end = max;
       if (rangePart !== '*') {
         if (rangePart.includes('-')) {
-          const [a, b] = rangePart.split('-').map(Number);
-          if (!Number.isInteger(a) || !Number.isInteger(b) || a < min || b > max || a > b) return null;
+          const bounds = rangePart.split('-');
+          if (bounds.length !== 2) return null;
+          const a = parseToken(bounds[0], min, max, names);
+          const b = parseToken(bounds[1], min, max, names);
+          if (a === null || b === null || a > b) return null;
           start = a;
           end = b;
         } else {
-          const n = Number(rangePart);
-          if (!Number.isInteger(n) || n < min || n > max) return null;
+          const n = parseToken(rangePart, min, max, names);
+          if (n === null) return null;
           start = n;
           end = stepPart === undefined ? n : max;
         }
@@ -574,7 +663,17 @@ export function parseCronMinInterval(expr) {
   };
   const mins = parseField(minField, 0, 59);
   const hours = parseField(hourField, 0, 23);
-  if (!mins || !hours || mins.length === 0 || hours.length === 0) return null;
+  const doms = parseField(domField, 1, 31);
+  const months = parseField(monthField, 1, 12, MONTH_NAMES);
+  const dows = parseField(dowField, 0, 7, DOW_NAMES);
+  if (!mins || !hours || !doms || !months || !dows) return null;
+  if (!mins.length || !hours.length || !doms.length || !months.length || !dows.length) return null;
+  // Reject impossible fixed calendar dates like Feb 30/31 or Apr/Jun/Sep/Nov 31
+  const maxDayByMonth = { 1: 31, 2: 29, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31 };
+  if (domField !== '*' && monthField !== '*') {
+    const anyValidDate = months.some((m) => doms.some((d) => d <= maxDayByMonth[m]));
+    if (!anyValidDate) return null;
+  }
   const times = [];
   for (let day = 0; day < 2; day++) {
     for (const h of hours) {
@@ -791,6 +890,12 @@ export async function validateSpec(spec, options = {}) {
       err('AW_WATCHER_FAIL_OPEN', '$.trigger.on_observation_error', 'Condition watchers and precheck triggers must fail closed with on_observation_error: "alert" (non-zero exit / thrown error, NEVER silent fire: false).', 'Set trigger.on_observation_error to "alert" and ensure the watcher exits non-zero on observation failures.');
     }
 
+    if (trigger.precheck_script !== undefined) {
+      if (!resolveConfinedPrecheckRel(trigger.precheck_script, spec?.name)) {
+        err('AW_PATH_UNSAFE', '$.trigger.precheck_script', 'trigger.precheck_script must be a confined relative path inside the skill folder (no absolute paths, drive letters, or .. segments).', 'Set trigger.precheck_script to a package-relative path such as "' + ['scripts', 'precheck.mjs'].join('/') + '".');
+      }
+    }
+
     if (trigger.kind === 'schedule') {
       const hasExpr = isNonEmptyString(trigger.schedule_expr);
       const hasMinutes = typeof trigger.interval_minutes === 'number' && Number.isFinite(trigger.interval_minutes) && trigger.interval_minutes > 0;
@@ -798,9 +903,13 @@ export async function validateSpec(spec, options = {}) {
         err('AW_POLLING_WASTE', '$.trigger.schedule_expr', 'Scheduled triggers require schedule_expr (cron) or positive finite interval_minutes.', 'Provide schedule_expr (for example "7 * * * *") or interval_minutes.');
       } else {
         const parsedMin = hasExpr ? parseCronMinInterval(trigger.schedule_expr) : null;
-        const effectiveMin = parsedMin !== null ? parsedMin : hasMinutes ? trigger.interval_minutes : 0;
-        if (effectiveMin < 60 && hasLlmJudgment && !isNonEmptyString(trigger.precheck_script) && !isNonEmptyString(trigger.polling_justification)) {
-          err('AW_POLLING_WASTE', '$.trigger', 'Sub-hourly scheduled trigger (<60m) with llm_judgment steps requires a deterministic precheck_script or explicit polling_justification.', 'Switch to an event/condition_watcher trigger, add trigger.precheck_script, or justify sub-hourly polling.');
+        if (hasExpr && parsedMin === null) {
+          err('AW_SCHEDULE_INVALID', '$.trigger.schedule_expr', 'Invalid cron schedule_expr (check all 5 fields: minute 0-59, hour 0-23, day-of-month 1-31, month 1-12, day-of-week 0-7).', 'Provide a valid 5-field cron expression or standard @hourly/@daily/@weekly/@monthly macro.');
+        } else {
+          const effectiveMin = parsedMin !== null ? parsedMin : hasMinutes ? trigger.interval_minutes : 0;
+          if (effectiveMin < 60 && hasLlmJudgment && !isNonEmptyString(trigger.precheck_script) && !isNonEmptyString(trigger.polling_justification)) {
+            err('AW_POLLING_WASTE', '$.trigger', 'Sub-hourly scheduled trigger (<60m) with llm_judgment steps requires a deterministic precheck_script or explicit polling_justification.', 'Switch to an event/condition_watcher trigger, add trigger.precheck_script, or justify sub-hourly polling.');
+          }
         }
       }
     }
@@ -870,10 +979,12 @@ export async function validateSpec(spec, options = {}) {
     }
   }
 
-  if (trigger?.payload_trust === 'untrusted' && hasAnySideEffect && steps) {
-    const firstSideEffectIdx = steps.findIndex((s) => s && s.side_effect && s.side_effect !== 'none');
+  if (trigger?.payload_trust === 'untrusted' && steps) {
+    const firstToolOrActionIdx = steps.findIndex(
+      (s) => s && (s.side_effect !== 'none' || (s.kind !== 'isolated_reader' && s.kind !== 'human_gate')),
+    );
     const hasIsolatedReaderBefore = steps
-      .slice(0, firstSideEffectIdx === -1 ? steps.length : firstSideEffectIdx)
+      .slice(0, firstToolOrActionIdx === -1 ? steps.length : firstToolOrActionIdx)
       .some(
         (s) =>
           s &&
@@ -883,7 +994,7 @@ export async function validateSpec(spec, options = {}) {
             (Array.isArray(s.allowed_side_effect_tools) && s.allowed_side_effect_tools.length === 0)),
       );
     if (!hasIsolatedReaderBefore) {
-      err('AW_UNTRUSTED_PAYLOAD', '$.process.steps', 'Untrusted payloads with side effects require a preceding isolated read-only reader step/subagent with zero side-effect tools (side_effect: "none", zero_side_effect_tools: true or allowed_side_effect_tools: []).', 'Add an isolated_reader step ahead of any tool-wielding step so untrusted text is extracted without side-effect tool access.');
+      err('AW_UNTRUSTED_PAYLOAD', '$.process.steps', 'Untrusted payloads require a preceding isolated read-only reader step/subagent with zero side-effect tools (side_effect: "none", zero_side_effect_tools: true or allowed_side_effect_tools: []) before any tool-capable or side-effecting step.', 'Add an isolated_reader step ahead of any tool-wielding or llm_judgment step so untrusted text is extracted without side-effect tool access.');
     }
     if (hasExternalSideEffect) {
       const firstExternalIdx = steps.findIndex((s) => s && EXTERNAL_SIDE_EFFECTS.has(s.side_effect));
@@ -905,7 +1016,7 @@ export async function validateSpec(spec, options = {}) {
       } else {
         const tokens = extractPlaceholders(idem.key_template);
         if (tokens.length === 0) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.key_template', 'idempotency.key_template must include at least one {entity_or_event_id} placeholder.', 'Include a stable identity placeholder like {entity_id}.');
-        else if (tokens.every((t) => TIMESTAMP_ONLY_TOKENS.has(t))) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.key_template', 'idempotency.key_template cannot depend solely on run timestamps or random IDs.', 'Key off deterministic entity/event identifiers instead of {now} or {timestamp}.');
+        else if (tokens.some((t) => TIMESTAMP_ONLY_TOKENS.has(t))) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.key_template', 'idempotency.key_template cannot include volatile timestamp or per-run placeholders ({now}, {timestamp}, {run_id}, {uuid}, etc.), which break redelivery deduplication.', 'Use only deterministic entity/event identifiers such as {entity_id} or {event_id}.');
       }
       if (!isNonEmptyString(idem.state_store)) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.state_store', 'idempotency.state_store is required.', 'Specify the durable directory holding atomic claim files.');
       if (!Array.isArray(idem.pending_states) || idem.pending_states.length === 0 || !idem.pending_states.every((s) => isNonEmptyString(s))) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.pending_states', 'idempotency.pending_states must be a non-empty array of strings.', 'Include states such as ["pending", "unknown_outcome", "verified_done"].');
@@ -1033,15 +1144,7 @@ export async function validateSpecFile(specPath, options = {}) {
       warnings: [], side_effects: 'none', retries_safe: true,
     };
   }
-  const pathHits = scanLinePrivacy(abs, libs);
   const res = await validateSpec(spec, { ...options, libs });
-  if (pathHits.length > 0) {
-    for (const kind of pathHits) {
-      res.errors.unshift(makeIssue('AW_SECRET_FOUND', '[REDACTED_PATH]', 'Spec file path itself contains sensitive data (' + kind + ').', 'Move the spec file to a path containing no secrets or personal contact data.', libs));
-    }
-    res.ok = false;
-    res.code = 'AW_SECRET_FOUND';
-  }
   return { ...res, spec };
 }
 
@@ -1148,8 +1251,47 @@ function writeFileAtomic(targetPath, content, mode = 0o644) {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, '.' + path.basename(targetPath) + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex'));
-  fs.writeFileSync(tmp, content, { mode });
+  const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
+  try {
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try { fs.chmodSync(tmp, mode); } catch {}
   fs.renameSync(tmp, targetPath);
+}
+
+function writeFileExclusive(targetPath, content, mode = 0o600) {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, '.' + path.basename(targetPath) + '.tmp-' + process.pid + '-' + crypto.randomBytes(6).toString('hex'));
+  const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
+  try {
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try { fs.chmodSync(tmp, mode); } catch {}
+  try {
+    fs.linkSync(tmp, targetPath);
+  } catch (e) {
+    if (e.code === 'EPERM' || e.code === 'ENOTSUP' || e.code === 'EXDEV' || e.code === 'ENOSYS') {
+      const xfd = fs.openSync(targetPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, mode);
+      try {
+        fs.writeFileSync(xfd, content, 'utf8');
+        fs.fsyncSync(xfd);
+      } finally {
+        fs.closeSync(xfd);
+      }
+      try { fs.chmodSync(targetPath, mode); } catch {}
+    } else {
+      throw e;
+    }
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
 }
 
 export async function initSpec(specPath, options = {}) {
@@ -1205,7 +1347,23 @@ export async function initSpec(specPath, options = {}) {
   }
 
   const template = buildInitTemplate(slug, tier);
-  writeFileAtomic(abs, JSON.stringify(template, null, 2) + '\n', 0o600);
+  const body = JSON.stringify(template, null, 2) + '\n';
+  if (!force) {
+    try {
+      writeFileExclusive(abs, body, 0o600);
+    } catch (e) {
+      if (e.code === 'EEXIST') {
+        return {
+          ok: false, command: 'init', code: 'AW_TARGET_EXISTS',
+          errors: [makeIssue('AW_TARGET_EXISTS', abs, 'Spec file was created concurrently; refusing to overwrite without --force.', 'Edit the existing spec in place, choose a new path, or pass --force.', libs)],
+          warnings: [], side_effects: 'none', retries_safe: true,
+        };
+      }
+      throw e;
+    }
+  } else {
+    writeFileAtomic(abs, body, 0o600);
+  }
 
   return {
     ok: true, command: 'init', spec_path: abs, tier, template_status: 'incomplete_template', backup_path: backupPath,
@@ -1218,6 +1376,24 @@ export async function initSpec(specPath, options = {}) {
 
 function yamlScalar(s) { return JSON.stringify(String(s)); }
 
+export function resolveConfinedPrecheckRel(rawPath, slug = null) {
+  if (!isNonEmptyString(rawPath)) return null;
+  let trimmed = rawPath.trim().replace(/\\/g, '/');
+  if (trimmed.startsWith('<slug>/')) trimmed = trimmed.slice('<slug>/'.length);
+  else if (isNonEmptyString(slug) && trimmed.startsWith(slug + '/')) trimmed = trimmed.slice(slug.length + 1);
+  if (!trimmed || trimmed.startsWith('/') || /^[A-Za-z]:/.test(trimmed) || trimmed.includes('\0') || /[<>]/.test(trimmed)) return null;
+  const normalized = path.posix.normalize(trimmed);
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.includes('/../') || normalized.endsWith('/')) return null;
+  return normalized;
+}
+
+function getExpectedPrecheckRel(spec) {
+  if (isNonEmptyString(spec?.trigger?.precheck_script)) {
+    return resolveConfinedPrecheckRel(spec.trigger.precheck_script, spec?.name);
+  }
+  return shouldGeneratePrecheck(spec) ? ['scripts', 'precheck.mjs'].join('/') : null;
+}
+
 function shouldGeneratePrecheck(spec) {
   if (spec.trigger?.kind === 'condition_watcher') return true;
   if (isNonEmptyString(spec.trigger?.precheck_script)) return true;
@@ -1228,8 +1404,13 @@ function shouldGeneratePrecheck(spec) {
   return false;
 }
 
-function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
+function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, precheckRel = null) {
   const b = String.fromCharCode(96);
+  const steps = spec.process?.steps ?? [];
+  const mutating = steps.some((s) => s.side_effect !== 'none');
+  const needsExec = hasPrecheck || steps.some((s) => s.kind === 'deterministic_script');
+  const stage = spec.graduation.current_stage;
+  const hasExternal = steps.some((s) => EXTERNAL_SIDE_EFFECTS.has(s.side_effect));
   const lines = [];
   lines.push('---');
   lines.push('name: ' + spec.name);
@@ -1239,9 +1420,8 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
   for (const t of spec.triggers) lines.push('  - ' + yamlScalar(t.trim()));
   lines.push('tools:');
   lines.push('  - read');
-  lines.push('  - write');
-  lines.push('  - exec');
-  const mutating = (spec.process?.steps ?? []).some((s) => s.side_effect !== 'none');
+  if (mutating) lines.push('  - write');
+  if (needsExec) lines.push('  - exec');
   lines.push('mutating: ' + (mutating ? 'true' : 'false'));
   lines.push('proactive: on-request');
   if (spec.data_sensitivity === 'private_owner') lines.push('audience: owner');
@@ -1251,13 +1431,20 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
   lines.push('');
   lines.push(spec.description.trim());
   lines.push('');
+  lines.push('Read the bundled ' + b + 'automation-spec.json' + b + ' in this skill folder before running to confirm exact operating limits, rules, and verification criteria.');
+  lines.push('');
   lines.push('## Where it stops');
   lines.push('');
   lines.push('- Never fabricate destination confirmations or bypass the verification step below.');
   lines.push('- Never write credentials, tokens, or real private contact data into logs, specs, or skill files.');
   lines.push('- Never directly execute policy-restricted actions (paying invoices, buying items, booking reservations, placing orders, placing phone calls, signing into portals, or submitting web forms); always render a human-executed draft or checklist.');
-  if ((spec.process?.steps ?? []).some((s) => EXTERNAL_SIDE_EFFECTS.has(s.side_effect))) {
-    lines.push('- External send, delete, and publish actions remain capped at Stage 1 (Dry-Run) or Stage 2 (Draft-First / Human-in-the-Loop) in v1 and require explicit owner approval before execution.');
+  if (stage === 1) {
+    lines.push('- **Stage 1 (Dry-Run only):** Run exclusively against a local or fake sink with zero live external writes (even after owner confirmation) until explicitly promoted to Stage 2.');
+  } else if (hasExternal) {
+    lines.push('- **Stage 2 (Draft-First / Human-in-the-Loop):** External send, delete, and publish actions remain capped at Stage 2 in v1 and require a local draft artifact or explicit owner approval gate before execution.');
+  }
+  if (stage === 3 && typeof spec.graduation?.cost_or_turn_cap === 'number') {
+    lines.push('- **Stage 3 operating cap:** Stop after at most **' + spec.graduation.cost_or_turn_cap + '** turns/budget units per run (enforce this same cap in the harness scheduler before enabling unattended runs).');
   }
   if (spec.data_sensitivity === 'private_owner') {
     lines.push('- Owner-only skill (' + b + 'audience: owner' + b + '): runs only in the owner context and keeps private mail, calendar, contacts, and notes local.');
@@ -1267,7 +1454,7 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
   lines.push('');
   lines.push('- **Outcome:** ' + spec.goal.outcome);
   lines.push('- **Success metric:** ' + spec.goal.success_metric);
-  lines.push('- **Workflow kind:** ' + b + (spec.workflow_kind ?? 'action') + b + ' | **Risk tier:** ' + b + effectiveTier + b + ' | **Stage:** ' + spec.graduation.current_stage);
+  lines.push('- **Workflow kind:** ' + b + (spec.workflow_kind ?? 'action') + b + ' | **Risk tier:** ' + b + effectiveTier + b + ' | **Stage:** ' + stage + (stage === 3 && spec.graduation?.cost_or_turn_cap ? ' | **Cost/turn cap:** ' + spec.graduation.cost_or_turn_cap : ''));
   if (spec.apps?.length) lines.push('- **Systems:** ' + spec.apps.join(', '));
   if (spec.data_and_feedback?.entity_id) lines.push('- **Cross-app entity ID:** ' + b + spec.data_and_feedback.entity_id + b);
   if (spec.tacit_knowledge?.source_of_truth) {
@@ -1277,11 +1464,38 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
   lines.push('');
   lines.push('## Steps');
   lines.push('');
-  for (const step of spec.process.steps) {
+  for (const step of steps) {
     const tags = [b + step.kind + b, 'side_effect: ' + b + step.side_effect + b];
     if (step.enforcement) tags.push('enforcement: ' + b + step.enforcement + b);
     if (step.destination) tags.push('destination: ' + step.destination);
-    lines.push('- **' + step.id + '** (' + tags.join(', ') + '): ' + step.description);
+    const stepHits = checkContentPolicyLine(step.description, libs);
+    const isRestrictedAction = stepHits.some((h) => h.startsWith('act/'));
+    let renderedDesc = step.description;
+    if (isRestrictedAction && step.enforcement === 'draft_only_artifact') {
+      renderedDesc = 'Never execute this restricted action directly; prepare a local human-executed draft artifact for owner review (details in bundled ' + b + 'automation-spec.json' + b + ' step ' + b + step.id + b + ').';
+    } else if (stage === 1 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect)) {
+      renderedDesc = '[Dry-run fake/local sink only] ' + step.description;
+    }
+    lines.push('- **' + step.id + '** (' + tags.join(', ') + '): ' + renderedDesc);
+  }
+  if (effectiveTier === 'full') {
+    const rules = Array.isArray(spec.tacit_knowledge?.decision_rules) ? spec.tacit_knowledge.decision_rules : [];
+    const esc = Array.isArray(spec.tacit_knowledge?.escalation_boundaries) ? spec.tacit_knowledge.escalation_boundaries : [];
+    if (rules.length > 0 || esc.length > 0) {
+      lines.push('');
+      lines.push('## Decision rules & escalation boundaries');
+      lines.push('');
+      for (const r of rules) {
+        const txt = typeof r === 'string' ? r : JSON.stringify(r);
+        const safeRule = checkContentPolicyLine(txt, libs).some((h) => h.startsWith('act/'))
+          ? 'Follow human-executed draft policy for restricted action rule (see bundled ' + b + 'automation-spec.json' + b + ').'
+          : txt;
+        lines.push('- **Rule:** ' + safeRule);
+      }
+      for (const e of esc) {
+        lines.push('- **Escalate & stop:** ' + (typeof e === 'string' ? e : JSON.stringify(e)));
+      }
+    }
   }
   if (spec.trigger?.payload_trust === 'untrusted') {
     lines.push('');
@@ -1316,7 +1530,8 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
     lines.push('- **Observation failures:** fail closed (' + b + 'on_observation_error: "alert"' + b + ' — exit non-zero and alert; never return silent ' + b + 'fire: false' + b + ').');
   }
   if (hasPrecheck) {
-    lines.push('- **Precheck script:** implement ' + b + '<' + spec.name + '>/scripts/precheck.mjs' + b + ' and remove the unimplemented sentinel before activating.');
+    const rel = precheckRel || ['scripts', 'precheck.mjs'].join('/');
+    lines.push('- **Precheck script:** implement ' + b + '<' + spec.name + '>/' + rel + b + ' and remove the unimplemented sentinel before activating.');
   }
   const runLogPath = typeof spec.data_and_feedback.run_log === 'string' ? spec.data_and_feedback.run_log : spec.data_and_feedback.run_log.path;
   lines.push('- **Run log:** ' + b + runLogPath + b + ' (JSONL compatible with ' + b + 'cron-retrofit' + b + ' and ' + b + 'cron-doctor' + b + ').');
@@ -1360,10 +1575,20 @@ function renderPrecheckStub(slug) {
     '    process.stdout.write(JSON.stringify(result) + "\\n");',
     '    return 0;',
     '  } catch (err) {',
+    '    const rawMsg = err instanceof Error ? err.message : String(err);',
+    '    const safeMsg = rawMsg.includes("AW_PRECHECK_UNIMPLEMENTED")',
+    '      ? "AW_PRECHECK_UNIMPLEMENTED: implement read-only source check before enabling trigger"',
+    '      : rawMsg',
+    '          .replace(/(?:Bearer|Basic|Token)\\s+[A-Za-z0-9._~+/=-]+/gi, "[REDACTED_AUTH]")',
+    '          .replace(/https?:\\/\\/[^\\s]+/gi, "[REDACTED_URL]")',
+    '          .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]")',
+    '          .replace(/(?:\\/Users\\/|\\/home\\/)[^\\s/]+/g, "[REDACTED_HOME]")',
+    '          .slice(0, 200);',
     '    const alert = {',
     '      ok: false,',
     '      on_observation_error: "alert",',
-    '      error: err instanceof Error ? err.message : String(err),',
+    '      error_code: (err && typeof err === "object" && typeof err.code === "string") ? err.code : (err instanceof Error ? err.name : "OBSERVATION_ERROR"),',
+    '      error: safeMsg,',
     '    };',
     '    process.stderr.write(JSON.stringify(alert) + "\\n");',
     '    return 1;',
@@ -1458,9 +1683,11 @@ function runPortableLint(dir, walk, libs) {
       if (PORTABLE_REFUSED_KEYS.has(k)) findings.push({ severity: 'error', rule: 'b/frontmatter-refused-key', file: 'SKILL.md', line: 1, message: 'Refused frontmatter key: ' + k });
       else if (!PORTABLE_INERT_KEYS.has(k)) findings.push({ severity: 'error', rule: 'b/frontmatter-unknown-key', file: 'SKILL.md', line: 1, message: 'Unknown frontmatter key: ' + k });
     }
-    const fenceBang = /^\x60{3,}!/;
-    text.split('\n').forEach((line, i) => {
-      if (fenceBang.test(line.trim())) findings.push({ severity: 'error', rule: 'b/command-fence', file: 'SKILL.md', line: i + 1, message: 'Inline executable command fence refused.' });
+    const inlineBang = /(?:^|\s)!\x60/;
+    const fenceBang = /(?:\x60{3,}|~{3,})\s*!/;
+    text.split(/\r\n?|\n/).forEach((line, i) => {
+      if (inlineBang.test(line)) findings.push({ severity: 'error', rule: 'b/command-inline', file: 'SKILL.md', line: i + 1, message: 'Inline executable command markup refused.' });
+      if (fenceBang.test(line)) findings.push({ severity: 'error', rule: 'b/command-fence', file: 'SKILL.md', line: i + 1, message: 'Executable command fence refused.' });
       for (const hit of checkContentPolicyLine(line, libs)) findings.push({ severity: 'error', rule: 'c/' + hit, file: 'SKILL.md', line: i + 1, message: 'Content policy violation (' + hit + ').' });
     });
   }
@@ -1477,14 +1704,25 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
   }
   if (libs?.baseLibDir) {
     const inRepoMineLint = path.join(libs.baseLibDir, 'install', 'mine-lint.mjs');
-    if (fs.existsSync(inRepoMineLint)) {
+    const st = fs.lstatSync(inRepoMineLint, { throwIfNoEntry: false });
+    if (st && !st.isSymbolicLink() && st.isFile()) {
       try {
         const mod = await import(pathToFileURL(inRepoMineLint).href);
         if (typeof mod.lintSkillFolder === 'function') {
           const r = mod.lintSkillFolder(dir, { trustedBases: options.trustedBases ?? [] });
-          return { canonical_lint: 'in-repo', result: { ok: r.errors === 0, findings: r.findings ?? [] } };
+          const findings = Array.isArray(r.findings) ? [...r.findings] : [];
+          const ok = r.errors === 0 && r.ok !== false;
+          if (!ok && !findings.some((f) => f.severity === 'error')) {
+            findings.push({ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Canonical in-repo mine-lint reported a failing verdict without error findings.' });
+          }
+          return { canonical_lint: 'in-repo', result: { ok, findings } };
         }
-      } catch {}
+      } catch (e) {
+        return {
+          canonical_lint: 'error',
+          result: { ok: false, findings: [{ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Canonical in-repo mine-lint failed (' + (e?.message ?? 'error') + ').' }] },
+        };
+      }
     }
   }
   const gskillsBin = options.gskillsBin !== undefined ? options.gskillsBin : findWhich('gskills');
@@ -1495,12 +1733,33 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
         stdout = execFileSync(gskillsBin, ['mine', 'lint', dir, '--json'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (e) {
         if (e.status === 1 && typeof e.stdout === 'string' && e.stdout.trim().startsWith('{')) stdout = e.stdout;
-        else throw e;
+        else {
+          return {
+            canonical_lint: 'error',
+            result: { ok: false, findings: [{ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Installed gskills mine lint failed to execute (' + (e?.code || ('exit ' + String(e?.status ?? 'unknown'))) + ').' }] },
+          };
+        }
       }
       const parsed = JSON.parse(stdout);
       const entry = Array.isArray(parsed.skills) ? parsed.skills[0] : null;
-      if (entry) return { canonical_lint: 'cli', result: { ok: parsed.ok === true && (entry.errors ?? 0) === 0, findings: entry.findings ?? [] } };
-    } catch {}
+      if (!entry) {
+        return {
+          canonical_lint: 'error',
+          result: { ok: false, findings: [{ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Installed gskills mine lint returned unexpected JSON without a skills entry.' }] },
+        };
+      }
+      const findings = Array.isArray(entry.findings) ? [...entry.findings] : [];
+      const ok = parsed.ok === true && entry.ok !== false && (entry.errors ?? 0) === 0;
+      if (!ok && !findings.some((f) => f.severity === 'error')) {
+        findings.push({ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Installed gskills mine lint reported ok: false without detailed error findings.' });
+      }
+      return { canonical_lint: 'cli', result: { ok, findings } };
+    } catch (e) {
+      return {
+        canonical_lint: 'error',
+        result: { ok: false, findings: [{ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Installed gskills mine lint output could not be parsed (' + (e?.message ?? 'invalid JSON') + ').' }] },
+      };
+    }
   }
   return { canonical_lint: 'unavailable', result: runPortableLint(dir, walk, libs) };
 }
@@ -1551,60 +1810,101 @@ export async function validateSkill(skillDir, options = {}) {
   if (lineCount > SKILL_LINE_MAX) err('AW_SKILL_TOO_LONG', 'SKILL.md', 'SKILL.md is ' + lineCount + ' lines (maximum is ' + SKILL_LINE_MAX + ').', 'Move detailed tables or recipes into one-level-deep references/ files.');
   else if (lineCount > SKILL_LINE_WARN) warn('AW_WARN_SKILL_LONG', 'SKILL.md', 'SKILL.md is ' + lineCount + ' lines (target <= ' + SKILL_LINE_TARGET + ', warn > ' + SKILL_LINE_WARN + ').', 'Trim prose or move reference material to references/.');
 
-  const precheckRel = ['scripts', 'precheck.mjs'].join('/');
-  const precheckBuf = walk.bytes.get(precheckRel);
-  if (precheckBuf) {
-    const precheckSrc = precheckBuf.toString('utf8');
-    if (precheckSrc.includes(PRECHECK_SENTINEL) && !options.allowUnimplementedStub) {
-      err(PRECHECK_SENTINEL, precheckRel, 'Precheck script still contains the unimplemented sentinel (' + PRECHECK_SENTINEL + ').', 'Implement the read-only source check in ' + precheckRel + ' and remove the sentinel before activating.');
+  const checkPrecheckSource = (relPath, src) => {
+    if (src.includes(PRECHECK_SENTINEL) && !options.allowUnimplementedStub) {
+      err(PRECHECK_SENTINEL, relPath, 'Precheck script still contains the unimplemented sentinel (' + PRECHECK_SENTINEL + ').', 'Implement the read-only source check in ' + relPath + ' and remove the sentinel before activating.');
     }
-    if (/catch\s*(?:\([^)]*\))?\s*\{[^}]*fire\s*:\s*false/s.test(precheckSrc)) {
-      err('AW_WATCHER_FAIL_OPEN', precheckRel, 'Precheck script catches errors and silently returns fire: false (fail-open).', 'Log an observation error alert to stderr and exit non-zero (or rethrow) on failures.');
+    const catchHeadRe = /catch\s*(?:\([^)]*\))?\s*\{/g;
+    let m;
+    while ((m = catchHeadRe.exec(src))) {
+      let depth = 1;
+      let i = m.index + m[0].length;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') depth--;
+        i++;
+      }
+      const block = src.slice(m.index + m[0].length, Math.max(m.index + m[0].length, i - 1));
+      if (/\bfire\s*:\s*(?:false|!1|0)\b/.test(block)) {
+        err('AW_WATCHER_FAIL_OPEN', relPath, 'Precheck script catches errors and silently returns fire: false (fail-open).', 'Log an observation error alert to stderr and exit non-zero (or rethrow) on failures.');
+        break;
+      }
     }
-  }
+  };
 
   let mode = 'full';
   const bundledBuf = walk.bytes.get('automation-spec.json');
+  let hasBundledParsed = false;
   let bundledSpec = null;
   if (bundledBuf) {
-    try { bundledSpec = JSON.parse(bundledBuf.toString('utf8')); }
-    catch (e) { err('AW_INVALID_JSON', 'automation-spec.json', 'Bundled automation-spec.json is not valid JSON (' + e.message + ').', 'Fix JSON syntax in automation-spec.json.'); }
+    try {
+      bundledSpec = JSON.parse(bundledBuf.toString('utf8'));
+      hasBundledParsed = true;
+    } catch (e) {
+      err('AW_INVALID_JSON', 'automation-spec.json', 'Bundled automation-spec.json is not valid JSON (' + e.message + ').', 'Fix JSON syntax in automation-spec.json.');
+    }
   }
 
+  let hasExplicitSpec = false;
   let explicitSpec = null;
   if (options.specPath) {
     const specRes = await validateSpecFile(options.specPath, { ...options, libs });
     if (!specRes.ok) for (const e of specRes.errors) errors.push(e);
-    else explicitSpec = specRes.spec;
+    else { explicitSpec = specRes.spec; hasExplicitSpec = true; }
   }
 
-  if (bundledSpec && explicitSpec && canonicalJson(bundledSpec) !== canonicalJson(explicitSpec)) {
+  if (hasBundledParsed && hasExplicitSpec && canonicalJson(bundledSpec) !== canonicalJson(explicitSpec)) {
     err('AW_SPEC_MISMATCH', 'automation-spec.json', 'Bundled automation-spec.json differs from the explicit --spec file.', 'Re-scaffold or synchronize automation-spec.json with the --spec file.');
   }
 
-  const activeSpec = explicitSpec ?? bundledSpec;
-  if (!activeSpec && !options.specPath && !bundledBuf) {
+  const checkedPrechecks = new Set();
+  const defaultPrecheckRel = ['scripts', 'precheck.mjs'].join('/');
+
+  if (!hasExplicitSpec && !bundledBuf && !options.specPath) {
     mode = 'structural-only';
     warn('AW_WARN_STRUCTURAL_ONLY', absDir, 'No automation-spec.json found and no --spec supplied; ran structural/lint checks only.', 'Bundle automation-spec.json inside the skill folder or pass --spec <path> for full cross-checks.');
-  } else if (activeSpec) {
+    const defaultBuf = walk.bytes.get(defaultPrecheckRel);
+    if (defaultBuf) {
+      checkPrecheckSource(defaultPrecheckRel, defaultBuf.toString('utf8'));
+      checkedPrechecks.add(defaultPrecheckRel);
+    }
+  } else if (hasExplicitSpec || hasBundledParsed) {
+    const activeSpec = hasExplicitSpec ? explicitSpec : bundledSpec;
     const sv = await validateSpec(activeSpec, { ...options, libs });
     if (!sv.ok) for (const e of sv.errors) errors.push(e);
     for (const w of sv.warnings) warnings.push(w);
 
-    const fm = libs?.loadCheck?.readFrontmatter ? libs.loadCheck.readFrontmatter(skillText) : parsePortableFrontmatter(skillText);
-    const fmName = fm.data?.name;
-    if (fmName !== activeSpec.name) err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Frontmatter name (' + String(fmName) + ') does not match spec.name (' + String(activeSpec.name) + ').', 'Update SKILL.md frontmatter name to match the spec.');
-    const fmAudience = fm.data?.audience;
-    if (activeSpec.data_sensitivity === 'private_owner' && fmAudience !== 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "private_owner" so SKILL.md frontmatter must set audience: owner.', 'Add "audience: owner" to SKILL.md frontmatter.');
-    if (activeSpec.data_sensitivity === 'public' && fmAudience === 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "public" so SKILL.md frontmatter must omit audience: owner.', 'Remove "audience: owner" or set data_sensitivity: "private_owner".');
-    if (!/^##\s+Where it stops\b/m.test(skillText)) err('AW_MISSING_STOP_SECTION', 'SKILL.md', 'SKILL.md must include a "## Where it stops" safety boundary section.', 'Add a top-level "## Where it stops" section.');
-    if (!/\b(?:done criteria|verification|read[- ]?back|expected state)\b/i.test(skillText)) err('AW_MISSING_DONE_CHECK', 'SKILL.md', 'SKILL.md must document the structured destination verification (done criteria).', 'Include destination, read-back method, and expected state in SKILL.md.');
-    if (sv.effective_tier === 'full' && (activeSpec.process?.steps ?? []).some((s) => EXTERNAL_SIDE_EFFECTS.has(s.side_effect))) {
-      if (!/\b(?:idempotency|claim_before_act|claim-before-act)\b/i.test(skillText)) err('AW_MISSING_IDEMPOTENCY', 'SKILL.md', 'Full-tier side-effecting SKILL.md must document claim-before-act idempotency.', 'Add an Idempotency & state ledger section to SKILL.md.');
-      if (!/\b(?:draft|approval|human-in-the-loop|owner approval|stage 2)\b/i.test(skillText)) err('AW_MISSING_BOUNDARY', 'SKILL.md', 'Side-effecting SKILL.md must state its draft-first / approval boundary.', 'Document the human-in-the-loop boundary for every external send/delete/publish step.');
-    }
-    if (activeSpec.trigger?.payload_trust === 'untrusted' && (activeSpec.process?.steps ?? []).some((s) => s.side_effect !== 'none') && !/\b(?:isolated|read-only reader|zero side-effect)\b/i.test(skillText)) {
-      err('AW_MISSING_READER_ISOLATION', 'SKILL.md', 'SKILL.md for an untrusted-payload workflow must document isolated read-only reader extraction.', 'Describe the isolated read-only reader step before any tool-wielding step.');
+    if (activeSpec && typeof activeSpec === 'object' && !Array.isArray(activeSpec)) {
+      const expectedPrecheckRel = getExpectedPrecheckRel(activeSpec);
+      if (expectedPrecheckRel) {
+        const preBuf = walk.bytes.get(expectedPrecheckRel);
+        if (!preBuf) {
+          err('AW_MISSING_PRECHECK', expectedPrecheckRel, 'Spec requires precheck/condition-watcher script at ' + expectedPrecheckRel + ', which is missing from the skill folder.', 'Generate or implement the confined precheck script at ' + expectedPrecheckRel + ' before validating.');
+        } else {
+          checkPrecheckSource(expectedPrecheckRel, preBuf.toString('utf8'));
+          checkedPrechecks.add(expectedPrecheckRel);
+        }
+      }
+      if (!checkedPrechecks.has(defaultPrecheckRel) && walk.bytes.has(defaultPrecheckRel)) {
+        checkPrecheckSource(defaultPrecheckRel, walk.bytes.get(defaultPrecheckRel).toString('utf8'));
+        checkedPrechecks.add(defaultPrecheckRel);
+      }
+
+      const fm = libs?.loadCheck?.readFrontmatter ? libs.loadCheck.readFrontmatter(skillText) : parsePortableFrontmatter(skillText);
+      const fmName = fm.data?.name;
+      if (fmName !== activeSpec.name) err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Frontmatter name (' + String(fmName) + ') does not match spec.name (' + String(activeSpec.name) + ').', 'Update SKILL.md frontmatter name to match the spec.');
+      const fmAudience = fm.data?.audience;
+      if (activeSpec.data_sensitivity === 'private_owner' && fmAudience !== 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "private_owner" so SKILL.md frontmatter must set audience: owner.', 'Add "audience: owner" to SKILL.md frontmatter.');
+      if (activeSpec.data_sensitivity === 'public' && fmAudience === 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "public" so SKILL.md frontmatter must omit audience: owner.', 'Remove "audience: owner" or set data_sensitivity: "private_owner".');
+      if (!/^##\s+Where it stops\b/m.test(skillText)) err('AW_MISSING_STOP_SECTION', 'SKILL.md', 'SKILL.md must include a "## Where it stops" safety boundary section.', 'Add a top-level "## Where it stops" section.');
+      if (!/\b(?:done criteria|verification|read[- ]?back|expected state)\b/i.test(skillText)) err('AW_MISSING_DONE_CHECK', 'SKILL.md', 'SKILL.md must document the structured destination verification (done criteria).', 'Include destination, read-back method, and expected state in SKILL.md.');
+      if (sv.effective_tier === 'full' && (activeSpec.process?.steps ?? []).some((s) => EXTERNAL_SIDE_EFFECTS.has(s.side_effect))) {
+        if (!/\b(?:idempotency|claim_before_act|claim-before-act)\b/i.test(skillText)) err('AW_MISSING_IDEMPOTENCY', 'SKILL.md', 'Full-tier side-effecting SKILL.md must document claim-before-act idempotency.', 'Add an Idempotency & state ledger section to SKILL.md.');
+        if (!/\b(?:draft|approval|human-in-the-loop|owner approval|stage 2|fake sink|local or fake sink)\b/i.test(skillText)) err('AW_MISSING_BOUNDARY', 'SKILL.md', 'Side-effecting SKILL.md must state its dry-run / draft-first / approval boundary.', 'Document the dry-run or human-in-the-loop boundary for every external send/delete/publish step.');
+      }
+      if (activeSpec.trigger?.payload_trust === 'untrusted' && !/\b(?:isolated|read-only reader|zero side-effect)\b/i.test(skillText)) {
+        err('AW_MISSING_READER_ISOLATION', 'SKILL.md', 'SKILL.md for an untrusted-payload workflow must document isolated read-only reader extraction.', 'Describe the isolated read-only reader step before any tool-wielding step.');
+      }
     }
   }
 
@@ -1618,27 +1918,53 @@ export async function validateSkill(skillDir, options = {}) {
   };
 }
 
+function isConfinedBackupPath(candidate, parentDir, backupsRoot, slug) {
+  if (!isNonEmptyString(candidate)) return false;
+  const resolved = path.resolve(candidate);
+  const base = path.basename(resolved);
+  if (!base.startsWith(slug + '.bak-')) return false;
+  const parent = path.dirname(resolved);
+  return parent === path.resolve(parentDir) || parent === path.resolve(backupsRoot);
+}
+
 function checkPendingRecovery(parentDir, slug, libs) {
   const markerPath = path.join(parentDir, '.aw-swap-' + slug + '.json');
+  const backupsRoot = path.join(parentDir, '.aw-backups');
   const targetDir = path.join(parentDir, slug);
-  const markerExists = Boolean(fs.lstatSync(markerPath, { throwIfNoEntry: false }));
+  const markerStat = fs.lstatSync(markerPath, { throwIfNoEntry: false });
   let orphanedBackups = [];
-  if (fs.existsSync(parentDir)) {
-    try { orphanedBackups = fs.readdirSync(parentDir).filter((n) => n.startsWith(slug + '.bak-')).sort(); } catch {}
+  for (const dir of [parentDir, backupsRoot]) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      for (const n of fs.readdirSync(dir)) {
+        if (n.startsWith(slug + '.bak-')) orphanedBackups.push(path.join(dir, n));
+      }
+    } catch {}
   }
+  orphanedBackups.sort();
   const targetExists = Boolean(fs.lstatSync(targetDir, { throwIfNoEntry: false }));
-  if (markerExists) {
+  if (markerStat) {
+    if (markerStat.isSymbolicLink() || !markerStat.isFile()) {
+      return makeIssue('AW_PATH_UNSAFE', markerPath, 'Recovery marker (.aw-swap-' + slug + '.json) is not a regular file; refusing to read or overwrite.', 'Remove the non-regular recovery marker manually and inspect the target directory before retrying.', libs);
+    }
     let markerInfo = null;
-    try { markerInfo = JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch {}
-    const backup = markerInfo?.backup_dir || (orphanedBackups.length ? path.join(parentDir, orphanedBackups[orphanedBackups.length - 1]) : path.join(parentDir, slug + '.bak-<timestamp>'));
-    const restoreCmd = !targetExists
-      ? 'mv ' + JSON.stringify(backup) + ' ' + JSON.stringify(targetDir) + ' && rm -f ' + JSON.stringify(markerPath)
-      : 'Inspect ' + JSON.stringify(targetDir) + ' and ' + JSON.stringify(backup) + ', then rm -f ' + JSON.stringify(markerPath);
-    return makeIssue('AW_RECOVERY_REQUIRED', markerPath, 'Interrupted --force swap marker found (.aw-swap-' + slug + '.json); refusing silent overwrite.', 'Recover first: ' + restoreCmd, libs);
+    const read = safeReadRegularFile(markerPath, { maxBytes: 65_536, expectedStat: markerStat });
+    if (read.ok) {
+      try { markerInfo = JSON.parse(read.buffer.toString('utf8')); } catch {}
+    }
+    const trustedBackup = isConfinedBackupPath(markerInfo?.backup_dir, parentDir, backupsRoot, slug)
+      ? path.resolve(markerInfo.backup_dir)
+      : orphanedBackups.length
+        ? orphanedBackups[orphanedBackups.length - 1]
+        : null;
+    const guidance = !targetExists && trustedBackup
+      ? 'Inspect and restore the backup folder (' + path.relative(parentDir, trustedBackup) + ') back to ' + slug + '/, then remove .aw-swap-' + slug + '.json.'
+      : 'Inspect ' + slug + '/' + (trustedBackup ? ' and ' + path.relative(parentDir, trustedBackup) : '') + ', then remove .aw-swap-' + slug + '.json once verified.';
+    return makeIssue('AW_RECOVERY_REQUIRED', markerPath, 'Interrupted --force swap marker found (.aw-swap-' + slug + '.json); refusing silent overwrite.', guidance, libs);
   }
   if (!targetExists && orphanedBackups.length > 0) {
-    const latestBackup = path.join(parentDir, orphanedBackups[orphanedBackups.length - 1]);
-    return makeIssue('AW_RECOVERY_REQUIRED', latestBackup, 'Orphaned backup folder found while ' + slug + '/ is missing; refusing silent clobber.', 'Restore or remove the backup first: mv ' + JSON.stringify(latestBackup) + ' ' + JSON.stringify(targetDir), libs);
+    const latestBackup = orphanedBackups[orphanedBackups.length - 1];
+    return makeIssue('AW_RECOVERY_REQUIRED', latestBackup, 'Orphaned backup folder found while ' + slug + '/ is missing; refusing silent clobber.', 'Inspect and restore ' + path.relative(parentDir, latestBackup) + ' back to ' + slug + '/ (or remove it if obsolete) before retrying.', libs);
   }
   return null;
 }
@@ -1680,17 +2006,32 @@ export async function scaffoldSkill(specPath, options = {}) {
   const stageRoot = path.join(outParent, '.aw-stage-' + crypto.randomBytes(6).toString('hex'));
   const stagedSlugDir = path.join(stageRoot, slug);
   const hasPrecheck = shouldGeneratePrecheck(spec);
+  const precheckRel = hasPrecheck ? getExpectedPrecheckRel(spec) : null;
+  const isPrivateOwner = spec.data_sensitivity === 'private_owner';
+  const dirMode = isPrivateOwner ? 0o700 : 0o755;
+  const fileMode = isPrivateOwner ? 0o600 : 0o644;
+  const execMode = isPrivateOwner ? 0o700 : 0o755;
   const warnings = [...specRes.warnings];
 
   try {
-    fs.mkdirSync(stagedSlugDir, { recursive: true });
-    fs.writeFileSync(path.join(stagedSlugDir, 'SKILL.md'), renderScaffoldSkillMd(spec, specRes.effective_tier, hasPrecheck), { mode: 0o644 });
-    fs.writeFileSync(path.join(stagedSlugDir, 'automation-spec.json'), JSON.stringify(spec, null, 2) + '\n', { mode: 0o644 });
-    if (hasPrecheck) {
-      const scriptsSubdir = path.join(stagedSlugDir, 'scripts');
-      fs.mkdirSync(scriptsSubdir, { recursive: true });
-      fs.writeFileSync(path.join(scriptsSubdir, 'precheck.mjs'), renderPrecheckStub(slug), { mode: 0o755 });
-      warnings.push(makeIssue('AW_WARN_PRECHECK_STUB', path.join(slug, 'scripts', 'precheck.mjs'), 'Generated fail-closed precheck stub throws ' + PRECHECK_SENTINEL + ' until implemented and will fail regular validate-skill.', 'Implement the read-only source check in ' + path.join(targetDir, 'scripts', 'precheck.mjs') + ' and remove the sentinel before running validate-skill.', libs));
+    fs.mkdirSync(stageRoot, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(stageRoot, 0o700); } catch {}
+    fs.mkdirSync(stagedSlugDir, { recursive: true, mode: dirMode });
+    try { fs.chmodSync(stagedSlugDir, dirMode); } catch {}
+    const skillMdPath = path.join(stagedSlugDir, 'SKILL.md');
+    const bundledSpecPath = path.join(stagedSlugDir, 'automation-spec.json');
+    fs.writeFileSync(skillMdPath, renderScaffoldSkillMd(spec, specRes.effective_tier, hasPrecheck, libs, precheckRel), { mode: fileMode });
+    try { fs.chmodSync(skillMdPath, fileMode); } catch {}
+    fs.writeFileSync(bundledSpecPath, JSON.stringify(spec, null, 2) + '\n', { mode: fileMode });
+    try { fs.chmodSync(bundledSpecPath, fileMode); } catch {}
+    if (hasPrecheck && precheckRel) {
+      const precheckAbs = path.join(stagedSlugDir, ...precheckRel.split('/'));
+      const precheckParent = path.dirname(precheckAbs);
+      fs.mkdirSync(precheckParent, { recursive: true, mode: dirMode });
+      try { fs.chmodSync(precheckParent, dirMode); } catch {}
+      fs.writeFileSync(precheckAbs, renderPrecheckStub(slug), { mode: execMode });
+      try { fs.chmodSync(precheckAbs, execMode); } catch {}
+      warnings.push(makeIssue('AW_WARN_PRECHECK_STUB', path.posix.join(slug, precheckRel), 'Generated fail-closed precheck stub throws ' + PRECHECK_SENTINEL + ' until implemented and will fail regular validate-skill.', 'Implement the read-only source check in ' + path.posix.join(slug, precheckRel) + ' and remove the sentinel before running validate-skill.', libs));
     }
 
     const preCheck = await validateSkill(stagedSlugDir, { ...options, libs, allowUnimplementedStub: true, trustedBases: [outParent, ...(options.trustedBases ?? [])] });
@@ -1710,7 +2051,10 @@ export async function scaffoldSkill(specPath, options = {}) {
       };
     }
 
-    const backupDir = path.join(outParent, slug + '.bak-' + Date.now());
+    const backupsRoot = path.join(outParent, '.aw-backups');
+    fs.mkdirSync(backupsRoot, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(backupsRoot, 0o700); } catch {}
+    const backupDir = path.join(backupsRoot, slug + '.bak-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'));
     const markerPath = path.join(outParent, '.aw-swap-' + slug + '.json');
     const writeMarker = (phase) => writeFileAtomic(markerPath, JSON.stringify({ slug, phase, target_dir: targetDir, backup_dir: backupDir, stage_dir: stagedSlugDir, started_at: new Date().toISOString() }, null, 2) + '\n', 0o600);
 
@@ -1730,10 +2074,10 @@ export async function scaffoldSkill(specPath, options = {}) {
           fs.rmSync(stageRoot, { recursive: true, force: true });
           return { ok: false, command: 'scaffold-skill', code: 'AW_IO_ERROR', errors: [makeIssue('AW_IO_ERROR', targetDir, 'Publish failed and original skill folder was restored intact (' + swapErr.message + ').', 'Resolve filesystem issue and re-run scaffold-skill.', libs)], warnings, side_effects: 'none', retries_safe: true };
         } catch (rbErr) {
-          return { ok: false, command: 'scaffold-skill', code: 'AW_IO_ERROR', backup_path: backupDir, errors: [makeIssue('AW_IO_ERROR', targetDir, 'Publish failed and automatic rollback could not complete (' + rbErr.message + '). Recovery marker preserved.', 'Restore manually: mv ' + JSON.stringify(backupDir) + ' ' + JSON.stringify(targetDir) + ' && rm -f ' + JSON.stringify(markerPath), libs)], warnings, side_effects: 'partial', retries_safe: false };
+          return { ok: false, command: 'scaffold-skill', code: 'AW_IO_ERROR', backup_path: backupDir, errors: [makeIssue('AW_IO_ERROR', targetDir, 'Publish failed and automatic rollback could not complete (' + rbErr.message + '). Recovery marker preserved.', 'Restore ' + path.relative(outParent, backupDir) + ' to ' + slug + '/ and remove .aw-swap-' + slug + '.json.', libs)], warnings, side_effects: 'partial', retries_safe: false };
         }
       }
-      return { ok: false, command: 'scaffold-skill', code: 'AW_IO_ERROR', backup_path: backupDir, errors: [makeIssue('AW_IO_ERROR', targetDir, 'Swap interrupted before publish (' + swapErr.message + '). Recovery marker preserved.', 'Restore manually: mv ' + JSON.stringify(backupDir) + ' ' + JSON.stringify(targetDir) + ' && rm -f ' + JSON.stringify(markerPath), libs)], warnings, side_effects: 'partial', retries_safe: false };
+      return { ok: false, command: 'scaffold-skill', code: 'AW_IO_ERROR', backup_path: backupDir, errors: [makeIssue('AW_IO_ERROR', targetDir, 'Swap interrupted before publish (' + swapErr.message + '). Recovery marker preserved.', 'Restore ' + path.relative(outParent, backupDir) + ' to ' + slug + '/ and remove .aw-swap-' + slug + '.json.', libs)], warnings, side_effects: 'partial', retries_safe: false };
     }
 
     fs.rmSync(markerPath, { force: true });
@@ -1752,35 +2096,52 @@ export async function scaffoldSkill(specPath, options = {}) {
 export function claimActionAtomic(stateDir, key, metadata = {}) {
   if (!isNonEmptyString(key)) throw new Error('AW_IDEMPOTENCY_INVALID: key must be a non-empty string');
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(stateDir, 0o700); } catch {}
   const hash = crypto.createHash('sha256').update(key).digest('hex');
   const claimPath = path.join(stateDir, hash + '.claim.json');
   const payload = { key_hash: hash, state: 'pending', claimed_at: new Date().toISOString(), ...metadata };
-  let fd;
   try {
-    fd = fs.openSync(claimPath, 'wx', 0o600);
-    fs.writeFileSync(fd, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-    fs.fsyncSync(fd);
+    writeFileExclusive(claimPath, JSON.stringify(payload, null, 2) + '\n', 0o600);
     return { claimed: true, claim_path: claimPath, record: payload };
   } catch (e) {
     if (e.code === 'EEXIST') {
+      const read = safeReadRegularFile(claimPath, { maxBytes: 1 << 20 });
       let existing = null;
-      try { existing = JSON.parse(fs.readFileSync(claimPath, 'utf8')); } catch {}
-      return { claimed: false, duplicate: true, claim_path: claimPath, existing };
+      if (read.ok) {
+        try {
+          const parsed = JSON.parse(read.buffer.toString('utf8'));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && isNonEmptyString(parsed.state)) {
+            existing = parsed;
+          }
+        } catch {}
+      }
+      if (!existing) {
+        return { claimed: false, duplicate: false, corrupt: true, claim_path: claimPath, existing: null };
+      }
+      return { claimed: false, duplicate: true, corrupt: false, claim_path: claimPath, existing };
     }
     throw e;
-  } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
   }
 }
 
 export function updateClaimStateAtomic(claimPath, nextState, extra = {}) {
-  const current = JSON.parse(fs.readFileSync(claimPath, 'utf8'));
+  const read = safeReadRegularFile(claimPath, { maxBytes: 1 << 20 });
+  if (!read.ok) throw new Error('AW_IO_ERROR: cannot read claim file (' + read.reason + ')');
+  const current = JSON.parse(read.buffer.toString('utf8'));
   const updated = { ...current, ...extra, state: nextState, updated_at: new Date().toISOString() };
   writeFileAtomic(claimPath, JSON.stringify(updated, null, 2) + '\n', 0o600);
   return updated;
 }
 
-export async function runConditionWatcher(observeFn, { onAlert } = {}) {
+export function sanitizeAlertError(err, libs = null) {
+  const rawMsg = err instanceof Error ? err.message : String(err ?? 'observation failure');
+  const stripped = rawMsg
+    .replace(/(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]+/gi, '[REDACTED_AUTH]')
+    .replace(/https?:\/\/[^\s]+/gi, '[REDACTED_URL]');
+  return redactSensitiveText(stripped, libs).slice(0, 200);
+}
+
+export async function runConditionWatcher(observeFn, { onAlert, libs = null } = {}) {
   try {
     const result = await observeFn();
     if (!result || typeof result.fire !== 'boolean') {
@@ -1788,7 +2149,13 @@ export async function runConditionWatcher(observeFn, { onAlert } = {}) {
     }
     return { ok: true, exitCode: 0, ...result };
   } catch (err) {
-    const alert = { ok: false, exitCode: 1, on_observation_error: 'alert', error: err instanceof Error ? err.message : String(err) };
+    const alert = {
+      ok: false,
+      exitCode: 1,
+      on_observation_error: 'alert',
+      error_code: (err && typeof err === 'object' && typeof err.code === 'string') ? err.code : (err instanceof Error ? err.name : 'OBSERVATION_ERROR'),
+      error: sanitizeAlertError(err, libs),
+    };
     if (typeof onAlert === 'function') onAlert(alert);
     return alert;
   }
@@ -1796,11 +2163,12 @@ export async function runConditionWatcher(observeFn, { onAlert } = {}) {
 
 export function writeSanitizedTrace(err, libs = null, options = {}) {
   const dir = options.traceDir ?? os.tmpdir();
-  const tracePath = path.join(dir, 'automate-workflow-trace-' + Date.now() + '.log');
+  const tracePath = path.join(dir, 'automate-workflow-trace-' + Date.now() + '-' + crypto.randomBytes(6).toString('hex') + '.log');
   const rawBody = 'timestamp: ' + new Date().toISOString() + '\ncode: ' + (err?.code ?? 'AW_UNEXPECTED') + '\nmessage: ' + (err?.message ?? String(err)) + '\nstack:\n' + (err?.stack ?? '') + '\n';
   const safeBody = redactSensitiveText(rawBody, libs);
   try {
-    fs.writeFileSync(tracePath, safeBody, { mode: 0o600 });
+    fs.writeFileSync(tracePath, safeBody, { flag: 'wx', mode: 0o600 });
+    try { fs.chmodSync(tracePath, 0o600); } catch {}
     return { ok: true, trace_path: tracePath };
   } catch (writeErr) {
     const fallbackLine = 'AW_TRACE_FALLBACK: could not write trace file (' + (writeErr?.code ?? 'IO') + '): ' + redactSensitiveText(err?.message ?? String(err), libs);

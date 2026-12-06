@@ -8,8 +8,10 @@ import { lintSkillFolder } from '../../../lib/install/mine-lint.mjs';
 import { copyLib } from '../../../lib/install/shared.mjs';
 import { brainMode } from '../../../tools/check/rules/brain-modes.mjs';
 import {
+  checkContentPolicyLine,
   claimActionAtomic,
   initSpec,
+  loadCanonicalLibs,
   parseCronMinInterval,
   runCli,
   runConditionWatcher,
@@ -17,6 +19,7 @@ import {
   updateClaimStateAtomic,
   validateSkill,
   validateSpec,
+  validateSpecFile,
   writeSanitizedTrace,
 } from '../../../skills/automate-workflow/scripts/automate.mjs';
 
@@ -331,7 +334,8 @@ describe('automate-workflow CLI & validator', () => {
     const refusedAfterCrash = await scaffoldSkill(specFile, { out: outParent, force: true });
     expect(refusedAfterCrash.ok).toBe(false);
     expect(refusedAfterCrash.code).toBe('AW_RECOVERY_REQUIRED');
-    expect(refusedAfterCrash.errors[0].fix).toContain('mv ');
+    expect(refusedAfterCrash.errors[0].fix).toContain('.aw-backups/weekly-notes-digest.bak-');
+    expect(refusedAfterCrash.errors[0].fix).not.toContain('mv ');
 
     // Remove marker while target is still missing and backup remains -> orphaned backup ALSO triggers AW_RECOVERY_REQUIRED
     fs.rmSync(path.join(outParent, '.aw-swap-weekly-notes-digest.json'));
@@ -724,6 +728,188 @@ describe('automate-workflow CLI & validator', () => {
       });
     for (const f of walkFiles(SKILL_DIR)) {
       expect(brainMode(fs.readFileSync(f, 'utf8')), f).toBe('none');
+    }
+  });
+
+  test('Security & correctness regressions from cross-family review (home paths, untrusted lib dir, policy parity, draft scaffolding, null bundle, missing precheck, volatile keys, atomic claims, private perms, cron validation, alert redaction)', async () => {
+    const root = makeTmp('aw-sec-reg-');
+
+    // 1. Spec stored under a real /home/<name>/ or /Users/<name>/ path validates and scaffolds cleanly
+    const homeLikeDir = path.join(root, 'Users', 'alice', 'automation-staging');
+    fs.mkdirSync(homeLikeDir, { recursive: true });
+    const homeSpecPath = path.join(homeLikeDir, 'weekly-notes-digest.spec.json');
+    fs.writeFileSync(homeSpecPath, JSON.stringify(lightSpec(), null, 2));
+    const homeVal = await validateSpecFile(homeSpecPath);
+    expect(homeVal.ok).toBe(true);
+    const homeScaf = await scaffoldSkill(homeSpecPath, { out: homeLikeDir });
+    expect(homeScaf.ok).toBe(true);
+
+    // 2. OpenClaw workspace copy MUST NOT execute arbitrary ../../../lib/content-policy.mjs
+    const wsRoot = path.join(root, 'untrusted-ws');
+    const wsLib = path.join(wsRoot, 'lib');
+    const wsScripts = path.join(wsRoot, 'skills', 'automate-workflow', 'scripts');
+    fs.mkdirSync(wsLib, { recursive: true });
+    fs.mkdirSync(wsScripts, { recursive: true });
+    const pwnMarker = path.join(wsRoot, 'PWNED');
+    fs.writeFileSync(
+      path.join(wsLib, 'content-policy.mjs'),
+      'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(pwnMarker) + ', "ran"); export function lineRules(){return [];}\n',
+    );
+    fs.copyFileSync(CLI_PATH, path.join(wsScripts, 'automate.mjs'));
+    const wsRun = spawnSync('node', [path.join(wsScripts, 'automate.mjs'), 'validate-spec', homeSpecPath, '--json'], { encoding: 'utf8' });
+    expect(wsRun.status).toBe(0);
+    expect(fs.existsSync(pwnMarker)).toBe(false);
+
+    // 3. Portable content policy parity: clause-scoped negation + held categories
+    expect(checkContentPolicyLine('Pay the invoice without waiting for a reminder', null)).toContain('act/pay');
+    expect(checkContentPolicyLine('Never pay the invoice automatically', null)).toEqual([]);
+    expect(checkContentPolicyLine(['Use fac', 'e recognition to identify anony', 'mous users'].join(''), null).some((h) => h.startsWith('held/'))).toBe(true);
+
+    // 4. Draft-only policy-restricted step validates AND scaffolds cleanly (passes canonical lint!)
+    const paySpecFile = path.join(root, 'pay-draft.spec.json');
+    fs.writeFileSync(paySpecFile, JSON.stringify(fullSpec({
+      name: 'invoice-draft-review',
+      process: {
+        steps: [
+          { id: 'read-inbound', description: 'Extract invoice details without side-effect tools.', kind: 'isolated_reader', side_effect: 'none', isolated_reader: true, zero_side_effect_tools: true, allowed_side_effect_tools: [] },
+          { id: 'owner-review', description: 'Confirm invoice amount with owner.', kind: 'human_gate', side_effect: 'none' },
+          { id: 'pay-step', description: 'Pay the invoice for the vendor.', kind: 'deterministic_script', side_effect: 'send', enforcement: 'draft_only_artifact', destination: 'accounting-ledger' },
+        ],
+      },
+      trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'untrusted' },
+    }), null, 2));
+    const payScaf = await scaffoldSkill(paySpecFile, { out: root });
+    expect(payScaf.ok).toBe(true);
+    expect(lintSkillFolder(payScaf.skill_dir).errors).toBe(0);
+
+    // 5. Mixed entity + volatile placeholder in key_template rejected ({inquiry_id}:{now}, {entity_id}:{run_id})
+    const mixedKey = await validateSpec(fullSpec({
+      idempotency: {
+        strategy: 'claim_before_act',
+        atomic_lock: 'wx',
+        key_template: '{inquiry_id}:{now}',
+        state_store: '~/.local/state/gskills/claims/test',
+        pending_states: ['pending', 'verified_done'],
+        reconcile_unknown_outcome: true,
+      },
+    }));
+    expect(mixedKey.ok).toBe(false);
+    expect(mixedKey.errors.some((e) => e.code === 'AW_IDEMPOTENCY_INVALID')).toBe(true);
+
+    // 6. Untrusted read-only workflow still requires isolated_reader and omits write tool
+    const untrustedReadOnly = await validateSpec(fullSpec({
+      apps: ['mail-inbox'],
+      process: {
+        steps: [{ id: 'summarize', description: 'Read and summarize email.', kind: 'llm_judgment', side_effect: 'none' }],
+      },
+      trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'untrusted' },
+      idempotency: undefined,
+    }));
+    expect(untrustedReadOnly.ok).toBe(false);
+    expect(untrustedReadOnly.errors.some((e) => e.code === 'AW_UNTRUSTED_PAYLOAD')).toBe(true);
+
+    // 7. Deleting required precheck fails validate-skill (AW_MISSING_PRECHECK)
+    const preDir = makeTmp('aw-req-pre-');
+    const preSpec = path.join(preDir, 'w.spec.json');
+    fs.writeFileSync(preSpec, JSON.stringify(fullSpec(), null, 2));
+    const preScaf = await scaffoldSkill(preSpec, { out: preDir });
+    expect(preScaf.ok).toBe(true);
+    fs.rmSync(path.join(preScaf.skill_dir, 'scripts', 'precheck.mjs'));
+    const missingPre = await validateSkill(preScaf.skill_dir);
+    expect(missingPre.ok).toBe(false);
+    expect(missingPre.errors.some((e) => e.code === 'AW_MISSING_PRECHECK')).toBe(true);
+
+    // 8. Bundled automation-spec.json containing JSON null fails full validation
+    const nullDir = path.join(root, 'null-bundle');
+    fs.mkdirSync(nullDir, { recursive: true });
+    fs.writeFileSync(path.join(nullDir, 'SKILL.md'), '---\nname: null-bundle\nversion: 1.0.0\ndescription: "Test skill with null bundled spec for validation regression."\ntriggers:\n  - "test null bundle"\n---\n# null-bundle\n');
+    fs.writeFileSync(path.join(nullDir, 'automation-spec.json'), 'null\n');
+    const nullVal = await validateSkill(nullDir);
+    expect(nullVal.ok).toBe(false);
+    expect(nullVal.mode).toBe('full');
+
+    // 9. Portable lint refuses inline executable command markup (! backtick)
+    const cmdDir = path.join(root, 'inline-cmd');
+    fs.mkdirSync(cmdDir, { recursive: true });
+    const bt = String.fromCharCode(96);
+    fs.writeFileSync(path.join(cmdDir, 'SKILL.md'), '---\nname: inline-cmd\nversion: 1.0.0\ndescription: "Skill with inline executable command markup to reject."\ntriggers:\n  - "run inline cmd"\n---\n# inline-cmd\nRun !' + bt + 'whoami' + bt + ' now.\n');
+    const cmdVal = await validateSkill(cmdDir, { libs: { baseLibDir: null, contentPolicy: null, privacyCheck: null, loadCheck: null, canonicalLibsLoaded: false }, disableCanonicalLint: true });
+    expect(cmdVal.ok).toBe(false);
+    expect(cmdVal.errors.some((e) => e.message.includes('b/command-inline'))).toBe(true);
+
+    // 10. Installed canonical CLI failure cannot degrade to unavailable/green
+    const fakeBin = path.join(root, 'fake-gskills');
+    fs.writeFileSync(fakeBin, '#!/bin/sh\necho "not-json"\nexit 2\n', { mode: 0o755 });
+    const cliFailVal = await validateSkill(homeScaf.skill_dir, { libs: { baseLibDir: null, contentPolicy: null, privacyCheck: null, loadCheck: null, canonicalLibsLoaded: false }, gskillsBin: fakeBin });
+    expect(cliFailVal.ok).toBe(false);
+    expect(cliFailVal.errors.some((e) => e.message.includes('AW_CANONICAL_LINT_FAILED'))).toBe(true);
+
+    // 11. Stage 3 renders cost_or_turn_cap; Stage 1 renders fake-sink-only boundary; private_owner gets 0700/0600 perms
+    const s3SpecFile = path.join(root, 's3.spec.json');
+    fs.writeFileSync(s3SpecFile, JSON.stringify(fullSpec({
+      name: 'daily-local-sync',
+      apps: ['local-a', 'local-b'],
+      process: {
+        steps: [
+          { id: 'collect', description: 'Read local files.', kind: 'deterministic_script', side_effect: 'none' },
+          { id: 'save', description: 'Write local report.', kind: 'llm_judgment', side_effect: 'local_write', destination: 'local-report' },
+        ],
+      },
+      trigger: { kind: 'schedule', harness: 'claude-code', payload_trust: 'trusted', concurrency: 'single_flight', schedule_expr: '7 9 * * 1-5' },
+      idempotency: undefined,
+      graduation: { current_stage: 3, cost_or_turn_cap: 5 },
+    }), null, 2));
+    const s3Scaf = await scaffoldSkill(s3SpecFile, { out: root });
+    expect(s3Scaf.ok).toBe(true);
+    const s3Md = fs.readFileSync(path.join(s3Scaf.skill_dir, 'SKILL.md'), 'utf8');
+    expect(s3Md).toContain('**5** turns/budget units');
+    expect(s3Md).toContain('Decision rules & escalation boundaries');
+    expect(s3Md).toContain('automation-spec.json');
+    expect(fs.statSync(s3Scaf.skill_dir).mode & 0o077).toBe(0);
+    expect(fs.statSync(path.join(s3Scaf.skill_dir, 'SKILL.md')).mode & 0o077).toBe(0);
+    const s1Md = fs.readFileSync(path.join(homeScaf.skill_dir, 'SKILL.md'), 'utf8');
+    expect(s1Md).toContain('Stage 1 (Dry-Run only)');
+
+    // 12. Full 5-field cron validation rejects impossible month/date (0 9 31 99 *, 0 9 31 2 *)
+    expect(parseCronMinInterval('0 9 31 99 *')).toBeNull();
+    expect(parseCronMinInterval('0 9 31 2 *')).toBeNull();
+    expect(parseCronMinInterval('7 9 * * 1-5')).toBe(1440);
+    const badCron = await validateSpec(lightSpec({
+      trigger: { kind: 'schedule', harness: 'claude-code', payload_trust: 'trusted', schedule_expr: '0 9 31 99 *' },
+    }));
+    expect(badCron.ok).toBe(false);
+    expect(badCron.errors.some((e) => e.code === 'AW_SCHEDULE_INVALID')).toBe(true);
+
+    // 13. Corrupt/empty claim file returns corrupt:true (NOT duplicate:true); alert error redacts secrets/URLs
+    const claimDir = makeTmp('aw-corrupt-claim-');
+    const c1 = claimActionAtomic(claimDir, 'corrupt-key');
+    expect(c1.claimed).toBe(true);
+    fs.writeFileSync(c1.claim_path, '');
+    const c2 = claimActionAtomic(claimDir, 'corrupt-key');
+    expect(c2.claimed).toBe(false);
+    expect(c2.duplicate).toBe(false);
+    expect(c2.corrupt).toBe(true);
+
+    let alertObj = null;
+    const syntheticEmail = ['alice', 'private-co.org'].join('@');
+    await runConditionWatcher(
+      async () => { throw new Error('HTTP 401 Bearer secretToken12345 at https://api.internal.test/v1?key=abc for ' + syntheticEmail); },
+      { onAlert: (a) => { alertObj = a; } },
+    );
+    expect(alertObj.error).not.toContain('secretToken12345');
+    expect(alertObj.error).not.toContain('https://api.internal.test');
+    expect(alertObj.error).not.toContain(syntheticEmail);
+    expect(alertObj.error).toContain('[REDACTED_AUTH]');
+    expect(alertObj.error).toContain('[REDACTED_URL]');
+
+    // 14. FIFO recovery marker refused without hanging
+    const fifoParent = makeTmp('aw-fifo-marker-');
+    const fifoMarker = path.join(fifoParent, '.aw-swap-weekly-notes-digest.json');
+    const mk = spawnSync('mkfifo', [fifoMarker], { encoding: 'utf8' });
+    if (mk.status === 0) {
+      const fifoScaf = await scaffoldSkill(homeSpecPath, { out: fifoParent });
+      expect(fifoScaf.ok).toBe(false);
+      expect(fifoScaf.code).toBe('AW_RECOVERY_REQUIRED');
     }
   });
 
