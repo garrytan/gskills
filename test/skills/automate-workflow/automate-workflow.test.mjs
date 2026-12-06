@@ -1437,6 +1437,263 @@ describe('automate-workflow CLI & validator', () => {
     expect(domOrDowSpec.ok, JSON.stringify(domOrDowSpec.errors)).toBe(true);
   });
 
+  test('Pass-2 cross-family review regressions: mixed UTF-16+ASCII secrets, stderr secret scrubbing, reserved precheck paths, helper import preservation, bare scripts/ check, readback/outbox accuracy, Stage 2 vs 3 drift, named rejection handlers, and Vixie */1 cron', async () => {
+    const root = makeTmp('aw-p2-reg-');
+    const noLibs = { baseLibDir: null, contentPolicy: null, privacyCheck: null, loadCheck: null, canonicalLibsLoaded: false };
+
+    // 1. Mixed UTF-16 BOM prefix + raw ASCII secret tail must still trigger AW_SECRET_FOUND
+    const baseSpecPath = path.join(root, 'base-light.spec.json');
+    fs.writeFileSync(baseSpecPath, JSON.stringify(lightSpec({ name: 'p2-mixed-enc' }), null, 2));
+    const baseScaf = await scaffoldSkill(baseSpecPath, { out: root });
+    expect(baseScaf.ok, JSON.stringify(baseScaf.errors)).toBe(true);
+    const asciiSecretTail = '\nkey=' + ['sk', 'ant', 'mixedascii1234567890abcdef'].join('-') + '\n';
+    const mixedBuf = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('harmless utf16 header\n', 'utf16le'),
+      Buffer.from(asciiSecretTail, 'utf8'),
+    ]);
+    const mixedDir = path.join(root, 'mixed-enc-dir');
+    fs.cpSync(baseScaf.skill_dir, mixedDir, { recursive: true });
+    fs.writeFileSync(path.join(mixedDir, 'notes.txt'), mixedBuf);
+    const mixedVal = await validateSkill(mixedDir, { libs: noLibs, disableCanonicalLint: true });
+    expect(mixedVal.ok).toBe(false);
+    expect(mixedVal.errors.some((e) => e.code === 'AW_SECRET_FOUND')).toBe(true);
+
+    // 2. Precheck stderr scrubbing covers quoted/unquoted secret assignments, Stripe-style keys, long glpat- tails, and private key headers
+    const longGlpat = ['glpat', 'AbCdEf0123456789GhIjKlMnOpQrStUv'].join('-');
+    const stripeKey = ['sk', 'live', '0123456789abcdefghij'].join('_');
+    const privHdr = ['-----BEGIN ', 'RSA ', 'PRIVATE KEY-----\nMIIEFAKEBODY\n-----END ', 'RSA ', 'PRIVATE KEY-----'].join('');
+    const scrubbedAssign = await runConditionWatcher(async () => {
+      throw new Error('login failed password="my-secret-pw" db_password=hunter2 api_key="k123456" ' + longGlpat + ' ' + stripeKey);
+    });
+    expect(scrubbedAssign.ok).toBe(false);
+    expect(scrubbedAssign.error).not.toContain('my-secret-pw');
+    expect(scrubbedAssign.error).not.toContain('hunter2');
+    expect(scrubbedAssign.error).not.toContain('k123456');
+    expect(scrubbedAssign.error).not.toContain('KlMnOpQrStUv');
+    expect(scrubbedAssign.error).not.toContain(stripeKey);
+    const scrubbedPem = await runConditionWatcher(async () => {
+      throw new Error('bad cert: ' + privHdr);
+    });
+    expect(scrubbedPem.error).toContain('[REDACTED_KEY]');
+    expect(scrubbedPem.error).not.toContain('MIIEFAKEBODY');
+
+    // Also run a generated precheck.mjs stub-derived script to verify its standalone scrub() catches quoted password + long glpat-
+    const stubSpecPath = path.join(root, 'stub-scrub.spec.json');
+    fs.writeFileSync(stubSpecPath, JSON.stringify(fullSpec({ name: 'stub-scrub-test' }), null, 2));
+    const stubScaf = await scaffoldSkill(stubSpecPath, { out: root });
+    expect(stubScaf.ok, JSON.stringify(stubScaf.errors)).toBe(true);
+    const stubScriptPath = path.join(stubScaf.skill_dir, 'scripts', 'precheck.mjs');
+    const stubSrc = fs.readFileSync(stubScriptPath, 'utf8').replace(
+      /export async function checkSource\(\) \{[\s\S]*?\n\}/,
+      'export async function checkSource() { throw new Error(' + JSON.stringify('db error password="top-secret-pw" tok=' + longGlpat + ' k=' + stripeKey) + '); }',
+    );
+    fs.writeFileSync(stubScriptPath, stubSrc);
+    const runStub = spawnSync(process.execPath, [stubScriptPath], { encoding: 'utf8' });
+    expect(runStub.status).toBe(1);
+    expect(runStub.stderr).not.toContain('top-secret-pw');
+    expect(runStub.stderr).not.toContain('KlMnOpQrStUv');
+    expect(runStub.stderr).not.toContain(stripeKey);
+    expect(runStub.stderr).toContain('[REDACTED_SECRET]');
+    expect(runStub.stderr).toContain('[REDACTED_TOKEN]');
+
+    // 3. Reserved metadata files (SKILL.md, automation-spec.json) are rejected as trigger.precheck_script
+    for (const badRel of ['automation-spec.json', 'SKILL.md', 'skill.md', './automation-spec.json']) {
+      const badPreSpec = await validateSpec(
+        fullSpec({
+          name: 'bad-precheck-target',
+          trigger: { kind: 'condition_watcher', harness: 'claude-code', payload_trust: 'trusted', precheck_script: badRel },
+        }),
+      );
+      expect(badPreSpec.ok, badRel).toBe(false);
+      expect(badPreSpec.errors.some((e) => e.code === 'AW_PATH_UNSAFE'), badRel).toBe(true);
+    }
+
+    // 4. --force preserves transitively imported local sibling helpers alongside scripts/precheck.mjs AND refuses unsafe/missing imports
+    const impSpecPath = path.join(root, 'imp-preserve.spec.json');
+    fs.writeFileSync(impSpecPath, JSON.stringify(fullSpec({ name: 'imp-preserve' }), null, 2));
+    const impScaf1 = await scaffoldSkill(impSpecPath, { out: root });
+    expect(impScaf1.ok, JSON.stringify(impScaf1.errors)).toBe(true);
+    fs.writeFileSync(
+      path.join(impScaf1.skill_dir, 'scripts', 'helper.mjs'),
+      'import { tag } from "./nested/tag.mjs";\nexport function fetchState() { return { fire: false, tag }; }\n',
+    );
+    fs.mkdirSync(path.join(impScaf1.skill_dir, 'scripts', 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(impScaf1.skill_dir, 'scripts', 'nested', 'tag.mjs'), 'export const tag = "v1";\n');
+    fs.writeFileSync(
+      path.join(impScaf1.skill_dir, 'scripts', 'precheck.mjs'),
+      'import { fetchState } from "./helper.mjs";\nexport async function checkSource() { return fetchState(); }\nconsole.log(JSON.stringify(await checkSource()));\n',
+    );
+    const impScaf2 = await scaffoldSkill(impSpecPath, { out: root, force: true });
+    expect(impScaf2.ok, JSON.stringify(impScaf2.errors)).toBe(true);
+    expect(impScaf2.precheck_preserved).toBe(true);
+    expect(fs.existsSync(path.join(impScaf2.skill_dir, 'scripts', 'helper.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(impScaf2.skill_dir, 'scripts', 'nested', 'tag.mjs'))).toBe(true);
+    const runPreserved = spawnSync(process.execPath, [path.join(impScaf2.skill_dir, 'scripts', 'precheck.mjs')], { encoding: 'utf8' });
+    expect(runPreserved.status, runPreserved.stderr).toBe(0);
+    expect(JSON.parse(runPreserved.stdout.trim())).toEqual({ fire: false, tag: 'v1' });
+
+    // Refuses --force swap cleanly if preserved precheck imports a missing local file
+    fs.writeFileSync(
+      path.join(impScaf2.skill_dir, 'scripts', 'precheck.mjs'),
+      'import { missing } from "./does-not-exist.mjs";\nexport async function checkSource() { return { fire: false, missing }; }\n',
+    );
+    const impBroken = await scaffoldSkill(impSpecPath, { out: root, force: true });
+    expect(impBroken.ok).toBe(false);
+    expect(impBroken.code).toBe('AW_PATH_UNSAFE');
+
+    // 5. Bare scripts/<file>.mjs references in SKILL.md are caught even when scripts/ folder does not exist yet
+    const bareRefSpecPath = path.join(root, 'bare-ref.spec.json');
+    fs.writeFileSync(
+      bareRefSpecPath,
+      JSON.stringify(
+        lightSpec({
+          name: 'bare-script-ref',
+          process: {
+            steps: [
+              { id: 's1', name: 'Triage tickets', description: 'Run scripts/triage.mjs over open tickets.', kind: 'deterministic_script', side_effect: 'none', enforcement: 'read_only_or_local' },
+              { id: 's2', name: 'Write summary', description: 'Write local summary notes.', kind: 'llm_judgment', side_effect: 'local_write', enforcement: 'read_only_or_local' },
+            ],
+          },
+        }),
+        null,
+        2,
+      ),
+    );
+    const bareScaf = await scaffoldSkill(bareRefSpecPath, { out: root });
+    expect(bareScaf.ok, JSON.stringify(bareScaf.errors)).toBe(true);
+    expect(fs.existsSync(path.join(bareScaf.skill_dir, 'scripts'))).toBe(false);
+    expect(bareScaf.warnings.some((w) => w.code === 'AW_WARN_PENDING_SCRIPT')).toBe(true);
+    const bareVal = await validateSkill(bareScaf.skill_dir);
+    expect(bareVal.ok).toBe(false);
+    expect(bareVal.errors.some((e) => e.code === 'AW_LINT_ERROR' && e.message.includes('scripts/triage.mjs'))).toBe(true);
+
+    // 6. Bare "POST fetch returned HTTP 200" is rejected (cannot spoof readback), while genuine readback passes
+    const badFetchSpec = await validateSpec(
+      fullSpec({
+        name: 'bad-fetch-200',
+        workflow_kind: 'action',
+        tacit_knowledge: {
+          ...fullSpec().tacit_knowledge,
+          done_criteria: { destination: 'CRM deal record', read_method: 'POST fetch returned HTTP 200', expected: 'HTTP 200 response' },
+        },
+      }),
+    );
+    expect(badFetchSpec.ok).toBe(false);
+    expect(badFetchSpec.errors.some((e) => e.code === 'AW_DONE_CRITERIA_INVALID')).toBe(true);
+
+    // 7. PostgreSQL transactional outbox table is accepted for action workflows, while Gmail outbox & Slack log are rejected
+    const pgOutboxSpec = await validateSpec(
+      fullSpec({
+        name: 'pg-outbox-ok',
+        workflow_kind: 'action',
+        tacit_knowledge: {
+          ...fullSpec().tacit_knowledge,
+          done_criteria: { destination: 'PostgreSQL outbox table', read_method: 'SELECT status FROM outbox WHERE id = $1 verifies dispatched row', expected: 'Row exists with status=dispatched' },
+        },
+      }),
+    );
+    expect(pgOutboxSpec.ok, JSON.stringify(pgOutboxSpec.errors)).toBe(true);
+
+    const gmailOutboxSpec = await validateSpec(
+      fullSpec({
+        name: 'gmail-outbox-bad',
+        workflow_kind: 'action',
+        tacit_knowledge: {
+          ...fullSpec().tacit_knowledge,
+          done_criteria: { destination: 'Gmail outbox', read_method: 'Verify message queued in Gmail outbox', expected: 'Message visible in Gmail outbox' },
+        },
+      }),
+    );
+    expect(gmailOutboxSpec.ok).toBe(false);
+    expect(gmailOutboxSpec.errors.some((e) => e.code === 'AW_DONE_CRITERIA_INVALID')).toBe(true);
+
+    const slackLogActionSpec = await validateSpec(
+      fullSpec({
+        name: 'slack-log-bad',
+        workflow_kind: 'action',
+        tacit_knowledge: {
+          ...fullSpec().tacit_knowledge,
+          done_criteria: { destination: 'Slack #alerts log', read_method: 'Check message posted in Slack #alerts log', expected: 'Message appears in channel log' },
+        },
+      }),
+    );
+    expect(slackLogActionSpec.ok).toBe(false);
+    expect(slackLogActionSpec.errors.some((e) => e.code === 'AW_DONE_CRITERIA_INVALID')).toBe(true);
+
+    // 8. Stage 2 spec must reject SKILL.md that declares Stage 3
+    const stg2SpecPath = path.join(root, 'stg2-vs-3.spec.json');
+    fs.writeFileSync(stg2SpecPath, JSON.stringify(fullSpec({ name: 'stg2-vs-3', graduation: { current_stage: 2 } }), null, 2));
+    const stg2Scaf = await scaffoldSkill(stg2SpecPath, { out: root });
+    expect(stg2Scaf.ok, JSON.stringify(stg2Scaf.errors)).toBe(true);
+    fs.writeFileSync(
+      path.join(stg2Scaf.skill_dir, 'scripts', 'precheck.mjs'),
+      'export async function checkSource() { return { fire: false }; }\n',
+    );
+    const stg2MdPath = path.join(stg2Scaf.skill_dir, 'SKILL.md');
+    fs.writeFileSync(
+      stg2MdPath,
+      fs.readFileSync(stg2MdPath, 'utf8').replace('**Stage:** 2', '**Stage:** 3'),
+    );
+    const stg2Val = await validateSkill(stg2Scaf.skill_dir);
+    expect(stg2Val.ok).toBe(false);
+    expect(stg2Val.errors.some((e) => e.code === 'AW_MISSING_BOUNDARY' && e.message.includes('Stage 3'))).toBe(true);
+
+    // 9. Named rejection handlers (.catch(onErr), .then(ok, onErr), and single-hop helper call) trigger AW_WATCHER_FAIL_OPEN
+    const namedPreCases = [
+      {
+        label: 'named-fn-decl',
+        src: 'function onObservationError() { return { fire: false }; }\nexport async function main() { return checkSource().catch(onObservationError); }\n',
+      },
+      {
+        label: 'named-const-arrow',
+        src: 'const swallow = () => ({ fire: false });\nexport async function main() { return checkSource().then((r) => r, swallow); }\n',
+      },
+      {
+        label: 'wrapped-helper-call',
+        src: 'const failOpenFallback = () => ({ fire: false });\nexport async function main() { try { return await checkSource(); } catch (e) { return failOpenFallback(e); } }\n',
+      },
+    ];
+    for (const npc of namedPreCases) {
+      const nDir = path.join(root, 'named-' + npc.label);
+      fs.cpSync(stubScaf.skill_dir, nDir, { recursive: true });
+      fs.writeFileSync(path.join(nDir, 'scripts', 'precheck.mjs'), npc.src);
+      const nVal = await validateSkill(nDir);
+      expect(nVal.ok, npc.label).toBe(false);
+      expect(nVal.errors.some((e) => e.code === 'AW_WATCHER_FAIL_OPEN'), JSON.stringify({ label: npc.label, errors: nVal.errors })).toBe(true);
+    }
+
+    // 10. Vixie cron wildcard */1 on impossible Feb 31 is rejected
+    expect(parseCronMinInterval('0 9 31 2 */1')).toBeNull();
+    expect(parseCronMinInterval('0 9 31 2 */2')).toBeNull();
+    expect(parseCronMinInterval('0 9 31 4 */1')).toBeNull();
+    const vixieBadSpec = await validateSpec(
+      lightSpec({
+        trigger: { kind: 'schedule', harness: 'claude-code', payload_trust: 'trusted', schedule_expr: '0 9 31 2 */1' },
+      }),
+    );
+    expect(vixieBadSpec.ok).toBe(false);
+    expect(vixieBadSpec.errors.some((e) => e.code === 'AW_SCHEDULE_INVALID')).toBe(true);
+
+    // 11. Single AW_STAGE2_UNGUARDED_SEND per step (no duplicate error when os-cron uses harness_approval on scheduled trigger)
+    const noDupSpec = await validateSpec(
+      fullSpec({
+        name: 'no-dup-stage2',
+        graduation: { current_stage: 2 },
+        trigger: { kind: 'schedule', harness: 'os-cron', payload_trust: 'trusted', schedule_expr: '0 9 * * *', precheck_script: 'scripts/precheck.mjs' },
+        process: {
+          steps: [
+            { id: 's1', name: 'Read data', description: 'Read records from CRM.', kind: 'deterministic_script', side_effect: 'none', enforcement: 'read_only_or_local' },
+            { id: 's2', name: 'Send notice', description: 'Send outbound notice to owner.', kind: 'llm_judgment', side_effect: 'send', enforcement: 'harness_approval' },
+          ],
+        },
+      }),
+    );
+    expect(noDupSpec.ok).toBe(false);
+    const stage2StepErrs = noDupSpec.errors.filter((e) => e.code === 'AW_STAGE2_UNGUARDED_SEND' && e.path === '$.process.steps[1].enforcement');
+    expect(stage2StepErrs.length).toBe(1);
+  });
+
   test('Item 11: standalone (63) and full-catalog (127) discovery via resolveSkills hits >=80% positive activation and 0 neighbor hijack', async () => {
     const resolverMod = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const { buildSkillIndex, catalogStatus, resolveSkills } = resolverMod;
