@@ -13,7 +13,6 @@ triggers:
   - "external contribution policy"
   - "grade open source repository"
   - "closed supply chain open source"
-mutating: false
 proactive: on-request
 ---
 
@@ -32,7 +31,7 @@ Do not hold an ASI-era open-source repository to the old standard of requiring o
 ### 1. Be fast and generous with community issues and outside submissions
 - Acknowledge real issue reports, repros, edge cases, and feature requests quickly.
 - Treat external pull requests as high-signal **issue reports, repros, and reference specs**—never ignore them and never treat contributors with hostility.
-- Thank contributors explicitly and credit them in commit messages (using a `Co-authored-by: Name <email>` trailer when a contributor-provided public or GitHub noreply address is available), pull request descriptions, and release notes (with handle and link) when their report or reference patch drives a change.
+- Thank contributors explicitly and credit them when their report or reference patch drives a change, unless they ask to remain anonymous or decline credit (especially on private vulnerability reports). When attribution is permitted, credit them in commit messages (using a `Co-authored-by: Name <email>` trailer when a contributor-provided public or GitHub noreply address is available), pull request descriptions, and release notes (with handle and link)—and never publish or link a private security report without permission.
 
 ### 2. Never merge untrusted external code directly by default
 - Outside contributors do not run the same token budgets, private eval suites, soak tests, or security invariants.
@@ -58,9 +57,9 @@ Grade on:
 - **Queue hygiene:** outside submissions are acknowledged and closed cleanly once addressed rather than left rotting in a stale backlog.
 
 ### 5. Operational workflow for agents (triage, review, and pulse)
-- **Triage / coding agents:** read incoming community issues and outside submissions promptly; extract the root cause and minimal repro; implement the verified change internally with full tests and evals; cite and thank the reporter; close the reference submission once shipped.
-- **Pulse / reporting agents:** separate **unresolved user defects** and **unanswered community reports** from **unmerged outside submission count**. Flag unanswered defects and red CI/soak suites, not "0 external merges."
-- **Exceptions:** direct merges happen only for explicitly trusted maintainers on internal branches with full CI, or for narrowly scoped, mechanically verified typo/documentation changes once run through full internal review and CI (never bypassing CI on fork branches). Agent Markdown (`SKILL.md`, prompts) and all external code changes are always rebuilt internally.
+- **Triage / coding agents (when authorized to act on the repository):** read incoming community issues and outside submissions promptly; extract the root cause and minimal repro; implement the verified change internally with full tests and evals; thank and credit the reporter if they have not opted out; close the reference submission once shipped. Without repository write authorization, output a read-only triage report and recommended patch spec instead.
+- **Pulse / reporting agents (read-only):** separate **unresolved user defects** and **unanswered community reports** from **unmerged outside submission count**. Flag unanswered defects and red CI/soak suites, not "0 external merges."
+- **Exceptions:** direct merges happen only on branches inside the repository opened by explicitly trusted maintainers after full review and CI. Where repository CI skips external fork branches, external fork submissions—including typo and documentation fixes—are always applied on an internal branch that runs full review and CI before merging. Agent Markdown (`SKILL.md`, prompts) and all external code changes are always rebuilt internally.
 
 ## Gotchas
 - **Do not confuse "closed supply chain" with "ignoring the community."** Slow issue responses and silent queues are still failures—they just get resolved by fast triage + internal re-implementation + clean closure, not by rubber-stamping external code.
