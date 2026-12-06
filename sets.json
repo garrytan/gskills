@@ -170,11 +170,12 @@
       ]
     },
     "coding": {
-      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
+      "description": "For agents that also build software: tidy pull requests, open-source repo stewardship, auditing outside repos for ideas worth reusing, a worktree per task, refactors that ask first, pixel-matching a design, and a cloud browser for web tasks.",
       "skills": [
         "asi-open-source",
         "browser-use",
         "code-pr",
+        "oss-radar-compendium",
         "pixel-match",
         "refactor",
         "repo-dev"

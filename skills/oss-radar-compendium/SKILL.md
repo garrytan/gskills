@@ -96,8 +96,9 @@ from a secret store).
   it), and independently reproduced (`none` unless the user ran it in their
   own sandbox).
 - **Eval tiers:** 1 held-out or deterministic task benchmark; 2 partial,
-  dev-set or tripwire evals; 3 unit tests only; 4 verified zero tests on a
-  complete tree; `null` (Unaudited) when the read failed or was cut short.
+  dev-set or tripwire evals (an eval script that only asserts a hard-coded
+  score is still tier 2, never 4); 3 unit tests only; 4 verified zero tests
+  on a complete tree; `null` (Unaudited) when the read failed or was cut short.
 - **Licences:** exact SPDX table. Permissive licences (including `BSL-1.0`,
   the Boost licence) allow `safe-reference`: keep the notice and credit, and
   still rebuild the idea yourself through your own reviewed pipeline rather

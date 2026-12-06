@@ -103,6 +103,13 @@
       "say": "I'm at the Example Film Festival from Friday to Sunday. What should I see?",
       "skill": "festival-guide",
       "needs": "The festival, the dates you are there and what you like."
+    },
+    {
+      "title": "Audit open-source GitHub repos against your codebase",
+      "mode": "standalone",
+      "say": "Run an OSS radar for my repo at ~/code/example-repo, or show me the offline demo first.",
+      "skill": "oss-radar-compendium",
+      "needs": "A local git checkout of your project, Node.js 20.11+ or Bun 1.4+, git, and the GitHub CLI signed in (gh auth login) for live audits; the offline demo needs no sign-in. A single-repo audit takes minutes; a full weekly sweep of 12-20 repositories takes roughly 10-25 minutes. It reads outside code as text only, never running it, and writes reports to a folder you choose. Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder."
     }
   ]
 }
