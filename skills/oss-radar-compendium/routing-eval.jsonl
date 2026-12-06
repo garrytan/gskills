@@ -1,0 +1,24 @@
+{"id":"oss-radar-compendium-d01","intent":"run an OSS radar for my repo at ~/code/example-repo and tell me what to steal this week","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d02","intent":"audit the GitHub repo example-org/example-tool against my codebase and say whether anything is worth reusing","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d03","intent":"scan trending GitHub repositories this week for reusable ideas for our agent framework","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d04","intent":"find small open-source repos with real evals and benchmarks that we could learn from, not just the high-star ones","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d05","intent":"check whether this popular GitHub project actually has tests and benchmarks behind its claims before we copy its approach","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d06","intent":"do a weekly open-source sweep of retrieval and reranking repos and compare them with what our search service already does","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d07","intent":"is the license on example-org/example-repo safe for us to borrow code from, and is its eval real","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d08","intent":"build me an open-source compendium of GitHub repos worth stealing from for our CLI, with commit links as evidence","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d09","intent":"which of this week's trending coding-agent repos have eval rigor, and which are just star hype","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d10","intent":"show me the offline OSS radar demo so I can see how it ranks repos","expected_skill":"oss-radar-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d11","intent":"write a compendium on the history of transformer architectures, archiving every paper","expected_skill":"research-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d12","intent":"research everything about sleep science and summarize each source one by one","expected_skill":"research-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d13","intent":"reorder this memo so the decision comes first and the errata go at the end","expected_skill":"compendium-format","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d14","intent":"pack my research folder into one PDF I can share","expected_skill":"compendium-export","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d15","intent":"build me a prerequisite ladder so I can understand this hard physics paper","expected_skill":"eli5-compendium","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d16","intent":"should this weekly report be a cron job, and do I already have a duplicate schedule","expected_skill":"cronify","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d17","intent":"my cron job calls the model every hour even when nothing changed; make it check with a script first","expected_skill":"cron-script-first","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d18","intent":"open a pull request for the null check fix in the date parser","expected_skill":"code-pr","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d19","intent":"set up a separate worktree for this task so I can keep my main checkout clean","expected_skill":"repo-dev","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d20","intent":"turn my weekly client intake routine into a reusable automation skill","expected_skill":"automate-workflow","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d21","intent":"check my SKILL.md files for promised scripts that are missing on disk","expected_skill":"skill-promise-audit","source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d22","intent":"what does git rebase --onto do, in two sentences","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d23","intent":"star this GitHub repository for me","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"oss-radar-compendium-d24","intent":"explain what an MIT license allows in one paragraph","expected_skill":null,"source":"skill-text","half":"dev"}
