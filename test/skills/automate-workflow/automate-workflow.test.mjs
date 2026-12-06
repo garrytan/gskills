@@ -1146,6 +1146,10 @@ describe('automate-workflow CLI & validator', () => {
       { workflow_kind: 'action', destination: 'GitHub tracking thread', read_method: 'Read back thread state and verify summary table matches.' },
       { workflow_kind: 'action', destination: 'Orders sheet row', read_method: 'Fetch updated row by order_id (HTTP 200) and verify status column is paid.' },
       { workflow_kind: 'action', destination: 'Jira ticket', read_method: 'Query Jira ticket state by ticket_id and verify status equals resolved.' },
+      { workflow_kind: 'action', destination: 'Gmail drafts folder', read_method: 'Query Gmail drafts folder by message_id and verify draft body exists.' },
+      { workflow_kind: 'action', destination: 'CRM contact email field', read_method: 'Query CRM contact record by inquiry_id and verify email field matches.' },
+      { workflow_kind: 'action', destination: 'support-inbox ticket table', read_method: 'Read back support-inbox ticket table row and verify status column.' },
+      { workflow_kind: 'action', destination: 'Discord moderation log table', read_method: 'Query Discord moderation log table by entry_id and confirm status.' },
       { workflow_kind: 'digest_or_alert', destination: 'Slack message', read_method: 'Read back Slack thread state by thread_ts and verify digest message_id.' },
     ];
     for (const gc of genuineCases) {
@@ -1236,6 +1240,34 @@ describe('automate-workflow CLI & validator', () => {
       );
       expect(badApproval.ok, nonInteractiveHarness).toBe(false);
       expect(badApproval.errors.some((e) => e.code === 'AW_STAGE2_UNGUARDED_SEND'), nonInteractiveHarness).toBe(true);
+
+      // Remediation hints on os-cron/headless never suggest harness_approval; applying draft_only_artifact clears the error
+      const guardOnNonInteractive = await validateSpec(
+        fullSpec({
+          trigger: { ...fullSpec().trigger, harness: nonInteractiveHarness, kind: 'manual' },
+          process: {
+            steps: fullSpec().process.steps.map((s) =>
+              s.side_effect === 'send' ? { ...s, enforcement: 'guard_mcp_tool' } : s,
+            ),
+          },
+        }),
+      );
+      expect(guardOnNonInteractive.ok, nonInteractiveHarness).toBe(false);
+      for (const e of guardOnNonInteractive.errors) {
+        expect(e.fix, nonInteractiveHarness + ':' + e.code).not.toContain('harness_approval');
+        expect(e.fix, nonInteractiveHarness + ':' + e.code).toContain('draft_only_artifact');
+      }
+      const fixedNonInteractive = await validateSpec(
+        fullSpec({
+          trigger: { ...fullSpec().trigger, harness: nonInteractiveHarness, kind: 'manual' },
+          process: {
+            steps: fullSpec().process.steps.map((s) =>
+              s.side_effect === 'send' ? { ...s, enforcement: 'draft_only_artifact' } : s,
+            ),
+          },
+        }),
+      );
+      expect(fixedNonInteractive.ok, JSON.stringify(fixedNonInteractive.errors)).toBe(true);
     }
 
     // #5: partial-install portable fallback passes { path, kind, size } entries to loadCheck.checkSkill without crashing

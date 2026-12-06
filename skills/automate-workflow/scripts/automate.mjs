@@ -82,6 +82,8 @@ const TIMESTAMP_ONLY_TOKENS = new Set([
 
 const OUTBOUND_NOTIFY_DEST_RE =
   /^(?:email|e-mail|mail|gmail|inbox|outbox|slack|sms|text|chat|dm|notification|notifications|push|telegram|discord|whatsapp|webhook-notify|outbound-message|message)$|\b(?:e-?mail|gmail|outbox|inbox|slack|sms|telegram|discord|whatsapp|imessage|notification|notifications|webhook[- ]?notify|outbound[- ]?(?:message|email|mail)|(?:sent|outbound)[- ]?mail|(?:text|chat|direct|push)[- ]?(?:message|notification|alert))\b/i;
+const SYSTEM_OF_RECORD_DEST_RE =
+  /\b(?:drafts?|table|field|record|ticket|issue|row|sheet|database|db|ledger|folder|file|log|page|wiki|board|queue|crm|repo|repository|store|artifact)\b/i;
 const GENUINE_READBACK_RE =
   /\b(?:read[- ]?back|re-?read|query|fetch|inspect|verify\s+(?:the\s+)?(?:row|record|ticket|issue|thread|file|table|entry|state|field|column|hash|schema|artifact|digest|comment|status\s+column)|(?:row|record|ticket|issue|thread|file|table|database|ledger|artifact|digest|sheet|crm|comment)\s+(?:state|status|exists|matches|hash|content|body|by\s+\w+)|run[_ -]?log|audit[_ -]?log|delivery[_ -]?id|message[_ -]?id|thread_ts|receipt)\b/i;
 const OUTBOUND_NOTIFY_METHOD_RE =
@@ -1057,7 +1059,9 @@ export async function validateSpec(spec, options = {}) {
     if (isNonEmptyString(done.destination) && isNonEmptyString(done.read_method)) {
       const destTrim = done.destination.trim();
       const methodTrim = done.read_method.trim();
-      const destIsNotify = OUTBOUND_NOTIFY_DEST_RE.test(destTrim);
+      const destIsNotify =
+        OUTBOUND_NOTIFY_DEST_RE.test(destTrim) &&
+        (/\boutbox\b/i.test(destTrim) || !SYSTEM_OF_RECORD_DEST_RE.test(destTrim));
       const methodIsBareSend =
         OUTBOUND_NOTIFY_METHOD_RE.test(methodTrim) && !GENUINE_READBACK_RE.test(methodTrim);
       if (workflowKind === 'action') {
@@ -1171,19 +1175,28 @@ export async function validateSpec(spec, options = {}) {
     }
   }
 
+  const isNonInteractiveApprovalHarness = Boolean(
+    trigger?.harness && NON_INTERACTIVE_APPROVAL_HARNESSES.has(trigger.harness),
+  );
+
   if (steps) {
     steps.forEach((step, idx) => {
       if (!step || typeof step !== 'object') return;
       const p = '$.process.steps[' + idx + '].enforcement';
       if (step.enforcement === 'guard_mcp_tool' && step.kind === 'deterministic_script') {
+        const fixHint = isNonInteractiveApprovalHarness
+          ? 'Use enforcement: "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists), or switch to an interactive harness.'
+          : trigger?.harness && !INTERACTIVE_GUARD_HARNESSES.has(trigger.harness)
+            ? 'Use enforcement: "draft_only_artifact" or "harness_approval" for deterministic_script steps on ' + trigger.harness + '.'
+            : 'Use enforcement: "draft_only_artifact" or "harness_approval" for deterministic_script steps, or invoke a guarded MCP tool from an llm_judgment step.';
         err(
           stage === 2 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect) ? 'AW_STAGE2_UNGUARDED_SEND' : 'AW_STEPS_INVALID',
           p,
           'guard_mcp_tool guards interactive MCP tool calls only and cannot enforce non-MCP deterministic_script (exec) steps.',
-          'Use enforcement: "draft_only_artifact" or "harness_approval" for deterministic_script steps, or invoke a guarded MCP tool from an llm_judgment step.',
+          fixHint,
         );
       }
-      if (step.enforcement === 'harness_approval' && trigger?.harness && NON_INTERACTIVE_APPROVAL_HARNESSES.has(trigger.harness)) {
+      if (step.enforcement === 'harness_approval' && isNonInteractiveApprovalHarness) {
         err(
           stage === 2 && EXTERNAL_SIDE_EFFECTS.has(step.side_effect) ? 'AW_STAGE2_UNGUARDED_SEND' : 'AW_STEPS_INVALID',
           p,
@@ -1199,16 +1212,26 @@ export async function validateSpec(spec, options = {}) {
       if (!step || !EXTERNAL_SIDE_EFFECTS.has(step.side_effect)) return;
       const p = '$.process.steps[' + idx + '].enforcement';
       if (!step.enforcement || step.enforcement === 'read_only_or_local') {
-        err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 external side-effect steps require explicit human-in-the-loop enforcement (draft_only_artifact, harness_approval, or guard_mcp_tool on interactive harnesses).', 'Set step.enforcement to "draft_only_artifact", "harness_approval", or "guard_mcp_tool" (Claude Code / Codex interactive only).');
+        const missingFix = isNonInteractiveApprovalHarness
+          ? 'Set step.enforcement to "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists).'
+          : 'Set step.enforcement to "draft_only_artifact", "harness_approval", or "guard_mcp_tool" (Claude Code / Codex interactive only).';
+        err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 external side-effect steps require explicit human-in-the-loop enforcement (draft_only_artifact, harness_approval, or guard_mcp_tool on interactive harnesses).', missingFix);
         return;
       }
       if (step.enforcement === 'guard_mcp_tool' && trigger?.harness && !INTERACTIVE_GUARD_HARNESSES.has(trigger.harness)) {
-        err('AW_GUARD_UNSUPPORTED_HARNESS', p, 'guard_mcp_tool only enforces interactive locks on claude-code and codex, not on ' + trigger.harness + '.', 'Use enforcement: "draft_only_artifact" or "harness_approval" on non-interactive or OpenClaw harnesses.');
+        const guardFix = isNonInteractiveApprovalHarness
+          ? 'Use enforcement: "draft_only_artifact" on ' + trigger.harness + ' (no interactive approval prompt exists).'
+          : 'Use enforcement: "draft_only_artifact" or "harness_approval" on ' + trigger.harness + '.';
+        err('AW_GUARD_UNSUPPORTED_HARNESS', p, 'guard_mcp_tool only enforces interactive locks on claude-code and codex, not on ' + trigger.harness + '.', guardFix);
       }
       if (trigger && trigger.kind !== 'manual') {
         const hasGateBefore = steps.slice(0, idx).some((s) => s && s.kind === 'human_gate');
         if (step.enforcement !== 'draft_only_artifact' && !(step.enforcement === 'harness_approval' && hasGateBefore)) {
-          err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') cannot execute unguarded external ' + step.side_effect + ' steps without draft_only_artifact or a preceding human_gate with harness_approval.', 'Render a draft_only_artifact for human review, or switch trigger.kind to "manual" / add a human_gate.');
+          if (isNonInteractiveApprovalHarness) {
+            err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') on ' + trigger.harness + ' cannot execute external ' + step.side_effect + ' steps without draft_only_artifact.', 'Set step.enforcement to "draft_only_artifact" so ' + trigger.harness + ' renders a local draft artifact for owner review.');
+          } else {
+            err('AW_STAGE2_UNGUARDED_SEND', p, 'Stage 2 unattended triggers (' + trigger.kind + ') cannot execute unguarded external ' + step.side_effect + ' steps without draft_only_artifact or a preceding human_gate with harness_approval.', 'Render a draft_only_artifact for human review, or switch trigger.kind to "manual" / add a human_gate.');
+          }
         }
       }
     });
@@ -2418,9 +2441,9 @@ export async function scaffoldSkill(specPath, options = {}) {
     }
 
     const preCheck = await validateSkill(stagedSlugDir, {
-      ...options,
       libs,
-      strict: false,
+      disableCanonicalLint: options.disableCanonicalLint,
+      gskillsBin: options.gskillsBin,
       allowUnimplementedStub: true,
       allowPendingScripts: true,
       trustedBases: [outParent, ...(options.trustedBases ?? [])],
