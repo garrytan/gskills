@@ -18,12 +18,13 @@ import * as brainModes from "./rules/brain-modes.mjs";
 import * as actionPins from "./rules/action-pins.mjs";
 import * as contractLines from "./rules/contract-lines.mjs";
 import * as releaseManifest from "./rules/release-manifest.mjs";
+import * as harnessTernary from "./rules/harness-ternary.mjs";
 import * as catalog from "../catalog/rule.mjs";
 import * as guard from "../guard/rule.mjs";
 import * as jobs from "../jobs/rule.mjs";
 import * as issueForm from "../issue-form/rule.mjs";
 
-export const RULES = [contract, frontmatter, helperClosure, linkClosure, skillLocalRefs, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest];
+export const RULES = [contract, frontmatter, helperClosure, linkClosure, skillLocalRefs, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary];
 
 const USAGE = "usage: node tools/check/run.mjs [--root DIR] [--only rule,rule] [--release] [--require-gbrain] [--gbrain PATH] [--manifest FILE] [--list-keys] [--json] [--list-rules]";
 
