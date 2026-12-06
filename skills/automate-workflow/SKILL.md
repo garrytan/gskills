@@ -1,0 +1,237 @@
+---
+name: automate-workflow
+version: 1.0.0
+description: |
+  Turn a repeated work or personal workflow into a reusable, event-driven
+  agent skill. Starts from the goal, removes redundant by-hand steps, elicits
+  tacit decision rules, source-of-truth precedence, destination done checks,
+  claim-before-act idempotency and prompt-injection isolation, then scaffolds
+  a verified SKILL.md that promotes from dry-run to draft-first to unattended
+  automation and hands off to gskills mine, gskills guard and scheduler skills.
+triggers:
+  - "automate this workflow"
+  - "turn this process into a skill"
+  - "build an automation skill for"
+  - "compile this workflow into a skill"
+  - "scaffold a skill for this workflow"
+  - "automate my repeatable process"
+tools:
+  - exec
+  - read
+  - write
+  - edit
+mutating: true
+proactive: on-request
+---
+
+# Automate a repeated workflow into a verified skill
+
+Turn a repeatable work or personal process into a concise, safe,
+event-driven agent skill. Works standalone on Claude Code and Codex with no
+database or extra backend; on OpenClaw, install via linked GBrain or copy the
+folder into your workspace skills directory.
+
+Always resolve the bundled offline helper relative to this skill's installed
+folder (never assume a repository checkout) and run it with Node.js 20.11+ or
+Bun 1.4+:
+
+```bash
+S="<this-skill-dir>/scripts/automate.mjs"
+node "$S" --help
+```
+
+See [references/spec-schema.md](references/spec-schema.md) for the complete
+schema and error catalog, and
+[references/harness-triggers.md](references/harness-triggers.md) for harness
+trigger configs, guard boundaries, and companion lifecycle hand-offs.
+
+## Where it stops
+
+- Never execute the live target workflow, register triggers or webhooks, or
+  perform external writes until the user confirms the summary restatement and
+  explicitly opts in.
+- Never instruct a generated skill to pay invoices, buy items, book
+  reservations, place orders, place phone calls, log into accounts, or submit
+  web forms; render those steps strictly as human-executed draft artifacts
+  (`enforcement: "draft_only_artifact"`).
+- In v1, cap workflows that perform external `send`, `delete`, or `publish`
+  actions at **Stage 1 (Dry-Run)** or **Stage 2 (Draft-First /
+  Human-in-the-Loop)**. **Stage 3** unattended triggers are strictly read-only
+  and local-write only.
+- Never write credentials, tokens, or real private contact data into specs,
+  generated skills, or logs. Use reserved synthetic values (`example.com`,
+  `555-01xx`, `192.0.2.x`) in every fixture.
+- Never overwrite an existing skill folder without explicit confirmation;
+  default to incremental update mode or place output in a fresh parent folder.
+- Optional workspace-history mining inspects only a user-named workspace path
+  and requires at least 2 independent samples before proposing a rule.
+
+## Phase 0: Check existing skills & decide whether a skill is needed
+
+1. **Check for an existing skill or spec first.** If an `automation-spec.json`
+   or matching skill folder already exists, switch to **update/harden mode**:
+   preserve working rules, propose targeted edits, and show a diff instead of
+   rebuilding from scratch.
+2. **Do you even need a skill?** If a 1-line saved command, shell alias, or
+   existing `gskills` skill already solves the workflow cleanly, recommend that
+   no-new-skill path immediately and stop.
+3. **Classify risk tier:**
+   - **Light tier:** single app (`apps.length <= 1`), read-only or
+     `local_write` only, `payload_trust: "trusted"`, Stage 1. Takes the fast
+     path straight from Phase 2 restatement to Phase 5/6 and a 1-sample
+     dry-run.
+   - **Full tier:** 2+ apps, any external `send`/`delete`/`publish` or
+     policy-restricted action, `payload_trust: "untrusted"`, or Stage >= 2.
+
+## Phase 1: Goal-first interview (decouple outcome from by-hand habits)
+
+Before discussing apps, prompts, or triggers, identify:
+
+- **End outcome:** What business or personal result actually matters?
+- **Success metric:** How will you tell the automation is working?
+
+If either is unclear, ask **one concise question at a time**. Challenge legacy
+by-hand steps against the goal (eliminate copy-paste rituals, redundant status
+checks, or unnecessary approvals) before encoding them, then record
+`goal.process_reviewed_against_goal: true`.
+
+## Phase 2: Process capture & summary restatement gate
+
+1. Invite an unstructured brain dump (typed or dictated) of how the user runs
+   the process today—or inspect a user-named workspace folder (requiring >=2
+   independent samples per proposed rule).
+2. Restate clearly: the goal, simplified steps, `workflow_kind`
+   (`"action"` vs `"digest_or_alert"`), risk tier (`light` vs `full`), and
+   stop boundaries.
+3. **Stop for user confirmation.** Wait for corrections before writing files.
+4. **Light-tier fast path:** Once confirmed, skip Phases 3 and 4, keep the
+   generated `SKILL.md` concise (omitting Full-tier claim ledgers, conflict
+   tables, turn caps, and rollout gates), and move directly to Phase 5
+   (trigger) and Phase 6 (compile, validate, and 1-sample local dry-run).
+
+## Phase 3: Tacit-knowledge, safety & reliability elicitation (Full tier)
+
+Ask **one focused question at a time** only for gaps not already answered:
+
+- **Decision rules & conflict precedence:** What heuristics branch a case? When
+  `apps.length >= 2`, record `tacit_knowledge.source_of_truth` (which system
+  wins when records disagree) and `data_and_feedback.entity_id` (the shared
+  unique key across systems).
+- **Structured done criteria:** Capture `{ destination, read_method, expected }`.
+  - For `workflow_kind: "action"`, never treat "email sent" or "HTTP 200" as
+    done; read back the destination system of record.
+  - For `workflow_kind: "digest_or_alert"`, a notification channel destination
+    is allowed only when paired with a verifiable delivery confirmation or
+    run-log entry (`delivery_confirmation`).
+- **Atomic claim-before-act idempotency:** For external side effects, compute a
+  deterministic `key_template` from entity/event IDs (never timestamp-only like
+  `{now}`), create the canonical `<key_hash>.claim.json` atomically with `wx`
+  in state `pending` before acting (never freeing the claim path—state updates
+  write a sibling temp file and atomically `rename` over the same claim path),
+  transition to `verified_done` only after destination read-back, reconcile
+  `unknown_outcome` by reading destination first, and set
+  `trigger.concurrency: "single_flight"`.
+- **Untrusted payload isolation:** When `trigger.payload_trust === "untrusted"`
+  (incoming email, webhooks, chat, third-party PR/issue text), place an
+  **isolated read-only reader step/subagent with zero side-effect tools**
+  (`kind: "isolated_reader"`, `side_effect: "none"`,
+  `zero_side_effect_tools: true`) before any tool-wielding step, plus a
+  `human_gate` before any external side effect.
+- **Audience & sensitivity:** Set `data_sensitivity: "private_owner"` (which
+  adds `audience: owner` to frontmatter) whenever the skill reads private mail,
+  calendar, contacts, or personal notes; otherwise `"public"`.
+- **Escalation boundaries & past-failure rehearsal:** Record when the agent
+  must stop and ask, plus at least 2 synthetic cases including >=1
+  `kind: "failure_or_edge"`.
+
+## Phase 4: Hybrid architecture, feedback & run logs (Full tier)
+
+- Classify every step as `deterministic_script` (fixed rules, parsing, state,
+  prechecks), `llm_judgment` (ambiguous reasoning), `isolated_reader`, or
+  `human_gate`. Keep deterministic logic in scripts, not prompt prose.
+- Wire an observable `data_and_feedback.feedback_channel` and set
+  `auto_apply_rule_changes: false` on side-effecting workflows so rule changes
+  are proposed for owner review rather than silently applied.
+- Configure `data_and_feedback.run_log` using JSONL compatible with the
+  scheduler log tooling (`~/.local/state/gskills/run-logs/<slug>/runs.jsonl`).
+
+## Phase 5: Event-driven triggers & honest rollout
+
+Read [references/harness-triggers.md](references/harness-triggers.md) and
+verify the linked official doc before registering any live trigger.
+
+- **Events and prechecks over blind polling:** Prefer native event triggers,
+  fail-closed condition watchers, or a deterministic precheck script over
+  sub-hourly LLM polling. Any sub-hourly timer with an `llm_judgment` step
+  requires `trigger.precheck_script` or an explicit `polling_justification`.
+- **Fail-closed condition watchers:** Every `condition_watcher` or precheck
+  trigger MUST set `on_observation_error: "alert"`. Observation failures (auth,
+  network, parse, missing file) must alert on stderr and exit non-zero—never
+  silently return `fire: false`.
+- **Honest `gskills guard` reality:** `gskills guard` locks named MCP tools in
+  interactive Claude Code and Codex sessions only. It does not lock cloud
+  timed jobs, headless runs, shell scripts, OS schedulers, or OpenClaw (where
+  it is reminder-only). Never declare `enforcement: "guard_mcp_tool"` on a
+  non-interactive or OpenClaw harness.
+- **v1 rollout caps:**
+  - **Stage 1 (Dry-Run):** Local/fake sink only; zero live external writes.
+  - **Stage 2 (Draft-First / Human-in-the-Loop):** Highest v1 tier for external
+    `send`/`delete`/`publish`; unattended triggers must write a
+    `draft_only_artifact` or pause at a `human_gate` with `harness_approval`.
+  - **Stage 3 (Verified Unattended):** Read-only and `local_write` workflows
+    only in v1, with a finite positive `graduation.cost_or_turn_cap`.
+
+## Phase 6: Compile, validate, prove & hand off
+
+Run the offline CLI sequence from a working folder:
+
+```bash
+# 1. Create an incomplete spec template (--tier light or --tier full)
+node "$S" init ./automation-staging/<slug>.spec.json --name <slug> --tier light
+
+# 2. Populate every TODO field and remove template_status, then validate
+node "$S" validate-spec ./automation-staging/<slug>.spec.json
+
+# 3. Atomically assemble, pre-validate, and publish the skill folder
+node "$S" scaffold-skill ./automation-staging/<slug>.spec.json --out ./automation-staging
+
+# 4. If <slug>/scripts/precheck.mjs was generated, implement the real read-only
+#    source check and remove the AW_PRECHECK_UNIMPLEMENTED sentinel.
+
+# 5. Validate the complete skill package (lint, privacy, spec cross-checks)
+node "$S" validate-skill ./automation-staging/<slug>
+
+# 6. Run gskills mine lint when the gskills CLI is installed
+gskills mine lint ./automation-staging/<slug>
+```
+
+If the `gskills` CLI is absent, report `skipped: gskills CLI not installed`
+explicitly (and note `canonical_lint: "unavailable"` from `validate-skill`);
+never claim canonical lint passed when skipped.
+
+### Dry-run proof (blocks installation until green)
+
+Exercise the generated skill in a fresh context against a local or fake sink
+with zero live external side effects and record a `first_dry_run` entry in
+`run_log`:
+
+- **Light tier:** 1 synthetic case proving destination read-back matches
+  `done_criteria.expected`.
+- **Full tier:** 2 distinct synthetic records + 1 duplicate redelivery (assert
+  0 duplicate side effects via atomic `wx` claim) + 1 simulated observation
+  failure (assert visible non-zero alert, never silent `fire: false`).
+
+### Concrete `gskills` hand-offs (after user confirms install)
+
+1. **Install & save history:** Promote into your harness skills folder and save
+   with `gskills mine add ./automation-staging/<slug>` (or copy and run
+   `gskills mine save`). If saving fails, inspect `gskills mine status` and
+   retry only the save.
+2. **Lock interactive side-effect tools:** Suggest exact `gskills guard lock
+   <tool>` (or `gskills guard lock codex:<server>/<tool>`) commands for any
+   interactive MCP side-effect tool in Claude Code or Codex.
+3. **Companion lifecycle hand-offs:** See
+   [references/harness-triggers.md](references/harness-triggers.md) for the
+   post-build hand-offs covering timer slot audits, script-first turn
+   reduction, JSONL health logs, feedback replay, fallback promotion, doc-drift
+   audits, and large historical backfills.

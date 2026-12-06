@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added standalone skill `automate-workflow` in the `scheduled-jobs` set (`brain_mode: "none"`, 63 standalone / 127 total skills) to guide turning recurring workflows into verified, event-driven agent skills, backed by the offline deterministic scaffolder and validator CLI (`skills/automate-workflow/scripts/automate.mjs`), fail-closed condition watcher checks, atomic `wx` claim-before-act idempotency, untrusted payload isolation, and v1 Stage 1/2 external-send caps.
+- Featured `automate-workflow` in `docs/jobs.md` and updated `tools/jobs/build.mjs` so the Featured skills intro is mode-aware when standalone skills are featured alongside linked-GBrain skills.
+
 ## 1.0.0 (2026-12-05)
 
 - Hardened `content-atom-extractor` safety guardrails and atom validation: clarified upfront staging-first behavior, reply-only zero-write restraint, one-time GBrain save confirmation with fact-extraction cost disclosure, paywall/teaser refusal without file writes, local-only drafts, and credential redaction; updated `validate-atoms.mjs` to parse single- and double-quoted frontmatter values (preserving URL `#fragment` and quoted `#`/escapes), classify only `type: atom-extraction` or typeless `_extraction-*.md` files without atom markers as run summaries so mistyped atoms cannot bypass validation, and require `visibility: private` on summaries in folders with private atoms.

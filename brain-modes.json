@@ -24,6 +24,9 @@
     "audio-archive-to-clips": {
       "brain_mode": "required"
     },
+    "automate-workflow": {
+      "brain_mode": "none"
+    },
     "back-catalog-check": {
       "brain_mode": "required"
     },

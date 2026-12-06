@@ -68,8 +68,30 @@ test("featured jobs render under Featured skills ahead of The jobs and non-boole
   expect(markdown.indexOf("## Featured skills")).toBeGreaterThan(markdown.indexOf("## Install"));
   expect(markdown.indexOf("## Featured skills")).toBeLessThan(markdown.indexOf("## The jobs"));
   const featSec = markdown.split("## Featured skills")[1].split("## The jobs")[0];
-  expect(featSec).toContain("A flagship workflow");
+  expect(featSec).toContain("A flagship workflow you can try right away.");
   expect(featSec).toContain("Ships in the default set.");
+  expect(featSec).not.toContain("brain's notes");
+  const linkedFeatured = fixture({
+    jobs: [
+      { ...job("Mirror a book", "prep"), featured: true, mode: "linked" },
+      { ...job("Make a PDF", "pdf"), featured: true, mode: "linked" },
+    ],
+    sets: { default: { description: "Every install.", skills: ["prep"] }, documents: { description: "Files.", skills: ["pdf"] } },
+    skills: { prep: skill("prep"), pdf: skill("pdf") },
+  });
+  const linkedSec = render(linkedFeatured).markdown.split("## Featured skills")[1].split("## The jobs")[0];
+  expect(linkedSec).toContain("Flagship linked-GBrain workflows that put your brain's notes to work right away.");
+  const mixedFeatured = fixture({
+    jobs: [
+      { ...job("Automate a flow", "pdf"), featured: true, mode: "standalone" },
+      { ...job("Mirror a book", "prep"), featured: true, mode: "linked" },
+    ],
+    sets: { default: { description: "Every install.", skills: ["prep"] }, documents: { description: "Files.", skills: ["pdf"] } },
+    skills: { prep: skill("prep"), pdf: skill("pdf") },
+  });
+  const mixedSec = render(mixedFeatured).markdown.split("## Featured skills")[1].split("## The jobs")[0];
+  expect(mixedSec).toContain("Flagship workflows you can try right away.");
+  expect(mixedSec).not.toContain("brain's notes");
   expect(featSec).toContain("### Mirror a book");
   expect(markdown.split("## The jobs")[1]).toContain("### Make a PDF");
   expect(markdown.split("## The jobs")[1]).not.toContain("### Mirror a book");
