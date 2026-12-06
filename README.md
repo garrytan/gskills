@@ -1,6 +1,6 @@
 # gskills
 
-gskills is a curated **catalog** (library) of 127 skills for Claude Code and Codex (each AI coding app is a **harness**). **63 skills work standalone** with no database or extra backend; **64 more** unlock if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
+gskills is a curated **catalog** (library) of 128 skills for Claude Code and Codex (each AI coding app is a **harness**). **64 skills work standalone** with no database or extra backend; **64 more** unlock if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
 
 Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
 
@@ -26,7 +26,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **63 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 63. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **64 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 64. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
@@ -46,7 +46,7 @@ Start a new Claude Code or Codex session (skills load at session start), then te
    ```bash
    gskills doctor               # confirms installed files match the sealed receipt
    gskills sets                 # shows installed vs. catalog and available-after-link counts
-   gskills check --installed    # verifies all 63 bundled skills against the receipt
+   gskills check --installed    # verifies all 64 bundled skills against the receipt
    ```
 4. **Stop or uninstall:**
    ```bash
@@ -156,14 +156,14 @@ If you used Internal or Personal mode, or published the app, tell GBrain so `gbr
 
 ## How gskills fits with GBrain and gstack
 
-- **[GBrain](https://github.com/garrytan/gbrain)** is the agent's memory and its skill resolver. GBrain 0.60.781.0 ships 76 skills of its own. 50 of them, for running the brain, stay in GBrain; the other 26 are moving into gskills. gskills has 127 skills for the rest of a personal agent's work (when GBrain already provides a skill with the same name, the installer keeps GBrain's copy), and can link to GBrain 0.60.781.0 or newer.
+- **[GBrain](https://github.com/garrytan/gbrain)** is the agent's memory and its skill resolver. GBrain 0.60.781.0 ships 76 skills of its own. 50 of them, for running the brain, stay in GBrain; the other 26 are moving into gskills. gskills has 128 skills for the rest of a personal agent's work (when GBrain already provides a skill with the same name, the installer keeps GBrain's copy), and can link to GBrain 0.60.781.0 or newer.
 - **[gstack](https://github.com/garrytan/gstack)** is a set of skills for building software with an agent, also by Garry Tan: planning, code review, QA and shipping. gskills is for everything else. They install side by side, and GBrain's resolver chooses from both. On Claude Code that costs gskills accuracy and shows a skill on more requests that need none; on Codex it costs less (below).
 
 ## What the routing bench measured
 
-The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 63-skill standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none—below our target bars of at least 70% and at most 20% (upper 95% bound). Because word matching degrades as more skills compete, naming a skill ("use qr-code") remains the quickest way to invoke a specific skill, and keeping your installed sets focused reduces false triggers.
+The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 64-skill standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none—below our target bars of at least 70% and at most 20% (upper 95% bound). Because word matching degrades as more skills compete, naming a skill ("use qr-code") remains the quickest way to invoke a specific skill, and keeping your installed sets focused reduces false triggers.
 
-**Historical measurement boundary:** these numbers were measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (default settings: up to 5 skills per message, gate 0.6) at gskills commit `c3b76aa`, testing that commit's `default` set (54 gskills skills beside 50 GBrain skills) on 664 held-out skill requests and 456 held-out no-skill requests. The current catalog has since grown (127 total skills across all sets, 63 standalone without GBrain; for example, the archived table below reflects `documents` at 5 skills and 71 optional-set skills from `c3b76aa`, not current set sizes). Every archived request and result stays in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), `bun bench/recount.ts` reproduces every number below directly from those archived files, and [bench/README.md](bench/README.md#run-it) explains how to run a fresh measurement on the current tree.
+**Historical measurement boundary:** these numbers were measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (default settings: up to 5 skills per message, gate 0.6) at gskills commit `c3b76aa`, testing that commit's `default` set (54 gskills skills beside 50 GBrain skills) on 664 held-out skill requests and 456 held-out no-skill requests. The current catalog has since grown (128 total skills across all sets, 64 standalone without GBrain; for example, the archived table below reflects `documents` at 5 skills and 71 optional-set skills from `c3b76aa`, not current set sizes). Every archived request and result stays in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), `bun bench/recount.ts` reproduces every number below directly from those archived files, and [bench/README.md](bench/README.md#run-it) explains how to run a fresh measurement on the current tree.
 
 | Setup | Right skill shown | A skill shown when none was needed |
 |---|---|---|
@@ -225,5 +225,5 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [SECURITY.md](SECURITY.md): how to report a security problem.
-- [CONTRIBUTING.md](CONTRIBUTING.md): outside contributions are closed for the first release.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to file bugs, repros, and reference PRs under our open-responsiveness, closed-supply-chain policy.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE) (MIT).

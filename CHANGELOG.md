@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added standalone skill `asi-open-source` in the `coding` set (`brain_mode: "none"`, 64 standalone / 128 total skills) documenting the open-responsiveness, closed-supply-chain stewardship, triage, and grading standard for ASI-era open-source repositories.
+- Updated `CONTRIBUTING.md` and added `.github/PULL_REQUEST_TEMPLATE.md` to explain how community issues, repros, and reference PRs are triaged, rebuilt internally through the verified pipeline, and credited with `Co-authored-by:` attribution.
 - Added standalone skill `automate-workflow` in the `scheduled-jobs` set (`brain_mode: "none"`, 63 standalone / 127 total skills) to guide turning recurring workflows into verified, event-driven agent skills, backed by the offline deterministic scaffolder and validator CLI (`skills/automate-workflow/scripts/automate.mjs`), fail-closed condition watcher checks, atomic `wx` claim-before-act idempotency, untrusted payload isolation, and v1 Stage 1/2 external-send caps.
 - Featured `automate-workflow` in `docs/jobs.md` and updated `tools/jobs/build.mjs` so the Featured skills intro is mode-aware when standalone skills are featured alongside linked-GBrain skills.
 

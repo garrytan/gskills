@@ -12,6 +12,9 @@
     "article-enrichment": {
       "brain_mode": "required"
     },
+    "asi-open-source": {
+      "brain_mode": "none"
+    },
     "ask-user": {
       "brain_mode": "required"
     },

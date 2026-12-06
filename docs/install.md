@@ -15,7 +15,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 ~/gskills/install.mjs --yes
 ```
 
-The installer uses every harness it finds. To pick one, add `--harness claude-code` or `--harness codex`. Without a configured GBrain, it installs the 63 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
+The installer uses every harness it finds. To pick one, add `--harness claude-code` or `--harness codex`. Without a configured GBrain, it installs the 64 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
 **Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 64 brain-backed skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
 
