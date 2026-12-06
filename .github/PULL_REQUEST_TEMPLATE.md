@@ -3,7 +3,7 @@ Thanks for sharing a pull request with `gskills`!
 > **How external pull requests work here:**
 > Maintainers read every external PR carefully as a high-signal bug report, reproduction, or reference specification. To protect the catalog's code supply chain, maintainers do **not** check out, execute, or merge untrusted external branches directly, and there is no external-PR direct-merge SLA.
 >
-> When a fix or idea is accepted, maintainers re-implement it internally through our verified, eval-gated test and signed release pipeline, credit you (`Co-authored-by:` plus a link in the PR and release notes), and close this PR cleanly with a link to the shipped fix. See [CONTRIBUTING.md](https://github.com/garrytan/gskills/blob/main/CONTRIBUTING.md) for the full policy.
+> When a fix or idea is accepted, maintainers re-implement it internally through our verified, eval-gated test and manifest-verified release pipeline, credit you (`Co-authored-by:` when a public or GitHub noreply email is available, plus your handle and link in the PR and release notes), and close this PR cleanly with a link to the shipped fix. See [CONTRIBUTING.md](https://github.com/garrytan/gskills/blob/main/CONTRIBUTING.md) for the full policy.
 
 ## What this fixes or proposes
 <!-- Plain-English summary of the bug, edge case, or design proposal. -->
