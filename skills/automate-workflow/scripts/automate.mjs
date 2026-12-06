@@ -894,10 +894,10 @@ export async function validateSpec(spec, options = {}) {
     }
   }
 
-  if (effectiveTier === 'full' && hasExternalSideEffect) {
+  if ((effectiveTier === 'full' && hasExternalSideEffect) || spec.idempotency !== undefined) {
     const idem = spec.idempotency;
     if (!idem || typeof idem !== 'object' || Array.isArray(idem)) {
-      err('AW_IDEMPOTENCY_INVALID', '$.idempotency', 'Full-tier workflows with external side effects require an idempotency configuration.', 'Define strategy: "claim_before_act", key_template, state_store, pending_states, atomic_lock: "wx", and reconcile_unknown_outcome: true.');
+      err('AW_IDEMPOTENCY_INVALID', '$.idempotency', 'idempotency must be an object (required for Full-tier workflows with external side effects).', 'Define strategy: "claim_before_act", key_template, state_store, pending_states, atomic_lock: "wx", and reconcile_unknown_outcome: true.');
     } else {
       if (idem.strategy !== 'claim_before_act') err('AW_IDEMPOTENCY_INVALID', '$.idempotency.strategy', 'idempotency.strategy must be "claim_before_act".', 'Write a pending claim atomically before executing any external side effect.');
       if (!isNonEmptyString(idem.key_template)) {
@@ -908,7 +908,7 @@ export async function validateSpec(spec, options = {}) {
         else if (tokens.every((t) => TIMESTAMP_ONLY_TOKENS.has(t))) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.key_template', 'idempotency.key_template cannot depend solely on run timestamps or random IDs.', 'Key off deterministic entity/event identifiers instead of {now} or {timestamp}.');
       }
       if (!isNonEmptyString(idem.state_store)) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.state_store', 'idempotency.state_store is required.', 'Specify the durable directory holding atomic claim files.');
-      if (!Array.isArray(idem.pending_states) || idem.pending_states.length === 0) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.pending_states', 'idempotency.pending_states must be a non-empty array.', 'Include states such as ["pending", "unknown_outcome", "verified_done"].');
+      if (!Array.isArray(idem.pending_states) || idem.pending_states.length === 0 || !idem.pending_states.every((s) => isNonEmptyString(s))) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.pending_states', 'idempotency.pending_states must be a non-empty array of strings.', 'Include states such as ["pending", "unknown_outcome", "verified_done"].');
       if (idem.reconcile_unknown_outcome !== true) err('AW_IDEMPOTENCY_INVALID', '$.idempotency.reconcile_unknown_outcome', 'idempotency.reconcile_unknown_outcome must be true.', 'Read destination state to reconcile unknown_outcome records before retrying.');
       if (idem.atomic_lock !== undefined && idem.atomic_lock !== 'wx' && idem.atomic_lock !== 'wx_exclusive_file') err('AW_IDEMPOTENCY_INVALID', '$.idempotency.atomic_lock', 'idempotency.atomic_lock must be "wx" or "wx_exclusive_file".', 'Use atomic exclusive file creation (wx) + rename.');
     }
@@ -1304,7 +1304,8 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck) {
     lines.push('- **Strategy:** ' + b + 'claim_before_act' + b + ' using atomic exclusive file creation (' + b + 'wx' + b + ') at a canonical claim path, updated in place via temp-file + atomic rename.');
     lines.push('- **Key template:** ' + b + spec.idempotency.key_template + b);
     lines.push('- **State store:** ' + b + spec.idempotency.state_store + b);
-    lines.push('- **States:** ' + spec.idempotency.pending_states.join(' -> '));
+    const states = Array.isArray(spec.idempotency.pending_states) ? spec.idempotency.pending_states : [];
+    lines.push('- **States:** ' + states.join(' -> '));
     lines.push('- **Crash recovery:** On ' + b + 'unknown_outcome' + b + ', read back the destination before retrying.');
   }
   lines.push('');
@@ -1342,6 +1343,9 @@ function renderPrecheckStub(slug) {
     '// Contract: return { fire: boolean, message?: string } on normal checks.',
     '// On ANY observation error (auth, network, parse, missing file), log a structured',
     '// error alert to stderr and exit 1 — NEVER silently return { fire: false }.',
+    'import { realpathSync } from "node:fs";',
+    'import path from "node:path";',
+    'import { fileURLToPath } from "node:url";',
     '',
     'export async function checkSource() {',
     "  throw new Error('AW_PRECHECK_UNIMPLEMENTED: implement read-only source check before enabling trigger');",
@@ -1366,7 +1370,10 @@ function renderPrecheckStub(slug) {
     '  }',
     '}',
     '',
-    'const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];',
+    'function resolveEntryPath(p) {',
+    '  try { return realpathSync(p); } catch { return path.resolve(p); }',
+    '}',
+    'const isMain = Boolean(process.argv[1]) && resolveEntryPath(process.argv[1]) === resolveEntryPath(fileURLToPath(import.meta.url));',
     'if (isMain) {',
     '  main().then((code) => { process.exitCode = code; });',
     '}',
@@ -1922,7 +1929,10 @@ export async function runCli(argv, io = {}) {
   }
 }
 
-const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(SCRIPT_FILE);
+function resolveRealOrAbs(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+const isEntrypoint = Boolean(process.argv[1]) && resolveRealOrAbs(process.argv[1]) === resolveRealOrAbs(SCRIPT_FILE);
 if (isEntrypoint) {
   runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }

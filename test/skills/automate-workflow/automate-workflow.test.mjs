@@ -644,6 +644,73 @@ describe('automate-workflow CLI & validator', () => {
     expect(nodeRun.status, nodeRun.stderr + nodeRun.stdout).toBe(0);
     expect(JSON.parse(nodeRun.stdout).ok).toBe(true);
 
+    // Regression: CLI invoked through a symlink executes instead of silently exiting 0
+    const linkDir = makeTmp('aw-cli-link-');
+    const cliLink = path.join(linkDir, 'automate-link.mjs');
+    fs.symlinkSync(CLI_PATH, cliLink);
+    const symCli = spawnSync('node', [cliLink, 'validate-spec', path.join(linkDir, 'missing.json'), '--json'], { encoding: 'utf8' });
+    expect(symCli.status).toBe(3);
+    expect(JSON.parse(symCli.stdout).ok).toBe(false);
+
+    // Regression: generated precheck.mjs runs and fails closed under paths with spaces AND via symlink
+    const spaceRoot = path.join(makeTmp('aw-precheck-space-'), 'My Projects Dir');
+    fs.mkdirSync(spaceRoot, { recursive: true });
+    const watchSpecFile = path.join(spaceRoot, 'watch.spec.json');
+    fs.writeFileSync(watchSpecFile, JSON.stringify(fullSpec({
+      trigger: {
+        kind: 'condition_watcher',
+        harness: 'openclaw',
+        payload_trust: 'untrusted',
+        concurrency: 'single_flight',
+        on_observation_error: 'alert',
+        precheck_script: 'scripts/precheck.mjs',
+      },
+    }), null, 2));
+    const watchScaf = await scaffoldSkill(watchSpecFile, { out: spaceRoot });
+    expect(watchScaf.ok).toBe(true);
+    const spacePrecheck = path.join(watchScaf.skill_dir, 'scripts', 'precheck.mjs');
+    const spaceRun = spawnSync('node', [spacePrecheck], { encoding: 'utf8' });
+    expect(spaceRun.status).toBe(1);
+    expect(spaceRun.stderr).toContain('AW_PRECHECK_UNIMPLEMENTED');
+    const symPrecheck = path.join(linkDir, 'precheck-link.mjs');
+    fs.symlinkSync(spacePrecheck, symPrecheck);
+    const symPrecheckRun = spawnSync('node', [symPrecheck], { encoding: 'utf8' });
+    expect(symPrecheckRun.status).toBe(1);
+    expect(symPrecheckRun.stderr).toContain('AW_PRECHECK_UNIMPLEMENTED');
+
+    // Regression: malformed optional spec.idempotency on non-external Full tier is rejected by validateSpec
+    const badOptionalIdem = await validateSpec(lightSpec({
+      risk_tier: 'full',
+      trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'untrusted' },
+      process: {
+        steps: [
+          { id: 'read-untrusted', description: 'Extract safe JSON from untrusted input.', kind: 'isolated_reader', side_effect: 'none', zero_side_effect_tools: true },
+          { id: 'write-local', description: 'Write local note.', kind: 'llm_judgment', side_effect: 'local_write', destination: 'local-digest' },
+        ],
+      },
+      tacit_knowledge: {
+        decision_rules: ['Skip empty notes.'],
+        escalation_boundaries: ['Ask owner on malformed input.'],
+        done_criteria: {
+          destination: 'local-digest',
+          read_method: 'Read back local digest file and verify headings plus run-log entry.',
+          expected: 'Digest exists with current week heading.',
+          delivery_confirmation: 'Run-log records bytes written.',
+        },
+      },
+      data_and_feedback: {
+        run_log: '~/.local/state/gskills/run-logs/weekly-notes-digest/runs.jsonl',
+        feedback_channel: 'local-review',
+      },
+      examples: [
+        { name: 'ok-case', kind: 'normal', input: 'Note from team@example.com', expected_outcome: 'Writes digest.' },
+        { name: 'bad-case', kind: 'failure_or_edge', input: 'Malformed note', expected_outcome: 'Escalates.' },
+      ],
+      idempotency: { strategy: 'claim_before_act', key_template: '{item_id}', state_store: '~/.local/state/x', pending_states: 'pending', reconcile_unknown_outcome: true },
+    }));
+    expect(badOptionalIdem.ok).toBe(false);
+    expect(badOptionalIdem.errors.some((e) => e.code === 'AW_IDEMPOTENCY_INVALID')).toBe(true);
+
     // Self-validation of skills/automate-workflow itself + brainMode === "none"
     const selfVal = await validateSkill(SKILL_DIR);
     expect(selfVal.ok).toBe(true);
