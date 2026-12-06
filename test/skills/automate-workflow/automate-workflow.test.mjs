@@ -15,6 +15,7 @@ import {
   parseCronMinInterval,
   runCli,
   runConditionWatcher,
+  safeReadRegularFile,
   scaffoldSkill,
   updateClaimStateAtomic,
   validateSkill,
@@ -1692,6 +1693,107 @@ describe('automate-workflow CLI & validator', () => {
     expect(noDupSpec.ok).toBe(false);
     const stage2StepErrs = noDupSpec.errors.filter((e) => e.code === 'AW_STAGE2_UNGUARDED_SEND' && e.path === '$.process.steps[1].enforcement');
     expect(stage2StepErrs.length).toBe(1);
+  });
+
+  test('force keeps runnable steps and runtime assets without promoting or releasing prior private scripts', async () => {
+    const root = makeTmp();
+    const specPath = path.join(root, 'workflow.json');
+    const create = async (spec) => {
+      fs.writeFileSync(specPath, JSON.stringify(spec));
+      const result = await scaffoldSkill(specPath, { out: root, force: true });
+      expect(result.ok, JSON.stringify(result.errors)).toBe(true);
+      return result;
+    };
+    const spec = fullSpec();
+    const first = await create(spec);
+    const scripts = path.join(first.skill_dir, 'scripts');
+    const precheck = path.join(scripts, 'precheck.mjs');
+    const rules = path.join(scripts, 'rules.json');
+    const step = path.join(scripts, 'triage.mjs');
+    const src = 'import fs from "node:fs";\nconsole.log(fs.readFileSync(new URL("./rules.json", import.meta.url), "utf8"));\n';
+    fs.writeFileSync(precheck, src);
+    fs.writeFileSync(rules, '{"fire":false}');
+    fs.writeFileSync(step, 'console.log("triage");', { mode: 0o700 });
+    spec.process.steps[1].description += ' Run scripts/triage.mjs.';
+    const kept = await create(spec);
+    expect(kept.precheck_preserved).toBe(true);
+    expect(kept.warnings.some((w) => w.code === 'AW_WARN_PENDING_SCRIPT')).toBe(false);
+    expect(execFileSync(process.execPath, [precheck], { encoding: 'utf8' }).trim()).toBe('{"fire":false}');
+    expect(fs.statSync(step).mode & 0o700).toBe(0o700);
+    fs.writeFileSync(specPath, JSON.stringify({ ...spec, data_sensitivity: 'public' }));
+    expect((await scaffoldSkill(specPath, { out: root, force: true })).ok).toBe(false);
+    expect(fs.readFileSync(precheck, 'utf8')).toBe(src);
+    const published = await create(fullSpec({ data_sensitivity: 'public' }));
+    expect(published.precheck_stub_generated).toBe(true);
+    expect(fs.existsSync(rules)).toBe(false);
+    expect(fs.existsSync(step)).toBe(false);
+    expect(fs.readFileSync(precheck, 'utf8')).not.toBe(src);
+
+    const manual = lightSpec();
+    const old = await create(manual);
+    fs.mkdirSync(path.join(old.skill_dir, 'scripts'), { recursive: true });
+    const unrelated = path.join(old.skill_dir, 'scripts', 'triage.mjs');
+    fs.writeFileSync(unrelated, 'console.log("not an observer");');
+    const promoted = await create({ ...manual, trigger: { ...manual.trigger, precheck_script: 'scripts/triage.mjs', on_observation_error: 'alert' } });
+    expect(promoted.precheck_preserved).toBe(false);
+    expect(promoted.precheck_stub_generated).toBe(true);
+    expect(fs.readFileSync(unrelated, 'utf8')).not.toContain('not an observer');
+    expect(safeReadRegularFile(unrelated, { expectedStat: fs.statSync(precheck) }).ok).toBe(false);
+    expect(safeReadRegularFile(unrelated, { expectedStat: fs.statSync(unrelated), confinedPath: precheck }).ok).toBe(false);
+  });
+
+  test('watcher redacts quoted values, including when the input bound cuts off the closing quote', async () => {
+    const root = makeTmp();
+    const specPath = path.join(root, 'workflow.json');
+    fs.writeFileSync(specPath, JSON.stringify(fullSpec()));
+    const { skill_dir } = await scaffoldSkill(specPath, { out: root });
+    const precheck = path.join(skill_dir, 'scripts', 'precheck.mjs');
+    const stub = fs.readFileSync(precheck, 'utf8');
+    for (const msg of [JSON.stringify({ password: 'fixture"suffix' }), 'api_key="suffix' + 'a-'.repeat(4096) + '"']) {
+      const observed = await runConditionWatcher(() => { throw new Error(msg); });
+      expect(observed.error).toContain('[REDACTED_SECRET]');
+      expect(observed.error).not.toContain('suffix');
+      fs.writeFileSync(precheck, stub.replace(/export async function checkSource\(\) \{[\s\S]*?\n\}/,
+        () => 'export async function checkSource() { throw new Error(' + JSON.stringify(msg) + '); }'));
+      const run = spawnSync(process.execPath, [precheck], { encoding: 'utf8' });
+      expect(run.status).toBe(1);
+      expect(JSON.parse(run.stderr).error).toContain('[REDACTED_SECRET]');
+      expect(run.stderr).not.toContain('suffix');
+    }
+  });
+
+  test('standalone validation checks referenced steps, stage restrictions and failure outcomes', async () => {
+    const root = makeTmp();
+    const specPath = path.join(root, 'workflow.json');
+    const spec = fullSpec({ graduation: { current_stage: 1 } });
+    fs.writeFileSync(specPath, JSON.stringify(spec));
+    const { skill_dir } = await scaffoldSkill(specPath, { out: root });
+    const precheck = path.join(skill_dir, 'scripts', 'precheck.mjs');
+    const md = path.join(skill_dir, 'SKILL.md');
+    const original = fs.readFileSync(md, 'utf8');
+    for (const stop of ['throw e;', 'process.exit(1);']) {
+      fs.writeFileSync(precheck, `function onError(e) { console.error({fire: false, message: String(e).replace(/'/g, "")}); ${stop} }\nasync function observe() { return {fire:false}; }\nobserve().catch(onError);\n`);
+      const good = await validateSkill(skill_dir);
+      expect(good.errors, JSON.stringify(good.errors)).toEqual([]);
+    }
+    fs.writeFileSync(md, original.replace(/^- \*\*Stage 1 .*$/m, '- **Stage 1**') + '\nRun scripts/triage.mjs.\n');
+    const val = await validateSkill(skill_dir, { disableCanonicalLint: true });
+    expect(val.errors.some((e) => e.code === 'AW_MISSING_BOUNDARY')).toBe(true);
+    expect(val.errors.some((e) => e.code === 'AW_LINT_ERROR' && e.message.includes('scripts/triage.mjs'))).toBe(true);
+  });
+
+  test('a delivery receipt proves an alert was delivered, not that an action updated the destination', async () => {
+    for (const [kind, read_method, accepted] of [
+      ['action', 'POST returned HTTP 200 and a message ID', false],
+      ['digest_or_alert', 'POST returned HTTP 200 and a message ID', true],
+      ['action', 'GET /orders/{id} and assert HTTP 200 with body.status equal to paid', true],
+    ]) {
+      const spec = fullSpec({ workflow_kind: kind });
+      spec.tacit_knowledge.done_criteria.read_method = read_method;
+      if (kind === 'digest_or_alert') spec.tacit_knowledge.done_criteria.destination = 'Slack';
+      const val = await validateSpec(spec);
+      expect(val.ok, JSON.stringify(val.errors)).toBe(accepted);
+    }
   });
 
   test('Item 11: standalone (63) and full-catalog (127) discovery via resolveSkills hits >=80% positive activation and 0 neighbor hijack', async () => {
