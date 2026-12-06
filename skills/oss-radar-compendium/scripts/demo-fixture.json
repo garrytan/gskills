@@ -180,6 +180,16 @@
           "size": 75
         },
         {
+          "path": "prompts/review.md",
+          "type": "blob",
+          "size": 83
+        },
+        {
+          "path": "prompts/summarize.md",
+          "type": "blob",
+          "size": 61
+        },
+        {
           "path": "src/load.mjs",
           "type": "blob",
           "size": 109
@@ -202,6 +212,14 @@
         {
           "path": "package.json",
           "text": "{\n  \"name\": \"agent-prompt-kit\",\n  \"version\": \"2.1.0\",\n  \"type\": \"module\"\n}\n"
+        },
+        {
+          "path": "prompts/summarize.md",
+          "text": "Summarize the input in three bullet points for {{audience}}.\n"
+        },
+        {
+          "path": "prompts/review.md",
+          "text": "Review this diff for correctness issues and list each with a line number: {{diff}}\n"
         },
         {
           "path": "src/load.mjs",
@@ -306,12 +324,12 @@
         {
           "path": "evals/harness.mjs",
           "type": "blob",
-          "size": 705
+          "size": 819
         },
         {
           "path": "evals/heldout/queries.jsonl",
           "type": "blob",
-          "size": 196
+          "size": 1538
         },
         {
           "path": "package.json",
@@ -321,7 +339,7 @@
         {
           "path": "src/rerank.mjs",
           "type": "blob",
-          "size": 335
+          "size": 350
         },
         {
           "path": "tests/rerank.test.mjs",
@@ -344,15 +362,15 @@
         },
         {
           "path": "src/rerank.mjs",
-          "text": "// Deterministic reranker: exact-term overlap, then BM25 tie-break.\nexport function rerank(query, docs) {\n  const terms = new Set(query.toLowerCase().split(/\\s+/));\n  const score = (d) => d.text.toLowerCase().split(/\\s+/).filter((t) => terms.has(t)).length;\n  return [...docs].sort((a, b) => score(b) - score(a) || a.bm25 - b.bm25);\n}\n"
+          "text": "// Deterministic reranker: exact-term overlap first, then higher BM25 breaks ties.\nexport function rerank(query, docs) {\n  const terms = new Set(query.toLowerCase().split(/\\s+/));\n  const score = (d) => d.text.toLowerCase().split(/\\s+/).filter((t) => terms.has(t)).length;\n  return [...docs].sort((a, b) => score(b) - score(a) || b.bm25 - a.bm25);\n}\n"
         },
         {
           "path": "evals/harness.mjs",
-          "text": "import fs from 'node:fs';\nimport { rerank } from '../src/rerank.mjs';\n\n// Held-out split: never read by any tuning code.\nconst rows = fs.readFileSync(new URL('./heldout/queries.jsonl', import.meta.url), 'utf8').trim().split('\\n').map(JSON.parse);\nlet total = 0;\nfor (const r of rows) {\n  const ranked = rerank(r.query, r.docs).map((d) => d.id);\n  const gain = ranked.slice(0, 10).reduce((s, id, i) => s + (r.relevant.includes(id) ? 1 / Math.log2(i + 2) : 0), 0);\n  total += gain;\n  console.log(r.id, gain.toFixed(3));\n}\nconst ndcg = total / rows.length;\nif (ndcg < 0.62) throw new Error('nDCG@10 below the recorded baseline');\nconsole.log('nDCG@10', ndcg.toFixed(3), 'caveat: 2 queries, synthetic docs');\n"
+          "text": "import fs from 'node:fs';\nimport { rerank } from '../src/rerank.mjs';\n\n// Held-out split: never read by any tuning code.\nconst rows = fs.readFileSync(new URL('./heldout/queries.jsonl', import.meta.url), 'utf8').trim().split('\\n').map(JSON.parse);\nconst dcg = (ids, rel) => ids.slice(0, 10).reduce((s, id, i) => s + (rel.includes(id) ? 1 / Math.log2(i + 2) : 0), 0);\nlet total = 0;\nfor (const r of rows) {\n  const ranked = rerank(r.query, r.docs).map((d) => d.id);\n  const ndcg = dcg(ranked, r.relevant) / dcg(r.relevant, r.relevant);\n  total += ndcg;\n  console.log(r.id, ndcg.toFixed(3));\n}\nconst mean = total / rows.length;\nif (mean < 0.8) throw new Error('nDCG@10 below the recorded baseline of 0.80');\nconsole.log('nDCG@10', mean.toFixed(3), 'over', rows.length, 'held-out queries; caveat: small synthetic corpus');\n"
         },
         {
           "path": "evals/heldout/queries.jsonl",
-          "text": "{\"id\":\"q1\",\"query\":\"fast sort\",\"docs\":[{\"id\":\"a\",\"text\":\"fast sort\",\"bm25\":1}],\"relevant\":[\"a\"]}\n{\"id\":\"q2\",\"query\":\"slow merge\",\"docs\":[{\"id\":\"b\",\"text\":\"slow merge\",\"bm25\":1}],\"relevant\":[\"b\"]}\n"
+          "text": "{\"id\":\"q1\",\"query\":\"fast sort\",\"docs\":[{\"id\":\"a\",\"text\":\"fast sort in place\",\"bm25\":2.1},{\"id\":\"b\",\"text\":\"slow bubble sort\",\"bm25\":3.0},{\"id\":\"c\",\"text\":\"fast hashing\",\"bm25\":1.2},{\"id\":\"d\",\"text\":\"merge two lists\",\"bm25\":0.4}],\"relevant\":[\"a\"]}\n{\"id\":\"q2\",\"query\":\"merge sorted lists\",\"docs\":[{\"id\":\"a\",\"text\":\"merge two sorted lists\",\"bm25\":2.5},{\"id\":\"b\",\"text\":\"sorted set\",\"bm25\":2.9},{\"id\":\"c\",\"text\":\"list files\",\"bm25\":0.8},{\"id\":\"d\",\"text\":\"merge conflicts\",\"bm25\":1.9}],\"relevant\":[\"a\",\"d\"]}\n{\"id\":\"q3\",\"query\":\"parse json safely\",\"docs\":[{\"id\":\"a\",\"text\":\"parse yaml\",\"bm25\":1.1},{\"id\":\"b\",\"text\":\"parse json safely with limits\",\"bm25\":2.2},{\"id\":\"c\",\"text\":\"json schema\",\"bm25\":2.4},{\"id\":\"d\",\"text\":\"safe eval\",\"bm25\":0.9}],\"relevant\":[\"b\"]}\n{\"id\":\"q4\",\"query\":\"retry with backoff\",\"docs\":[{\"id\":\"a\",\"text\":\"exponential backoff retry\",\"bm25\":2.6},{\"id\":\"b\",\"text\":\"retry once\",\"bm25\":1.7},{\"id\":\"c\",\"text\":\"cache results\",\"bm25\":0.5},{\"id\":\"d\",\"text\":\"backoff jitter\",\"bm25\":2.0}],\"relevant\":[\"a\",\"d\"]}\n{\"id\":\"q5\",\"query\":\"stream large files\",\"docs\":[{\"id\":\"a\",\"text\":\"read whole file\",\"bm25\":1.5},{\"id\":\"b\",\"text\":\"stream large files in chunks\",\"bm25\":2.8},{\"id\":\"c\",\"text\":\"large arrays\",\"bm25\":1.0},{\"id\":\"d\",\"text\":\"file locks\",\"bm25\":0.7}],\"relevant\":[\"b\"]}\n{\"id\":\"q6\",\"query\":\"lock file atomically\",\"docs\":[{\"id\":\"a\",\"text\":\"atomic rename lock file\",\"bm25\":2.3},{\"id\":\"b\",\"text\":\"file permissions\",\"bm25\":1.4},{\"id\":\"c\",\"text\":\"lock free queue\",\"bm25\":1.9},{\"id\":\"d\",\"text\":\"write file\",\"bm25\":0.6}],\"relevant\":[\"a\"]}\n"
         },
         {
           "path": "tests/rerank.test.mjs",
@@ -381,7 +399,7 @@
       "skip_reason": null,
       "evals": {
         "tier": 1,
-        "rationale": "Held-out query split scored by a deterministic harness that fails CI on regression and prints caveats."
+        "rationale": "Six held-out queries scored with normalized nDCG@10 by a deterministic harness that fails CI below a recorded baseline and prints its caveats."
       },
       "license_spdx": "BSL-1.0",
       "ip_risk": "clean",
@@ -400,7 +418,7 @@
         "source_inspected": [
           {
             "claim": "Harness reads only the held-out split and fails below the recorded baseline",
-            "url": "https://github.com/example-org/tiny-eval-gem/blob/1fbe08aa0f68f73bae9007c61a21bcacac09d208/evals/harness.mjs#L4-L14"
+            "url": "https://github.com/example-org/tiny-eval-gem/blob/1fbe08aa0f68f73bae9007c61a21bcacac09d208/evals/harness.mjs#L4-L15"
           },
           {
             "claim": "CI runs the tests and the benchmark on every pull request",
