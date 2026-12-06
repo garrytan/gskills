@@ -2,6 +2,14 @@
   "about": "The jobs docs/jobs.md lists, in this order. node tools/jobs/build.mjs lists a job only when its skill is in skills/, in a set in sets.json and in docs/catalog.md; a job whose skill is not in the tree is left out until it is. Each job is written for a person: what they would say, and what the skill needs from them. A job whose skill writes to the brain through a gbrain command, and doesn't already ask once before saving, says when it saves in \"saves\". Edit this file, then run node tools/jobs/build.mjs.",
   "jobs": [
     {
+      "title": "Turn a recurring workflow into a verified automation skill",
+      "featured": true,
+      "mode": "standalone",
+      "say": "Turn my weekly client-intake routine into a verified, reusable automation skill.",
+      "skill": "automate-workflow",
+      "needs": "Your goal and a plain-English walkthrough of how you do the task today (plus Node.js 20.11+ to run the spec and skill validator). Works standalone on Claude Code and Codex; on OpenClaw, install via linked GBrain or copy into your workspace skills folder."
+    },
+    {
       "title": "Mirror a book against your own notes",
       "featured": true,
       "mode": "linked",

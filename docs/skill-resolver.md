@@ -1,6 +1,6 @@
 # Which skills the agent sees, and why
 
-gskills doesn't dump all 126 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
+gskills doesn't dump all 127 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
 
 1. **Skill suggestions.** On a standalone install, gskills' local offline matcher (or GBrain's resolver on linked installs) compares the words of your message with each installed skill's name, trigger phrases and description, and shows the agent up to five skills that fit. When even the best match is weak, it shows none. A skill already suggested in this session isn't suggested again, and all suggestions in a session share a token budget (8,000 tokens after a gskills install, unless you set your own); once half is spent, it shows fewer skills.
 2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (**pins**—`live-state-check` and `tool-loop-breaker` on standalone installs, plus clock/calendar on linked installs) and the rule to ask before sending, spending, deleting or publishing.
@@ -86,6 +86,6 @@ Other reasons a skill doesn't show (standalone and linked):
 
 ## Why a skill showed when you didn't need one
 
-The default offline matcher compares words, not meaning, so a message that happens to share words with a skill can pull it in. In our historical linked-GBrain benchmark (measured on GBrain 0.60.769.0 at pre-export development commit `c3b76aa`, not the 62-skill standalone install; see the [bench numbers](../README.md#what-the-routing-bench-measured) and [provenance note](../README.md#history-and-evaluation-provenance)), that happened on 44.3% to 59.0% of requests that needed no skill, depending on the setup. Each block costs a few hundred tokens. Keeping your installed sets focused helps.
+The default offline matcher compares words, not meaning, so a message that happens to share words with a skill can pull it in. In our historical linked-GBrain benchmark (measured on GBrain 0.60.769.0 at pre-export development commit `c3b76aa`, not the 63-skill standalone install; see the [bench numbers](../README.md#what-the-routing-bench-measured) and [provenance note](../README.md#history-and-evaluation-provenance)), that happened on 44.3% to 59.0% of requests that needed no skill, depending on the setup. Each block costs a few hundred tokens. Keeping your installed sets focused helps.
 
 GBrain's [skill resolver guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/skill-resolver.md) explains the ranking, the gate and the session budget in detail.
