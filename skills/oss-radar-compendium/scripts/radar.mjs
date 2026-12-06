@@ -1099,7 +1099,7 @@ export function deliver(o) {
           git(repoTop, ['add', '--', rel]);
           git(repoTop, ['commit', '--only', '-m', 'OSS radar for ' + target + ' (' + date + ')', '--', rel]);
         } catch (e) {
-          throw new OrcError('ORC_COMMIT_FAILED', 'git commit of ' + rel + ' failed: ' + String(e.stderr ?? e.message).split('\n')[0], { side_effects: 'partial', fix: 'Fix the git problem, then run the same deliver command again; it resumes from the commit stage.', recovery: 'The report is written at ' + reportPath + '; no ledger row or snapshot was advanced.' });
+          throw new OrcError('ORC_COMMIT_FAILED', 'git commit of ' + rel + ' failed: ' + String(e.stderr ?? e.message).split('\n')[0], { side_effects: 'partial', fix: 'Fix the git problem, then run the same deliver command again; it resumes from the commit stage.', recovery: 'The report is written at ' + reportPath + '; no ledger entry or snapshot was advanced.' });
         }
         const changed = git(repoTop, ['diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD']).split('\0').filter(Boolean);
         if (changed.length !== 1 || changed[0] !== rel) throw new OrcError('ORC_COMMIT_FAILED', 'the radar commit touched ' + changed.length + ' paths, not only its report.', { side_effects: 'partial', fix: 'Inspect HEAD and amend it to contain only the report.' });
