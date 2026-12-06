@@ -1,0 +1,17 @@
+// Routing eval fixtures for skills/automate-workflow. Positive intents, null decoys, and neighbor decoys.
+{"intent":"automate this workflow for my weekly client intake process","expected_skill":"automate-workflow"}
+{"intent":"turn this repeatable process into a reusable workflow skill","expected_skill":"automate-workflow"}
+{"intent":"build an automation skill for triaging incoming support requests across two apps","expected_skill":"automate-workflow"}
+{"intent":"compile this workflow into a verified event-driven agent skill","expected_skill":"automate-workflow"}
+{"intent":"scaffold a skill for this workflow from start to finish with dry-run validation","expected_skill":"automate-workflow"}
+{"intent":"automate my repeatable process and validate the generated SKILL.md","expected_skill":"automate-workflow"}
+{"intent":"I want to turn my Friday invoice process into a reusable event-driven automation skill","expected_skill":"automate-workflow"}
+{"intent":"help me build a safe draft-first automation skill for my weekly client onboarding workflow","expected_skill":"automate-workflow"}
+{"intent":"should this be a cron job or just run when I ask, and audit my existing cron jobs for duplicates","expected_skill":"cronify"}
+{"intent":"make this cron job cheaper because it runs the model every 5 minutes on an empty inbox","expected_skill":"cron-script-first"}
+{"intent":"automate this website login and click through the dashboard table in a browser","expected_skill":"browser-use"}
+{"intent":"mine my recent transcripts for automation opportunities and project ideas","expected_skill":"idea-miner"}
+{"intent":"audit my existing SKILL.md files to see if any promised scripts are missing on disk","expected_skill":"skill-promise-audit"}
+{"intent":"write a software engineering implementation plan for our new auth service","expected_skill":"brain-plan"}
+{"intent":"what is the capital of Portugal","expected_skill":null}
+{"intent":"explain the difference between TCP and UDP in two paragraphs","expected_skill":null}

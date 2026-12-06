@@ -189,10 +189,13 @@ export function renderJobs({ files, text }) {
   if (featured.length) {
     const allDefault = featured.every((j) => j.set === "default");
     const allLinked = featured.every((j) => j.mode === "linked");
-    const kind = allLinked ? "linked-GBrain " : "";
-    const intro = featured.length === 1
-      ? (allDefault ? "A flagship " + kind + "workflow that puts your brain's notes to work right away. Ships in the default set." : "A flagship " + kind + "workflow that puts your brain's notes to work right away.")
-      : (allDefault ? "Flagship " + kind + "workflows that put your brain's notes to work right away. All ship in the default set." : "Flagship " + kind + "workflows that put your brain's notes to work right away.");
+    const intro = allLinked
+      ? (featured.length === 1
+          ? (allDefault ? "A flagship linked-GBrain workflow that puts your brain's notes to work right away. Ships in the default set." : "A flagship linked-GBrain workflow that puts your brain's notes to work right away.")
+          : (allDefault ? "Flagship linked-GBrain workflows that put your brain's notes to work right away. All ship in the default set." : "Flagship linked-GBrain workflows that put your brain's notes to work right away."))
+      : (featured.length === 1
+          ? (allDefault ? "A flagship workflow you can try right away. Ships in the default set." : "A flagship workflow you can try right away.")
+          : (allDefault ? "Flagship workflows you can try right away. All ship in the default set." : "Flagship workflows you can try right away."));
     out.push("", "## Featured skills", "", intro);
     for (const j of featured) pushJob(j);
   }

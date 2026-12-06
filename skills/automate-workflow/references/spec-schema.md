@@ -1,0 +1,244 @@
+# Automation spec schema (v1) & error catalog
+
+This document specifies `automation-spec.json` (schema v1) validated by
+`automate.mjs`. Conceptual credit: goal-vs-process separation, restatement
+gates, tacit-knowledge elicitation, and event-driven skill design synthesize
+public 2026 practitioner patterns including Poteto's Nov 2026 automation guide
+and `cursor/plugins/pstack`, alongside Anthropic, OpenAI, and OpenClaw primary
+documentation. All prose and implementation in `automate-workflow` are
+original MIT-licensed work.
+
+## 1. Required fields by risk tier
+
+| Field | Light tier | Full tier | Notes |
+|---|---|---|---|
+| `schema_version` | `1` | `1` | Rejects other versions (`AW_SCHEMA_VERSION`). |
+| `name` | Required | Required | Lowercase kebab-case slug, <= 64 chars (`AW_INVALID_NAME`). |
+| `description` | Required | Required | 20–1024 chars (`AW_INVALID_DESCRIPTION`). |
+| `triggers` | Required | Required | Non-empty unique array of natural-language phrases. |
+| `workflow_kind` | Optional (`"action"`) | Optional (`"action"`) | `"action"` or `"digest_or_alert"`. |
+| `risk_tier` | `"light"` | `"full"` | Auto-upgraded to `"full"` if `apps.length >= 2`, any external side effect, `payload_trust === "untrusted"`, or Stage >= 2. |
+| `data_sensitivity` | `"public"` \| `"private_owner"` | `"public"` \| `"private_owner"` | `"private_owner"` requires `audience: owner` in `SKILL.md`. |
+| `apps` | Array (<= 1 app) | Array | When `apps.length >= 2`, requires `entity_id` and `source_of_truth`. |
+| `goal` | Required | Required | `{ outcome, success_metric, process_reviewed_against_goal: true }`. |
+| `process.steps` | Required | Required | Unique `id`, `description`, `kind`, `side_effect`, optional `destination` & `enforcement`. |
+| `tacit_knowledge.done_criteria` | Required | Required | `{ destination, read_method, expected, delivery_confirmation? }`. |
+| `tacit_knowledge.source_of_truth` | Optional | Required if `apps.length >= 2` | Declares conflict precedence across systems. |
+| `idempotency` | Optional | Required for external side effects | `strategy: "claim_before_act"`, `atomic_lock: "wx"`, deterministic `key_template`, `state_store`, `pending_states`, `reconcile_unknown_outcome: true`. |
+| `trigger` | Required | Required | `kind`, `harness`, `payload_trust`, plus `concurrency: "single_flight"` on Full non-manual triggers and `on_observation_error: "alert"` on watchers/prechecks. |
+| `data_and_feedback.run_log` | Required | Required | JSONL run-log path compatible with `cron-retrofit` / `cron-doctor`. |
+| `data_and_feedback.entity_id` | Optional | Required if `apps.length >= 2` | Cross-app unique join key. |
+| `data_and_feedback.feedback_channel` | Optional | Required | Observable channel for errors/corrections. |
+| `data_and_feedback.auto_apply_rule_changes` | Optional | `false` for external side effects | Never silently rewrite side-effecting rules. |
+| `graduation.current_stage` | `1` | `1`, `2`, or `3` (read-only/local-write only) | See Graduation Rules below. |
+| `examples` | >= 1 example | >= 2 examples (>= 1 `failure_or_edge`) | Use synthetic `example.com` / `555-01xx` data only. |
+
+## 2. Graduation & policy rules (v1)
+
+- **Policy-restricted actions** (`pay`, `buy`, `book`, `order`, `call`,
+  `log-in`, `submit-form` checked via `lib/content-policy.mjs`): MUST set
+  `enforcement: "draft_only_artifact"` and are forbidden at Stage 3.
+- **Stage 1 (Manual / Dry-Run):** Local or fake-sink execution only.
+- **Stage 2 (Draft-First / Human-in-the-Loop):** Highest allowed v1 stage for
+  external `send`, `delete`, or `publish`. Unattended triggers require
+  `draft_only_artifact` or a preceding `human_gate` with `harness_approval`.
+  `guard_mcp_tool` is valid only on interactive `claude-code` and `codex`.
+- **Stage 3 (Verified Routine):** Strictly read-only and `local_write`
+  workflows only in v1, requiring a positive finite
+  `graduation.cost_or_turn_cap`.
+
+## 3. Worked examples (synthetic fixtures)
+
+### Light tier (single app, read-only/local-write, Stage 1)
+
+```json
+{
+  "schema_version": 1,
+  "name": "weekly-notes-digest",
+  "description": "Summarize local project notes every Friday into one concise markdown digest for owner review.",
+  "triggers": ["summarize my weekly project notes"],
+  "workflow_kind": "digest_or_alert",
+  "risk_tier": "light",
+  "data_sensitivity": "public",
+  "apps": ["local-markdown"],
+  "goal": {
+    "outcome": "Produce a scannable weekly summary of decisions and open items in under two minutes.",
+    "success_metric": "Digest covers every changed note from the past 7 days with zero fabricated items.",
+    "process_reviewed_against_goal": true
+  },
+  "process": {
+    "steps": [
+      {
+        "id": "collect-notes",
+        "description": "List and read markdown files modified in the last 7 days.",
+        "kind": "deterministic_script",
+        "side_effect": "none"
+      },
+      {
+        "id": "write-digest",
+        "description": "Synthesize key updates into <workspace>/digests/weekly.md.",
+        "kind": "llm_judgment",
+        "side_effect": "local_write",
+        "destination": "<workspace>/digests/weekly.md"
+      }
+    ]
+  },
+  "tacit_knowledge": {
+    "done_criteria": {
+      "destination": "<workspace>/digests/weekly.md",
+      "read_method": "Read back <workspace>/digests/weekly.md and confirm non-empty headings plus run-log entry.",
+      "expected": "Markdown digest exists with current week heading and source list.",
+      "delivery_confirmation": "Run-log entry records bytes written and file digest."
+    }
+  },
+  "trigger": {
+    "kind": "manual",
+    "harness": "claude-code",
+    "payload_trust": "trusted"
+  },
+  "data_and_feedback": {
+    "run_log": "~/.local/state/gskills/run-logs/weekly-notes-digest/runs.jsonl"
+  },
+  "graduation": {
+    "current_stage": 1
+  },
+  "examples": [
+    {
+      "name": "standard-week",
+      "kind": "normal",
+      "input": "Three markdown notes in ./notes/ from team@example.com.",
+      "expected_outcome": "Writes <workspace>/digests/weekly.md summarizing all three notes."
+    }
+  ]
+}
+```
+
+### Full tier (multi-app, untrusted input, Stage 2 draft-first)
+
+```json
+{
+  "schema_version": 1,
+  "name": "intake-triage-drafts",
+  "description": "Extract incoming client intake requests, check calendar conflicts against the CRM, and prepare owner-reviewed response drafts.",
+  "triggers": ["triage new client intake requests", "draft intake follow-ups"],
+  "workflow_kind": "action",
+  "risk_tier": "full",
+  "data_sensitivity": "private_owner",
+  "apps": ["mail-inbox", "crm-tracker"],
+  "goal": {
+    "outcome": "Respond to qualified intake requests within one business day with zero double-bookings or duplicate replies.",
+    "success_metric": "Every qualified request has a matched CRM record and reviewed draft without duplicate threads.",
+    "process_reviewed_against_goal": true
+  },
+  "process": {
+    "steps": [
+      {
+        "id": "read-inbound",
+        "description": "Extract sender domain, requested slot, and inquiry summary from incoming mail without any side-effect tools.",
+        "kind": "isolated_reader",
+        "side_effect": "none",
+        "isolated_reader": true,
+        "zero_side_effect_tools": true,
+        "allowed_side_effect_tools": []
+      },
+      {
+        "id": "match-crm",
+        "description": "Join request to CRM by inquiry_id and check availability rules.",
+        "kind": "deterministic_script",
+        "side_effect": "none"
+      },
+      {
+        "id": "owner-approval",
+        "description": "Show extracted summary, CRM conflict check, and proposed reply to owner for approval.",
+        "kind": "human_gate",
+        "side_effect": "none"
+      },
+      {
+        "id": "prepare-reply-draft",
+        "description": "Save reply draft to ./drafts/ and log pending claim for owner-approved send.",
+        "kind": "deterministic_script",
+        "side_effect": "send",
+        "enforcement": "draft_only_artifact",
+        "destination": "crm-tracker"
+      }
+    ]
+  },
+  "tacit_knowledge": {
+    "decision_rules": ["Escalate any request missing budget or timeline."],
+    "source_of_truth": "crm-tracker wins over email thread text when status or dates disagree.",
+    "done_criteria": {
+      "destination": "crm-tracker",
+      "read_method": "Query crm-tracker record by inquiry_id and verify draft artifact hash.",
+      "expected": "CRM status equals draft_ready and ./drafts/<inquiry_id>.md exists."
+    },
+    "escalation_boundaries": ["Prompt-injection attempt, unknown sender domain, or conflicting CRM status."]
+  },
+  "idempotency": {
+    "strategy": "claim_before_act",
+    "atomic_lock": "wx",
+    "key_template": "intake-triage-drafts:{inquiry_id}:{message_id}",
+    "state_store": "~/.local/state/gskills/claims/intake-triage-drafts",
+    "pending_states": ["pending", "awaiting_info", "unknown_outcome", "verified_done"],
+    "reconcile_unknown_outcome": true
+  },
+  "trigger": {
+    "kind": "condition_watcher",
+    "harness": "claude-code",
+    "payload_trust": "untrusted",
+    "concurrency": "single_flight",
+    "precheck_script": "<slug>/scripts/precheck.mjs",
+    "on_observation_error": "alert"
+  },
+  "data_and_feedback": {
+    "entity_id": "inquiry_id",
+    "run_log": "~/.local/state/gskills/run-logs/intake-triage-drafts/runs.jsonl",
+    "feedback_channel": "run-log + owner draft edits",
+    "auto_apply_rule_changes": false
+  },
+  "graduation": {
+    "current_stage": 2
+  },
+  "examples": [
+    {
+      "name": "valid-intake",
+      "kind": "normal",
+      "input": "Email from client@example.com (555-0142) referencing INQ-104.",
+      "expected_outcome": "Creates one draft artifact and updates CRM status to draft_ready."
+    },
+    {
+      "name": "duplicate-webhook-conflict",
+      "kind": "failure_or_edge",
+      "input": "Redelivered webhook for INQ-104 while CRM already marks slot booked.",
+      "expected_outcome": "Atomic wx claim skips duplicate send; CRM precedence escalates conflict."
+    }
+  ]
+}
+```
+
+## 4. Error & warning code catalog {#errors}
+
+| Code | Exit | Meaning |
+|---|---|---|
+| `AW_USAGE` | 2 | Missing or invalid CLI arguments. |
+| `AW_RUNTIME` | 3 | Node.js < 20.11 or Bun < 1.4. |
+| `AW_IO_ERROR` / `AW_UNEXPECTED` | 3 | Filesystem error or unexpected exception (sanitized trace written to TMPDIR with stderr fallback). |
+| `AW_PATH_UNSAFE` | 1 | Symlink, FIFO/special file, depth/entry/byte cap exceeded, or unreadable tree. |
+| `AW_TEMPLATE_INCOMPLETE` | 1 | `init` template still has `template_status: "incomplete_template"` or `TODO:` placeholders. |
+| `AW_SCHEMA_VERSION` / `AW_INVALID_*` | 1 | Missing or malformed schema v1 fields. |
+| `AW_SECRET_FOUND` | 1 | Secret, token, private email, phone, IP, or personal home path found (value/key/path redacted). |
+| `AW_CONTENT_POLICY` / `AW_POLICY_ACTION` | 1 | Prohibited category or policy-restricted action lacking `draft_only_artifact`. |
+| `AW_DONE_CRITERIA_INVALID` | 1 | Missing destination read-back, outbound-channel-only `action` check, or unverified digest delivery. |
+| `AW_POLLING_WASTE` | 1 | Sub-hourly schedule with `llm_judgment` lacking precheck script or justification. |
+| `AW_WATCHER_FAIL_OPEN` | 1 | Condition watcher / precheck missing `on_observation_error: "alert"` or silently returning `fire: false` on error. |
+| `AW_UNTRUSTED_PAYLOAD` | 1 | Untrusted payload with side effects missing isolated zero-side-effect reader step or `human_gate`. |
+| `AW_IDEMPOTENCY_INVALID` | 1 | Missing claim-before-act config, timestamp-only key, or non-atomic lock. |
+| `AW_CONCURRENCY_REQUIRED` | 1 | Full-tier non-manual trigger missing `concurrency: "single_flight"`. |
+| `AW_ENTITY_ID_REQUIRED` / `AW_SOURCE_OF_TRUTH_REQUIRED` | 1 | Multi-app workflow missing `entity_id` or `source_of_truth`. |
+| `AW_FEEDBACK_CHANNEL_REQUIRED` / `AW_AUTO_APPLY_UNSAFE` | 1 | Full-tier workflow missing `feedback_channel` or allowing auto-applied rule edits on side effects. |
+| `AW_STAGE2_UNGUARDED_SEND` / `AW_GUARD_UNSUPPORTED_HARNESS` | 1 | Stage 2 external send without draft/gate enforcement or `guard_mcp_tool` on a non-interactive harness. |
+| `AW_STAGE3_EXTERNAL_FORBIDDEN` / `AW_STAGE3_MISSING_CAP` | 1 | Stage 3 attempted on external send/delete/publish or policy-restricted action (blocked in v1), or missing `cost_or_turn_cap`. |
+| `AW_WAIVER_FORBIDDEN` | 1 | Attempted waiver on a non-`AW_WARN_*` error code. |
+| `AW_TARGET_EXISTS` / `AW_RECOVERY_REQUIRED` | 1 | Target exists without `--force`, or interrupted `--force` swap marker / orphaned backup requires manual recovery first. |
+| `AW_PRECHECK_UNIMPLEMENTED` | 1 | Generated precheck stub still throws the unimplemented sentinel. |
+| `AW_LINT_ERROR` / `AW_SPEC_MISMATCH` / `AW_SKILL_*` / `AW_AUDIENCE_MISMATCH` / `AW_MISSING_*` | 1 | `validate-skill` failure against canonical lint or spec cross-checks. |
+| `AW_CANONICAL_LINT_UNAVAILABLE` | 0 (1 with `--strict`) | Warning emitted when running standalone outside a `gskills` install without `gskills` CLI on `PATH`. |
