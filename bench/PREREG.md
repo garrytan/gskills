@@ -1015,4 +1015,19 @@ Because `skills/automate-workflow/` and `sets.json` sit inside `GATE_INPUTS`, th
 - **Gate decision:** one `bun bench/gate.ts bench/results/automate-workflow --sets-dir bench/results/automate-workflow-all-sets` run against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22), together with each run's 3-point check against its `--previous` run (exit code != 4) and 40/40 CLI parity. If the gate refuses, this change does not merge with this text.
 - **Results and unchanged files:** held-out per-row results, `results.json`, and `summary.md` of both runs are committed under `bench/results/automate-workflow` and `bench/results/automate-workflow-all-sets`, slimmed as `pub-7`'s, `checkpoint-794`'s, and `content-atom-extractor-safety-2`'s are, with `test/bench/recount.test.ts` updated for the 12 added per-row files (266 to 278). `bench/gate.json`, all held-out row files, and the archived `pub-7` routing benchmark table in `README.md` stay unchanged. The resolver uses no model, key, or network, so these runs have $0 paid spend.
 
+## Amendment 30 (2026-12-06): re-measure automate-workflow after pre-landing script fixes
+
+Pre-landing review of the Amendment 29 tree (`41aa6d4`) identified three bugs in `skills/automate-workflow/scripts/automate.mjs`:
+
+1. The generated `precheck.mjs` stub checked direct invocation with `new URL(import.meta.url).pathname === process.argv[1]`, which fails under paths containing spaces (URL-encoded `%20`) or symlinks (e.g., macOS `/tmp`), causing the fail-closed watcher to exit `0` silently without running `main()`.
+2. `automate.mjs`'s own CLI entrypoint check compared `path.resolve(process.argv[1])` against `SCRIPT_FILE`, silently exiting `0` when invoked through a symlink.
+3. `validateSpec` only checked `spec.idempotency` shape when external side effects were present, whereas `renderSkillMd` called `spec.idempotency.pending_states.join(...)` whenever `spec.idempotency` was supplied on a Full-tier spec.
+
+`automate.mjs` now resolves entrypoint paths through `realpathSync` (falling back to `path.resolve`) in both the CLI and generated `precheck.mjs`, validates optional `spec.idempotency` shape whenever present (and guards `renderSkillMd`), and adds matching regression coverage in `test/skills/automate-workflow/automate-workflow.test.mjs`.
+
+`skills/automate-workflow/SKILL.md`, every reference file under `skills/`, `sets.json`, `coverage/gbrain-skills.json`, `bench/gate.json`, and all row files are byte-for-byte identical to `d986a75`. Because `skills/automate-workflow/scripts/automate.mjs` sits inside `GATE_INPUTS` (`skills/`), this amendment records the fresh counted measurement at the fixed head:
+
+- **Catalogs, GBrain build, and baseline:** identical to Amendment 29 — GBrain `v0.60.794.0` (`54bee78af91a`), installed `gstack` at `50cc29670097`, default set and `--sets all`, across all four setups with `--parity 40`, with `--previous bench/results/content-atom-extractor-safety-2` and `--previous bench/results/content-atom-extractor-safety-2-all-sets`, gated against `bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets` (`bench/gate.json`, Amendment 22).
+- **Results:** committed under `bench/results/automate-workflow-2` and `bench/results/automate-workflow-2-all-sets`, slimmed as `pub-7`'s, `checkpoint-794`'s, and `automate-workflow`'s are, with `test/bench/recount.test.ts` updated for the 12 added per-row files (278 to 290). Amendment 29's results stay committed as the audit record of `d986a75`; `automate-workflow-2` is the gate candidate. The resolver does not index `scripts/`, so counts are expected to match Amendment 29 exactly; any difference is reported as it is.
+
 
