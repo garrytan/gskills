@@ -6,11 +6,12 @@ export const description = "no binary codex harness ternaries in lib/install/ or
 const TARGET = /^(?:lib\/install|lib\/follow)\/.*\.m?js$/;
 const REGISTRY = "lib/install/harnesses.mjs";
 const COMPARE_OP = /(?:(===|==|!==|!=)\s*(['"])codex\2|(['"])codex\3\s*(===|==|!==|!=))/g;
-const STOP_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else", "const", "let", "var", "if", "while", "for", "switch"]);
 const EMPTY_LITERAL = /^(?:\{\s*\}|\[\s*\]|''|""|``|null|undefined|false|0)$/;
 const EXPR_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else"]);
+const STOP_KEYWORDS = new Set(["return", "throw", "typeof", "void", "await", "yield", "case", "in", "of", "new", "delete", "else", "const", "let", "var", "if", "while", "for", "switch"]);
 const STMT_START = /^(?:const|let|var|if|for|while|do|switch|try|catch|finally|return|throw|function|async|class|export|import|break|continue)\b/;
 const REGEX_PREV = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "^", "~", "<", ">"]);
+const MUTATING_EXPR = /\+\+|--|(?<![=!<>])=(?![=>])/;
 // mine.mjs uses 'codex' and 'claude-code' as editable-copy slot keys rather than general harness dispatch.
 const LEGACY_MINE_COPY_SLOT = /^from\s*===\s*'codex'\s*\?\s*paths\.skills\s*:\s*pluginSkills\(paths\)$/;
 
@@ -25,7 +26,7 @@ function canStartRegex(out) {
   return EXPR_KEYWORDS.has(word);
 }
 
-export function maskJs(text) {
+function scanJs(text, { maskStrings }) {
   const out = [];
   const tplBraces = [];
   let i = 0;
@@ -36,18 +37,19 @@ export function maskJs(text) {
     while (i < n) {
       const ch = text[i];
       if (ch === "\\") {
-        pushMasked(ch); i++;
-        if (i < n) { pushMasked(text[i]); i++; }
+        if (maskStrings) pushMasked(ch); else out.push(ch);
+        i++;
+        if (i < n) { if (maskStrings) pushMasked(text[i]); else out.push(text[i]); i++; }
         continue;
       }
       if (ch === "`") { out.push("`"); i++; return; }
       if (ch === "$" && text[i + 1] === "{") {
-        out.push(" ", " ");
+        if (maskStrings) out.push(" ", " "); else out.push("$", "{");
         i += 2;
         tplBraces.push(0);
         return;
       }
-      pushMasked(ch);
+      if (maskStrings) pushMasked(ch); else out.push(ch);
       i++;
     }
   };
@@ -75,7 +77,7 @@ export function maskJs(text) {
       }
       if (i < n) i++;
       const lit = text.slice(start, i);
-      if (lit === "'codex'" || lit === '"codex"') {
+      if (!maskStrings || lit === "'codex'" || lit === '"codex"') {
         for (let k = 0; k < lit.length; k++) out.push(lit[k]);
       } else {
         out.push(q);
@@ -91,15 +93,22 @@ export function maskJs(text) {
       continue;
     }
     if (ch === "/" && canStartRegex(out)) {
-      out.push(" "); i++;
+      if (maskStrings) out.push(" "); else out.push("/");
+      i++;
       let inClass = false;
       while (i < n && text[i] !== "\n") {
         const c = text[i];
-        if (c === "\\") { pushMasked(c); i++; if (i < n) { pushMasked(text[i]); i++; } continue; }
+        if (c === "\\") {
+          if (maskStrings) pushMasked(c); else out.push(c);
+          i++;
+          if (i < n) { if (maskStrings) pushMasked(text[i]); else out.push(text[i]); i++; }
+          continue;
+        }
         if (c === "[") inClass = true;
         else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) { out.push(" "); i++; break; }
-        pushMasked(c); i++;
+        else if (c === "/" && !inClass) { if (maskStrings) out.push(" "); else out.push("/"); i++; break; }
+        if (maskStrings) pushMasked(c); else out.push(c);
+        i++;
       }
       continue;
     }
@@ -108,7 +117,7 @@ export function maskJs(text) {
       else if (ch === "}") {
         if (tplBraces[tplBraces.length - 1] === 0) {
           tplBraces.pop();
-          out.push(" ");
+          out.push(maskStrings ? " " : "}");
           i++;
           scanTemplate();
           continue;
@@ -121,6 +130,8 @@ export function maskJs(text) {
   }
   return out.join("");
 }
+
+export const maskJs = (text) => scanJs(text, { maskStrings: true });
 
 function isTernaryQuestion(masked, i) {
   if (masked[i] !== "?") return false;
@@ -177,10 +188,11 @@ function stripOuterParens(expr) {
   return s;
 }
 
-function isAllowedNonCodexBranch(branch, comparedExpr) {
-  const clean = stripOuterParens(branch);
-  if (EMPTY_LITERAL.test(clean)) return true;
-  if (comparedExpr && clean === comparedExpr) return true;
+function isAllowedNonCodexBranch(maskedBranch, rawBranch, rawCompared) {
+  if (EMPTY_LITERAL.test(stripOuterParens(maskedBranch))) return true;
+  const cleanCompared = stripOuterParens(rawCompared);
+  const cleanBranch = stripOuterParens(rawBranch);
+  if (cleanCompared && cleanBranch === cleanCompared && !MUTATING_EXPR.test(cleanCompared)) return true;
   return false;
 }
 
@@ -191,6 +203,7 @@ function extractLeftOperand(masked, opStart) {
   while (i >= 0) {
     const ch = masked[i];
     if (ch === ")" || ch === "]") {
+      const savedI = i;
       const open = ch === ")" ? "(" : "[";
       let d = 1;
       i--;
@@ -199,7 +212,7 @@ function extractLeftOperand(masked, opStart) {
         else if (masked[i] === open) d--;
         i--;
       }
-      if (d !== 0) break;
+      if (d !== 0) { i = savedI; break; }
       while (i >= 0 && /\s/.test(masked[i])) i--;
       continue;
     }
@@ -207,7 +220,10 @@ function extractLeftOperand(masked, opStart) {
       let k = i;
       while (k >= 0 && /[A-Za-z0-9_$]/.test(masked[k])) k--;
       const word = masked.slice(k + 1, i + 1);
-      if (STOP_KEYWORDS.has(word)) break;
+      let prev = k;
+      while (prev >= 0 && /\s/.test(masked[prev])) prev--;
+      const isMemberProp = prev >= 0 && masked[prev] === ".";
+      if (!isMemberProp && STOP_KEYWORDS.has(word)) break;
       i = k;
       while (i >= 0 && /\s/.test(masked[i])) i--;
       if (i >= 0 && masked[i] === ".") {
@@ -228,7 +244,7 @@ function extractLeftOperand(masked, opStart) {
   }
   let start = i + 1;
   while (start < end && /\s/.test(masked[start])) start++;
-  return { start, expr: masked.slice(start, end).trim() };
+  return { start, end };
 }
 
 function extractRightOperand(masked, opEnd) {
@@ -238,6 +254,7 @@ function extractRightOperand(masked, opEnd) {
   while (i < masked.length) {
     const ch = masked[i];
     if (ch === "(" || ch === "[") {
+      const savedI = i;
       const close = ch === "(" ? ")" : "]";
       let d = 1;
       i++;
@@ -246,7 +263,7 @@ function extractRightOperand(masked, opEnd) {
         else if (masked[i] === close) d--;
         i++;
       }
-      if (d !== 0) break;
+      if (d !== 0) { i = savedI; break; }
       let j = i;
       while (j < masked.length && /\s/.test(masked[j])) j++;
       if (masked[j] === "." || (masked[j] === "?" && masked[j + 1] === ".") || masked[j] === "(" || masked[j] === "[") {
@@ -277,35 +294,36 @@ function extractRightOperand(masked, opEnd) {
     }
     break;
   }
-  return { end: i, expr: masked.slice(start, i).trim() };
+  return { start, end: i };
 }
 
 export function scanSource(text, rel) {
   const masked = maskJs(text);
+  const uncommented = scanJs(text, { maskStrings: false });
   const findings = [];
   COMPARE_OP.lastIndex = 0;
-  let lastEnd = -1;
+  let lastOpEnd = -1;
   let m;
   while ((m = COMPARE_OP.exec(masked)) !== null) {
-    if (m.index < lastEnd) continue;
+    if (m.index < lastOpEnd) continue;
+    lastOpEnd = m.index + m[0].length;
     let matchStart;
     let matchEnd;
-    let comparedExpr;
+    let comparedRaw;
     let op;
     if (m[1]) {
       op = m[1];
       const left = extractLeftOperand(masked, m.index);
       matchStart = left.start;
       matchEnd = m.index + m[0].length;
-      comparedExpr = left.expr;
+      comparedRaw = uncommented.slice(left.start, left.end).trim();
     } else {
       op = m[4];
       const right = extractRightOperand(masked, m.index + m[0].length);
       matchStart = m.index;
       matchEnd = right.end;
-      comparedExpr = right.expr;
+      comparedRaw = uncommented.slice(right.start, right.end).trim();
     }
-    lastEnd = matchEnd;
 
     let depth = 0;
     let remainingGroups = countOpenGroupParens(masked, matchStart);
@@ -375,10 +393,11 @@ export function scanSource(text, rel) {
     const fullExpr = text.slice(matchStart, falseEnd).trim();
     if (rel === "lib/install/mine.mjs" && LEGACY_MINE_COPY_SLOT.test(fullExpr)) continue;
 
-    const trueBranch = masked.slice(qIdx + 1, colonIdx).trim();
-    const falseBranch = masked.slice(colonIdx + 1, falseEnd).trim();
-    const nonCodexBranch = op.startsWith("!") ? trueBranch : falseBranch;
-    if (isAllowedNonCodexBranch(nonCodexBranch, comparedExpr)) continue;
+    const nonCodexStart = op.startsWith("!") ? qIdx + 1 : colonIdx + 1;
+    const nonCodexEnd = op.startsWith("!") ? colonIdx : falseEnd;
+    const maskedBranch = masked.slice(nonCodexStart, nonCodexEnd).trim();
+    const rawBranch = uncommented.slice(nonCodexStart, nonCodexEnd).trim();
+    if (isAllowedNonCodexBranch(maskedBranch, rawBranch, comparedRaw)) continue;
 
     findings.push(finding(
       id,

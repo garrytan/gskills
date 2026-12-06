@@ -270,6 +270,8 @@ describe('anti-ternary check rule (harness-ternary)', () => {
       "const revIdx = 'codex' === list[i] ? 'Codex' : 'Claude Code';",
       "const revCall = 'codex' === getId() ? paths.codexConfig : paths.claudeSettings;",
       "const opt = arr[0]?.harness === 'codex' ? 'Codex' : 'Claude Code';",
+      "const diffKey = 'codex' === ids['active'] ? 'Codex' : ids['claude'];",
+      "const mutIdx = 'codex' === ids[i++] ? 'Codex' : ids[i++];",
     ];
     for (const code of cases) {
       const hits = scanSource(code, 'lib/install/example.mjs');
@@ -277,6 +279,9 @@ describe('anti-ternary check rule (harness-ternary)', () => {
       expect(hits[0].rule).toBe(RULE_ID);
       expect(hits[0].message).toContain('GSKILLS_CHECK_HARNESS_TERNARY');
     }
+
+    const nestedHits = scanSource("const a = 'codex' === normalize(h === 'codex' ? codex.ID : claude.ID) ? 'Codex' : 'Claude';", 'lib/install/example.mjs');
+    expect(nestedHits.length).toBe(2);
   });
 
   test('allows codex-only additive predicates, identity passthrough, comments, strings, and lib/install/harnesses.mjs', () => {
@@ -290,6 +295,8 @@ describe('anti-ternary check rule (harness-ternary)', () => {
       "const idxPass = list[0] === 'codex' && ok ? 'openclaw' : list[0];",
       "const idxAdd = { ...(args[0] === 'codex' ? { path: p } : {}) };",
       "if (getId() === 'codex') { const x = ok ? 'a' : 'b'; }",
+      "const parenPass = (ids[0]) === 'codex' ? 'Codex' : (ids[0]);",
+      "const kwProp = profiles.new.harness === 'codex' ? 'Codex' : profiles.new.harness;",
       "// h === 'codex' ? 'Codex' : 'Claude Code'",
       "/* h !== 'codex' ? 'Claude Code' : 'Codex' */",
       'const msg = "h === \'codex\' ? \'Codex\' : \'Claude Code\'";',
