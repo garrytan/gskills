@@ -212,7 +212,8 @@ export function factsFromInventory(inv, { attemptId } = {}) {
     return { path: b.path, lines, bytes: Buffer.byteLength(text), sha256: sha256(text), truncated: Boolean(b.truncated) };
   }).sort((a, b) => cmp(a.path, b.path));
   const unread = (Array.isArray(inv.blobs_unread) ? inv.blobs_unread : []).filter((x) => typeof x === 'string');
-  const completeness = inv.tree_truncated ? 'truncated' : inv.tree_capped ? 'capped' : unread.length ? 'blobs_unread' : 'complete';
+  const readsIncomplete = unread.length > 0 || inv.blobs_capped === true || inv.license_read === false;
+  const completeness = inv.tree_truncated ? 'truncated' : inv.tree_capped ? 'capped' : readsIncomplete ? 'reads_incomplete' : 'complete';
   const ci = files.filter((p) => CI_RE.test(p));
   const tests = files.filter((p) => TEST_RE.test(p));
   const evals = files.filter((p) => EVAL_RE.test(p));
@@ -221,7 +222,7 @@ export function factsFromInventory(inv, { attemptId } = {}) {
     schema_version: SCHEMA_VERSION, repo: inv.repo, sha: inv.sha, visibility: 'public', attempt_id,
     inspection_status: 'ok', inspection_completeness: completeness, tree_truncated: Boolean(inv.tree_truncated),
     stars: Number.isFinite(inv.stars) ? inv.stars : null,
-    tree_paths: files, read_blobs, blobs_unread: unread,
+    tree_paths: files, read_blobs, blobs_unread: unread, blobs_capped: inv.blobs_capped === true, license_read: inv.license_read !== false,
     has_ci_workflows: ci.length > 0, ci_workflow_paths: ci, test_files: tests, eval_benchmark_paths: evals,
     detected_license_spdx: typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null,
     binary_artifacts: binaries, injection_markers: injectionMarkers(blobs),
@@ -280,10 +281,11 @@ export function discoverMerge(bundle, { limit = 12, laneBMinShare = 0.35, now = 
       repo: slug, lane, stars: typeof item === 'object' && Number.isFinite(item.stargazers_count) ? item.stargazers_count : null,
       pushed_at: pushed, default_branch: typeof item === 'object' ? item.default_branch ?? null : null,
       tree_read: Boolean(paths), artifact_score: counts ? artifactScore({ ...counts, recent }) : null, artifacts: counts,
+      sha: isPlainObject(bundle.pins) && SHA_RE.test(String(bundle.pins[slug])) ? bundle.pins[slug] : null,
     };
     if (!prev) seen.set(key, entry);
     else if (lane === 'B' && prev.lane === 'A') seen.set(key, { ...entry, also_lane_a: true });
-    else for (const k of ['stars', 'pushed_at', 'default_branch']) if (prev[k] == null) prev[k] = entry[k];
+    else for (const k of ['stars', 'pushed_at', 'default_branch', 'sha']) if (prev[k] == null) prev[k] = entry[k];
   };
   for (const html of bundle.trending_html ?? []) for (const slug of parseTrending(String(html))) add(slug, 'A');
   for (const item of bundle.lane_a_search ?? []) add(item, 'A');
@@ -297,7 +299,8 @@ export function discoverMerge(bundle, { limit = 12, laneBMinShare = 0.35, now = 
   const selectedA = laneA.slice(0, Math.max(0, limit - selectedB.length));
   const shortlist = [...selectedB, ...selectedA].sort((a, b) => ((b.artifact_score ?? -1) - (a.artifact_score ?? -1)) || (a.lane === 'B' ? -1 : 0) - (b.lane === 'B' ? -1 : 0) || ((b.stars ?? 0) - (a.stars ?? 0)) || cmp(a.repo, b.repo));
   const api = isPlainObject(bundle.api) ? bundle.api : {};
-  const partial = Boolean(bundle.rate_limited || bundle.incomplete_results || api.budget_exhausted || api.failed > 0);
+  const unpinned = bundle.pinned === true ? shortlist.filter((e) => !e.sha).length : 0;
+  const partial = Boolean(bundle.rate_limited || bundle.incomplete_results || api.budget_exhausted || api.failed > 0 || unpinned > 0);
   return {
     schema_version: SCHEMA_VERSION, generated_at: bundle.generated_at ?? null,
     candidates: shortlist.map((e, i) => ({ rank: i + 1, ...e })),
@@ -305,7 +308,7 @@ export function discoverMerge(bundle, { limit = 12, laneBMinShare = 0.35, now = 
     lane_b_selected_count: selectedB.length, lane_b_shortfall: Math.max(0, laneBTarget - selectedB.length),
     api_calls_used: api.used ?? null, api_calls_failed: api.failed ?? 0, api_calls_budget: api.budget ?? null, incomplete_results: Boolean(bundle.incomplete_results),
     cap_status: api.budget_exhausted ? 'budget_exhausted' : 'within_budget', rate_limit_reset: bundle.rate_limit_reset ?? null,
-    coverage_status: partial ? 'partial' : 'complete', dropped,
+    coverage_status: partial ? 'partial' : 'complete', unpinned_count: unpinned, dropped,
   };
 }
 
@@ -345,7 +348,7 @@ export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 
   const cutoff7 = new Date(Date.parse(now) - 7 * day).toISOString().slice(0, 10);
   const cutoff30 = new Date(Date.parse(now) - 30 * day).toISOString().slice(0, 10);
   const q = (s) => encodeURIComponent(s);
-  const bundle = { schema_version: SCHEMA_VERSION, generated_at: now, trending_html: trendingHtml, lane_a_search: [], lane_b_search: [], trees: {}, api: { used: 0, failed: 0, budget: maxApiCalls, budget_exhausted: false }, rate_limited: false, incomplete_results: false };
+  const bundle = { schema_version: SCHEMA_VERSION, generated_at: now, trending_html: trendingHtml, lane_a_search: [], lane_b_search: [], trees: {}, pins: {}, pinned: true, api: { used: 0, failed: 0, budget: maxApiCalls, budget_exhausted: false }, rate_limited: false, incomplete_results: false };
   const call = (endpoint) => {
     if (bundle.api.used >= maxApiCalls) { bundle.api.budget_exhausted = true; return null; }
     bundle.api.used++;
@@ -367,7 +370,10 @@ export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 
   for (const item of bundle.lane_b_search) {
     if (bundle.rate_limited || bundle.api.budget_exhausted) break;
     if (!validRepo(item.full_name) || item.private !== false) continue;
-    const t = call('repos/' + item.full_name + '/git/trees/' + encodeURIComponent(item.default_branch || 'HEAD') + '?recursive=1');
+    const c = call('repos/' + item.full_name + '/commits/' + encodeURIComponent(item.default_branch || 'HEAD'));
+    if (!c || !SHA_RE.test(String(c.sha))) continue;
+    bundle.pins[item.full_name] = c.sha;
+    const t = call('repos/' + item.full_name + '/git/trees/' + c.sha + '?recursive=1');
     if (t) bundle.trees[item.full_name] = (t.tree ?? []).filter((e) => e.type === 'blob').map((e) => e.path);
   }
   return bundle;
@@ -377,24 +383,21 @@ export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 
 // delta can tell an unchanged repository from a changed one. Uses what is
 // left of the discovery call budget; a head it cannot read stays null (delta
 // then queues the repository) and makes coverage partial.
-export function pinCandidates({ gh, merged, bundle }) {
+export function pinCandidates({ gh, bundle, mergeOptions = {} }) {
   const api = bundle.api;
-  let failed = 0;
-  for (const c of merged.candidates) {
-    if (bundle.rate_limited || api.used >= api.budget) { api.budget_exhausted = api.used >= api.budget; failed++; c.sha = null; continue; }
+  bundle.pins ??= {};
+  bundle.pinned = true;
+  for (const c of discoverMerge(bundle, mergeOptions).candidates) {
+    if (c.sha) continue;
+    if (bundle.rate_limited) break;
+    if (api.used >= api.budget) { api.budget_exhausted = true; break; }
     api.used++;
     const r = ghJson(gh, 'repos/' + c.repo + '/commits/' + encodeURIComponent(c.default_branch || 'HEAD'));
     if (!r.ok && r.kind === 'rate_limited') bundle.rate_limited = true;
-    if (!r.ok) api.failed++;
-    c.sha = r.ok && SHA_RE.test(String(r.json.sha)) ? r.json.sha : null;
-    if (!c.sha) failed++;
+    if (!r.ok) { api.failed++; continue; }
+    if (SHA_RE.test(String(r.json.sha))) bundle.pins[c.repo] = r.json.sha;
   }
-  merged.api_calls_used = api.used;
-  merged.api_calls_failed = api.failed;
-  merged.cap_status = api.budget_exhausted ? 'budget_exhausted' : merged.cap_status;
-  merged.unpinned_count = failed;
-  if (failed || bundle.rate_limited) merged.coverage_status = 'partial';
-  return merged;
+  return discoverMerge(bundle, mergeOptions);
 }
 
 const KEY_FILE_RE = /^(?:README[^/]*|LICEN[CS]E[^/]*|COPYING[^/]*|NOTICE[^/]*|package\.json|pyproject\.toml|Cargo\.toml|go\.mod|setup\.py|requirements[^/]*\.txt)$/i;
@@ -445,10 +448,11 @@ export function inspectOnline({ gh, repo, sha = null, maxBlobs = 20, maxBlobByte
   }
   const lic = ghJson(gh, 'repos/' + repo + '/license?ref=' + pinned);
   if (!lic.ok && lic.kind === 'rate_limited') return fail('rate_limited', lic.http, lic.stderr);
+  const license_read = lic.ok || lic.http === 404;
   const license_spdx = lic.ok ? (typeof lic.json.license?.spdx_id === 'string' && lic.json.license.spdx_id ? lic.json.license.spdx_id : 'NOASSERTION') : lic.http === 404 ? 'NONE' : 'NOASSERTION';
   return {
     repo, sha: pinned, private: false, visibility: 'public', stars: meta.json.stargazers_count ?? null,
-    license_spdx, tree: entries, tree_truncated: Boolean(t.json.truncated), tree_capped: capped,
+    license_spdx, license_read, tree: entries, tree_truncated: Boolean(t.json.truncated), tree_capped: capped,
     blobs_capped: blobsCapped, blobs_unread: unread, blobs, attempt: { id: attemptId, status: 'ok' },
   };
 }
@@ -905,8 +909,9 @@ export function sanitizeInline(s) {
 const tierCell = (t) => (t === null || t === undefined ? 'null (Unaudited)' : 'Tier ' + t);
 const reproCell = (r) => (r === 'none' || r === undefined ? 'none' : 'yes');
 const licenseCell = (w) => (w.license_spdx ?? 'unknown') + ' / ' + (w.ip_risk ?? 'unknown') + ' / ' + (w.ip_policy ?? 'unknown');
-const authorCell = (w) => (w.evidence?.author_reported ?? []).map(sanitizeInline).join('; ') || 'none';
-const sourceCell = (w) => (w.evidence?.source_inspected ?? []).map((c) => sanitizeInline(c?.claim)).join('; ') || 'none';
+const list = (x) => (Array.isArray(x) ? x : []);
+const authorCell = (w) => list(w.evidence?.author_reported).map(sanitizeInline).join('; ') || 'none';
+const sourceCell = (w) => list(w.evidence?.source_inspected).map((c) => sanitizeInline(c?.claim)).join('; ') || 'none';
 
 // Splits a rendered matrix row on its unescaped cell separators; a cell may
 // end in an escaped backslash.
@@ -950,7 +955,7 @@ export function renderReport({ workers, mode = 'weekly', target, date, timezone 
     if (w.evals?.rationale) L.push('- Eval rigor: ' + sanitizeInline(w.evals.rationale));
     if (w.prompt_injection_detected) L.push('- Prompt injection: the repository text tries to instruct its reader; treated as data only.');
     if (w.sha) L.push('- Pinned commit: `' + w.sha + '`');
-    for (const c of w.evidence?.source_inspected ?? []) L.push('- Source: ' + sanitizeInline(c.claim) + ' ([code](' + c.url + '))');
+    for (const c of list(w.evidence?.source_inspected)) L.push('- Source: ' + sanitizeInline(c.claim) + ' ([code](' + c.url + '))');
     for (const u of w.links ?? []) L.push('- File: [' + sanitizeInline(parseLink(u)?.path ?? u) + '](' + u + ')');
     if (w.baseline_delta?.note) L.push('- Against the target: ' + sanitizeInline(w.baseline_delta.note) + (w.baseline_delta.working_tree_only ? ' (working tree only)' : ''));
     L.push('');
@@ -1013,9 +1018,15 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
   if (ordered.join('|') !== want.filter((h) => ordered.includes(h)).join('|')) bad('R_HEADING_ORDER', '/headings', ordered, want.join(' > '), 'Keep the canonical order.');
   if (/\[\[/.test(code)) bad('R_WIKILINK', '/body', '[[', 'no wikilinks', 'Use plain Markdown links.');
   const pinned = new Map(workers.map((w) => [w.repo, factsByRepo.get(w.repo)?.sha ?? null]));
-  for (const m of code.matchAll(/\b(?:https?|ftp):\/\/[^\s)\]>]+|\bwww\.[^\s)\]>]+/gi)) {
-    const l = parseLink(m[0]);
-    if (!l || !pinned.has(l.repo) || l.sha !== pinned.get(l.repo)) bad('R_FOREIGN_URL', '/body', m[0].slice(0, 200), 'only commit-pinned links to audited repositories', 'Remove the link; untrusted text may not carry URLs or images into the report.');
+  const lineOf = (at) => code.slice(0, at).split('\n').length + fm.bodyStart;
+  const targets = [
+    ...[...code.matchAll(/\b(?:https?|ftp):\/\/[^\s)\]>]+|\bwww\.[^\s)\]>]+/gi)].map((m) => ({ url: m[0], at: m.index })),
+    ...[...code.matchAll(/(?<=(?:^|[^\\])(?:\\\\)*)\]\(\s*<?([^)\s>]*)/g)].map((m) => ({ url: m[1], at: m.index })),
+    ...[...code.matchAll(/^ {0,3}\[[^\]\n]+\]:\s*<?(\S*)/gm)].map((m) => ({ url: m[1], at: m.index })),
+  ];
+  for (const t of targets) {
+    const l = parseLink(t.url);
+    if (!l || !pinned.has(l.repo) || l.sha !== pinned.get(l.repo)) bad('R_FOREIGN_URL', '/body/line/' + lineOf(t.at), 'a link or image elsewhere', 'only commit-pinned links to audited repositories', 'Remove the link; untrusted text may not carry URLs or images into the report.');
   }
   if (/<\s*\/?[A-Za-z!][^>]*>/.test(code)) bad('R_RAW_HTML', '/body', 'raw HTML', 'escaped text', 'Escape < and > in excerpts.');
   const sections = new Map();
@@ -1041,12 +1052,12 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
     const repo = cells[0];
     seenRows.set(repo, (seenRows.get(repo) ?? 0) + 1);
     const w = byRepo.get(repo);
-    if (!w) { bad('R_MATRIX_PHANTOM', '/Comparison Matrix/' + repo, repo, 'a validated worker', 'Every row comes from a worker.', repo); continue; }
+    if (!w) { const named = validRepo(repo) ? repo : null; bad('R_MATRIX_PHANTOM', '/Comparison Matrix/' + (named ?? 'row'), named ?? 'not a repository slug', 'a validated worker', 'Every row comes from a worker.', named); continue; }
     if (cells[1] !== w.lane) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/lane', cells[1], w.lane, 'Render cells from the worker JSON.', repo);
     if (cells[2] !== w.verdict) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/verdict', cells[2], w.verdict, 'Render cells from the worker JSON.', repo);
     if (cells[3] !== tierCell(w.evals?.tier)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/tier', cells[3], tierCell(w.evals?.tier), 'Render cells from the worker JSON.', repo);
-    if (cells[4] !== authorCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/author_reported', cells[4], authorCell(w), 'Render cells from the worker JSON.', repo);
-    if (cells[5] !== sourceCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/source_inspected', cells[5], sourceCell(w), 'Render cells from the worker JSON.', repo);
+    if (cells[4] !== authorCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/author_reported', 'edited text', 'the rendered worker claims', 'Render cells from the worker JSON.', repo);
+    if (cells[5] !== sourceCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/source_inspected', 'edited text', 'the rendered worker claims', 'Render cells from the worker JSON.', repo);
     if (cells[6] !== reproCell(w.evidence?.independently_reproduced)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/reproduced', cells[6], reproCell(w.evidence?.independently_reproduced), 'Render cells from the worker JSON.', repo);
     if (cells[7] !== sanitizeInline(licenseCell(w))) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/license', cells[7], sanitizeInline(licenseCell(w)), 'Render cells from the worker JSON.', repo);
   }
@@ -1063,7 +1074,7 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
       const good = links.filter((u) => { const l = parseLink(u); return l && l.repo === w.repo && l.sha === f.sha && f.tree_paths.includes(l.path); });
       if (!good.length) bad('R_AUDIT_LINK', '/Repo Audits/' + w.repo, links.length, 'a verified commit-pinned link to this repo', 'Cite at least one file from this repository at the pinned commit.', w.repo);
     }
-    for (const u of links) { const l = parseLink(u); if (!l || l.repo !== w.repo || (f?.sha && l.sha !== f.sha)) bad('R_AUDIT_FOREIGN_LINK', '/Repo Audits/' + w.repo, u, 'links to ' + w.repo + ' at its pinned commit', 'Keep each link in its own repository section, pinned to the inspected commit.', w.repo); }
+    for (const u of links) { const l = parseLink(u); if (!l || l.repo !== w.repo || (f?.sha && l.sha !== f.sha)) bad('R_AUDIT_FOREIGN_LINK', '/Repo Audits/' + w.repo, 'a link elsewhere', 'links to ' + w.repo + ' at its pinned commit', 'Keep each link in its own repository section, pinned to the inspected commit.', w.repo); }
   }
   if (meta.coverage_status && meta.coverage_status !== 'complete' && !/coverage: partial/i.test(sections.get('Method and Coverage') ?? '')) bad('R_COVERAGE_DISCLOSURE', '/Method and Coverage', meta.coverage_status, 'a "coverage: partial" disclosure', 'Say which candidates were not read.');
   const shortfall = Number(meta.lane_b_shortfall ?? 0);
@@ -1091,6 +1102,14 @@ const inside = (child, parent) => { const r = path.relative(parent, child); retu
 function gitTop(dir) { try { return git(dir, ['rev-parse', '--show-toplevel']).trim(); } catch { return null; } }
 
 export function deliver(o) {
+  if (o.dryRun || o.token || o.mode !== 'single-repo') return deliverHeld(o);
+  checkTarget(o.target);
+  const state = realpathNearest(o.stateDir);
+  const own = lockAcquire({ stateDir: state, target: o.target, leaseSec: 600 });
+  try { return deliverHeld({ ...o, token: own.token }); } finally { lockRelease({ stateDir: state, target: o.target, token: own.token }); }
+}
+
+function deliverHeld(o) {
   const { report, workers, factsByRepo, plan, mode = 'weekly', target, date, stateDir, outDir, adapter = 'local-markdown', recipient = null, commitReport = false, overwrite = false, revision = null, dryRun = false, baseline = null, profileHash = null, maxP0 = 3, token = null, allowOutdirInTarget = false, warn = () => {}, failAt = null } = o;
   checkTarget(target);
   if (!DATE_RE.test(String(date))) throw new OrcError('ORC_USAGE', '--date must be YYYY-MM-DD.');
@@ -1135,13 +1154,11 @@ export function deliver(o) {
   if (!dryRun && mode === 'weekly' && !token) throw new OrcError('ORC_LOCK_LOST', 'a live weekly delivery needs the run\'s lock token.', { fix: 'Pass --token-file with the file lock acquire --token-out wrote.' });
   const plannedRow = { delivery_id, report_path: reportPath, draft_path: draft ? draftPath : null, commit: commitReport };
   if (dryRun) return { dry_run: true, delivery_id, iso_week, content_sha256, planned: plannedRow, p0_slugs: res.p0_slugs, writes: 0 };
-  const own = !token && single ? lockAcquire({ stateDir: state, target, leaseSec: 600 }) : null;
-  const held = token ?? own?.token;
-  const fence = () => lockVerify({ stateDir: state, target, token: held });
+  const fence = () => lockVerify({ stateDir: state, target, token });
   const prior = ledgerRows.filter((r) => r.delivery_id === delivery_id);
   const done = new Set(prior.flatMap((r) => r.stages_completed ?? []));
   const stages = [];
-  const row = (status, extra = {}) => ({ schema_version: SCHEMA_VERSION, target, iso_week, date, mode, adapter, recipient, delivery_id, content_sha256, report_path: reportPath, draft_path: draft ? draftPath : null, p0_slugs: res.p0_slugs, supersedes_delivery_id: revision || overwrite ? (ledgerRows.filter((r) => r.date === date && r.delivery_id !== delivery_id).pop()?.delivery_id ?? null) : null, stages_completed: [...stages], status, at: new Date().toISOString(), ...extra });
+  const row = (status, extra = {}, done_ = stages) => ({ schema_version: SCHEMA_VERSION, target, iso_week, date, mode, adapter, recipient, delivery_id, content_sha256, report_path: reportPath, draft_path: draft ? draftPath : null, p0_slugs: res.p0_slugs, supersedes_delivery_id: revision || overwrite ? (ledgerRows.filter((r) => r.date === date && r.delivery_id !== delivery_id).pop()?.delivery_id ?? null) : null, stages_completed: [...done_], status, at: new Date().toISOString(), ...extra });
   let commit_sha = prior.find((r) => r.commit_sha)?.commit_sha ?? null;
   let wrote = false;
   try {
@@ -1176,16 +1193,20 @@ export function deliver(o) {
     if (failAt === 'after-draft') throw new Error('injected crash after draft');
     fence();
     const status = draft ? 'draft_written' : commitReport ? 'committed' : 'written';
-    const allDone = !wrote && ['report', ...(commitReport ? ['commit'] : []), ...(draft ? ['draft'] : []), 'ledger', ...(single ? [] : ['snapshot'])].every((s) => done.has(s));
+    const curSnap = single ? null : readJsonState(p.snapshot);
+    const firstRow = ledgerRows.findIndex((r) => r.delivery_id === delivery_id);
+    const lastRowOf = (id) => ledgerRows.map((r) => r.delivery_id).lastIndexOf(id);
+    const newer = Boolean(curSnap && curSnap.delivery_id !== delivery_id && (String(curSnap.date) > date || (String(curSnap.date) === date && firstRow >= 0 && lastRowOf(curSnap.delivery_id) > firstRow)));
+    const snapshotDue = !single && !newer && curSnap?.delivery_id !== delivery_id && (!done.has('snapshot') || !curSnap);
+    const allDone = !wrote && !snapshotDue && ['report', ...(commitReport ? ['commit'] : []), ...(draft ? ['draft'] : []), 'ledger', ...(single ? [] : ['snapshot'])].every((s) => done.has(s));
+    if (failAt === 'during-ledger') throw new Error('injected crash before the ledger entry');
+    if (!allDone && !done.has('ledger')) appendJsonl(p.ledger, row(status, { commit_sha }, [...stages, 'ledger']));
     stages.push('ledger');
-    if (!allDone && !done.has('ledger')) appendJsonl(p.ledger, row(status, { commit_sha }));
     if (failAt === 'after-ledger') throw new Error('injected crash after ledger');
     fence();
     if (!single) {
-      const curSnap = readJsonState(p.snapshot);
       const curValid = curSnap && ledgerRows.some((r) => r.delivery_id === curSnap.delivery_id && COMPLETED.has(r.status) && (r.stages_completed ?? []).includes('ledger'));
-      const newer = curSnap && curSnap.delivery_id !== delivery_id && String(curSnap.date) > date;
-      if (!done.has('snapshot') && !newer && curSnap?.delivery_id !== delivery_id) {
+      if (snapshotDue) {
         const audited = new Set(workers.map((w) => w.repo.toLowerCase()));
         const carried = curValid ? (curSnap.repos ?? []).filter((r) => !audited.has(String(r.repo).toLowerCase())) : [];
         const snapshot = {
@@ -1196,14 +1217,12 @@ export function deliver(o) {
       }
       stages.push('snapshot');
     }
-    if (!done.has('ledger') || (!single && !done.has('snapshot'))) appendJsonl(p.ledger, row(status, { commit_sha, final: true }));
+    if (!allDone && (!done.has('ledger') || (!single && (!done.has('snapshot') || snapshotDue)))) appendJsonl(p.ledger, row(status, { commit_sha, final: true }));
     return { delivery_id, status: allDone ? 'skipped_idempotent' : status, report_path: reportPath, draft_path: draft ? draftPath : null, commit_sha, stages_completed: stages, p0_slugs: res.p0_slugs };
   } catch (e) {
     try { if (stages.length) appendJsonl(p.ledger, row('failed', { commit_sha, error: e.code ?? 'ORC_UNEXPECTED' })); } catch {}
     if (e instanceof OrcError) { if (e.side_effects === 'none' && stages.length) e.side_effects = 'partial'; throw e; }
     throw new OrcError('ORC_UNEXPECTED', String(e.message), { side_effects: stages.length ? 'partial' : 'none', fix: 'Run the same deliver command again; completed stages are skipped.', recovery: 'Completed stages: ' + (stages.join(', ') || 'none') + '.' });
-  } finally {
-    if (own) lockRelease({ stateDir: state, target, token: own.token });
   }
 }
 
@@ -1356,7 +1375,7 @@ export async function runCli(argv, io = {}) {
         need(o, 'out');
         const gh = ghRunner(ghBin, { timeoutMs: intOpt(o.timeout, 60, 'timeout') * 1000 });
         const bundle = discoverOnline({ gh, terms: o.terms ? o.terms.split(/\s+/).filter(Boolean) : [], stars: o.stars ?? '20..200', laneBPool: intOpt(o['lane-b-pool'], 40, 'lane-b-pool'), maxApiCalls: intOpt(o['max-api-calls'], 180, 'max-api-calls') });
-        const merged = pinCandidates({ gh, merged: discoverMerge(bundle, { limit: intOpt(o.limit, 12, 'limit'), laneBMinShare: intOpt(o['lane-b-min-share'], 0.35, 'lane-b-min-share') }), bundle });
+        const merged = pinCandidates({ gh, bundle, mergeOptions: { limit: intOpt(o.limit, 12, 'limit'), laneBMinShare: intOpt(o['lane-b-min-share'], 0.35, 'lane-b-min-share') } });
         atomicWrite(path.resolve(o.out), JSON.stringify(merged, null, 2) + '\n', 0o644);
         if (o['bundle-out']) atomicWrite(path.resolve(o['bundle-out']), JSON.stringify(bundle, null, 2) + '\n', 0o644);
         emit(stdio, o, { out: path.resolve(o.out), candidates: merged.candidates.length, coverage_status: merged.coverage_status, lane_b_shortfall: merged.lane_b_shortfall, api_calls_used: merged.api_calls_used });
