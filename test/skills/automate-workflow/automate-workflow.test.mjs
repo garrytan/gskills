@@ -913,6 +913,498 @@ describe('automate-workflow CLI & validator', () => {
     }
   });
 
+  test('R140 Blocker B1 & Polish P1-P5: partial precheck edit, pending scripts, --force preservation, --strict FAIL line, broadened done checks, and placeholder consistency', async () => {
+    const root = makeTmp('aw-r140-');
+
+    // P5: init full template uses scripts/precheck.mjs (no <slug>/ drift)
+    const initFile = path.join(root, 'release-watcher.spec.json');
+    const initRes = await initSpec(initFile, { name: 'release-watcher', tier: 'full' });
+    expect(initRes.ok).toBe(true);
+    const initTpl = JSON.parse(fs.readFileSync(initFile, 'utf8'));
+    expect(initTpl.trigger.precheck_script).toBe('scripts/precheck.mjs');
+
+    // B1 + P5: scaffold full-tier skill -> sentinel appears ONCE (only in checkSource), no <slug>/ angle brackets in SKILL.md
+    const rwSpec = fullSpec({
+      name: 'release-watcher',
+      trigger: {
+        kind: 'condition_watcher',
+        harness: 'claude-code',
+        payload_trust: 'untrusted',
+        concurrency: 'single_flight',
+        precheck_script: 'scripts/precheck.mjs',
+        on_observation_error: 'alert',
+      },
+    });
+    const rwSpecPath = path.join(root, 'rw.spec.json');
+    fs.writeFileSync(rwSpecPath, JSON.stringify(rwSpec, null, 2));
+    const rwOut = path.join(root, 'staging');
+    const rwScaf = await scaffoldSkill(rwSpecPath, { out: rwOut });
+    expect(rwScaf.ok).toBe(true);
+    expect(rwScaf.precheck_stub_generated).toBe(true);
+    expect(rwScaf.warnings.some((w) => w.code === 'AW_WARN_PRECHECK_STUB' && w.path === 'scripts/precheck.mjs')).toBe(true);
+
+    const rwSkillMd = fs.readFileSync(path.join(rwScaf.skill_dir, 'SKILL.md'), 'utf8');
+    expect(rwSkillMd).toContain('`scripts/precheck.mjs`');
+    expect(rwSkillMd).not.toContain('<release-watcher>');
+    expect(rwSkillMd).not.toContain('<slug>');
+
+    const precheckPath = path.join(rwScaf.skill_dir, 'scripts', 'precheck.mjs');
+    const rawPrecheck = fs.readFileSync(precheckPath, 'utf8');
+    const sentinelMatches = rawPrecheck.match(/AW_PRECHECK_UNIMPLEMENTED/g) ?? [];
+    expect(sentinelMatches).toHaveLength(1);
+
+    // B1: unimplemented validate-skill error includes exact matching line number
+    const stubLineNum = rawPrecheck.split(/\r?\n/).findIndex((l) => l.includes('AW_PRECHECK_UNIMPLEMENTED')) + 1;
+    expect(stubLineNum).toBeGreaterThan(0);
+    const beforeEdit = await validateSkill(rwScaf.skill_dir);
+    expect(beforeEdit.ok).toBe(false);
+    const sentinelErr = beforeEdit.errors.find((e) => e.code === 'AW_PRECHECK_UNIMPLEMENTED');
+    expect(sentinelErr).toBeTruthy();
+    expect(sentinelErr.path).toBe('scripts/precheck.mjs:' + stubLineNum);
+    expect(sentinelErr.message).toContain('line ' + stubLineNum);
+
+    // B1: DOCUMENTED PARTIAL EDIT — replace ONLY checkSource(), leaving main() & rest of file untouched!
+    const partialEdited = rawPrecheck.replace(
+      /export async function checkSource\(\) \{[\s\S]*?\n\}/,
+      [
+        'export async function checkSource() {',
+        '  if (process.env.FORCE_FAIL === "1") {',
+        '    const err = new Error("Upstream failed with " + ["sk", "live1234567890abcdefghij"].join("-"));',
+        '    err.code = ["sk", "ant", "secretcode9876543210abcd"].join("-");',
+        '    throw err;',
+        '  }',
+        '  if (process.env.SAFE_FAIL === "1") {',
+        '    const err = new Error("missing feed");',
+        '    err.code = "ENOENT";',
+        '    throw err;',
+        '  }',
+        '  return { fire: false, message: "no new releases" };',
+        '}',
+      ].join('\n'),
+    );
+    expect(partialEdited).not.toBe(rawPrecheck);
+    expect(partialEdited).toContain('export async function main()');
+    fs.writeFileSync(precheckPath, partialEdited, { mode: 0o700 });
+
+    const afterPartialEdit = await validateSkill(rwScaf.skill_dir);
+    expect(afterPartialEdit.ok, JSON.stringify(afterPartialEdit.errors)).toBe(true);
+    expect(afterPartialEdit.errors).toEqual([]);
+    expect(lintSkillFolder(rwScaf.skill_dir).errors).toBe(0);
+
+    // Run partially-edited precheck via Node: idle exit 0, safe code preserved, Pass-3 #7 scrubs sk- & err.code!
+    const okPreRun = spawnSync('node', [precheckPath], { encoding: 'utf8' });
+    expect(okPreRun.status).toBe(0);
+    expect(JSON.parse(okPreRun.stdout).fire).toBe(false);
+
+    const safeFailRun = spawnSync('node', [precheckPath], { encoding: 'utf8', env: { ...process.env, SAFE_FAIL: '1' } });
+    expect(safeFailRun.status).toBe(1);
+    expect(JSON.parse(safeFailRun.stderr).error_code).toBe('ENOENT');
+
+    const secretFailRun = spawnSync('node', [precheckPath], { encoding: 'utf8', env: { ...process.env, FORCE_FAIL: '1' } });
+    expect(secretFailRun.status).toBe(1);
+    const secretAlert = JSON.parse(secretFailRun.stderr);
+    expect(secretAlert.error_code).toBe('OBSERVATION_ERROR');
+    expect(secretAlert.error).toContain('[REDACTED_TOKEN]');
+    expect(secretFailRun.stderr).not.toContain('live1234567890');
+    expect(secretFailRun.stderr).not.toContain('secretcode9876543210');
+
+    // P2: scaffold-skill --force preserves already-implemented (non-sentinel) scripts/precheck.mjs & still takes backup
+    const forceOut = [];
+    const forceErr = [];
+    const forceCode = await runCli(['scaffold-skill', rwSpecPath, '--out', rwOut, '--force'], {
+      stdout: (s) => forceOut.push(s),
+      stderr: (s) => forceErr.push(s),
+    });
+    expect(forceCode).toBe(0);
+    expect(forceOut.join('\n')).toContain('backup:');
+    expect(forceOut.join('\n')).toContain('preserved existing implementation');
+    expect(forceErr.join('\n')).not.toContain('AW_WARN_PRECHECK_STUB');
+    expect(fs.readFileSync(precheckPath, 'utf8')).toBe(partialEdited);
+    const valAfterForce = await validateSkill(rwScaf.skill_dir);
+    expect(valAfterForce.ok).toBe(true);
+
+    // P2: scaffold-skill --force when precheck is still a stub regenerates stub & notes backup path
+    const stubDir = path.join(root, 'stub-force');
+    const firstStub = await scaffoldSkill(rwSpecPath, { out: stubDir });
+    expect(firstStub.ok).toBe(true);
+    const secondStub = await scaffoldSkill(rwSpecPath, { out: stubDir, force: true });
+    expect(secondStub.ok).toBe(true);
+    expect(secondStub.precheck_stub_generated).toBe(true);
+    expect(secondStub.precheck_preserved).toBe(false);
+    expect(secondStub.backup_path).toContain('.aw-backups/release-watcher.bak-');
+    expect(secondStub.next_step).toContain('.aw-backups/release-watcher.bak-');
+    expect(secondStub.warnings.some((w) => w.code === 'AW_WARN_PRECHECK_STUB' && w.message.includes('.aw-backups/'))).toBe(true);
+
+    // P1: scaffold-skill downgrades broken-local-link on uncreated scripts/*.mjs to AW_WARN_PENDING_SCRIPT, while validate-skill stays strict
+    const pendingSpec = fullSpec({
+      name: 'pr-triage-pending',
+      process: {
+        steps: [
+          ...fullSpec().process.steps.slice(0, 3),
+          {
+            id: 'run-triage',
+            description: 'Run scripts/triage.mjs to classify PRs and write drafts.',
+            kind: 'deterministic_script',
+            side_effect: 'send',
+            enforcement: 'draft_only_artifact',
+            destination: 'crm-tracker',
+          },
+        ],
+      },
+      trigger: {
+        kind: 'condition_watcher',
+        harness: 'claude-code',
+        payload_trust: 'untrusted',
+        concurrency: 'single_flight',
+        precheck_script: 'scripts/precheck.mjs',
+        on_observation_error: 'alert',
+      },
+    });
+    const pendingSpecPath = path.join(root, 'pending.spec.json');
+    fs.writeFileSync(pendingSpecPath, JSON.stringify(pendingSpec, null, 2));
+    const pendingScaf = await scaffoldSkill(pendingSpecPath, { out: rwOut });
+    expect(pendingScaf.ok, JSON.stringify(pendingScaf.errors)).toBe(true);
+    expect(pendingScaf.warnings.some((w) => w.code === 'AW_WARN_PENDING_SCRIPT')).toBe(true);
+
+    // Replace precheck checkSource(), but leave scripts/triage.mjs missing -> validate-skill MUST STILL FAIL!
+    const pPrePath = path.join(pendingScaf.skill_dir, 'scripts', 'precheck.mjs');
+    fs.writeFileSync(
+      pPrePath,
+      fs.readFileSync(pPrePath, 'utf8').replace(
+        /export async function checkSource\(\) \{[\s\S]*?\n\}/,
+        'export async function checkSource() { return { fire: false }; }',
+      ),
+    );
+    const valMissingHelper = await validateSkill(pendingScaf.skill_dir);
+    expect(valMissingHelper.ok).toBe(false);
+    expect(valMissingHelper.errors.some((e) => e.code === 'AW_LINT_ERROR' && e.message.includes('broken-local-link'))).toBe(true);
+
+    // Once scripts/triage.mjs exists, validate-skill exits 0
+    fs.writeFileSync(path.join(pendingScaf.skill_dir, 'scripts', 'triage.mjs'), 'export const ok = true;\n');
+    const valWithHelper = await validateSkill(pendingScaf.skill_dir);
+    expect(valWithHelper.ok, JSON.stringify(valWithHelper.errors)).toBe(true);
+
+    // P1 safety: non-scripts/ broken link (references/missing.md) still fails scaffold-skill!
+    const badRefSpec = fullSpec({
+      name: 'bad-ref-skill',
+      process: {
+        steps: [
+          ...fullSpec().process.steps.slice(0, 3),
+          {
+            id: 'bad-ref',
+            description: 'Consult [missing guide](references/missing.md) before staging.',
+            kind: 'deterministic_script',
+            side_effect: 'send',
+            enforcement: 'draft_only_artifact',
+            destination: 'crm-tracker',
+          },
+        ],
+      },
+    });
+    const badRefPath = path.join(root, 'badref.spec.json');
+    fs.writeFileSync(badRefPath, JSON.stringify(badRefSpec, null, 2));
+    const badRefScaf = await scaffoldSkill(badRefPath, { out: rwOut });
+    expect(badRefScaf.ok).toBe(false);
+    expect(badRefScaf.errors.some((e) => e.code === 'AW_LINT_ERROR')).toBe(true);
+
+    // P3: validate-skill --strict exiting 1 on warnings prints explicit FAIL (validate-skill --strict) line
+    const strictOut = [];
+    const strictErr = [];
+    const strictCode = await runCli(['validate-skill', rwScaf.skill_dir, '--strict'], {
+      stdout: (s) => strictOut.push(s),
+      stderr: (s) => strictErr.push(s),
+      libOptions: { libDir: null, disableCanonicalLint: true },
+    });
+    expect(strictCode).toBe(1);
+    const strictErrText = strictErr.join('\n');
+    expect(strictErrText).toContain('AW_CANONICAL_LINT_UNAVAILABLE');
+    expect(strictErrText).toContain('FAIL (validate-skill --strict):');
+
+    // P4: broadened OUTBOUND_NOTIFY_DEST_RE / OUTBOUND_NOTIFY_METHOD_RE catch hollow checks without false positives
+    const hollowCases = [
+      { workflow_kind: 'action', destination: 'Slack message', read_method: 'sent' },
+      { workflow_kind: 'action', destination: 'email outbox', read_method: 'check that the send call returned 200' },
+      { workflow_kind: 'action', destination: 'crm-tracker', read_method: 'check that the send call returned 200' },
+      { workflow_kind: 'action', destination: 'crm-tracker', read_method: 'sent' },
+      { workflow_kind: 'digest_or_alert', destination: 'Slack message', read_method: 'sent' },
+      { workflow_kind: 'digest_or_alert', destination: 'email outbox', read_method: 'check that the send call returned 200' },
+    ];
+    for (const hc of hollowCases) {
+      const r = await validateSpec(
+        lightSpec({
+          workflow_kind: hc.workflow_kind,
+          tacit_knowledge: {
+            done_criteria: { destination: hc.destination, read_method: hc.read_method, expected: 'delivered' },
+          },
+        }),
+      );
+      expect(r.ok, JSON.stringify(hc)).toBe(false);
+      expect(r.errors.some((e) => e.code === 'AW_DONE_CRITERIA_INVALID'), JSON.stringify(hc)).toBe(true);
+    }
+
+    const genuineCases = [
+      { workflow_kind: 'action', destination: 'GitHub tracking thread', read_method: 'Read back thread state and verify summary table matches.' },
+      { workflow_kind: 'action', destination: 'Orders sheet row', read_method: 'Fetch updated row by order_id (HTTP 200) and verify status column is paid.' },
+      { workflow_kind: 'action', destination: 'Jira ticket', read_method: 'Query Jira ticket state by ticket_id and verify status equals resolved.' },
+      { workflow_kind: 'digest_or_alert', destination: 'Slack message', read_method: 'Read back Slack thread state by thread_ts and verify digest message_id.' },
+    ];
+    for (const gc of genuineCases) {
+      const r = await validateSpec(
+        lightSpec({
+          workflow_kind: gc.workflow_kind,
+          tacit_knowledge: {
+            done_criteria: { destination: gc.destination, read_method: gc.read_method, expected: 'state verified' },
+          },
+        }),
+      );
+      expect(r.ok, JSON.stringify({ gc, errors: r.errors })).toBe(true);
+    }
+  });
+
+  test('Astra Pass-3 hardening (#1-#12): symlinked .aw-backups, contradictory isolated_reader, non-MCP guard, os-cron harness_approval, loadCheck fallback, Stage 1/2 drift, UTF-16 privacy, empty/promise fail-open, polling_justification, null steps, POSIX cron DOM-OR-DOW', async () => {
+    const root = makeTmp('aw-pass3-');
+
+    // #1: reject pre-existing symlinked .aw-backups directory in --force swap
+    const symParent = path.join(root, 'sym-force');
+    const outsideVictim = path.join(root, 'outside-victim');
+    fs.mkdirSync(symParent, { recursive: true });
+    fs.mkdirSync(outsideVictim, { recursive: true });
+    const lightPath = path.join(root, 'light.spec.json');
+    fs.writeFileSync(lightPath, JSON.stringify(lightSpec(), null, 2));
+    const firstLight = await scaffoldSkill(lightPath, { out: symParent });
+    expect(firstLight.ok).toBe(true);
+    fs.symlinkSync(outsideVictim, path.join(symParent, '.aw-backups'));
+    const symBackupsRes = await scaffoldSkill(lightPath, { out: symParent, force: true });
+    expect(symBackupsRes.ok).toBe(false);
+    expect(symBackupsRes.code).toBe('AW_PATH_UNSAFE');
+    expect(symBackupsRes.side_effects).toBe('none');
+    expect(fs.readdirSync(outsideVictim)).toEqual([]);
+
+    // #2: reject contradictory zero_side_effect_tools: true + non-empty allowed_side_effect_tools on isolated_reader
+    const contradictoryReader = await validateSpec(
+      fullSpec({
+        process: {
+          steps: fullSpec().process.steps.map((s) =>
+            s.id === 'read-inbound'
+              ? { ...s, zero_side_effect_tools: true, allowed_side_effect_tools: ['send_email'] }
+              : s,
+          ),
+        },
+      }),
+    );
+    expect(contradictoryReader.ok).toBe(false);
+    expect(contradictoryReader.errors.some((e) => e.code === 'AW_UNTRUSTED_PAYLOAD')).toBe(true);
+
+    // #3: reject guard_mcp_tool on non-MCP deterministic_script (exec) steps even on interactive claude-code + manual
+    const guardExec = await validateSpec(
+      fullSpec({
+        trigger: { ...fullSpec().trigger, harness: 'claude-code', kind: 'manual' },
+        process: {
+          steps: fullSpec().process.steps.map((s) =>
+            s.side_effect === 'send' ? { ...s, kind: 'deterministic_script', enforcement: 'guard_mcp_tool' } : s,
+          ),
+        },
+      }),
+    );
+    expect(guardExec.ok).toBe(false);
+    expect(guardExec.errors.some((e) => e.code === 'AW_STAGE2_UNGUARDED_SEND')).toBe(true);
+
+    // Contrast: guard_mcp_tool on llm_judgment + interactive claude-code + manual passes
+    const guardLlm = await validateSpec(
+      fullSpec({
+        trigger: { ...fullSpec().trigger, harness: 'claude-code', kind: 'manual' },
+        process: {
+          steps: fullSpec().process.steps.map((s) =>
+            s.side_effect === 'send' ? { ...s, kind: 'llm_judgment', enforcement: 'guard_mcp_tool' } : s,
+          ),
+        },
+      }),
+    );
+    expect(guardLlm.ok, JSON.stringify(guardLlm.errors)).toBe(true);
+
+    // #4: reject harness_approval on os-cron (and headless) even when trigger.kind === 'manual'
+    for (const nonInteractiveHarness of ['os-cron', 'headless']) {
+      const badApproval = await validateSpec(
+        fullSpec({
+          trigger: { ...fullSpec().trigger, harness: nonInteractiveHarness, kind: 'manual' },
+          process: {
+            steps: fullSpec().process.steps.map((s) =>
+              s.side_effect === 'send' ? { ...s, enforcement: 'harness_approval' } : s,
+            ),
+          },
+        }),
+      );
+      expect(badApproval.ok, nonInteractiveHarness).toBe(false);
+      expect(badApproval.errors.some((e) => e.code === 'AW_STAGE2_UNGUARDED_SEND'), nonInteractiveHarness).toBe(true);
+    }
+
+    // #5: partial-install portable fallback passes { path, kind, size } entries to loadCheck.checkSkill without crashing
+    const realLibs = await loadCanonicalLibs();
+    expect(typeof realLibs.loadCheck?.checkSkill).toBe('function');
+    const partialOk = await validateSkill(firstLight.skill_dir, { libs: realLibs, disableCanonicalLint: true });
+    expect(partialOk.ok, JSON.stringify(partialOk.errors)).toBe(true);
+    expect(partialOk.canonical_lint).toBe('unavailable');
+
+    const badLoadDir = path.join(root, 'bad-load-check');
+    fs.mkdirSync(badLoadDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(badLoadDir, 'SKILL.md'),
+      '---\nname: bad-load-check\nversion: 1.0.0\ndescription: "Skill with refused hooks frontmatter key for partial fallback."\nhooks: true\ntriggers:\n  - "test refused hooks"\n---\n# bad-load-check\n',
+    );
+    const partialRefused = await validateSkill(badLoadDir, { libs: realLibs, disableCanonicalLint: true });
+    expect(partialRefused.ok).toBe(false);
+    expect(partialRefused.errors.some((e) => e.message.includes('b/frontmatter-refused-key'))).toBe(true);
+
+    // #6: Stage 1 vs Stage 2 SKILL.md boundary cross-check catches stale demoted (Stage 2 -> 1) and promoted (Stage 1 -> 2) specs
+    const stageOut = path.join(root, 'stage-drift');
+    const s2Path = path.join(root, 's2.spec.json');
+    fs.writeFileSync(s2Path, JSON.stringify(fullSpec({ name: 'stage-drift-check', graduation: { current_stage: 2 } }), null, 2));
+    const s2Scaf = await scaffoldSkill(s2Path, { out: stageOut });
+    expect(s2Scaf.ok).toBe(true);
+    const s2Pre = path.join(s2Scaf.skill_dir, 'scripts', 'precheck.mjs');
+    fs.writeFileSync(
+      s2Pre,
+      fs.readFileSync(s2Pre, 'utf8').replace(
+        /export async function checkSource\(\) \{[\s\S]*?\n\}/,
+        'export async function checkSource() { return { fire: false }; }',
+      ),
+    );
+    // Demote bundled spec from Stage 2 -> Stage 1 while leaving Stage 2 SKILL.md stale
+    const demotedSpec = fullSpec({ name: 'stage-drift-check', graduation: { current_stage: 1 } });
+    fs.writeFileSync(path.join(s2Scaf.skill_dir, 'automation-spec.json'), JSON.stringify(demotedSpec, null, 2));
+    const demotedRes = await validateSkill(s2Scaf.skill_dir);
+    expect(demotedRes.ok).toBe(false);
+    expect(demotedRes.errors.some((e) => e.code === 'AW_MISSING_BOUNDARY')).toBe(true);
+
+    // Reverse: scaffold at Stage 1, then promote bundled spec to Stage 2 while leaving Stage 1 SKILL.md stale
+    const s1Path = path.join(root, 's1.spec.json');
+    fs.writeFileSync(s1Path, JSON.stringify(fullSpec({ name: 'stage-promote-check', graduation: { current_stage: 1 } }), null, 2));
+    const s1Scaf = await scaffoldSkill(s1Path, { out: stageOut });
+    expect(s1Scaf.ok).toBe(true);
+    const s1Pre = path.join(s1Scaf.skill_dir, 'scripts', 'precheck.mjs');
+    fs.writeFileSync(
+      s1Pre,
+      fs.readFileSync(s1Pre, 'utf8').replace(
+        /export async function checkSource\(\) \{[\s\S]*?\n\}/,
+        'export async function checkSource() { return { fire: false }; }',
+      ),
+    );
+    const promotedSpec = fullSpec({ name: 'stage-promote-check', graduation: { current_stage: 2 } });
+    fs.writeFileSync(path.join(s1Scaf.skill_dir, 'automation-spec.json'), JSON.stringify(promotedSpec, null, 2));
+    const promotedRes = await validateSkill(s1Scaf.skill_dir);
+    expect(promotedRes.ok).toBe(false);
+    expect(promotedRes.errors.some((e) => e.code === 'AW_MISSING_BOUNDARY')).toBe(true);
+
+    // #7: runConditionWatcher scrubs standalone sk- tokens AND err.code / err.name
+    const syntheticSk = ['sk', 'live9876543210abcdefghij'].join('-');
+    const watchAlert = await runConditionWatcher(async () => {
+      const e = new Error('Auth failed for key ' + syntheticSk);
+      e.code = syntheticSk;
+      throw e;
+    });
+    expect(watchAlert.ok).toBe(false);
+    expect(watchAlert.error_code).toBe('OBSERVATION_ERROR');
+    expect(watchAlert.error).toContain('[REDACTED_TOKEN]');
+    expect(watchAlert.error).not.toContain(syntheticSk);
+
+    // #8: standalone privacy fallback (without canonical privacy-check.mjs) decodes UTF-16LE and UTF-16BE
+    const noLibs = { baseLibDir: null, contentPolicy: null, privacyCheck: null, loadCheck: null, canonicalLibsLoaded: false };
+    const utf16Secret = 'key=' + ['sk', 'ant', 'utf16secret1234567890abcdef'].join('-') + '\n';
+    const utf16LeWithBom = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(utf16Secret, 'utf16le')]);
+    const utf16LeNoBom = Buffer.from(utf16Secret, 'utf16le');
+    const leBytes = Buffer.from(utf16Secret, 'utf16le');
+    const beBytes = Buffer.allocUnsafe(leBytes.length);
+    for (let i = 0; i < leBytes.length; i += 2) {
+      beBytes[i] = leBytes[i + 1];
+      beBytes[i + 1] = leBytes[i];
+    }
+    const utf16BeWithBom = Buffer.concat([Buffer.from([0xfe, 0xff]), beBytes]);
+
+    for (const [label, buf] of [
+      ['utf16le-bom', utf16LeWithBom],
+      ['utf16le-nobom', utf16LeNoBom],
+      ['utf16be-bom', utf16BeWithBom],
+      ['utf16be-nobom', beBytes],
+    ]) {
+      const uDir = path.join(root, 'u16-' + label);
+      fs.cpSync(firstLight.skill_dir, uDir, { recursive: true });
+      fs.writeFileSync(path.join(uDir, 'notes.txt'), buf);
+      const uVal = await validateSkill(uDir, { libs: noLibs, disableCanonicalLint: true });
+      expect(uVal.ok, label).toBe(false);
+      expect(uVal.errors.some((e) => e.code === 'AW_SECRET_FOUND'), label).toBe(true);
+    }
+
+    // #9: reject empty/comment-only precheck scripts & promise .catch(() => ({ fire: false })) / .then(ok, () => ({ fire: false }))
+    const preCases = [
+      { label: 'empty', code: 'AW_PRECHECK_UNIMPLEMENTED', src: '' },
+      { label: 'comment-only', code: 'AW_PRECHECK_UNIMPLEMENTED', src: '#!/usr/bin/env node\n// nothing here\n/* empty */\n' },
+      { label: 'promise-catch-arrow', code: 'AW_WATCHER_FAIL_OPEN', src: 'export async function main(){ return checkSource().catch(() => ({ fire: false })); }\n' },
+      { label: 'promise-catch-quoted', code: 'AW_WATCHER_FAIL_OPEN', src: 'export async function main(){ return checkSource().catch((e) => ({ "fire": false })); }\n' },
+      { label: 'promise-then-reject', code: 'AW_WATCHER_FAIL_OPEN', src: 'export async function main(){ return checkSource().then((r) => r, () => ({ fire: false })); }\n' },
+      { label: 'catch-comment-brace', code: 'AW_WATCHER_FAIL_OPEN', src: 'try { run(); } catch (e) { // bypass }\n return { fire: false }; }\n' },
+    ];
+    for (const pc of preCases) {
+      const pDir = path.join(root, 'pre-' + pc.label);
+      fs.cpSync(s2Scaf.skill_dir, pDir, { recursive: true });
+      fs.writeFileSync(path.join(pDir, 'automation-spec.json'), JSON.stringify(fullSpec({ name: 'stage-drift-check', graduation: { current_stage: 2 } }), null, 2));
+      fs.writeFileSync(path.join(pDir, 'scripts', 'precheck.mjs'), pc.src);
+      const pVal = await validateSkill(pDir);
+      expect(pVal.ok, pc.label).toBe(false);
+      expect(pVal.errors.some((e) => e.code === pc.code), JSON.stringify({ pc: pc.label, errors: pVal.errors })).toBe(true);
+    }
+
+    // #10: honor polling_justification in shouldGeneratePrecheck (sub-hourly llm_judgment without precheck stub)
+    const justSpec = lightSpec({
+      name: 'live-triage-justified',
+      trigger: {
+        kind: 'schedule',
+        harness: 'claude-code',
+        payload_trust: 'trusted',
+        schedule_expr: '*/15 * * * *',
+        polling_justification: 'Live incident window requires 15-minute LLM synthesis with bounded local notes.',
+      },
+    });
+    const justPath = path.join(root, 'justified.spec.json');
+    fs.writeFileSync(justPath, JSON.stringify(justSpec, null, 2));
+    const justScaf = await scaffoldSkill(justPath, { out: root });
+    expect(justScaf.ok, JSON.stringify(justScaf.errors)).toBe(true);
+    expect(justScaf.precheck_stub_generated).toBe(false);
+    expect(fs.existsSync(path.join(justScaf.skill_dir, 'scripts', 'precheck.mjs'))).toBe(false);
+    const justVal = await validateSkill(justScaf.skill_dir);
+    expect(justVal.ok, JSON.stringify(justVal.errors)).toBe(true);
+
+    // #11: malformed bundled spec with process.steps: [null] returns AW_STEPS_INVALID (exit 1), NEVER AW_UNEXPECTED (exit 3)
+    const nullStepDir = path.join(root, 'null-step-skill');
+    fs.cpSync(firstLight.skill_dir, nullStepDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(nullStepDir, 'automation-spec.json'),
+      JSON.stringify(fullSpec({ name: 'weekly-notes-digest', process: { steps: [null] } }), null, 2),
+    );
+    const nullStepOut = [];
+    const nullStepErr = [];
+    const nullStepCode = await runCli(['validate-skill', nullStepDir, '--json'], {
+      stdout: (s) => nullStepOut.push(s),
+      stderr: (s) => nullStepErr.push(s),
+    });
+    expect(nullStepCode).toBe(1);
+    const nullStepJson = JSON.parse(nullStepOut.join('\n'));
+    expect(nullStepJson.ok).toBe(false);
+    expect(nullStepJson.code).not.toBe('AW_UNEXPECTED');
+    expect(nullStepJson.errors.some((e) => e.code === 'AW_STEPS_INVALID')).toBe(true);
+
+    // #12: POSIX DOM-OR-DOW semantics in cron validator
+    expect(parseCronMinInterval('0 9 31 2 mon')).toBe(1440);
+    expect(parseCronMinInterval('0 9 31 2 1-5')).toBe(1440);
+    expect(parseCronMinInterval('*/15 * 31 2 mon')).toBe(15);
+    expect(parseCronMinInterval('0 9 31 2 *')).toBeNull();
+    const domOrDowSpec = await validateSpec(
+      lightSpec({
+        trigger: { kind: 'schedule', harness: 'claude-code', payload_trust: 'trusted', schedule_expr: '0 9 31 2 mon' },
+      }),
+    );
+    expect(domOrDowSpec.ok, JSON.stringify(domOrDowSpec.errors)).toBe(true);
+  });
+
   test('Item 11: standalone (63) and full-catalog (127) discovery via resolveSkills hits >=80% positive activation and 0 neighbor hijack', async () => {
     const resolverMod = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const { buildSkillIndex, catalogStatus, resolveSkills } = resolverMod;
