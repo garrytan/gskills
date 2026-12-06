@@ -639,7 +639,7 @@ describe('oss-radar-compendium: delivery', () => {
     expect(deliver({ ...k, outDir: out, commitReport: true }).status).toBe('skipped_idempotent');
   });
 
-  test('a crash after the ledger row leaves the snapshot behind, and next week does not treat the run as unchanged', () => {
+  test('a crash after the ledger entry leaves the snapshot behind, and next week does not treat the run as unchanged', () => {
     const dir = testDir('radar-crash');
     const k = deliveryKit(dir, { mode: 'single-repo', workers: [worker(GEM)] });
     const p = statePaths(k.stateDir, k.target);

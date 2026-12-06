@@ -176,7 +176,7 @@ must pass the privacy scan.
 
 `delivery_id` is the first 16 hex of
 `sha256(target, iso_week, date, adapter, content sha256, recipient)`. Write
-order: report, optional commit, optional draft, ledger row, snapshot (last).
+order: report, optional commit, optional draft, ledger entry, snapshot (last).
 Each row records `stages_completed`. Status values: `written`,
 `committed`, `draft_written`, `skipped_idempotent` (every stage already
 done), `failed`. Every refusal check runs before `--dry-run` returns, so a
