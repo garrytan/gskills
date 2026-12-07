@@ -21,9 +21,8 @@ import {
   upsertGrokOpenRouterConfig,
 } from './scenarios.mjs';
 import {
-  assertRedacted,
+  assertContainedNoSymlinks,
   collectSecretsFromEnv,
-  redactText,
   sha256Hex,
   STANDARD_SECRET_ENV_NAMES,
   verifyAutomateWorkflow,
@@ -35,6 +34,18 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(HERE, '..', '..');
 const DEFAULT_DOCKER_IMAGE = 'gskills-harness-proof:local';
 const ESTIMATED_TURN_RESERVE_USD = 0.25;
+const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024; // 16 MiB per stream
+
+const DOCKER_CLIENT_RESERVED_KEYS = new Set([
+  'PATH',
+  'HOME',
+  'DOCKER_HOST',
+  'DOCKER_CONTEXT',
+  'DOCKER_CONFIG',
+  'DOCKER_TLS_VERIFY',
+  'DOCKER_CERT_PATH',
+  'XDG_RUNTIME_DIR',
+]);
 
 // Conservative token pricing estimates used ONLY when a harness reports token
 // usage without a provider-settled USD total (labeled cost_status = "estimated").
@@ -61,7 +72,7 @@ Options:
   --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.20)
   --codex-hook-trust bypass|default Codex hook approval mode in --live (default: bypass)
   --model <harness>=<id>            Override model for one harness (repeatable)
-  --max-turns <n>                   Per-trial turn/step cap (default: 12)
+  --max-turns <n>                   Per-trial turn/step cap (default: 12; note: codex exec has no native turn cap)
   --timeout <seconds>               Per-turn timeout in seconds (default: 300)
   --max-budget-usd <usd>            Total live spend ceiling in USD (default: 2.00)
   --hard-cap                        Skip live harnesses without native dollar caps (keeps Claude only)
@@ -251,11 +262,52 @@ export function buildSandboxEnv(sandboxRoot, {
   return env;
 }
 
-export function initSandboxDirs(sandboxRoot, { worldWritable = false } = {}) {
+export function buildDockerClientEnv(callerEnv = process.env) {
+  const out = {
+    PATH: callerEnv.PATH || '/usr/local/bin:/usr/bin:/bin',
+    HOME: callerEnv.HOME || os.homedir(),
+  };
+  for (const k of ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH', 'XDG_RUNTIME_DIR']) {
+    if (typeof callerEnv[k] === 'string' && callerEnv[k]) out[k] = callerEnv[k];
+  }
+  return out;
+}
+
+function resolveContainerUser() {
+  if (process.platform === 'linux' && typeof process.getuid === 'function' && typeof process.getgid === 'function') {
+    const uid = process.getuid();
+    const gid = process.getgid();
+    if (uid > 0) return `${uid}:${gid}`;
+  }
+  return '10001:10001';
+}
+
+function shouldChownRunner(useDocker) {
+  return Boolean(
+    useDocker &&
+    process.platform === 'linux' &&
+    typeof process.getuid === 'function' &&
+    process.getuid() === 0 &&
+    resolveContainerUser() === '10001:10001',
+  );
+}
+
+// Always private 0700 (never 0777). When Linux root runs Docker as UID 10001,
+// chowns private dirs to 10001:10001 instead of making them world-writable.
+export function secureSandboxDir(dir, { chownRunner = false } = {}) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dir, 0o700); } catch {}
+  if (chownRunner) {
+    try { fs.chownSync(dir, 10001, 10001); } catch {}
+  }
+}
+
+export function initSandboxDirs(sandboxRoot, { chownRunner = false } = {}) {
   const dirs = [
     sandboxRoot,
     path.join(sandboxRoot, '.config'),
     path.join(sandboxRoot, '.config', 'muse'),
+    path.join(sandboxRoot, '.local'),
     path.join(sandboxRoot, '.local', 'share'),
     path.join(sandboxRoot, '.local', 'share', 'muse'),
     path.join(sandboxRoot, '.cache'),
@@ -267,22 +319,32 @@ export function initSandboxDirs(sandboxRoot, { worldWritable = false } = {}) {
     path.join(sandboxRoot, 'trials'),
   ];
   for (const d of dirs) {
-    fs.mkdirSync(d, { recursive: true });
-    if (worldWritable) {
-      try { fs.chmodSync(d, 0o777); } catch {}
-    }
+    secureSandboxDir(d, { chownRunner });
   }
 }
 
+// Safely unlinks transient auth files strictly inside sandboxRoot without
+// following any symlink component (never allows a container-planted symlink to
+// unlink a host file outside the disposable sandbox).
 export function scrubTransientAuth(sandboxRoot) {
-  const targets = [
-    path.join(sandboxRoot, '.codex', 'auth.json'),
-    path.join(sandboxRoot, '.grok', 'auth.json'),
-    path.join(sandboxRoot, '.config', 'muse', 'auth.json'),
-    path.join(sandboxRoot, '.claude', '.credentials.json'),
+  const relTargets = [
+    path.join('.codex', 'auth.json'),
+    path.join('.grok', 'auth.json'),
+    path.join('.config', 'muse', 'auth.json'),
+    path.join('.claude', '.credentials.json'),
   ];
-  for (const t of targets) {
-    try { fs.rmSync(t, { force: true }); } catch {}
+  for (const rel of relTargets) {
+    try {
+      const chk = assertContainedNoSymlinks(sandboxRoot, rel);
+      if (chk.exists) {
+        const st = fs.lstatSync(chk.path);
+        if (st.isFile() && !st.isSymbolicLink()) {
+          fs.unlinkSync(chk.path);
+        }
+      }
+    } catch {
+      // Refused symlink or already removed — never traverse outside sandboxRoot
+    }
   }
 }
 
@@ -306,11 +368,12 @@ function cleanVersionLine(raw) {
 export function checkDockerAvailable(image = DEFAULT_DOCKER_IMAGE, env = process.env) {
   const dockerBin = whichBin('docker', env.PATH);
   if (!dockerBin) return { available: false, imageReady: false, reason: 'docker binary not found on PATH' };
+  const clientEnv = buildDockerClientEnv(env);
   const info = spawnSync(dockerBin, ['info', '--format', '{{.ServerVersion}}'], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 10_000,
-    env: { PATH: env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: env.HOME || os.homedir(), DOCKER_HOST: env.DOCKER_HOST || '' },
+    env: clientEnv,
   });
   if (info.status !== 0) {
     return { available: false, imageReady: false, reason: (info.stderr || info.stdout || 'docker daemon unreachable').trim().slice(0, 200) };
@@ -319,7 +382,7 @@ export function checkDockerAvailable(image = DEFAULT_DOCKER_IMAGE, env = process
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 10_000,
-    env: { PATH: env.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: env.HOME || os.homedir(), DOCKER_HOST: env.DOCKER_HOST || '' },
+    env: clientEnv,
   });
   return {
     available: true,
@@ -329,13 +392,16 @@ export function checkDockerAvailable(image = DEFAULT_DOCKER_IMAGE, env = process
   };
 }
 
-// Spawns a child with closed stdin (unless stdinText is provided) and kills
-// the entire process group on timeout.
+// Spawns a child with closed stdin (unless stdinText is provided), caps stdout
+// and stderr at maxOutputBytes (preventing OOM from noisy tools), kills the
+// entire process group on timeout, overflow, or external cancel signal.
 export function runProcessWithTimeout(cmd, args, {
   cwd,
   env,
   timeoutMs = 300_000,
   stdinText = null,
+  maxOutputBytes = DEFAULT_MAX_OUTPUT_BYTES,
+  cancelHooks = null,
 } = {}) {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -346,13 +412,14 @@ export function runProcessWithTimeout(cmd, args, {
       stdio: [stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
 
-    let stdout = '';
-    let stderr = '';
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let timedOut = false;
+    let outputOverflow = false;
+    let cancelled = false;
     let settled = false;
-
-    child.stdout?.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
-    child.stderr?.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
 
     const killTree = () => {
       if (child.pid) {
@@ -361,6 +428,40 @@ export function runProcessWithTimeout(cmd, args, {
         }
       }
     };
+
+    const onCancel = () => {
+      cancelled = true;
+      killTree();
+    };
+    if (cancelHooks) cancelHooks.add(onCancel);
+
+    child.stdout?.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (stdoutBytes + buf.length > maxOutputBytes) {
+        const keep = Math.max(0, maxOutputBytes - stdoutBytes);
+        if (keep > 0) stdoutChunks.push(buf.subarray(0, keep));
+        stdoutBytes = maxOutputBytes;
+        outputOverflow = true;
+        killTree();
+        return;
+      }
+      stdoutChunks.push(buf);
+      stdoutBytes += buf.length;
+    });
+
+    child.stderr?.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (stderrBytes + buf.length > maxOutputBytes) {
+        const keep = Math.max(0, maxOutputBytes - stderrBytes);
+        if (keep > 0) stderrChunks.push(buf.subarray(0, keep));
+        stderrBytes = maxOutputBytes;
+        outputOverflow = true;
+        killTree();
+        return;
+      }
+      stderrChunks.push(buf);
+      stderrBytes += buf.length;
+    });
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -371,13 +472,16 @@ export function runProcessWithTimeout(cmd, args, {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (cancelHooks) cancelHooks.delete(onCancel);
       resolve({
-        status: error ? -1 : (status ?? (timedOut ? 124 : 1)),
+        status: error ? -1 : (outputOverflow ? 137 : (status ?? (timedOut ? 124 : 1))),
         signal,
         timedOut,
+        outputOverflow,
+        cancelled,
         error,
-        stdout,
-        stderr,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
         durationMs: Date.now() - start,
       });
     };
@@ -397,33 +501,25 @@ function forceRemoveContainer(dockerBin, containerName, callerEnv) {
     spawnSync(dockerBin, ['rm', '-f', containerName], {
       stdio: ['ignore', 'ignore', 'ignore'],
       timeout: 15_000,
-      env: { PATH: callerEnv.PATH || '/usr/local/bin:/usr/bin:/bin', HOME: callerEnv.HOME || os.homedir(), DOCKER_HOST: callerEnv.DOCKER_HOST || '' },
+      env: buildDockerClientEnv(callerEnv),
     });
   } catch {}
 }
 
-// Runs a command inside a named non-root Docker container and ALWAYS executes
-// "docker rm -f <name>" on exit, timeout, or signal so containers never leak.
-function resolveContainerUser() {
-  if (process.platform === 'linux' && typeof process.getuid === 'function' && typeof process.getgid === 'function') {
-    const uid = process.getuid();
-    const gid = process.getgid();
-    if (uid > 0) return `${uid}:${gid}`;
-  }
-  return '10001:10001';
-}
-
-async function runDockerStep({
-  dockerBin,
+// Builds docker run argv & host client env cleanly separated:
+// - Host docker client env keeps caller HOME/PATH/DOCKER_CONTEXT/DOCKER_CONFIG intact.
+// - Non-secret container vars pass as "-e KEY=VALUE" (never clobbering host docker client env).
+// - Secret provider keys (extraEnv) pass as bare "-e KEY" + spawnEnv[KEY] so secret values
+//   NEVER appear in docker argv and never overwrite host Docker client variables.
+export function buildDockerRunSpec({
   image,
   containerName,
   sandboxHostDir,
-  repoRoot = null, // MUST stay null for live LLM turns (Round-2 Guardrail #5)
+  repoRoot = null,
   workdir = '/proof-home',
   command,
   extraEnv = {},
   stdinText = null,
-  timeoutMs = 300_000,
   callerEnv = process.env,
 }) {
   const args = [
@@ -439,39 +535,109 @@ async function runDockerStep({
   }
   if (stdinText !== null) args.push('-i');
 
-  const containerEnv = buildSandboxEnv('/proof-home', {
+  const baseContainerEnv = buildSandboxEnv('/proof-home', {
     basePath: '/opt/muse:/usr/local/bin:/usr/bin:/bin',
-    extraEnv,
   });
-  const spawnEnv = {
-    PATH: callerEnv.PATH || '/usr/local/bin:/usr/bin:/bin',
-    HOME: callerEnv.HOME || os.homedir(),
-  };
-  if (callerEnv.DOCKER_HOST) spawnEnv.DOCKER_HOST = callerEnv.DOCKER_HOST;
+  const spawnEnv = buildDockerClientEnv(callerEnv);
 
-  for (const [k, v] of Object.entries(containerEnv)) {
-    // Pass values via spawnEnv + bare "-e KEY" so secret values NEVER appear in docker argv
+  for (const [k, v] of Object.entries(baseContainerEnv)) {
+    args.push('-e', `${k}=${v}`);
+  }
+
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (typeof v !== 'string') continue;
+    if (DOCKER_CLIENT_RESERVED_KEYS.has(k)) {
+      throw new HarnessProofError('HP_INTERNAL', `Refusing to pass Docker client env var "${k}" via secret extraEnv.`);
+    }
     args.push('-e', k);
     spawnEnv[k] = v;
   }
 
   args.push(image, ...command);
+  return { args, spawnEnv };
+}
 
-  const onSig = () => forceRemoveContainer(dockerBin, containerName, callerEnv);
-  process.once('SIGINT', onSig);
-  process.once('SIGTERM', onSig);
+// Runs a command inside a named non-root Docker container and ALWAYS executes
+// "docker rm -f <name>" on exit, timeout, or signal so containers never leak.
+async function runDockerStep({
+  dockerBin,
+  image,
+  containerName,
+  sandboxHostDir,
+  repoRoot = null, // MUST stay null for live LLM turns (Round-2 Guardrail #5)
+  workdir = '/proof-home',
+  command,
+  extraEnv = {},
+  stdinText = null,
+  timeoutMs = 300_000,
+  callerEnv = process.env,
+  cancelHooks = null,
+}) {
+  const { args, spawnEnv } = buildDockerRunSpec({
+    image,
+    containerName,
+    sandboxHostDir,
+    repoRoot,
+    workdir,
+    command,
+    extraEnv,
+    stdinText,
+    callerEnv,
+  });
+
+  const onCancel = () => forceRemoveContainer(dockerBin, containerName, callerEnv);
+  if (cancelHooks) cancelHooks.add(onCancel);
   try {
-    const res = await runProcessWithTimeout(dockerBin, args, {
+    return await runProcessWithTimeout(dockerBin, args, {
       env: spawnEnv,
       timeoutMs,
       stdinText,
+      cancelHooks,
     });
-    return res;
   } finally {
-    process.removeListener('SIGINT', onSig);
-    process.removeListener('SIGTERM', onSig);
+    if (cancelHooks) cancelHooks.delete(onCancel);
     forceRemoveContainer(dockerBin, containerName, callerEnv);
   }
+}
+
+// Builds explicit status-checked shell probe lines so a missing CLI emits
+// "<harness>=MISSING" on its own line and never merges with the next harness.
+export function buildDockerVersionProbeScript(requestedList) {
+  return requestedList
+    .map((h) => {
+      const bin = HARNESS_META[h].bin;
+      return `v=$(${bin} --version 2>/dev/null); s=$?; if [ $s -eq 0 ] && [ -n "$v" ]; then printf '%s=OK:%s\n' ${shellEscape(h)} "$(printf '%s\n' "$v" | head -n 1)"; else printf '%s=MISSING\n' ${shellEscape(h)}; fi`;
+    })
+    .join('; ');
+}
+
+export function parseDockerVersionProbeOutput(stdout, requestedList) {
+  const detected = {};
+  const missing = [];
+  const byHarness = new Map();
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const h = line.slice(0, eq).trim();
+    const rest = line.slice(eq + 1).trim();
+    byHarness.set(h, rest);
+  }
+  for (const h of requestedList) {
+    const rec = byHarness.get(h);
+    if (rec && rec.startsWith('OK:')) {
+      const ver = rec.slice(3).trim();
+      if (ver) {
+        detected[h] = { bin: HARNESS_META[h].bin, version: cleanVersionLine(ver) };
+        continue;
+      }
+    }
+    missing.push({
+      harness: h,
+      code: 'HP_HARNESS_MISSING',
+      reason: `${HARNESS_META[h]?.bin || h} missing or failed --version in container`,
+    });
+  }
+  return { detected, missing };
 }
 
 export function detectHostHarnesses(requested, env = process.env) {
@@ -525,12 +691,20 @@ export function detectHostHarnesses(requested, env = process.env) {
 
 function getRepoCommit(repoRoot, sandboxTmp, env = process.env) {
   try {
-    return execFileSync('git', ['-C', repoRoot, 'rev-parse', '--short=12', 'HEAD'], {
+    const gitEnv = buildSandboxEnv(sandboxTmp, { basePath: env.PATH || '' });
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', '--short=12', 'HEAD'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5_000,
-      env: buildSandboxEnv(sandboxTmp, { basePath: env.PATH || '' }),
+      env: gitEnv,
     }).trim();
+    const porcelain = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5_000,
+      env: gitEnv,
+    }).trim();
+    return porcelain ? `${sha}-dirty` : sha;
   } catch {
     return 'unknown';
   }
@@ -562,71 +736,177 @@ function shellEscape(s) {
   return "'" + String(s).replace(/'/g, "'\\''") + "'";
 }
 
+function safeReadContainedText(rootDir, relPath) {
+  try {
+    const chk = assertContainedNoSymlinks(rootDir, relPath);
+    if (!chk.exists) return null;
+    const st = fs.lstatSync(chk.path);
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    return fs.readFileSync(chk.path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function readInstalledQrScript(sandboxRoot, harness) {
-  if (harness === 'claude-code') {
-    return path.join(sandboxRoot, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs');
-  }
-  if (harness === 'codex') {
-    return path.join(sandboxRoot, '.gskills', 'skills', 'qr-code', 'scripts', 'qr.mjs');
-  }
+  const defaultPath = harness === 'claude-code'
+    ? path.join(sandboxRoot, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
+    : harness === 'grok'
+      ? path.join(sandboxRoot, '.gskills', 'plugins', 'grok', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
+      : harness === 'muse'
+        ? path.join(sandboxRoot, '.gskills', 'plugins', 'muse', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
+        : path.join(sandboxRoot, '.gskills', 'skills', 'qr-code', 'scripts', 'qr.mjs');
+
   if (harness === 'grok') {
-    const regPath = path.join(sandboxRoot, '.grok', 'installed-plugins', 'registry.json');
-    try {
-      const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-      const entry = Array.isArray(reg.plugins)
-        ? reg.plugins.find((p) => p.name === 'gsk')
-        : reg.plugins?.gsk || reg.gsk;
-      const instPath = entry?.installed_path || entry?.installPath || entry?.path;
-      if (instPath) {
-        const mapped = instPath.startsWith('/proof-home/')
-          ? path.join(sandboxRoot, instPath.slice('/proof-home/'.length))
-          : instPath;
-        const cand = path.join(mapped, 'skills', 'qr-code', 'scripts', 'qr.mjs');
-        if (fs.existsSync(cand)) return cand;
-      }
-    } catch {}
-    return path.join(sandboxRoot, '.gskills', 'plugins', 'grok', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs');
-  }
-  if (harness === 'muse') {
-    const instJson = path.join(sandboxRoot, '.local', 'share', 'muse', 'plugins', 'installed.json');
-    try {
-      const doc = JSON.parse(fs.readFileSync(instJson, 'utf8'));
-      const entry = Array.isArray(doc.plugins)
-        ? doc.plugins.find((p) => p.name === 'gsk' || p.id === 'gsk')
-        : doc.plugins?.gsk || doc.gsk;
-      const cachePath = entry?.cache_path || entry?.package_path || entry?.path;
-      if (cachePath) {
-        const mapped = cachePath.startsWith('/proof-home/')
-          ? path.join(sandboxRoot, cachePath.slice('/proof-home/'.length))
-          : (path.isAbsolute(cachePath) ? cachePath : path.join(sandboxRoot, '.local', 'share', 'muse', cachePath));
-        for (const cand of [
-          path.join(mapped, 'package', 'skills', 'qr-code', 'scripts', 'qr.mjs'),
-          path.join(mapped, 'skills', 'qr-code', 'scripts', 'qr.mjs'),
-        ]) {
-          if (fs.existsSync(cand)) return cand;
+    const regRaw = safeReadContainedText(sandboxRoot, path.join('.grok', 'installed-plugins', 'registry.json'));
+    if (regRaw) {
+      try {
+        const reg = JSON.parse(regRaw);
+        const entry = Array.isArray(reg.plugins)
+          ? reg.plugins.find((p) => p.name === 'gsk')
+          : reg.plugins?.gsk || reg.gsk;
+        const instPath = entry?.installed_path || entry?.installPath || entry?.path;
+        if (instPath) {
+          const mapped = instPath.startsWith('/proof-home/')
+            ? path.join(sandboxRoot, instPath.slice('/proof-home/'.length))
+            : instPath;
+          const cand = path.join(mapped, 'skills', 'qr-code', 'scripts', 'qr.mjs');
+          const chk = assertContainedNoSymlinks(sandboxRoot, cand);
+          if (chk.exists) return chk.path;
         }
-      }
-    } catch {}
-    return path.join(sandboxRoot, '.gskills', 'plugins', 'muse', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs');
+      } catch {}
+    }
+  } else if (harness === 'muse') {
+    const instRaw = safeReadContainedText(sandboxRoot, path.join('.local', 'share', 'muse', 'plugins', 'installed.json'));
+    if (instRaw) {
+      try {
+        const doc = JSON.parse(instRaw);
+        const entry = Array.isArray(doc.plugins)
+          ? doc.plugins.find((p) => p.name === 'gsk' || p.id === 'gsk')
+          : doc.plugins?.gsk || doc.gsk;
+        const cachePath = entry?.cache_path || entry?.package_path || entry?.path;
+        if (cachePath) {
+          const mapped = cachePath.startsWith('/proof-home/')
+            ? path.join(sandboxRoot, cachePath.slice('/proof-home/'.length))
+            : (path.isAbsolute(cachePath) ? cachePath : path.join(sandboxRoot, '.local', 'share', 'muse', cachePath));
+          for (const cand of [
+            path.join(mapped, 'package', 'skills', 'qr-code', 'scripts', 'qr.mjs'),
+            path.join(mapped, 'skills', 'qr-code', 'scripts', 'qr.mjs'),
+          ]) {
+            try {
+              const chk = assertContainedNoSymlinks(sandboxRoot, cand);
+              if (chk.exists) return chk.path;
+            } catch {}
+          }
+        }
+      } catch {}
+    }
   }
-  return path.join(sandboxRoot, '.gskills', 'skills', 'qr-code', 'scripts', 'qr.mjs');
+  return defaultPath;
 }
 
 function readReceiptSkillCount(sandboxRoot) {
+  const raw = safeReadContainedText(sandboxRoot, path.join('.gskills', 'install-receipt.json'));
+  if (!raw) return null;
   try {
-    const r = JSON.parse(fs.readFileSync(path.join(sandboxRoot, '.gskills', 'install-receipt.json'), 'utf8'));
+    const r = JSON.parse(raw);
     if (r?.skills && typeof r.skills === 'object') return Object.keys(r.skills).length;
     if (Array.isArray(r?.installed_skills)) return r.installed_skills.length;
   } catch {}
   return null;
 }
 
-function readLatestCodexHookLog(sandboxRoot) {
-  const logsDir = path.join(sandboxRoot, '.gskills', 'skill-index', 'logs');
-  if (!fs.existsSync(logsDir)) return '';
-  const files = fs.readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).sort();
-  if (!files.length) return '';
-  return fs.readFileSync(path.join(logsDir, files[files.length - 1]), 'utf8');
+export function readLatestCodexHookLog(sandboxRoot, { notBeforeMs = null } = {}) {
+  try {
+    const dirChk = assertContainedNoSymlinks(sandboxRoot, path.join('.gskills', 'skill-index', 'logs'));
+    if (!dirChk.exists) return '';
+    if (!fs.lstatSync(dirChk.path).isDirectory()) return '';
+    const files = fs.readdirSync(dirChk.path).filter((f) => f.endsWith('.jsonl')).sort();
+    if (!files.length) return '';
+    const latestRel = path.join('.gskills', 'skill-index', 'logs', files[files.length - 1]);
+    const raw = safeReadContainedText(sandboxRoot, latestRel) ?? '';
+    if (notBeforeMs === null || !raw) return raw;
+    return raw
+      .split(/\r?\n/)
+      .filter((line) => {
+        const t = line.trim();
+        if (!t) return false;
+        try {
+          const row = JSON.parse(t);
+          if (typeof row.at === 'string') {
+            const ts = Date.parse(row.at);
+            if (Number.isFinite(ts) && ts < notBeforeMs - 1000) return false;
+          }
+        } catch {}
+        return true;
+      })
+      .join('\n');
+  } catch {
+    return '';
+  }
+}
+
+// Verifies BOTH state removal AND adapter-level deregistration/hook cleanup
+// using symlink-safe containment checks.
+export function verifyCleanUninstall(sandboxRoot, harness) {
+  const issues = [];
+  const statePath = path.join(sandboxRoot, '.gskills', 'state.json');
+  if (fs.existsSync(statePath)) issues.push('.gskills/state.json still present');
+
+  if (harness === 'claude-code') {
+    const instRaw = safeReadContainedText(sandboxRoot, path.join('.claude', 'plugins', 'installed_plugins.json'));
+    if (instRaw) {
+      try {
+        const d = JSON.parse(instRaw);
+        if (d?.plugins?.['gsk@gsk-local']) issues.push('claude installed_plugins.json still lists gsk@gsk-local');
+      } catch { issues.push('claude installed_plugins.json invalid JSON'); }
+    }
+    const setRaw = safeReadContainedText(sandboxRoot, path.join('.claude', 'settings.json'));
+    if (setRaw) {
+      try {
+        const s = JSON.parse(setRaw);
+        if (s?.enabledPlugins?.['gsk@gsk-local']) issues.push('claude settings.json still enables gsk@gsk-local');
+        if (JSON.stringify(s?.hooks ?? {}).includes('gskills-hook')) issues.push('claude settings.json still references gskills-hook');
+      } catch { issues.push('claude settings.json invalid JSON'); }
+    }
+  } else if (harness === 'codex') {
+    const hooksRaw = safeReadContainedText(sandboxRoot, path.join('.codex', 'hooks.json'));
+    if (hooksRaw && hooksRaw.includes('gskills-hook.mjs')) {
+      issues.push('codex hooks.json still references gskills-hook.mjs');
+    }
+  } else if (harness === 'grok') {
+    const regRaw = safeReadContainedText(sandboxRoot, path.join('.grok', 'installed-plugins', 'registry.json'));
+    if (regRaw) {
+      try {
+        const r = JSON.parse(regRaw);
+        const hasInRepos = Boolean(
+          r?.repos &&
+          typeof r.repos === 'object' &&
+          Object.entries(r.repos).some(([k, v]) => k === 'gsk' || v?.name === 'gsk' || (Array.isArray(v?.plugins) && v.plugins.some((p) => p === 'gsk' || p?.name === 'gsk'))),
+        );
+        const hasInPlugins = Array.isArray(r.plugins)
+          ? r.plugins.some((p) => p?.name === 'gsk')
+          : Boolean(r?.plugins?.gsk || r?.gsk);
+        if (hasInRepos || hasInPlugins) issues.push('grok registry.json still lists plugin gsk');
+      } catch { issues.push('grok registry.json invalid JSON'); }
+    }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'plugins', 'grok', 'gsk'))) {
+      issues.push('.gskills/plugins/grok/gsk still present');
+    }
+  } else if (harness === 'muse') {
+    const instRaw = safeReadContainedText(sandboxRoot, path.join('.local', 'share', 'muse', 'plugins', 'installed.json'));
+    if (instRaw) {
+      try {
+        const d = JSON.parse(instRaw);
+        const hasGsk = Array.isArray(d.plugins)
+          ? d.plugins.some((p) => p?.name === 'gsk' || p?.id === 'gsk' || p?.plugin?.id === 'gsk' || p?.record?.id === 'gsk')
+          : Boolean(d?.plugins?.gsk || d?.gsk);
+        if (hasGsk) issues.push('muse installed.json still lists plugin gsk');
+      } catch { issues.push('muse installed.json invalid JSON'); }
+    }
+  }
+
+  return { ok: issues.length === 0, issues };
 }
 
 export async function runProof(opts, { env = process.env, stderr = process.stderr } = {}) {
@@ -642,887 +922,1004 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
   };
   const commit = getRepoCommit(opts.repoRoot, rawDir, env);
   const catalogTotal = getCatalogCount(opts.repoRoot);
-  fs.mkdirSync(path.join(rawDir, 'logs'), { recursive: true });
+  fs.mkdirSync(path.join(rawDir, 'logs'), { recursive: true, mode: 0o700 });
 
   const spend = { actual_usd: 0, estimated_usd: 0, unknown_usd: 0 };
-  const redactedEnvNames = new Set(STANDARD_SECRET_ENV_NAMES);
-  const secrets = collectSecretsFromEnv(env, [...redactedEnvNames]);
+  const candidateSecretEnvNames = new Set(STANDARD_SECRET_ENV_NAMES);
 
-  // Decide execution boundary (Docker vs host)
-  let useDocker = false;
-  let dockerInfo = { available: false, imageReady: false, reason: 'disabled' };
-  if (opts.mode === 'live') {
-    if (opts.allowUnsandboxed) {
-      stderr.write('harness-proof: WARNING --allow-unsandboxed bypasses container isolation for approval-bypassing live runs.\n');
-      useDocker = false;
-    } else {
-      if (opts.dockerMode === 'off') {
-        cleanupEarly();
-        throw new HarnessProofError(
-          'HP_SANDBOX_REQUIRED',
-          'Refusing approval-bypassing --live run without container isolation (--no-docker set).',
-          {
-            stage: 'sandbox',
-            expected: 'Docker container boundary for --live approval-bypass runs',
-            observed: '--no-docker without --allow-unsandboxed',
-            fix: 'Run keyless offline verification instead: node tools/harness-proof/run.mjs --offline --harness auto (or enable Docker, or pass --allow-unsandboxed explicitly)',
-            spend,
-          },
-        );
-      }
-      dockerInfo = checkDockerAvailable(opts.dockerImage, env);
-      if (!dockerInfo.available || !dockerInfo.imageReady) {
-        cleanupEarly();
-        throw new HarnessProofError(
-          'HP_SANDBOX_REQUIRED',
-          `Refusing approval-bypassing --live run without ready Docker sandbox (${dockerInfo.reason}).`,
-          {
-            stage: 'sandbox',
-            expected: `Docker daemon running and image ${opts.dockerImage} built`,
-            observed: dockerInfo.reason,
-            fix: dockerInfo.available
-              ? `Build image: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof  (or run keyless: node tools/harness-proof/run.mjs --offline --harness auto)`
-              : 'Run keyless offline verification: node tools/harness-proof/run.mjs --offline --harness auto (or pass --allow-unsandboxed explicitly)',
-            spend,
-          },
-        );
-      }
-      useDocker = true;
+  // Run-level cancellation hooks for clean SIGINT/SIGTERM stop
+  let cancelledSignal = null;
+  const activeCancelHooks = new Set();
+  const handleSignal = (sig) => {
+    if (cancelledSignal) return;
+    cancelledSignal = sig;
+    for (const fn of [...activeCancelHooks]) {
+      try { fn(sig); } catch {}
     }
-  } else {
-    // --offline mode
-    if (opts.dockerMode === 'force') {
-      dockerInfo = checkDockerAvailable(opts.dockerImage, env);
-      if (!dockerInfo.available || !dockerInfo.imageReady) {
-        throw new HarnessProofError('HP_SANDBOX_REQUIRED', `--docker requested but Docker image is unavailable (${dockerInfo.reason}).`, {
-          stage: 'sandbox',
-          expected: `Docker image ${opts.dockerImage}`,
-          observed: dockerInfo.reason,
-          fix: `docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
-        });
-      }
-      useDocker = true;
-    } else if (opts.dockerMode === 'auto') {
-      const hostProbe = detectHostHarnesses(opts.harnesses, env);
-      if (Object.keys(hostProbe.found).length === 0) {
-        dockerInfo = checkDockerAvailable(opts.dockerImage, env);
-        if (dockerInfo.available && dockerInfo.imageReady) {
-          useDocker = true;
-        }
-      }
+  };
+  const checkCancelled = () => {
+    if (cancelledSignal) {
+      throw new HarnessProofError(
+        'HP_INTERRUPTED',
+        `Proof run interrupted by ${cancelledSignal}; stopping before launching further trials.`,
+        {
+          stage: 'signal',
+          expected: 'uninterrupted proof run',
+          observed: `received ${cancelledSignal}`,
+          exitCode: cancelledSignal === 'SIGTERM' ? 143 : 130,
+          spend,
+        },
+      );
     }
-  }
+  };
 
-  // Resolve target harnesses & versions
-  const requestedList = opts.harnesses.length === 1 && opts.harnesses[0] === 'auto'
-    ? [...CANONICAL_HARNESSES]
-    : opts.harnesses;
-  let detected = {};
-  let missingHarnesses = [];
-
-  if (useDocker) {
-    const verSandbox = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-ver-${runId}-`));
-    fs.chmodSync(verSandbox, 0o777);
-    try {
-      const probeCmd = requestedList
-        .map((h) => `printf '%s=' ${shellEscape(h)}; ${HARNESS_META[h].bin} --version 2>/dev/null | head -n 1 || echo MISSING`)
-        .join('; ');
-      const r = await runDockerStep({
-        dockerBin: dockerInfo.dockerBin,
-        image: opts.dockerImage,
-        containerName: `gskills-hp-${runId}-detect`,
-        sandboxHostDir: verSandbox,
-        command: ['bash', '-c', probeCmd],
-        timeoutMs: 30_000,
-        callerEnv: env,
-      });
-      for (const line of r.stdout.split(/\r?\n/)) {
-        const eq = line.indexOf('=');
-        if (eq <= 0) continue;
-        const h = line.slice(0, eq).trim();
-        const v = line.slice(eq + 1).trim();
-        if (!v || v === 'MISSING') {
-          missingHarnesses.push({ harness: h, code: 'HP_HARNESS_MISSING', reason: `${HARNESS_META[h]?.bin || h} missing in container` });
-        } else {
-          detected[h] = { bin: HARNESS_META[h].bin, version: v };
-        }
-      }
-    } finally {
-      fs.rmSync(verSandbox, { recursive: true, force: true });
-    }
-  } else {
-    const res = detectHostHarnesses(opts.harnesses, env);
-    detected = res.found;
-    missingHarnesses = res.missing;
-  }
-
-  if (opts.explicitHarnesses && missingHarnesses.length > 0) {
-    cleanupEarly();
-    const first = missingHarnesses[0];
-    throw new HarnessProofError(first.code, `Requested harness ${first.harness} unavailable: ${first.reason}`, {
-      harness: first.harness,
-      expected: `working ${HARNESS_META[first.harness]?.bin || first.harness} binary`,
-      observed: first.reason,
-      fix: first.code === 'HP_MUSE_COLD_LAUNCHER'
-        ? 'Run "muse --version" once online to warm the Muse launcher, then retry.'
-        : `Install ${first.harness} or omit it from --harness`,
-      spend,
-    });
-  }
-  const activeHarnesses = requestedList.filter((h) => Object.hasOwn(detected, h));
-  if (activeHarnesses.length === 0) {
-    cleanupEarly();
-    const first = missingHarnesses[0];
-    throw new HarnessProofError(
-      first?.code || 'HP_HARNESS_MISSING',
-      first ? `No supported harnesses detected (${first.harness}: ${first.reason}).` : 'No supported harnesses detected on PATH.',
-      {
-        stage: 'detect',
-        expected: 'At least one of claude, codex, grok, muse on PATH (or built Docker image)',
-        observed: missingHarnesses.map((m) => `${m.harness}: ${m.reason}`).join('; ') || 'none found',
-        fix: `Install a supported harness CLI or build the proof container: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
-        spend,
-      },
-    );
-  }
-
-  const hostLabel = useDocker
-    ? `Linux ${process.arch} (Docker non-root)`
-    : `${process.platform} ${process.arch} (host sandbox)`;
-
-  const pathReplacements = [
-    { from: opts.repoRoot, to: '$REPO_ROOT' },
-    { from: env.HOME || os.homedir(), to: '$HOST_HOME' },
-  ];
+  process.on('SIGINT', handleSignal);
+  process.on('SIGTERM', handleSignal);
 
   const rows = [];
   const rawTrialsMeta = [];
   let baselineSummary = null;
-  let anyFail = false;
-  let anyPartial = false;
-  let budgetReservedUsd = 0;
+  let hostLabel = '';
+  let pathReplacements = [
+    { from: opts.repoRoot, to: '$REPO_ROOT' },
+    { from: env.HOME || os.homedir(), to: '$HOST_HOME' },
+  ];
 
-  for (const harness of activeHarnesses) {
-    const sandboxHostDir = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-sb-${runId}-${harness}-`));
-    const needWorldWritable = useDocker && resolveContainerUser() === '10001:10001' && process.platform === 'linux';
-    initSandboxDirs(sandboxHostDir, { worldWritable: needWorldWritable });
-    pathReplacements.push({ from: sandboxHostDir, to: '$PROOF_HOME' });
-    pathReplacements.push({ from: '/proof-home', to: '$PROOF_HOME' });
-
-    const sandboxEffectiveRoot = useDocker ? '/proof-home' : sandboxHostDir;
-    const repoEffectiveRoot = useDocker ? '/repo' : opts.repoRoot;
-    const cliVersion = detected[harness].version;
-
-    const execInstallOrOffline = async (stepName, cmd, args, { stdinText = null, cwd = sandboxEffectiveRoot, timeoutMs = 120_000 } = {}) => {
-      if (useDocker) {
-        return runDockerStep({
-          dockerBin: dockerInfo.dockerBin,
-          image: opts.dockerImage,
-          containerName: `gskills-hp-${runId}-${harness}-${stepName}`,
-          sandboxHostDir,
-          repoRoot: opts.repoRoot,
-          workdir: cwd,
-          command: [cmd, ...args],
-          stdinText,
-          timeoutMs,
-          callerEnv: env,
-        });
-      }
-      return runProcessWithTimeout(cmd, args, {
-        cwd,
-        env: buildSandboxEnv(sandboxHostDir, { basePath: env.PATH || '' }),
-        stdinText,
-        timeoutMs,
-      });
+  // Persists raw receipt + redaction-meta (only populated secret env names +
+  // non-reversible commitments, NEVER raw values) into 0700 rawDir.
+  const writeRawCheckpoint = () => {
+    const populatedSecrets = collectSecretsFromEnv(env, [...candidateSecretEnvNames]);
+    const commitments = {};
+    for (const s of populatedSecrets) commitments[s.name] = s.commitment;
+    const rawReceipt = {
+      schema_version: 1,
+      date: dateStr,
+      commit,
+      tier: opts.mode,
+      scenario: opts.scenarios.join(','),
+      host: hostLabel || `${process.platform} ${process.arch}`,
+      spend,
+      baseline: baselineSummary,
+      rows,
     };
+    fs.writeFileSync(path.join(rawDir, 'receipt-raw.json'), JSON.stringify(rawReceipt, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(
+      path.join(rawDir, 'redaction-meta.json'),
+      JSON.stringify({
+        schema_version: 1,
+        run_id: runId,
+        out_dir: outDir,
+        redacted_env_names: populatedSecrets.map((s) => s.name),
+        redacted_env_commitments: commitments,
+        path_replacements: pathReplacements,
+        trials: rawTrialsMeta,
+      }, null, 2) + '\n',
+      'utf8',
+    );
+    return { rawReceipt, populatedSecrets };
+  };
 
-    try {
-      // 1. Exact public installer route (same command users run in README.md)
-      const installScript = path.join(repoEffectiveRoot, 'install.mjs');
-      const installRes = await execInstallOrOffline('install', installScript, ['--yes', '--harness', harness], { timeoutMs: 180_000 });
-      fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-install.log`), installRes.stdout + '\n' + installRes.stderr, 'utf8');
-      if (installRes.status !== 0) {
-        anyFail = true;
-        rows.push({
-          harness,
-          cli_version: cliVersion,
-          host: hostLabel,
-          backend: 'offline',
-          model_observed: null,
-          trust_mode: 'offline',
-          commit,
-          date: dateStr,
-          tier: opts.mode,
-          scenario: opts.scenarios.join(','),
-          status: 'fail',
-          catalog_checked: null,
-          catalog_total: catalogTotal,
-          install_ok: false,
-          offline_discovery_ok: false,
-          uninstall_ok: null,
-          trials_passed: 0,
-          trials_total: 0,
-          pass_pow_k: null,
-          skill_loaded_from: null,
-          artifact_verdict: 'install_failed',
-          terminal_status: 'install_failed',
-          latency_ms: installRes.durationMs,
-          tokens: null,
-          cost_status: 'zero',
-          cost_usd: 0,
-          baseline_ms: null,
-          baseline_cost_usd: 0,
-          baseline_sha256: null,
-          notes: `HP_INSTALL_FAILED: ${(installRes.stderr || installRes.stdout || '').trim().slice(0, 140)}`,
-        });
-        continue;
-      }
+  const loadRawTraces = () => {
+    const out = [];
+    const logsDir = path.join(rawDir, 'logs');
+    if (!fs.existsSync(logsDir)) return out;
+    for (const f of fs.readdirSync(logsDir).sort()) {
+      const full = path.join(logsDir, f);
+      if (!fs.statSync(full).isFile()) continue;
+      out.push({ name: f, content: fs.readFileSync(full, 'utf8') });
+    }
+    return out;
+  };
 
-      const installedCount = readReceiptSkillCount(sandboxHostDir) ?? 65;
-
-      // 2. Doctor & check --installed
-      const gskillsBin = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'bin', 'gskills');
-      const doctorRes = await execInstallOrOffline('doctor', gskillsBin, ['doctor', '--json'], { timeoutMs: 60_000 });
-      const checkRes = await execInstallOrOffline('check', gskillsBin, ['check', '--installed', '--json'], { timeoutMs: 60_000 });
-      fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-doctor.log`), doctorRes.stdout + '\n' + doctorRes.stderr, 'utf8');
-      fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-check.log`), checkRes.stdout + '\n' + checkRes.stderr, 'utf8');
-
-      // 3. Harness-native offline discovery
-      let discoveryOk = doctorRes.status === 0 && checkRes.status === 0;
-      let discoveryNote = '';
-
-      if (harness === 'claude-code') {
-        try {
-          const instPlugins = JSON.parse(fs.readFileSync(path.join(sandboxHostDir, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'));
-          const settings = JSON.parse(fs.readFileSync(path.join(sandboxHostDir, '.claude', 'settings.json'), 'utf8'));
-          const srcSkill = fs.readFileSync(path.join(opts.repoRoot, 'skills', 'qr-code', 'SKILL.md'), 'utf8');
-          const dstSkill = fs.readFileSync(path.join(sandboxHostDir, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'SKILL.md'), 'utf8');
-          const hasPlugin = Boolean(instPlugins?.plugins?.['gsk@gsk-local']);
-          const enabled = settings?.enabledPlugins?.['gsk@gsk-local'] === true;
-          const digestMatch = sha256Hex(srcSkill) === sha256Hex(dstSkill);
-          discoveryOk = discoveryOk && hasPlugin && enabled && digestMatch;
-          if (!discoveryOk) discoveryNote = `claude discovery failed (plugin=${hasPlugin}, enabled=${enabled}, digest=${digestMatch})`;
-        } catch (e) {
-          discoveryOk = false;
-          discoveryNote = `claude discovery error: ${e.message}`;
-        }
-      } else if (harness === 'codex') {
-        const hooksPath = path.join(sandboxHostDir, '.codex', 'hooks.json');
-        const hasHooks = fs.existsSync(hooksPath) && fs.readFileSync(hooksPath, 'utf8').includes('gskills-hook.mjs');
-        const hookScript = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
-        const hookPayload = JSON.stringify({ prompt: SCENARIOS['qr-code'].promptFor('codex') }) + '\n';
-        const hookRes = await execInstallOrOffline('codex-hook', 'bun', [hookScript, 'user-prompt', '--harness', 'codex'], {
-          stdinText: hookPayload,
-          timeoutMs: 30_000,
-        });
-        fs.writeFileSync(path.join(rawDir, 'logs', 'codex-hook-dryrun.log'), hookRes.stdout + '\n' + hookRes.stderr, 'utf8');
-        let qrRanked = false;
-        try {
-          const out = JSON.parse(hookRes.stdout);
-          const ctx = out?.hookSpecificOutput?.additionalContext || '';
-          const relIdx = ctx.indexOf('<relevant_skills>');
-          qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
-        } catch {}
-        discoveryOk = discoveryOk && hasHooks && hookRes.status === 0 && qrRanked;
-        discoveryNote = qrRanked ? `hook dry-run ${hookRes.durationMs}ms` : `codex hook failed (hooks=${hasHooks}, status=${hookRes.status})`;
-      } else if (harness === 'grok') {
-        const insp = await execInstallOrOffline('grok-inspect', 'grok', ['inspect', '--json'], { timeoutMs: 30_000 });
-        fs.writeFileSync(path.join(rawDir, 'logs', 'grok-inspect.log'), insp.stdout + '\n' + insp.stderr, 'utf8');
-        let okGrok = false;
-        try {
-          const d = JSON.parse(insp.stdout);
-          const plugin = Array.isArray(d.plugins) ? d.plugins.find((p) => p.name === 'gsk') : null;
-          const collisions = Array.isArray(d.collisions) ? d.collisions.length : (Array.isArray(d.skillCollisions) ? d.skillCollisions.length : 0);
-          okGrok = Boolean(plugin?.enabled === true && (plugin?.provides?.skills ?? d.skills?.length) >= installedCount && collisions === 0);
-          discoveryNote = okGrok ? `plugin gsk enabled (${d.skills?.length ?? installedCount} skills, 0 collisions)` : 'grok inspect mismatch';
-        } catch {
-          discoveryNote = 'grok inspect invalid JSON';
-        }
-        discoveryOk = discoveryOk && insp.status === 0 && okGrok;
-      } else if (harness === 'muse') {
-        const pl = await execInstallOrOffline('muse-plugins', 'muse', ['plugins', 'list', '--json'], { timeoutMs: 30_000 });
-        const sl = await execInstallOrOffline('muse-skills', 'muse', ['skills', 'list', '--source', 'plugin', '--json'], { timeoutMs: 30_000 });
-        const qrDirHost = path.dirname(path.dirname(readInstalledQrScript(sandboxHostDir, 'muse')));
-        const qrDirEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, qrDirHost) : qrDirHost;
-        const sv = await execInstallOrOffline('muse-validate', 'muse', ['skills', 'validate', qrDirEffective, '--json'], { timeoutMs: 30_000 });
-        const echoWorkHost = path.join(sandboxHostDir, 'tmp', 'muse-echo');
-        fs.mkdirSync(echoWorkHost, { recursive: true });
-        if (useDocker) { try { fs.chmodSync(echoWorkHost, 0o777); } catch {} }
-        const echoWorkEffective = useDocker ? '/proof-home/tmp/muse-echo' : echoWorkHost;
-        const ec = await execInstallOrOffline('muse-echo', 'muse', ['exec', '--json', '--provider', 'echo', '--workspace', echoWorkEffective, 'proof-echo'], { timeoutMs: 30_000 });
-        fs.writeFileSync(path.join(rawDir, 'logs', 'muse-offline.log'), [pl.stdout, sl.stdout, sv.stdout, ec.stdout].join('\n---\n'), 'utf8');
-        let okMuse = false;
-        try {
-          const pDoc = JSON.parse(pl.stdout);
-          const sDoc = JSON.parse(sl.stdout);
-          const vDoc = JSON.parse(sv.stdout);
-          const hasGskPlugin = Array.isArray(pDoc.plugins) && pDoc.plugins.some((p) => (p.name === 'gsk' || p.id === 'gsk' || p.plugin?.id === 'gsk' || p.record?.id === 'gsk') && p.active !== false && p.record?.enabled !== false);
-          const gskSkills = (sDoc.skills || []).filter((s) => String(s.name || '').startsWith('plugin:gsk:'));
-          const noDiags = !Array.isArray(sDoc.diagnostics) || sDoc.diagnostics.length === 0;
-          const validQr = vDoc.valid === true;
-          const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
-          okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk;
-          discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk})`;
-        } catch (e) {
-          discoveryNote = `muse offline parse error: ${e.message}`;
-        }
-        discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
-      }
-
-      // 4. Zero-model direct helper baseline from installed skill copy
-      const installedQrHost = readInstalledQrScript(sandboxHostDir, harness);
-      const installedQrEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, installedQrHost) : installedQrHost;
-      const baseSvgHost = path.join(sandboxHostDir, 'tmp', `baseline-${harness}.svg`);
-      const baseSvgEffective = useDocker ? `/proof-home/tmp/baseline-${harness}.svg` : baseSvgHost;
-      const baseRes = await execInstallOrOffline('baseline', 'node', [installedQrEffective, BASELINE_QR_URL, '--svg', baseSvgEffective], { timeoutMs: 30_000 });
-      const baseVerify = baseRes.status === 0
-        ? verifyQrSvg(baseSvgHost, BASELINE_QR_URL, { isFile: true })
-        : { ok: false, verdict: 'baseline_exec_failed', reason: (baseRes.stderr || baseRes.stdout).trim() };
-      if (!baselineSummary && baseVerify.ok) {
-        baselineSummary = {
-          scenario: 'qr-code',
-          url: BASELINE_QR_URL,
-          verdict: baseVerify.verdict,
-          latency_ms: baseRes.durationMs,
-          cost_usd: 0,
-          sha256: baseVerify.sha256,
-        };
-      }
-
-      // 5. Optional --live trials
-      if (opts.mode === 'offline') {
-        // Verify clean uninstall right now in offline mode
-        const uninstRes = await execInstallOrOffline('uninstall', gskillsBin, ['uninstall', '--yes'], { timeoutMs: 60_000 });
-        const stateGone = !fs.existsSync(path.join(sandboxHostDir, '.gskills', 'state.json'));
-        const uninstallOk = uninstRes.status === 0 && stateGone;
-        const rowPass = discoveryOk && baseVerify.ok && uninstallOk;
-        if (!rowPass) anyFail = true;
-        rows.push({
-          harness,
-          cli_version: cliVersion,
-          host: hostLabel,
-          backend: 'offline',
-          model_observed: null,
-          trust_mode: 'offline',
-          commit,
-          date: dateStr,
-          tier: 'offline',
-          scenario: 'qr-code',
-          status: rowPass ? 'pass' : 'fail',
-          catalog_checked: installedCount,
-          catalog_total: catalogTotal,
-          install_ok: true,
-          offline_discovery_ok: discoveryOk,
-          uninstall_ok: uninstallOk,
-          trials_passed: 0,
-          trials_total: 0,
-          pass_pow_k: null,
-          skill_loaded_from: null,
-          artifact_verdict: baseVerify.verdict,
-          terminal_status: 'offline_ok',
-          latency_ms: baseRes.durationMs,
-          tokens: null,
-          cost_status: 'zero',
-          cost_usd: 0,
-          baseline_ms: baseRes.durationMs,
-          baseline_cost_usd: 0,
-          baseline_sha256: baseVerify.sha256 ?? null,
-          notes: discoveryNote || (uninstallOk ? 'clean uninstall verified' : 'uninstall leftovers'),
-        });
-        continue;
-      }
-
-      // --live mode for this harness
-      const resolvedGrokBackend = harness === 'grok'
-        ? (opts.grokBackend || (env.XAI_API_KEY ? 'native' : (env.OPENROUTER_API_KEY ? 'openrouter' : 'native')))
-        : null;
-
-      // Determine auth env var needed
-      const probeInv = buildLiveInvocation(harness, {
-        prompt: 'probe',
-        workDir: sandboxEffectiveRoot,
-        grokBackend: resolvedGrokBackend || 'native',
-        grokOpenRouterModel: opts.grokOpenRouterModel,
-        codexHookTrust: opts.codexHookTrust,
-        model: opts.models[harness] || null,
-      });
-
-      // --hard-cap skips legs without native dollar caps
-      if (opts.hardCap && !probeInv.supportsHardBudgetCap) {
-        anyPartial = true;
-        const uninstRes = await execInstallOrOffline('uninstall', gskillsBin, ['uninstall', '--yes'], { timeoutMs: 60_000 });
-        rows.push({
-          harness,
-          cli_version: cliVersion,
-          host: hostLabel,
-          backend: 'offline_only',
-          model_observed: null,
-          trust_mode: probeInv.trustMode,
-          commit,
-          date: dateStr,
-          tier: 'live',
-          scenario: opts.scenarios.join(','),
-          status: 'offline_only',
-          catalog_checked: installedCount,
-          catalog_total: catalogTotal,
-          install_ok: true,
-          offline_discovery_ok: discoveryOk,
-          uninstall_ok: uninstRes.status === 0,
-          trials_passed: 0,
-          trials_total: 0,
-          pass_pow_k: false,
-          skill_loaded_from: null,
-          artifact_verdict: baseVerify.verdict,
-          terminal_status: 'skipped_hard_cap',
-          latency_ms: baseRes.durationMs,
-          tokens: null,
-          cost_status: 'zero',
-          cost_usd: 0,
-          baseline_ms: baseRes.durationMs,
-          baseline_cost_usd: 0,
-          baseline_sha256: baseVerify.sha256 ?? null,
-          notes: 'Skipped live turn under --hard-cap (no native dollar budget cap)',
-        });
-        continue;
-      }
-
-      const authKeyVal = env[probeInv.authEnvVar];
-      if (!authKeyVal) {
-        anyPartial = true;
-        stderr.write(formatErrorEnvelope(new HarnessProofError(
-          'HP_LIVE_SKIPPED',
-          `Skipping live run for ${harness}: ${probeInv.authEnvVar} is unset.`,
-          {
-            harness,
-            stage: 'live',
-            expected: `${probeInv.authEnvVar} configured in environment`,
-            observed: `${probeInv.authEnvVar} unset`,
-            fix: `Export ${probeInv.authEnvVar} and re-run --live, or pass --allow-partial to accept offline_only rows.`,
-            spend,
-          },
-        ), { json: opts.json }) + '\n');
-        const uninstRes = await execInstallOrOffline('uninstall', gskillsBin, ['uninstall', '--yes'], { timeoutMs: 60_000 });
-        rows.push({
-          harness,
-          cli_version: cliVersion,
-          host: hostLabel,
-          backend: 'offline_only',
-          model_observed: null,
-          trust_mode: probeInv.trustMode,
-          commit,
-          date: dateStr,
-          tier: 'live',
-          scenario: opts.scenarios.join(','),
-          status: 'offline_only',
-          catalog_checked: installedCount,
-          catalog_total: catalogTotal,
-          install_ok: true,
-          offline_discovery_ok: discoveryOk,
-          uninstall_ok: uninstRes.status === 0,
-          trials_passed: 0,
-          trials_total: 0,
-          pass_pow_k: false,
-          skill_loaded_from: null,
-          artifact_verdict: baseVerify.verdict,
-          terminal_status: 'offline_only',
-          latency_ms: baseRes.durationMs,
-          tokens: null,
-          cost_status: 'zero',
-          cost_usd: 0,
-          baseline_ms: baseRes.durationMs,
-          baseline_cost_usd: 0,
-          baseline_sha256: baseVerify.sha256 ?? null,
-          notes: `HP_LIVE_SKIPPED: ${probeInv.authEnvVar} unset (offline checks passed)`,
-        });
-        continue;
-      }
-
-      redactedEnvNames.add(probeInv.authEnvVar);
-
-      // Prepare OpenRouter config for Grok (preserving [plugins] enabled!)
-      if (harness === 'grok' && resolvedGrokBackend === 'openrouter') {
-        const grokCfgPath = path.join(sandboxHostDir, '.grok', 'config.toml');
-        const existing = fs.existsSync(grokCfgPath) ? fs.readFileSync(grokCfgPath, 'utf8') : '';
-        const updated = upsertGrokOpenRouterConfig(existing, {
-          modelName: opts.models.grok || opts.grokOpenRouterModel,
-          profile: 'or-grok',
-        });
-        fs.writeFileSync(grokCfgPath, updated, 'utf8');
-      }
-
-      // Run each scenario for --trials iterations
-      for (const scenarioId of opts.scenarios) {
-        const scenario = SCENARIOS[scenarioId];
-        let trialsPassed = 0;
-        let lastArtifactVerdict = 'not_run';
-        let lastTerminalStatus = 'not_run';
-        let lastSkillLoadedFrom = null;
-        let observedModel = null;
-        let totalLatency = 0;
-        const aggTokens = { input: 0, cached_input: 0, output: 0 };
-        let scenarioActualUsd = 0;
-        let scenarioEstUsd = 0;
-        let scenarioUnknown = 0;
-        let scenarioCostStatus = 'unknown';
-        let notesList = [];
-
-        for (let t = 1; t <= opts.trials; t++) {
-          const remaining = opts.maxBudgetUsd - (spend.actual_usd + spend.estimated_usd + budgetReservedUsd);
-          const trialReserve = Math.min(ESTIMATED_TURN_RESERVE_USD, Math.max(0.05, opts.maxBudgetUsd / Math.max(1, opts.trials)));
-          if (remaining < 0.01) {
-            throw new HarnessProofError(
-              'HP_BUDGET_EXCEEDED',
-              `Stopping before ${harness}/${scenarioId} trial ${t}: --max-budget-usd ($${opts.maxBudgetUsd.toFixed(2)}) exhausted.`,
-              {
-                harness,
-                stage: 'budget',
-                expected: `remaining budget >= $0.01`,
-                observed: `actual=$${spend.actual_usd.toFixed(4)} estimated=$${spend.estimated_usd.toFixed(4)}`,
-                fix: 'Raise --max-budget-usd or reduce --trials',
-                spend,
-              },
-            );
-          }
-          budgetReservedUsd += trialReserve;
-
-          // Fresh initially empty per-trial work directory (Round-2 Guardrail #5)
-          const trialSlug = `${harness}-${scenarioId}-t${t}`;
-          const trialWorkHost = path.join(sandboxHostDir, 'trials', trialSlug, 'work');
-          fs.mkdirSync(trialWorkHost, { recursive: true });
-          if (useDocker) {
-            try { fs.chmodSync(path.dirname(trialWorkHost), 0o777); fs.chmodSync(trialWorkHost, 0o777); } catch {}
-          }
-          if (fs.readdirSync(trialWorkHost).length !== 0) {
-            throw new HarnessProofError('HP_INTERNAL', `Trial directory ${trialWorkHost} was not initially empty.`, { harness, spend });
-          }
-
-          const trialWorkEffective = useDocker ? `/proof-home/trials/${trialSlug}/work` : trialWorkHost;
-          const trialCap = Math.max(0.15, Math.min(1.0, opts.maxBudgetUsd - (spend.actual_usd + spend.estimated_usd)));
-          const inv = buildLiveInvocation(harness, {
-            prompt: scenario.promptFor(harness),
-            workDir: trialWorkEffective,
-            maxTurns: opts.maxTurns,
-            trialBudgetUsd: trialCap,
-            model: opts.models[harness] || null,
-            grokBackend: resolvedGrokBackend || 'native',
-            grokOpenRouterModel: opts.grokOpenRouterModel,
-            codexHookTrust: opts.codexHookTrust,
-          });
-
-          const turnStartedAtMs = Date.now();
-          let liveRes;
-          const singleSecretEnv = { [inv.authEnvVar]: authKeyVal };
-
-          try {
-            if (useDocker) {
-              // CRITICAL Round-2 Guardrail #5: repoRoot MUST be null here so the
-              // live approval-bypassing container CANNOT access the repo checkout!
-              if (inv.authSteps.length > 0) {
-                // Run auth via stdin inside container, execute live command, then
-                // scrub transient auth.json in an EXIT trap before container exits.
-                const authStep = inv.authSteps[0];
-                // Keep EXIT trap active (no exec) so transient auth.json is scrubbed right after CLI finishes
-                const safeShellScript = [
-                  'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json; }',
-                  'trap cleanup EXIT',
-                  `printf '%s' "$${authStep.stdinEnvVar}" | ${authStep.cmd} ${authStep.args.map(shellEscape).join(' ')} >/dev/null || exit 1`,
-                  `${inv.cmd} ${inv.args.map(shellEscape).join(' ')}`,
-                ].join('\n');
-                liveRes = await runDockerStep({
-                  dockerBin: dockerInfo.dockerBin,
-                  image: opts.dockerImage,
-                  containerName: `gskills-hp-${runId}-${trialSlug}`,
-                  sandboxHostDir,
-                  repoRoot: null,
-                  workdir: trialWorkEffective,
-                  command: ['bash', '-c', safeShellScript],
-                  extraEnv: singleSecretEnv,
-                  timeoutMs: opts.timeoutSec * 1000,
-                  callerEnv: env,
-                });
-              } else {
-                liveRes = await runDockerStep({
-                  dockerBin: dockerInfo.dockerBin,
-                  image: opts.dockerImage,
-                  containerName: `gskills-hp-${runId}-${trialSlug}`,
-                  sandboxHostDir,
-                  repoRoot: null,
-                  workdir: trialWorkEffective,
-                  command: [inv.cmd, ...inv.args],
-                  extraEnv: singleSecretEnv,
-                  timeoutMs: opts.timeoutSec * 1000,
-                  callerEnv: env,
-                });
-              }
-            } else {
-              // Unsandboxed host live run (--allow-unsandboxed)
-              const childEnv = buildSandboxEnv(sandboxHostDir, {
-                basePath: env.PATH || '',
-                extraEnv: singleSecretEnv,
-              });
-              for (const authStep of inv.authSteps) {
-                const ar = await runProcessWithTimeout(authStep.cmd, authStep.args, {
-                  cwd: trialWorkHost,
-                  env: childEnv,
-                  stdinText: authKeyVal,
-                  timeoutMs: 30_000,
-                });
-                if (ar.status !== 0) {
-                  throw new HarnessProofError('HP_AUTH_FAILED', `Auth step ${authStep.cmd} failed for ${harness}.`, { harness, spend });
-                }
-              }
-              liveRes = await runProcessWithTimeout(inv.cmd, inv.args, {
-                cwd: trialWorkHost,
-                env: childEnv,
-                timeoutMs: opts.timeoutSec * 1000,
-              });
-            }
-          } finally {
-            budgetReservedUsd = Math.max(0, budgetReservedUsd - trialReserve);
-            scrubTransientAuth(sandboxHostDir);
-          }
-
-          // Persist raw logs in private 0700 rawDir (never into --out!)
-          const stdoutLogRel = path.join('logs', `${trialSlug}.stdout.jsonl`);
-          const stderrLogRel = path.join('logs', `${trialSlug}.stderr.log`);
-          fs.writeFileSync(path.join(rawDir, stdoutLogRel), liveRes.stdout || '', 'utf8');
-          fs.writeFileSync(path.join(rawDir, stderrLogRel), liveRes.stderr || '', 'utf8');
-
-          let hookLogText = '';
-          let hookLogRel = null;
-          if (harness === 'codex') {
-            hookLogText = readLatestCodexHookLog(sandboxHostDir);
-            if (hookLogText) {
-              hookLogRel = path.join('logs', `${trialSlug}.hook.jsonl`);
-              fs.writeFileSync(path.join(rawDir, hookLogRel), hookLogText, 'utf8');
-            }
-          }
-
-          rawTrialsMeta.push({
-            harness,
-            scenario: scenarioId,
-            trial: t,
-            exit_code: liveRes.status,
-            expected_skill: scenario.expectedSkill,
-            stdout_log: stdoutLogRel,
-            stderr_log: stderrLogRel,
-            hook_log: hookLogRel,
-          });
-
-          // Parse event stream
-          const parsed = liveRes.timedOut
-            ? {
-                ok: false,
-                malformed: false,
-                terminalStatus: 'timeout',
-                terminalOk: false,
-                expectedLoaded: false,
-                skillInvocations: [],
-                skillLoadedFrom: null,
-                modelObserved: null,
-                tokens: { input: 0, cached_input: 0, output: 0 },
-                costStatus: 'unknown',
-                costUsd: null,
-              }
-            : parseHarnessEvents(harness, liveRes.stdout, {
-                exitCode: liveRes.status,
-                expectedSkill: scenario.expectedSkill,
-                hookLogText,
-              });
-
-          if (parsed.modelObserved) observedModel = parsed.modelObserved;
-          totalLatency += liveRes.durationMs;
-          if (parsed.tokens) {
-            aggTokens.input += parsed.tokens.input || 0;
-            aggTokens.cached_input += parsed.tokens.cached_input || 0;
-            aggTokens.output += parsed.tokens.output || 0;
-          }
-          if (parsed.costStatus === 'actual' && parsed.costUsd != null) {
-            spend.actual_usd += parsed.costUsd;
-            scenarioActualUsd += parsed.costUsd;
-            scenarioCostStatus = 'actual';
-          } else {
-            const est = estimateUsd(harness, parsed.tokens);
-            if (est != null) {
-              spend.estimated_usd += est;
-              scenarioEstUsd += est;
-              if (scenarioCostStatus !== 'actual') scenarioCostStatus = 'estimated';
-            } else {
-              spend.unknown_usd += 1;
-              scenarioUnknown += 1;
-            }
-          }
-
-          // Verify scenario artifact & unforced activation
-          let artifactRes;
-          if (scenarioId === 'qr-code') {
-            artifactRes = verifyQrSvg(path.join(trialWorkHost, 'proof.svg'), scenario.expectedUrlFor(harness), {
-              isFile: true,
-              notBeforeMs: turnStartedAtMs,
-            });
-          } else if (scenarioId === 'automate-workflow') {
-            artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, { notBeforeMs: turnStartedAtMs });
-          } else {
-            artifactRes = verifyNegativeControl(path.join(trialWorkHost, 'haiku.txt'), {
-              skillInvocations: parsed.skillInvocations,
-              notBeforeMs: turnStartedAtMs,
-            });
-          }
-
-          const activationOk = scenario.expectedSkill ? parsed.expectedLoaded : parsed.skillInvocations.length === 0;
-          const trialOk = parsed.terminalOk && activationOk && artifactRes.ok;
-          if (trialOk) trialsPassed += 1;
-
-          lastTerminalStatus = parsed.terminalStatus;
-          lastArtifactVerdict = artifactRes.verdict;
-          if (parsed.skillLoadedFrom) lastSkillLoadedFrom = parsed.skillLoadedFrom;
-          if (!trialOk) {
-            const reason = !parsed.terminalOk
-              ? `terminal=${parsed.terminalStatus}`
-              : (!activationOk ? `expected_skill=${scenario.expectedSkill || 'none'} got=[${parsed.skillInvocations.join(',')}]` : artifactRes.reason);
-            notesList.push(`t${t}: ${reason}`);
-          }
-        }
-
-        const passPowK = trialsPassed === opts.trials;
-        const rowPass = discoveryOk && baseVerify.ok && passPowK;
-        if (!rowPass) anyFail = true;
-
-        rows.push({
-          harness,
-          cli_version: cliVersion,
-          host: hostLabel,
-          backend: probeInv.backend,
-          model_observed: (harness === 'grok' && resolvedGrokBackend === 'openrouter' && observedModel === 'or-grok')
-            ? `${probeInv.requestedModel} (via or-grok)`
-            : (observedModel || probeInv.requestedModel),
-          trust_mode: probeInv.trustMode,
-          commit,
-          date: dateStr,
-          tier: 'live',
-          scenario: scenarioId,
-          status: rowPass ? 'pass' : 'fail',
-          catalog_checked: installedCount,
-          catalog_total: catalogTotal,
-          install_ok: true,
-          offline_discovery_ok: discoveryOk,
-          uninstall_ok: null, // updated right after uninstall check below
-          trials_passed: trialsPassed,
-          trials_total: opts.trials,
-          pass_pow_k: passPowK,
-          skill_loaded_from: lastSkillLoadedFrom,
-          artifact_verdict: lastArtifactVerdict,
-          terminal_status: lastTerminalStatus,
-          latency_ms: Math.round(totalLatency / Math.max(1, opts.trials)),
-          tokens: aggTokens,
-          cost_status: scenarioCostStatus,
-          cost_usd: scenarioCostStatus === 'actual'
-            ? Number(scenarioActualUsd.toFixed(6))
-            : (scenarioCostStatus === 'estimated' ? Number(scenarioEstUsd.toFixed(6)) : null),
-          baseline_ms: baseRes.durationMs,
-          baseline_cost_usd: 0,
-          baseline_sha256: baseVerify.sha256 ?? null,
-          notes: notesList.join('; ') || discoveryNote || null,
-        });
-      }
-
-      // Clean uninstall check after live scenarios complete
-      const uninstRes = await execInstallOrOffline('uninstall', gskillsBin, ['uninstall', '--yes'], { timeoutMs: 60_000 });
-      const uninstallOk = uninstRes.status === 0 && !fs.existsSync(path.join(sandboxHostDir, '.gskills', 'state.json'));
-      for (const row of rows) {
-        if (row.harness === harness && row.uninstall_ok === null) {
-          row.uninstall_ok = uninstallOk;
-          if (!uninstallOk) { row.status = 'fail'; anyFail = true; }
-        }
-      }
-    } finally {
-      scrubTransientAuth(sandboxHostDir);
-      if (opts.keepSandbox) {
-        stderr.write(`harness-proof: --keep-sandbox retained ${sandboxHostDir} (transient auth files scrubbed).\n`);
+  try {
+    // Decide execution boundary (Docker vs host)
+    let useDocker = false;
+    let dockerInfo = { available: false, imageReady: false, reason: 'disabled' };
+    if (opts.mode === 'live') {
+      if (opts.allowUnsandboxed) {
+        stderr.write('harness-proof: WARNING --allow-unsandboxed bypasses container isolation for approval-bypassing live runs.\n');
+        useDocker = false;
       } else {
-        if (useDocker) {
-          // Ensure files created by container UID 10001 are cleanly removed
-          await runDockerStep({
-            dockerBin: dockerInfo.dockerBin,
-            image: opts.dockerImage,
-            containerName: `gskills-hp-${runId}-${harness}-rm`,
-            sandboxHostDir,
-            command: ['bash', '-c', 'rm -rf /proof-home/* /proof-home/.[!.]* /proof-home/..?* 2>/dev/null || true'],
-            timeoutMs: 30_000,
-            callerEnv: env,
+        if (opts.dockerMode === 'off') {
+          cleanupEarly();
+          throw new HarnessProofError(
+            'HP_SANDBOX_REQUIRED',
+            'Refusing approval-bypassing --live run without container isolation (--no-docker set).',
+            {
+              stage: 'sandbox',
+              expected: 'Docker container boundary for --live approval-bypass runs',
+              observed: '--no-docker without --allow-unsandboxed',
+              fix: 'Run keyless offline verification instead: node tools/harness-proof/run.mjs --offline --harness auto (or enable Docker, or pass --allow-unsandboxed explicitly)',
+              spend,
+            },
+          );
+        }
+        dockerInfo = checkDockerAvailable(opts.dockerImage, env);
+        if (!dockerInfo.available || !dockerInfo.imageReady) {
+          cleanupEarly();
+          throw new HarnessProofError(
+            'HP_SANDBOX_REQUIRED',
+            `Refusing approval-bypassing --live run without ready Docker sandbox (${dockerInfo.reason}).`,
+            {
+              stage: 'sandbox',
+              expected: `Docker daemon running and image ${opts.dockerImage} built`,
+              observed: dockerInfo.reason,
+              fix: dockerInfo.available
+                ? `Build image: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof  (or run keyless: node tools/harness-proof/run.mjs --offline --harness auto)`
+                : 'Run keyless offline verification: node tools/harness-proof/run.mjs --offline --harness auto (or pass --allow-unsandboxed explicitly)',
+              spend,
+            },
+          );
+        }
+        useDocker = true;
+      }
+    } else {
+      if (opts.dockerMode === 'force') {
+        dockerInfo = checkDockerAvailable(opts.dockerImage, env);
+        if (!dockerInfo.available || !dockerInfo.imageReady) {
+          cleanupEarly();
+          throw new HarnessProofError('HP_SANDBOX_REQUIRED', `--docker requested but Docker image is unavailable (${dockerInfo.reason}).`, {
+            stage: 'sandbox',
+            expected: `Docker image ${opts.dockerImage}`,
+            observed: dockerInfo.reason,
+            fix: `docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
           });
         }
-        try { fs.rmSync(sandboxHostDir, { recursive: true, force: true }); } catch {}
+        useDocker = true;
+      } else if (opts.dockerMode === 'auto') {
+        const hostProbe = detectHostHarnesses(opts.harnesses, env);
+        if (Object.keys(hostProbe.found).length === 0) {
+          dockerInfo = checkDockerAvailable(opts.dockerImage, env);
+          if (dockerInfo.available && dockerInfo.imageReady) {
+            useDocker = true;
+          }
+        }
       }
     }
+
+    const chownRunner = shouldChownRunner(useDocker);
+    hostLabel = useDocker
+      ? `Linux ${process.arch} (Docker non-root)`
+      : `${process.platform} ${process.arch} (host sandbox)`;
+
+    // Resolve target harnesses & versions
+    const requestedList = opts.harnesses.length === 1 && opts.harnesses[0] === 'auto'
+      ? [...CANONICAL_HARNESSES]
+      : opts.harnesses;
+    let detected = {};
+    let missingHarnesses = [];
+
+    if (useDocker) {
+      const verSandbox = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-ver-${runId}-`));
+      secureSandboxDir(verSandbox, { chownRunner });
+      try {
+        const probeCmd = buildDockerVersionProbeScript(requestedList);
+        const r = await runDockerStep({
+          dockerBin: dockerInfo.dockerBin,
+          image: opts.dockerImage,
+          containerName: `gskills-hp-${runId}-detect`,
+          sandboxHostDir: verSandbox,
+          command: ['bash', '-c', probeCmd],
+          timeoutMs: 30_000,
+          callerEnv: env,
+          cancelHooks: activeCancelHooks,
+        });
+        checkCancelled();
+        const parsedProbe = parseDockerVersionProbeOutput(r.stdout, requestedList);
+        detected = parsedProbe.detected;
+        missingHarnesses = parsedProbe.missing;
+      } finally {
+        fs.rmSync(verSandbox, { recursive: true, force: true });
+      }
+    } else {
+      const res = detectHostHarnesses(opts.harnesses, env);
+      detected = res.found;
+      missingHarnesses = res.missing;
+    }
+
+    if (opts.explicitHarnesses && missingHarnesses.length > 0) {
+      cleanupEarly();
+      const first = missingHarnesses[0];
+      throw new HarnessProofError(first.code, `Requested harness ${first.harness} unavailable: ${first.reason}`, {
+        harness: first.harness,
+        expected: `working ${HARNESS_META[first.harness]?.bin || first.harness} binary`,
+        observed: first.reason,
+        fix: first.code === 'HP_MUSE_COLD_LAUNCHER'
+          ? 'Run "muse --version" once online to warm the Muse launcher, then retry.'
+          : `Install ${first.harness} or omit it from --harness`,
+        spend,
+      });
+    }
+    const activeHarnesses = requestedList.filter((h) => Object.hasOwn(detected, h));
+    if (activeHarnesses.length === 0) {
+      cleanupEarly();
+      const first = missingHarnesses[0];
+      throw new HarnessProofError(
+        first?.code || 'HP_HARNESS_MISSING',
+        first ? `No supported harnesses detected (${first.harness}: ${first.reason}).` : 'No supported harnesses detected on PATH.',
+        {
+          stage: 'detect',
+          expected: 'At least one of claude, codex, grok, muse on PATH (or built Docker image)',
+          observed: missingHarnesses.map((m) => `${m.harness}: ${m.reason}`).join('; ') || 'none found',
+          fix: `Install a supported harness CLI or build the proof container: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
+          spend,
+        },
+      );
+    }
+
+    let anyFail = false;
+    let anyPartial = false;
+    let budgetReservedUsd = 0;
+
+    for (const harness of activeHarnesses) {
+      checkCancelled();
+      const sandboxHostDir = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-sb-${runId}-${harness}-`));
+      initSandboxDirs(sandboxHostDir, { chownRunner });
+      pathReplacements.push({ from: sandboxHostDir, to: '$PROOF_HOME' });
+      pathReplacements.push({ from: '/proof-home', to: '$PROOF_HOME' });
+
+      const sandboxEffectiveRoot = useDocker ? '/proof-home' : sandboxHostDir;
+      const repoEffectiveRoot = useDocker ? '/repo' : opts.repoRoot;
+      const cliVersion = detected[harness].version;
+
+      const execInstallOrOffline = async (stepName, cmd, args, { stdinText = null, cwd = sandboxEffectiveRoot, timeoutMs = 120_000, mountRepo = true } = {}) => {
+        if (useDocker) {
+          return runDockerStep({
+            dockerBin: dockerInfo.dockerBin,
+            image: opts.dockerImage,
+            containerName: `gskills-hp-${runId}-${harness}-${stepName}`,
+            sandboxHostDir,
+            repoRoot: mountRepo ? opts.repoRoot : null,
+            workdir: cwd,
+            command: [cmd, ...args],
+            stdinText,
+            timeoutMs,
+            callerEnv: env,
+            cancelHooks: activeCancelHooks,
+          });
+        }
+        return runProcessWithTimeout(cmd, args, {
+          cwd,
+          env: buildSandboxEnv(sandboxHostDir, { basePath: env.PATH || '' }),
+          stdinText,
+          timeoutMs,
+          cancelHooks: activeCancelHooks,
+        });
+      };
+
+      // Runs trusted read-only repo bin/gskills (never an agent-writable copy)
+      // for post-live uninstall so an approval-bypassing turn cannot hijack uninstall.
+      const runTrustedUninstall = async () => {
+        const trustedGskillsBin = path.join(repoEffectiveRoot, 'bin', 'gskills');
+        const uninstRes = await execInstallOrOffline('uninstall', trustedGskillsBin, ['uninstall', '--yes'], { timeoutMs: 60_000, mountRepo: true });
+        fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-uninstall.log`), uninstRes.stdout + '\n' + uninstRes.stderr, 'utf8');
+        const cleanChk = verifyCleanUninstall(sandboxHostDir, harness);
+        return {
+          ok: uninstRes.status === 0 && cleanChk.ok,
+          issues: uninstRes.status !== 0
+            ? [`uninstall exited ${uninstRes.status}`, ...cleanChk.issues]
+            : cleanChk.issues,
+        };
+      };
+
+      try {
+        // 1. Exact public installer route (same command users run in README.md)
+        const installScript = path.join(repoEffectiveRoot, 'install.mjs');
+        const installRes = await execInstallOrOffline('install', installScript, ['--yes', '--harness', harness], { timeoutMs: 180_000 });
+        checkCancelled();
+        fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-install.log`), installRes.stdout + '\n' + installRes.stderr, 'utf8');
+        if (installRes.status !== 0) {
+          anyFail = true;
+          rows.push({
+            harness,
+            cli_version: cliVersion,
+            host: hostLabel,
+            backend: 'offline',
+            model_observed: null,
+            trust_mode: 'offline',
+            commit,
+            date: dateStr,
+            tier: opts.mode,
+            scenario: opts.scenarios.join(','),
+            status: 'fail',
+            catalog_checked: null,
+            catalog_total: catalogTotal,
+            install_ok: false,
+            offline_discovery_ok: false,
+            uninstall_ok: null,
+            trials_passed: 0,
+            trials_total: 0,
+            pass_pow_k: null,
+            skill_loaded_from: null,
+            artifact_verdict: 'install_failed',
+            terminal_status: 'install_failed',
+            latency_ms: installRes.durationMs,
+            tokens: null,
+            cost_status: 'zero',
+            cost_usd: 0,
+            baseline_ms: null,
+            baseline_cost_usd: 0,
+            baseline_sha256: null,
+            notes: `HP_INSTALL_FAILED: ${(installRes.stderr || installRes.stdout || '').trim().slice(0, 140)}`,
+          });
+          continue;
+        }
+
+        const installedCount = readReceiptSkillCount(sandboxHostDir) ?? 65;
+
+        // 2. Doctor & check --installed (pre-live, installed binary)
+        const gskillsBin = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'bin', 'gskills');
+        const doctorRes = await execInstallOrOffline('doctor', gskillsBin, ['doctor', '--json'], { timeoutMs: 60_000 });
+        const checkRes = await execInstallOrOffline('check', gskillsBin, ['check', '--installed', '--json'], { timeoutMs: 60_000 });
+        checkCancelled();
+        fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-doctor.log`), doctorRes.stdout + '\n' + doctorRes.stderr, 'utf8');
+        fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-check.log`), checkRes.stdout + '\n' + checkRes.stderr, 'utf8');
+
+        // 3. Harness-native offline discovery
+        let discoveryOk = doctorRes.status === 0 && checkRes.status === 0;
+        let discoveryNote = '';
+
+        if (harness === 'claude-code') {
+          try {
+            const instRaw = safeReadContainedText(sandboxHostDir, path.join('.claude', 'plugins', 'installed_plugins.json'));
+            const setRaw = safeReadContainedText(sandboxHostDir, path.join('.claude', 'settings.json'));
+            const dstSkill = safeReadContainedText(sandboxHostDir, path.join('.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'SKILL.md'));
+            const srcSkill = fs.readFileSync(path.join(opts.repoRoot, 'skills', 'qr-code', 'SKILL.md'), 'utf8');
+            const instPlugins = instRaw ? JSON.parse(instRaw) : null;
+            const settings = setRaw ? JSON.parse(setRaw) : null;
+            const hasPlugin = Boolean(instPlugins?.plugins?.['gsk@gsk-local']);
+            const enabled = settings?.enabledPlugins?.['gsk@gsk-local'] === true;
+            const digestMatch = Boolean(dstSkill) && sha256Hex(srcSkill) === sha256Hex(dstSkill);
+            discoveryOk = discoveryOk && hasPlugin && enabled && digestMatch;
+            if (!discoveryOk) discoveryNote = `claude discovery failed (plugin=${hasPlugin}, enabled=${enabled}, digest=${digestMatch})`;
+          } catch (e) {
+            discoveryOk = false;
+            discoveryNote = `claude discovery error: ${e.message}`;
+          }
+        } else if (harness === 'codex') {
+          const hooksRaw = safeReadContainedText(sandboxHostDir, path.join('.codex', 'hooks.json'));
+          const hasHooks = Boolean(hooksRaw && hooksRaw.includes('gskills-hook.mjs'));
+          const hookScript = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+          const hookPayload = JSON.stringify({ prompt: SCENARIOS['qr-code'].promptFor('codex') }) + '\n';
+          const hookRes = await execInstallOrOffline('codex-hook', 'bun', [hookScript, 'user-prompt', '--harness', 'codex'], {
+            stdinText: hookPayload,
+            timeoutMs: 30_000,
+          });
+          checkCancelled();
+          fs.writeFileSync(path.join(rawDir, 'logs', 'codex-hook-dryrun.log'), hookRes.stdout + '\n' + hookRes.stderr, 'utf8');
+          let qrRanked = false;
+          try {
+            const out = JSON.parse(hookRes.stdout);
+            const ctx = out?.hookSpecificOutput?.additionalContext || '';
+            const relIdx = ctx.indexOf('<relevant_skills>');
+            qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
+          } catch {}
+          discoveryOk = discoveryOk && hasHooks && hookRes.status === 0 && qrRanked;
+          discoveryNote = qrRanked ? `hook dry-run ${hookRes.durationMs}ms` : `codex hook failed (hooks=${hasHooks}, status=${hookRes.status})`;
+        } else if (harness === 'grok') {
+          const insp = await execInstallOrOffline('grok-inspect', 'grok', ['inspect', '--json'], { timeoutMs: 30_000 });
+          checkCancelled();
+          fs.writeFileSync(path.join(rawDir, 'logs', 'grok-inspect.log'), insp.stdout + '\n' + insp.stderr, 'utf8');
+          let okGrok = false;
+          try {
+            const d = JSON.parse(insp.stdout);
+            const plugin = Array.isArray(d.plugins) ? d.plugins.find((p) => p.name === 'gsk') : null;
+            const collisions = Array.isArray(d.collisions) ? d.collisions.length : (Array.isArray(d.skillCollisions) ? d.skillCollisions.length : 0);
+            okGrok = Boolean(plugin?.enabled === true && (plugin?.provides?.skills ?? d.skills?.length) >= installedCount && collisions === 0);
+            discoveryNote = okGrok ? `plugin gsk enabled (${d.skills?.length ?? installedCount} skills, 0 collisions)` : 'grok inspect mismatch';
+          } catch {
+            discoveryNote = 'grok inspect invalid JSON';
+          }
+          discoveryOk = discoveryOk && insp.status === 0 && okGrok;
+        } else if (harness === 'muse') {
+          const pl = await execInstallOrOffline('muse-plugins', 'muse', ['plugins', 'list', '--json'], { timeoutMs: 30_000 });
+          const sl = await execInstallOrOffline('muse-skills', 'muse', ['skills', 'list', '--source', 'plugin', '--json'], { timeoutMs: 30_000 });
+          const qrDirHost = path.dirname(path.dirname(readInstalledQrScript(sandboxHostDir, 'muse')));
+          const qrDirEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, qrDirHost) : qrDirHost;
+          const sv = await execInstallOrOffline('muse-validate', 'muse', ['skills', 'validate', qrDirEffective, '--json'], { timeoutMs: 30_000 });
+          const echoWorkHost = path.join(sandboxHostDir, 'tmp', 'muse-echo');
+          secureSandboxDir(echoWorkHost, { chownRunner });
+          const echoWorkEffective = useDocker ? '/proof-home/tmp/muse-echo' : echoWorkHost;
+          const ec = await execInstallOrOffline('muse-echo', 'muse', ['exec', '--json', '--provider', 'echo', '--workspace', echoWorkEffective, 'proof-echo'], { timeoutMs: 30_000 });
+          checkCancelled();
+          fs.writeFileSync(path.join(rawDir, 'logs', 'muse-offline.log'), [pl.stdout, sl.stdout, sv.stdout, ec.stdout].join('\n---\n'), 'utf8');
+          let okMuse = false;
+          try {
+            const pDoc = JSON.parse(pl.stdout);
+            const sDoc = JSON.parse(sl.stdout);
+            const vDoc = JSON.parse(sv.stdout);
+            const hasGskPlugin = Array.isArray(pDoc.plugins) && pDoc.plugins.some((p) => (p.name === 'gsk' || p.id === 'gsk' || p.plugin?.id === 'gsk' || p.record?.id === 'gsk') && p.active !== false && p.record?.enabled !== false);
+            const gskSkills = (sDoc.skills || []).filter((s) => String(s.name || '').startsWith('plugin:gsk:'));
+            const noDiags = !Array.isArray(sDoc.diagnostics) || sDoc.diagnostics.length === 0;
+            const validQr = vDoc.valid === true;
+            const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
+            okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk;
+            discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk})`;
+          } catch (e) {
+            discoveryNote = `muse offline parse error: ${e.message}`;
+          }
+          discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
+        }
+
+        // 4. Zero-model direct helper baseline from installed skill copy
+        const installedQrHost = readInstalledQrScript(sandboxHostDir, harness);
+        const installedQrEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, installedQrHost) : installedQrHost;
+        const baseSvgHost = path.join(sandboxHostDir, 'tmp', `baseline-${harness}.svg`);
+        const baseSvgEffective = useDocker ? `/proof-home/tmp/baseline-${harness}.svg` : baseSvgHost;
+        const baseRes = await execInstallOrOffline('baseline', 'node', [installedQrEffective, BASELINE_QR_URL, '--svg', baseSvgEffective], { timeoutMs: 30_000 });
+        checkCancelled();
+        const baseVerify = baseRes.status === 0
+          ? verifyQrSvg(baseSvgHost, BASELINE_QR_URL, { isFile: true, containRoot: sandboxHostDir })
+          : { ok: false, verdict: 'baseline_exec_failed', reason: (baseRes.stderr || baseRes.stdout).trim() };
+        if (!baselineSummary && baseVerify.ok) {
+          baselineSummary = {
+            scenario: 'qr-code',
+            url: BASELINE_QR_URL,
+            verdict: baseVerify.verdict,
+            latency_ms: baseRes.durationMs,
+            cost_usd: 0,
+            sha256: baseVerify.sha256,
+          };
+        }
+
+        // 5. Optional --live trials
+        if (opts.mode === 'offline') {
+          const uninst = await runTrustedUninstall();
+          const rowPass = discoveryOk && baseVerify.ok && uninst.ok;
+          if (!rowPass) anyFail = true;
+          rows.push({
+            harness,
+            cli_version: cliVersion,
+            host: hostLabel,
+            backend: 'offline',
+            model_observed: null,
+            trust_mode: 'offline',
+            commit,
+            date: dateStr,
+            tier: 'offline',
+            scenario: 'qr-code',
+            status: rowPass ? 'pass' : 'fail',
+            catalog_checked: installedCount,
+            catalog_total: catalogTotal,
+            install_ok: true,
+            offline_discovery_ok: discoveryOk,
+            uninstall_ok: uninst.ok,
+            trials_passed: 0,
+            trials_total: 0,
+            pass_pow_k: null,
+            skill_loaded_from: null,
+            artifact_verdict: baseVerify.verdict,
+            terminal_status: 'offline_ok',
+            latency_ms: baseRes.durationMs,
+            tokens: null,
+            cost_status: 'zero',
+            cost_usd: 0,
+            baseline_ms: baseRes.durationMs,
+            baseline_cost_usd: 0,
+            baseline_sha256: baseVerify.sha256 ?? null,
+            notes: uninst.ok ? (discoveryNote || 'clean uninstall verified') : `uninstall issues: ${uninst.issues.join('; ')}`,
+          });
+          continue;
+        }
+
+        // --live mode for this harness
+        const resolvedGrokBackend = harness === 'grok'
+          ? (opts.grokBackend || (env.XAI_API_KEY ? 'native' : (env.OPENROUTER_API_KEY ? 'openrouter' : 'native')))
+          : null;
+
+        const probeInv = buildLiveInvocation(harness, {
+          prompt: 'probe',
+          workDir: sandboxEffectiveRoot,
+          grokBackend: resolvedGrokBackend || 'native',
+          grokOpenRouterModel: opts.grokOpenRouterModel,
+          codexHookTrust: opts.codexHookTrust,
+          model: opts.models[harness] || null,
+        });
+
+        // --hard-cap skips legs without native dollar caps (still fails if offline checks failed!)
+        if (opts.hardCap && !probeInv.supportsHardBudgetCap) {
+          const uninst = await runTrustedUninstall();
+          const offlineOk = discoveryOk && baseVerify.ok && uninst.ok;
+          if (!offlineOk) anyFail = true;
+          else anyPartial = true;
+          rows.push({
+            harness,
+            cli_version: cliVersion,
+            host: hostLabel,
+            backend: 'offline_only',
+            model_observed: null,
+            trust_mode: probeInv.trustMode,
+            commit,
+            date: dateStr,
+            tier: 'live',
+            scenario: opts.scenarios.join(','),
+            status: offlineOk ? 'offline_only' : 'fail',
+            catalog_checked: installedCount,
+            catalog_total: catalogTotal,
+            install_ok: true,
+            offline_discovery_ok: discoveryOk,
+            uninstall_ok: uninst.ok,
+            trials_passed: 0,
+            trials_total: 0,
+            pass_pow_k: false,
+            skill_loaded_from: null,
+            artifact_verdict: baseVerify.verdict,
+            terminal_status: 'skipped_hard_cap',
+            latency_ms: baseRes.durationMs,
+            tokens: null,
+            cost_status: 'zero',
+            cost_usd: 0,
+            baseline_ms: baseRes.durationMs,
+            baseline_cost_usd: 0,
+            baseline_sha256: baseVerify.sha256 ?? null,
+            notes: offlineOk
+              ? 'Skipped live turn under --hard-cap (no native dollar budget cap; offline checks passed)'
+              : `Offline check failed under --hard-cap (${discoveryNote || uninst.issues.join('; ') || baseVerify.verdict})`,
+          });
+          continue;
+        }
+
+        const authKeyVal = env[probeInv.authEnvVar];
+        if (!authKeyVal) {
+          stderr.write(formatErrorEnvelope(new HarnessProofError(
+            'HP_LIVE_SKIPPED',
+            `Skipping live run for ${harness}: ${probeInv.authEnvVar} is unset.`,
+            {
+              harness,
+              stage: 'live',
+              expected: `${probeInv.authEnvVar} configured in environment`,
+              observed: `${probeInv.authEnvVar} unset`,
+              fix: `Export ${probeInv.authEnvVar} and re-run --live, or pass --allow-partial to accept offline_only rows.`,
+              spend,
+            },
+          ), { json: opts.json }) + '\n');
+          const uninst = await runTrustedUninstall();
+          const offlineOk = discoveryOk && baseVerify.ok && uninst.ok;
+          if (!offlineOk) anyFail = true;
+          else anyPartial = true;
+          rows.push({
+            harness,
+            cli_version: cliVersion,
+            host: hostLabel,
+            backend: 'offline_only',
+            model_observed: null,
+            trust_mode: probeInv.trustMode,
+            commit,
+            date: dateStr,
+            tier: 'live',
+            scenario: opts.scenarios.join(','),
+            status: offlineOk ? 'offline_only' : 'fail',
+            catalog_checked: installedCount,
+            catalog_total: catalogTotal,
+            install_ok: true,
+            offline_discovery_ok: discoveryOk,
+            uninstall_ok: uninst.ok,
+            trials_passed: 0,
+            trials_total: 0,
+            pass_pow_k: false,
+            skill_loaded_from: null,
+            artifact_verdict: baseVerify.verdict,
+            terminal_status: 'offline_only',
+            latency_ms: baseRes.durationMs,
+            tokens: null,
+            cost_status: 'zero',
+            cost_usd: 0,
+            baseline_ms: baseRes.durationMs,
+            baseline_cost_usd: 0,
+            baseline_sha256: baseVerify.sha256 ?? null,
+            notes: offlineOk
+              ? `HP_LIVE_SKIPPED: ${probeInv.authEnvVar} unset (offline checks passed)`
+              : `HP_LIVE_SKIPPED: ${probeInv.authEnvVar} unset; offline checks FAILED (${discoveryNote || uninst.issues.join('; ') || baseVerify.verdict})`,
+          });
+          continue;
+        }
+
+        candidateSecretEnvNames.add(probeInv.authEnvVar);
+
+        // Prepare OpenRouter config for Grok (preserving [plugins] enabled!)
+        if (harness === 'grok' && resolvedGrokBackend === 'openrouter') {
+          const grokCfgPath = path.join(sandboxHostDir, '.grok', 'config.toml');
+          const existing = safeReadContainedText(sandboxHostDir, path.join('.grok', 'config.toml')) || '';
+          const updated = upsertGrokOpenRouterConfig(existing, {
+            modelName: opts.models.grok || opts.grokOpenRouterModel,
+            profile: 'or-grok',
+          });
+          fs.writeFileSync(grokCfgPath, updated, 'utf8');
+        }
+
+        // Run each scenario for --trials iterations
+        for (const scenarioId of opts.scenarios) {
+          checkCancelled();
+          const scenario = SCENARIOS[scenarioId];
+          let trialsPassed = 0;
+          let trialsAttempted = 0;
+          let lastArtifactVerdict = 'not_run';
+          let lastTerminalStatus = 'not_run';
+          let lastSkillLoadedFrom = null;
+          let observedModel = null;
+          let totalLatency = 0;
+          const aggTokens = { input: 0, cached_input: 0, output: 0 };
+          let scenarioActualUsd = 0;
+          let scenarioEstUsd = 0;
+          let scenarioCostStatus = 'unknown';
+          const notesList = [];
+
+          const pushScenarioRow = ({ forcedStatus = null, forcedTerminal = null } = {}) => {
+            const passPowK = !forcedStatus && trialsAttempted === opts.trials && trialsPassed === opts.trials;
+            const rowPass = !forcedStatus && discoveryOk && baseVerify.ok && passPowK;
+            if (!rowPass) anyFail = true;
+            rows.push({
+              harness,
+              cli_version: cliVersion,
+              host: hostLabel,
+              backend: probeInv.backend,
+              model_observed: (harness === 'grok' && resolvedGrokBackend === 'openrouter' && observedModel === 'or-grok')
+                ? `${probeInv.requestedModel} (via or-grok)`
+                : (observedModel || probeInv.requestedModel),
+              trust_mode: probeInv.trustMode,
+              commit,
+              date: dateStr,
+              tier: 'live',
+              scenario: scenarioId,
+              status: forcedStatus || (rowPass ? 'pass' : 'fail'),
+              catalog_checked: installedCount,
+              catalog_total: catalogTotal,
+              install_ok: true,
+              offline_discovery_ok: discoveryOk,
+              uninstall_ok: null,
+              trials_passed: trialsPassed,
+              trials_total: opts.trials,
+              pass_pow_k: passPowK,
+              skill_loaded_from: lastSkillLoadedFrom,
+              artifact_verdict: lastArtifactVerdict,
+              terminal_status: forcedTerminal || lastTerminalStatus,
+              latency_ms: Math.round(totalLatency / Math.max(1, trialsAttempted)),
+              tokens: aggTokens,
+              cost_status: scenarioCostStatus,
+              cost_usd: scenarioCostStatus === 'actual'
+                ? Number(scenarioActualUsd.toFixed(6))
+                : (scenarioCostStatus === 'estimated' ? Number(scenarioEstUsd.toFixed(6)) : null),
+              baseline_ms: baseRes.durationMs,
+              baseline_cost_usd: 0,
+              baseline_sha256: baseVerify.sha256 ?? null,
+              notes: notesList.join('; ') || discoveryNote || null,
+            });
+          };
+
+          for (let t = 1; t <= opts.trials; t++) {
+            if (cancelledSignal) {
+              if (trialsAttempted > 0) pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'interrupted' });
+              checkCancelled();
+            }
+            const remaining = opts.maxBudgetUsd - (spend.actual_usd + spend.estimated_usd + budgetReservedUsd);
+            if (remaining < 0.01) {
+              notesList.push(`stopped before t${t}: budget cap $${opts.maxBudgetUsd.toFixed(2)} reached`);
+              pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'budget_exceeded' });
+              throw new HarnessProofError(
+                'HP_BUDGET_EXCEEDED',
+                `Stopping before ${harness}/${scenarioId} trial ${t}: --max-budget-usd ($${opts.maxBudgetUsd.toFixed(2)}) exhausted.`,
+                {
+                  harness,
+                  stage: 'budget',
+                  expected: 'remaining budget >= $0.01',
+                  observed: `actual=$${spend.actual_usd.toFixed(4)} estimated=$${spend.estimated_usd.toFixed(4)} unknown_legs=${spend.unknown_usd}`,
+                  fix: `Raise --max-budget-usd or reduce --trials. Partial diagnostics preserved in ${rawDir}; re-render with: node tools/harness-proof/render.mjs --from ${rawDir}`,
+                  side_effects: `Preserved completed trials and raw logs in ${rawDir} (mode 0700).`,
+                  spend,
+                },
+              );
+            }
+
+            const trialReserve = Math.min(remaining, ESTIMATED_TURN_RESERVE_USD);
+            budgetReservedUsd += trialReserve;
+
+            // Fresh initially empty per-trial work directory (Round-2 Guardrail #5)
+            const trialSlug = `${harness}-${scenarioId}-t${t}`;
+            const trialParentHost = path.join(sandboxHostDir, 'trials', trialSlug);
+            const trialWorkHost = path.join(trialParentHost, 'work');
+            secureSandboxDir(trialParentHost, { chownRunner });
+            secureSandboxDir(trialWorkHost, { chownRunner });
+            if (fs.readdirSync(trialWorkHost).length !== 0) {
+              budgetReservedUsd = Math.max(0, budgetReservedUsd - trialReserve);
+              if (trialsAttempted > 0) pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'internal_error' });
+              throw new HarnessProofError('HP_INTERNAL', `Trial directory ${trialWorkHost} was not initially empty.`, { harness, spend });
+            }
+
+            const trialWorkEffective = useDocker ? `/proof-home/trials/${trialSlug}/work` : trialWorkHost;
+            // Strict ceiling: never round UP above remaining budget
+            const trialCap = Math.min(1.0, Math.max(0.01, Math.floor(remaining * 100) / 100));
+            const inv = buildLiveInvocation(harness, {
+              prompt: scenario.promptFor(harness),
+              workDir: trialWorkEffective,
+              maxTurns: opts.maxTurns,
+              trialBudgetUsd: trialCap,
+              model: opts.models[harness] || null,
+              grokBackend: resolvedGrokBackend || 'native',
+              grokOpenRouterModel: opts.grokOpenRouterModel,
+              codexHookTrust: opts.codexHookTrust,
+            });
+
+            const turnStartedAtMs = Date.now();
+            let liveRes;
+            const singleSecretEnv = { [inv.authEnvVar]: authKeyVal };
+
+            try {
+              if (useDocker) {
+                // CRITICAL Round-2 Guardrail #5: repoRoot MUST be null here so the
+                // live approval-bypassing container CANNOT access the repo checkout!
+                if (inv.authSteps.length > 0) {
+                  const authStep = inv.authSteps[0];
+                  const safeShellScript = [
+                    'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json; }',
+                    'trap cleanup EXIT',
+                    `printf '%s' "$${authStep.stdinEnvVar}" | ${authStep.cmd} ${authStep.args.map(shellEscape).join(' ')} >/dev/null || exit 1`,
+                    `${inv.cmd} ${inv.args.map(shellEscape).join(' ')}`,
+                  ].join('\n');
+                  liveRes = await runDockerStep({
+                    dockerBin: dockerInfo.dockerBin,
+                    image: opts.dockerImage,
+                    containerName: `gskills-hp-${runId}-${trialSlug}`,
+                    sandboxHostDir,
+                    repoRoot: null,
+                    workdir: trialWorkEffective,
+                    command: ['bash', '-c', safeShellScript],
+                    extraEnv: singleSecretEnv,
+                    timeoutMs: opts.timeoutSec * 1000,
+                    callerEnv: env,
+                    cancelHooks: activeCancelHooks,
+                  });
+                } else {
+                  liveRes = await runDockerStep({
+                    dockerBin: dockerInfo.dockerBin,
+                    image: opts.dockerImage,
+                    containerName: `gskills-hp-${runId}-${trialSlug}`,
+                    sandboxHostDir,
+                    repoRoot: null,
+                    workdir: trialWorkEffective,
+                    command: [inv.cmd, ...inv.args],
+                    extraEnv: singleSecretEnv,
+                    timeoutMs: opts.timeoutSec * 1000,
+                    callerEnv: env,
+                    cancelHooks: activeCancelHooks,
+                  });
+                }
+              } else {
+                const childEnv = buildSandboxEnv(sandboxHostDir, {
+                  basePath: env.PATH || '',
+                  extraEnv: singleSecretEnv,
+                });
+                for (const authStep of inv.authSteps) {
+                  const ar = await runProcessWithTimeout(authStep.cmd, authStep.args, {
+                    cwd: trialWorkHost,
+                    env: childEnv,
+                    stdinText: authKeyVal,
+                    timeoutMs: 30_000,
+                    cancelHooks: activeCancelHooks,
+                  });
+                  if (ar.status !== 0) {
+                    if (trialsAttempted > 0) pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'auth_failed' });
+                    throw new HarnessProofError('HP_AUTH_FAILED', `Auth step ${authStep.cmd} failed for ${harness}.`, { harness, spend });
+                  }
+                }
+                liveRes = await runProcessWithTimeout(inv.cmd, inv.args, {
+                  cwd: trialWorkHost,
+                  env: childEnv,
+                  timeoutMs: opts.timeoutSec * 1000,
+                  cancelHooks: activeCancelHooks,
+                });
+              }
+            } finally {
+              budgetReservedUsd = Math.max(0, budgetReservedUsd - trialReserve);
+              scrubTransientAuth(sandboxHostDir);
+            }
+
+            trialsAttempted += 1;
+
+            // Persist raw logs in private 0700 rawDir (never into --out!)
+            const stdoutLogRel = path.join('logs', `${trialSlug}.stdout.jsonl`);
+            const stderrLogRel = path.join('logs', `${trialSlug}.stderr.log`);
+            fs.writeFileSync(path.join(rawDir, stdoutLogRel), liveRes.stdout || '', 'utf8');
+            fs.writeFileSync(path.join(rawDir, stderrLogRel), liveRes.stderr || '', 'utf8');
+
+            let hookLogText = '';
+            let hookLogRel = null;
+            if (harness === 'codex') {
+              hookLogText = readLatestCodexHookLog(sandboxHostDir, { notBeforeMs: turnStartedAtMs });
+              if (hookLogText) {
+                hookLogRel = path.join('logs', `${trialSlug}.hook.jsonl`);
+                fs.writeFileSync(path.join(rawDir, hookLogRel), hookLogText, 'utf8');
+              }
+            }
+
+            rawTrialsMeta.push({
+              harness,
+              scenario: scenarioId,
+              trial: t,
+              exit_code: liveRes.status,
+              expected_skill: scenario.expectedSkill,
+              stdout_log: stdoutLogRel,
+              stderr_log: stderrLogRel,
+              hook_log: hookLogRel,
+            });
+
+            // Parse event stream even on timeout/overflow so partial token usage is accounted
+            const baseParsed = parseHarnessEvents(harness, liveRes.stdout, {
+              exitCode: liveRes.status,
+              expectedSkill: scenario.expectedSkill,
+              hookLogText,
+            });
+            const parsed = liveRes.timedOut
+              ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'timeout' }
+              : liveRes.outputOverflow
+                ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'output_overflow' }
+                : liveRes.cancelled
+                  ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'interrupted' }
+                  : baseParsed;
+
+            if (parsed.modelObserved) observedModel = parsed.modelObserved;
+            totalLatency += liveRes.durationMs;
+            if (parsed.tokens) {
+              aggTokens.input += parsed.tokens.input || 0;
+              aggTokens.cached_input += parsed.tokens.cached_input || 0;
+              aggTokens.output += parsed.tokens.output || 0;
+            }
+
+            // Conservative budget accounting: unknown/timed-out/crashed turns
+            // charge trialReserve against spend.estimated_usd so --max-budget-usd
+            // can never be bypassed by repeated timeouts or malformed streams.
+            if (parsed.costStatus === 'actual' && parsed.costUsd != null) {
+              spend.actual_usd += parsed.costUsd;
+              scenarioActualUsd += parsed.costUsd;
+              scenarioCostStatus = 'actual';
+            } else {
+              const est = estimateUsd(harness, parsed.tokens);
+              if (est != null) {
+                const charged = (liveRes.timedOut || liveRes.outputOverflow) ? Math.max(est, trialReserve) : est;
+                spend.estimated_usd += charged;
+                scenarioEstUsd += charged;
+                if (liveRes.timedOut || liveRes.outputOverflow) spend.unknown_usd += 1;
+                if (scenarioCostStatus !== 'actual') scenarioCostStatus = 'estimated';
+              } else {
+                spend.unknown_usd += 1;
+                spend.estimated_usd += trialReserve;
+                scenarioEstUsd += trialReserve;
+                if (scenarioCostStatus !== 'actual') scenarioCostStatus = 'estimated';
+              }
+            }
+
+            if (cancelledSignal) {
+              notesList.push(`t${t}: interrupted (${cancelledSignal})`);
+              pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'interrupted' });
+              checkCancelled();
+            }
+
+            // Verify scenario artifact & unforced activation (with symlink containment!)
+            let artifactRes;
+            if (scenarioId === 'qr-code') {
+              artifactRes = verifyQrSvg(path.join(trialWorkHost, 'proof.svg'), scenario.expectedUrlFor(harness), {
+                isFile: true,
+                notBeforeMs: turnStartedAtMs,
+                containRoot: trialWorkHost,
+              });
+            } else if (scenarioId === 'automate-workflow') {
+              artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, { notBeforeMs: turnStartedAtMs });
+            } else {
+              artifactRes = verifyNegativeControl(path.join(trialWorkHost, 'haiku.txt'), {
+                skillInvocations: parsed.skillInvocations,
+                notBeforeMs: turnStartedAtMs,
+                containRoot: trialWorkHost,
+              });
+            }
+
+            const activationOk = scenario.expectedSkill ? parsed.expectedLoaded : parsed.skillInvocations.length === 0;
+            const trialOk = parsed.terminalOk && activationOk && artifactRes.ok;
+            if (trialOk) trialsPassed += 1;
+
+            lastTerminalStatus = parsed.terminalStatus;
+            lastArtifactVerdict = artifactRes.verdict;
+            if (parsed.skillLoadedFrom) lastSkillLoadedFrom = parsed.skillLoadedFrom;
+            if (!trialOk) {
+              const reason = !parsed.terminalOk
+                ? `terminal=${parsed.terminalStatus}`
+                : (!activationOk ? `expected_skill=${scenario.expectedSkill || 'none'} got=[${parsed.skillInvocations.join(',')}]` : artifactRes.reason);
+              notesList.push(`t${t}: ${reason}`);
+            }
+          }
+
+          pushScenarioRow();
+        }
+
+        // Clean uninstall check via trusted read-only repo binary (never agent-writable copy)
+        const uninst = await runTrustedUninstall();
+        for (const row of rows) {
+          if (row.harness === harness && row.uninstall_ok === null) {
+            row.uninstall_ok = uninst.ok;
+            if (!uninst.ok) {
+              row.status = 'fail';
+              row.notes = [row.notes, `uninstall issues: ${uninst.issues.join('; ')}`].filter(Boolean).join('; ');
+              anyFail = true;
+            }
+          }
+        }
+      } finally {
+        scrubTransientAuth(sandboxHostDir);
+        if (opts.keepSandbox) {
+          stderr.write(`harness-proof: --keep-sandbox retained ${sandboxHostDir} (transient auth files scrubbed).\n`);
+        } else {
+          if (useDocker) {
+            await runDockerStep({
+              dockerBin: dockerInfo.dockerBin,
+              image: opts.dockerImage,
+              containerName: `gskills-hp-${runId}-${harness}-rm`,
+              sandboxHostDir,
+              command: ['bash', '-c', 'rm -rf /proof-home/* /proof-home/.[!.]* /proof-home/..?* 2>/dev/null || true'],
+              timeoutMs: 30_000,
+              callerEnv: env,
+            });
+          }
+          try { fs.rmSync(sandboxHostDir, { recursive: true, force: true }); } catch {}
+        }
+      }
+    }
+
+    // Persist raw checkpoint and atomically redact/validate all traces + outputs before writing outDir
+    const { rawReceipt, populatedSecrets } = writeRawCheckpoint();
+    const rendered = writeProofOutputs(outDir, rawReceipt, {
+      htmlPath: opts.htmlPath,
+      secrets: populatedSecrets,
+      pathReplacements,
+      rawDir,
+      rawTraces: loadRawTraces(),
+    });
+
+    if (!opts.keepRaw) {
+      try { fs.rmSync(rawDir, { recursive: true, force: true }); } catch {}
+    }
+
+    const exitCode = anyFail
+      ? EXITS.fail
+      : (anyPartial && !opts.allowPartial ? EXITS.partial : EXITS.ok);
+
+    return {
+      ok: exitCode === EXITS.ok,
+      exitCode,
+      outDir,
+      rawDir: opts.keepRaw ? rawDir : null,
+      receiptPath: rendered.receiptPath,
+      matrixPath: rendered.matrixPath,
+      htmlPath: rendered.htmlPath,
+      receipt: rendered.receipt,
+    };
+  } catch (err) {
+    // Checkpoint completed trials & raw logs on mid-run aborts (budget stop,
+    // SIGINT/SIGTERM, auth failure) so paid work is never lost and render.mjs --from works.
+    if (rows.length > 0 || rawTrialsMeta.length > 0) {
+      try {
+        const { rawReceipt, populatedSecrets } = writeRawCheckpoint();
+        try {
+          writeProofOutputs(outDir, rawReceipt, {
+            htmlPath: opts.htmlPath,
+            secrets: populatedSecrets,
+            pathReplacements,
+            rawDir,
+            rawTraces: loadRawTraces(),
+          });
+        } catch {
+          // If redaction itself refused, rawDir remains preserved at 0700
+        }
+        if (err instanceof HarnessProofError && !err.side_effects.includes(rawDir)) {
+          err.side_effects = `Preserved partial receipt & raw logs in ${rawDir} (mode 0700); exported partial receipt to ${outDir}.`;
+          if (!err.fix.includes('--from')) {
+            err.fix = (err.fix ? err.fix + ' ' : '') + `Re-render without re-billing: node tools/harness-proof/render.mjs --from ${rawDir}`;
+          }
+        }
+      } catch {}
+    }
+    throw err;
+  } finally {
+    process.removeListener('SIGINT', handleSignal);
+    process.removeListener('SIGTERM', handleSignal);
   }
-
-  const rawReceipt = {
-    schema_version: 1,
-    date: dateStr,
-    commit,
-    tier: opts.mode,
-    scenario: opts.scenarios.join(','),
-    host: hostLabel,
-    spend,
-    baseline: baselineSummary,
-    rows,
-  };
-
-  // Persist raw receipt & redaction-meta (names ONLY, never secret values) in 0700 rawDir
-  fs.writeFileSync(path.join(rawDir, 'receipt-raw.json'), JSON.stringify(rawReceipt, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(
-    path.join(rawDir, 'redaction-meta.json'),
-    JSON.stringify({
-      schema_version: 1,
-      run_id: runId,
-      out_dir: outDir,
-      redacted_env_names: [...redactedEnvNames],
-      path_replacements: pathReplacements,
-      trials: rawTrialsMeta,
-    }, null, 2) + '\n',
-    'utf8',
-  );
-
-  // Redact & verify traces + export typed allowlisted receipt.json, matrix.md, optional HTML
-  const allSecrets = collectSecretsFromEnv(env, [...redactedEnvNames]);
-  const traceOutDir = path.join(outDir, 'traces');
-  fs.mkdirSync(traceOutDir, { recursive: true });
-  for (const f of fs.readdirSync(path.join(rawDir, 'logs')).sort()) {
-    const rawText = fs.readFileSync(path.join(rawDir, 'logs', f), 'utf8');
-    const redacted = assertRedacted(
-      redactText(rawText, { secrets: allSecrets, pathReplacements }),
-      allSecrets,
-      { rawDir, tracePath: path.join(traceOutDir, f) },
-    );
-    fs.writeFileSync(path.join(traceOutDir, f), redacted, 'utf8');
-  }
-
-  const rendered = writeProofOutputs(outDir, rawReceipt, {
-    htmlPath: opts.htmlPath,
-    secrets: allSecrets,
-    pathReplacements,
-    rawDir,
-  });
-
-  if (!opts.keepRaw) {
-    try { fs.rmSync(rawDir, { recursive: true, force: true }); } catch {}
-  }
-
-  const exitCode = anyFail
-    ? EXITS.fail
-    : (anyPartial && !opts.allowPartial ? EXITS.partial : EXITS.ok);
-
-  return {
-    ok: exitCode === EXITS.ok,
-    exitCode,
-    outDir,
-    rawDir: opts.keepRaw ? rawDir : null,
-    receiptPath: rendered.receiptPath,
-    matrixPath: rendered.matrixPath,
-    htmlPath: rendered.htmlPath,
-    receipt: rendered.receipt,
-  };
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

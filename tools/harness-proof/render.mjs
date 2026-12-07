@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXITS, formatErrorEnvelope, HarnessProofError } from './errors.mjs';
 import { parseHarnessEvents } from './parsers.mjs';
-import { assertRedacted, collectSecretsFromEnv, redactText } from './verify.mjs';
+import { assertRedacted, collectSecretsFromEnv, redactText, secretCommitment } from './verify.mjs';
 
 export const ALLOWED_RECEIPT_FIELDS = Object.freeze([
   'harness',
@@ -69,8 +69,6 @@ function cleanTokens(val) {
   };
 }
 
-// Strict typed allowlist: strips every unexpected property and never emits raw
-// untrusted model text or event streams into receipt.json, matrix.md, or HTML.
 export function sanitizeReceiptRow(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -298,27 +296,58 @@ export function renderProofHtml(rawReceipt) {
 `;
 }
 
-export function writeProofOutputs(outDir, receipt, { htmlPath = null, secrets = [], pathReplacements = [], rawDir = null } = {}) {
+// Redacts and validates ALL outputs (traces + receipt + matrix + optional HTML)
+// in memory BEFORE creating or writing a single byte to outDir, and returns the
+// redacted, checked receipt object (never the pre-redaction object).
+export function writeProofOutputs(outDir, receipt, {
+  htmlPath = null,
+  secrets = [],
+  pathReplacements = [],
+  rawDir = null,
+  rawTraces = null, // optional [{ name, content }]
+} = {}) {
   const clean = sanitizeReceipt(receipt);
+  const redactedTraces = [];
+  if (Array.isArray(rawTraces)) {
+    for (const item of rawTraces) {
+      const target = path.join(outDir, 'traces', item.name);
+      const red = assertRedacted(
+        redactText(item.content, { secrets, pathReplacements }),
+        secrets,
+        { rawDir, tracePath: target },
+      );
+      redactedTraces.push({ name: item.name, content: red, path: target });
+    }
+  }
+
   const receiptJson = assertRedacted(
     redactText(JSON.stringify(clean, null, 2) + '\n', { secrets, pathReplacements }),
     secrets,
     { rawDir, tracePath: path.join(outDir, 'receipt.json') },
   );
+  const redactedReceipt = JSON.parse(receiptJson);
   const matrixMd = assertRedacted(
-    redactText(renderMatrixMarkdown(clean), { secrets, pathReplacements }),
+    redactText(renderMatrixMarkdown(redactedReceipt), { secrets, pathReplacements }),
     secrets,
     { rawDir, tracePath: path.join(outDir, 'matrix.md') },
   );
   let htmlOut = null;
   if (htmlPath) {
     htmlOut = assertRedacted(
-      redactText(renderProofHtml(clean), { secrets, pathReplacements }),
+      redactText(renderProofHtml(redactedReceipt), { secrets, pathReplacements }),
       secrets,
       { rawDir, tracePath: htmlPath },
     );
   }
+
+  // Only write after every output passed assertRedacted cleanly
   fs.mkdirSync(outDir, { recursive: true });
+  if (redactedTraces.length > 0) {
+    fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
+    for (const t of redactedTraces) {
+      fs.writeFileSync(t.path, t.content, 'utf8');
+    }
+  }
   fs.writeFileSync(path.join(outDir, 'receipt.json'), receiptJson, 'utf8');
   fs.writeFileSync(path.join(outDir, 'matrix.md'), matrixMd, 'utf8');
   if (htmlPath && htmlOut != null) {
@@ -329,12 +358,15 @@ export function writeProofOutputs(outDir, receipt, { htmlPath = null, secrets = 
     receiptPath: path.join(outDir, 'receipt.json'),
     matrixPath: path.join(outDir, 'matrix.md'),
     htmlPath: htmlPath || null,
-    receipt: clean,
+    sanitizedTraces: redactedTraces.map((t) => t.path),
+    receipt: redactedReceipt,
   };
 }
 
-// Re-sanitizes and re-renders receipt.json, matrix.md, and optional HTML from a
-// private raw diagnostics directory without paying for any new model turns.
+// Re-sanitizes and re-renders receipt.json, matrix.md, traces, and optional HTML
+// from a private raw diagnostics directory without paying for any new model turns.
+// Fails closed with HP_REDACTION_REFUSED BEFORE writing anything if any secret
+// env var recorded in redaction-meta.json is missing, too short, or changed.
 export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env = process.env } = {}) {
   const metaPath = path.join(rawDir, 'redaction-meta.json');
   if (!fs.existsSync(metaPath)) {
@@ -347,6 +379,34 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
   }
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   const redactedEnvNames = Array.isArray(meta.redacted_env_names) ? meta.redacted_env_names : [];
+  const recordedCommitments = meta.redacted_env_commitments && typeof meta.redacted_env_commitments === 'object'
+    ? meta.redacted_env_commitments
+    : {};
+
+  // Fail closed when any persisted secret name from the original run is missing or rotated
+  const missingOrChanged = [];
+  for (const name of redactedEnvNames) {
+    const val = env[name];
+    if (typeof val !== 'string' || val.length < 6) {
+      missingOrChanged.push(`${name} (unset)`);
+    } else if (recordedCommitments[name] && secretCommitment(name, val) !== recordedCommitments[name]) {
+      missingOrChanged.push(`${name} (value differs from original run)`);
+    }
+  }
+  if (missingOrChanged.length > 0) {
+    throw new HarnessProofError(
+      'HP_REDACTION_REFUSED',
+      `Refusing to re-render raw diagnostics: required redaction env var(s) unavailable: ${missingOrChanged.join(', ')}.`,
+      {
+        stage: 'redact',
+        expected: `Original env values set for: ${redactedEnvNames.join(', ')}`,
+        observed: missingOrChanged.join(', '),
+        fix: `Export the original ${redactedEnvNames.join(', ')} environment variable(s) and re-run: node tools/harness-proof/render.mjs --from ${rawDir}`,
+        side_effects: `Preserved raw diagnostics in ${rawDir} (mode 0700); nothing written to export dir.`,
+      },
+    );
+  }
+
   const secrets = collectSecretsFromEnv(env, redactedEnvNames);
   const pathReplacements = Array.isArray(meta.path_replacements) ? meta.path_replacements : [];
 
@@ -362,23 +422,14 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
   }
   const rawReceipt = JSON.parse(fs.readFileSync(receiptRawPath, 'utf8'));
 
-  // Re-redact any saved raw event logs into sanitized trace files inside targetOut/traces/
+  // Load raw logs for atomic in-memory redaction before any write
+  const rawTraces = [];
   const rawLogsDir = path.join(rawDir, 'logs');
-  const sanitizedTraces = [];
   if (fs.existsSync(rawLogsDir)) {
-    const traceOutDir = path.join(targetOut, 'traces');
-    fs.mkdirSync(traceOutDir, { recursive: true });
     for (const file of fs.readdirSync(rawLogsDir).sort()) {
       const full = path.join(rawLogsDir, file);
       if (!fs.statSync(full).isFile()) continue;
-      const content = fs.readFileSync(full, 'utf8');
-      const redacted = assertRedacted(
-        redactText(content, { secrets, pathReplacements }),
-        secrets,
-        { rawDir, tracePath: path.join(traceOutDir, file) },
-      );
-      fs.writeFileSync(path.join(traceOutDir, file), redacted, 'utf8');
-      sanitizedTraces.push(path.join(traceOutDir, file));
+      rawTraces.push({ name: file, content: fs.readFileSync(full, 'utf8') });
     }
   }
 
@@ -398,13 +449,13 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
     }
   }
 
-  const written = writeProofOutputs(targetOut, rawReceipt, {
+  return writeProofOutputs(targetOut, rawReceipt, {
     htmlPath,
     secrets,
     pathReplacements,
     rawDir,
+    rawTraces,
   });
-  return { ...written, sanitizedTraces };
 }
 
 function parseCliArgs(argv) {

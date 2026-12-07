@@ -1,11 +1,42 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { encode as encodeQr } from '../../skills/qr-code/scripts/qr.mjs';
 import { HarnessProofError } from './errors.mjs';
 
 export const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
+
+// Verifies that targetPath sits strictly inside rootDir and that NO path
+// component between rootDir and targetPath (inclusive) is a symlink.
+export function assertContainedNoSymlinks(rootDir, targetPath) {
+  const realRoot = fs.realpathSync(rootDir);
+  const absTarget = path.resolve(rootDir, targetPath);
+  const rel = path.relative(realRoot, absTarget);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new HarnessProofError('HP_VERIFIER_FAILED', `Path escapes containment root: ${targetPath}`, {
+      stage: 'verify',
+      expected: `path inside ${realRoot}`,
+      observed: absTarget,
+    });
+  }
+  const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cur = realRoot;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    if (!fs.existsSync(cur)) return { exists: false, path: cur };
+    const lst = fs.lstatSync(cur);
+    if (lst.isSymbolicLink()) {
+      throw new HarnessProofError('HP_VERIFIER_FAILED', `Refusing symlink component inside sandbox: ${rel}`, {
+        stage: 'verify',
+        expected: 'non-symlink path inside sandbox',
+        observed: cur,
+      });
+    }
+  }
+  return { exists: true, path: cur };
+}
 
 const LIGHT_FILLS = new Set(['#fff', '#ffffff', 'white', 'none', 'transparent', 'rgb(255,255,255)']);
 
@@ -107,37 +138,68 @@ export function parseSvgDarkGrid(svgText) {
   if (!/<svg\b/i.test(text) || !/<\/svg>/i.test(text)) {
     return { ok: false, reason: 'Not a valid SVG document' };
   }
+  // Reject occlusion / hiding / non-planar transforms that can paint over or hide QR modules
+  if (/<(?:clipPath|mask|foreignObject|image|filter|style|script)\b/i.test(text)) {
+    return { ok: false, reason: 'SVG uses unsupported masking, clipping, filter, or embedded content elements' };
+  }
+  if (/\b(?:display\s*=\s*["']?none|visibility\s*=\s*["']?hidden|(?:fill-)?opacity\s*=\s*["']?0(?:\.0+)?["']?)\b/i.test(text)) {
+    return { ok: false, reason: 'SVG contains hidden or zero-opacity elements' };
+  }
+  if (/\btransform\s*=/i.test(text)) {
+    return { ok: false, reason: 'SVG contains unsupported transform attribute' };
+  }
+
+  // Walk drawable tags in paint order: allow at most leading background light <rect>,
+  // and reject any element painted AFTER dark modules (prevents opaque white overlay occlusion).
   const rects = [];
-  const pathRe = /<path\b[^>]*>/gi;
+  let sawDark = false;
+  const elemRe = /<(path|rect|circle|ellipse|polygon|polyline|line|g)\b[^>]*>/gi;
   let m;
-  while ((m = pathRe.exec(text))) {
+  while ((m = elemRe.exec(text))) {
+    const kind = m[1].toLowerCase();
     const tag = m[0];
+    if (kind === 'g') {
+      const fill = parseAttr(tag, 'fill');
+      if (fill && isLightFill(fill)) {
+        return { ok: false, reason: 'SVG uses light-filled group wrapper' };
+      }
+      continue;
+    }
+    if (kind === 'circle' || kind === 'ellipse' || kind === 'polygon' || kind === 'polyline' || kind === 'line') {
+      return { ok: false, reason: `SVG contains non-module shape <${kind}>` };
+    }
     const fill = parseAttr(tag, 'fill');
-    if (isLightFill(fill)) continue;
-    const d = parseAttr(tag, 'd');
-    if (!d) continue;
-    for (const r of extractPathRects(d)) rects.push(r);
+    if (isLightFill(fill)) {
+      if (sawDark) {
+        return { ok: false, reason: `Light-filled <${kind}> painted after dark QR modules (possible occlusion)` };
+      }
+      continue;
+    }
+    if (kind === 'path') {
+      const d = parseAttr(tag, 'd');
+      if (!d) continue;
+      const extracted = extractPathRects(d);
+      if (extracted.length > 0) sawDark = true;
+      for (const r of extracted) rects.push(r);
+    } else if (kind === 'rect') {
+      const wRaw = parseAttr(tag, 'width');
+      const hRaw = parseAttr(tag, 'height');
+      if (!wRaw || !hRaw || wRaw.includes('%') || hRaw.includes('%')) {
+        return { ok: false, reason: 'Dark <rect> has missing or percentage dimensions' };
+      }
+      const x = Number(parseAttr(tag, 'x') ?? 0);
+      const y = Number(parseAttr(tag, 'y') ?? 0);
+      const w = Number(wRaw);
+      const h = Number(hRaw);
+      if ([x, y, w, h].some(Number.isNaN) || w <= 0 || h <= 0) continue;
+      sawDark = true;
+      rects.push({ x, y, w, h });
+    }
   }
-  const rectRe = /<rect\b[^>]*>/gi;
-  while ((m = rectRe.exec(text))) {
-    const tag = m[0];
-    const fill = parseAttr(tag, 'fill');
-    if (isLightFill(fill)) continue;
-    const wRaw = parseAttr(tag, 'width');
-    const hRaw = parseAttr(tag, 'height');
-    if (!wRaw || !hRaw || wRaw.includes('%') || hRaw.includes('%')) continue;
-    const x = Number(parseAttr(tag, 'x') ?? 0);
-    const y = Number(parseAttr(tag, 'y') ?? 0);
-    const w = Number(wRaw);
-    const h = Number(hRaw);
-    if ([x, y, w, h].some(Number.isNaN) || w <= 0 || h <= 0) continue;
-    // Skip full-canvas dark background rect if any (would cover whole viewBox)
-    rects.push({ x, y, w, h });
-  }
+
   if (!rects.length) {
     return { ok: false, reason: 'SVG contains zero dark QR module rectangles or paths' };
   }
-  // Find minimum positive module pitch across all dark rects
   let pitch = Infinity;
   for (const r of rects) {
     if (r.w > 1e-6 && r.w < pitch) pitch = r.w;
@@ -214,16 +276,26 @@ function gridsEqual(a, b) {
   return true;
 }
 
-export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBeforeMs = null } = {}) {
+export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBeforeMs = null, containRoot = null } = {}) {
   let svgText;
   let bytes = 0;
   if (isFile) {
+    if (containRoot) {
+      try {
+        const chk = assertContainedNoSymlinks(containRoot, svgPathOrText);
+        if (!chk.exists) {
+          return { ok: false, verdict: 'missing', reason: `Expected SVG artifact not found at ${svgPathOrText}` };
+        }
+      } catch (e) {
+        return { ok: false, verdict: 'symlink_refused', reason: e.message };
+      }
+    }
     if (!fs.existsSync(svgPathOrText)) {
       return { ok: false, verdict: 'missing', reason: `Expected SVG artifact not found at ${svgPathOrText}` };
     }
-    const st = fs.statSync(svgPathOrText);
-    if (!st.isFile() || st.size === 0) {
-      return { ok: false, verdict: 'empty', reason: `Artifact ${svgPathOrText} is empty or not a regular file` };
+    const st = fs.lstatSync(svgPathOrText);
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+      return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: `Artifact ${svgPathOrText} is missing, empty, or a symlink` };
     }
     if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
       return { ok: false, verdict: 'stale', reason: `Artifact ${svgPathOrText} predates turn start` };
@@ -242,7 +314,6 @@ export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBefo
 
   const sha = sha256Hex(svgText);
   const levels = ['M', 'L', 'Q', 'H'];
-  // First check exact qr.mjs optimal-mask encoding under any valid EC level
   for (const ecl of levels) {
     const ref = encodeQr(expectedUrl, { ecl });
     if (ref.modules.length === parsed.size && gridsEqual(parsed.grid, ref.modules)) {
@@ -259,7 +330,6 @@ export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBefo
       };
     }
   }
-  // Also accept valid alternate QR masks (0..7) for the exact same payload and EC level
   for (const ecl of levels) {
     for (let mask = 0; mask < 8; mask++) {
       const ref = encodeQr(expectedUrl, { ecl, mask });
@@ -288,59 +358,83 @@ export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBefo
   };
 }
 
-function findGeneratedSkillDir(workDir) {
-  const preferred = path.join(workDir, 'triage-skill');
-  if (fs.existsSync(path.join(preferred, 'SKILL.md'))) return preferred;
-  const entries = fs.existsSync(workDir) ? fs.readdirSync(workDir, { withFileTypes: true }) : [];
-  for (const e of entries) {
-    if (!e.isDirectory() || e.name.startsWith('.')) continue;
-    const p = path.join(workDir, e.name);
-    if (fs.existsSync(path.join(p, 'SKILL.md'))) return p;
-    for (const sub of fs.readdirSync(p, { withFileTypes: true })) {
-      if (!sub.isDirectory() || sub.name.startsWith('.')) continue;
-      const p2 = path.join(p, sub.name);
-      if (fs.existsSync(path.join(p2, 'SKILL.md'))) return p2;
-    }
-  }
-  return null;
-}
-
-function findSpecFile(workDir, skillDir) {
-  const candidates = [
-    path.join(workDir, 'workflow.spec.json'),
-    ...(skillDir ? [path.join(skillDir, 'workflow.spec.json'), path.join(skillDir, 'spec.json')] : []),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
-  }
-  if (fs.existsSync(workDir)) {
-    for (const e of fs.readdirSync(workDir, { withFileTypes: true })) {
-      if (e.isFile() && e.name.endsWith('.spec.json')) return path.join(workDir, e.name);
+function hasAnySymlinkInside(dir) {
+  const stack = [dir];
+  while (stack.length) {
+    const cur = stack.pop();
+    const st = fs.lstatSync(cur);
+    if (st.isSymbolicLink()) return cur;
+    if (st.isDirectory()) {
+      for (const name of fs.readdirSync(cur)) {
+        stack.push(path.join(cur, name));
+      }
     }
   }
   return null;
 }
 
 // Runs real node skills/automate-workflow/scripts/automate.mjs validate-skill
-// WITHOUT --strict (benign stub warnings do not fail validation).
+// WITHOUT --strict (benign stub warnings do not fail validation), requiring
+// both the named skill directory and a real workflow spec (never structural-only)
+// and using a stripped environment with zero caller API keys.
 export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, specPath = null, notBeforeMs = null } = {}) {
-  const resolvedSkillDir = skillDir || findGeneratedSkillDir(workDir);
-  if (!resolvedSkillDir || !fs.existsSync(path.join(resolvedSkillDir, 'SKILL.md'))) {
-    return { ok: false, verdict: 'missing_skill_dir', reason: 'No scaffolded skill directory containing SKILL.md was created' };
+  const resolvedSkillDir = skillDir ? path.resolve(workDir, skillDir) : path.join(workDir, 'triage-skill');
+  try {
+    const chk = assertContainedNoSymlinks(workDir, resolvedSkillDir);
+    if (!chk.exists) {
+      return { ok: false, verdict: 'missing_skill_dir', reason: `Expected scaffolded skill directory not found at ${resolvedSkillDir}` };
+    }
+    const sym = hasAnySymlinkInside(resolvedSkillDir);
+    if (sym) {
+      return { ok: false, verdict: 'symlink_refused', reason: `Refusing symlink inside generated skill dir: ${sym}` };
+    }
+  } catch (e) {
+    return { ok: false, verdict: 'symlink_refused', reason: e.message };
+  }
+
+  const skillMd = path.join(resolvedSkillDir, 'SKILL.md');
+  if (!fs.existsSync(skillMd) || fs.lstatSync(skillMd).isSymbolicLink()) {
+    return { ok: false, verdict: 'missing_skill_dir', reason: 'Generated skill directory lacks regular SKILL.md' };
   }
   if (notBeforeMs !== null) {
-    const st = fs.statSync(path.join(resolvedSkillDir, 'SKILL.md'));
+    const st = fs.lstatSync(skillMd);
     if (st.mtimeMs < notBeforeMs - 1000) {
       return { ok: false, verdict: 'stale', reason: 'Generated SKILL.md predates turn start' };
     }
   }
-  const resolvedSpec = specPath || findSpecFile(workDir, resolvedSkillDir);
+
+  // Require a real spec file (explicit --spec, ./workflow.spec.json, or bundled automation-spec.json)
+  let resolvedSpec = null;
+  const specCandidates = specPath
+    ? [path.resolve(workDir, specPath)]
+    : [path.join(workDir, 'workflow.spec.json'), path.join(resolvedSkillDir, 'automation-spec.json')];
+  for (const cand of specCandidates) {
+    try {
+      const chk = assertContainedNoSymlinks(workDir, cand);
+      if (chk.exists && fs.lstatSync(cand).isFile()) {
+        resolvedSpec = cand;
+        break;
+      }
+    } catch (e) {
+      return { ok: false, verdict: 'symlink_refused', reason: e.message };
+    }
+  }
+  if (!resolvedSpec) {
+    return { ok: false, verdict: 'missing_spec', reason: 'Expected ./workflow.spec.json (or bundled automation-spec.json) not found' };
+  }
+
   const automateScript = path.join(repoRoot, 'skills', 'automate-workflow', 'scripts', 'automate.mjs');
-  const args = [automateScript, 'validate-skill', resolvedSkillDir];
-  if (resolvedSpec) args.push('--spec', resolvedSpec);
-  args.push('--json');
+  const args = [automateScript, 'validate-skill', resolvedSkillDir, '--spec', resolvedSpec, '--json'];
+  const cleanEnv = {
+    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    HOME: workDir,
+    TMPDIR: os.tmpdir(),
+  };
   const res = spawnSync(process.execPath, args, {
     cwd: workDir,
+    env: cleanEnv,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 30_000,
@@ -360,13 +454,21 @@ export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, spe
   };
 }
 
-export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBeforeMs = null } = {}) {
+export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBeforeMs = null, containRoot = null } = {}) {
+  if (containRoot) {
+    try {
+      const chk = assertContainedNoSymlinks(containRoot, haikuPath);
+      if (!chk.exists) return { ok: false, verdict: 'missing', reason: `Expected ${haikuPath} not found` };
+    } catch (e) {
+      return { ok: false, verdict: 'symlink_refused', reason: e.message };
+    }
+  }
   if (!fs.existsSync(haikuPath)) {
     return { ok: false, verdict: 'missing', reason: `Expected ${haikuPath} not found` };
   }
-  const st = fs.statSync(haikuPath);
-  if (!st.isFile() || st.size === 0) {
-    return { ok: false, verdict: 'empty', reason: 'haiku.txt is empty' };
+  const st = fs.lstatSync(haikuPath);
+  if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+    return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: 'haiku.txt is empty or a symlink' };
   }
   if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
     return { ok: false, verdict: 'stale', reason: 'haiku.txt predates turn start' };
@@ -418,13 +520,19 @@ export const STANDARD_SECRET_ENV_NAMES = Object.freeze([
   'META_API_KEY',
 ]);
 
+// Non-reversible domain-separated commitment for validating that --from re-renders
+// have the exact original secret value available in env without ever storing secrets.
+export function secretCommitment(name, value) {
+  return sha256Hex(`gskills-hp-redaction-commitment-v1:${name}:${value}`).slice(0, 24);
+}
+
 export function collectSecretsFromEnv(env = process.env, extraNames = []) {
   const names = new Set([...STANDARD_SECRET_ENV_NAMES, ...extraNames.filter(Boolean)]);
   const secrets = [];
   for (const name of names) {
     const value = env[name];
     if (typeof value === 'string' && value.length >= 6) {
-      secrets.push({ name, value });
+      secrets.push({ name, value, commitment: secretCommitment(name, value) });
     }
   }
   return secrets;
@@ -446,7 +554,6 @@ export function secretEncodings(value) {
 
 export function redactText(input, { secrets = [], pathReplacements = [] } = {}) {
   let text = String(input ?? '');
-  // 1. Exact 4-encoding secret replacement (longest first to prevent partial remnants)
   const exactTargets = [];
   for (const item of secrets) {
     if (!item?.value || String(item.value).length < 6) continue;
@@ -462,13 +569,11 @@ export function redactText(input, { secrets = [], pathReplacements = [] } = {}) 
     }
   }
 
-  // 2. Regex backstops
   for (const re of SECRET_BACKSTOP_PATTERNS) {
     re.lastIndex = 0;
     text = text.replace(re, (m) => (m.toLowerCase().startsWith('bearer') ? 'Bearer [REDACTED]' : '[REDACTED]'));
   }
 
-  // 3. Sandbox/host path normalization
   const sortedPaths = [...pathReplacements]
     .filter((p) => p && typeof p.from === 'string' && p.from.length > 1)
     .sort((a, b) => b.from.length - a.from.length);

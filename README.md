@@ -39,9 +39,9 @@ In Codex, open `/hooks` to approve new or changed gskills hooks before starting 
 | Harness | Level & Integration | Linux x64 Container Proof (`d5365a3127c7`) | Dated `macOS arm64 (native OAuth)` Proof (`c4b8e02d789a`) |
 |---|---|---|---|
 | **Claude Code** (`claude-code`) | Level 0–3; local plugin + hooks + MCP guard | Offline PASS; Live `3/3` (`pass^3`, native `claude-opus-5-5`, `grid_exact`) | Live `1/1` native OAuth (`6,248 B`, exact) |
-| **Codex** (`codex`) | Level 0–3; `UserPromptSubmit` hook resolver + MCP guard | Offline PASS; Live `3/3` (`pass^3`, native, hooks approved, `grid_exact`) | Live `1/1` native OAuth (`5,932 B`, exact) |
-| **Grok Build** (`grok`) | Level 0; native local `gsk` plugin (`0` collisions with Claude) | Offline PASS (`129/129` catalog); Live `3/3` (`pass^3`, OpenRouter `x-ai/grok-4.20`, `grid_exact`) | Live `1/1` native SpaceXAI OAuth (`6,277 B`, exact) |
-| **Muse Code** (`muse`) | Level 0; native local `gsk` plugin (warns past 32 KB cap) | Offline PASS (`129/129` catalog, `0` diags, `--provider echo`); Live `offline_only` (`META_API_KEY` unset) | Live `1/1` native Meta OAuth (`6,029 B`, exact, uncompacted) |
+| **Codex** (`codex`) | Level 0–3; `UserPromptSubmit` hook resolver + MCP guard | Offline PASS (`65/129` standalone); Live `3/3` (`pass^3`, native, `--dangerously-bypass-hook-trust`, `grid_exact`) | Live `1/1` native OAuth (`5,932 B`, exact) |
+| **Grok Build** (`grok`) | Level 0; native local `gsk` plugin (`0` collisions with Claude) | Offline PASS (`65/129` standalone; separate `129/129` plugin check); Live `3/3` (`pass^3`, OpenRouter `x-ai/grok-4.20`, `grid_exact`) | Live `1/1` native SpaceXAI OAuth (`6,277 B`, exact) |
+| **Muse Code** (`muse`) | Level 0; native local `gsk` plugin (warns past 32 KB cap) | Offline PASS (`65/129` standalone, `0` diags, `--provider echo`; separate `129/129` check); Live `offline_only` (`META_API_KEY` unset) | Live `1/1` native Meta OAuth (`6,029 B`, exact, uncompacted) |
 
 See [Supported harnesses and reproducible proof matrix](docs/harnesses.md) for full receipts, Codex `/hooks` before/after data, Muse's 32 KB compaction details, and 1-command local reproduction (`node tools/harness-proof/run.mjs --offline --harness auto`).
 

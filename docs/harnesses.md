@@ -1,6 +1,6 @@
 # Supported harnesses and reproducible proof matrix
 
-gskills installs into four terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, hooks approved), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)`. Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
+gskills installs into four terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`, with `tools/harness-proof/` introduced in this PR), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)`. Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
 
 ## What each harness supports
 
@@ -20,16 +20,16 @@ All numbers below come directly from typed allowlisted receipts (`receipt.json`)
 ### Tier 0 + Tier 1 Containerized Proof (`Linux x64 (Docker non-root)`)
 
 - **Date:** `2026-12-07`
-- **Commit:** `d5365a3127c7` (129 total catalog skills; 65 standalone installed)
-- **Catalog compatibility sweep (offline, `$0`):** Grok Build `1.0.104` loaded `129/129` skills (`0` collisions); Muse Code `1.4.25` listed `129/129` skills (`0` diagnostics, `15,055` startup tokens / `60.0 KB`).
+- **Commit:** `d5365a3127c7` (129 total catalog skills; 65 standalone installed by default `install.mjs`)
+- **Separate full-catalog compatibility check (offline, `$0`):** Outside the default 65-skill standalone installer route, packaging all 129 catalog skills into a local `gsk` plugin verified Grok Build `1.0.104` loaded `129/129` skills (`0` collisions) and Muse Code `1.4.25` listed `129/129` skills (`0` diagnostics, `15,055` startup tokens / `60.0 KB`).
 - **Zero-Model Direct Baseline (`$0.00`):** Running `qr.mjs` directly from each harness's installed skill copy against `https://example.com/gskills-proof-baseline` passed `grid_exact` across all 4 harnesses in `405–543 ms` including Docker container startup (`59 ms` native host; `sha256: f6afdf24771c`). Live turn latency and spend below therefore measure unforced skill discovery and orchestration, not QR encoding.
 
-| Harness | CLI version | Host / Backend / Model | Catalog / Installed | Install | Offline Discovery | Uninstall | Live Unforced Activation (`qr-code`) | Artifact Match | Terminal Exit | Mean Latency | Total Cost (3 trials) |
+| Harness | CLI version | Host / Backend / Model | Standalone Installed | Install | Offline Discovery | Uninstall | Live Unforced Activation (`qr-code`) | Artifact Match | Terminal Exit | Mean Latency | Total Cost (3 trials) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| **Claude Code** | `2.1.337 (Claude Code)` | `Linux x64 (Docker non-root)` / `live_native` / `claude-opus-5-5` | `65/129` standalone | PASS | PASS (`gsk@gsk-local` enabled + digest) | PASS | **`3/3` (`pass^3: yes`)** via `Skill(gsk:qr-code)` | `grid_exact` | `completed` (exit 0) | `11,576 ms` | `$0.3318` actual |
-| **Codex** | `codex-cli 0.174.0` | `Linux x64 (Docker non-root)` / `live_native` / default (`--dangerously-bypass-hook-trust`) | `65/129` standalone | PASS | PASS (hook dry-run `610 ms`) | PASS | **`3/3` (`pass^3: yes`)** via `UserPromptSubmit` -> `qr.mjs` | `grid_exact` | `completed` (exit 0) | `12,077 ms` | `~$0.1958` est. |
-| **Grok Build** | `grok 1.0.104 (c886b8920efa)` | `Linux x64 (Docker non-root)` / `live_openrouter` / `x-ai/grok-4.20` (via `or-grok`) | `129/129` catalog; `65` plugin | PASS | PASS (`grok inspect`, `0` collisions) | PASS | **`3/3` (`pass^3: yes`)** via `readToolCall` -> `shellToolCall` | `grid_exact` | `completed` (exit 0) | `10,019 ms` | `~$0.4897` est. |
-| **Muse Code** | `Muse Code 1.4.25 (1.4.25-R9361.1)` | `Linux x64 (Docker non-root)` / `offline_only` (`META_API_KEY` unset) | `129/129` catalog; `65` plugin | PASS | PASS (`65` `plugin:gsk`, `0` diags, `--provider echo`) | PASS | `offline_only` (`HP_LIVE_SKIPPED`) | `grid_exact` (baseline) | `offline_only` | `543 ms` (baseline) | `$0.0000` |
+| **Claude Code** | `2.1.337 (Claude Code)` | `Linux x64 (Docker non-root)` / `live_native` / `claude-opus-5-5` | `65/129` | PASS | PASS (`gsk@gsk-local` enabled + digest) | PASS | **`3/3` (`pass^3: yes`)** via `Skill(gsk:qr-code)` | `grid_exact` | `completed` (exit 0) | `11,576 ms` | `$0.3318` actual |
+| **Codex** | `codex-cli 0.174.0` | `Linux x64 (Docker non-root)` / `live_native` / default (`--dangerously-bypass-hook-trust`) | `65/129` | PASS | PASS (hook dry-run `610 ms`) | PASS | **`3/3` (`pass^3: yes`)** via `UserPromptSubmit` -> `qr.mjs` | `grid_exact` | `completed` (exit 0) | `12,077 ms` | `~$0.1958` est. |
+| **Grok Build** | `grok 1.0.104 (c886b8920efa)` | `Linux x64 (Docker non-root)` / `live_openrouter` / `x-ai/grok-4.20` (via `or-grok`) | `65/129` | PASS | PASS (`grok inspect`, `0` collisions) | PASS | **`3/3` (`pass^3: yes`)** via `readToolCall` -> `shellToolCall` | `grid_exact` | `completed` (exit 0) | `10,019 ms` | `~$0.4897` est. |
+| **Muse Code** | `Muse Code 1.4.25 (1.4.25-R9361.1)` | `Linux x64 (Docker non-root)` / `offline_only` (`META_API_KEY` unset) | `65/129` | PASS | PASS (`65` `plugin:gsk`, `0` diags, `--provider echo`) | PASS | `offline_only` (`HP_LIVE_SKIPPED`) | `grid_exact` (baseline) | `offline_only` | `543 ms` (baseline) | `$0.0000` |
 
 ### Negative-Control Live Proof (No Unrequested Skill Triggers)
 
@@ -126,8 +126,9 @@ node tools/harness-proof/run.mjs \
 ```
 
 - **Required environment variables per live harness:** `ANTHROPIC_API_KEY` (Claude Code), `OPENAI_API_KEY` (Codex), `XAI_API_KEY` (Grok native) or `OPENROUTER_API_KEY` (Grok via `--grok-backend openrouter`), `META_API_KEY` (Muse Code).
+- **Turn and budget caps:** `--max-budget-usd` caps total live spend across trials (including a conservative reserve charge for timed-out or unparseable turns). Claude Code enforces a native dollar cap (`--max-budget-usd`); pass `--hard-cap` to restrict `--live` strictly to harnesses with native dollar caps. Note that `codex exec` has no native `--max-turns` or dollar-cap flag in `0.174.0`, so Codex turns are bounded by `--timeout` and pre-trial budget accounting.
 - **Optional scenarios:** `--scenario automate-workflow`, `--scenario negative-control`, or `--scenario all`.
-- **No-rebill re-render:** If redaction refuses or you want to regenerate `receipt.json`, `matrix.md`, and HTML from a preserved `0700` raw diagnostics directory without paying for another model turn, run:
+- **No-rebill re-render:** If redaction refuses or you want to regenerate `receipt.json`, `matrix.md`, and HTML from a preserved `0700` raw diagnostics directory without paying for another model turn (keep the original secret environment variables exported so the non-reversible commitment check in `redaction-meta.json` passes), run:
 
 ```bash
 node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <file.html>

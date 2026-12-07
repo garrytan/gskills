@@ -3,6 +3,7 @@ export const EXITS = Object.freeze({
   fail: 1,
   usage: 2,
   partial: 4,
+  interrupted: 130,
 });
 
 export const HP_CODES = Object.freeze({
@@ -19,6 +20,7 @@ export const HP_CODES = Object.freeze({
   HP_EVENT_MALFORMED: { exit: EXITS.fail, stage: 'parse' },
   HP_VERIFIER_FAILED: { exit: EXITS.fail, stage: 'verify' },
   HP_REDACTION_REFUSED: { exit: EXITS.fail, stage: 'redact' },
+  HP_INTERRUPTED: { exit: EXITS.interrupted, stage: 'signal' },
   HP_INTERNAL: { exit: EXITS.fail, stage: 'internal' },
 });
 

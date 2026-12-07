@@ -222,6 +222,9 @@ export function buildLiveInvocation(harness, {
     };
   }
   if (id === 'codex') {
+    // Note: codex exec has no native --max-turns or dollar-cap CLI flag in v0.174.0;
+    // Codex live runs are bounded by --timeout and pre-trial --max-budget-usd accounting
+    // (and excluded by --hard-cap).
     const args = [
       'exec',
       '--json',

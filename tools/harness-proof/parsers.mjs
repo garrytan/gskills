@@ -53,6 +53,15 @@ function extractSkillPathMatches(text) {
   return out;
 }
 
+// Rejects passive directory listings (ls/find/stat/test) from counting as a
+// skill read/execution when scanning shell commands.
+function isActiveSkillCommand(command) {
+  const s = String(command || '').trim();
+  if (!s) return false;
+  if (/^(?:ls|find|tree|stat|test|echo|printf)\b/.test(s) && !/[;|&]/.test(s)) return false;
+  return true;
+}
+
 function addSkillLoad(state, skillName, source, { ignorePins = true } = {}) {
   const name = normalizeSkillName(skillName);
   if (!name) return;
@@ -97,6 +106,7 @@ function finalizeParse(harness, state, { exitCode = 0, expectedSkill = null, mal
     costStatus: state.costStatus,
     costUsd: state.costUsd,
     hookLatencyMs: state.hookLatencyMs,
+    hookDelivered: state.hookDelivered,
     errors: state.errors,
   };
 }
@@ -114,6 +124,7 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
     costStatus: 'unknown',
     costUsd: null,
     hookLatencyMs: null,
+    hookDelivered: false,
     errors: [],
   };
 
@@ -132,10 +143,14 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
         const inp = block.input && typeof block.input === 'object' ? block.input : {};
         if (toolName === 'Skill' && inp.skill) {
           addSkillLoad(state, inp.skill, `Skill(${inp.skill})`);
-        } else {
-          const textFields = [inp.file_path, inp.path, inp.command, inp.cmd].filter((v) => typeof v === 'string');
-          for (const tf of textFields) {
-            for (const hit of extractSkillPathMatches(tf)) {
+        } else if (toolName === 'Read' && typeof (inp.file_path || inp.path) === 'string') {
+          for (const hit of extractSkillPathMatches(inp.file_path || inp.path)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        } else if ((toolName === 'Bash' || toolName === 'Shell') && typeof (inp.command || inp.cmd) === 'string') {
+          const cmd = inp.command || inp.cmd;
+          if (isActiveSkillCommand(cmd)) {
+            for (const hit of extractSkillPathMatches(cmd)) {
               addSkillLoad(state, hit.skill, hit.path);
             }
           }
@@ -185,10 +200,13 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
     costStatus: 'unknown',
     costUsd: null,
     hookLatencyMs: null,
+    hookDelivered: false,
     errors: [],
   };
 
-  // Inspect optional hook delivery log written during this trial
+  // Real lane log schema (packages/core/src/resolver/hook-lane.ts):
+  // { at, harness, event, outcome, ms, catalogs } — records hook delivery & latency
+  // (never counts hook log alone as a model skill execution unless explicit skill list present in fixtures).
   if (hookLogText && typeof hookLogText === 'string') {
     for (const line of hookLogText.split(/\r?\n/)) {
       const t = line.trim();
@@ -196,14 +214,9 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
       let row;
       try { row = JSON.parse(t); } catch { continue; }
       if (row.outcome === 'delivered' || row.outcome === 'injected') {
-        if (typeof row.latency_ms === 'number') state.hookLatencyMs = row.latency_ms;
-        const lists = [row.delivered, row.skills, row.matched, row.selected].filter(Array.isArray);
-        for (const list of lists) {
-          for (const entry of list) {
-            const name = typeof entry === 'string' ? entry : (entry?.name || entry?.skill || entry?.id);
-            addSkillLoad(state, name, 'codex:UserPromptSubmit-hook');
-          }
-        }
+        state.hookDelivered = true;
+        const msVal = typeof row.ms === 'number' ? row.ms : (typeof row.latency_ms === 'number' ? row.latency_ms : null);
+        if (msVal !== null) state.hookLatencyMs = msVal;
       }
     }
   }
@@ -221,16 +234,29 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
     if (ev.type === 'turn.started') {
       state.numTurns += 1;
     }
-    if (ev.type === 'item.completed' || ev.type === 'item.started') {
+    if (ev.type === 'item.completed') {
       const item = ev.item && typeof ev.item === 'object' ? ev.item : {};
-      const fields = [item.command, item.path, item.file_path, item.arguments, item.aggregated_output].filter((v) => typeof v === 'string');
-      for (const f of fields) {
-        for (const hit of extractSkillPathMatches(f)) {
-          // Prefer exact SKILL.md or script path over hook-only marker
-          const name = normalizeSkillName(hit.skill);
-          if (name && !STANDALONE_PINS.has(name)) {
-            if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
-            state.skillSources.set(name, hit.path);
+      // Strictly inspect tool-call inputs (command / path / file_path / arguments),
+      // NEVER item.aggregated_output or assistant message prose!
+      const failedExec = typeof item.exit_code === 'number' && item.exit_code !== 0;
+      if (!failedExec) {
+        if (typeof item.command === 'string' && isActiveSkillCommand(item.command)) {
+          for (const hit of extractSkillPathMatches(item.command)) {
+            const name = normalizeSkillName(hit.skill);
+            if (name && !STANDALONE_PINS.has(name)) {
+              if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+              state.skillSources.set(name, hit.path);
+            }
+          }
+        }
+        const pathFields = [item.path, item.file_path].filter((v) => typeof v === 'string');
+        for (const pf of pathFields) {
+          for (const hit of extractSkillPathMatches(pf)) {
+            const name = normalizeSkillName(hit.skill);
+            if (name && !STANDALONE_PINS.has(name)) {
+              if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+              state.skillSources.set(name, hit.path);
+            }
           }
         }
       }
@@ -259,22 +285,6 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
   return finalizeParse('codex', state, { exitCode, expectedSkill, malformedLines, empty });
 }
 
-function collectStringsFromUnknown(node, out = [], depth = 0) {
-  if (depth > 6 || node == null) return out;
-  if (typeof node === 'string') {
-    if (node.includes('skills/')) out.push(node);
-    return out;
-  }
-  if (Array.isArray(node)) {
-    for (const item of node) collectStringsFromUnknown(item, out, depth + 1);
-    return out;
-  }
-  if (typeof node === 'object') {
-    for (const v of Object.values(node)) collectStringsFromUnknown(v, out, depth + 1);
-  }
-  return out;
-}
-
 export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } = {}) {
   const { events, malformedLines, empty } = parseJsonlLines(rawText);
   const state = {
@@ -288,6 +298,7 @@ export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } 
     costStatus: 'unknown',
     costUsd: null,
     hookLatencyMs: null,
+    hookDelivered: false,
     errors: [],
   };
 
@@ -305,7 +316,6 @@ export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } 
       state.numTurns += 1;
     }
 
-    // Usage / cost extraction across Grok native and OpenRouter stream-json shapes
     const usage = ev.usage || ev.message?.usage || ev.result?.usage || ev.stats?.usage;
     if (usage && typeof usage === 'object') {
       const cached = Number(usage.cached_tokens ?? usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? 0);
@@ -326,25 +336,56 @@ export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } 
       state.durationMs = durCand;
     }
 
-    // Tool call / skill load detection (Grok emits readToolCall, shellToolCall, tool_call, etc.)
+    // Strictly inspect Grok tool-call inputs (readToolCall.args.path / readToolCall.path,
+    // shellToolCall.args.command / shellToolCall.command, explicit tool_use blocks),
+    // NEVER assistant message prose or command stdout!
     const eventType = String(ev.type || '').toLowerCase();
-    const isToolish =
-      eventType.includes('tool') ||
-      Boolean(ev.tool_call || ev.toolCall || ev.readToolCall || ev.shellToolCall || ev.tool_calls || ev.message?.content);
-    if (isToolish) {
-      for (const s of collectStringsFromUnknown(ev)) {
-        for (const hit of extractSkillPathMatches(s)) {
-          addSkillLoad(state, hit.skill, hit.path);
+    const tc = ev.tool_call || ev.toolCall || null;
+    if (eventType === 'tool_call' || tc || ev.readToolCall || ev.shellToolCall) {
+      const readCall = tc?.readToolCall || ev.readToolCall;
+      const shellCall = tc?.shellToolCall || ev.shellToolCall;
+      const readFailed = Boolean(readCall?.result?.error);
+      const shellFailed = Boolean(shellCall?.result?.error);
+      if (readCall && !readFailed) {
+        const p = readCall.args?.path || readCall.path || readCall.file_path;
+        if (typeof p === 'string') {
+          for (const hit of extractSkillPathMatches(p)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
         }
       }
-      // Also check explicit skill tool invocation if present
-      const explicitSkill = ev.skill || ev.tool_call?.skill || ev.toolCall?.skill || ev.input?.skill;
+      if (shellCall && !shellFailed) {
+        const cmd = shellCall.args?.command || shellCall.command;
+        if (typeof cmd === 'string' && isActiveSkillCommand(cmd)) {
+          for (const hit of extractSkillPathMatches(cmd)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+      const explicitSkill = tc?.skill || ev.skill;
       if (typeof explicitSkill === 'string' && explicitSkill) {
         addSkillLoad(state, explicitSkill, `grok:${explicitSkill}`);
       }
     }
+    // Also check Anthropic-style tool_use blocks inside assistant messages (ignoring plain text blocks!)
+    if (Array.isArray(ev.message?.content)) {
+      for (const block of ev.message.content) {
+        if (block?.type !== 'tool_use') continue;
+        const inp = block.input && typeof block.input === 'object' ? block.input : {};
+        if (block.name === 'Skill' && typeof inp.skill === 'string') {
+          addSkillLoad(state, inp.skill, `Skill(${inp.skill})`);
+        } else if (typeof (inp.path || inp.file_path) === 'string') {
+          for (const hit of extractSkillPathMatches(inp.path || inp.file_path)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        } else if (typeof inp.command === 'string' && isActiveSkillCommand(inp.command)) {
+          for (const hit of extractSkillPathMatches(inp.command)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+    }
 
-    // Terminal state detection
     const subtype = String(ev.subtype || '').toLowerCase();
     const reason = String(ev.reason || ev.stop_reason || ev.finish_reason || ev.error?.code || '').toLowerCase();
     const errText = String(ev.error?.message || (typeof ev.error === 'string' ? ev.error : '') || ev.message?.error || '');
@@ -394,6 +435,7 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
     costStatus: 'unknown',
     costUsd: null,
     hookLatencyMs: null,
+    hookDelivered: false,
     errors: [],
   };
 
@@ -427,13 +469,18 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
       state.tokens.output = Math.max(state.tokens.output, outSum);
     }
 
-    // Skill loads in Muse tool events: <read-skill-result name="qr-code" ...> or tool.call / skills/<name>/SKILL.md
-    if (ptype.startsWith('tool.') || ptype.includes('skill') || ptype.includes('item')) {
-      const serialized = JSON.stringify(payload);
-      const readSkillRe = /<read-skill-result\b[^>]*\bname=(?:\\"|["'])([^"'\\]+)(?:\\"|["'])/gi;
-      let m;
-      while ((m = readSkillRe.exec(serialized))) {
-        addSkillLoad(state, m[1], `muse:read-skill(${m[1]})`);
+    // Strictly inspect Muse skill-loader tags (<read-skill-result name="...">) and
+    // explicit tool-call arguments — never arbitrary assistant prose!
+    if (ptype.startsWith('tool.') || ptype.includes('skill')) {
+      const outputStr = typeof payload.output === 'string'
+        ? payload.output
+        : (typeof payload.result === 'string' ? payload.result : (typeof payload.content === 'string' ? payload.content : ''));
+      if (outputStr) {
+        const readSkillRe = /<read-skill-result\b[^>]*\bname=["']([^"']+)["']/gi;
+        let m;
+        while ((m = readSkillRe.exec(outputStr))) {
+          addSkillLoad(state, m[1], `muse:read-skill(${m[1]})`);
+        }
       }
       if (typeof payload.skill === 'string' && payload.skill) {
         addSkillLoad(state, payload.skill, `muse:${payload.skill}`);
@@ -441,8 +488,15 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
       if (typeof payload.tool_name === 'string' && /skill/i.test(payload.tool_name) && payload.arguments?.name) {
         addSkillLoad(state, payload.arguments.name, `muse:${payload.tool_name}(${payload.arguments.name})`);
       }
-      for (const s of collectStringsFromUnknown(payload)) {
-        for (const hit of extractSkillPathMatches(s)) {
+      const argPath = payload.arguments?.path || payload.arguments?.file_path || payload.path;
+      if (typeof argPath === 'string') {
+        for (const hit of extractSkillPathMatches(argPath)) {
+          addSkillLoad(state, hit.skill, hit.path);
+        }
+      }
+      const argCmd = payload.arguments?.command || payload.command;
+      if (typeof argCmd === 'string' && isActiveSkillCommand(argCmd)) {
+        for (const hit of extractSkillPathMatches(argCmd)) {
           addSkillLoad(state, hit.skill, hit.path);
         }
       }
@@ -475,7 +529,6 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
   }
 
   if (firstTs !== null && lastTs !== null && lastTs >= firstTs) {
-    // Muse recorded_at is microseconds
     state.durationMs = Math.round((lastTs - firstTs) / 1000);
   }
 
