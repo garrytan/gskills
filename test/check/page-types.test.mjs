@@ -261,5 +261,26 @@ describe("page-types rule", () => {
     expect(byPath.get("skills/yaml-no-delims/SKILL.md")?.some((m) => m.includes("non-canonical type"))).toBe(true);
     expect(byPath.get("skills/unclosed-fm/SKILL.md")?.some((m) => m.includes("non-canonical type"))).toBe(true);
     expect(byPath.get("skills/prose-bold-only/SKILL.md")?.some((m) => m.includes("structured attendees:"))).toBe(true);
+
+    // Indented fenced templates under numbered lists are dedented and validated.
+    const indentedBad = run({
+      "skills/indented-fence/SKILL.md": mdSkill("indented-fence", [
+        "1. Save the output page:",
+        "",
+        "   ```markdown",
+        "   ---",
+        "   title: Nested bad template",
+        "   type: idea",
+        "   ---",
+        "   ```",
+      ].join("\n")),
+    }, "page-types");
+    expect(indentedBad.some((f) => f.path === "skills/indented-fence/SKILL.md" && f.message.includes("non-canonical type"))).toBe(true);
+
+    // Explicit prohibitions (never type: meeting) are not treated as meeting creators.
+    const negatedOk = run({
+      "skills/prep-only/SKILL.md": mdSkill("prep-only", "Save prep briefs with `type: analysis`, never `type: meeting`."),
+    }, "page-types");
+    expect(negatedOk).toEqual([]);
   });
 });

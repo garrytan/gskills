@@ -97,19 +97,20 @@ Before quoting anyone:
 
 ## After transcription
 
-Save the full timestamped transcript as its own page or file, then write any
-summary on top of it, so every quote can be traced to a timestamp.
+Keep the full timestamped transcript as a local file by default — `--yes`
+approved sending the audio to the transcription service, not filing the
+transcript into a knowledge base or triggering downstream extraction. Never
+write the raw transcript out of the local folder unless the user explicitly
+asks to file it.
 
-- **Meeting transcripts:** save the raw timestamped transcript sidecar as
-  canonical `type: source`, `subtype: transcript` (at
-  `sources/meetings/YYYY-MM-DD-<slug>-transcript`, matching `meeting-ingestion`)
-  so raw recordings stay separate from scored meeting pages. When you then
-  create or update the synthesized meeting page itself on top of the transcript,
-  give that meeting page `type: meeting` with `attendees:` as a YAML list of
-  wikilinks (`- "[[people/alice-example]]"`) and link-only `## Attendees`
-  bullets (`- [[people/alice-example]]`) or an inline
-  `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line (put
-  speaker mappings and roles in a separate section so GBrain captures every
-  `attended` edge).
+- **Meeting transcripts:** if the user asks to file a meeting transcript, hand
+  the local file to `meeting-ingestion` — it obtains save consent, redacts
+  spoken credentials and PII before retention, stores the raw transcript
+  sidecar as canonical `type: source`, `subtype: transcript` with
+  `facts_backstop: false` at `sources/meetings/YYYY-MM-DD-<slug>-transcript`,
+  and builds the synthesized meeting page as `type: meeting` with `attendees:`
+  YAML wikilinks (`- "[[people/alice-example]]"`) and link-only
+  `## Attendees` bullets (`- [[people/alice-example]]`) or an inline
+  `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line.
 - **Podcasts, talks, lectures, and public interviews:** hand the transcript to
   `media-enrichment` (`type: media`) for a page worth reading.

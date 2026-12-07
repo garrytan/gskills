@@ -58,13 +58,15 @@ no transcript to read, the page can still pass, but the result lists
 
 ## Gold-standard `attended` syntax
 
-Every meeting page and meeting-transcript page must follow GBrain's structured
-`attended` edge syntax so no meeting page is left unlinked:
+Every synthesized meeting page (including one carrying an inline transcript)
+must follow GBrain's structured `attended` edge syntax so no meeting page is
+left unlinked; leave raw transcript sidecars under `sources/meetings/` as
+`type: source`, `subtype: transcript` with `facts_backstop: false` (per
+`meeting-ingestion`) so one call is never counted twice:
 
 ```markdown
 ---
 type: meeting
-subtype: transcript   # optional; include on meeting-transcript pages
 attendees:
   - "[[people/alice-example]]"
   - "[[people/bob-example]]"
@@ -75,9 +77,8 @@ attendees:
 - [[people/bob-example]]
 ```
 
-- **Frontmatter (preferred):** `type: meeting` (for meeting transcripts too,
-  with optional `subtype: transcript`) and `attendees:` as a YAML list of
-  wikilinks (`- "[[people/alice-example]]"`).
+- **Frontmatter (preferred):** `type: meeting` and `attendees:` as a YAML list
+  of wikilinks (`- "[[people/alice-example]]"`).
 - **Body:** either `## Attendees` (or `## Participants`) with link-only bullets
   (`- [[people/alice-example]]`) OR an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
   line — never add trailing parentheticals, roles, or commentary on the link
@@ -90,6 +91,7 @@ lists `blocking` problems and `warnings` with line numbers:
 | Blocking | Why it blocks |
 |---|---|
 | `frontmatter_type`, `frontmatter_title`, `frontmatter_date` | the page can't be found or dated (title and date may sit in the heading) |
+| `attendees_mismatch` | frontmatter `attendees:` and body attendees disagree on who attended |
 | `quote_not_in_transcript` | a quote that may never have been said |
 | `speaker_not_an_attendee` | a speaker label that may be wrong, so every line under it may be misattributed |
 
@@ -114,6 +116,9 @@ never from memory:
   tell, leave it and flag it to the user with the line.
 - Missing frontmatter: take it from the calendar page or the recording's own
   metadata, using `type: meeting` and `attendees:` YAML wikilinks.
+- Contradictory attendee lists (`attendees_mismatch`): reconcile frontmatter
+  `attendees:` and the body attendee section against the invite and transcript
+  so both list the exact same people.
 - Unlinked attendees or dirty attendee lines: link the people pages that exist
   (`gbrain search`) using `attendees:` YAML wikilinks (`- "[[people/<slug>]]"`)
   and link-only `## Attendees` bullets or an inline `**Attendees:**` line with

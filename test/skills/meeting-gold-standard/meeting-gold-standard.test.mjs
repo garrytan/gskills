@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { audit, main } from "../../../skills/meeting-gold-standard/scripts/audit.mjs";
+import { toMarkdown } from "../../../skills/transcribe/scripts/transcribe.mjs";
 
 const GOOD = `---
 type: meeting
@@ -213,5 +214,53 @@ attendees:
     const bRes = audit(boldBullets);
     expect(bRes.blocking).toEqual([]);
     expect(bRes.warnings.filter((w) => w.code === "attendee_unlinked")).toHaveLength(2);
+
+    // Flush-left YAML sequence dashes still parse and catch frontmatter/body mismatches.
+    const flushLeftMismatch = base
+      .replace('  - "[[people/alice-example]]"\n  - "[[people/bob-example]]"', '- "[[people/alice-example]]"\n- "[[people/charlie-example]]"');
+    const flRes = audit(flushLeftMismatch);
+    expect(flRes.passed).toBe(false);
+    expect(flRes.blocking.map((b) => b.code)).toContain("attendees_mismatch");
+
+    // Deduplicated attendee keeps both alias and slug-derived name for speaker matching.
+    const aliasedAndSlug = base.replace('- "[[people/alice-example]]"', '- "[[people/alice-example|AE]]"');
+    expect(audit(aliasedAndSlug)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    // Email-only body items, commas inside parenthesized roles, quoted flow aliases with commas, and transcript headers do not false-block.
+    const withEmailAndTranscriptHeader = base
+      .replace("## Attendees\n- [[people/alice-example]]\n- [[people/bob-example]]", "**Attendees:** [[people/alice-example]], bob@example.com, [[people/bob-example]]")
+      .replace("**Alice Example** (00:00:05):", "Attendees: Carol Example, Dan Example\n**Alice Example** (00:00:05):");
+    expect(audit(withEmailAndTranscriptHeader).blocking).toEqual([]);
+
+    const parenCommaRole = base
+      .replace("## Attendees\n- [[people/alice-example]]\n- [[people/bob-example]]", "**Attendees:** Alice Example (CEO, Acme), Bob Example");
+    expect(audit(parenCommaRole).blocking).toEqual([]);
+
+    const quotedFlowComma = base
+      .replace('attendees:\n  - "[[people/alice-example]]"\n  - "[[people/bob-example]]"', 'attendees: ["[[people/alice-example|Example, Alice]]", "[[people/bob-example]]"] # inline comment');
+    expect(audit(quotedFlowComma)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    // End-to-end handoff with transcribe's toMarkdown() speaker syntax (**[0:00] Name:**).
+    const linkedPage = base
+      .replace(/## Transcript[\s\S]*$/, "Transcript: [[sources/meetings/2026-04-02-roadmap-transcript]]\n");
+    const goodTranscribeSidecar = toMarkdown(
+      [
+        { start: 5, end: 12, speaker: "Alice Example", text: "Let's ship v2 on May 1." },
+        { start: 18, end: 25, speaker: "Bob Example", text: "Agreed, send over the checklist by Friday." },
+      ],
+      { title: "Roadmap", source: "call.mp3", engine: "assemblyai", minutes: 5 },
+    );
+    expect(audit(linkedPage, { transcriptText: goodTranscribeSidecar.replace(/^---\n[\s\S]*?\n---\n/, "") })).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    const strangerSidecar = toMarkdown(
+      [
+        { start: 5, end: 12, speaker: "Alice Example", text: "Let's ship v2 on May 1." },
+        { start: 18, end: 25, speaker: "Riley Example", text: "Agreed, send over the checklist by Friday." },
+      ],
+      { title: "Roadmap", source: "call.mp3", engine: "assemblyai", minutes: 5 },
+    );
+    const strangerRes = audit(linkedPage, { transcriptText: strangerSidecar.replace(/^---\n[\s\S]*?\n---\n/, "") });
+    expect(strangerRes.passed).toBe(false);
+    expect(strangerRes.blocking.map((b) => b.code)).toContain("speaker_not_an_attendee");
   });
 });

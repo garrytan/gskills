@@ -116,11 +116,12 @@ Give the user five lines at most:
 5. One concrete change for next week ("make the Monday status a written
    update").
 
-If any scored meeting or meeting-transcript page lacks canonical `type: meeting`
-(with optional `subtype: transcript`), structured `attendees:` frontmatter
-wikilinks (`- "[[people/alice-example]]"`), or link-only `## Attendees` bullets
-or an inline `**Attendees:**` line (with no trailing parentheticals or roles on
-the link line), flag it for repair with `meeting-gold-standard`.
+If any scored meeting page lacks canonical `type: meeting`, structured
+`attendees:` frontmatter wikilinks (`- "[[people/alice-example]]"`), or
+link-only `## Attendees` bullets or an inline `**Attendees:**` line (with no
+trailing parentheticals or roles on the link line), flag it for repair with
+`meeting-gold-standard` (leave raw transcript sidecars under
+`sources/meetings/` as `type: source`, `subtype: transcript`).
 
 Offer to save the brief as a private page (`reports/meetings/<year>-W<week>`,
 with `type: analysis`, `subtype: meeting-rollup`, and `visibility: private` in

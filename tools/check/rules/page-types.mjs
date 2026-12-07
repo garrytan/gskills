@@ -172,9 +172,22 @@ function checkMeetingTemplateBody(out, rel, bodyLines) {
 
 const PAGE_FRONTMATTER_HINTS = ["title", "subtype", "attendees", "date", "tags", "visibility", "sensitivity", "source_url", "source_slug", "facts_backstop"];
 
-function inspectFence(out, rel, fenceLines, fenceLang) {
+function dedentFenceLines(rawLines) {
+  let minIndent = Infinity;
+  for (const l of rawLines) {
+    if (!l.text.trim()) continue;
+    const m = /^([ \t]*)/.exec(l.text);
+    const n = m ? m[1].length : 0;
+    if (n < minIndent) minIndent = n;
+  }
+  if (!Number.isFinite(minIndent) || minIndent === 0) return rawLines;
+  return rawLines.map((l) => ({ n: l.n, text: l.text.trim() ? l.text.slice(minIndent) : "" }));
+}
+
+function inspectFence(out, rel, rawFenceLines, fenceLang) {
   let isMeeting = false;
   let meetingLine = 0;
+  const fenceLines = dedentFenceLines(rawFenceLines);
   let i = 0;
   while (i < fenceLines.length && !fenceLines[i].text.trim()) i++;
   if (i >= fenceLines.length) return { isMeeting, meetingLine };
@@ -279,7 +292,10 @@ function inspectMarkdownFile(out, rel, text, skipOwnFrontmatter) {
     if (!parts.length || !parts.every((p) => /^["']?[A-Za-z0-9_-]+["']?$/.test(p))) continue;
     const line = lineOf(prose, m.index);
     const res = validateTypeValue(out, rel, line, rawVal);
-    if (res.isMeeting) { isMeeting = true; if (!meetingLine) meetingLine = line; }
+    const lineStart = prose.lastIndexOf("\n", m.index) + 1;
+    const prefix = prose.slice(Math.max(lineStart, m.index - 60), m.index);
+    const negated = /\b(?:never|not|do not|don't|avoid|instead of|rather than|forbid|prohibit)\b[^.!?;]*$/i.test(prefix);
+    if (res.isMeeting && !negated) { isMeeting = true; if (!meetingLine) meetingLine = line; }
   }
 
   return { isMeeting, meetingLine };
