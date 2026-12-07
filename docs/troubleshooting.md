@@ -48,6 +48,6 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
 
-**Codex hooks are not firing in headless runs.** Codex requires interactive approval in `/hooks` before new or changed hook commands run. `gskills status --json` shows `hooks_approved` from `~/.codex/config.toml`; start an interactive Codex session and approve gskills' hooks in `/hooks`.
+**Codex hooks are not firing in headless runs.** Start an interactive Codex session and approve gskills' new or changed hook commands in `/hooks`. In `gskills status --json`, `hooks_approved: false` means no trust entry was found. `null` means gskills could not verify approval for these commands; another hook's trust entry does not count.
 
 **Something else.** For a failure the installer can't name, it writes a trace under `~/.gskills/traces/`. `./install.mjs --rollback` restores every file the last install's journal recorded.

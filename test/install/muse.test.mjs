@@ -61,6 +61,44 @@ function museEnv(root, binDir, extra = {}) {
 }
 
 describe('Muse Code cold v4 launcher protection', () => {
+  test('resume finishes the recorded detach and restores a user disable after interrupted reinstall', () => {
+    const root = testDir('muse-resume-intent');
+    const src = makeStandaloneSource(root);
+    const bin = shimBin(path.join(root, 'bin'), {
+      grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test/install/stand-ins/grok.mjs')) + ' "$@"',
+      muse: 'if [ -n "$BREAK_MUSE_REINSTALL" ] && { [ "$2" = update ] || [ "$2" = disable ]; }; then exit 1; fi\nexec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(MUSE_STANDIN) + ' "$@"',
+    });
+    const env = museEnv(root, bin), paths = gskillsPaths(env);
+    const first = install(src, ['--harness', 'grok,muse', '--yes'], env);
+    expect(first.status, first.out).toBe(0);
+    expect(run(path.join(bin, 'muse'), ['plugins', 'disable', 'gsk'], env).status).toBe(0);
+    const stop = install(src, ['--harness', 'muse', '--yes'], { ...env, BREAK_MUSE_REINSTALL: '1' });
+    expect(stop.status).not.toBe(0);
+    expect(readJson(paths.state).harnesses.grok).toBeUndefined();
+    expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(true);
+    const resume = install(src, ['--resume', '--yes'], env);
+    expect(resume.status, resume.out).toBe(0);
+    expect(readJson(paths.museInstalled).plugins.gsk.enabled).toBe(false);
+    expect(Object.values(readJson(paths.grokPluginRegistry).repos).some((r) => r.plugins.gsk)).toBe(false);
+    expect(gskills(['uninstall', '--yes'], { ...env, XDG_DATA_HOME: path.join(root, 'new-data') }).status).toBe(0);
+    expect(readJson(paths.museInstalled).plugins.gsk).toBeUndefined();
+  });
+
+  test('a soft failure is not a completed journal step and retries on resume', () => {
+    const root = testDir('muse-soft-retry'), src = makeStandaloneSource(root);
+    const bin = shimBin(path.join(root, 'bin'), {
+      grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(path.join(REPO, 'test/install/stand-ins/grok.mjs')) + ' "$@"',
+      muse: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(MUSE_STANDIN) + ' "$@"',
+    });
+    const env = museEnv(root, bin), paths = gskillsPaths(env);
+    expect(install(src, ['--yes'], { ...env, FAKE_GROK_FAIL: 'install', FAKE_MUSE_FAIL: 'install' }).status).not.toBe(0);
+    expect(readJson(paths.journal).steps).not.toContain('grok-plugin');
+    const resume = install(src, ['--resume', '--yes'], env);
+    expect(resume.status, resume.out).toBe(0);
+    expect(readJson(paths.state).harnesses.grok.status).toBe('active');
+    expect(gskills(['doctor'], env).status).toBe(0);
+  });
+
   test('detects cold Muse v4 launcher statically and never invokes it during explicit --harness claude-code or auto-detect', () => {
     const root = testDir('muse-cold');
     const src = makeStandaloneSource(root, 'skills-v1');

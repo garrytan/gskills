@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
 import { parseGrokConfig } from '../../lib/install/grok.mjs';
-import { buildPluginBundle } from '../../lib/install/plugin-bundle.mjs';
-import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
+import { buildPluginBundle, installedPackageDigest } from '../../lib/install/plugin-bundle.mjs';
+import { pluginInputs, refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import {
   ALL_HARNESS_BINS,
   bun,
@@ -54,6 +54,10 @@ function grokEnv(root, binDir, extra = {}) {
 }
 
 describe('Grok Build config parser', () => {
+  test('inline, quoted and dotted tables select the same Grok settings', () => {
+    const inline = 'skills = { paths = ["/a,b", "/c"] }\nplugins = { enabled = ["other"], disabled = ["gsk"] }\ncompat = { "claude" = { hooks = false, skills = true } }';
+    expect(parseGrokConfig(inline)).toEqual(parseGrokConfig('[skills]\npaths=["/a,b", "/c"]\n[plugins]\nenabled=["other"]\ndisabled=["gsk"]\n[compat.claude]\nhooks=false\nskills=true'));
+  });
   test('parses [skills] paths, [plugins] enabled/disabled, and [compat.claude] flags and fails on malformed TOML', () => {
     const ok = parseGrokConfig([
       '[skills]',
@@ -99,6 +103,133 @@ describe('Grok Build config parser', () => {
 });
 
 describe('Grok Build plugin-host lifecycle', () => {
+  test('uninstall uses the original root, saves live-only changes and keeps sibling files', () => {
+    const root = testDir('grok-remove-edits'), src = makeStandaloneSource(root);
+    const env = grokEnv(root, makeGrokShim(root)), paths = gskillsPaths(env);
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    const rec = readJson(paths.state).harnesses.grok;
+    const edit = 'skills/fixture-plain-helper/SKILL.md';
+    fs.appendFileSync(path.join(rec.installed_path, edit), '\nOnly in host\n');
+    const sibling = path.join(path.dirname(rec.source_path), 'my-note');
+    fs.writeFileSync(sibling, 'not a plugin');
+    const remove = gskills(['uninstall', '--yes'], { ...env, GROK_HOME: path.join(root, 'other') });
+    expect(remove.status, remove.out).toBe(0);
+    const kept = fs.readdirSync(paths.home).find((d) => d.startsWith('gskills-kept-'));
+    expect(fs.readFileSync(path.join(paths.home, kept, 'installed-grok', edit), 'utf8')).toContain('Only in host');
+    expect(fs.existsSync(rec.installed_path)).toBe(false);
+    expect(fs.readFileSync(sibling, 'utf8')).toBe('not a plugin');
+  });
+
+  test('narrow and roll back keep live bytes rather than the unedited staged copy', () => {
+    const root = testDir('grok-narrow-edit'), src = makeStandaloneSource(root);
+    const env = grokEnv(root, makeClaudeAndGrokShim(root)), paths = gskillsPaths(env);
+    expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
+    const edit = 'skills/fixture-plain-helper/SKILL.md';
+    fs.appendFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, edit), '\nOnly in host\n');
+    const narrow = install(src, ['--harness', 'claude-code', '--keep-mine', '--yes'], env);
+    expect(narrow.status, narrow.out).toBe(0);
+    expect(fs.readFileSync(path.join(paths.gskills, edit), 'utf8')).toContain('Only in host');
+    const rb = install(src, ['--rollback'], env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, edit), 'utf8')).toContain('Only in host');
+  });
+
+  test('mine preview and no-op leave the live package untouched; untrack unloads a linked skill', () => {
+    const root = testDir('grok-mine-noop'), src = makeStandaloneSource(root);
+    const env = grokEnv(root, makeGrokShim(root)), paths = gskillsPaths(env);
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    const name = 'fixture-plain-helper', md = path.join(paths.skills, name, 'SKILL.md');
+    fs.appendFileSync(md, '\nsaved edit\n');
+    expect(gskills(['mine', 'save', name], env).status).toBe(0);
+    const before = readJson(paths.state).harnesses.grok;
+    fs.appendFileSync(md, '\nnot saved yet\n');
+    expect(gskills(['mine', 'forget', name, '--dry-run'], env).status).toBe(0);
+    expect(gskills(['mine', 'status'], env).status).toBe(0);
+    expect(installedPackageDigest(before.installed_path)).toBe(before.package_digest);
+    const personal = path.join(root, 'external');
+    fs.mkdirSync(path.join(personal, 'local-skill'), { recursive: true });
+    fs.writeFileSync(path.join(personal, 'local-skill', 'SKILL.md'), '---\nname: local-skill\ndescription: A linked skill.\n---\nHi\n');
+    const link = gskills(['mine', 'link', personal, '--load', '--json'], env);
+    expect(link.status, link.out).toBe(0);
+    const id = JSON.parse(link.stdout).source_id;
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    expect(readJson(paths.state).harnesses.grok.skill_digests['local-skill']).toBeTruthy();
+    const untrack = gskills(['mine', 'untrack', id], env);
+    expect(untrack.status, untrack.out).toBe(0);
+    expect(readJson(paths.state).harnesses.grok.skill_digests['local-skill']).toBeUndefined();
+  });
+
+  test('saved personal edits survive keep-mine and personal collisions stay excluded after refresh', () => {
+    const root = testDir('grok-personal-edits'), src = makeStandaloneSource(root);
+    const env = grokEnv(root, makeGrokShim(root)), paths = gskillsPaths(env);
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    const name = 'personal-note', rel = path.join('skills', name, 'SKILL.md');
+    const copy = path.join(paths.gskills, rel);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.writeFileSync(copy, '---\nname: personal-note\ndescription: A personal note.\n---\nHello\n');
+    expect(gskills(['mine', 'save', name], env).status).toBe(0);
+    fs.appendFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, rel), '\nEdited in host\n');
+    const keep = install(src, ['--harness', 'grok', '--keep-mine', '--yes'], env);
+    expect(keep.status, keep.out).toBe(0);
+    expect(fs.readFileSync(copy, 'utf8')).toContain('Edited in host');
+    fs.mkdirSync(path.join(paths.grokSkills, name), { recursive: true });
+    fs.copyFileSync(copy, path.join(paths.grokSkills, name, 'SKILL.md'));
+    const save = gskills(['mine', 'save', name], env);
+    expect(save.status, save.out).toBe(0);
+    expect(readJson(paths.state).harnesses.grok.skill_digests[name]).toBeUndefined();
+    const check = gskills(['doctor', '--json'], env);
+    expect(check.status, check.out).toBe(0);
+  });
+
+  test('Codex replacement uses the set-aside release bytes for each other plugin host', () => {
+    const root = testDir('grok-source-resolution'), env = grokEnv(root, null), paths = gskillsPaths(env);
+    const name = 'note', src = path.join(paths.gskills, 'follow', 'replaced', name);
+    fs.mkdirSync(src, { recursive: true });
+    fs.writeFileSync(path.join(src, 'SKILL.md'), 'release copy');
+    const state = { skills: { note: {} }, follow_overrides: { note: { source: 'test' } }, gskills_version: '1.0.0' };
+    for (const harness of ['grok', 'muse']) {
+      const inputs = pluginInputs(paths, state, harness, env);
+      const bundle = buildPluginBundle(paths, { harness, ...inputs });
+      expect(fs.readFileSync(path.join(bundle.dir, 'skills', name, 'SKILL.md'), 'utf8')).toBe('release copy');
+    }
+  });
+
+  test('stage refuses linked parents and cycles; digest includes files outside skills/', () => {
+    const root = testDir('grok-stage-boundaries'), paths = gskillsPaths(grokEnv(root, null));
+    const skills = path.join(paths.skills, 'example'), outside = path.join(root, 'other');
+    fs.mkdirSync(skills, { recursive: true });
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, paths.plugins);
+    const build = () => buildPluginBundle(paths, { harness: 'grok', names: ['example'], version: '1' });
+    expect(build).toThrow(/symbolic link/);
+    expect(fs.readdirSync(outside)).toEqual([]);
+    fs.unlinkSync(paths.plugins);
+    fs.symlinkSync('.', path.join(skills, 'loop'));
+    expect(build).toThrow(/loop/);
+    fs.unlinkSync(path.join(skills, 'loop'));
+    const { dir, packageDigest } = build();
+    fs.writeFileSync(path.join(dir, '.mcp.json'), '{}');
+    expect(installedPackageDigest(dir)).not.toBe(packageDigest);
+    fs.rmSync(path.join(dir, '.mcp.json'));
+    fs.mkdirSync(path.join(dir, 'hooks'));
+    expect(installedPackageDigest(dir)).not.toBe(packageDigest);
+  });
+
+  test('preview refuses a foreign plugin before journal writes, and skipping the last host never auto-enrolls another', () => {
+    const root = testDir('grok-ownership-preview'), src = makeStandaloneSource(root);
+    const bin = makeClaudeAndGrokShim(root), env = grokEnv(root, bin), paths = gskillsPaths(env);
+    const foreign = path.join(root, 'foreign');
+    fs.mkdirSync(path.join(foreign, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(foreign, '.claude-plugin', 'plugin.json'), '{"name":"gsk","version":"1"}');
+    expect(run(path.join(bin, 'grok'), ['plugin', 'install', foreign, '--trust'], env).status).toBe(0);
+    for (const flags of [['--dry-run'], []]) {
+      expect(jsonError(install(src, ['--harness', 'grok', '--yes', '--json', ...flags], env)).code).toBe('GSKILLS_PLUGIN_CONFLICT');
+      expect(fs.existsSync(paths.journal)).toBe(false);
+    }
+    expect(install(src, ['--harness', 'claude-code', '--yes'], env).status).toBe(0);
+    expect(jsonError(install(src, ['--skip-harness', 'claude-code', '--yes', '--json'], env)).code).toBe('GSKILLS_USAGE');
+    expect(Object.keys(readJson(paths.state).harnesses)).toEqual(['claude-code']);
+  });
   test('fresh --harness grok installs isolated local bundle with --trust, zero ~/.agents/skills writes, intact lib/ imports, and zero-subprocess status', () => {
     const root = testDir('grok-fresh');
     const src = makeStandaloneSource(root, 'skills-v1');
