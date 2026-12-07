@@ -579,4 +579,30 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
   assert.equal(acctRes.readiness, 'ready');
   assert.equal(acctRes.items[0].grant_id, 'grant_7f3a');
   assert.equal(acctRes.items[0].account, 'work');
+
+  // Control-character-only scope is rejected in parseCredentialRequirements (aligned with checkReadiness)
+  const ctrlScope = parseCredentialRequirements(
+    [{ provider: 'exa', kind: 'api_key', scopes: ['\u200e'], mutating: false, offline_capable: true, env_fallback: 'EXA_API_KEY' }],
+    { strict: true },
+  );
+  assert.ok(ctrlScope.problems.some((p) => p.includes('non-empty')));
+
+  // Unrequested account prefers a ready compatible grant even if provider:default is expired
+  const bestProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:default': { id: 'google:default', provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, readiness: 'expired' },
+          'google:work': { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, readiness: 'ready' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const bestRes = await bestProv.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(bestRes.readiness, 'ready');
+  assert.equal(bestRes.items[0].grant_id, 'google:work');
 });

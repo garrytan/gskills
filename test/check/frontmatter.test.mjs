@@ -100,7 +100,7 @@ test("unlocked skills require boolean mutating and valid credentials schema", ()
   expect(msgs).toContain("skills/cred-multi-no-fallback/SKILL.md");
   expect(msgs).toContain("explicit env_fallback");
   expect(msgs).toContain("skills/cred-dup-group/SKILL.md");
-  expect(msgs).toContain("duplicate provider");
+  expect(badCreds.filter((x) => x.path === "skills/cred-dup-group/SKILL.md" && x.message.includes("duplicate provider"))).toHaveLength(1);
 });
 
 test("a gbrain that fails without reporting validation errors fails the check", () => {

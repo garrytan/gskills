@@ -9,7 +9,7 @@ gskills never stores, prints, or logs secret values:
 - **Presence and readiness only.** `gskills status` and `@gskills/core/credentials` report whether a credential is `ready`, `missing`, `expired`, `not_checked`, `backend_unavailable`, or `not_required`, along with its `location` (`local_env`, `gateway`, `device`, or `none`).
 - **Standalone by default.** On a standalone install (no linked GBrain), `gskills status` evaluates installed skills against process environment variables via `EnvCredentialProvider` and names the required environment variable(s) and active backend without printing shell-history secret traps.
 - **Pluggable backends.** Linked or embedded hosts can supply their own `CredentialProvider` (or compose `EnvCredentialProvider` with `GBrainCliCredentialProvider` via `CompositeCredentialProvider`) without changing any `SKILL.md`.
-- **Non-failing doctor pointer.** `gskills doctor` checks install integrity; when installed skills have missing optional or required credentials, it adds an informational note pointing to `gskills status` without failing exit code `0`.
+- **Non-failing doctor pointer.** `gskills doctor` checks install integrity; when installed skills are missing required credentials, it adds an informational note pointing to `gskills status` without failing exit code `0`.
 
 ## Frontmatter schema
 
@@ -26,7 +26,7 @@ Every skill in `skills/*/SKILL.md` must declare a boolean `mutating:` field (whe
 | `via` | string | no (default `direct`) | How the credential is supplied: `direct` (or `env`) for an environment variable or host vault, `cli_auth` for CLI sign-in such as `gh auth`, or `gbrain_connector` for a linked GBrain connector. |
 | `any_of_group` | string | no | Group name for alternative providers. Readiness is satisfied when at least `any_of_min` (default `1`) members of the group are `ready` (for example, `transcribe` accepts `assemblyai`, `deepgram`, or `groq`). |
 | `any_of_min` | integer | no (default `1`) | Optional minimum number of distinct `ready` providers required within an `any_of_group` (for example, `2` on cross-lab panels such as `hackathon-eval` and `cross-modal-eval`). Requires `any_of_group`. |
-| `env_fallback` | string \| null | conditional | Environment variable name checked by `EnvCredentialProvider`, or `null` when no env var applies (required for `via: gbrain_connector`). May be omitted **only** when the skill has a single provider and a single entry in `env:`; skills with multiple providers or multiple `env:` entries must declare `env_fallback` explicitly on every entry. |
+| `env_fallback` | string \| string[] \| null | conditional | Environment variable name checked by `EnvCredentialProvider`, or `null` when no env var applies (required for `via: gbrain_connector`). May be omitted **only** when the skill has a single provider and a single entry in `env:`; skills with multiple providers or multiple `env:` entries must declare `env_fallback` explicitly on every entry. |
 
 ### Copy-paste examples
 

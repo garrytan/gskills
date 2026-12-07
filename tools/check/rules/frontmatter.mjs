@@ -73,21 +73,11 @@ export function run(ctx) {
       if (scanObjectForSecrets(data.credentials)) {
         out.push(finding(id, rel, at("credentials"), "credentials must never contain secret-like literal values"));
       }
-      const { credentials, problems } = parseCredentialRequirements(data.credentials, {
+      const { problems } = parseCredentialRequirements(data.credentials, {
         skillEnv: Array.isArray(data.env) ? data.env.filter((v) => typeof v === "string") : [],
         strict: true,
       });
       for (const p of problems) out.push(finding(id, rel, at("credentials"), p));
-      const groupProviders = new Map();
-      for (const cred of credentials) {
-        if (!cred.any_of_group) continue;
-        const set = groupProviders.get(cred.any_of_group) ?? new Set();
-        if (set.has(cred.provider)) {
-          out.push(finding(id, rel, at("credentials"), "credentials any_of_group " + JSON.stringify(cred.any_of_group) + " lists duplicate provider " + JSON.stringify(cred.provider)));
-        }
-        set.add(cred.provider);
-        groupProviders.set(cred.any_of_group, set);
-      }
     }
   }
   const gbrain = findGbrain(ctx.options);

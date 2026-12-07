@@ -243,7 +243,7 @@ export function parseCredentialRequirements(
     const scopes: string[] = [];
     let badScope = false;
     for (const s of entry.scopes) {
-      if (typeof s !== 'string' || !s.trim()) {
+      if (typeof s !== 'string') {
         problems.push(`${label}.scopes entries must be non-empty strings`);
         badScope = true;
         break;
@@ -253,7 +253,13 @@ export function parseCredentialRequirements(
         badScope = true;
         break;
       }
-      scopes.push(s.replace(CONTROL_CHARS_RE, '').trim());
+      const cleaned = s.replace(CONTROL_CHARS_RE, '').trim();
+      if (!cleaned) {
+        problems.push(`${label}.scopes entries must be non-empty strings`);
+        badScope = true;
+        break;
+      }
+      scopes.push(cleaned);
     }
     if (badScope) return;
 
@@ -962,22 +968,25 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       const account = accountFor(req, ctx);
       const exactId = `${req.provider}:${account}`;
       const exactCandidate = byId.get(exactId);
-      let matched = exactCandidate && exactCandidate.provider === req.provider ? exactCandidate : undefined;
-      if (!matched && requestedAccount) {
-        const acctMatches = (byProvider.get(req.provider) ?? []).filter((m) => m.account === account);
-        matched =
-          acctMatches.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
-          acctMatches.find((m) => m.readiness === 'ready') ??
-          acctMatches.find((m) => m.readiness === 'expired') ??
-          acctMatches[0];
-      }
-      if (!matched && !requestedAccount) {
-        const providerMatches = byProvider.get(req.provider) ?? [];
-        matched =
-          providerMatches.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
-          providerMatches.find((m) => m.readiness === 'ready') ??
-          providerMatches.find((m) => m.readiness === 'expired') ??
-          providerMatches[0];
+      const validExact = exactCandidate && exactCandidate.provider === req.provider ? exactCandidate : undefined;
+      const pickBest = (candidates: readonly GBrainCredsStatusEntry[]): GBrainCredsStatusEntry | undefined =>
+        candidates.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
+        candidates.find((m) => m.readiness === 'ready') ??
+        candidates.find((m) => m.readiness === 'expired') ??
+        candidates[0];
+      let matched: GBrainCredsStatusEntry | undefined;
+      if (requestedAccount) {
+        const acctMatches = [
+          ...(validExact ? [validExact] : []),
+          ...(byProvider.get(req.provider) ?? []).filter((m) => m !== validExact && m.account === account),
+        ];
+        matched = pickBest(acctMatches);
+      } else {
+        const providerMatches = [
+          ...(validExact ? [validExact] : []),
+          ...(byProvider.get(req.provider) ?? []).filter((m) => m !== validExact),
+        ];
+        matched = pickBest(providerMatches);
       }
 
       const resolvedAccount =
