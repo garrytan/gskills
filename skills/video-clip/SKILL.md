@@ -30,6 +30,7 @@ credentials:
       - audio:transcribe
     mutating: false
     offline_capable: false
+    optional: true
     via: direct
     env_fallback: OPENAI_API_KEY
 ---

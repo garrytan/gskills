@@ -25,24 +25,6 @@ env:
   - OPENAI_API_KEY
   - XAI_API_KEY
 credentials:
-  - provider: anthropic
-    kind: api_key
-    scopes:
-      - models:invoke
-    mutating: false
-    offline_capable: false
-    via: direct
-    any_of_group: llm_model
-    env_fallback: ANTHROPIC_API_KEY
-  - provider: openai
-    kind: api_key
-    scopes:
-      - models:invoke
-    mutating: false
-    offline_capable: false
-    via: direct
-    any_of_group: llm_model
-    env_fallback: OPENAI_API_KEY
   - provider: google_gemini
     kind: api_key
     scopes:
@@ -50,16 +32,33 @@ credentials:
     mutating: false
     offline_capable: false
     via: direct
-    any_of_group: llm_model
     env_fallback: GEMINI_API_KEY
+  - provider: anthropic
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: ANTHROPIC_API_KEY
+  - provider: openai
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: OPENAI_API_KEY
   - provider: xai
     kind: api_key
     scopes:
       - models:invoke
     mutating: false
     offline_capable: false
+    optional: true
     via: direct
-    any_of_group: llm_model
     env_fallback: XAI_API_KEY
 ---
 
