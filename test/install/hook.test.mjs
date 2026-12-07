@@ -83,4 +83,29 @@ describe('gskills hook', () => {
     }
     expect(hook(['user-prompt', '--harness', 'claude-code'], {}, { GSKILLS_HOME: path.join(root, 'missing') }).stdout).toBe('');
   });
+
+  test('exits 0 with no output when invoked by Grok Build via inherited Claude hooks (GROK_HOOK_EVENT set) and handles non-object Grok stdin safely', () => {
+    const dir = path.join(root, 'grok-inherited');
+    fs.mkdirSync(path.join(dir, 'skills', 's1'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'skills', 's1', 'SKILL.md'), '---\nname: s1\ndescription: test\n---\n');
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+      level: 2,
+      harnesses: { 'claude-code': { version: '2.1.0' } },
+      pins: { 'claude-code': [{ name: 's1', id: 'gsk:s1', line: 'use s1' }] },
+      session_start: { 'claude-code': [] },
+    }));
+    const envBase = { GSKILLS_HOME: dir };
+    const normal = hook(['user-prompt', '--harness', 'claude-code'], { prompt: 'hi' }, envBase);
+    expect(normal.status).toBe(0);
+    expect(normal.stdout).toContain('<pinned_skills>');
+
+    const grokEvent = hook(['user-prompt', '--harness', 'claude-code'], { event: 'UserPromptSubmit', workspace_root: dir }, { ...envBase, GROK_HOOK_EVENT: 'UserPromptSubmit', GROK_SESSION_ID: 'sess-1' });
+    expect(grokEvent.status).toBe(0);
+    expect(grokEvent.stdout).toBe('');
+
+    const grokSession = hook(['session-start', '--harness', 'claude-code'], [1, 2, 3], { ...envBase, GROK_HOOK_EVENT: 'SessionStart' });
+    expect(grokSession.status).toBe(0);
+    expect(grokSession.stdout).toBe('');
+    expect(fs.existsSync(path.join(dir, 'notified.json'))).toBe(false);
+  });
 });

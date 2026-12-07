@@ -1,0 +1,68 @@
+{
+  "diagnostics": [],
+  "skills": [
+    {
+      "activation": "on",
+      "context_cost": {
+        "invoke_bytes": null,
+        "invoke_estimated_tokens": null,
+        "startup_bytes": 155,
+        "startup_estimated_tokens": 39
+      },
+      "description": "Synthetic test skill fixture-alpha.",
+      "diagnostics": [],
+      "display_name": "plugin:gsk:fixture-alpha",
+      "id": "plugin:gsk:fixture-alpha",
+      "name": "plugin:gsk:fixture-alpha",
+      "path": "plugin://gsk/skills/fixture-alpha/SKILL.md",
+      "provenance": null,
+      "scope": "plugin",
+      "short_description": null,
+      "source": {
+        "type": "local"
+      }
+    },
+    {
+      "activation": "on",
+      "context_cost": {
+        "invoke_bytes": null,
+        "invoke_estimated_tokens": null,
+        "startup_bytes": 661,
+        "startup_estimated_tokens": 166
+      },
+      "description": "Use when a 3D generation tool is in your tool list and you are about to make a 3D model file (GLB, FBX or USDZ) from an image or a description, including from a photo the user gave you, or a character, creature, vehicle or prop for a game or 3D page. Covers preparing the input image, the cleanup pass for a user's own photo, what the tool can and cannot make, and how to report the result. Without a 3D generation tool in your tool list, it does not apply.",
+      "diagnostics": [],
+      "display_name": "plugin:meta-3d-generation:3d-asset-generation",
+      "id": "plugin:meta-3d-generation:3d-asset-generation",
+      "name": "plugin:meta-3d-generation:3d-asset-generation",
+      "path": "plugin://meta-3d-generation/skills/3d-asset-generation/SKILL.md",
+      "provenance": null,
+      "scope": "plugin",
+      "short_description": null,
+      "source": {
+        "type": "local"
+      }
+    },
+    {
+      "activation": "on",
+      "context_cost": {
+        "invoke_bytes": null,
+        "invoke_estimated_tokens": null,
+        "startup_bytes": 240,
+        "startup_estimated_tokens": 60
+      },
+      "description": "Three.js 3D reference hub. Use when working with Three.js: pick the topic below and read its file for patterns and API guidance.",
+      "diagnostics": [],
+      "display_name": "plugin:threejs:threejs",
+      "id": "plugin:threejs:threejs",
+      "name": "plugin:threejs:threejs",
+      "path": "plugin://threejs/skills/threejs/SKILL.md",
+      "provenance": null,
+      "scope": "plugin",
+      "short_description": null,
+      "source": {
+        "type": "local"
+      }
+    }
+  ]
+}

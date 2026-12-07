@@ -61,3 +61,10 @@ What arrives, and when:
 gskills touches only the pins it added. A pin of the same name the host set itself stays as the host set it. A gskills pin someone changed since (its line, its classes, or whether it's in the session brief) is left alone and no longer counted as gskills'. New pins go at the end of the list, so the host's own pins keep their order. `gskills level 0`, a rollback and `gskills uninstall` take out gskills' own pins, each only while it is still as gskills added it.
 
 gskills records each pin with the GBrain home it wrote it in. If the gateway later moves to another brain, gskills takes its pins out of the brain they're in and never touches a pin of the same name in the new one. It records a pin just before adding it, so a pin whose add landed right before gskills was stopped is still known as its own. A pin it can't take out, after a catalog change or a rollback, stays recorded, and gskills tries again at the next `gskills level`, install or uninstall. GBrain has no conditional write, so gskills reads a pin again just before it changes or removes it. A pin someone edits in the moment between that read and the write can still be lost.
+
+## On Grok Build and Muse Code
+
+Grok Build and Muse Code stay at **Level 0** in this release: gskills installs their local `gsk` skill plugins without registering native `UserPromptSubmit` or `SessionStart` hooks.
+
+- Installing on Grok Build or Muse Code alone defaults to Level 0, and `gskills level` / `gskills status` report `effective_level: 0` per plugin host even when Claude Code or Codex in the same home is at a higher level.
+- When Claude Code and Grok Build share the same home, Grok Build can inherit Claude Code's hooks from `~/.claude/settings.json` (unless `[compat.claude] hooks = false` in `~/.grok/config.toml`). `gskills status` and `gskills doctor` note this as `inherits claude-code hooks (unverified)`, and `hooks/gskills-hook.mjs` detects `GROK_HOOK_EVENT` and exits 0 with no output so inherited hooks never mutate Claude Code's notification ledger or emit unverified output into Grok Build.

@@ -1,0 +1,187 @@
+{
+  "grokVersion": "1.0.104",
+  "channel": "unknown",
+  "updateChannel": null,
+  "cwd": "$WORKSPACE",
+  "projectRoot": "$WORKSPACE/",
+  "projectTrusted": false,
+  "projectInstructions": [],
+  "permissions": {
+    "sources": [],
+    "loaded": 0,
+    "skipped": [],
+    "mcpServerAllowlist": [],
+    "mcpLockdownSources": [],
+    "mcpManagedServersOnly": "off",
+    "marketplaceAllowlist": [],
+    "marketplaceLockdownSources": [],
+    "managedMarketplaces": [],
+    "managedSettingsPath": "/etc/claude-code/managed-settings.json",
+    "managedSettingsExists": false,
+    "managedSettingsActive": false,
+    "claudeBypassLockAdvisory": false
+  },
+  "loginPolicy": {
+    "disableApiKeyAuth": null,
+    "forceLoginTeamUuid": null,
+    "apiKeyAuthDisabled": false,
+    "authProviderCommand": null,
+    "authProviderLabel": null,
+    "authTokenTtl": null
+  },
+  "hooks": [
+    {
+      "event": "user_prompt_submit",
+      "hookType": "command",
+      "target": "bun $HOME/.gskills/app/hooks/gskills-hook.mjs user-prompt --harness claude-code",
+      "source": {
+        "type": "user",
+        "path": "$HOME/.claude"
+      },
+      "matcher": null,
+      "vendor": "claude",
+      "compatibilityStatus": "enabled",
+      "waitsForFolderTrust": true
+    }
+  ],
+  "skills": [
+    {
+      "name": "fixture-alpha",
+      "description": "From Claude marketplace",
+      "source": {
+        "type": "plugin",
+        "plugin_name": "gsk",
+        "path": "$HOME/.gskills/claude-marketplace/plugins/gsk/skills/fixture-alpha/SKILL.md"
+      },
+      "userInvocable": true
+    }
+  ],
+  "agents": [
+    {
+      "name": "general-purpose",
+      "description": "General purpose agent for multi-step tasks.",
+      "source": {
+        "type": "builtin"
+      }
+    },
+    {
+      "name": "explore",
+      "description": "Fast, read-only agent specialized for codebase exploration.",
+      "source": {
+        "type": "builtin"
+      }
+    },
+    {
+      "name": "plan",
+      "description": "Software architect for planning implementation strategies.",
+      "source": {
+        "type": "builtin"
+      }
+    }
+  ],
+  "plugins": [
+    {
+      "name": "gsk",
+      "scope": "user",
+      "path": "$HOME/.gskills/claude-marketplace/plugins/gsk",
+      "enabled": true,
+      "trusted": true,
+      "provides": {
+        "skills": 1,
+        "agents": 0,
+        "hooks": false,
+        "mcpServers": 0
+      }
+    }
+  ],
+  "marketplaces": [],
+  "mcpServers": [],
+  "lspServers": [],
+  "configSources": {
+    "layers": []
+  },
+  "experiments": [],
+  "externalCompat": {
+    "remoteSettingsLoaded": false,
+    "cells": [
+      {
+        "vendor": "cursor",
+        "surface": "skills",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "rules",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "agents",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "mcps",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "hooks",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "skills",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "rules",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "agents",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "mcps",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "hooks",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "codex",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      }
+    ]
+  }
+}

@@ -38,12 +38,59 @@ export function makeSource(root, skillsFixture = 'skills-v1', { name = skillsFix
   return src;
 }
 
-// A clean environment with HOME and GBRAIN_HOME in temp folders. Nothing from
-// the caller's harness or provider settings leaks in.
+const FILTERED_HOST_BINS = new Set(['grok', 'muse']);
+export const ALL_HARNESS_BINS = ['claude', 'codex', 'grok', 'muse', 'openclaw'];
+const _shadowDirs = new Map();
+
+// Filters harness CLI binaries off PATH so tests never detect or touch a host
+// CLI installed on the runner or developer machine.
+export function filteredPath(rawPath = process.env.PATH || '', exclude = FILTERED_HOST_BINS) {
+  const names = exclude instanceof Set ? exclude : new Set(exclude);
+  const keySuffix = [...names].sort().join(',');
+  const dirs = rawPath.split(':').filter(Boolean);
+  const out = [];
+  for (const dir of dirs) {
+    let hasFiltered = false;
+    for (const name of names) {
+      try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); hasFiltered = true; break; } catch {}
+    }
+    if (!hasFiltered) { out.push(dir); continue; }
+    const cacheKey = dir + '\0' + keySuffix;
+    let shadow = _shadowDirs.get(cacheKey);
+    if (!shadow || !fs.existsSync(shadow)) {
+      shadow = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'gskills-path-filter-'));
+      let entries = [];
+      try { entries = fs.readdirSync(dir); } catch {}
+      for (const name of entries) {
+        if (names.has(name)) continue;
+        try { fs.symlinkSync(path.join(dir, name), path.join(shadow, name)); } catch {}
+      }
+      _shadowDirs.set(cacheKey, shadow);
+    }
+    out.push(shadow);
+  }
+  return out.join(':');
+}
+
+// A clean environment with HOME, XDG_*, GROK_HOME and GBRAIN_HOME in temp
+// folders. Real grok/muse CLIs are filtered off PATH by default so tests opt in
+// explicitly via stand-ins or explicit PATH overrides.
 export function makeEnv(root, extra = {}) {
   const home = path.join(root, 'home');
   fs.mkdirSync(home, { recursive: true });
-  const env = { PATH: process.env.PATH, HOME: home, GBRAIN_HOME: path.join(root, 'gbrain-home'), LANG: 'C.UTF-8', TMPDIR: os.tmpdir(), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...extra };
+  const env = {
+    PATH: filteredPath(process.env.PATH || ''),
+    HOME: home,
+    GBRAIN_HOME: path.join(root, 'gbrain-home'),
+    GROK_HOME: path.join(home, '.grok'),
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+    XDG_DATA_HOME: path.join(home, '.local', 'share'),
+    XDG_CACHE_HOME: path.join(home, '.cache'),
+    LANG: 'C.UTF-8',
+    TMPDIR: os.tmpdir(),
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...extra,
+  };
   if (process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR && !('GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR' in extra)) env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR = process.env.GSKILLS_ALLOW_GBRAIN_BELOW_FLOOR;
   return env;
 }

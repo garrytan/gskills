@@ -1,0 +1,51 @@
+{
+  "capabilities": {
+    "commands": [],
+    "hooks": [],
+    "mcp_servers": [],
+    "reminders": [],
+    "skills": [
+      {
+        "enabled_default": null,
+        "id": "fixture-alpha",
+        "path": "skills/fixture-alpha/SKILL.md",
+        "source_path": "$HOME/.gskills/plugins/muse/gsk/skills/fixture-alpha/SKILL.md"
+      }
+    ]
+  },
+  "diagnostics": [],
+  "plugin": {
+    "capabilities": {
+      "commands": [],
+      "hooks": [],
+      "mcp_servers": [],
+      "reminders": [],
+      "session_providers": [],
+      "skills": [
+        {
+          "enabled_default": null,
+          "id": "fixture-alpha",
+          "path": "skills/fixture-alpha/SKILL.md",
+          "source_path": "$HOME/.gskills/plugins/muse/gsk/skills/fixture-alpha/SKILL.md"
+        }
+      ]
+    },
+    "compatibility": {
+      "declarations": [
+        {
+          "classification": "supported",
+          "id": "skill:fixture-alpha",
+          "kind": "skill"
+        }
+      ],
+      "summary": "full"
+    },
+    "description": "test plugin gsk",
+    "display_name": null,
+    "id": "gsk",
+    "manifest_family": "claude-compatible",
+    "version": "1.0.0-aaa111"
+  },
+  "source_path": "$HOME/.gskills/plugins/muse/gsk",
+  "valid": true
+}

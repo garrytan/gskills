@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "repos": {
+    "gsk-dcf5f529": {
+      "kind": {
+        "type": "Local",
+        "source_path": "$HOME/.gskills/plugins/grok/gsk"
+      },
+      "installed_at": "2026-12-06T00:00:00Z",
+      "updated_at": "2026-12-06T00:00:00Z",
+      "path": "$HOME/.grok/installed-plugins/gsk-dcf5f529",
+      "plugins": {
+        "gsk": {
+          "version": "1.0.0-aaa111"
+        }
+      }
+    },
+    "other-plugin-84144219": {
+      "kind": {
+        "type": "Local",
+        "source_path": "$HOME/other-plugin"
+      },
+      "installed_at": "2026-12-06T00:00:00Z",
+      "updated_at": "2026-12-06T00:00:00Z",
+      "path": "$HOME/.grok/installed-plugins/other-plugin-84144219",
+      "plugins": {
+        "other-plug": {
+          "version": "0.1.0"
+        }
+      }
+    }
+  }
+}
