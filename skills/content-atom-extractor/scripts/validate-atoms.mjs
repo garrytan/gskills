@@ -94,7 +94,7 @@ export function validateFolder(dir) {
     const text = readFileSync(join(dir, f), "utf8");
     const fm = frontmatter(text);
     if (fm?.sensitivity === "private") hasPrivate = true;
-    const isExtractionSummary = fm?.type === "atom" && fm?.subtype === "extraction";
+    const isExtractionSummary = fm?.type === "atom" && fm?.subtype === "extraction-summary";
     const hasAtomMarker = (fm?.type === "atom" && !isExtractionSummary) || Boolean(fm?.atom_type) || Boolean(section(text, "The Atom"));
     const isSummary = !hasAtomMarker && (
       isExtractionSummary || fm?.type === "atom-extraction" || (SUMMARY_FILE.test(f) && !fm?.type)

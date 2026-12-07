@@ -184,12 +184,12 @@ describe("content-atom-extractor validator", () => {
     }
   });
 
-  test("recognizes canonical type: atom + subtype: extraction run summaries and atom cards", () => {
+  test("recognizes canonical type: atom + subtype: extraction-summary run summaries and rejects malformed extraction atoms", () => {
     const dir = mkdtempSync(join(tmpdir(), "atoms-canonical-sum-"));
     try {
       const canonicalAtom = atom().replace("type: atom", "type: atom\nsubtype: extraction");
       writeFileSync(join(dir, "a1.md"), canonicalAtom);
-      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction\n---\n\n# Run summary\n");
+      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction-summary\n---\n\n# Run summary\n");
       const passPublic = validateFolder(dir);
       expect(passPublic.ok).toBe(true);
       expect(passPublic.atoms).toBe(1);
@@ -201,13 +201,20 @@ describe("content-atom-extractor validator", () => {
       expect(failPriv.atoms).toBe(2);
       expect(failPriv.failed.map((f) => f.file)).toEqual(["summary.md"]);
 
-      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction\nvisibility: private\n---\n\n# Run summary\n");
+      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction-summary\nvisibility: private\n---\n\n# Run summary\n");
       const passPriv = validateFolder(dir);
       expect(passPriv.ok).toBe(true);
       expect(passPriv.atoms).toBe(2);
       expect(passPriv.failed).toEqual([]);
 
-      writeFileSync(join(dir, "sneaky-subtype.md"), "---\ntitle: Sneaky\ntype: atom\nsubtype: extraction\natom_type: quote\n---\n");
+      writeFileSync(join(dir, "broken-atom.md"), "---\ntitle: Broken atom\ntype: atom\nsubtype: extraction\n---\n");
+      const failBrokenAtom = validateFolder(dir);
+      expect(failBrokenAtom.ok).toBe(false);
+      expect(failBrokenAtom.atoms).toBe(3);
+      expect(failBrokenAtom.failed.map((f) => f.file)).toEqual(["broken-atom.md"]);
+
+      rmSync(join(dir, "broken-atom.md"));
+      writeFileSync(join(dir, "sneaky-subtype.md"), "---\ntitle: Sneaky\ntype: atom\nsubtype: extraction-summary\natom_type: quote\n---\n");
       const failSneaky = validateFolder(dir);
       expect(failSneaky.ok).toBe(false);
       expect(failSneaky.failed.map((f) => f.file)).toEqual(["sneaky-subtype.md"]);

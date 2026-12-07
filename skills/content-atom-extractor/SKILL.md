@@ -95,7 +95,7 @@ fails one:
 5. **Write each atom** (skip local file writes entirely if the user asked for a
    reply-only answer or said not to write files) as a Markdown file in a local
    staging folder (format below), plus one summary file (`type: atom`,
-   `subtype: extraction` in frontmatter, plus `visibility: private` if any atom is `private`) listing
+   `subtype: extraction-summary` in frontmatter, plus `visibility: private` if any atom is `private`) listing
    every atom with its score.
 6. **Validate** the staging folder:
 
