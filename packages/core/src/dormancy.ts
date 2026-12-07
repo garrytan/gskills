@@ -112,7 +112,6 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
         activated_last: null,
         activated_days: 0,
       };
-      let entryValid = true;
       let hasAny = false;
       for (const kind of ['activated', 'surfaced'] as const) {
         if (!v2 && side !== (kind === 'activated')) continue;
@@ -122,14 +121,14 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
           days = v[v2 ? d : 'days'];
         if (v2 && last === null && days === 0) continue;
         if (!day(last) || typeof days !== 'number' || !Number.isSafeInteger(days) || days <= 0) {
-          entryValid = false;
-          break;
+          skipped = true;
+          continue;
         }
         hasAny = true;
         parsed[l] = last;
         parsed[d] = days;
       }
-      if (!entryValid || !hasAny) {
+      if (!hasAny) {
         skipped = true;
         continue;
       }

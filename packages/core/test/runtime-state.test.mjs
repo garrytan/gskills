@@ -1285,11 +1285,63 @@ test('budget ledger retries contended locks across a bounded window and fails cl
     } finally {
       clearTimeout(abortTimer);
     }
+
+    const shortTtl = await l.reserve({ ...request('expired-during-wait'), ttlMs: 80 });
+    assert.equal(shortTtl.ok, false);
+    assert.equal(shortTtl.reason, 'ledger_unavailable');
   } finally {
     try {
       unlinkSync(lockPath);
     } catch {}
   }
+  const postShortTtl = await l.readSpend(ms);
+  assert.equal(postShortTtl.active_reserved_usd, 0.1);
+  assert.equal(postShortTtl.settled_usd, 0);
+
+  const hPick = root(t);
+  t.after(() => transport(null));
+  transport(async () => ({
+    text: '{"needed":true,"skills":["books"]}',
+    usage: { input: 20, cacheRead: 0, cacheWrite: 0, output: 10 },
+  }));
+  let finalizeStarted = false;
+  let finalizeFinished = false;
+  let releaseFinalize;
+  const finalizeGate = new Promise((resolve) => {
+    releaseFinalize = resolve;
+  });
+  let resolveFinalizeDone;
+  const finalizeDone = new Promise((resolve) => {
+    resolveFinalizeDone = resolve;
+  });
+  const slowFinalizer = {
+    readSpend: async () => ({ day: '2026-01-02', settled_usd: 0, active_reserved_usd: 0, charged_usd: 0 }),
+    reserve: async () => ({ ok: true, day: '2026-01-02', spentUsd: 0.001 }),
+    async finalize() {
+      finalizeStarted = true;
+      await finalizeGate;
+      finalizeFinished = true;
+      resolveFinalizeDone(true);
+      return true;
+    },
+  };
+  const pickOut = await pickSkills(
+    hPick,
+    'sort books',
+    [{ id: 'books', description: 'sort books' }],
+    { model: 'google:gemini-3.5-flash-lite', promptVersion: null, maxUsdPerDay: 0.5 },
+    80,
+    {},
+    () => ms,
+    { configFile: join(hPick, 'none'), budgetLedger: slowFinalizer },
+  );
+  assert.equal(pickOut.ok, true);
+  assert.deepEqual(pickOut.ids, ['books']);
+  assert.equal(finalizeStarted, true);
+  assert.equal(finalizeFinished, false);
+  releaseFinalize();
+  assert.equal(await finalizeDone, true);
+  assert.equal(finalizeFinished, true);
 });
 
 test('dormancy recovers valid entries alongside malformed legacy entries while failing closed on all-invalid maps', async (t) => {
@@ -1384,10 +1436,20 @@ test('dormancy recovers valid entries alongside malformed legacy entries while f
       'empty-v2': { surfaced_last: null, surfaced_days: 0, activated_last: null, activated_days: 0 },
     },
   });
-  assert.deepEqual(Object.keys(history.readSync(h2).skills), ['books']);
+  const v2Recovered = history.readSync(h2);
+  assert.deepEqual(Object.keys(v2Recovered.skills).sort(), ['books', 'half-bad']);
+  assert.deepEqual(v2Recovered.skills['half-bad'], {
+    surfaced_last: '2026-01-05',
+    surfaced_days: 2,
+    activated_last: null,
+    activated_days: 0,
+  });
   assert.equal(await noteActivated(h2, 'books', 'claude-code', day5), true);
   assert.equal(json(s2).skill_surfaced, 1);
-  assert.deepEqual(json(s2).skills, { books: { last: '2026-01-05', days: 3 } });
+  assert.deepEqual(json(s2).skills, {
+    books: { last: '2026-01-05', days: 3 },
+    'half-bad': { last: '2026-01-05', days: 2 },
+  });
   assert.deepEqual(json(a2).skills, { books: { last: '2026-01-05', days: 1 } });
 
   const h3 = root(t),
