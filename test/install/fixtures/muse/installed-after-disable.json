@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "plugins": {
+    "gsk": {
+      "id": "gsk",
+      "display_name": null,
+      "version": "1.0.0-bbb222",
+      "description": "test plugin gsk",
+      "manifest_family": "claude",
+      "enabled": false,
+      "trust": "user-local",
+      "source": {
+        "provenance": "foreign-import",
+        "path": "$HOME/.gskills/plugins/muse/gsk"
+      },
+      "installed_at": "2026-12-06T00:00:00Z",
+      "updated_at": "2026-12-06T00:00:00Z",
+      "manifest_sha256": "sha256:8f9470e2173d7780df1704eb96842bc9f6ddcf37d3b7cfc6d12fbad8e670514c",
+      "package_sha256": "sha256:954ddbe6662a1851f50ee9dfa2938228bfe147f652faac3da84842c03ef7c183",
+      "cache_path": "plugins/cache/local/gsk/954ddbe6662a1851f50ee9dfa2938228bfe147f652faac3da84842c03ef7c183/package",
+      "agent_definition_inventory": {
+        "schema_version": 2,
+        "parser_contract": "agent_definition_core_v1",
+        "status": "empty",
+        "package_sha256": "sha256:954ddbe6662a1851f50ee9dfa2938228bfe147f652faac3da84842c03ef7c183",
+        "package_integrity_digest_v1": "sha256:00d1b5c1aa6666f624cc394d1428cbf99f789d17ca9c87f6b179cc123e04a727",
+        "inventory_digest": "sha256:1dc69c6a4ecb2599b09ad54cdc90788107e9fba3a339d6a64de4d73dc2e7359c",
+        "compatibility_digest_v1": "sha256:13d71fde730afb645a8bdfcc602c2e252511b7950689b67cf38bbc849787acdc",
+        "serialized_size_bytes": 254,
+        "counts": {
+          "valid": 0,
+          "named_invalid": 0,
+          "invalid_id": 0
+        }
+      },
+      "compatibility": {
+        "summary": "full",
+        "declarations": [
+          {
+            "id": "skill:fixture-alpha",
+            "kind": "skill",
+            "classification": "supported"
+          }
+        ]
+      }
+    },
+    "other-plug": {
+      "id": "other-plug",
+      "display_name": null,
+      "version": "0.1.0",
+      "description": "test plugin other-plug",
+      "manifest_family": "claude",
+      "enabled": true,
+      "trust": "user-local",
+      "source": {
+        "provenance": "foreign-import",
+        "path": "$HOME/other-plugin"
+      },
+      "installed_at": "2026-12-06T00:00:00Z",
+      "updated_at": null,
+      "manifest_sha256": "sha256:680651181b01dd5c3a69b3c2478f2ed31efde6df4e56d48130346ef23851e621",
+      "package_sha256": "sha256:9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89",
+      "cache_path": "plugins/cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package",
+      "agent_definition_inventory": {
+        "schema_version": 2,
+        "parser_contract": "agent_definition_core_v1",
+        "status": "empty",
+        "package_sha256": "sha256:9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89",
+        "package_integrity_digest_v1": "sha256:2d1d0b989d5a077e9fdf833698c22b4e38756e280292ef833508ca7f69fb5a4e",
+        "inventory_digest": "sha256:ae882c152508685e7cd1c7b6c88011986c38fea1caa36f41287fcf120402fca2",
+        "compatibility_digest_v1": "sha256:19c933b39382895a4eb0b1881d2dc869d4e6754c81537bbf3f0d02db4841bfe4",
+        "serialized_size_bytes": 261,
+        "counts": {
+          "valid": 0,
+          "named_invalid": 0,
+          "invalid_id": 0
+        }
+      },
+      "compatibility": {
+        "summary": "full",
+        "declarations": [
+          {
+            "id": "skill:other-skill",
+            "kind": "skill",
+            "classification": "supported"
+          }
+        ]
+      }
+    }
+  }
+}

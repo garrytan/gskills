@@ -1,0 +1,191 @@
+{
+  "grokVersion": "1.0.104",
+  "channel": "unknown",
+  "updateChannel": null,
+  "cwd": "$WORKSPACE",
+  "projectRoot": "$WORKSPACE/",
+  "projectTrusted": true,
+  "projectInstructions": [],
+  "permissions": {
+    "sources": [],
+    "loaded": 0,
+    "skipped": [],
+    "mcpServerAllowlist": [],
+    "mcpLockdownSources": [],
+    "mcpManagedServersOnly": "off",
+    "marketplaceAllowlist": [],
+    "marketplaceLockdownSources": [],
+    "managedMarketplaces": [],
+    "managedSettingsPath": "/etc/claude-code/managed-settings.json",
+    "managedSettingsExists": false,
+    "managedSettingsActive": false,
+    "claudeBypassLockAdvisory": false
+  },
+  "loginPolicy": {
+    "disableApiKeyAuth": null,
+    "forceLoginTeamUuid": null,
+    "apiKeyAuthDisabled": false,
+    "authProviderCommand": null,
+    "authProviderLabel": null,
+    "authTokenTtl": null
+  },
+  "hooks": [],
+  "skills": [
+    {
+      "name": "other-skill",
+      "description": "Synthetic test skill other-skill.",
+      "source": {
+        "type": "plugin",
+        "plugin_name": "other-plug",
+        "path": "$HOME/.grok/installed-plugins/other-plugin-84144219/skills/other-skill/SKILL.md"
+      },
+      "userInvocable": true
+    }
+  ],
+  "agents": [
+    {
+      "name": "general-purpose",
+      "description": "General purpose agent for multi-step tasks.",
+      "source": {
+        "type": "builtin"
+      }
+    },
+    {
+      "name": "explore",
+      "description": "Fast, read-only agent specialized for codebase exploration.",
+      "source": {
+        "type": "builtin"
+      }
+    },
+    {
+      "name": "plan",
+      "description": "Software architect for planning implementation strategies.",
+      "source": {
+        "type": "builtin"
+      }
+    }
+  ],
+  "plugins": [
+    {
+      "name": "gsk",
+      "scope": "user",
+      "path": "$HOME/.grok/installed-plugins/gsk-dcf5f529",
+      "enabled": false,
+      "trusted": true,
+      "provides": {
+        "skills": 1,
+        "agents": 0,
+        "hooks": false,
+        "mcpServers": 0
+      }
+    },
+    {
+      "name": "other-plug",
+      "scope": "user",
+      "path": "$HOME/.grok/installed-plugins/other-plugin-84144219",
+      "enabled": true,
+      "trusted": true,
+      "provides": {
+        "skills": 1,
+        "agents": 0,
+        "hooks": false,
+        "mcpServers": 0
+      }
+    }
+  ],
+  "marketplaces": [],
+  "mcpServers": [],
+  "lspServers": [],
+  "configSources": {
+    "layers": [
+      {
+        "role": "user",
+        "path": "$HOME/.grok/config.toml"
+      }
+    ]
+  },
+  "experiments": [],
+  "externalCompat": {
+    "remoteSettingsLoaded": false,
+    "cells": [
+      {
+        "vendor": "cursor",
+        "surface": "skills",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "rules",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "agents",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "mcps",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "hooks",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "cursor",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "skills",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "rules",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "agents",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "mcps",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "hooks",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "claude",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      },
+      {
+        "vendor": "codex",
+        "surface": "sessions",
+        "enabled": true,
+        "source": "default"
+      }
+    ]
+  }
+}

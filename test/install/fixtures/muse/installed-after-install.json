@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "plugins": {
+    "gsk": {
+      "id": "gsk",
+      "display_name": null,
+      "version": "1.0.0-aaa111",
+      "description": "test plugin gsk",
+      "manifest_family": "claude",
+      "enabled": true,
+      "trust": "user-local",
+      "source": {
+        "provenance": "foreign-import",
+        "path": "$HOME/.gskills/plugins/muse/gsk"
+      },
+      "installed_at": "2026-12-06T00:00:00Z",
+      "updated_at": null,
+      "manifest_sha256": "sha256:976f2620f08d5030a2068ebaad3d55a4f66ae0e5168f387e77c177a5dbbe23a1",
+      "package_sha256": "sha256:ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d",
+      "cache_path": "plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package",
+      "agent_definition_inventory": {
+        "schema_version": 2,
+        "parser_contract": "agent_definition_core_v1",
+        "status": "empty",
+        "package_sha256": "sha256:ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d",
+        "package_integrity_digest_v1": "sha256:71db8eaefe228b0d8860f542f0db76418902f762fdcd9a953bc3d2e73394d7eb",
+        "inventory_digest": "sha256:6167ee6c255de675a38449ea24869ad702af4a40e27fc3bef9ca68d1a4b9364f",
+        "compatibility_digest_v1": "sha256:c7e0321e9b8e3f71d4fa1b752d698218b927844aa52f5458b531146a972cf166",
+        "serialized_size_bytes": 254,
+        "counts": {
+          "valid": 0,
+          "named_invalid": 0,
+          "invalid_id": 0
+        }
+      },
+      "compatibility": {
+        "summary": "full",
+        "declarations": [
+          {
+            "id": "skill:fixture-alpha",
+            "kind": "skill",
+            "classification": "supported"
+          }
+        ]
+      }
+    }
+  }
+}

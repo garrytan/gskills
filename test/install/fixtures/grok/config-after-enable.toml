@@ -1,0 +1,6 @@
+[plugins]
+enabled = [
+    "other-plug",
+    "gsk",
+]
+disabled = []

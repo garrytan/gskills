@@ -1,0 +1,20 @@
+{
+  "enable": {
+    "cache_path": "$HOME/.local/share/muse/plugins/cache/local/gsk/954ddbe6662a1851f50ee9dfa2938228bfe147f652faac3da84842c03ef7c183/package",
+    "description": "test plugin gsk",
+    "display_name": null,
+    "enabled": true,
+    "id": "gsk",
+    "installed_at": "2026-12-06T00:00:00Z",
+    "manifest_family": "claude-compatible",
+    "manifest_sha256": "sha256:8f9470e2173d7780df1704eb96842bc9f6ddcf37d3b7cfc6d12fbad8e670514c",
+    "package_sha256": "sha256:954ddbe6662a1851f50ee9dfa2938228bfe147f652faac3da84842c03ef7c183",
+    "source": {
+      "path": "$HOME/.gskills/plugins/muse/gsk",
+      "provenance": "foreign-import"
+    },
+    "trust": "user-local",
+    "updated_at": "2026-12-06T00:00:00Z",
+    "version": "1.0.0-bbb222"
+  }
+}

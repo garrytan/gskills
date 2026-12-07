@@ -1,0 +1,69 @@
+{
+  "pinned_version": "1.4.25",
+  "cold_launcher_check": {
+    "marker": "muse-code/launcher-4",
+    "active_version_file": ".muse-version",
+    "binary_prefix": "muse-bin-",
+    "no_auto_update_env": "MUSE_NO_AUTO_UPDATE=1",
+    "cold_stderr": "muse: installed binary is missing; rerun the installer"
+  },
+  "home_diff_after_install": {
+    "config": [],
+    "data": [
+      "muse/",
+      "muse/plugins/",
+      "muse/plugins/.installed.lock",
+      "muse/plugins/.tmp/",
+      "muse/plugins/cache/",
+      "muse/plugins/cache/local/",
+      "muse/plugins/cache/local/gsk/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/agent-definitions/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/agent-definitions/6167ee6c255de675a38449ea24869ad702af4a40e27fc3bef9ca68d1a4b9364f.json",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/.claude-plugin/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/.claude-plugin/plugin.json",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/config/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/config/models.json",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/lib/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/lib/helper.mjs",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/skills/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/skills/fixture-alpha/",
+      "muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/skills/fixture-alpha/SKILL.md",
+      "muse/plugins/data/",
+      "muse/plugins/data/gsk/",
+      "muse/plugins/installed.json"
+    ]
+  },
+  "home_diff_after_remove_with_other": [
+    ".installed.lock",
+    ".tmp/",
+    "cache/",
+    "cache/local/",
+    "cache/local/other-plug/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/agent-definitions/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/agent-definitions/ae882c152508685e7cd1c7b6c88011986c38fea1caa36f41287fcf120402fca2.json",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/.claude-plugin/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/.claude-plugin/plugin.json",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/config/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/config/models.json",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/lib/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/lib/helper.mjs",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/skills/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/skills/other-skill/",
+    "cache/local/other-plug/9087c8597de3bd69c149542742791f5f448d06aa6e4aa0d7ed907e0b4defee89/package/skills/other-skill/SKILL.md",
+    "data/",
+    "data/gsk/",
+    "data/other-plug/",
+    "installed.json"
+  ],
+  "catalog_32kb_limit": {
+    "limit_bytes": 32768,
+    "observed_127_skills_total_bytes": 83724,
+    "observed_bundled_bytes": 18844,
+    "observed_plugin_bytes": 64880,
+    "disable_preserved_across_update": true
+  }
+}

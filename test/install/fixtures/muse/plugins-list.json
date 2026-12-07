@@ -1,0 +1,51 @@
+{
+  "plugins": [
+    {
+      "active": true,
+      "active_scope": "installed-plugin",
+      "diagnostics": [],
+      "plugin": {
+        "capabilities": {
+          "commands": [],
+          "hooks": [],
+          "mcp_servers": [],
+          "reminders": [],
+          "session_providers": [],
+          "skills": [
+            {
+              "enabled_default": null,
+              "id": "fixture-alpha",
+              "path": "skills/fixture-alpha/SKILL.md",
+              "source_path": "$HOME/.local/share/muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package/skills/fixture-alpha/SKILL.md"
+            }
+          ]
+        },
+        "description": "test plugin gsk",
+        "display_name": null,
+        "id": "gsk",
+        "manifest_family": "claude-compatible",
+        "version": "1.0.0-aaa111"
+      },
+      "record": {
+        "cache_path": "$HOME/.local/share/muse/plugins/cache/local/gsk/ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d/package",
+        "description": "test plugin gsk",
+        "display_name": null,
+        "enabled": true,
+        "id": "gsk",
+        "installed_at": "2026-12-06T00:00:00Z",
+        "manifest_family": "claude-compatible",
+        "manifest_sha256": "sha256:976f2620f08d5030a2068ebaad3d55a4f66ae0e5168f387e77c177a5dbbe23a1",
+        "package_sha256": "sha256:ad5c33b5dd529285bfaf46a8a5ee8a6e9058f52a579e755caba79af4ddb3ea9d",
+        "source": {
+          "path": "$HOME/.gskills/plugins/muse/gsk",
+          "provenance": "foreign-import"
+        },
+        "trust": "user-local",
+        "updated_at": null,
+        "version": "1.0.0-aaa111"
+      },
+      "valid": true,
+      "warning": null
+    }
+  ]
+}
