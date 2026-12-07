@@ -11,8 +11,8 @@ import { brainMode } from '../../../tools/check/rules/brain-modes.mjs';
 import { envReads } from '../../../tools/check/rules/env-keys.mjs';
 import { parseRows } from '../../../bench/lib/rows.ts';
 import {
-  captureBaseline, classifySpdx, computeDelta, deliver, discoverMerge, dispositionUpsert, factsFromInventory, failureFacts,
-  isoWeek, loadDemoFixture, lockAcquire, lockRelease, lockRenew, lockStatus, parseTrending, POLICIES_FOR_RISK, readJsonl,
+  captureBaseline, classifySpdx, computeDelta, deliver, discoverMerge, discoverOnline, dispositionUpsert, factsFromInventory, failureFacts,
+  isoWeek, loadDemoFixture, lockAcquire, lockRelease, lockRenew, lockStatus, parseTrending, pinCandidates, POLICIES_FOR_RISK, readJsonl,
   renderReport, runCli, runDemo, parseArgv, inspectOnline, sanitizeInline, statePaths, validateReport, validateWorker,
 } from '../../../skills/oss-radar-compendium/scripts/radar.mjs';
 
@@ -370,8 +370,51 @@ describe('oss-radar-compendium: discovery', () => {
     expect(codes(validateWorker(sourceClaimWorker, nonPerm))).toContain('W_LINK_NOT_READ');
     const stalePreGateFacts = { ...nonPerm, blobs_skipped_license: false, read_blobs: [{ path: 'src/index.mjs', lines: 1, bytes: 24, sha256: '0'.repeat(64), truncated: false }] };
     expect(codes(validateWorker(sourceClaimWorker, stalePreGateFacts))).toContain('W_LINK_NOT_READ');
-    expect(codes(validateWorker({ ...baseWorker, access_status: 'partial', license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFacts))).toContain('W_UNAUDITED_TIER');
-    expect(validateWorker({ ...baseWorker, access_status: 'partial', verdict: 'Unaudited', skip_reason: null, license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFacts)).toEqual([]);
+    expect(codes(validateWorker({ ...baseWorker, access_status: 'partial', license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFacts))).toEqual(expect.arrayContaining(['W_UNAUDITED_REQUIRED', 'W_UNAUDITED_TIER']));
+    const errFactsWithTests = factsFromInventory({
+      repo: HASH, sha, private: false, visibility: 'public', license_spdx: 'NOASSERTION', license_read: false,
+      tree: [{ path: 'LICENSE', type: 'blob' }, { path: 'README.md', type: 'blob' }, { path: 'tests/a.test.mjs', type: 'blob' }, { path: 'evals/bench.mjs', type: 'blob' }], blobs: [],
+    });
+    expect(codes(validateWorker({ ...baseWorker, access_status: 'partial', evals: { tier: 3 }, license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFactsWithTests))).toEqual(expect.arrayContaining(['W_UNAUDITED_REQUIRED', 'W_TIER_ON_FAILED']));
+    expect(validateWorker({ ...baseWorker, access_status: 'partial', verdict: 'Unaudited', skip_reason: null, license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFactsWithTests)).toEqual([]);
+
+    const noLicFacts = factsFromInventory({ repo: HASH, sha, private: false, visibility: 'public', license_spdx: null, tree: [...tree, { path: 'evals/bench.mjs', type: 'blob' }], blobs: [{ path: 'src/index.mjs', text: 'x\n' }] });
+    expect(noLicFacts.blobs_skipped_license).toBe(true);
+    expect(noLicFacts.read_blobs).toEqual([]);
+    expect(codes(validateWorker({ ...baseWorker, verdict: 'P0', skip_reason: null, evals: { tier: 1 }, license_spdx: 'MIT', ip_risk: 'clean', ip_policy: 'safe-reference', baseline_delta: { gap_verified: true, working_tree_only: false, note: 'x' } }, noLicFacts))).toEqual(expect.arrayContaining(['W_LICENSE_MISMATCH', 'W_IP_RISK', 'W_IP_POLICY', 'W_LICENSE_METADATA_ONLY']));
+
+    const unreadPermFacts = factsFromInventory({ repo: GEM, sha, private: false, visibility: 'public', license_spdx: 'MIT', license_read: false, tree, blobs: [{ path: 'src/index.mjs', text: 'x\n' }] });
+    expect(unreadPermFacts.blobs_skipped_license).toBe(true);
+    expect(unreadPermFacts.detected_license_spdx).toBe('NOASSERTION');
+    expect(unreadPermFacts.read_blobs).toEqual([]);
+
+    const preGateNonCleanFacts = { ...nonPerm };
+    delete preGateNonCleanFacts.blobs_skipped_license;
+    expect(validateWorker(baseWorker, preGateNonCleanFacts)).toEqual([]);
+
+    const nonPermWithEval = factsFromInventory({ repo: HASH, sha, private: false, visibility: 'public', license_spdx: 'BUSL-1.1', tree: [...tree, { path: 'evals/bench.mjs', type: 'blob' }], blobs: [] });
+    expect(codes(validateWorker({ ...baseWorker, verdict: 'P0', skip_reason: null, evals: { tier: 1 }, ip_policy: 'clean-room-idea-only', baseline_delta: { gap_verified: true, working_tree_only: false, note: 'x' } }, nonPermWithEval))).toContain('W_LICENSE_METADATA_ONLY');
+
+    const pinCalls = [];
+    const pinGh = (args) => {
+      if (args[0] === '--version' || args[0] === 'auth') return { ok: true, stdout: 'ok' };
+      const ep = args.at(-1);
+      pinCalls.push({ ep, args });
+      if (ep.startsWith('search/repositories')) return { ok: true, stdout: JSON.stringify({ items: [{ full_name: GEM, private: false, visibility: 'public', default_branch: 'main', stargazers_count: 50, pushed_at: '2026-01-04T00:00:00Z' }] }) };
+      if (ep.includes('/commits/')) return ep.includes('rl-repo') ? { ok: false, kind: 'rate_limited', http: 429, stderr: 'rate limit' } : { ok: true, stdout: sha + '\n' };
+      if (ep.includes('/git/trees/')) return { ok: true, stdout: JSON.stringify({ tree: [{ path: 'tests/a.test.mjs', type: 'blob' }] }) };
+      return { ok: true, stdout: '{}' };
+    };
+    const discBundle = discoverOnline({ gh: pinGh, now: '2026-01-05T00:00:00Z', maxApiCalls: 10 });
+    expect(discBundle.pins[GEM]).toBe(sha);
+    expect(pinCalls.find((c) => c.ep.includes('/commits/')).args).toContain('Accept: application/vnd.github.sha');
+    const pinBundle = { generated_at: '2026-01-05T00:00:00Z', lane_a_search: [{ full_name: GEM, private: false, visibility: 'public', default_branch: 'main', stargazers_count: 50 }, { full_name: 'example-org/rl-repo', private: false, visibility: 'public', default_branch: 'main', stargazers_count: 40 }], lane_b_search: [], api: { used: 0, failed: 0, budget: 10, budget_exhausted: false } };
+    pinCandidates({ gh: pinGh, bundle: pinBundle });
+    expect(pinBundle.pins[GEM]).toBe(sha);
+    expect(pinBundle.rate_limited).toBe(true);
+    const tinyBundle = { generated_at: '2026-01-05T00:00:00Z', lane_a_search: [{ full_name: GEM, private: false, visibility: 'public', default_branch: 'main', stargazers_count: 50 }], lane_b_search: [], api: { used: 1, failed: 0, budget: 1, budget_exhausted: false } };
+    pinCandidates({ gh: pinGh, bundle: tinyBundle });
+    expect(tinyBundle.api.budget_exhausted).toBe(true);
 
     for (const spdx of ['MIT', 'BUSL-1.1 OR MIT']) {
       const { gh, calls } = makeGh(spdx);

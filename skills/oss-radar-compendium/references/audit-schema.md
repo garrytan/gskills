@@ -104,7 +104,7 @@ One object per audited repository:
 | 2 | Partial or dev-set eval, uncalibrated model judge, or a static tripwire. | Eval or benchmark files exist. |
 | 3 | Unit or integration tests only. | Test paths, embedded Rust tests, or a test command in a read manifest. |
 | 4 | Verified zero tests and zero benchmarks. | Complete tree with none, and no unread Rust sources or package manifests that could hold tests. |
-| `null` | Read failed, was cut short, or stayed metadata-only under the licence gate before absence could be verified. | Verdict must be `Unaudited` (or `Skip` when `blobs_skipped_license` is true). |
+| `null` | Read failed, was cut short, or stayed metadata-only under the licence gate before absence could be verified. | Verdict must be `Unaudited` (or `Skip` when `blobs_skipped_license` is true and `license_read` is true). |
 
 ## Licence and reuse policy
 
@@ -138,7 +138,7 @@ your own tests and review, and credit the source.
 - P0: tier 1-2 (or tier 3 with `deterministic_mechanism: true`),
   `gap_verified: true`, `prompt_injection_detected: false`, `ip_policy` not
   `do-not-copy`.
-- Tier 4 or detected prompt injection: never P0 or P1.
+- Tier 4, detected prompt injection, or metadata-only inspection under the licence gate: never P0 or P1.
 - At most `--max-p0` (default 3) distinct P0 `idea_slug`s per target per ISO
   week, counted across every delivered report; a rerun of the same idea
   counts once.

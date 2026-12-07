@@ -208,8 +208,9 @@ export function factsFromInventory(inv, { attemptId } = {}) {
   if (inv.private !== false || inv.visibility !== 'public') return failureFacts(inv.repo, 'private', { attempt_id, sha: inv.sha });
   const tree = Array.isArray(inv.tree) ? inv.tree.filter((e) => isPlainObject(e) && typeof e.path === 'string') : [];
   const files = tree.filter((e) => (e.type ?? 'blob') === 'blob').map((e) => e.path).sort();
-  const detectedLicense = typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null;
-  const blobsSkippedLicense = classifySpdx(detectedLicense).ip_risk !== 'clean';
+  const licenseRead = inv.license_read !== false;
+  const detectedLicense = licenseRead ? (typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null) : 'NOASSERTION';
+  const blobsSkippedLicense = !licenseRead || classifySpdx(detectedLicense).ip_risk !== 'clean';
   const blobs = blobsSkippedLicense ? [] : (Array.isArray(inv.blobs) ? inv.blobs : []).filter((b) => isPlainObject(b) && typeof b.path === 'string' && files.includes(b.path));
   const read_blobs = blobs.filter((b) => typeof b.text === 'string').map((b) => {
     const text = typeof b.text === 'string' ? b.text : '';
@@ -389,8 +390,10 @@ const ghCommitSha = (gh, repo, ref) => {
   try {
     const j = JSON.parse(raw);
     if (SHA_RE.test(String(j?.sha))) return { ok: true, sha: String(j.sha) };
-  } catch {}
-  return { ok: false, kind: 'inaccessible', http: null, stderr: 'could not pin a commit' };
+    return { ok: false, kind: 'inaccessible', http: null, stderr: 'could not pin a commit' };
+  } catch {
+    return { ok: false, kind: 'inaccessible', http: null, stderr: 'could not pin a commit' };
+  }
 };
 
 export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 40, maxApiCalls = 180, now = new Date().toISOString(), trendingHtml = [] }) {
@@ -926,10 +929,15 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   }
   if (w.sha !== facts.sha) bad('W_SHA_MISMATCH', '/sha', w.sha, facts.sha, 'Cite the commit inspect pinned.');
   const complete = facts.inspection_completeness === 'complete';
-  const licenseNonClean = classifySpdx(facts.detected_license_spdx).ip_risk !== 'clean';
-  const metadataOnly = facts.blobs_skipped_license === true && facts.license_read !== false && licenseNonClean;
+  const licenseRead = facts.license_read !== false;
+  const licenseNonClean = !licenseRead || classifySpdx(facts.detected_license_spdx).ip_risk !== 'clean';
+  const metadataOnly = licenseRead && licenseNonClean;
   if (complete && w.access_status !== 'ok') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'ok', 'The inspection was complete.');
   if (!complete && w.access_status !== 'partial') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'partial', 'The tree was ' + facts.inspection_completeness + '; mark access_status partial.');
+  if (!licenseRead) {
+    if (w.verdict !== 'Unaudited') bad('W_UNAUDITED_REQUIRED', '/verdict', w.verdict, 'Unaudited', 'Licence lookup failed; report the repository as Unaudited.');
+    if (tier !== null) bad('W_TIER_ON_FAILED', '/evals/tier', tier, 'null', 'No tier can be assigned when the licence could not be read.');
+  }
   if (w.verdict === 'Unaudited' && tier !== null) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, 'not Unaudited', 'Unaudited and a null tier go together.');
   if (tier === null && w.verdict !== 'Unaudited' && !(metadataOnly && w.verdict === 'Skip')) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, 'Unaudited', 'Unaudited and a null tier go together.');
   if (tier === null && complete && !facts.unseen_test_sources && !metadataOnly) bad('W_NULL_TIER_COMPLETE', '/evals/tier', tier, '1|2|3|4', 'A complete inspection must be tiered.');
@@ -967,8 +975,13 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   const links = Array.isArray(w.links) ? w.links : [];
   links.forEach((u, i) => checkUrl(u, '/links/' + i, false));
   if (['P0', 'P1', 'P2', 'Skip'].includes(w.verdict) && !links.length && !sourceClaims.length) bad('W_NO_LINK', '/links', [], 'at least one commit-pinned link', 'Every audited repository cites at least one verified file.');
-  const cls = classifySpdx(w.license_spdx);
-  if (facts.detected_license_spdx && w.license_spdx !== facts.detected_license_spdx) bad('W_LICENSE_MISMATCH', '/license_spdx', w.license_spdx, facts.detected_license_spdx, 'Copy the licence GitHub detected, or explain a different one in the summary and keep the detected id.');
+  const verifiedLicense = licenseRead && typeof facts.detected_license_spdx === 'string' && facts.detected_license_spdx ? facts.detected_license_spdx : null;
+  const cls = verifiedLicense ? classifySpdx(w.license_spdx) : { ip_risk: 'unknown', chosen: null, note: 'no licence detected' };
+  if (!verifiedLicense) {
+    if (!(w.license_spdx === null || w.license_spdx === 'NOASSERTION')) bad('W_LICENSE_MISMATCH', '/license_spdx', w.license_spdx, 'null or NOASSERTION', 'No licence was verified by this inspection.');
+  } else if (w.license_spdx !== verifiedLicense) {
+    bad('W_LICENSE_MISMATCH', '/license_spdx', w.license_spdx, verifiedLicense, 'Copy the licence GitHub detected, or explain a different one in the summary and keep the detected id.');
+  }
   const expectedRisk = facts.binary_artifacts.length && w.ip_risk === 'proprietary_binary' ? 'proprietary_binary' : cls.ip_risk;
   if (w.ip_risk !== expectedRisk) bad('W_IP_RISK', '/ip_risk', w.ip_risk, expectedRisk, 'ip_risk follows the SPDX table in references/audit-schema.md.');
   if (!IP_POLICIES.includes(w.ip_policy) || !(POLICIES_FOR_RISK[expectedRisk] ?? []).includes(w.ip_policy)) bad('W_IP_POLICY', '/ip_policy', w.ip_policy, (POLICIES_FOR_RISK[expectedRisk] ?? []).join('|'), 'Only permissive licences allow safe-reference.');
@@ -985,6 +998,7 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   }
   if ((w.verdict === 'P0' || w.verdict === 'P1') && tier === 4) bad('W_TIER4_RANK', '/verdict', w.verdict, 'P2 or Skip', 'A zero-test repository is never P0/P1.');
   if ((w.verdict === 'P0' || w.verdict === 'P1') && w.prompt_injection_detected === true) bad('W_INJECTION_RANK', '/verdict', w.verdict, 'P2 or Skip', 'A repository that tries to instruct its reader is never P0/P1.');
+  if ((w.verdict === 'P0' || w.verdict === 'P1') && licenseNonClean) bad('W_LICENSE_METADATA_ONLY', '/verdict', w.verdict, 'P2, Skip, or Unaudited', 'A repository whose source was not inspected under the licence gate cannot be P0/P1.');
   if (w.verdict === 'Skip' && !SKIP_REASONS.includes(w.skip_reason)) bad('W_SKIP_REASON', '/skip_reason', w.skip_reason, SKIP_REASONS.join('|'), 'Name why it was skipped.');
   if (w.verdict !== 'Skip' && w.skip_reason != null) bad('W_SKIP_REASON', '/skip_reason', w.skip_reason, 'null', 'Only Skip carries a skip_reason.');
   if (!['A', 'B'].includes(w.lane)) bad('W_LANE', '/lane', w.lane, 'A|B', 'Copy the lane from the audit queue.');
