@@ -1,120 +1,120 @@
 [
   {
-    "id": "B:SKILL:0042",
+    "id": "B:SKILL:0043",
     "file": "SKILL.md",
     "text": "The best assistant notices before being asked. When the user sits down, they should hear in a few lines who is waiting on them, what the day holds, and what is about to slip, with the next step already drafted. This skill builds that brief from what GBrain already holds: the open-loop record behind gbrain waiting, the calendar pages, and the pages that changed.",
     "text_sha256": "c6afb9839c6ddd25e55e2c4778f6a7a8e9fedb9813de22735e212a41a858d475"
   },
   {
-    "id": "B:SKILL:0048",
+    "id": "B:SKILL:0049",
     "file": "SKILL.md",
     "text": "gskills lists this skill in the session-start brief at level 2 and above. At level 0 or 1 run it only when the user asks.",
     "text_sha256": "ccd5a54521158a980576082ea3f0920c9b34cb8b11e6778ffccff28992b45701"
   },
   {
-    "id": "B:SKILL:0062",
+    "id": "B:SKILL:0063",
     "file": "SKILL.md",
     "text": "waiting: gbrain waiting, ranked by who has waited longest, with each loop's summary, due date and a link to the exact thread.",
     "text_sha256": "5cc578e7c44dcd4a63af896e7bd35e37b29db4f54ad96b2be1356809580d3a1f"
   },
   {
-    "id": "B:SKILL:0066",
+    "id": "B:SKILL:0067",
     "file": "SKILL.md",
     "text": "changed: pages written since the last visit (synced mail, calendar and Slack pages are only counted). When it can't be read, the visit is not recorded, so the next brief still covers the gap.",
     "text_sha256": "c91d0b65d329078c896afa72bc781d96682718170cc29e31f06d6690797dd972"
   },
   {
-    "id": "B:SKILL:0071",
+    "id": "B:SKILL:0072",
     "file": "SKILL.md",
     "text": "For the time and the next meeting during the session, use context-now; don't redo the arithmetic.",
     "text_sha256": "d87b9a55e4db7ffa7b97cac791785625dfc42132347b6c10f5ec1c7326bae0bc"
   },
   {
-    "id": "B:SKILL:0076",
+    "id": "B:SKILL:0077",
     "file": "SKILL.md",
     "text": "Do without asking, because it only adds text to this conversation:",
     "text_sha256": "b90522a8a51a4fc3a34a86eabc88b90606e02aaf44cf2f192317f354e0ac9724"
   },
   {
-    "id": "B:SKILL:0078",
+    "id": "B:SKILL:0079",
     "file": "SKILL.md",
     "text": "At level 3, draft replies for the top two people waiting (step 4).",
     "text_sha256": "05abdb0675369cfdfb0cfd60d08a432077d1c3754a139de03623ad5c6a45ee5e"
   },
   {
-    "id": "B:SKILL:0088",
+    "id": "B:SKILL:0089",
     "file": "SKILL.md",
     "text": "waiting.status is refused because the data is stale: offer the fix it names (gbrain sync --source <id>). A sync can run paid steps such as embeddings, so it waits for a yes; then run the script again with --peek.",
     "text_sha256": "54b29c1a2de9a5da594fc096fa658b6d95f922b729f0b2bb4bd1d31f1ce60ef7"
   },
   {
-    "id": "B:SKILL:0094",
+    "id": "B:SKILL:0095",
     "file": "SKILL.md",
     "text": "Nothing in the brain changes without the user's word. Never mark a loop done or dropped because it looks handled; close one only when the user says they dealt with it (gbrain loops done <id>), and ask before gbrain loops drop, which cannot be undone.",
     "text_sha256": "86a272f656987a62be1ef3db3fa84cfe92f14a00f02be43ca56f7b278ed25503"
   },
   {
-    "id": "B:SKILL:0102",
+    "id": "B:SKILL:0103",
     "file": "SKILL.md",
     "text": "Skip a section with nothing in it. If the user opened with urgent work, answer that first and put the brief after it in three lines.",
     "text_sha256": "396582757e9a80d7db895077e8b58a575fcde492658e2273918da291ee16970a"
   },
   {
-    "id": "B:SKILL:0105",
+    "id": "B:SKILL:0106",
     "file": "SKILL.md",
     "text": "Waiting on you: the top three people, what they asked, how long since you last heard from them, and one word on why it matters (from the context the loop carries). Say how many more there are.",
     "text_sha256": "a3467b4d734f17a956fa7491ff50e9e403dc29160f9bf9b2ab5aadbfda122dee"
   },
   {
-    "id": "B:SKILL:0108",
+    "id": "B:SKILL:0109",
     "file": "SKILL.md",
     "text": "Today: the meetings that need the user (skip all-day markers unless they change the day), the next one with its time from now, and prep offered (or the level-3 prep note). Tomorrow's first meeting if it starts early.",
     "text_sha256": "f2ff2b7cabe9e5eaff433662d40f3572c5f85bdb50aa77a4201b889d061b5e0c"
   },
   {
-    "id": "B:SKILL:0125",
+    "id": "B:SKILL:0126",
     "file": "SKILL.md",
     "text": "Drafts, never sends",
     "text_sha256": "c14a7a34509b12486d4cce76c0620e2297acc6ba833046167be14fedd3d12d52"
   },
   {
-    "id": "B:SKILL:0127",
+    "id": "B:SKILL:0128",
     "file": "SKILL.md",
     "text": "A draft reply is text in the conversation, written in the user's own voice from the thread and what the brain holds about the person, short, and ending with the one thing the reply needs. Label it a draft. GBrain's Google connection reads mail and never sends it, and this skill never sends anything through any other route either: the user sends.",
     "text_sha256": "46b57c84511c6216625a41e4a0b627ede950c35a3ddd4a895e1d0359ac41b620"
   },
   {
-    "id": "B:SKILL:0133",
+    "id": "B:SKILL:0134",
     "file": "SKILL.md",
     "text": "When something can't be read",
     "text_sha256": "0a230ba2f8b9c41e6f5f1af2fa7bd278323714ee64705cd0f0a0f30ce8a4af31"
   },
   {
-    "id": "B:SKILL:0137",
+    "id": "B:SKILL:0138",
     "file": "SKILL.md",
     "text": "| waiting.status: not-connected | Nothing about inboxes. On the first run, or once a week, offer to connect mail (GBrain's google-loops skill, gbrain google setup). |",
     "text_sha256": "80ec24775bf65aad3be060ccbd2239fb124d74edd474c1f46e4b30353ba86367"
   },
   {
-    "id": "B:SKILL:0138",
+    "id": "B:SKILL:0139",
     "file": "SKILL.md",
     "text": "| waiting.status: partial (some mail is held) | The list, marked partial, with what is held. Never \"you're all caught up\". |",
     "text_sha256": "fffa35414c36617fda7ccd691e9764b9fdf5e80fbf6271bfbeabf9b0ebd3c29c"
   },
   {
-    "id": "B:SKILL:0139",
+    "id": "B:SKILL:0140",
     "file": "SKILL.md",
     "text": "| unreadable anywhere | That you can't see that part right now. Never report an empty inbox or a free day from a failed read. |",
     "text_sha256": "7ad284873e19126b200f98b517f7ab1fd8bf7cfd9cdf2068c04fd8b5911d4550"
   },
   {
-    "id": "B:SKILL:0143",
+    "id": "B:SKILL:0144",
     "file": "SKILL.md",
     "text": "If the user says you missed one of their messages, believe them: look for it in the conversation and in the tools before you answer, and never report that there is nothing there because a lookup came back empty or failed.",
     "text_sha256": "6b3b0e9b691a49fdc95bd3ffd5ba813241b834b33a0f9b0505e3356addb56c92"
   },
   {
-    "id": "B:SKILL:0149",
+    "id": "B:SKILL:0150",
     "file": "SKILL.md",
     "text": "It reads the user's own mail, calendar and notes through GBrain and nothing else. It never sends, accepts, declines, deletes or posts. People named in the brief are named from what the user's own brain holds; it never looks anyone up elsewhere.",
     "text_sha256": "f1008e2d882be30cfc6309f7e572c9d3d88b3156ed071d4c7a8d3d7dd2115b91"

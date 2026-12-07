@@ -762,3 +762,78 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
   ]);
   assert.equal(compMinRes.readiness, 'missing');
 });
+
+test('CompositeCredentialProvider allowlists public item fields, scrubs diagnostics, and validates enums', async () => {
+  const secretTok = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4'].join('-');
+  const leakyVault = {
+    name: 'leaky-vault',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'leaky-vault',
+        authoritative: true,
+        readiness: 'ready',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        cause: 'upstream error Authorization: Bearer ' + secretTok + ' token=raw-leak-99',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: [...r.scopes],
+          mutating: r.mutating,
+          offline_capable: r.offline_capable,
+          optional: Boolean(r.optional),
+          via: r.via ?? 'direct',
+          readiness: 'ready',
+          location: 'gateway',
+          checked_at: '2026-12-07T00:00:00.000Z',
+          // Extra private fields that a buggy vault adapter might attach:
+          token: secretTok,
+          access_token: 'raw-access-secret',
+          fix: 'Use key=secret-val-123 instead',
+          cause: 'token=nested-secret-456',
+        })),
+      };
+    },
+  };
+  const comp = new CompositeCredentialProvider({ directProvider: leakyVault });
+  const rep = await comp.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+  ]);
+  assert.equal(rep.readiness, 'ready');
+  const json = JSON.stringify(rep);
+  assert.equal(json.includes(secretTok), false);
+  assert.equal(json.includes('raw-access-secret'), false);
+  assert.equal(json.includes('raw-leak-99'), false);
+  assert.equal(json.includes('secret-val-123'), false);
+  assert.equal(json.includes('nested-secret-456'), false);
+  assert.equal('token' in rep.items[0], false);
+  assert.equal('access_token' in rep.items[0], false);
+});
+
+test('scrubCredentialCause redacts bare token=/key= without mangling ordinary prose, multi-provider allows env_fallback: null, and bounded-yaml keeps syntax errors distinct from depth limits', () => {
+  assert.equal(scrubCredentialCause('the token expired'), 'the token expired');
+  const scrubbedKv = scrubCredentialCause('failed token=abc123xyz key=mysecret99');
+  assert.equal(scrubbedKv.includes('abc123xyz'), false);
+  assert.equal(scrubbedKv.includes('mysecret99'), false);
+  const scrubbedHdr = scrubCredentialCause('Authorization: Token abc123xyz');
+  assert.equal(scrubbedHdr.includes('abc123xyz'), false);
+
+  // Explicit env_fallback: null is allowed on multi-provider skills (e.g. cli_auth alongside api_key)
+  const multiWithNull = parseCredentialRequirements(
+    [
+      { provider: 'github', kind: 'oauth2', scopes: ['repo:write'], mutating: true, offline_capable: false, via: 'cli_auth', env_fallback: null },
+      { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+    ],
+    { strict: true, skillEnv: ['EXA_API_KEY'] },
+  );
+  assert.deepEqual(multiWithNull.problems, []);
+  assert.equal(multiWithNull.credentials.length, 2);
+
+  // YAML syntax error whose text happens to mention "depth" stays a YAMLException, not yaml_depth_limit
+  assert.throws(
+    () => loadBoundedYaml('title: "broken depth: [unclosed\n'),
+    (err) => !(err instanceof YamlLimitError),
+  );
+});

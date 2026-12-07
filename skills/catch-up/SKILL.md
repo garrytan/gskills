@@ -33,6 +33,7 @@ credentials:
       - calendar:readonly
     mutating: false
     offline_capable: false
+    optional: true
     via: gbrain_connector
     env_fallback: null
 ---

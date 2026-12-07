@@ -93,7 +93,7 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
   } catch (err) {
     if (err instanceof YamlLimitError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
-    if (err instanceof RangeError || /nesting|depth|recursion|call stack/i.test(msg)) {
+    if (err instanceof RangeError || /maximum call stack|stack size exceeded|call stack/i.test(msg)) {
       throw new YamlLimitError(
         'yaml_depth_limit',
         `YAML nesting depth exceeds the maximum of ${maxDepth}`,

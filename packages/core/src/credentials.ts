@@ -129,8 +129,10 @@ const SECRET_PREFIX_RE = new RegExp(
 );
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
-const AUTH_SCHEME_RE = /(?:authorization\s*:\s*)?(?:bearer|basic|token)\s+[^\s'"\]);,}]+/gi;
-const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|password|passwd|secret)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"\]);,}]+)/gi;
+const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+[^\s'"\]);,}]+/gi;
+const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+[^\s'"\]);,}]+/gi;
+const BARE_TOKEN_RE = /\btoken\s+([^\s'"\]);,}]+)/gi;
+const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"\]);,}]+)/gi;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Detect secret-like literal strings so they are refused in frontmatter and scrubbed from error causes. */
@@ -159,8 +161,12 @@ export function scrubCredentialCause(raw: string): string {
   const cleaned = String(raw ?? '').replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned
-    .replace(AUTH_SCHEME_RE, '[REDACTED]')
+    .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
+    .replace(BEARER_BASIC_RE, '[REDACTED]')
     .replace(INLINE_SECRET_KV_RE, '[REDACTED]')
+    .replace(BARE_TOKEN_RE, (full, val: string) =>
+      looksLikeSecret(val) || /[0-9_+=/.:-]/.test(val) ? '[REDACTED]' : full,
+    )
     .replace(SECRET_PREFIX_GLOBAL_RE, ' [REDACTED]')
     .replace(/\b[A-Za-z0-9+/=_-]{36,}\b/g, (tok) => (looksLikeSecret(tok) ? '[REDACTED]' : tok))
     .replace(/\s+/g, ' ')
@@ -174,6 +180,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 const VALID_KINDS = new Set<string>(CREDENTIAL_KINDS);
 const VALID_VIAS = new Set<string>(CREDENTIAL_VIAS);
+const VALID_READINESS_SET = new Set<string>(READINESS_STATES);
+const VALID_LOCATION_SET = new Set<string>(CREDENTIAL_LOCATIONS);
 const ALLOWED_CRED_KEYS = new Set([
   'provider',
   'kind',
@@ -419,10 +427,11 @@ export function parseCredentialRequirements(
   }
 
   // Round-2 Amendment #5: implicit env_fallback is allowed only when unambiguous (single non-connector provider).
+  // Explicit env_fallback: null is allowed (e.g. cli_auth-only providers with no env var fallback).
   const directEntries = credentials.filter((c) => c.via !== 'gbrain_connector');
   if (directEntries.length > 1) {
     directEntries.forEach((c) => {
-      if (c.env_fallback === undefined || c.env_fallback === null) {
+      if (c.env_fallback === undefined) {
         problems.push(
           `credentials provider ${JSON.stringify(c.provider)} must declare an explicit env_fallback on multi-provider skills`,
         );
@@ -1215,6 +1224,17 @@ export class CompositeCredentialProvider implements CredentialProvider {
     ): Promise<CredentialReadinessReport> =>
       Promise.resolve().then(() => provider.checkReadiness(subReqs, ctx));
 
+    const isSafePublicItem = (item: unknown, expectedProvider: string): item is CredentialGrantReadiness => {
+      if (!isRecord(item)) return false;
+      if (item.provider !== expectedProvider) return false;
+      if (typeof item.grant_id !== 'string' || !item.grant_id.trim() || looksLikeSecret(item.grant_id)) return false;
+      if (typeof item.account !== 'string' || !item.account.trim() || looksLikeSecret(item.account)) return false;
+      if (typeof item.readiness !== 'string' || !VALID_READINESS_SET.has(item.readiness)) return false;
+      if (typeof item.location !== 'string' || !VALID_LOCATION_SET.has(item.location)) return false;
+      if (typeof item.checked_at !== 'string' || Number.isNaN(Date.parse(item.checked_at))) return false;
+      return true;
+    };
+
     const itemsMatchReqs = (
       report: CredentialReadinessReport | null,
       subReqs: readonly CredentialRequirement[],
@@ -1223,7 +1243,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
         report &&
           Array.isArray(report.items) &&
           report.items.length === subReqs.length &&
-          report.items.every((item, i) => item && item.provider === subReqs[i]!.provider),
+          report.items.every((item, i) => isSafePublicItem(item, subReqs[i]!.provider)),
       );
 
     const [directSettled, connectorSettled] = await Promise.allSettled([
@@ -1237,12 +1257,41 @@ export class CompositeCredentialProvider implements CredentialProvider {
     const causes: string[] = [];
     let authoritative = true;
 
-    const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => ({
-      ...item,
-      optional: Boolean(req.optional),
-      ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
-      ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
-    });
+    // Allowlist public CredentialGrantReadiness fields only and scrub diagnostics at the composite boundary.
+    const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => {
+      const safeScopes = Array.isArray(item.scopes)
+        ? item.scopes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0 && !looksLikeSecret(s))
+        : [...req.scopes];
+      const safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
+      const safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
+      const safeGrantGen =
+        typeof item.grant_generation === 'number' && Number.isInteger(item.grant_generation) && item.grant_generation >= 0
+          ? item.grant_generation
+          : undefined;
+      const safeEnvVars = Array.isArray(item.env_vars)
+        ? item.env_vars.filter((v): v is string => typeof v === 'string' && ENV_VAR_NAME_RE.test(v))
+        : undefined;
+      return {
+        grant_id: item.grant_id.trim(),
+        provider: req.provider,
+        account: item.account.trim(),
+        kind: VALID_KINDS.has(item.kind) ? item.kind : req.kind,
+        scopes: safeScopes,
+        mutating: Boolean(req.mutating),
+        offline_capable: Boolean(req.offline_capable),
+        optional: Boolean(req.optional),
+        via: VALID_VIAS.has(item.via) ? item.via : (req.via ?? 'direct'),
+        ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+        ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
+        readiness: item.readiness,
+        location: item.location,
+        checked_at: item.checked_at,
+        ...(safeGrantGen !== undefined ? { grant_generation: safeGrantGen } : {}),
+        ...(safeEnvVars && safeEnvVars.length ? { env_vars: safeEnvVars } : {}),
+        ...(safeFix ? { fix: safeFix } : {}),
+        ...(safeCause ? { cause: safeCause } : {}),
+      };
+    };
 
     if (directReqs.length > 0) {
       if (directSettled.status === 'fulfilled' && itemsMatchReqs(directSettled.value, directReqs)) {
@@ -1250,8 +1299,11 @@ export class CompositeCredentialProvider implements CredentialProvider {
         directIdx.forEach((origIdx, i) => {
           items[origIdx] = bindReqMeta(directReport.items[i]!, directReqs[i]!);
         });
-        authoritative = authoritative && directReport.authoritative;
-        if (directReport.cause) causes.push(directReport.cause);
+        authoritative = authoritative && Boolean(directReport.authoritative);
+        if (typeof directReport.cause === 'string') {
+          const scrubbed = scrubCredentialCause(directReport.cause);
+          if (scrubbed) causes.push(scrubbed);
+        }
       } else {
         const cause = `${this.directProvider.name} credential check failed`;
         const fallback = makeFallbackItems(directReqs, cause);
@@ -1269,8 +1321,11 @@ export class CompositeCredentialProvider implements CredentialProvider {
         connectorIdx.forEach((origIdx, i) => {
           items[origIdx] = bindReqMeta(connectorReport.items[i]!, connectorReqs[i]!);
         });
-        authoritative = authoritative && connectorReport.authoritative;
-        if (connectorReport.cause) causes.push(connectorReport.cause);
+        authoritative = authoritative && Boolean(connectorReport.authoritative);
+        if (typeof connectorReport.cause === 'string') {
+          const scrubbed = scrubCredentialCause(connectorReport.cause);
+          if (scrubbed) causes.push(scrubbed);
+        }
       } else {
         const cause = `${this.connectorProvider.name} credential check failed`;
         const fallback = makeFallbackItems(connectorReqs, cause);

@@ -190,6 +190,35 @@ export async function runCredentialProviderContractTests(
   assert.equal(rGroupMiss.readiness, 'missing');
   passed.push('any_of_group');
 
+  // 5b. any_of_min >= 2 requires at least N distinct ready providers in the group
+  const minTwoReqs: CredentialRequirement[] = [
+    { ...reqExa, any_of_group: 'multi_lab', any_of_min: 2 },
+    { ...reqFirecrawl, any_of_group: 'multi_lab', any_of_min: 2 },
+    {
+      provider: 'groq',
+      kind: 'api_key',
+      scopes: ['models:invoke'],
+      mutating: false,
+      offline_capable: true,
+      via: 'direct',
+      any_of_group: 'multi_lab',
+      any_of_min: 2,
+      env_fallback: 'GROQ_API_KEY',
+    },
+  ];
+  const pMinOne = await factory({ configured: { exa: canaryExa }, envVarByProvider });
+  const rMinOne = await pMinOne.checkReadiness(minTwoReqs);
+  assertReportShape(rMinOne, 'any_of_min_one_of_two');
+  assert.equal(rMinOne.readiness, 'missing');
+  assertSecretFree(rMinOne, allCanaries, 'any_of_min_one_of_two');
+
+  const pMinTwo = await factory({ configured: { exa: canaryExa, groq: canaryGroq }, envVarByProvider });
+  const rMinTwo = await pMinTwo.checkReadiness(minTwoReqs);
+  assertReportShape(rMinTwo, 'any_of_min_two_of_two');
+  assert.equal(rMinTwo.readiness, 'ready');
+  assertSecretFree(rMinTwo, allCanaries, 'any_of_min_two_of_two');
+  passed.push('any_of_min');
+
   // 6. Optional requirement missing -> overall not_required
   const rOpt = await pMissing.checkReadiness([{ ...reqFirecrawl, optional: true }]);
   assertReportShape(rOpt, 'optional_missing');

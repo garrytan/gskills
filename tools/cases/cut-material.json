@@ -49,73 +49,73 @@
       ]
     },
     "catch-up": {
-      "skill_md_sha256": "73b1fea3dd04f56939a3f0e27a47edb01ec8c21e8641f8e023e82512d9c47bae",
+      "skill_md_sha256": "7004913ecf3eb38d605b2e05fc084c6f0117165f0c62a11b1701f5986c2f4b6f",
       "material": [
         {
-          "lines": "53-56",
+          "lines": "54-57",
           "why": "the code block that runs scripts/since.mjs"
         },
         {
-          "lines": "58",
+          "lines": "59",
           "why": "\"Run it from the folder gskills installed this skill into. It prints JSON:\""
         },
         {
-          "lines": "60-61",
+          "lines": "61-62",
           "why": "the script's output fields level, last_seen, away_hours and first_run"
         },
         {
-          "lines": "64-65",
+          "lines": "65-66",
           "why": "the script's output field calendar"
         },
         {
-          "lines": "69",
+          "lines": "70",
           "why": "the script's output field weekly_due"
         },
         {
-          "line": 117,
+          "line": 118,
           "text": " Then",
           "why": "the first word of the sentence that runs since.mjs --weekly-done"
         },
         {
-          "lines": "118",
+          "lines": "119",
           "why": "the rest of that sentence: \"record it: node skills/catch-up/scripts/since.mjs --weekly-done.\""
         },
         {
-          "lines": "140-141",
+          "lines": "141-142",
           "why": "table rows for the script's statuses calendar.status: none and changed.status: more"
         }
       ],
       "kept_references": [
         {
-          "line": 62,
+          "line": 63,
           "why": "contract line 52 to 53: the script's output field waiting"
         },
         {
-          "line": 66,
+          "line": 67,
           "why": "contract line 56 to 58: the script's output field changed"
         },
         {
-          "line": 90,
+          "line": 91,
           "why": "contract line 78 to 80: \"then run the script again with --peek\""
         },
         {
-          "line": 115,
+          "line": 116,
           "why": "numbered step 5 names the script's output field weekly_due"
         },
         {
-          "line": 135,
+          "line": 136,
           "why": "the header row \"What the script says\" of a table whose rows 127 to 129 are contract lines"
         },
         {
-          "line": 137,
+          "line": 138,
           "why": "contract line: the script's status waiting.status: not-connected"
         },
         {
-          "line": 138,
+          "line": 139,
           "why": "contract line: the script's status waiting.status: partial"
         },
         {
-          "line": 139,
+          "line": 140,
           "why": "contract line: the script's status unreadable"
         }
       ]

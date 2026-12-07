@@ -51,6 +51,7 @@ export class MemoryReadinessProvider {
         optional: Boolean(req.optional),
         via: req.via ?? 'direct',
         ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+        ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
         readiness: isReady ? 'ready' : 'missing',
         location: isReady ? 'gateway' : 'none',
         checked_at,

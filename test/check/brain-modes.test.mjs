@@ -4,7 +4,8 @@ import { brainMode } from "../../tools/check/rules/brain-modes.mjs";
 
 test("brainMode ignores boilerplate extraction cost-warning and error-footer prose", () => {
   expect(brainMode("Turn off extraction with gbrain config set facts.extraction_enabled false.")).toBe("none");
-  expect(brainMode("Follow the protocol for any gbrain error code or gbrain call.")).toBe("none");
+  expect(brainMode("Follow the protocol for any gbrain error code or a gbrain call.")).toBe("none");
+  expect(brainMode("Run gbrain call custom_tool to fetch pages.")).toBe("required");
   expect(brainMode("Run gbrain search before fetching externally.")).toBe("required");
   expect(brainMode("Save back with put_page or append_page.")).toBe("required");
 });

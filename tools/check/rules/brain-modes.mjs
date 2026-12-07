@@ -8,7 +8,7 @@ export const VALID_BRAIN_MODES = new Set(["none", "optional", "required"]);
 const BOILERPLATE_PATTERNS = [
   /\bgbrain\s+config\s+set\s+(?:facts\.extraction_enabled|cycle\.extract_atoms\.connector_pages)\s+false\b/g,
   /\bgbrain\s+error\b/g,
-  /\bgbrain\s+call\b/g,
+  /\b(?:a|which)\s+gbrain\s+call\b/gi,
 ];
 
 const BRAIN_USAGE_RE = /\bgbrain\s+[a-z][\w-]*|_brain-filing-rules\.md|\b(?:put_page|edit_page|append_page|get_page|add_timeline_entry)\b/;
