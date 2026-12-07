@@ -110,9 +110,11 @@ One object per audited repository:
 
 Classification uses a fail-closed permissive allowlist: only explicit
 permissive SPDX identifiers classify as `clean`. Any other valid SPDX
-identifier classifies as `non_permissive`, and `inspect` checks the
-repository licence before fetching source blobs, skipping source reads
-whenever `ip_risk !== 'clean'` (`blobs_skipped_license: true`).
+identifier classifies as `non_permissive`. `inspect` checks the repository's
+root licence from GitHub's `/license` endpoint before fetching source blobs,
+and both `inspect` and `facts` skip source blobs whenever `ip_risk !== 'clean'`
+(`blobs_skipped_license: true`). A failed licence lookup (`license_read: false`)
+remains `Unaudited`, not a confirmed `Skip (license_blocked)`.
 
 | `ip_risk` | SPDX ids | Allowed `ip_policy` |
 |---|---|---|

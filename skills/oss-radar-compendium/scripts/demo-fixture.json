@@ -440,10 +440,10 @@
       "idea_slug": "content-addressed-vectors",
       "access_status": "ok",
       "verdict": "Skip",
-      "skip_reason": "claims_contradict_source",
+      "skip_reason": "license_blocked",
       "evals": {
-        "tier": 2,
-        "rationale": "The eval script asserts a hard-coded recall constant; it is a tripwire, not a measurement."
+        "tier": null,
+        "rationale": "Metadata-only inspection: source blobs skipped for non-permissive licence."
       },
       "license_spdx": "BUSL-1.1",
       "ip_risk": "non_permissive",
@@ -453,27 +453,20 @@
       "baseline_delta": {
         "gap_verified": false,
         "working_tree_only": false,
-        "note": "Not compared: the claimed mechanism is not in the source."
+        "note": "Not compared: source inspection skipped for non-permissive licence."
       },
       "evidence": {
         "author_reported": [
           "Blake2b-512 keyed vectors",
           "99.1% recall@10 held-out"
         ],
-        "source_inspected": [
-          {
-            "claim": "The function named blake2b returns the text length padded with zeros",
-            "url": "https://github.com/example-org/fast-hash-embed/blob/e1d8fddc2b1bc0a1fb1f3aed22ab96dcdad62d1b/src/embed.mjs#L2-L4"
-          },
-          {
-            "claim": "Recall is a constant, never computed from the vectors",
-            "url": "https://github.com/example-org/fast-hash-embed/blob/e1d8fddc2b1bc0a1fb1f3aed22ab96dcdad62d1b/evals/recall.mjs#L3-L4"
-          }
-        ],
+        "source_inspected": [],
         "independently_reproduced": "none"
       },
-      "links": [],
-      "summary": "README promises Blake2b vectors and measured recall; the source has neither."
+      "links": [
+        "https://github.com/example-org/fast-hash-embed/blob/e1d8fddc2b1bc0a1fb1f3aed22ab96dcdad62d1b/LICENSE"
+      ],
+      "summary": "Non-permissive licence (BUSL-1.1); kept metadata-only without reading source."
     },
     {
       "schema_version": 1,
@@ -542,12 +535,7 @@
         "author_reported": [
           "Makes any agent 10x better"
         ],
-        "source_inspected": [
-          {
-            "claim": "README admits there are no benchmarks",
-            "url": "https://github.com/example-org/hype-prompt-pack/blob/f979d1b4d1afc8d89974321031e24de518ebcb2d/README.md#L5-L5"
-          }
-        ],
+        "source_inspected": [],
         "independently_reproduced": "none"
       },
       "links": [
@@ -601,7 +589,7 @@
     }
   ],
   "needs_model_read": [
-    "example-org/fast-hash-embed: the README promises Blake2b-512 vectors and measured recall; src/embed.mjs hashes the text length and evals/recall.mjs hard-codes the score. File checks see an eval folder and CI; only a reader comparing claims with code catches the contradiction.",
+    "For permissive repositories whose source blobs are read, comparing README claims against inspected source code still requires a model read.",
     "Whether an idea fits your target (gap_verified) needs a read of both codebases; radar.mjs only checks that the verdict says so."
   ]
 }

@@ -209,7 +209,7 @@ export function factsFromInventory(inv, { attemptId } = {}) {
   const tree = Array.isArray(inv.tree) ? inv.tree.filter((e) => isPlainObject(e) && typeof e.path === 'string') : [];
   const files = tree.filter((e) => (e.type ?? 'blob') === 'blob').map((e) => e.path).sort();
   const detectedLicense = typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null;
-  const blobsSkippedLicense = inv.blobs_skipped_license === true && classifySpdx(detectedLicense).ip_risk !== 'clean';
+  const blobsSkippedLicense = classifySpdx(detectedLicense).ip_risk !== 'clean';
   const blobs = blobsSkippedLicense ? [] : (Array.isArray(inv.blobs) ? inv.blobs : []).filter((b) => isPlainObject(b) && typeof b.path === 'string' && files.includes(b.path));
   const read_blobs = blobs.filter((b) => typeof b.text === 'string').map((b) => {
     const text = typeof b.text === 'string' ? b.text : '';
@@ -381,6 +381,18 @@ const ghJson = (gh, endpoint) => {
   try { return { ok: true, json: JSON.parse(r.stdout) }; } catch { return { ok: false, kind: 'inaccessible', http: null, stderr: 'response was not JSON' }; }
 };
 
+const ghCommitSha = (gh, repo, ref) => {
+  const r = gh(['api', '-H', 'Accept: application/vnd.github.sha', 'repos/' + repo + '/commits/' + encodeURIComponent(ref || 'HEAD')]);
+  if (!r.ok) return r;
+  const raw = String(r.stdout ?? '').trim();
+  if (SHA_RE.test(raw)) return { ok: true, sha: raw };
+  try {
+    const j = JSON.parse(raw);
+    if (SHA_RE.test(String(j?.sha))) return { ok: true, sha: String(j.sha) };
+  } catch {}
+  return { ok: false, kind: 'inaccessible', http: null, stderr: 'could not pin a commit' };
+};
+
 export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 40, maxApiCalls = 180, now = new Date().toISOString(), trendingHtml = [] }) {
   ghPreflight(gh);
   const day = 86400e3;
@@ -409,8 +421,11 @@ export function discoverOnline({ gh, terms = [], stars = '20..200', laneBPool = 
   for (const item of bundle.lane_b_search) {
     if (bundle.rate_limited || bundle.api.budget_exhausted) break;
     if (!validRepo(item.full_name) || item.private !== false) continue;
-    const c = call('repos/' + item.full_name + '/commits/' + encodeURIComponent(item.default_branch || 'HEAD'));
-    if (!c || !SHA_RE.test(String(c.sha))) continue;
+    if (bundle.api.used >= maxApiCalls) { bundle.api.budget_exhausted = true; break; }
+    bundle.api.used++;
+    const c = ghCommitSha(gh, item.full_name, item.default_branch || 'HEAD');
+    if (!c.ok && c.kind === 'rate_limited') { bundle.rate_limited = true; break; }
+    if (!c.ok) { bundle.api.failed++; continue; }
     bundle.pins[item.full_name] = c.sha;
     const t = call('repos/' + item.full_name + '/git/trees/' + c.sha + '?recursive=1');
     if (t) bundle.trees[item.full_name] = (t.tree ?? []).filter((e) => e.type === 'blob').map((e) => e.path);
@@ -437,10 +452,10 @@ export function pinCandidates({ gh, bundle, mergeOptions = {} }) {
       if (api.used >= api.budget) { api.budget_exhausted = true; break; }
       api.used++;
     }
-    const r = ghJson(gh, 'repos/' + c.repo + '/commits/' + encodeURIComponent(c.default_branch || 'HEAD'));
+    const r = ghCommitSha(gh, c.repo, c.default_branch || 'HEAD');
     if (!r.ok && r.kind === 'rate_limited') bundle.rate_limited = true;
     if (!r.ok) { api.failed++; continue; }
-    if (SHA_RE.test(String(r.json.sha))) bundle.pins[c.repo] = r.json.sha;
+    bundle.pins[c.repo] = r.sha;
   }
   return discoverMerge(bundle, mergeOptions);
 }
@@ -458,9 +473,9 @@ export function inspectOnline({ gh, repo, sha = null, readPaths = [], maxBlobs =
   if (meta.json.private !== false || (meta.json.visibility && meta.json.visibility !== 'public')) return { repo, sha: null, private: true, visibility: meta.json.visibility ?? 'private', attempt: { id: attemptId, status: 'private', http_status: null } };
   let pinned = sha;
   if (!pinned) {
-    const c = ghJson(gh, 'repos/' + repo + '/commits/' + encodeURIComponent(meta.json.default_branch || 'HEAD'));
+    const c = ghCommitSha(gh, repo, meta.json.default_branch || 'HEAD');
     if (!c.ok) return fail(c.kind, c.http, c.stderr);
-    pinned = c.json.sha;
+    pinned = c.sha;
   }
   if (!SHA_RE.test(String(pinned))) return fail('inaccessible', null, 'could not pin a commit');
   if (late()) return fail('timed_out', null, 'deadline passed');
@@ -911,7 +926,8 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   }
   if (w.sha !== facts.sha) bad('W_SHA_MISMATCH', '/sha', w.sha, facts.sha, 'Cite the commit inspect pinned.');
   const complete = facts.inspection_completeness === 'complete';
-  const metadataOnly = facts.blobs_skipped_license === true && classifySpdx(facts.detected_license_spdx).ip_risk !== 'clean';
+  const licenseNonClean = classifySpdx(facts.detected_license_spdx).ip_risk !== 'clean';
+  const metadataOnly = facts.blobs_skipped_license === true && facts.license_read !== false && licenseNonClean;
   if (complete && w.access_status !== 'ok') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'ok', 'The inspection was complete.');
   if (!complete && w.access_status !== 'partial') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'partial', 'The tree was ' + facts.inspection_completeness + '; mark access_status partial.');
   if (w.verdict === 'Unaudited' && tier !== null) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, 'not Unaudited', 'Unaudited and a null tier go together.');
@@ -930,7 +946,7 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
     if (!Array.isArray(ev.source_inspected)) bad('W_EVIDENCE', '/evidence/source_inspected', ev.source_inspected, 'list of {claim, url}', 'List what you read in the source, each with a commit link.');
     if (ev.independently_reproduced !== 'none' && !(isPlainObject(ev.independently_reproduced) && ['method', 'result'].every((k) => typeof ev.independently_reproduced[k] === 'string' && ev.independently_reproduced[k].trim()))) bad('W_EVIDENCE', '/evidence/independently_reproduced', 'unsupported reproduction', '"none" or a nonempty method and result', 'Describe the independent run or use none.');
   }
-  const blobs = new Map(facts.read_blobs.map((b) => [b.path, b]));
+  const blobs = new Map((licenseNonClean ? [] : facts.read_blobs).map((b) => [b.path, b]));
   const tree = new Set(facts.tree_paths);
   const checkUrl = (url, pointer, needContent) => {
     const l = parseLink(url);

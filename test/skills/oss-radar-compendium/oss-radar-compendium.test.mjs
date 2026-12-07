@@ -327,6 +327,28 @@ describe('oss-radar-compendium: discovery', () => {
     expect(errFacts.detected_license_spdx).toBe('NOASSERTION');
     expect(errFacts.inspection_completeness).toBe('reads_incomplete');
 
+    const unpinnedCalls = [];
+    const unpinnedGh = (args) => {
+      const ep = args.at(-1);
+      unpinnedCalls.push({ ep, args });
+      if (ep.includes('/commits/')) return { ok: true, stdout: sha + '\n' };
+      if (ep.includes('/license')) return { ok: true, stdout: JSON.stringify({ license: { spdx_id: 'BUSL-1.1' } }) };
+      if (ep.includes('/git/trees/')) return { ok: true, stdout: JSON.stringify({ truncated: false, tree }) };
+      if (ep.includes('/contents/')) throw new Error('must not fetch source blobs');
+      return { ok: true, stdout: JSON.stringify({ private: false, visibility: 'public', default_branch: 'main', stargazers_count: 100 }) };
+    };
+    const unpinnedFacts = factsFromInventory(inspectOnline({ gh: unpinnedGh, repo: HASH }));
+    const commitCall = unpinnedCalls.find((c) => c.ep.includes('/commits/'));
+    expect(commitCall.args).toContain('Accept: application/vnd.github.sha');
+    expect(unpinnedFacts.sha).toBe(sha);
+    expect(unpinnedFacts.blobs_skipped_license).toBe(true);
+    expect(unpinnedFacts.read_blobs).toEqual([]);
+
+    const legacyInv = { repo: HASH, sha, private: false, visibility: 'public', license_spdx: 'BUSL-1.1', tree, blobs: [{ path: 'src/index.mjs', text: 'export const ok = true;\n' }] };
+    const legacyFacts = factsFromInventory(legacyInv);
+    expect(legacyFacts.blobs_skipped_license).toBe(true);
+    expect(legacyFacts.read_blobs).toEqual([]);
+
     const nonPerm = factsFromInventory(inspectOnline({ gh: makeGh('BUSL-1.1').gh, repo: HASH, sha }));
     const baseWorker = {
       schema_version: 1, repo: HASH, sha, lane: 'A', idea_slug: 'metadata-only-check',
@@ -344,7 +366,12 @@ describe('oss-radar-compendium: discovery', () => {
     const singleReport = renderReport({ workers: [baseWorker], mode: 'single-repo', target: 'example-target', date: '2026-01-05' });
     expect(validateReport({ report: singleReport, workers: [baseWorker], factsByRepo: new Map([[HASH, nonPerm]]), mode: 'single-repo' }).violations).toEqual([]);
     expect(codes(validateWorker({ ...baseWorker, ip_policy: 'safe-reference' }, nonPerm))).toContain('W_IP_POLICY');
-    expect(codes(validateWorker({ ...baseWorker, evidence: { ...baseWorker.evidence, source_inspected: [{ claim: 'Read src', url: 'https://github.com/' + HASH + '/blob/' + sha + '/src/index.mjs#L1-L1' }] } }, nonPerm))).toContain('W_LINK_NOT_READ');
+    const sourceClaimWorker = { ...baseWorker, evidence: { ...baseWorker.evidence, source_inspected: [{ claim: 'Read src', url: 'https://github.com/' + HASH + '/blob/' + sha + '/src/index.mjs#L1-L1' }] } };
+    expect(codes(validateWorker(sourceClaimWorker, nonPerm))).toContain('W_LINK_NOT_READ');
+    const stalePreGateFacts = { ...nonPerm, blobs_skipped_license: false, read_blobs: [{ path: 'src/index.mjs', lines: 1, bytes: 24, sha256: '0'.repeat(64), truncated: false }] };
+    expect(codes(validateWorker(sourceClaimWorker, stalePreGateFacts))).toContain('W_LINK_NOT_READ');
+    expect(codes(validateWorker({ ...baseWorker, access_status: 'partial', license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFacts))).toContain('W_UNAUDITED_TIER');
+    expect(validateWorker({ ...baseWorker, access_status: 'partial', verdict: 'Unaudited', skip_reason: null, license_spdx: 'NOASSERTION', ip_risk: 'unknown' }, errFacts)).toEqual([]);
 
     for (const spdx of ['MIT', 'BUSL-1.1 OR MIT']) {
       const { gh, calls } = makeGh(spdx);
