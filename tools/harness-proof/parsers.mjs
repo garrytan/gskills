@@ -1,0 +1,637 @@
+import { normalizeHarnessId } from './scenarios.mjs';
+
+const STANDALONE_PINS = new Set(['live-state-check', 'tool-loop-breaker']);
+
+export function parseJsonlLines(rawText) {
+  const text = String(rawText ?? '');
+  const lines = text.split(/\r?\n/);
+  const events = [];
+  const malformedLines = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (obj && typeof obj === 'object') {
+        events.push(obj);
+      } else {
+        malformedLines.push({ line: i + 1, sample: line.slice(0, 120) });
+      }
+    } catch {
+      malformedLines.push({ line: i + 1, sample: line.slice(0, 120) });
+    }
+  }
+  return {
+    events,
+    malformedLines,
+    empty: events.length === 0 && malformedLines.length === 0,
+  };
+}
+
+function normalizeSkillName(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  if (s.startsWith('plugin:')) {
+    const parts = s.split(':');
+    s = parts[parts.length - 1];
+  } else if (s.includes(':')) {
+    const parts = s.split(':');
+    s = parts[parts.length - 1];
+  }
+  s = s.replace(/^\/+|\/+$/g, '');
+  return s || null;
+}
+
+function extractSkillPathMatches(text) {
+  const out = [];
+  if (typeof text !== 'string' || !text) return out;
+  const re = /(?:[^\s"'<>|]*\/)?skills\/([a-z0-9][a-z0-9_-]*)\/(SKILL\.md|scripts\/[^\s"'<>|]+)/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    // Ignore internal installer app copy (~/.gskills/app/skills/) — only installed
+    // harness skill copies count as skill activation.
+    if (/\.gskills\/app\/skills\//i.test(m[0])) continue;
+    out.push({ skill: m[1], path: m[0], kind: m[2].startsWith('scripts/') ? 'script' : 'skill_md' });
+  }
+  return out;
+}
+
+function unwrapShellCommand(command) {
+  let s = String(command || '').trim();
+  const m = /^(?:(?:\/usr)?\/bin\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+(['"])([\s\S]*)\1$/.exec(s);
+  if (m) s = m[2].trim();
+  return s;
+}
+
+const PASSIVE_CMD_RE = /^(?:(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)*)(?:(?:\/usr)?\/bin\/)?(?:ls|find|tree|stat|test|\[|echo|printf|pwd|dirname|basename|realpath|readlink|which|command|type|true|false)\b/;
+
+function splitShellOn(command, delims) {
+  const s = unwrapShellCommand(command);
+  if (!s) return [];
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  let esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '\\' && quote !== "'") { cur += ch; esc = true; continue; }
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+    const next = s[i + 1];
+    if (delims === 'all' && ((ch === '&' && next === '&') || (ch === '|' && next === '|'))) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    if ((delims === 'all' && (ch === ';' || ch === '|' || ch === '\n')) || (delims === 'stmt' && (ch === ';' || ch === '\n'))) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+// Extracts installed skill path hits only from non-passive shell command segments,
+// rejecting passive listings even inside compound chains (e.g. `pwd && ls .../SKILL.md`).
+function extractActiveSkillMatchesFromCommand(command) {
+  const out = [];
+  for (const seg of splitShellOn(command, 'all')) {
+    if (PASSIVE_CMD_RE.test(seg)) continue;
+    for (const hit of extractSkillPathMatches(seg)) out.push(hit);
+  }
+  return out;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function addSkillLoad(state, skillName, source, { ignorePins = true } = {}) {
+  const name = normalizeSkillName(skillName);
+  if (!name) return;
+  if (ignorePins && STANDALONE_PINS.has(name)) return;
+  if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+  if (source && !state.skillSources.has(name)) state.skillSources.set(name, source);
+}
+
+function finalizeParse(harness, state, { exitCode = 0, expectedSkill = null, malformedLines = [], empty = false } = {}) {
+  const malformed = empty || malformedLines.length > 0;
+  let terminalStatus = state.terminalStatus;
+  if (malformed) {
+    terminalStatus = empty ? 'empty_stream' : 'malformed_jsonl';
+  } else if (!terminalStatus) {
+    terminalStatus = 'missing_terminal';
+  } else if (terminalStatus === 'completed' && exitCode !== 0) {
+    terminalStatus = 'nonzero_exit';
+  }
+
+  const terminalOk = !malformed && exitCode === 0 && terminalStatus === 'completed';
+  const expectedLoaded = expectedSkill ? state.skillInvocations.includes(expectedSkill) : false;
+  const skillLoadedFrom = expectedSkill
+    ? (state.skillSources.get(expectedSkill) ?? null)
+    : (state.skillInvocations.length ? (state.skillSources.get(state.skillInvocations[0]) ?? null) : null);
+
+  return {
+    harness,
+    ok: terminalOk,
+    malformed,
+    malformedLineCount: malformedLines.length,
+    exitCode,
+    terminalStatus,
+    terminalOk,
+    modelObserved: state.modelObserved,
+    skillInvocations: state.skillInvocations,
+    expectedSkill,
+    expectedLoaded,
+    skillLoadedFrom,
+    durationMs: state.durationMs,
+    numTurns: state.numTurns,
+    tokens: state.tokens,
+    costStatus: state.costStatus,
+    costUsd: state.costUsd,
+    hookLatencyMs: state.hookLatencyMs,
+    hookDelivered: state.hookDelivered,
+    errors: state.errors,
+  };
+}
+
+export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null } = {}) {
+  const { events, malformedLines, empty } = parseJsonlLines(rawText);
+  const state = {
+    terminalStatus: null,
+    modelObserved: null,
+    skillInvocations: [],
+    skillSources: new Map(),
+    durationMs: null,
+    numTurns: null,
+    tokens: { input: 0, cached_input: 0, output: 0 },
+    costStatus: 'unknown',
+    costUsd: null,
+    hookLatencyMs: null,
+    hookDelivered: false,
+    errors: [],
+  };
+
+  const failedToolUseIds = new Set();
+  for (const ev of events) {
+    if (ev.type === 'user' && ev.message && Array.isArray(ev.message.content)) {
+      for (const block of ev.message.content) {
+        if (block?.type === 'tool_result' && block.is_error === true && typeof block.tool_use_id === 'string') {
+          failedToolUseIds.add(block.tool_use_id);
+        }
+      }
+    }
+  }
+
+  for (const ev of events) {
+    if (ev.type === 'system' && ev.subtype === 'init') {
+      if (typeof ev.model === 'string' && ev.model) state.modelObserved = ev.model;
+    }
+    if (ev.type === 'assistant' && ev.message) {
+      if (!state.modelObserved && typeof ev.message.model === 'string') {
+        state.modelObserved = ev.message.model;
+      }
+      const content = Array.isArray(ev.message.content) ? ev.message.content : [];
+      for (const block of content) {
+        if (block?.type !== 'tool_use') continue;
+        if (typeof block.id === 'string' && failedToolUseIds.has(block.id)) continue;
+        const toolName = String(block.name || '');
+        const inp = block.input && typeof block.input === 'object' ? block.input : {};
+        if (toolName === 'Skill' && inp.skill) {
+          addSkillLoad(state, inp.skill, `Skill(${inp.skill})`);
+        } else if (toolName === 'Read' && typeof (inp.file_path || inp.path) === 'string') {
+          for (const hit of extractSkillPathMatches(inp.file_path || inp.path)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        } else if ((toolName === 'Bash' || toolName === 'Shell') && typeof (inp.command || inp.cmd) === 'string') {
+          const cmd = inp.command || inp.cmd;
+          for (const hit of extractActiveSkillMatchesFromCommand(cmd)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+    }
+    if (ev.type === 'result') {
+      if (typeof ev.duration_ms === 'number') state.durationMs = ev.duration_ms;
+      if (typeof ev.num_turns === 'number') state.numTurns = ev.num_turns;
+      if (typeof ev.total_cost_usd === 'number' && Number.isFinite(ev.total_cost_usd)) {
+        state.costUsd = ev.total_cost_usd;
+        state.costStatus = 'actual';
+      }
+      if (ev.usage && typeof ev.usage === 'object') {
+        const fin = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+        state.tokens.input = fin(ev.usage.input_tokens) + fin(ev.usage.cache_creation_input_tokens) + fin(ev.usage.cache_read_input_tokens);
+        state.tokens.cached_input = fin(ev.usage.cache_read_input_tokens);
+        state.tokens.output = fin(ev.usage.output_tokens);
+      }
+      if (ev.subtype === 'success' && !ev.is_error) {
+        state.terminalStatus = 'completed';
+      } else if (ev.subtype === 'error_max_turns') {
+        state.terminalStatus = 'max_turns';
+        state.errors.push('Claude hit max_turns limit');
+      } else if (ev.subtype === 'error_max_budget_usd') {
+        state.terminalStatus = 'budget_exceeded';
+        state.errors.push('Claude hit max_budget_usd limit');
+      } else {
+        state.terminalStatus = 'error';
+        state.errors.push(String(ev.result || ev.subtype || 'Claude returned error result'));
+      }
+    }
+  }
+
+  return finalizeParse('claude-code', state, { exitCode, expectedSkill, malformedLines, empty });
+}
+
+export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, hookLogText = '' } = {}) {
+  const { events, malformedLines, empty } = parseJsonlLines(rawText);
+  const state = {
+    terminalStatus: null,
+    modelObserved: null,
+    skillInvocations: [],
+    skillSources: new Map(),
+    durationMs: null,
+    numTurns: 0,
+    tokens: { input: 0, cached_input: 0, output: 0 },
+    costStatus: 'unknown',
+    costUsd: null,
+    hookLatencyMs: null,
+    hookDelivered: false,
+    errors: [],
+  };
+
+  // Real lane log schema (packages/core/src/resolver/hook-lane.ts):
+  // { at, harness, event, outcome, ms, catalogs } — records hook delivery & latency
+  // (never counts hook log alone as a model skill execution unless explicit skill list present in fixtures).
+  if (hookLogText && typeof hookLogText === 'string') {
+    for (const line of hookLogText.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) continue;
+      let row;
+      try { row = JSON.parse(t); } catch { continue; }
+      const harnessOk = !row.harness || row.harness === 'codex';
+      // Real router-hook.mjs -> hook-lane.js writes event: 'user-prompt' (accept legacy 'UserPromptSubmit' too)
+      const eventOk = row.event === 'user-prompt' || row.event === 'UserPromptSubmit';
+      if (harnessOk && eventOk && (row.outcome === 'delivered' || row.outcome === 'injected')) {
+        state.hookDelivered = true;
+        const msVal = typeof row.ms === 'number' ? row.ms : (typeof row.latency_ms === 'number' ? row.latency_ms : null);
+        if (msVal !== null) state.hookLatencyMs = msVal;
+      }
+    }
+  }
+
+  let sawTurnCompleted = false;
+  let sawFailure = false;
+
+  for (const ev of events) {
+    if (typeof ev.model === 'string' && ev.model && !state.modelObserved) {
+      state.modelObserved = ev.model;
+    }
+    if (ev.type === 'thread.started' && typeof ev.model === 'string') {
+      state.modelObserved = ev.model;
+    }
+    if (ev.type === 'turn.started') {
+      state.numTurns += 1;
+    }
+    if (ev.type === 'item.completed') {
+      const item = ev.item && typeof ev.item === 'object' ? ev.item : {};
+      // Strictly inspect tool-call inputs (command / path / file_path / arguments),
+      // NEVER assistant message prose or arbitrary stdout.
+      const failedExec = typeof item.exit_code === 'number' && item.exit_code !== 0;
+      if (!failedExec) {
+        if (typeof item.command === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(item.command)) {
+            const name = normalizeSkillName(hit.skill);
+            if (name && !STANDALONE_PINS.has(name)) {
+              if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+              state.skillSources.set(name, hit.path);
+            }
+          }
+        }
+        const pathFields = [item.path, item.file_path].filter((v) => typeof v === 'string');
+        for (const pf of pathFields) {
+          for (const hit of extractSkillPathMatches(pf)) {
+            const name = normalizeSkillName(hit.skill);
+            if (name && !STANDALONE_PINS.has(name)) {
+              if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+              state.skillSources.set(name, hit.path);
+            }
+          }
+        }
+      } else if (typeof item.command === 'string' && typeof item.aggregated_output === 'string' && item.aggregated_output) {
+        // Multi-statement shell call whose earlier statement read SKILL.md cleanly before a later
+        // optional probe (e.g. `command -v qrencode` or `python -c`) exited non-zero: accept ONLY
+        // when an earlier (non-final) non-passive statement targeted SKILL.md AND stdout contains
+        // that skill's YAML frontmatter `name: <skill>`.
+        const stmts = splitShellOn(item.command, 'stmt');
+        if (stmts.length > 1) {
+          for (let i = 0; i < stmts.length - 1; i++) {
+            for (const hit of extractActiveSkillMatchesFromCommand(stmts[i])) {
+              if (hit.kind !== 'skill_md') continue;
+              const name = normalizeSkillName(hit.skill);
+              if (!name || STANDALONE_PINS.has(name)) continue;
+              const fmRe = new RegExp('^name:\\s*["\']?' + escapeRegExp(name) + '["\']?\\s*$', 'm');
+              if (fmRe.test(item.aggregated_output)) {
+                if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+                state.skillSources.set(name, hit.path);
+              }
+            }
+          }
+        }
+      }
+    }
+    if (ev.type === 'turn.completed') {
+      sawTurnCompleted = true;
+      if (ev.usage && typeof ev.usage === 'object') {
+        const fin = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+        state.tokens.input += fin(ev.usage.input_tokens);
+        state.tokens.cached_input += fin(ev.usage.cached_input_tokens);
+        state.tokens.output += fin(ev.usage.output_tokens);
+      }
+    }
+    if (ev.type === 'turn.failed' || ev.type === 'error') {
+      sawFailure = true;
+      const msg = ev.error?.message || ev.message || ev.reason || ev.type;
+      state.errors.push(String(msg));
+    }
+  }
+
+  if (sawFailure) {
+    state.terminalStatus = state.errors.some((e) => /max.?turns/i.test(e)) ? 'max_turns' : 'error';
+  } else if (sawTurnCompleted) {
+    state.terminalStatus = 'completed';
+  }
+
+  return finalizeParse('codex', state, { exitCode, expectedSkill, malformedLines, empty });
+}
+
+export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } = {}) {
+  const { events, malformedLines, empty } = parseJsonlLines(rawText);
+  const state = {
+    terminalStatus: null,
+    modelObserved: null,
+    skillInvocations: [],
+    skillSources: new Map(),
+    durationMs: null,
+    numTurns: 0,
+    tokens: { input: 0, cached_input: 0, output: 0 },
+    costStatus: 'unknown',
+    costUsd: null,
+    hookLatencyMs: null,
+    hookDelivered: false,
+    errors: [],
+  };
+
+  let sawSuccess = false;
+  let sawError = false;
+  let sawMaxTurns = false;
+
+  for (const ev of events) {
+    const modelCand = ev.model || ev.message?.model || ev.result?.model || ev.metadata?.model || ev.data?.model;
+    if (typeof modelCand === 'string' && modelCand && !state.modelObserved) {
+      state.modelObserved = modelCand;
+    }
+
+    if (ev.type === 'turn_start' || ev.type === 'assistant' || ev.type === 'step_start') {
+      state.numTurns += 1;
+    }
+
+    const usage = ev.usage || ev.message?.usage || ev.result?.usage || ev.stats?.usage;
+    if (usage && typeof usage === 'object') {
+      const cached = Number(usage.cached_tokens ?? usage.cached_input_tokens ?? usage.cache_read_input_tokens ?? usage.cacheReadTokens ?? 0);
+      const baseInp = Number(usage.input_tokens ?? usage.prompt_tokens ?? usage.inputTokens ?? 0);
+      const inp = usage.inputTokens != null ? (baseInp + cached + Number(usage.cacheWriteTokens ?? 0)) : baseInp;
+      const out = Number(usage.output_tokens ?? usage.completion_tokens ?? usage.outputTokens ?? 0);
+      if (inp > state.tokens.input) state.tokens.input = inp;
+      if (out > state.tokens.output) state.tokens.output = out;
+      if (cached > state.tokens.cached_input) state.tokens.cached_input = cached;
+    }
+    const costCand = ev.total_cost_usd ?? ev.cost_usd ?? ev.result?.total_cost_usd ?? ev.stats?.cost_usd;
+    if (typeof costCand === 'number' && Number.isFinite(costCand)) {
+      state.costUsd = costCand;
+      state.costStatus = 'actual';
+    }
+    const durCand = ev.duration_ms ?? ev.result?.duration_ms ?? ev.stats?.duration_ms;
+    if (typeof durCand === 'number' && Number.isFinite(durCand)) {
+      state.durationMs = durCand;
+    }
+
+    // Strictly inspect Grok tool-call inputs (readToolCall.args.path / readToolCall.path,
+    // shellToolCall.args.command / shellToolCall.command, explicit tool_use blocks),
+    // NEVER assistant message prose or command stdout!
+    const eventType = String(ev.type || '').toLowerCase();
+    const tc = ev.tool_call || ev.toolCall || null;
+    if (eventType === 'tool_call' || tc || ev.readToolCall || ev.shellToolCall) {
+      const readCall = tc?.readToolCall || ev.readToolCall;
+      const shellCall = tc?.shellToolCall || ev.shellToolCall;
+      const readFailed = Boolean(readCall?.result?.error);
+      const shellFailed = Boolean(shellCall?.result?.error);
+      if (readCall && !readFailed) {
+        const p = readCall.args?.path || readCall.path || readCall.file_path;
+        if (typeof p === 'string') {
+          for (const hit of extractSkillPathMatches(p)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+      if (shellCall && !shellFailed) {
+        const cmd = shellCall.args?.command || shellCall.command;
+        if (typeof cmd === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(cmd)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+      const explicitSkill = tc?.skill || ev.skill;
+      if (typeof explicitSkill === 'string' && explicitSkill) {
+        addSkillLoad(state, explicitSkill, `grok:${explicitSkill}`);
+      }
+    }
+    // Also check Anthropic-style tool_use blocks inside assistant messages (ignoring plain text blocks!)
+    if (Array.isArray(ev.message?.content)) {
+      for (const block of ev.message.content) {
+        if (block?.type !== 'tool_use') continue;
+        const inp = block.input && typeof block.input === 'object' ? block.input : {};
+        if (block.name === 'Skill' && typeof inp.skill === 'string') {
+          addSkillLoad(state, inp.skill, `Skill(${inp.skill})`);
+        } else if (typeof (inp.path || inp.file_path) === 'string') {
+          for (const hit of extractSkillPathMatches(inp.path || inp.file_path)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        } else if (typeof inp.command === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(inp.command)) {
+            addSkillLoad(state, hit.skill, hit.path);
+          }
+        }
+      }
+    }
+
+    const subtype = String(ev.subtype || '').toLowerCase();
+    const reason = String(ev.reason || ev.stop_reason || ev.finish_reason || ev.error?.code || '').toLowerCase();
+    const errText = String(ev.error?.message || (typeof ev.error === 'string' ? ev.error : '') || ev.message?.error || '');
+
+    if (
+      subtype.includes('max_turns') ||
+      reason.includes('max_turns') ||
+      reason.includes('max_steps') ||
+      /max[-_ ]?turns/i.test(errText)
+    ) {
+      sawMaxTurns = true;
+      state.errors.push(errText || 'Grok hit max_turns limit');
+    } else if (ev.is_error === true || eventType === 'error' || eventType === 'run_failed' || subtype === 'error' || Boolean(ev.error)) {
+      sawError = true;
+      state.errors.push(errText || subtype || eventType || 'Grok error event');
+    } else if (
+      (eventType === 'result' && (subtype === 'success' || (!subtype && !ev.is_error))) ||
+      eventType === 'done' ||
+      eventType === 'complete' ||
+      eventType === 'completed' ||
+      eventType === 'run_complete' ||
+      eventType === 'run.completed' ||
+      eventType === 'turn_complete' ||
+      ev.status === 'completed'
+    ) {
+      sawSuccess = true;
+    }
+  }
+
+  if (sawMaxTurns) state.terminalStatus = 'max_turns';
+  else if (sawError) state.terminalStatus = 'error';
+  else if (sawSuccess) state.terminalStatus = 'completed';
+
+  return finalizeParse('grok', state, { exitCode, expectedSkill, malformedLines, empty });
+}
+
+export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } = {}) {
+  const { events, malformedLines, empty } = parseJsonlLines(rawText);
+  const state = {
+    terminalStatus: null,
+    modelObserved: null,
+    skillInvocations: [],
+    skillSources: new Map(),
+    durationMs: null,
+    numTurns: 0,
+    tokens: { input: 0, cached_input: 0, output: 0 },
+    costStatus: 'unknown',
+    costUsd: null,
+    hookLatencyMs: null,
+    hookDelivered: false,
+    errors: [],
+  };
+
+  let firstTs = null;
+  let lastTs = null;
+  let sawCompleted = false;
+  let sawFailed = false;
+  let sawMaxSteps = false;
+
+  for (const ev of events) {
+    if (typeof ev.recorded_at === 'number') {
+      if (firstTs === null) firstTs = ev.recorded_at;
+      lastTs = ev.recorded_at;
+    }
+    const ptype = String(ev.payload_type || ev.type || '');
+    const payload = ev.payload && typeof ev.payload === 'object' ? ev.payload : ev;
+
+    if (ptype === 'run.usage' && Array.isArray(payload.models)) {
+      let inSum = 0, cacheSum = 0, outSum = 0;
+      for (const m of payload.models) {
+        if (typeof m.model === 'string' && m.model && !state.modelObserved) {
+          state.modelObserved = m.model;
+        }
+        inSum += Number(m.input_tokens ?? 0);
+        cacheSum += Number(m.cached_tokens ?? 0);
+        outSum += Number(m.output_tokens ?? 0);
+        if (typeof m.calls === 'number') state.numTurns = Math.max(state.numTurns, m.calls);
+      }
+      state.tokens.input = Math.max(state.tokens.input, inSum);
+      state.tokens.cached_input = Math.max(state.tokens.cached_input, cacheSum);
+      state.tokens.output = Math.max(state.tokens.output, outSum);
+    }
+
+    // Strictly inspect Muse skill-loader tags (<read-skill-result name="...">) and
+    // explicit tool-call arguments — never arbitrary assistant prose!
+    if (ptype.startsWith('tool.') || ptype.includes('skill')) {
+      const outputStr = typeof payload.output === 'string'
+        ? payload.output
+        : (typeof payload.result === 'string' ? payload.result : (typeof payload.content === 'string' ? payload.content : ''));
+      if (outputStr) {
+        const readSkillRe = /<read-skill-result\b[^>]*\bname=["']([^"']+)["']/gi;
+        let m;
+        while ((m = readSkillRe.exec(outputStr))) {
+          addSkillLoad(state, m[1], `muse:read-skill(${m[1]})`);
+        }
+      }
+      if (typeof payload.skill === 'string' && payload.skill) {
+        addSkillLoad(state, payload.skill, `muse:${payload.skill}`);
+      }
+      if (typeof payload.tool_name === 'string' && /skill/i.test(payload.tool_name) && payload.arguments?.name) {
+        addSkillLoad(state, payload.arguments.name, `muse:${payload.tool_name}(${payload.arguments.name})`);
+      }
+      const argPath = payload.arguments?.path || payload.arguments?.file_path || payload.path;
+      if (typeof argPath === 'string') {
+        for (const hit of extractSkillPathMatches(argPath)) {
+          addSkillLoad(state, hit.skill, hit.path);
+        }
+      }
+      const argCmd = payload.arguments?.command || payload.command;
+      if (typeof argCmd === 'string') {
+        for (const hit of extractActiveSkillMatchesFromCommand(argCmd)) {
+          addSkillLoad(state, hit.skill, hit.path);
+        }
+      }
+    }
+
+    if (ptype === 'run.terminal.completed' || payload.terminal === 'completed') {
+      const reason = String(payload.reason || '').toLowerCase();
+      if (reason.includes('max_step') || reason.includes('max_turn')) {
+        sawMaxSteps = true;
+        state.errors.push(String(payload.reason));
+      } else {
+        sawCompleted = true;
+      }
+    } else if (
+      ptype === 'run.terminal.failed' ||
+      ptype === 'run.terminal.cancelled' ||
+      ptype === 'run.terminal.error' ||
+      payload.terminal === 'failed' ||
+      payload.terminal === 'cancelled' ||
+      payload.terminal === 'error'
+    ) {
+      const reason = String(payload.reason || payload.error || ptype);
+      if (/max[_ -]?(?:model[_ -]?)?(?:steps|turns)/i.test(reason)) {
+        sawMaxSteps = true;
+      } else {
+        sawFailed = true;
+      }
+      state.errors.push(reason);
+    }
+  }
+
+  if (firstTs !== null && lastTs !== null && lastTs >= firstTs) {
+    state.durationMs = Math.round((lastTs - firstTs) / 1000);
+  }
+
+  if (sawMaxSteps) state.terminalStatus = 'max_turns';
+  else if (sawFailed) state.terminalStatus = 'error';
+  else if (sawCompleted) state.terminalStatus = 'completed';
+
+  return finalizeParse('muse', state, { exitCode, expectedSkill, malformedLines, empty });
+}
+
+export function parseHarnessEvents(harness, rawText, opts = {}) {
+  const id = normalizeHarnessId(harness);
+  if (id === 'claude-code') return parseClaudeEvents(rawText, opts);
+  if (id === 'codex') return parseCodexEvents(rawText, opts);
+  if (id === 'grok') return parseGrokEvents(rawText, opts);
+  if (id === 'muse') return parseMuseEvents(rawText, opts);
+  throw new Error(`Unsupported harness parser: ${harness}`);
+}
