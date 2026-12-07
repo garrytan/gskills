@@ -4,6 +4,7 @@ Short pages for someone who has used Claude Code, Codex, Grok Build, or Muse Cod
 
 - [Jobs gskills does today](jobs.md): what to ask for, which skill does it and the command that installs it
 - [Supported harnesses and reproducible proof matrix](harnesses.md): Claude Code, Codex, Grok Build, and Muse Code support levels, measured proof receipts, and how to reproduce locally
+- [Real-world production receipts](production-receipts.md): before/after measurements from a 383-skill personal OpenClaw agent covering per-turn routing, Level-0 additive install, and graduated public skills, with caveats and local verification commands
 - [Install and upgrade](install.md): including how to install a named release and check for updates
 - [What a release holds: the release manifest](release-manifest.md)
 - [Levels: how much the agent does on its own](levels.md)

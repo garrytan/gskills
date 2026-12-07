@@ -45,6 +45,26 @@ In Codex, open `/hooks` to approve new or changed gskills hooks before starting 
 
 See [Supported harnesses and reproducible proof matrix](docs/harnesses.md) for full receipts, Codex `/hooks` before/after data, Muse's 32 KB compaction details, and 1-command local reproduction (`node tools/harness-proof/run.mjs --offline --harness auto`).
 
+## Real-world production receipts
+
+Measured in live production on a 383-skill personal OpenClaw agent (Dec 4–7, 2026; 3.57-day window, `218` active resolutions, `1,660` logged events).
+
+**What we learned — and what you should do:**
+
+- **Route skills per turn instead of dumping the catalog into your system prompt.** Per-turn user-tail routing cut prompt context by **99.4%** on suggested turns (`99.77%` amortized across all non-timeout turns) while keeping the static system-prompt prefix cache intact. Keep your skills routed via `@gskills/core` and GBrain's skill resolver rather than loading every `SKILL.md` on every message.
+- **Install `gskills` at Level 0 on an existing agent without overwriting your own skills.** Level-0 install automatically skipped `76` overlapping host skills with zero collisions while still surfacing public `gskills` workflows in live sessions.
+- **Graduate recurring workflows into statically checked skills.** Turning ad-hoc multi-repo audits and vault cleanups into checked public skills ([oss-radar-compendium](skills/oss-radar-compendium/SKILL.md), [tools/check/rules/page-types.mjs](tools/check/rules/page-types.mjs)) prevents drift from accumulating on day one.
+
+| Metric | Before | After | Caveat |
+|---|---|---|---|
+| **Per-turn skill prompt size** (383 indexed / 339 active skills across 8 roots) | `168,010 B` (~`41,965` tok) indexed; `154,902 B` (~`38,689` tok) active; `39,229 B` (~`9,794` tok) at cap-80 | `p50 = 955 B` (~`239` tok; mean `885 B` / ~`221` tok, `p95 = 1,060 B`, max `1,095 B`) on `85` suggested turns (**99.4% reduction** vs. active, `97.6%` vs. cap-80); **`352 B` (~`88` tok) mean** amortized across `214` non-timeout turns (**99.77% reduction** vs. active, `99.10%` vs. cap-80) | `4/218` (`1.83%`) resolutions hit the `100 ms` deadline (`3/4` on cold worker starts, `1/4` warm) |
+| **Additive Level-0 install on an existing agent** (`375` existing host skills) | Manual copy risks clobbering host customizations | `76` overlapping host skills skipped automatically; `9` unique public `gskills` slugs fired across `19` suggestions (`8.3%` of `230`), including `3` resolved directly from the Level-0 `gskills` directory and `1` confirmed live suggested-and-dispatched read | `6/9` firing slugs resolved from higher-precedence host copies sharing the same slug |
+| **Graduated production workflows** | Ad-hoc multi-repo audits; `585` ad-hoc vault page types and unstructured attendee strings | `oss-radar-compendium` audited `48` public repos in one day (`2` merged PRs in under 4 hours + `11` engineering plans; `5/5` independent first-use pass); `tools/check/rules/page-types.mjs` enforces the 20-type `gbrain-base-v2` contract + structured attendee links across all `16` `gskills`-owned vault skills | Live telemetry logs stay private; local commands verify the router, `oss-radar-compendium`, and static schema checks |
+
+- **Latency, follow-through, and safety:** hook latency `p50 = 13 ms`, `p95 = 41 ms`, `p99 = 106 ms`, max `160 ms`; Rust BM25F rank latency `p50 = 16 ms`, `p95 = 33 ms`; **47.2% (`17/36`) read follow-through** on suggested skills; `0` errors, `0` retry double-injections, and `0` cross-owner leaks across `31` shared non-owner turns.
+- **Additive public skills in live use:** `comedy-punch-up`, `codex-gbrain-access`, and `tldraw-diagram` resolved directly from the Level-0 `gskills` directory, with a confirmed live suggested-and-dispatched read of `cross-modal-eval`.
+- **Full breakdown & local verification:** see [Real-world production receipts](docs/production-receipts.md) for the complete before/after tables, caveats, and reproducible checks.
+
 ## Your first 5 minutes (standalone walkthrough)
 
 Start a new session in your harness (skills load at session start), then verify what installed:
@@ -228,6 +248,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 ## Docs
 
 - [Jobs gskills does today](docs/jobs.md)
+- [Real-world production receipts](docs/production-receipts.md)
 - [Install and upgrade](docs/install.md)
 - [Levels](docs/levels.md)
 - [Sets](docs/sets.md)
