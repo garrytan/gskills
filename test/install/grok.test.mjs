@@ -5,6 +5,7 @@ import path from 'node:path';
 import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
 import { parseGrokConfig } from '../../lib/install/grok.mjs';
 import { buildPluginBundle } from '../../lib/install/plugin-bundle.mjs';
+import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import {
   ALL_HARNESS_BINS,
   bun,
@@ -649,5 +650,82 @@ describe('Grok Build plugin-host lifecycle', () => {
     // Uninstall removes owned grok plugin staging dir without deleting user-note.txt.
     expect(gskills(['uninstall', '--yes'], env).status).toBe(0);
     expect(fs.readFileSync(userNote, 'utf8')).toBe('do not delete\n');
+  });
+
+  test('install.mjs --rollback refreshes Grok plugin on a mine journal, and rollback refuses when GROK_HOME moved', () => {
+    const root = testDir('grok-install-rb-and-roots');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+
+    // 1. Frozen-roots guard refuses rollback when GROK_HOME moved.
+    const movedGrok = path.join(root, 'moved-grok');
+    const rbMoved = gskills(['rollback', '--json'], { ...env, GROK_HOME: movedGrok });
+    expect(rbMoved.status).not.toBe(0);
+    expect(jsonError(rbMoved).code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+
+    // 2. install.mjs --rollback on a mine undo journal refreshes Grok back to pre-undo content.
+    const skillMd = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
+    fs.appendFileSync(skillMd, '\nEdit A.\n');
+    expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
+    fs.appendFileSync(skillMd, '\nEdit B.\n');
+    expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
+    expect(gskills(['mine', 'undo', 'fixture-plain-helper'], env).status).toBe(0);
+    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).not.toContain('Edit B.');
+
+    const rbInstall = install(src, ['--rollback'], env);
+    expect(rbInstall.status, rbInstall.out).toBe(0);
+    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).toContain('Edit B.');
+  });
+
+  test('refreshPluginHosts skips on live install.lock, reclaims stale lock, refuses foreign plugin inside GSKILLS_HOME, and uninstall detaches failed owned host', () => {
+    const root = testDir('grok-lock-foreign-failed');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeClaudeAndGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    // 1. Foreign gsk plugin placed INSIDE $GSKILLS_HOME outside Grok's stageDir must still be refused.
+    const foreignInside = path.join(paths.gskills, 'custom-foreign', 'gsk');
+    fs.mkdirSync(path.join(foreignInside, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(foreignInside, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '9.9.9' }));
+    expect(run(path.join(bin, 'grok'), ['plugin', 'install', foreignInside, '--trust'], env).status).toBe(0);
+    const rForeign = install(src, ['--harness', 'grok', '--yes', '--json'], env);
+    expect(rForeign.status).not.toBe(0);
+    expect(jsonError(rForeign).code).toBe('GSKILLS_PLUGIN_CONFLICT');
+    expect(run(path.join(bin, 'grok'), ['plugin', 'uninstall', 'gsk'], env).status).toBe(0);
+    // Clean up failed install journal from the refused conflict run before clean install.
+    if (fs.existsSync(paths.journal)) expect(install(src, ['--rollback'], env).status).toBe(0);
+
+    // 2. Clean install of claude-code + grok; live install.lock skips refresh cleanly, stale PID lock is reclaimed.
+    expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
+    const lockFile = path.join(paths.gskills, 'install.lock');
+    const skillMd = path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md');
+    fs.writeFileSync(lockFile, String(process.pid) + '\n');
+    fs.appendFileSync(skillMd, '\nWhile locked.\n');
+    const lockedLogs = [];
+    const resLocked = refreshPluginHosts(paths, readJson(paths.state), env, (m) => lockedLogs.push(m));
+    expect(Object.keys(resLocked)).toHaveLength(0);
+    expect(lockedLogs.join('\n')).toContain('skipped');
+    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).not.toContain('While locked.');
+
+    // Stale dead PID lock is reclaimed and Grok refreshes cleanly.
+    fs.writeFileSync(lockFile, '999999999\n');
+    const resStale = refreshPluginHosts(paths, readJson(paths.state), env, () => {});
+    expect(resStale.grok?.status).toBe('refreshed');
+    expect(fs.existsSync(lockFile)).toBe(false);
+    expect(fs.readFileSync(path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), 'utf8')).toContain('While locked.');
+
+    // 3. Uninstall detaches owned Grok plugin even if state.harnesses.grok.status is 'failed' with preserved ownership.
+    const st = readJson(paths.state);
+    st.harnesses.grok = { ...st.harnesses.grok, status: 'failed', error: 'simulated post-install failure' };
+    fs.writeFileSync(paths.state, JSON.stringify(st, null, 2) + '\n');
+    expect(gskills(['uninstall', '--yes'], env).status).toBe(0);
+    const reg = readJson(paths.grokPluginRegistry);
+    const allPlugins = Object.values(reg.repos ?? {}).flatMap((r) => Object.keys(r.plugins ?? {}));
+    expect(allPlugins).not.toContain('gsk');
   });
 });
