@@ -102,35 +102,30 @@ const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
 export const SPDX = {
   clean: ['MIT', 'MIT-0', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'BSL-1.0', '0BSD', 'Unlicense', 'CC0-1.0', 'Zlib'],
-  weak_copyleft: ['LGPL-2.1-only', 'LGPL-2.1-or-later', 'LGPL-3.0-only', 'LGPL-3.0-or-later', 'MPL-2.0', 'EPL-1.0', 'EPL-2.0', 'CDDL-1.0'],
-  copyleft: ['GPL-2.0-only', 'GPL-2.0-or-later', 'GPL-3.0-only', 'GPL-3.0-or-later', 'AGPL-3.0-only', 'AGPL-3.0-or-later'],
-  source_available: ['BUSL-1.1', 'SSPL-1.0', 'Elastic-2.0', 'FSL-1.1-MIT', 'FSL-1.1-Apache-2.0'],
-  non_commercial: ['CC-BY-NC-4.0', 'CC-BY-NC-SA-4.0', 'CC-BY-NC-ND-4.0', 'CC-BY-NC-3.0', 'PolyForm-Noncommercial-1.0.0'],
 };
-const RISK_ORDER = ['clean', 'weak_copyleft', 'copyleft', 'source_available', 'non_commercial', 'unknown', 'unlicensed', 'proprietary_binary'];
+const PERMISSIVE_SPDX = new Set(SPDX.clean);
+const SPDX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*\+?$/;
+const RISK_ORDER = ['clean', 'non_permissive', 'unknown', 'unlicensed', 'proprietary_binary'];
 export const POLICIES_FOR_RISK = {
   clean: ['safe-reference', 'clean-room-idea-only', 'do-not-copy'],
-  weak_copyleft: ['clean-room-idea-only', 'do-not-copy'],
-  copyleft: ['clean-room-idea-only', 'do-not-copy'],
-  source_available: ['clean-room-idea-only', 'do-not-copy'],
-  non_commercial: ['clean-room-idea-only', 'do-not-copy'],
+  non_permissive: ['clean-room-idea-only', 'do-not-copy'],
   unknown: ['clean-room-idea-only', 'do-not-copy'],
   unlicensed: ['clean-room-idea-only', 'do-not-copy'],
   proprietary_binary: ['do-not-copy'],
 };
-const RISK_OF = new Map(Object.entries(SPDX).flatMap(([risk, ids]) => ids.map((id) => [id, risk])));
 
 function riskOfId(id) {
   if (id === 'NONE') return 'unlicensed';
   if (id === 'NOASSERTION' || /^LicenseRef-/.test(id)) return 'unknown';
   const base = id.endsWith('+') ? id.slice(0, -1) : id;
-  return RISK_OF.get(base) ?? 'unknown';
+  return PERMISSIVE_SPDX.has(base) ? 'clean' : 'non_permissive';
 }
 
-// Exact SPDX expression classification: AND takes the most restrictive side,
-// OR the least restrictive (naming the chosen branch), WITH keeps its base.
+// Fail-closed permissive-allowlist SPDX expression classifier: AND takes the
+// most restrictive side, OR the least restrictive (naming the chosen branch),
+// and WITH keeps its base.
 export function classifySpdx(expr) {
-  if (expr === null || expr === undefined || expr === '') return { ip_risk: 'unknown', chosen: null, note: 'no licence detected' };
+  if (expr === null || expr === undefined || (typeof expr === 'string' && !expr.trim())) return { ip_risk: 'unknown', chosen: null, note: 'no licence detected' };
   const tokens = String(expr).match(/\(|\)|[A-Za-z0-9.+-]+/g) ?? [];
   if (typeof expr !== 'string' || tokens.join('') !== expr.replace(/\s/g, '')) return { ip_risk: 'unknown', chosen: null, note: 'unparseable SPDX expression' };
   let i = 0;
@@ -140,8 +135,15 @@ export function classifySpdx(expr) {
     if (t === undefined) throw new Error('unexpected end');
     if (t === '(') { const v = orExpr(); if (tokens[i++] !== ')') throw new Error('missing )'); return v; }
     if (['AND', 'OR', 'WITH', ')'].includes(t)) throw new Error('unexpected ' + t);
+    if (!SPDX_ID_RE.test(t) || t === 'NONE+' || t === 'NOASSERTION+') throw new Error('invalid SPDX identifier');
     let node = { risk: riskOfId(t), chosen: t };
-    if (peek() === 'WITH') { i++; const exc = tokens[i++]; if (!['LLVM-exception', 'Classpath-exception-2.0', 'GCC-exception-3.1', 'Autoconf-exception-3.0'].includes(exc)) throw new Error('unrecognized exception'); node = { ...node, chosen: t + ' WITH ' + exc }; }
+    if (peek() === 'WITH') {
+      if (t === 'NONE' || t === 'NOASSERTION') throw new Error('unexpected WITH');
+      i++;
+      const exc = tokens[i++];
+      if (!['LLVM-exception', 'Swift-exception'].includes(exc)) throw new Error('unrecognized exception');
+      node = { ...node, chosen: t + ' WITH ' + exc };
+    }
     return node;
   };
   const andExpr = () => {
@@ -157,7 +159,7 @@ export function classifySpdx(expr) {
   try {
     const v = orExpr();
     if (i !== tokens.length) throw new Error('trailing tokens');
-    return { ip_risk: v.risk, chosen: v.chosen, note: /\bOR\b/.test(expr) ? 'OR expression: classified by the least restrictive branch (' + v.chosen + ')' : null };
+    return { ip_risk: v.risk, chosen: v.chosen, note: tokens.includes('OR') ? 'OR expression: classified by the least restrictive branch (' + v.chosen + ')' : null };
   } catch {
     return { ip_risk: 'unknown', chosen: null, note: 'unparseable SPDX expression' };
   }
@@ -206,14 +208,16 @@ export function factsFromInventory(inv, { attemptId } = {}) {
   if (inv.private !== false || inv.visibility !== 'public') return failureFacts(inv.repo, 'private', { attempt_id, sha: inv.sha });
   const tree = Array.isArray(inv.tree) ? inv.tree.filter((e) => isPlainObject(e) && typeof e.path === 'string') : [];
   const files = tree.filter((e) => (e.type ?? 'blob') === 'blob').map((e) => e.path).sort();
-  const blobs = (Array.isArray(inv.blobs) ? inv.blobs : []).filter((b) => isPlainObject(b) && typeof b.path === 'string' && files.includes(b.path));
+  const detectedLicense = typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null;
+  const blobsSkippedLicense = inv.blobs_skipped_license === true && classifySpdx(detectedLicense).ip_risk !== 'clean';
+  const blobs = blobsSkippedLicense ? [] : (Array.isArray(inv.blobs) ? inv.blobs : []).filter((b) => isPlainObject(b) && typeof b.path === 'string' && files.includes(b.path));
   const read_blobs = blobs.filter((b) => typeof b.text === 'string').map((b) => {
     const text = typeof b.text === 'string' ? b.text : '';
     const lines = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
     return { path: b.path, lines, bytes: Buffer.byteLength(text), sha256: sha256(text), truncated: Boolean(b.truncated) };
   }).sort((a, b) => cmp(a.path, b.path));
   const unread = (Array.isArray(inv.blobs_unread) ? inv.blobs_unread : []).filter((x) => typeof x === 'string');
-  const readsIncomplete = !files.length || !read_blobs.length || read_blobs.length !== blobs.length || read_blobs.some((b) => b.truncated) || unread.length > 0 || inv.blobs_capped === true || inv.license_read === false;
+  const readsIncomplete = !files.length || (!blobsSkippedLicense && !read_blobs.length) || read_blobs.length !== blobs.length || read_blobs.some((b) => b.truncated) || unread.length > 0 || inv.blobs_capped === true || inv.license_read === false;
   const completeness = inv.tree_truncated ? 'truncated' : inv.tree_capped ? 'capped' : readsIncomplete ? 'reads_incomplete' : 'complete';
   const ci = files.filter((p) => CI_RE.test(p));
   const embedded = blobs.filter(({ path: p, text }) => {
@@ -234,9 +238,10 @@ export function factsFromInventory(inv, { attemptId } = {}) {
     schema_version: SCHEMA_VERSION, repo: inv.repo, sha: inv.sha, visibility: 'public', attempt_id,
     inspection_status: 'ok', inspection_completeness: completeness, tree_truncated: Boolean(inv.tree_truncated),
     stars: Number.isFinite(inv.stars) ? inv.stars : null,
-    tree_paths: files, read_blobs, blobs_unread: unread, blobs_capped: inv.blobs_capped === true, license_read: inv.license_read !== false,
+    tree_paths: files, read_blobs, blobs_unread: unread, blobs_capped: inv.blobs_capped === true,
+    blobs_skipped_license: blobsSkippedLicense, license_read: inv.license_read !== false,
     has_ci_workflows: ci.length > 0, ci_workflow_paths: ci, test_files: tests, unseen_test_sources: unseenTestSources, eval_benchmark_paths: evals,
-    detected_license_spdx: typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null,
+    detected_license_spdx: detectedLicense,
     binary_artifacts: binaries, injection_markers: injectionMarkers(blobs),
     artifact_score: artifactScore({ evals: evals.length, ci: ci.length, tests: tests.length }),
   };
@@ -247,7 +252,7 @@ export function failureFacts(repo, status, { attempt_id, http_status = null, sha
   return {
     schema_version: SCHEMA_VERSION, repo, sha: sha && SHA_RE.test(sha) ? sha : null, visibility: st === 'private' ? 'private' : 'unknown',
     attempt_id: attempt_id ?? crypto.randomBytes(6).toString('hex'), inspection_status: st, inspection_completeness: 'failed',
-    http_status, message, tree_truncated: false, tree_paths: [], read_blobs: [], has_ci_workflows: false, ci_workflow_paths: [],
+    http_status, message, tree_truncated: false, tree_paths: [], read_blobs: [], blobs_skipped_license: false, has_ci_workflows: false, ci_workflow_paths: [],
     test_files: [], eval_benchmark_paths: [], detected_license_spdx: null, binary_artifacts: [], injection_markers: [], artifact_score: 0,
   };
 }
@@ -459,46 +464,53 @@ export function inspectOnline({ gh, repo, sha = null, readPaths = [], maxBlobs =
   }
   if (!SHA_RE.test(String(pinned))) return fail('inaccessible', null, 'could not pin a commit');
   if (late()) return fail('timed_out', null, 'deadline passed');
+  const lic = ghJson(gh, 'repos/' + repo + '/license?ref=' + pinned);
+  if (!lic.ok && lic.kind === 'rate_limited') return fail('rate_limited', lic.http, lic.stderr);
+  const license_read = lic.ok || lic.http === 404;
+  const license_spdx = lic.ok ? (typeof lic.json.license?.spdx_id === 'string' && lic.json.license.spdx_id ? lic.json.license.spdx_id : 'NOASSERTION') : lic.http === 404 ? 'NONE' : 'NOASSERTION';
+  const blobsSkippedLicense = classifySpdx(license_spdx).ip_risk !== 'clean';
+  if (late()) return fail('timed_out', null, 'deadline passed');
   const t = ghJson(gh, 'repos/' + repo + '/git/trees/' + pinned + '?recursive=1');
   if (!t.ok) return fail(t.kind, t.http, t.stderr);
   let entries = (t.json.tree ?? []).filter((e) => e.type === 'blob' || e.type === 'tree').map((e) => ({ path: e.path, type: e.type, size: e.size ?? null }));
   const capped = entries.length > maxEntries;
   if (capped) entries = entries.slice(0, maxEntries);
   const files = entries.filter((e) => e.type === 'blob').map((e) => e.path);
-  const eligible = [...new Set([
-    ...readPaths.filter((p) => files.includes(p)),
-    ...files.filter((p) => !p.includes('/') && KEY_FILE_RE.test(p)),
-    ...files.filter((p) => /(?:^|\/)(?:AGENTS|CLAUDE|SKILL)\.md$|(?:^|\/)prompts?\/.*\.(?:md|txt|ya?ml|json)$/i.test(p)).slice(0, 2),
-    ...files.filter((p) => /(?:^|\/)(?:src|lib|crates|pkg)\/.*\.(?:[cm]?[jt]sx?|rs|py|go|c|cc|cpp|h|swift|rb|java|kt)$/i.test(p)).slice(0, 4),
-    ...files.filter((p) => CI_RE.test(p)).slice(0, 2),
-    ...files.filter((p) => EVAL_RE.test(p)).slice(0, 3),
-    ...files.filter((p) => TEST_RE.test(p)).slice(0, 3),
-  ])];
-  const pick = eligible.slice(0, maxBlobs);
   const blobs = [];
-  const unread = readPaths.filter((p) => !files.includes(p));
-  let total = 0;
-  let blobsCapped = eligible.length > pick.length;
-  for (const p of pick) {
-    if (late()) return { ...fail('timed_out', null, 'deadline passed while reading files') };
-    const size = entries.find((e) => e.path === p)?.size ?? 0;
-    if (size > maxBlobBytes || total + size > maxTotalBytes) { blobsCapped = true; continue; }
-    const b = ghJson(gh, 'repos/' + repo + '/contents/' + p.split('/').map(encodeURIComponent).join('/') + '?ref=' + pinned);
-    if (!b.ok) { if (b.kind === 'rate_limited') return fail('rate_limited', b.http, b.stderr); unread.push(p); continue; }
-    if (b.json.encoding !== 'base64' || typeof b.json.content !== 'string') { unread.push(p); continue; }
-    const decoded = Buffer.from(b.json.content, 'base64');
-    if (decoded.length > maxBlobBytes || total + decoded.length > maxTotalBytes) { blobsCapped = true; continue; }
-    const text = decoded.toString('utf8');
-    total += decoded.length;
-    blobs.push({ path: p, text });
+  let unread = [];
+  let blobsCapped = false;
+  if (!blobsSkippedLicense) {
+    const eligible = [...new Set([
+      ...readPaths.filter((p) => files.includes(p)),
+      ...files.filter((p) => !p.includes('/') && KEY_FILE_RE.test(p)),
+      ...files.filter((p) => /(?:^|\/)(?:AGENTS|CLAUDE|SKILL)\.md$|(?:^|\/)prompts?\/.*\.(?:md|txt|ya?ml|json)$/i.test(p)).slice(0, 2),
+      ...files.filter((p) => /(?:^|\/)(?:src|lib|crates|pkg)\/.*\.(?:[cm]?[jt]sx?|rs|py|go|c|cc|cpp|h|swift|rb|java|kt)$/i.test(p)).slice(0, 4),
+      ...files.filter((p) => CI_RE.test(p)).slice(0, 2),
+      ...files.filter((p) => EVAL_RE.test(p)).slice(0, 3),
+      ...files.filter((p) => TEST_RE.test(p)).slice(0, 3),
+    ])];
+    const pick = eligible.slice(0, maxBlobs);
+    unread = readPaths.filter((p) => !files.includes(p));
+    let total = 0;
+    blobsCapped = eligible.length > pick.length;
+    for (const p of pick) {
+      if (late()) return { ...fail('timed_out', null, 'deadline passed while reading files') };
+      const size = entries.find((e) => e.path === p)?.size ?? 0;
+      if (size > maxBlobBytes || total + size > maxTotalBytes) { blobsCapped = true; continue; }
+      const b = ghJson(gh, 'repos/' + repo + '/contents/' + p.split('/').map(encodeURIComponent).join('/') + '?ref=' + pinned);
+      if (!b.ok) { if (b.kind === 'rate_limited') return fail('rate_limited', b.http, b.stderr); unread.push(p); continue; }
+      if (b.json.encoding !== 'base64' || typeof b.json.content !== 'string') { unread.push(p); continue; }
+      const decoded = Buffer.from(b.json.content, 'base64');
+      if (decoded.length > maxBlobBytes || total + decoded.length > maxTotalBytes) { blobsCapped = true; continue; }
+      const text = decoded.toString('utf8');
+      total += decoded.length;
+      blobs.push({ path: p, text });
+    }
   }
-  const lic = ghJson(gh, 'repos/' + repo + '/license?ref=' + pinned);
-  if (!lic.ok && lic.kind === 'rate_limited') return fail('rate_limited', lic.http, lic.stderr);
-  const license_read = lic.ok || lic.http === 404;
-  const license_spdx = lic.ok ? (typeof lic.json.license?.spdx_id === 'string' && lic.json.license.spdx_id ? lic.json.license.spdx_id : 'NOASSERTION') : lic.http === 404 ? 'NONE' : 'NOASSERTION';
   return {
     repo, sha: pinned, private: false, visibility: 'public', stars: meta.json.stargazers_count ?? null,
-    license_spdx, license_read, tree: entries, tree_truncated: Boolean(t.json.truncated), tree_capped: capped,
+    license_spdx, license_read, blobs_skipped_license: blobsSkippedLicense,
+    tree: entries, tree_truncated: Boolean(t.json.truncated), tree_capped: capped,
     blobs_capped: blobsCapped, blobs_unread: unread, blobs, attempt: { id: attemptId, status: 'ok' },
   };
 }
@@ -899,10 +911,12 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   }
   if (w.sha !== facts.sha) bad('W_SHA_MISMATCH', '/sha', w.sha, facts.sha, 'Cite the commit inspect pinned.');
   const complete = facts.inspection_completeness === 'complete';
+  const metadataOnly = facts.blobs_skipped_license === true && classifySpdx(facts.detected_license_spdx).ip_risk !== 'clean';
   if (complete && w.access_status !== 'ok') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'ok', 'The inspection was complete.');
   if (!complete && w.access_status !== 'partial') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'partial', 'The tree was ' + facts.inspection_completeness + '; mark access_status partial.');
-  if ((tier === null) !== (w.verdict === 'Unaudited')) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, tier === null ? 'Unaudited' : 'not Unaudited', 'Unaudited and a null tier go together.');
-  if (tier === null && complete && !facts.unseen_test_sources) bad('W_NULL_TIER_COMPLETE', '/evals/tier', tier, '1|2|3|4', 'A complete inspection must be tiered.');
+  if (w.verdict === 'Unaudited' && tier !== null) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, 'not Unaudited', 'Unaudited and a null tier go together.');
+  if (tier === null && w.verdict !== 'Unaudited' && !(metadataOnly && w.verdict === 'Skip')) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, 'Unaudited', 'Unaudited and a null tier go together.');
+  if (tier === null && complete && !facts.unseen_test_sources && !metadataOnly) bad('W_NULL_TIER_COMPLETE', '/evals/tier', tier, '1|2|3|4', 'A complete inspection must be tiered.');
   if (tier === 4) {
     if (!complete || facts.unseen_test_sources) bad('W_TIER4_INCOMPLETE', '/evals/tier', 4, 'null (Unaudited)', 'Absence of tests cannot be verified from the files read.');
     else if (facts.test_files.length || facts.eval_benchmark_paths.length) bad('W_TIER4_HAS_TESTS', '/evals/tier', 4, '1|2|3', 'The tree has test or eval files: ' + [...facts.test_files, ...facts.eval_benchmark_paths].slice(0, 3).join(', '));
@@ -972,10 +986,10 @@ export function sanitizeInline(s) {
 }
 
 const markdownUrl = (url) => String(url).replace(/[()[\]]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-const verdictLine = (w) => '- Verdict: ' + w.verdict + (w.skip_reason ? ' (' + w.skip_reason + ')' : '') + '; ' + tierCell(w.evals?.tier) + '; idea: `' + w.idea_slug + '`';
+const verdictLine = (w) => '- Verdict: ' + w.verdict + (w.skip_reason ? ' (' + w.skip_reason + ')' : '') + '; ' + tierCell(w.evals?.tier, w.verdict) + '; idea: `' + w.idea_slug + '`';
 const coverageFor = (plan, workers) => (plan && plan.coverage_status !== 'complete') || workers.some((w) => w.access_status !== 'ok' || w.verdict === 'Unaudited') ? 'partial' : 'complete';
 
-const tierCell = (t) => (t === null || t === undefined ? 'null (Unaudited)' : 'Tier ' + t);
+const tierCell = (t, verdict = null) => (t === null || t === undefined ? (verdict === 'Skip' ? 'null (metadata-only)' : 'null (Unaudited)') : 'Tier ' + t);
 const reproCell = (r) => (r === 'none' || r === undefined ? 'none' : 'yes');
 const licenseCell = (w) => (w.license_spdx ?? 'unknown') + ' / ' + (w.ip_risk ?? 'unknown') + ' / ' + (w.ip_policy ?? 'unknown');
 const list = (x) => (Array.isArray(x) ? x : []);
@@ -1028,7 +1042,7 @@ export function renderReport({ workers, mode = 'weekly', target, date, timezone 
   if (picks.length) L.push('');
   L.push('## Comparison Matrix', '', MATRIX_HEADER, '|---|---|---|---|---|---|---|---|');
   for (const w of ws) {
-    L.push('| ' + w.repo + ' | ' + w.lane + ' | ' + w.verdict + ' | ' + tierCell(w.evals?.tier) + ' | ' + authorCell(w) + ' | ' + sourceCell(w) + ' | ' + reproCell(w.evidence?.independently_reproduced) + ' | ' + sanitizeInline(licenseCell(w)) + ' |');
+    L.push('| ' + w.repo + ' | ' + w.lane + ' | ' + w.verdict + ' | ' + tierCell(w.evals?.tier, w.verdict) + ' | ' + authorCell(w) + ' | ' + sourceCell(w) + ' | ' + reproCell(w.evidence?.independently_reproduced) + ' | ' + sanitizeInline(licenseCell(w)) + ' |');
   }
   L.push('', '## Repo Audits', '');
   for (const w of ws) L.push(auditBlock(w), '');
@@ -1130,7 +1144,7 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
     if (!w) { const named = validRepo(repo) ? repo : null; bad('R_MATRIX_PHANTOM', '/Comparison Matrix/' + (named ?? 'row'), named ?? 'not a repository slug', 'a validated worker', 'Every row comes from a worker.', named); continue; }
     if (cells[1] !== w.lane) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/lane', cells[1], w.lane, 'Render cells from the worker JSON.', repo);
     if (cells[2] !== w.verdict) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/verdict', cells[2], w.verdict, 'Render cells from the worker JSON.', repo);
-    if (cells[3] !== tierCell(w.evals?.tier)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/tier', cells[3], tierCell(w.evals?.tier), 'Render cells from the worker JSON.', repo);
+    if (cells[3] !== tierCell(w.evals?.tier, w.verdict)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/tier', cells[3], tierCell(w.evals?.tier, w.verdict), 'Render cells from the worker JSON.', repo);
     if (cells[4] !== authorCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/author_reported', 'edited text', 'the rendered worker claims', 'Render cells from the worker JSON.', repo);
     if (cells[5] !== sourceCell(w)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/source_inspected', 'edited text', 'the rendered worker claims', 'Render cells from the worker JSON.', repo);
     if (cells[6] !== reproCell(w.evidence?.independently_reproduced)) bad('R_MATRIX_CELL', '/Comparison Matrix/' + repo + '/reproduced', cells[6], reproCell(w.evidence?.independently_reproduced), 'Render cells from the worker JSON.', repo);
@@ -1445,7 +1459,7 @@ export async function runCli(argv, io = {}) {
     switch (cmd) {
       case 'demo': {
         const d = runDemo();
-        const human = ['oss-radar demo (offline, synthetic example-org repositories)', '', 'Ranked shortlist (small high-rigor lane first, stars last):', ...d.shortlist.map((s) => '  ' + s.rank + '. ' + s.repo + '  lane ' + s.lane + '  ' + s.stars + ' stars  artifact score ' + (s.artifact_score ?? 'not read')), '  Lane B shortfall: ' + d.lane_b_shortfall + ' (disclosed in the report)', '', 'Verdicts checked against facts.json:', ...d.verdicts.map((v) => '  ' + v.repo + ': ' + v.verdict + (v.skip_reason ? ' (' + v.skip_reason + ')' : '') + ', ' + tierCell(v.tier)), '', 'Mutated verdicts the validator refused:', ...d.mutations_caught.map((m) => '  ' + m.name + ': ' + (m.caught.join(', ') || 'NOT CAUGHT')), '', 'What still needs a model read (the deterministic checks cannot see it):', ...d.needs_model_read.map((n) => '  ' + n), '', 'Report: ' + (d.report_violations ? d.report_violations + ' violations' : 'valid') + '; deliver --dry-run: ' + (d.dry_run?.dry_run ? 'delivery ' + d.dry_run.delivery_id + ', ' + (d.dry_run_wrote_nothing ? 'nothing written' : 'WROTE FILES') : 'refused ' + d.dry_run?.error) + '.', d.ok ? 'demo: ok' : 'demo: FAILED'].join('\n');
+        const human = ['oss-radar demo (offline, synthetic example-org repositories)', '', 'Ranked shortlist (small high-rigor lane first, stars last):', ...d.shortlist.map((s) => '  ' + s.rank + '. ' + s.repo + '  lane ' + s.lane + '  ' + s.stars + ' stars  artifact score ' + (s.artifact_score ?? 'not read')), '  Lane B shortfall: ' + d.lane_b_shortfall + ' (disclosed in the report)', '', 'Verdicts checked against facts.json:', ...d.verdicts.map((v) => '  ' + v.repo + ': ' + v.verdict + (v.skip_reason ? ' (' + v.skip_reason + ')' : '') + ', ' + tierCell(v.tier, v.verdict)), '', 'Mutated verdicts the validator refused:', ...d.mutations_caught.map((m) => '  ' + m.name + ': ' + (m.caught.join(', ') || 'NOT CAUGHT')), '', 'What still needs a model read (the deterministic checks cannot see it):', ...d.needs_model_read.map((n) => '  ' + n), '', 'Report: ' + (d.report_violations ? d.report_violations + ' violations' : 'valid') + '; deliver --dry-run: ' + (d.dry_run?.dry_run ? 'delivery ' + d.dry_run.delivery_id + ', ' + (d.dry_run_wrote_nothing ? 'nothing written' : 'WROTE FILES') : 'refused ' + d.dry_run?.error) + '.', d.ok ? 'demo: ok' : 'demo: FAILED'].join('\n');
         if (o['show-report']) stdio.out(d.report + '\n');
         emit(stdio, o, o.json ? { ...d, report: o['show-report'] ? d.report : undefined } : d, human);
         return { code: d.ok ? 0 : 1, stdout: outBuf.join(''), stderr: errBuf.join('') };

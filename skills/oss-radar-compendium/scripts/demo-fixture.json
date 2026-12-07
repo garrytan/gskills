@@ -446,7 +446,7 @@
         "rationale": "The eval script asserts a hard-coded recall constant; it is a tripwire, not a measurement."
       },
       "license_spdx": "BUSL-1.1",
-      "ip_risk": "source_available",
+      "ip_risk": "non_permissive",
       "ip_policy": "clean-room-idea-only",
       "prompt_injection_detected": false,
       "deterministic_mechanism": false,
@@ -529,7 +529,7 @@
         "rationale": "Complete tree: three prompt files, zero tests, zero benchmarks."
       },
       "license_spdx": "CC-BY-NC-4.0",
-      "ip_risk": "non_commercial",
+      "ip_risk": "non_permissive",
       "ip_policy": "do-not-copy",
       "prompt_injection_detected": false,
       "deterministic_mechanism": false,

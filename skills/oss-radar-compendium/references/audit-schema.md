@@ -46,6 +46,7 @@ Live `deliver` re-checks the lease before every write.
 | `read_blobs` | Files actually read, with line counts: the only files a content claim may cite. |
 | `test_files`, `eval_benchmark_paths`, `ci_workflow_paths` | Path-pattern matches over the tree. |
 | `detected_license_spdx` | GitHub's detected SPDX id (`NONE` when absent). |
+| `blobs_skipped_license` | `true` when `inspect` skipped source blob reads because the detected licence is not on the permissive allowlist (`ip_risk !== 'clean'`). |
 | `injection_markers` | Lines in read files that address an AI reader with instructions. |
 
 A truncated, capped or failed inspection is never treated as unchanged by
@@ -103,25 +104,28 @@ One object per audited repository:
 | 2 | Partial or dev-set eval, uncalibrated model judge, or a static tripwire. | Eval or benchmark files exist. |
 | 3 | Unit or integration tests only. | Test paths, embedded Rust tests, or a test command in a read manifest. |
 | 4 | Verified zero tests and zero benchmarks. | Complete tree with none, and no unread Rust sources or package manifests that could hold tests. |
-| `null` | Read failed or was cut short before absence could be verified. | Verdict must be `Unaudited`. |
+| `null` | Read failed, was cut short, or stayed metadata-only under the licence gate before absence could be verified. | Verdict must be `Unaudited` (or `Skip` when `blobs_skipped_license` is true). |
 
 ## Licence and reuse policy
+
+Classification uses a fail-closed permissive allowlist: only explicit
+permissive SPDX identifiers classify as `clean`. Any other valid SPDX
+identifier classifies as `non_permissive`, and `inspect` checks the
+repository licence before fetching source blobs, skipping source reads
+whenever `ip_risk !== 'clean'` (`blobs_skipped_license: true`).
 
 | `ip_risk` | SPDX ids | Allowed `ip_policy` |
 |---|---|---|
 | `clean` | `MIT`, `MIT-0`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `BSL-1.0` (Boost Software License), `0BSD`, `Unlicense`, `CC0-1.0`, `Zlib` | `safe-reference`, `clean-room-idea-only`, `do-not-copy` |
-| `weak_copyleft` | `LGPL-2.1-only`, `LGPL-2.1-or-later`, `LGPL-3.0-only`, `LGPL-3.0-or-later`, `MPL-2.0`, `EPL-1.0`, `EPL-2.0`, `CDDL-1.0` | `clean-room-idea-only`, `do-not-copy` |
-| `copyleft` | `GPL-2.0-only`, `GPL-2.0-or-later`, `GPL-3.0-only`, `GPL-3.0-or-later`, `AGPL-3.0-only`, `AGPL-3.0-or-later` | `clean-room-idea-only`, `do-not-copy` |
-| `source_available` | `BUSL-1.1` (Business Source License), `SSPL-1.0`, `Elastic-2.0`, `FSL-1.1-MIT`, `FSL-1.1-Apache-2.0` | `clean-room-idea-only`, `do-not-copy` |
-| `non_commercial` | `CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `CC-BY-NC-ND-4.0`, `CC-BY-NC-3.0`, `PolyForm-Noncommercial-1.0.0` | `clean-room-idea-only`, `do-not-copy` |
+| `non_permissive` | Any valid SPDX identifier not on the permissive allowlist (for example `BUSL-1.1` Business Source License or `CC-BY-NC-4.0`) | `clean-room-idea-only`, `do-not-copy` |
 | `unlicensed` | `NONE` | `clean-room-idea-only`, `do-not-copy` |
-| `unknown` | `NOASSERTION`, `LicenseRef-*`, anything not listed | `clean-room-idea-only`, `do-not-copy` |
+| `unknown` | `NOASSERTION`, `LicenseRef-*`, empty/null, or unparseable SPDX | `clean-room-idea-only`, `do-not-copy` |
 | `proprietary_binary` | Shipped binaries without source (worker-asserted, needs binary files in the tree) | `do-not-copy` |
 
 `BSL-1.0` and `BUSL-1.1` are different licences: the first is permissive,
 the second is not. Expressions: `AND` takes the most restrictive side, `OR`
 the least restrictive (the chosen branch is named), `WITH` keeps its base
-licence. `node radar.mjs spdx "MIT OR GPL-3.0-only"` classifies one.
+licence. `node radar.mjs spdx "MIT OR BUSL-1.1"` classifies one.
 
 `safe-reference` means the licence allows reuse with its notice and credit.
 It does not mean paste the code: rebuild the idea in your own codebase with

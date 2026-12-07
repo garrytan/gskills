@@ -195,14 +195,20 @@ describe('oss-radar-compendium: worker validation', () => {
 describe('oss-radar-compendium: SPDX table', () => {
   test('exact ids and compound expressions', () => {
     const cases = {
-      MIT: 'clean', 'Apache-2.0': 'clean', 'BSL-1.0': 'clean', 'BUSL-1.1': 'source_available', 'SSPL-1.0': 'source_available',
-      'AGPL-3.0-only': 'copyleft', 'LGPL-3.0-only': 'weak_copyleft', 'CC-BY-NC-4.0': 'non_commercial', NONE: 'unlicensed',
-      NOASSERTION: 'unknown', 'LicenseRef-Custom': 'unknown', 'MIT AND AGPL-3.0-only': 'copyleft', 'MIT OR Apache-2.0': 'clean',
-      'GPL-3.0-only OR MIT': 'clean', 'Apache-2.0 WITH LLVM-exception': 'clean', '(MIT AND BUSL-1.1) OR GPL-2.0-only': 'copyleft', 'MIT AND': 'unknown',
+      MIT: 'clean', 'MIT-0': 'clean', 'Apache-2.0': 'clean', 'BSD-2-Clause': 'clean', 'BSD-3-Clause': 'clean',
+      ISC: 'clean', 'BSL-1.0': 'clean', '0BSD': 'clean', Unlicense: 'clean', 'CC0-1.0': 'clean', Zlib: 'clean',
+      'BUSL-1.1': 'non_permissive', 'CC-BY-NC-4.0': 'non_permissive', 'Custom-Restricted-1.0': 'non_permissive',
+      NONE: 'unlicensed', NOASSERTION: 'unknown', 'LicenseRef-Custom': 'unknown',
+      'MIT AND BUSL-1.1': 'non_permissive', 'MIT OR Apache-2.0': 'clean',
+      'BUSL-1.1 OR MIT': 'clean', 'Apache-2.0 WITH LLVM-exception': 'clean',
+      '(MIT AND BUSL-1.1) OR CC-BY-NC-4.0': 'non_permissive', 'MIT AND': 'unknown',
+      '': 'unknown', '   ': 'unknown', 'MIT++': 'unknown', 'NONE+': 'unknown',
     };
     for (const [expr, risk] of Object.entries(cases)) expect(classifySpdx(expr).ip_risk, expr).toBe(risk);
-    expect(classifySpdx('GPL-3.0-only OR MIT').note).toContain('MIT');
-    expect(POLICIES_FOR_RISK.source_available).not.toContain('safe-reference');
+    expect(classifySpdx(null).ip_risk).toBe('unknown');
+    expect(classifySpdx('BUSL-1.1 OR MIT').note).toContain('MIT');
+    expect(POLICIES_FOR_RISK.non_permissive).not.toContain('safe-reference');
+    expect(POLICIES_FOR_RISK.unlicensed).not.toContain('safe-reference');
     expect(POLICIES_FOR_RISK.unknown).not.toContain('safe-reference');
     expect(POLICIES_FOR_RISK.clean).toContain('safe-reference');
   });
@@ -269,6 +275,87 @@ describe('oss-radar-compendium: discovery', () => {
     expect(JSON.parse(r.stderr).error.code).toBe('ORC_REPO_PRIVATE');
     r = await cli('inspect', '../evil', '--gh', ok, '--json');
     expect(JSON.parse(r.stderr).error.code).toBe('ORC_INVALID_SLUG');
+  });
+
+  test('inspect checks license first and skips source blobs for non-permissive, unlicensed, and unknown repos while inspecting clean repos', () => {
+    const sha = 'c'.repeat(40);
+    const tree = [
+      { path: 'LICENSE', type: 'blob', size: 64 },
+      { path: 'README.md', type: 'blob', size: 32 },
+      { path: 'src/index.mjs', type: 'blob', size: 48 },
+    ];
+    const makeGh = (spdx, { licenseStatus = 200 } = {}) => {
+      const calls = [];
+      const gh = (args) => {
+        const ep = args.at(-1);
+        calls.push(ep);
+        if (ep.includes('/license')) {
+          if (licenseStatus !== 200) return { ok: false, kind: 'inaccessible', http: licenseStatus, stderr: 'gh: HTTP ' + licenseStatus };
+          return { ok: true, stdout: JSON.stringify({ license: { spdx_id: spdx } }) };
+        }
+        if (ep.includes('/git/trees/')) return { ok: true, stdout: JSON.stringify({ truncated: false, tree }) };
+        if (ep.includes('/contents/')) return { ok: true, stdout: JSON.stringify({ encoding: 'base64', content: Buffer.from('export const ok = true;\n').toString('base64') }) };
+        return { ok: true, stdout: JSON.stringify({ private: false, visibility: 'public', default_branch: 'main', stargazers_count: 100 }) };
+      };
+      return { gh, calls };
+    };
+
+    for (const [spdx, expectedRisk, opts] of [
+      ['BUSL-1.1', 'non_permissive', {}],
+      ['CC-BY-NC-4.0', 'non_permissive', {}],
+      ['NOASSERTION', 'unknown', {}],
+      ['NONE', 'unlicensed', { licenseStatus: 404 }],
+    ]) {
+      const { gh, calls } = makeGh(spdx, opts);
+      const inv = inspectOnline({ gh, repo: HASH, sha });
+      const f = factsFromInventory(inv);
+      expect(calls.filter((e) => e.includes('/contents/')), spdx).toEqual([]);
+      expect(calls.findIndex((e) => e.includes('/license')), spdx).toBeLessThan(calls.findIndex((e) => e.includes('/git/trees/')));
+      expect(inv.blobs_skipped_license, spdx).toBe(true);
+      expect(f.blobs_skipped_license, spdx).toBe(true);
+      expect(f.read_blobs, spdx).toEqual([]);
+      expect(f.detected_license_spdx, spdx).toBe(spdx);
+      expect(classifySpdx(f.detected_license_spdx).ip_risk, spdx).toBe(expectedRisk);
+      expect(f.inspection_completeness, spdx).toBe('complete');
+    }
+
+    const errLic = makeGh('NOASSERTION', { licenseStatus: 502 });
+    const errFacts = factsFromInventory(inspectOnline({ gh: errLic.gh, repo: HASH, sha }));
+    expect(errLic.calls.filter((e) => e.includes('/contents/'))).toEqual([]);
+    expect(errFacts.blobs_skipped_license).toBe(true);
+    expect(errFacts.license_read).toBe(false);
+    expect(errFacts.detected_license_spdx).toBe('NOASSERTION');
+    expect(errFacts.inspection_completeness).toBe('reads_incomplete');
+
+    const nonPerm = factsFromInventory(inspectOnline({ gh: makeGh('BUSL-1.1').gh, repo: HASH, sha }));
+    const baseWorker = {
+      schema_version: 1, repo: HASH, sha, lane: 'A', idea_slug: 'metadata-only-check',
+      access_status: 'ok', verdict: 'Skip', skip_reason: 'license_blocked',
+      evals: { tier: null, rationale: 'Metadata-only inspection: source blobs skipped for non-permissive licence.' },
+      license_spdx: 'BUSL-1.1', ip_risk: 'non_permissive', ip_policy: 'do-not-copy',
+      prompt_injection_detected: false, deterministic_mechanism: false,
+      baseline_delta: { gap_verified: false, working_tree_only: false, note: 'Not compared.' },
+      evidence: { author_reported: ['Claims fast indexing'], source_inspected: [], independently_reproduced: 'none' },
+      links: ['https://github.com/' + HASH + '/blob/' + sha + '/LICENSE'],
+      summary: 'Skipped source inspection due to non-permissive licence.',
+    };
+    expect(validateWorker(baseWorker, nonPerm)).toEqual([]);
+    expect(validateWorker({ ...baseWorker, ip_policy: 'clean-room-idea-only' }, nonPerm)).toEqual([]);
+    const singleReport = renderReport({ workers: [baseWorker], mode: 'single-repo', target: 'example-target', date: '2026-01-05' });
+    expect(validateReport({ report: singleReport, workers: [baseWorker], factsByRepo: new Map([[HASH, nonPerm]]), mode: 'single-repo' }).violations).toEqual([]);
+    expect(codes(validateWorker({ ...baseWorker, ip_policy: 'safe-reference' }, nonPerm))).toContain('W_IP_POLICY');
+    expect(codes(validateWorker({ ...baseWorker, evidence: { ...baseWorker.evidence, source_inspected: [{ claim: 'Read src', url: 'https://github.com/' + HASH + '/blob/' + sha + '/src/index.mjs#L1-L1' }] } }, nonPerm))).toContain('W_LINK_NOT_READ');
+
+    for (const spdx of ['MIT', 'BUSL-1.1 OR MIT']) {
+      const { gh, calls } = makeGh(spdx);
+      const inv = inspectOnline({ gh, repo: GEM, sha });
+      const f = factsFromInventory(inv);
+      expect(calls.some((e) => e.includes('/contents/')), spdx).toBe(true);
+      expect(f.blobs_skipped_license, spdx).toBe(false);
+      expect(f.read_blobs.map((b) => b.path), spdx).toEqual(['LICENSE', 'README.md', 'src/index.mjs']);
+      expect(f.inspection_completeness, spdx).toBe('complete');
+      expect(factsFromInventory({ ...inv, blobs: [], blobs_skipped_license: true }).inspection_completeness, spdx).not.toBe('complete');
+    }
   });
 });
 
@@ -748,7 +835,7 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
       { prefix: 'repos/' + GEM + '/git/trees/', json: { truncated: false, tree: [{ path: 'README.md', type: 'blob', size: 10 }, { path: 'evals/run.mjs', type: 'blob', size: 10 }] } },
       { prefix: 'repos/' + GEM + '/contents/README.md', error: 'gh: request timed out' },
       { prefix: 'repos/' + GEM + '/contents/evals/run.mjs', json: { encoding: 'base64', content: b64('run()\n') } },
-      { prefix: 'repos/' + GEM + '/license?ref=' + sha, json: { license: { spdx_id: 'AGPL-3.0-only' } } },
+      { prefix: 'repos/' + GEM + '/license?ref=' + sha, json: { license: { spdx_id: 'Apache-2.0' } } },
       { prefix: 'repos/' + GEM, json: { private: false, visibility: 'public', default_branch: 'main', license: { spdx_id: 'MIT' } } },
     ] });
     const r = await cli('inspect', GEM, '--sha', sha, '--gh', gh, '--out', path.join(dir, 'f.json'));
@@ -756,7 +843,7 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
     const f = JSON.parse(fs.readFileSync(path.join(dir, 'f.json'), 'utf8'));
     expect(f.inspection_completeness).toBe('reads_incomplete');
     expect(f.blobs_unread).toEqual(['README.md']);
-    expect(f.detected_license_spdx).toBe('AGPL-3.0-only');
+    expect(f.detected_license_spdx).toBe('Apache-2.0');
     const w = { ...worker(GEM), sha, access_status: 'ok', license_spdx: 'MIT' };
     const v = codes(validateWorker(w, f));
     expect(v).toContain('W_ACCESS_MISMATCH');
