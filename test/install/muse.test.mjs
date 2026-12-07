@@ -61,6 +61,21 @@ function museEnv(root, binDir, extra = {}) {
 }
 
 describe('Muse Code cold v4 launcher protection', () => {
+  test('reinstall repairs a registered but missing Muse package without enabling it', () => {
+    const root = testDir('muse-repair-cache'), bin = makeMuseShim(root), env = museEnv(root, bin);
+    const paths = gskillsPaths(env), src = makeStandaloneSource(root), args = ['--harness', 'muse', '--yes'];
+    expect(install(src, args, env).status).toBe(0);
+    expect(run(path.join(bin, 'muse'), ['plugins', 'disable', 'gsk'], env).status).toBe(0);
+    const before = readJson(paths.state).harnesses.muse;
+    fs.rmSync(before.installed_path, { recursive: true });
+    const repair = install(src, args, env);
+    expect(repair.status, repair.out).toBe(0);
+    const after = readJson(paths.state).harnesses.muse;
+    expect(after.enabled).toBe(false);
+    expect(after.package_digest).toBe(before.package_digest);
+    expect(fs.existsSync(path.join(after.installed_path, '.claude-plugin/plugin.json'))).toBe(true);
+  });
+
   test('resume finishes the recorded detach and restores a user disable after interrupted reinstall', () => {
     const root = testDir('muse-resume-intent');
     const src = makeStandaloneSource(root);

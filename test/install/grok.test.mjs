@@ -103,6 +103,35 @@ describe('Grok Build config parser', () => {
 });
 
 describe('Grok Build plugin-host lifecycle', () => {
+  test.each(['install', 'gskills'])('%s rollback restores both mine history and a detached, edited Grok package', (entry) => {
+    const root = testDir('grok-rollback-with-history'), env = grokEnv(root, makeClaudeAndGrokShim(root));
+    const paths = gskillsPaths(env), v1 = makeStandaloneSource(root), v2 = makeStandaloneSource(root, 'skills-v2');
+    expect(install(v1, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
+    const name = 'fixture-plain-helper', mine = path.join(paths.skills, name, 'SKILL.md');
+    fs.writeFileSync(mine, fs.readFileSync(mine, 'utf8').replace('Format a table when asked.', 'Format a table when asked, in my own words.'));
+    expect(gskills(['mine', 'save', name], env).status).toBe(0);
+    const live = () => path.join(readJson(paths.state).harnesses.grok.installed_path, 'skills/fixture-recall-first/SKILL.md');
+    fs.appendFileSync(live(), '\nOnly in the loaded Grok copy.\n');
+    const narrow = install(v2, ['--harness', 'claude-code', '--keep-mine', '--yes'], env);
+    expect(narrow.status, narrow.out).toBe(0);
+    const j = readJson(paths.journal);
+    expect(j.plugin_hosts.grok.detached).toBe(true);
+    expect(j.mine.pending.map((p) => p.skill)).toContain(name);
+    const rb = entry === 'install' ? install(v2, ['--rollback'], env) : gskills(['rollback'], env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(fs.readFileSync(live(), 'utf8')).toContain('Only in the loaded Grok copy.');
+  });
+
+  test('install repairs an owned Grok registration whose cached package was deleted', () => {
+    const root = testDir('grok-repair-cache'), env = grokEnv(root, makeGrokShim(root));
+    const paths = gskillsPaths(env), src = makeStandaloneSource(root), args = ['--harness', 'grok', '--yes'];
+    expect(install(src, args, env).status).toBe(0);
+    fs.rmSync(readJson(paths.state).harnesses.grok.installed_path, { recursive: true });
+    const repair = install(src, args, env);
+    expect(repair.status, repair.out).toBe(0);
+    expect(gskills(['doctor'], env).status).toBe(0);
+  });
+
   test('uninstall uses the original root, saves live-only changes and keeps sibling files', () => {
     const root = testDir('grok-remove-edits'), src = makeStandaloneSource(root);
     const env = grokEnv(root, makeGrokShim(root)), paths = gskillsPaths(env);
