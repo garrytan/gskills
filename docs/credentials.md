@@ -13,7 +13,7 @@ gskills never stores, prints, or logs secret values:
 
 ## Frontmatter schema
 
-Every skill in `skills/*/SKILL.md` must declare a boolean `mutating:` field (whether running the skill modifies local files, brain pages, or external state). Skills that require or optionally use credentials also declare `credentials:` as a YAML list of objects:
+Every unlocked (gskills-maintained) skill in `skills/*/SKILL.md` must declare a boolean `mutating:` field (whether running the skill modifies local files, brain pages, or external state; byte-identical locked GBrain-origin skills are exempt until updated upstream). Skills that require or optionally use credentials also declare `credentials:` as a YAML list of objects:
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -134,7 +134,7 @@ Together, **83 of 129 skills** work standalone out of the box.
 
 Run `node tools/check/run.mjs` to verify:
 
-- Every skill has a boolean `mutating:` field.
+- Every unlocked (gskills-maintained) skill has a boolean `mutating:` field.
 - Every `credentials:` entry matches the schema above and contains no secret-looking literal tokens (such as vendor-prefixed API keys, personal access tokens, private key headers, or high-entropy bearer strings).
 - Every secret-class environment variable listed in `env:` (names matching `API_KEY`, `KEY`, `KEY_ID`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, or `CREDENTIALS`) maps to a matching `credentials:` entry; non-secret config/path variables such as `BRAIN_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `RESTIC_REPOSITORY`, `RESTIC_REPOSITORY_FILE`, `RESTIC_CACHE_DIR`, and non-secret `GSKILLS_*` settings are excluded.
 - `brain-modes.json` covers every skill and stays consistent with skill-body GBrain usage.

@@ -211,10 +211,11 @@ function stringList(v: unknown): string[] {
 /** Parse one SKILL.md text (already bounded to SKILL_FILE_CAP_BYTES). */
 export function parseSkillDoc(input: string): SkillDoc {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const m = /^---\n([\s\S]*?)\n---/.exec(text);
-  const raw = m ? m[1]! : '';
+  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  const unclosedFence = !m && /^---[ \t]*\n/.test(text);
+  const raw = m ? m[1]! : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
   let fm: Record<string, unknown> | null = null;
-  let fmRejectedByLimit = false;
+  let fmRejectedByLimit = unclosedFence;
   if (m) {
     try {
       const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true });

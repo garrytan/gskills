@@ -130,7 +130,7 @@ const SECRET_PREFIX_RE = new RegExp(
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const AUTH_SCHEME_RE = /(?:authorization\s*:\s*)?(?:bearer|basic|token)\s+[^\s'"\]);,}]+/gi;
-const INLINE_SECRET_KV_RE = /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\s*[:=]\s*[^\s'"\]);,}]+/gi;
+const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|password|passwd|secret)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"\]);,}]+)/gi;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Detect secret-like literal strings so they are refused in frontmatter and scrubbed from error causes. */
@@ -545,6 +545,30 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
         { provider: r.provider },
       );
     }
+    if (typeof r.mutating !== 'boolean') {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid mutating flag for provider ${r.provider}.`,
+        { suggestion: 'Pass a boolean value for mutating.' },
+        { provider: r.provider },
+      );
+    }
+    if (typeof r.offline_capable !== 'boolean') {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid offline_capable flag for provider ${r.provider}.`,
+        { suggestion: 'Pass a boolean value for offline_capable.' },
+        { provider: r.provider },
+      );
+    }
+    if (r.optional !== undefined && typeof r.optional !== 'boolean') {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid optional flag for provider ${r.provider}.`,
+        { suggestion: 'Pass a boolean value for optional or omit it.' },
+        { provider: r.provider },
+      );
+    }
     if (r.via !== undefined && !VALID_VIAS.has(r.via)) {
       throw new CredentialError(
         'credential_invalid_requirement',
@@ -593,11 +617,29 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
 }
 
 function accountFor(req: CredentialRequirement, ctx?: CredentialReadinessContext): string {
-  const raw = ctx?.accountByProvider?.[req.provider];
-  if (typeof raw === 'string' && raw.trim() && !looksLikeSecret(raw)) {
-    return raw.replace(CONTROL_CHARS_RE, '').trim();
+  if (!ctx?.accountByProvider || !Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider)) {
+    return 'default';
   }
-  return 'default';
+  const raw = ctx.accountByProvider[req.provider];
+  if (raw === undefined) return 'default';
+  if (typeof raw !== 'string' || looksLikeSecret(raw)) {
+    throw new CredentialError(
+      'credential_invalid_requirement',
+      `Invalid account selector for provider ${req.provider}.`,
+      { suggestion: 'Pass a non-secret, non-empty account identifier in accountByProvider.' },
+      { provider: req.provider },
+    );
+  }
+  const cleaned = raw.replace(CONTROL_CHARS_RE, '').trim();
+  if (!cleaned || looksLikeSecret(cleaned)) {
+    throw new CredentialError(
+      'credential_invalid_requirement',
+      `Invalid account selector for provider ${req.provider}.`,
+      { suggestion: 'Pass a non-secret, non-empty account identifier in accountByProvider.' },
+      { provider: req.provider },
+    );
+  }
+  return cleaned;
 }
 
 function hasEnvValue(env: Record<string, string | undefined>, name: string): boolean {
@@ -770,15 +812,24 @@ function defaultCliExec(
   });
 }
 
-function normalizeStatusEntries(payload: GBrainCredsStatusPayload): GBrainCredsStatusEntry[] {
+function normalizeStatusEntries(
+  payload: GBrainCredsStatusPayload,
+): { entries: GBrainCredsStatusEntry[]; malformed: boolean } {
   const raw = payload.credentials;
-  if (!raw) return [];
+  if (!raw) return { entries: [], malformed: true };
   const list = Array.isArray(raw) ? raw : Object.values(raw);
   const safe: GBrainCredsStatusEntry[] = [];
+  let malformed = false;
   for (const entry of list) {
-    if (!isRecord(entry)) continue;
+    if (!isRecord(entry)) {
+      malformed = true;
+      continue;
+    }
     const provider = typeof entry.provider === 'string' && PROVIDER_SLUG_RE.test(entry.provider) ? entry.provider : null;
-    if (!provider) continue;
+    if (!provider) {
+      malformed = true;
+      continue;
+    }
     const account =
       typeof entry.account === 'string' && entry.account.trim() && !looksLikeSecret(entry.account)
         ? entry.account.replace(CONTROL_CHARS_RE, '').trim()
@@ -809,7 +860,7 @@ function normalizeStatusEntries(payload: GBrainCredsStatusPayload): GBrainCredsS
       ...(readiness ? { readiness } : {}),
     });
   }
-  return safe;
+  return { entries: safe, malformed };
 }
 
 /**
@@ -922,7 +973,10 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       return unavailable('gbrain creds status reported incomplete or non-authoritative state');
     }
 
-    const entries = normalizeStatusEntries(payload);
+    const { entries, malformed } = normalizeStatusEntries(payload);
+    if (malformed) {
+      return unavailable('gbrain creds status contained malformed credential records');
+    }
     const byId = new Map(entries.map((e) => [e.id, e]));
     const byProvider = new Map<string, GBrainCredsStatusEntry[]>();
     for (const entry of entries) {
@@ -1183,11 +1237,18 @@ export class CompositeCredentialProvider implements CredentialProvider {
     const causes: string[] = [];
     let authoritative = true;
 
+    const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => ({
+      ...item,
+      optional: Boolean(req.optional),
+      ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+      ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
+    });
+
     if (directReqs.length > 0) {
       if (directSettled.status === 'fulfilled' && itemsMatchReqs(directSettled.value, directReqs)) {
         const directReport = directSettled.value;
         directIdx.forEach((origIdx, i) => {
-          items[origIdx] = directReport.items[i]!;
+          items[origIdx] = bindReqMeta(directReport.items[i]!, directReqs[i]!);
         });
         authoritative = authoritative && directReport.authoritative;
         if (directReport.cause) causes.push(directReport.cause);
@@ -1206,7 +1267,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
       if (connectorSettled.status === 'fulfilled' && itemsMatchReqs(connectorSettled.value, connectorReqs)) {
         const connectorReport = connectorSettled.value;
         connectorIdx.forEach((origIdx, i) => {
-          items[origIdx] = connectorReport.items[i]!;
+          items[origIdx] = bindReqMeta(connectorReport.items[i]!, connectorReqs[i]!);
         });
         authoritative = authoritative && connectorReport.authoritative;
         if (connectorReport.cause) causes.push(connectorReport.cause);

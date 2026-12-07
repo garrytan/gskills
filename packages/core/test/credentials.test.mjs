@@ -690,4 +690,75 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
   assert.equal(wrongRes.items[0].readiness, 'ready');
   assert.equal(wrongRes.items[1].readiness, 'backend_unavailable');
   assert.equal(wrongRes.authoritative, false);
+
+  // Explicit secret-like account selector rejects instead of silently resolving 'default'
+  await assert.rejects(
+    new EnvCredentialProvider({ env: { EXA_API_KEY: 'ok' } }).checkReadiness(
+      [{ provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, env_fallback: 'EXA_API_KEY' }],
+      { accountByProvider: { exa: secretKey } },
+    ),
+    (err) => err instanceof CredentialError && !err.message.includes(secretKey),
+  );
+
+  // Non-boolean optional ("false") rejects instead of coercing to true
+  await assert.rejects(
+    new EnvCredentialProvider({ env: {} }).checkReadiness([
+      { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, optional: 'false', env_fallback: 'EXA_API_KEY' },
+    ]),
+    (err) => err instanceof CredentialError && err.code === 'credential_invalid_requirement',
+  );
+
+  // Quoted password and JSON access_token are scrubbed globally
+  const quoted = scrubCredentialCause('error password="my-secret-pw" {"access_token": "tok-xyz-123"}');
+  assert.equal(quoted.includes('my-secret-pw'), false);
+  assert.equal(quoted.includes('tok-xyz-123'), false);
+
+  // Malformed null record in GBrain payload returns backend_unavailable (not confirmed missing)
+  const malformedProv = new GBrainCliCredentialProvider({
+    exec: async () => ({ stdout: JSON.stringify({ ok: true, credentials: [null] }), stderr: '' }),
+  });
+  const malformedRes = await malformedProv.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(malformedRes.authoritative, false);
+  assert.equal(malformedRes.readiness, 'backend_unavailable');
+
+  // Unclosed opening frontmatter fence within bounded read fails closed on modelInvocable & eligible
+  const unclosedDoc = parseSkillDoc('---\nname: big\ndisable-model-invocation: true\n' + 'x'.repeat(100));
+  assert.equal(unclosedDoc.modelInvocable, false);
+  assert.equal(unclosedDoc.eligible, false);
+
+  // CompositeCredentialProvider enforces requirement's any_of_min even if child provider omits it
+  const minStripChild = {
+    name: 'minimal-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'minimal-child',
+        authoritative: true,
+        readiness: 'missing',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        items: reqs.map((r, idx) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: [...r.scopes],
+          mutating: r.mutating,
+          offline_capable: r.offline_capable,
+          optional: false,
+          via: r.via ?? 'direct',
+          readiness: idx === 0 ? 'ready' : 'missing',
+          location: idx === 0 ? 'gateway' : 'none',
+          checked_at: '2026-12-07T00:00:00.000Z',
+        })),
+      };
+    },
+  };
+  const compMin = new CompositeCredentialProvider({ directProvider: minStripChild });
+  const compMinRes = await compMin.checkReadiness([
+    { provider: 'anthropic', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm_model', any_of_min: 2, env_fallback: 'ANTHROPIC_API_KEY' },
+    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm_model', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+  ]);
+  assert.equal(compMinRes.readiness, 'missing');
 });

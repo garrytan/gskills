@@ -49,10 +49,10 @@ export function lineOf(text, index) {
 // (64 KiB cap, depth <= 8, aliases rejected). Supports scalars, block scalars,
 // lists, and nested mappings such as credentials[].
 export function parseFrontmatter(text) {
-  if (!text.startsWith("---\n") && !text.startsWith("---\r\n")) return { error: "the file does not start with a --- line", line: 1 };
   const lines = text.split(/\r?\n/);
+  if (!/^---[ \t]*$/.test(lines[0] || "")) return { error: "the file does not start with a --- line", line: 1 };
   let end = -1;
-  for (let i = 1; i < lines.length; i++) if (lines[i] === "---") { end = i; break; }
+  for (let i = 1; i < lines.length; i++) if (/^---[ \t]*$/.test(lines[i])) { end = i; break; }
   if (end < 0) return { error: "the frontmatter has no closing --- line", line: 1 };
 
   const lineOfKey = {};
