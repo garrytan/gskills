@@ -81,8 +81,9 @@ For each candidate, decide:
 
 ## 3. Propose the page changes, write them on a yes
 
-Show the missing action items and decisions as one short list and ask once
-("Add these to the meeting page?"). Ask rather than write. Saving to the brain
+Show the missing action items, decisions, and any proposed frontmatter or
+structured attendee-link repairs as one short list and ask once ("Apply these
+updates to the meeting page?"). Ask rather than write. Saving to the brain
 can cost money. GBrain's fact extraction is on by default: when GBrain has a
 key for a chat model (Anthropic, OpenAI or a provider you set up), each page
 you write or change can start a paid model call that reads the new text.
@@ -96,14 +97,15 @@ On yes:
   if absent), each with the transcript line it came from. Never rewrite items
   already there; if one conflicts with the transcript, add a note under it.
 - Add agreed decisions to `## Key Decisions` the same way.
-- Preserve or repair structured attendee metadata on the meeting page: ensure
-  frontmatter has `type: meeting` (with optional `subtype: transcript` on
-  transcript pages) and `attendees:` as a YAML list of wikilinks
-  (`- "[[people/alice-example]]"`), and keep any `## Attendees` /
-  `## Participants` bullets (`- [[people/alice-example]]`) or inline
+- Only if attendee or frontmatter repairs were included in the approved
+  proposal above, update the meeting page's frontmatter to `type: meeting` with
+  `attendees:` as a YAML list of wikilinks (`- "[[people/alice-example]]"`) and
+  keep any `## Attendees` / `## Participants` bullets
+  (`- [[people/alice-example]]`) or inline
   `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line
   link-only with no trailing parentheticals or roles (put roles and context in
-  a separate section or table so GBrain captures every `attended` edge).
+  a separate section or table so GBrain captures every `attended` edge);
+  otherwise leave existing attendance metadata untouched.
 - One timeline entry on the meeting page, "follow-ups extracted", only when
   something was added; a second pass over the same meeting adds no entry.
 

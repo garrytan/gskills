@@ -61,6 +61,35 @@ function validateTypeValue(out, rel, line, raw) {
   return { isMeeting };
 }
 
+function parseYamlItem(raw) {
+  const s = raw.trim();
+  if (!s || s.startsWith("#")) return null;
+  const dbl = /^"((?:\\.|[^"\\])*)"(?:\s+#.*)?$/.exec(s);
+  if (dbl) return { raw: s, quoted: true, value: dbl[1].replace(/\\(["\\])/g, "$1").trim() };
+  const sgl = /^'((?:''|[^'])*)'(?:\s+#.*)?$/.exec(s);
+  if (sgl) return { raw: s, quoted: true, value: sgl[1].replace(/''/g, "'").trim() };
+  return { raw: s, quoted: false, value: s.replace(/\s+#.*$/, "").trim() };
+}
+
+function splitFlowList(inner) {
+  const parts = [];
+  let cur = "", quote = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === "\\" && i + 1 < inner.length) { cur += inner[++i]; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === ",") { parts.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts;
+}
+
 function parseTemplateFrontmatter(fmLines) {
   const keys = new Map();
   for (let i = 0; i < fmLines.length; i++) {
@@ -70,23 +99,30 @@ function parseTemplateFrontmatter(fmLines) {
     const key = kv[1];
     const rawRest = (kv[2] ?? "").trim();
     const rest = rawRest.startsWith("#") ? "" : rawRest;
+    let kind = "empty";
     const items = [];
     if (rest.startsWith("[")) {
-      const bracketEnd = rest.lastIndexOf("]");
-      const inner = bracketEnd > 0 ? rest.slice(1, bracketEnd) : rest.slice(1);
-      for (const part of inner.split(",")) {
-        const v = stripCommentAndQuotes(part);
-        if (v) items.push(v);
+      kind = "flow";
+      const withoutComment = rest.replace(/\s+#[^"'\]]*$/, "").trim();
+      const closed = withoutComment.endsWith("]");
+      const inner = closed ? withoutComment.slice(1, -1) : withoutComment.slice(1);
+      for (const part of splitFlowList(inner)) {
+        const parsed = parseYamlItem(part);
+        if (parsed && parsed.value) items.push(parsed);
       }
-    } else if (!rest) {
+      if (!closed) kind = "malformed";
+    } else if (rest) {
+      kind = "scalar";
+    } else {
       let j = i + 1;
       while (j < fmLines.length) {
         const sub = fmLines[j].text;
-        if (!sub.trim() || /^\s+#/.test(sub)) { j++; continue; }
-        const item = /^\s+-\s+(.*)$/.exec(sub);
+        if (!sub.trim() || /^\s*#/.test(sub)) { j++; continue; }
+        const item = /^\s*-\s+(.*)$/.exec(sub);
         if (item) {
-          const v = stripCommentAndQuotes(item[1]);
-          if (v) items.push(v);
+          kind = "block";
+          const parsed = parseYamlItem(item[1]);
+          if (parsed && parsed.value) items.push(parsed);
           j++;
           continue;
         }
@@ -94,7 +130,7 @@ function parseTemplateFrontmatter(fmLines) {
         break;
       }
     }
-    keys.set(key, { line: n, raw: rest, items });
+    keys.set(key, { line: n, raw: rest, kind, items });
   }
   return keys;
 }
@@ -134,20 +170,32 @@ function checkMeetingTemplateBody(out, rel, bodyLines) {
   }
 }
 
-function inspectFence(out, rel, fenceLines) {
+const PAGE_FRONTMATTER_HINTS = ["title", "subtype", "attendees", "date", "tags", "visibility", "sensitivity", "source_url", "source_slug", "facts_backstop"];
+
+function inspectFence(out, rel, fenceLines, fenceLang) {
   let isMeeting = false;
   let meetingLine = 0;
   let i = 0;
   while (i < fenceLines.length && !fenceLines[i].text.trim()) i++;
-  if (i >= fenceLines.length || fenceLines[i].text.trim() !== "---") return { isMeeting, meetingLine };
-  const start = i + 1;
-  let end = start;
-  while (end < fenceLines.length && fenceLines[end].text.trim() !== "---") end++;
-  const fmLines = fenceLines.slice(start, end);
-  const bodyLines = end < fenceLines.length ? fenceLines.slice(end + 1) : [];
+  if (i >= fenceLines.length) return { isMeeting, meetingLine };
+  let fmLines, bodyLines;
+  if (fenceLines[i].text.trim() === "---") {
+    const start = i + 1;
+    let end = start;
+    while (end < fenceLines.length && fenceLines[end].text.trim() !== "---") end++;
+    fmLines = fenceLines.slice(start, end);
+    bodyLines = end < fenceLines.length ? fenceLines.slice(end + 1) : [];
+  } else if (fenceLang === "yaml" || fenceLang === "yml") {
+    fmLines = fenceLines.slice(i);
+    bodyLines = [];
+  } else {
+    return { isMeeting, meetingLine };
+  }
   const keys = parseTemplateFrontmatter(fmLines);
   // Skip YAML examples of SKILL.md frontmatter itself.
   if (keys.has("name") && (keys.has("description") || keys.has("triggers"))) return { isMeeting, meetingLine };
+  // For yaml/yml fences without --- delimiters, require another page frontmatter key beside type: to avoid non-page config snippets.
+  if (fenceLines[i].text.trim() !== "---" && !PAGE_FRONTMATTER_HINTS.some((k) => keys.has(k))) return { isMeeting, meetingLine };
   if (keys.has("type")) {
     const entry = keys.get("type");
     const res = validateTypeValue(out, rel, entry.line, entry.raw);
@@ -157,11 +205,17 @@ function inspectFence(out, rel, fenceLines) {
       const att = keys.get("attendees");
       if (!att) {
         out.push(finding(id, rel, entry.line, "type: meeting frontmatter template must include attendees: as a YAML list of [[people/<slug>]] wikilinks"));
+      } else if (att.kind !== "flow" && att.kind !== "block") {
+        out.push(finding(id, rel, att.line, "type: meeting frontmatter attendees: must be a YAML sequence of quoted [[people/<slug>]] strings, not a scalar (e.g. - \"[[people/alice-example]]\")"));
       } else {
-        const allValues = att.items.length ? att.items : (att.raw && !att.raw.startsWith("[") ? [stripCommentAndQuotes(att.raw)] : []);
-        const valid = allValues.length > 0 && allValues.every((v) => WIKI_PERSON_ONLY.test(v) || PLACEHOLDER.test(v));
-        if (!valid) {
-          out.push(finding(id, rel, att.line, "type: meeting frontmatter attendees: must be a non-empty list of bare [[people/<slug>]] wikilinks (e.g. - \"[[people/alice-example]]\")"));
+        const unquotedWiki = att.items.find((it) => !it.quoted && it.raw.startsWith("[["));
+        if (unquotedWiki) {
+          out.push(finding(id, rel, att.line, "type: meeting frontmatter attendees: wikilinks must be quoted YAML strings (e.g. - \"[[people/alice-example]]\") so YAML does not parse [[...]] as a nested list"));
+        } else {
+          const valid = att.items.length > 0 && att.items.every((it) => WIKI_PERSON_ONLY.test(it.value) || PLACEHOLDER.test(it.value));
+          if (!valid) {
+            out.push(finding(id, rel, att.line, "type: meeting frontmatter attendees: must be a non-empty list of bare [[people/<slug>]] wikilinks (e.g. - \"[[people/alice-example]]\")"));
+          }
         }
       }
       checkMeetingTemplateBody(out, rel, bodyLines);
@@ -174,9 +228,11 @@ function inspectMarkdownFile(out, rel, text, skipOwnFrontmatter) {
   const lines = text.split(/\r?\n/);
   let i = 0;
   if (skipOwnFrontmatter && lines[0]?.trim() === "---") {
-    i = 1;
-    while (i < lines.length && lines[i].trim() !== "---") i++;
-    i++;
+    let end = -1;
+    for (let k = 1; k < lines.length; k++) {
+      if (lines[k].trim() === "---") { end = k; break; }
+    }
+    i = end > 0 ? end + 1 : 1;
   }
   let isMeeting = false;
   let meetingLine = 0;
@@ -198,7 +254,7 @@ function inspectMarkdownFile(out, rel, text, skipOwnFrontmatter) {
       const close = new RegExp("^\\s*" + fence.ch + "{" + fence.len + ",}\\s*$");
       if (close.test(line)) {
         if (PAGE_FENCE_LANGS.has(fence.lang)) {
-          const r = inspectFence(out, rel, fenceLines);
+          const r = inspectFence(out, rel, fenceLines, fence.lang);
           if (r.isMeeting) { isMeeting = true; if (!meetingLine) meetingLine = r.meetingLine; }
         }
         fence = null;
@@ -209,7 +265,7 @@ function inspectMarkdownFile(out, rel, text, skipOwnFrontmatter) {
     }
   }
   if (fence && PAGE_FENCE_LANGS.has(fence.lang)) {
-    const r = inspectFence(out, rel, fenceLines);
+    const r = inspectFence(out, rel, fenceLines, fence.lang);
     if (r.isMeeting) { isMeeting = true; if (!meetingLine) meetingLine = r.meetingLine; }
   }
 
@@ -262,7 +318,7 @@ export function run(ctx) {
     }
 
     if (createsMeetings) {
-      const hasAttendeesKey = /\battendees:/i.test(combinedText);
+      const hasAttendeesKey = /(?:^|\n)\s*attendees:\s*(?:\n|$|\[)|`attendees:`/m.test(combinedText);
       const hasPeopleWikilink = WIKI_PERSON.test(combinedText);
       if (!hasAttendeesKey || !hasPeopleWikilink) {
         out.push(finding(id, skillPath, meetingLine, "meeting skill must document structured attendees: frontmatter wikilinks (e.g. - \"[[people/alice-example]]\") so GBrain captures attended edges"));

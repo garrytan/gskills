@@ -100,12 +100,15 @@ Before quoting anyone:
 Save the full timestamped transcript as its own page or file, then write any
 summary on top of it, so every quote can be traced to a timestamp.
 
-- **Meeting transcripts:** when saving a meeting transcript to GBrain, use
-  canonical `type: meeting`, `subtype: transcript`, and `attendees:` as a YAML
-  list of wikilinks (`- "[[people/alice-example]]"`). In the body, list
-  attendees under `## Attendees` (or `## Participants`) as link-only bullets
-  (`- [[people/alice-example]]`) or an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
-  line — never add trailing parentheticals or roles on the link line (put
+- **Meeting transcripts:** save the raw timestamped transcript sidecar as
+  canonical `type: source`, `subtype: transcript` (at
+  `sources/meetings/YYYY-MM-DD-<slug>-transcript`, matching `meeting-ingestion`)
+  so raw recordings stay separate from scored meeting pages. When you then
+  create or update the synthesized meeting page itself on top of the transcript,
+  give that meeting page `type: meeting` with `attendees:` as a YAML list of
+  wikilinks (`- "[[people/alice-example]]"`) and link-only `## Attendees`
+  bullets (`- [[people/alice-example]]`) or an inline
+  `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line (put
   speaker mappings and roles in a separate section so GBrain captures every
   `attended` edge).
 - **Podcasts, talks, lectures, and public interviews:** hand the transcript to

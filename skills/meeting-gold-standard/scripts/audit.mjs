@@ -56,30 +56,104 @@ export function audit(md, { transcriptText = null } = {}) {
   const statedLine = body.find((l) => /^(\*\*)?Attendees:(\*\*)?/i.test(l.text));
   const lineItems = statedLine ? statedLine.text.replace(/^(\*\*)?Attendees:(\*\*)?/i, "").split(",").map((x) => x.trim()).filter(Boolean) : [];
   const attendeeSec = find(/^(attendees|participants)$/i);
-  const secBullets = attendeeSec ? attendeeSec.lines.filter((l) => /^\s*[-*]\s+\S/.test(l.text)).map((l) => ({ n: l.n, raw: l.text.replace(/^\s*[-*]\s+/, "").trim() })) : [];
-  const LINK_ONLY = /^(?:\[\[people\/[^\]|]+(?:\|[^\]]+)?\]\]|\[[^\]]+\]\((?:\.\.\/)*people\/[^)]+\))$/i;
-  const HAS_LINK = /(?:\[\[people\/[^\]|]+(?:\|[^\]]+)?\]\]|\[[^\]]+\]\((?:\.\.\/)*people\/[^)]+\))/i;
-  for (const item of lineItems) if (HAS_LINK.test(item) && !LINK_ONLY.test(item)) warnings.push({ code: "attendee_line_trailing_text", line: statedLine.n, detail: "attendee line has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + item });
-  for (const b of secBullets) if (HAS_LINK.test(b.raw) && !LINK_ONLY.test(b.raw)) warnings.push({ code: "attendee_line_trailing_text", line: b.n, detail: "attendee bullet has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + b.raw });
-  const fmAttendees = Array.isArray(fm.attendees) ? fm.attendees : [];
-  const attendees = [...fmAttendees, ...lineItems, ...secBullets.map((b) => b.raw)];
-  const nameOf = (a) => {
-    const link = /\[([^\]]+)\]\([^)]*\)/.exec(a) ?? /\[\[[^\]|]*\|([^\]]+)\]\]/.exec(a);
-    if (link) return link[1].trim();
-    const wiki = /\[\[([^\]]+)\]\]/.exec(a);
-    if (wiki) return fromSlug(wiki[1]);
-    return /^people\//.test(a) ? fromSlug(a) : a.replace(/<[^>]*>/g, "").trim();
+  const secBullets = attendeeSec ? attendeeSec.lines.filter((l) => /^[-*]\s+\S/.test(l.text)).map((l) => ({ n: l.n, raw: l.text.replace(/^[-*]\s+/, "").trim() })) : [];
+  const normSlug = (s) => s.replace(/^(?:\.\.\/)+/, "").replace(/\.md$/i, "").trim().toLowerCase();
+  const cleanPlainName = (s) => s
+    .replace(/<[^>]*>/g, "")
+    .replace(/\*\*|__|[*_]/g, "")
+    .replace(/\s*(?:[\u2014\u2013]|\s-\s|\().*$/, "")
+    .replace(/^(?:dr|mr|mrs|ms|prof)\.\s+/i, "")
+    .trim();
+  const parseAttendee = (raw) => {
+    const trimmed = raw.trim();
+    const exactWiki = /^\[\[(people\/[^\]|]+?)(?:\|([^\]]+))?\]\]$/i.exec(trimmed);
+    if (exactWiki) {
+      const targetSlug = normSlug(exactWiki[1]);
+      return { raw: trimmed, targetSlug, label: (exactWiki[2] ?? fromSlug(targetSlug)).trim(), linked: true, trailingText: false };
+    }
+    const exactMd = /^\[([^\]]+)\]\((?:\.\.\/)*(people\/[^)]+)\)$/i.exec(trimmed);
+    if (exactMd) {
+      const targetSlug = normSlug(exactMd[2]);
+      return { raw: trimmed, targetSlug, label: exactMd[1].trim(), linked: true, trailingText: false };
+    }
+    const anyWiki = /\[\[(people\/[^\]|]+?)(?:\|([^\]]+))?\]\]/i.exec(trimmed);
+    if (anyWiki) {
+      const targetSlug = normSlug(anyWiki[1]);
+      return { raw: trimmed, targetSlug, label: (anyWiki[2] ?? fromSlug(targetSlug)).trim(), linked: false, trailingText: true };
+    }
+    const anyMd = /\[([^\]]+)\]\((?:\.\.\/)*(people\/[^)]+)\)/i.exec(trimmed);
+    if (anyMd) {
+      const targetSlug = normSlug(anyMd[2]);
+      return { raw: trimmed, targetSlug, label: anyMd[1].trim(), linked: false, trailingText: true };
+    }
+    const otherLink = /^\[([^\]]+)\]\([^)]*\)$/.exec(trimmed) ?? /^\[\[[^\]|]*\|([^\]]+)\]\]$/.exec(trimmed);
+    if (otherLink) return { raw: trimmed, targetSlug: null, label: otherLink[1].trim(), linked: false, trailingText: false };
+    if (/^people\/[a-z0-9._-]+(?:\.md)?$/i.test(trimmed)) {
+      const targetSlug = normSlug(trimmed);
+      return { raw: trimmed, targetSlug, label: fromSlug(targetSlug), linked: false, trailingText: false };
+    }
+    return { raw: trimmed, targetSlug: null, label: cleanPlainName(trimmed), linked: false, trailingText: false };
   };
-  const seen = new Set();
-  const names = attendees.map(nameOf).filter((a) => a && !a.includes("@") && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
-  if (attendees.length) score += 5; else warnings.push({ code: "no_attendees", line: 1, detail: "no attendees listed" });
+  const fmAttendees = Array.isArray(fm.attendees) ? fm.attendees : [];
+  const fmParsed = fmAttendees.map((raw) => ({ ...parseAttendee(raw), line: 1, source: "frontmatter" }));
+  const bodyParsed = [
+    ...lineItems.map((raw) => ({ ...parseAttendee(raw), line: statedLine.n, source: "inline" })),
+    ...secBullets.map((b) => ({ ...parseAttendee(b.raw), line: b.n, source: "section" })),
+  ];
+  for (const a of [...fmParsed, ...bodyParsed]) {
+    if (a.trailingText) {
+      const kind = a.source === "frontmatter" ? "frontmatter attendee item" : a.source === "section" ? "attendee bullet" : "attendee line";
+      warnings.push({ code: "attendee_line_trailing_text", line: a.line, detail: kind + " has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + a.raw });
+    }
+  }
+  const sameAttendee = (a, b) => {
+    if (a.targetSlug && b.targetSlug) return a.targetSlug === b.targetSlug;
+    const al = a.label.toLowerCase(), bl = b.label.toLowerCase();
+    if (al && bl && al === bl) return true;
+    if (a.targetSlug && bl && fromSlug(a.targetSlug).toLowerCase() === bl) return true;
+    if (b.targetSlug && al && fromSlug(b.targetSlug).toLowerCase() === al) return true;
+    return false;
+  };
+  if (fmParsed.length && bodyParsed.length) {
+    const onlyInFm = fmParsed.filter((a) => !bodyParsed.some((b) => sameAttendee(a, b)));
+    const onlyInBody = bodyParsed.filter((b) => !fmParsed.some((a) => sameAttendee(a, b)));
+    if (onlyInFm.length || onlyInBody.length) {
+      const parts = [];
+      if (onlyInFm.length) parts.push("only in frontmatter: " + onlyInFm.map((x) => x.targetSlug ?? x.label).join(", "));
+      if (onlyInBody.length) parts.push("only in body: " + onlyInBody.map((x) => x.targetSlug ?? x.label).join(", "));
+      blocking.push({ code: "attendees_mismatch", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "frontmatter attendees and body attendees disagree (" + parts.join("; ") + ")" });
+    }
+  }
+  const allParsed = [...fmParsed, ...bodyParsed];
+  const entries = [];
+  for (const item of allParsed) {
+    if (!item.label || item.label.includes("@")) continue;
+    const existing = entries.find((e) => sameAttendee(e, item));
+    if (existing) {
+      if (item.linked) existing.linked = true;
+      if (!existing.targetSlug && item.targetSlug) existing.targetSlug = item.targetSlug;
+      if (item.linked && existing.label === fromSlug(existing.targetSlug ?? "") && item.label) existing.label = item.label;
+    } else {
+      entries.push({ targetSlug: item.targetSlug, label: item.label, linked: item.linked, line: item.line });
+    }
+  }
+  const names = entries.map((e) => e.label);
+  if (allParsed.length) score += 5; else warnings.push({ code: "no_attendees", line: 1, detail: "no attendees listed" });
 
   const text = body.map((l) => l.text).join("\n");
-  const linkSource = text + "\n" + fmAttendees.filter((a) => /\[\[people\//i.test(a)).join("\n");
-  const linked = names.filter((n) => new RegExp("\\[\\[people/[^\\]]*\\]\\]|\\]\\((\\.\\./)*people/", "i").test(linkSource) && (linkSource.toLowerCase().includes("people/" + n.toLowerCase().replace(/[^a-z0-9]+/g, "-")) || new RegExp("\\[" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\]\\(", "i").test(linkSource)));
-  if (names.length) {
-    score += Math.round((linked.length / names.length) * 20);
-    for (const n of names.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "attendee has no link to a people page: " + n });
+  const bodyLinked = (entry) => {
+    const slug = entry.targetSlug ?? ("people/" + entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    const escSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escLabel = entry.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("\\[\\[" + escSlug + "(?:\\|[^\\]]+)?\\]\\]", "i").test(text)
+      || new RegExp("\\]\\((?:\\.\\./)*" + escSlug + "(?:\\.md)?\\)", "i").test(text)
+      || new RegExp("\\[" + escLabel + "\\]\\((?:\\.\\./)*people/[^)]+\\)", "i").test(text)
+      || new RegExp("\\[\\[people/[^\\]|]+\\|" + escLabel + "\\]\\]", "i").test(text);
+  };
+  const linked = entries.filter((e) => e.linked || bodyLinked(e));
+  if (entries.length) {
+    score += Math.round((linked.length / entries.length) * 20);
+    for (const e of entries.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "attendee has no link to a people page: " + e.label });
   } else score += 20;
 
   const summary = sections[0].lines.some((l) => l.text.trim() && !/^#|^(\*\*)?(date|attendees|organizer|duration):/i.test(l.text)) || !!find(/summary|overview|tl;?dr/i);

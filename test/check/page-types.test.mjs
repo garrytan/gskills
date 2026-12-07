@@ -211,4 +211,55 @@ describe("page-types rule", () => {
     expect(byPath.get("skills/dirty-bullet/SKILL.md")?.some((m) => m.includes("trailing text or roles"))).toBe(true);
     expect(byPath.get("skills/dirty-inline/SKILL.md")?.some((m) => m.includes("trailing text or roles"))).toBe(true);
   });
+
+  test("validates YAML attendees sequence shape, unquoted wikilinks, yaml fences without ---, unclosed frontmatter, and bold prose", () => {
+    const ok = run({
+      "skills/unindented-seq/SKILL.md": mdSkill("unindented-seq", [
+        "```markdown",
+        "---",
+        "type: meeting",
+        "attendees:",
+        '- "[[people/alice-example]]"',
+        "---",
+        "```",
+      ].join("\n")),
+    }, "page-types");
+    expect(ok).toEqual([]);
+
+    const bad = run({
+      "skills/scalar-att/SKILL.md": mdSkill("scalar-att", [
+        "```markdown",
+        "---",
+        "type: meeting",
+        'attendees: "[[people/alice-example]]"',
+        "---",
+        "```",
+      ].join("\n")),
+      "skills/unquoted-wiki/SKILL.md": mdSkill("unquoted-wiki", [
+        "```markdown",
+        "---",
+        "type: meeting",
+        "attendees:",
+        "  - [[people/alice-example]]",
+        "---",
+        "```",
+      ].join("\n")),
+      "skills/yaml-no-delims/SKILL.md": mdSkill("yaml-no-delims", [
+        "```yaml",
+        "title: Bad example",
+        "type: idea",
+        "```",
+      ].join("\n")),
+      "skills/unclosed-fm/SKILL.md": "---\nname: unclosed-fm\n\nSave with `type: idea`.\n",
+      "skills/prose-bold-only/SKILL.md": mdSkill("prose-bold-only", "Save `type: meeting` with **Attendees:** [[people/alice-example]]."),
+    }, "page-types");
+
+    const byPath = new Map();
+    for (const x of bad) byPath.set(x.path, (byPath.get(x.path) ?? []).concat(x.message));
+    expect(byPath.get("skills/scalar-att/SKILL.md")?.some((m) => m.includes("not a scalar"))).toBe(true);
+    expect(byPath.get("skills/unquoted-wiki/SKILL.md")?.some((m) => m.includes("quoted YAML strings"))).toBe(true);
+    expect(byPath.get("skills/yaml-no-delims/SKILL.md")?.some((m) => m.includes("non-canonical type"))).toBe(true);
+    expect(byPath.get("skills/unclosed-fm/SKILL.md")?.some((m) => m.includes("non-canonical type"))).toBe(true);
+    expect(byPath.get("skills/prose-bold-only/SKILL.md")?.some((m) => m.includes("structured attendees:"))).toBe(true);
+  });
 });

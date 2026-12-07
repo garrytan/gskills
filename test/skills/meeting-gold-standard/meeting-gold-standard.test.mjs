@@ -154,4 +154,64 @@ attendees:
     const dirtyInline = inlineOnly.replace("**Attendees:** [[people/alice-example]], [[people/bob-example]]", "**Attendees:** [[people/alice-example]] (Host), [[people/bob-example]]");
     expect(audit(dirtyInline).warnings.map((w) => w.code)).toContain("attendee_line_trailing_text");
   });
+
+  test("blocks contradictory frontmatter vs body attendees, validates complete YAML items and aliases, and handles bold bullets cleanly", () => {
+    const base = `---
+type: meeting
+title: Quarterly roadmap review
+date: 2026-04-02
+attendees:
+  - "[[people/alice-example]]"
+  - "[[people/bob-example]]"
+---
+# Quarterly roadmap review
+
+## Attendees
+- [[people/alice-example]]
+- [[people/bob-example]]
+
+## Summary
+- Aligned on Q2 release dates.
+
+## Key Decisions
+- Ship v2 on May 1.
+
+## Action Items
+- [ ] Alice publishes the release checklist by Friday
+
+## Transcript
+**Alice Example** (00:00:05): Let's ship v2 on May 1.
+**Bob Example** (00:00:18): Agreed, send over the checklist by Friday.
+`;
+
+    // Contradictory FM vs body roster blocks.
+    const contradicted = base.replace('- "[[people/bob-example]]"', '- "[[people/charlie-example]]"');
+    const cRes = audit(contradicted);
+    expect(cRes.passed).toBe(false);
+    expect(cRes.blocking.map((b) => b.code)).toContain("attendees_mismatch");
+
+    // Frontmatter-only with trailing text is flagged and not treated as cleanly linked.
+    const fmOnly = base.replace("## Attendees\n- [[people/alice-example]]\n- [[people/bob-example]]\n\n", "");
+    const dirtyFm = fmOnly
+      .replace('- "[[people/alice-example]]"', '- "[[people/alice-example]] (host)"')
+      .replace('- "[[people/bob-example]]"', '- "[[people/bob-example]] (guest)"');
+    const dRes = audit(dirtyFm);
+    expect(dRes.score).toBeLessThan(100);
+    expect(dRes.warnings.map((w) => w.code)).toContain("attendee_line_trailing_text");
+    expect(dRes.warnings.map((w) => w.code)).toContain("attendee_unlinked");
+
+    // Valid aliased wikilinks in frontmatter-only pass with 100 and match speakers.
+    const aliasedFm = fmOnly
+      .replace('- "[[people/alice-example]]"', '- "[[people/ae|Alice Example]]"')
+      .replace('- "[[people/bob-example]]"', '- "[[people/be|Bob Example]]"');
+    expect(audit(aliasedFm)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    // Bold unlinked bullets and indented sub-bullets do not cause false speaker failures or ghost attendees.
+    const boldBullets = base
+      .replace('attendees:\n  - "[[people/alice-example]]"\n  - "[[people/bob-example]]"\n', "")
+      .replace("- [[people/alice-example]]\n- [[people/bob-example]]", "- **Alice Example** — CEO\n  - role: executive\n- Dr. Bob Example (CTO)");
+    const bRes = audit(boldBullets);
+    expect(bRes.blocking).toEqual([]);
+    expect(bRes.warnings.filter((w) => w.code === "attendee_unlinked")).toHaveLength(2);
+  });
 });
