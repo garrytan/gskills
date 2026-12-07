@@ -1,7 +1,7 @@
 {
   "skills": {
     "academic-verify": {
-      "brain_mode": "optional"
+      "brain_mode": "required"
     },
     "analysis-pdf-replication-appendix": {
       "brain_mode": "none"
@@ -166,7 +166,7 @@
       "brain_mode": "none"
     },
     "fact-check": {
-      "brain_mode": "optional"
+      "brain_mode": "required"
     },
     "fail-improve-loop": {
       "brain_mode": "none"
@@ -262,7 +262,7 @@
       "brain_mode": "optional"
     },
     "perplexity-research": {
-      "brain_mode": "optional"
+      "brain_mode": "required"
     },
     "phonetic-name-guard": {
       "brain_mode": "optional"

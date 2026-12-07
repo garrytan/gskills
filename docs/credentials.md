@@ -24,7 +24,8 @@ Every skill in `skills/*/SKILL.md` must declare a boolean `mutating:` field (whe
 | `offline_capable` | boolean | yes (strict) | Whether the credential authenticates a pure direct-HTTPS read-only lookup that does not require a host connector or shell tool. |
 | `optional` | boolean | no (default `false`) | When `true`, the skill still works in degraded or fallback mode without this credential. |
 | `via` | string | no (default `direct`) | How the credential is supplied: `direct` (or `env`) for an environment variable or host vault, `cli_auth` for CLI sign-in such as `gh auth`, or `gbrain_connector` for a linked GBrain connector. |
-| `any_of_group` | string | no | Group name for alternative providers. Readiness is satisfied when **any one** member of the group is `ready` (for example, `transcribe` accepts `assemblyai`, `deepgram`, or `groq`). |
+| `any_of_group` | string | no | Group name for alternative providers. Readiness is satisfied when at least `any_of_min` (default `1`) members of the group are `ready` (for example, `transcribe` accepts `assemblyai`, `deepgram`, or `groq`). |
+| `any_of_min` | integer | no (default `1`) | Optional minimum number of distinct `ready` providers required within an `any_of_group` (for example, `2` on cross-lab panels such as `hackathon-eval` and `cross-modal-eval`). Requires `any_of_group`. |
 | `env_fallback` | string \| null | conditional | Environment variable name checked by `EnvCredentialProvider`, or `null` when no env var applies (required for `via: gbrain_connector`). May be omitted **only** when the skill has a single provider and a single non-config secret var in `env:`; multi-provider skills must declare `env_fallback` explicitly on every entry. |
 
 ### Copy-paste examples
@@ -124,10 +125,10 @@ credentials:
 Whether a skill installs without a linked GBrain lives solely in [`brain-modes.json`](../brain-modes.json) (never in `SKILL.md`):
 
 - `"none"` (67 skills): never calls GBrain; installs standalone.
-- `"optional"` (20 skills): runs standalone without GBrain and automatically enriches or files results when a linked GBrain is present; installs standalone.
-- `"required"` (42 skills): depends on a linked GBrain database or connector; unlocks when you run `gskills link-brain`.
+- `"optional"` (17 skills): runs standalone without GBrain and automatically enriches or files results when a linked GBrain is present; installs standalone.
+- `"required"` (45 skills): depends on a linked GBrain database or connector; unlocks when you run `gskills link-brain`.
 
-Together, **87 of 129 skills** work standalone out of the box.
+Together, **84 of 129 skills** work standalone out of the box.
 
 ## Static validation and load checks
 

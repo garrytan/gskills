@@ -54,6 +54,7 @@ export interface CredentialRequirement {
   optional?: boolean;
   via?: CredentialVia;
   any_of_group?: string;
+  any_of_min?: number;
   env_fallback?: string | string[] | null;
 }
 
@@ -68,6 +69,7 @@ export interface CredentialGrantReadiness {
   optional: boolean;
   via: CredentialVia;
   any_of_group?: string;
+  any_of_min?: number;
   readiness: ReadinessState;
   location: CredentialLocation;
   checked_at: string;
@@ -126,6 +128,9 @@ const SECRET_PREFIX_RE = new RegExp(
     ')|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----',
 );
 
+const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
+const AUTH_SCHEME_RE = /(?:authorization\s*:\s*)?(?:bearer|basic|token)\s+[^\s'"\]);,}]+/gi;
+const INLINE_SECRET_KV_RE = /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\s*[:=]\s*[^\s'"\]);,}]+/gi;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Detect secret-like literal strings so they are refused in frontmatter and scrubbed from error causes. */
@@ -150,12 +155,16 @@ export function looksLikeSecret(value: string): boolean {
   return false;
 }
 
-function scrubText(raw: string): string {
+export function scrubCredentialCause(raw: string): string {
   const cleaned = String(raw ?? '').replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned
-    .replace(SECRET_PREFIX_RE, ' [REDACTED]')
+    .replace(AUTH_SCHEME_RE, '[REDACTED]')
+    .replace(INLINE_SECRET_KV_RE, '[REDACTED]')
+    .replace(SECRET_PREFIX_GLOBAL_RE, ' [REDACTED]')
     .replace(/\b[A-Za-z0-9+/=_-]{36,}\b/g, (tok) => (looksLikeSecret(tok) ? '[REDACTED]' : tok))
+    .replace(/\s+/g, ' ')
+    .trim()
     .slice(0, 240);
 }
 
@@ -174,6 +183,7 @@ const ALLOWED_CRED_KEYS = new Set([
   'optional',
   'via',
   'any_of_group',
+  'any_of_min',
   'env_fallback',
 ]);
 
@@ -295,6 +305,19 @@ export function parseCredentialRequirements(
       anyOfGroup = entry.any_of_group;
     }
 
+    let anyOfMin: number | undefined;
+    if (entry.any_of_min !== undefined && entry.any_of_min !== null) {
+      if (typeof entry.any_of_min !== 'number' || !Number.isInteger(entry.any_of_min) || entry.any_of_min < 1) {
+        problems.push(`${label}.any_of_min must be a positive integer`);
+        return;
+      }
+      if (!anyOfGroup) {
+        problems.push(`${label}.any_of_min requires any_of_group to be set`);
+        return;
+      }
+      anyOfMin = entry.any_of_min;
+    }
+
     let envFallback: string | string[] | null | undefined = undefined;
     if ('env_fallback' in entry) {
       const ef = entry.env_fallback;
@@ -349,9 +372,31 @@ export function parseCredentialRequirements(
       optional,
       via,
       ...(anyOfGroup ? { any_of_group: anyOfGroup } : {}),
+      ...(anyOfMin !== undefined ? { any_of_min: anyOfMin } : {}),
       ...(envFallback !== undefined ? { env_fallback: envFallback } : {}),
     });
   });
+
+  // Validate group-wide any_of_min consistency and bounds.
+  const groupMembers = new Map<string, CredentialRequirement[]>();
+  for (const c of credentials) {
+    if (!c.any_of_group) continue;
+    const list = groupMembers.get(c.any_of_group) ?? [];
+    list.push(c);
+    groupMembers.set(c.any_of_group, list);
+  }
+  for (const [group, members] of groupMembers.entries()) {
+    const mins = new Set(members.map((m) => m.any_of_min ?? 1));
+    if (mins.size > 1) {
+      problems.push(`credentials any_of_group ${JSON.stringify(group)} has conflicting any_of_min values`);
+    }
+    const maxMin = Math.max(...mins);
+    if (maxMin > members.length) {
+      problems.push(
+        `credentials any_of_group ${JSON.stringify(group)} requires any_of_min=${maxMin} but only declares ${members.length} provider(s)`,
+      );
+    }
+  }
 
   // Round-2 Amendment #5: implicit env_fallback is allowed only when unambiguous (single non-connector provider).
   const directEntries = credentials.filter((c) => c.via !== 'gbrain_connector');
@@ -385,34 +430,39 @@ function worstRequiredState(states: readonly ReadinessState[]): ReadinessState {
   return 'not_required';
 }
 
-function bestGroupState(states: readonly ReadinessState[]): ReadinessState {
-  if (states.includes('ready')) return 'ready';
-  if (states.includes('expired')) return 'expired';
-  if (states.includes('backend_unavailable')) return 'backend_unavailable';
-  if (states.includes('not_checked')) return 'not_checked';
+function groupState(states: readonly ReadinessState[], minReady: number): ReadinessState {
+  const readyCount = states.filter((s) => s === 'ready').length;
+  if (readyCount >= minReady) return 'ready';
+  const nonReady = states.filter((s) => s !== 'ready');
+  if (nonReady.includes('expired')) return 'expired';
+  if (nonReady.includes('backend_unavailable')) return 'backend_unavailable';
+  if (nonReady.includes('not_checked')) return 'not_checked';
   return 'missing';
 }
 
 /**
  * Aggregate per-requirement readiness items into one skill-level ReadinessState,
- * respecting `optional` items and `any_of_group` alternatives.
+ * respecting `optional` items, `any_of_group` alternatives, and `any_of_min` thresholds.
  */
 export function aggregateReadiness(items: readonly CredentialGrantReadiness[]): ReadinessState {
   const required = items.filter((item) => !item.optional);
   if (required.length === 0) return 'not_required';
   const units: ReadinessState[] = [];
-  const groups = new Map<string, ReadinessState[]>();
+  const groups = new Map<string, { states: ReadinessState[]; min: number }>();
   for (const item of required) {
     if (item.any_of_group) {
-      const list = groups.get(item.any_of_group) ?? [];
-      list.push(item.readiness);
-      groups.set(item.any_of_group, list);
+      const entry = groups.get(item.any_of_group) ?? { states: [], min: 1 };
+      entry.states.push(item.readiness);
+      if (typeof item.any_of_min === 'number' && Number.isInteger(item.any_of_min) && item.any_of_min > entry.min) {
+        entry.min = item.any_of_min;
+      }
+      groups.set(item.any_of_group, entry);
     } else {
       units.push(item.readiness);
     }
   }
-  for (const groupStates of groups.values()) {
-    units.push(bestGroupState(groupStates));
+  for (const { states, min } of groups.values()) {
+    units.push(groupState(states, min));
   }
   return worstRequiredState(units);
 }
@@ -530,6 +580,7 @@ export class EnvCredentialProvider implements CredentialProvider {
         optional,
         via,
         ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+        ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
         checked_at: checkedAt,
       };
       if (via === 'gbrain_connector') {
@@ -710,7 +761,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
     }
 
     const unavailable = (cause: string): CredentialReadinessReport => {
-      const safeCause = scrubText(cause) || 'gbrain creds status is unavailable';
+      const safeCause = scrubCredentialCause(cause) || 'gbrain creds status is unavailable';
       const items: CredentialGrantReadiness[] = reqs.map((req) => {
         const account = accountFor(req, ctx);
         return {
@@ -724,6 +775,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           optional: Boolean(req.optional),
           via: req.via ?? 'direct',
           ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+          ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
           readiness: 'backend_unavailable' as const,
           location: 'none' as const,
           checked_at: checkedAt,
@@ -753,13 +805,15 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
     } catch (err) {
       const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string; stderr?: string };
       if (e?.code === 'ENOENT') {
-        return unavailable(`gbrain binary not found (${this.gbrainBin})`);
+        return unavailable('gbrain binary not found');
+      }
+      if (e?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        return unavailable('gbrain creds status output exceeded buffer limit');
       }
       if (e?.killed || e?.code === 'ETIMEDOUT') {
         return unavailable(`gbrain creds status timed out after ${this.timeoutMs}ms`);
       }
-      const detail = scrubText(e?.stderr || e?.message || 'command failed');
-      return unavailable(`gbrain creds status failed: ${detail}`);
+      return unavailable('gbrain creds status exited with an error');
     }
 
     let payload: GBrainCredsStatusPayload;
@@ -771,8 +825,9 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       return unavailable('gbrain creds status returned invalid JSON');
     }
 
-    if (payload.ok === false || payload.authoritative === false) {
-      return unavailable('gbrain creds status reported non-authoritative state');
+    const hasCredentialsField = Array.isArray(payload.credentials) || isRecord(payload.credentials);
+    if (payload.ok !== true || payload.authoritative === false || !hasCredentialsField) {
+      return unavailable('gbrain creds status reported incomplete or non-authoritative state');
     }
 
     const entries = normalizeStatusEntries(payload);
@@ -789,31 +844,65 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         ? payload.checked_at
         : checkedAt;
 
+    const grantCompatibilityFix = (
+      entry: GBrainCredsStatusEntry,
+      req: CredentialRequirement,
+    ): string | null => {
+      if (entry.kind !== undefined && entry.kind !== req.kind) {
+        return `Configure a ${req.kind} credential for ${req.provider} in GBrain (found ${entry.kind}).`;
+      }
+      if (req.mutating && entry.mutating === false) {
+        return `Configure a mutating credential for ${req.provider} in GBrain (current grant is read-only).`;
+      }
+      if (req.scopes.length > 0 && entry.scopes !== undefined) {
+        const granted = new Set(entry.scopes);
+        if (!granted.has('*')) {
+          const missingScopes = req.scopes.filter((s) => !granted.has(s));
+          if (missingScopes.length > 0) {
+            return `Grant required scope(s) (${missingScopes.join(', ')}) for ${req.provider} in GBrain.`;
+          }
+        }
+      }
+      return null;
+    };
+
     const items: CredentialGrantReadiness[] = reqs.map((req) => {
       const requestedAccount = ctx?.accountByProvider?.[req.provider];
       const account = accountFor(req, ctx);
       const exactId = `${req.provider}:${account}`;
-      let matched = byId.get(exactId);
+      const exactCandidate = byId.get(exactId);
+      let matched = exactCandidate && exactCandidate.provider === req.provider ? exactCandidate : undefined;
       if (!matched && !requestedAccount) {
         const providerMatches = byProvider.get(req.provider) ?? [];
-        matched = providerMatches.find((m) => m.readiness === 'ready') ?? providerMatches[0];
+        matched =
+          providerMatches.find((m) => m.readiness === 'ready' && grantCompatibilityFix(m, req) === null) ??
+          providerMatches.find((m) => m.readiness === 'ready') ??
+          providerMatches.find((m) => m.readiness === 'expired') ??
+          providerMatches[0];
       }
 
-      const resolvedAccount = matched?.account ?? (matched?.id.includes(':') ? matched.id.split(':').slice(1).join(':') : account);
+      const resolvedAccount =
+        matched?.account ?? (matched?.id.includes(':') ? matched.id.split(':').slice(1).join(':') : account);
       const grantId = matched?.id ?? exactId;
-      const readiness: ReadinessState = matched?.readiness ?? 'missing';
+      let readiness: ReadinessState = matched?.readiness ?? 'missing';
+      let mismatchFix: string | null = null;
+      if (matched && readiness === 'ready') {
+        mismatchFix = grantCompatibilityFix(matched, req);
+        if (mismatchFix) readiness = 'missing';
+      }
       const location: CredentialLocation = readiness === 'ready' ? 'gateway' : 'none';
       return {
         grant_id: grantId,
         provider: req.provider,
         account: resolvedAccount || account,
-        kind: req.kind,
-        scopes: [...req.scopes],
-        mutating: Boolean(req.mutating),
-        offline_capable: Boolean(req.offline_capable),
+        kind: matched?.kind ?? req.kind,
+        scopes: matched?.scopes ? [...matched.scopes] : [...req.scopes],
+        mutating: matched?.mutating ?? Boolean(req.mutating),
+        offline_capable: matched?.offline_capable ?? Boolean(req.offline_capable),
         optional: Boolean(req.optional),
         via: req.via ?? 'direct',
         ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+        ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
         readiness,
         location,
         checked_at: reportTime,
@@ -822,9 +911,10 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           ? {}
           : {
               fix:
-                readiness === 'expired'
+                mismatchFix ??
+                (readiness === 'expired'
                   ? `Refresh the ${req.provider} credential in GBrain.`
-                  : `Configure the ${req.provider} credential in GBrain (backend: gbrain-cli).`,
+                  : `Configure the ${req.provider} credential in GBrain (backend: gbrain-cli).`),
             }),
       };
     });
@@ -901,7 +991,30 @@ export class CompositeCredentialProvider implements CredentialProvider {
       }
     });
 
-    const [directReport, connectorReport] = await Promise.all([
+    const makeFallbackItems = (subReqs: readonly CredentialRequirement[], cause: string): CredentialGrantReadiness[] =>
+      subReqs.map((req) => {
+        const account = accountFor(req, ctx);
+        return {
+          grant_id: `${req.provider}:${account}`,
+          provider: req.provider,
+          account,
+          kind: req.kind,
+          scopes: [...req.scopes],
+          mutating: Boolean(req.mutating),
+          offline_capable: Boolean(req.offline_capable),
+          optional: Boolean(req.optional),
+          via: req.via ?? 'direct',
+          ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+          ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
+          readiness: 'backend_unavailable' as const,
+          location: 'none' as const,
+          checked_at: checkedAt,
+          cause,
+          fix: `Verify the ${req.provider} credential backend is available and re-run readiness check.`,
+        };
+      });
+
+    const [directSettled, connectorSettled] = await Promise.allSettled([
       directReqs.length ? this.directProvider.checkReadiness(directReqs, ctx) : Promise.resolve(null),
       connectorReqs.length && this.connectorProvider
         ? this.connectorProvider.checkReadiness(connectorReqs, ctx)
@@ -909,21 +1022,50 @@ export class CompositeCredentialProvider implements CredentialProvider {
     ]);
 
     const items = new Array<CredentialGrantReadiness>(reqs.length);
-    if (directReport) {
-      directIdx.forEach((origIdx, i) => {
-        items[origIdx] = directReport.items[i]!;
-      });
-    }
-    if (connectorReport) {
-      connectorIdx.forEach((origIdx, i) => {
-        items[origIdx] = connectorReport.items[i]!;
-      });
+    const causes: string[] = [];
+    let authoritative = true;
+
+    if (directReqs.length > 0) {
+      if (directSettled.status === 'fulfilled' && directSettled.value && directSettled.value.items.length === directReqs.length) {
+        const directReport = directSettled.value;
+        directIdx.forEach((origIdx, i) => {
+          items[origIdx] = directReport.items[i]!;
+        });
+        authoritative = authoritative && directReport.authoritative;
+        if (directReport.cause) causes.push(directReport.cause);
+      } else {
+        const cause = `${this.directProvider.name} credential check failed`;
+        const fallback = makeFallbackItems(directReqs, cause);
+        directIdx.forEach((origIdx, i) => {
+          items[origIdx] = fallback[i]!;
+        });
+        authoritative = false;
+        causes.push(cause);
+      }
     }
 
-    const authoritative =
-      (directReport ? directReport.authoritative : true) &&
-      (connectorReport ? connectorReport.authoritative : true);
-    const causes = [directReport?.cause, connectorReport?.cause].filter(Boolean) as string[];
+    if (connectorReqs.length > 0 && this.connectorProvider) {
+      if (
+        connectorSettled.status === 'fulfilled' &&
+        connectorSettled.value &&
+        connectorSettled.value.items.length === connectorReqs.length
+      ) {
+        const connectorReport = connectorSettled.value;
+        connectorIdx.forEach((origIdx, i) => {
+          items[origIdx] = connectorReport.items[i]!;
+        });
+        authoritative = authoritative && connectorReport.authoritative;
+        if (connectorReport.cause) causes.push(connectorReport.cause);
+      } else {
+        const cause = `${this.connectorProvider.name} credential check failed`;
+        const fallback = makeFallbackItems(connectorReqs, cause);
+        connectorIdx.forEach((origIdx, i) => {
+          items[origIdx] = fallback[i]!;
+        });
+        authoritative = false;
+        causes.push(cause);
+      }
+    }
 
     return {
       contract_version: CREDENTIALS_CONTRACT_VERSION,

@@ -15,6 +15,8 @@ test("bad frontmatter fires", () => {
     "skills/wrong-name/SKILL.md": skill("other-name"),
     "skills/Bad_Name/SKILL.md": skill("Bad_Name"),
     "skills/short/SKILL.md": "---\nname: short\ndescription: hi\n---\n",
+    "skills/long-desc/SKILL.md": "---\nname: long-desc\ndescription: " + "a".repeat(1025) + "\nmutating: false\n---\n",
+    "skills/empty-triggers/SKILL.md": "---\nname: empty-triggers\ndescription: Says hello to the user in a friendly way.\ntriggers: []\nmutating: false\n---\n",
     "skills/dup-triggers/SKILL.md": "---\nname: dup-triggers\ndescription: Says hello to the user in a friendly way.\ntriggers:\n  - hello\n  - Hello\n---\n",
     "skills/bad-env/SKILL.md": skill("bad-env", "env:\n  - lower_case\n"),
     "skills/empty-folder/notes.txt": "no skill file here\n",
@@ -25,6 +27,8 @@ test("bad frontmatter fires", () => {
   expect(msg).toContain("does not match its folder");
   expect(msg).toContain("lower-case words joined by hyphens");
   expect(msg).toContain("description of at least 20 characters");
+  expect(msg).toContain("maximum 1024");
+  expect(msg).toContain("non-empty list of non-empty strings");
   expect(msg).toContain("triggers has duplicates");
   expect(msg).toContain("env must be a list");
   expect(msg).toContain("skills/empty-folder skill folder has no SKILL.md");

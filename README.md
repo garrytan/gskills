@@ -1,6 +1,6 @@
 # gskills
 
-gskills is a curated **catalog** (library) of 129 skills for **Claude Code**, **Codex**, **Grok Build**, and **Muse Code** (each AI coding app is a **harness**). **87 skills work standalone** (67 with no GBrain dependency and 20 brain-optional) with no database or extra backend; **42 more** unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
+gskills is a curated **catalog** (library) of 129 skills for **Claude Code**, **Codex**, **Grok Build**, and **Muse Code** (each AI coding app is a **harness**). **84 skills work standalone** (67 with no GBrain dependency and 17 brain-optional) with no database or extra backend; **45 more** unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
 
 Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
 
@@ -10,7 +10,7 @@ Most skills come from Garry Tan's personal AI agent, rewritten to work for anyon
 
 - One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
 - [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
-- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 42 brain-required skills on Claude Code or Codex.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 45 brain-required skills on Claude Code or Codex.
 
 Install into every supported harness found on your `PATH` (or pick specific harnesses with `--harness`):
 
@@ -30,7 +30,7 @@ Or target one or more harnesses explicitly:
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **87 standalone skills** (67 `brain_mode: "none"` + 20 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 87—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 42 brain-required skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **84 standalone skills** (67 `brain_mode: "none"` + 17 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 84—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 45 brain-required skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
@@ -84,7 +84,7 @@ Start a new session in your harness (skills load at session start), then verify 
    gskills doctor               # confirms installed files and plugin bundles match the sealed receipt
    gskills sets                 # shows installed vs. catalog and available-after-link counts
    gskills status               # shows installed sets, harnesses, and credential readiness
-   gskills check --installed    # verifies all 87 bundled skills across installed harness roots
+   gskills check --installed    # verifies all 84 bundled skills across installed harness roots
    ```
 4. **Stop or uninstall:**
    ```bash

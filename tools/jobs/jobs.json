@@ -78,7 +78,7 @@
     },
     {
       "title": "Check the facts in a draft before it goes out",
-      "mode": "standalone",
+      "mode": "linked",
       "say": "Fact-check this post before I publish it.",
       "skill": "fact-check",
       "needs": "The draft, pasted in or as a file."

@@ -54,8 +54,9 @@ export function run(ctx) {
       if (data.name !== dir) out.push(finding(id, rel, at("name"), "name " + JSON.stringify(data.name) + " does not match its folder " + JSON.stringify(dir)));
     }
     if (typeof data.description !== "string" || data.description.trim().length < 20) out.push(finding(id, rel, at("description"), "frontmatter needs a description of at least 20 characters"));
+    else if (data.description.trim().length > 1024) out.push(finding(id, rel, at("description"), "description is " + data.description.trim().length + " characters (maximum 1024)"));
     if ("triggers" in data && data.triggers !== null) {
-      if (!Array.isArray(data.triggers) || data.triggers.some((t) => typeof t !== "string" || !t.trim())) out.push(finding(id, rel, at("triggers"), "triggers must be a list of non-empty strings"));
+      if (!Array.isArray(data.triggers) || data.triggers.length === 0 || data.triggers.some((t) => typeof t !== "string" || !t.trim())) out.push(finding(id, rel, at("triggers"), "triggers must be a non-empty list of non-empty strings"));
       else if (new Set(data.triggers.map((t) => t.toLowerCase())).size !== data.triggers.length) out.push(finding(id, rel, at("triggers"), "triggers has duplicates"));
     }
     if (!locked.has(dir)) {

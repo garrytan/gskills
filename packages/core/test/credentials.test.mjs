@@ -10,6 +10,7 @@ import {
   aggregateReadiness,
   looksLikeSecret,
   parseCredentialRequirements,
+  scrubCredentialCause,
 } from '@gskills/core/credentials';
 import {
   MAX_YAML_DEPTH,
@@ -146,8 +147,8 @@ test('GBrainCliCredentialProvider passes contract suite, strips unexpected secre
               id,
               provider,
               account,
-              kind: 'api_key',
-              scopes: ['read'],
+              kind: provider === 'x' ? 'bearer' : 'api_key',
+              scopes: ['*'],
               grant_generation: 3,
               readiness: 'ready',
               // Deliberately inject a raw secret field to prove strict allowlist stripping!
@@ -219,6 +220,109 @@ test('GBrainCliCredentialProvider passes contract suite, strips unexpected secre
   assert.equal(expiredRes.readiness, 'expired');
   assert.equal(expiredRes.items[0].grant_id, 'google:owner@example.com');
   assert.equal(expiredRes.items[0].grant_generation, 7);
+
+  // Incomplete/empty payloads must fail closed as backend_unavailable (never authoritative missing)
+  for (const badPayload of [{}, { ok: true }, { credentials: {} }, { ok: false, credentials: {} }]) {
+    const pBad = new GBrainCliCredentialProvider({
+      exec: async () => ({ stdout: JSON.stringify(badPayload), stderr: '' }),
+    });
+    const rBad = await pBad.checkReadiness(req);
+    assert.equal(rBad.authoritative, false);
+    assert.equal(rBad.readiness, 'backend_unavailable');
+  }
+
+  // Subprocess stderr with opaque Bearer tokens must NEVER leak into report.cause or item.cause
+  const opaqueBearer = ['opaque', 'bearer', 'token', '99887766'].join('-');
+  const stderrFailProvider = new GBrainCliCredentialProvider({
+    exec: async () => {
+      throw Object.assign(new Error('failed with Authorization: Bearer ' + opaqueBearer), {
+        stderr: 'HTTP 401 Authorization: Bearer ' + opaqueBearer,
+      });
+    },
+  });
+  const stderrFailRes = await stderrFailProvider.checkReadiness(req);
+  assert.equal(stderrFailRes.readiness, 'backend_unavailable');
+  assert.equal(JSON.stringify(stderrFailRes).includes(opaqueBearer), false);
+  assert.equal(stderrFailRes.cause, 'gbrain creds status exited with an error');
+
+  // Buffer overflow produces a dedicated cause distinct from timeout
+  const maxBufProvider = new GBrainCliCredentialProvider({
+    exec: async () => {
+      throw Object.assign(new Error('stdout maxBuffer length exceeded'), {
+        code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+      });
+    },
+  });
+  const maxBufRes = await maxBufProvider.checkReadiness(req);
+  assert.equal(maxBufRes.readiness, 'backend_unavailable');
+  assert.match(maxBufRes.cause ?? '', /buffer limit/);
+
+  // Cross-provider ID collision must NOT satisfy google
+  const spoofProvider = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:default': { id: 'google:default', provider: 'slack', readiness: 'ready', kind: 'oauth2', scopes: ['gmail:readonly'] },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const spoofRes = await spoofProvider.checkReadiness(req);
+  assert.equal(spoofRes.readiness, 'missing');
+
+  // Kind, mutating, and scope mismatches must NOT certify ready
+  const mismatchReq = [
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ];
+  for (const grant of [
+    { id: 'google:default', provider: 'google', kind: 'api_key', scopes: ['gmail:send'], mutating: true, readiness: 'ready' },
+    { id: 'google:default', provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: true, readiness: 'ready' },
+    { id: 'google:default', provider: 'google', kind: 'oauth2', scopes: [], mutating: true, readiness: 'ready' },
+    { id: 'google:default', provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: false, readiness: 'ready' },
+  ]) {
+    const pMismatch = new GBrainCliCredentialProvider({
+      exec: async () => ({ stdout: JSON.stringify({ ok: true, credentials: { 'google:default': grant } }), stderr: '' }),
+    });
+    const rMismatch = await pMismatch.checkReadiness(mismatchReq);
+    assert.equal(rMismatch.readiness, 'missing', JSON.stringify(grant));
+  }
+});
+
+test('scrubCredentialCause redacts multiple secrets and auth headers globally', () => {
+  const s1 = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'].join('-');
+  const s2 = ['sk', 'ant', 'Z9y8X7w6V5u4T3s2R1q0P9o8'].join('-');
+  const raw = 'first ' + s1 + ' second ' + s2 + ' Authorization: Bearer my-short-token api_key=abc12345';
+  const scrubbed = scrubCredentialCause(raw);
+  assert.equal(scrubbed.includes(s1), false);
+  assert.equal(scrubbed.includes(s2), false);
+  assert.equal(scrubbed.includes('my-short-token'), false);
+  assert.equal(scrubbed.includes('abc12345'), false);
+});
+
+test('any_of_min enforces minimum distinct ready providers in an any_of_group', async () => {
+  const reqs = [
+    { provider: 'anthropic', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, via: 'direct', any_of_group: 'llm_model', any_of_min: 2, env_fallback: 'ANTHROPIC_API_KEY' },
+    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, via: 'direct', any_of_group: 'llm_model', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+    { provider: 'google_gemini', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, via: 'direct', any_of_group: 'llm_model', any_of_min: 2, env_fallback: 'GEMINI_API_KEY' },
+  ];
+  assert.deepEqual(parseCredentialRequirements(reqs, { strict: true }).problems, []);
+
+  const r0 = await new EnvCredentialProvider({ env: {} }).checkReadiness(reqs);
+  assert.equal(r0.readiness, 'missing');
+  const r1 = await new EnvCredentialProvider({ env: { OPENAI_API_KEY: 'key-1' } }).checkReadiness(reqs);
+  assert.equal(r1.readiness, 'missing');
+  const r2 = await new EnvCredentialProvider({ env: { OPENAI_API_KEY: 'key-1', ANTHROPIC_API_KEY: 'key-2' } }).checkReadiness(reqs);
+  assert.equal(r2.readiness, 'ready');
+
+  // Invalid any_of_min checks
+  const noGroup = parseCredentialRequirements([{ ...reqs[0], any_of_group: undefined }], { strict: true });
+  assert.ok(noGroup.problems.some((p) => p.includes('any_of_group')));
+  const tooHigh = parseCredentialRequirements([{ ...reqs[0], any_of_min: 3 }, { ...reqs[1], any_of_min: 3 }], { strict: true });
+  assert.ok(tooHigh.problems.some((p) => p.includes('only declares 2')));
+  const conflict = parseCredentialRequirements([{ ...reqs[0], any_of_min: 2 }, { ...reqs[1], any_of_min: 1 }], { strict: true });
+  assert.ok(conflict.problems.some((p) => p.includes('conflicting any_of_min')));
 });
 
 test('CompositeCredentialProvider routes direct creds to env and gbrain_connector to gbrain-cli', async () => {
@@ -244,6 +348,27 @@ test('CompositeCredentialProvider routes direct creds to env and gbrain_connecto
   assert.equal(report.items[0].location, 'local_env');
   assert.equal(report.items[1].location, 'gateway');
   assert.equal(aggregateReadiness(report.items), 'ready');
+
+  // Throwing sub-provider degrades only its own partition via Promise.allSettled
+  const throwingConnector = {
+    name: 'broken-connector',
+    async checkReadiness() {
+      throw new Error('Authorization: Bearer secret-should-not-leak');
+    },
+  };
+  const partial = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: { EXA_API_KEY: 'ok-key' } }),
+    connectorProvider: throwingConnector,
+  });
+  const partialReport = await partial.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+    { provider: 'google', kind: 'oauth2', scopes: ['calendar:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(partialReport.authoritative, false);
+  assert.equal(partialReport.items[0].readiness, 'ready');
+  assert.equal(partialReport.items[1].readiness, 'backend_unavailable');
+  assert.equal(partialReport.readiness, 'backend_unavailable');
+  assert.equal(JSON.stringify(partialReport).includes('secret-should-not-leak'), false);
 });
 
 test('loadBoundedYaml enforces 64 KiB cap, depth <= 8, and rejects aliases without false-positives on block scalars', () => {

@@ -58,7 +58,7 @@ export function parseFrontmatter(text) {
   const lineOfKey = {};
   for (let i = 1; i < end; i++) {
     const m = /^([A-Za-z_][A-Za-z0-9_-]*):/.exec(lines[i]);
-    if (m && !(m[1] in lineOfKey)) lineOfKey[m[1]] = i + 1;
+    if (m) lineOfKey[m[1]] = i + 1;
   }
 
   const extracted = extractFrontmatter(text);
