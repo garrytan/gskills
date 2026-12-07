@@ -1232,3 +1232,17 @@ Require both prior-run comparisons to pass the existing 3-point wave gate (exit 
 
 
 
+
+## Amendment 45 (2026-12-07): final re-measure after catch-up connector optionality fix
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Cross-family review of `37c0772` identified one remaining `SKILL.md` frontmatter fix, committed in `fc52ae2`:
+
+- Marked `google` (`via: gbrain_connector`) as `optional: true` in `skills/catch-up/SKILL.md`, because `scripts/since.mjs` explicitly degrades gracefully when mail or calendar are not connected (`no_google_sources` / `calendar.status: none`) and still produces the changed-pages brief.
+
+No skill's `name`, `description`, `triggers`, set membership (`sets.json`), or byte-identical GBrain coverage copy (`coverage/gbrain-skills.json`) changes, and all 20 locked GBrain-origin skills remain untouched. The final skill folders are frozen at `fc52ae2`.
+
+Use the same controls and decision rule as Amendments 41–44. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label cred-aware-frontmatter-5` with `--previous bench/results/canonical-types-and-attendees-4`; the all-sets install adds `--sets all`, uses `--label cred-aware-frontmatter-5-all-sets`, and compares with `--previous bench/results/canonical-types-and-attendees-4-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/cred-aware-frontmatter-5 --sets-dir bench/results/cred-aware-frontmatter-5-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/cred-aware-frontmatter-5` and `bench/results/cred-aware-frontmatter-5-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (458 to 470). Keep the Amendment 41–44 results as history, not as the release gate. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
