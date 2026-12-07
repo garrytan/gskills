@@ -181,6 +181,30 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(check.status, check.out).toBe(0);
   });
 
+  test.each(['claude-code', 'grok'])('take-upstream never replaces a personal skill edited in %s', (harness) => {
+    const root = testDir('personal-without-upstream'), src = makeStandaloneSource(root);
+    const env = grokEnv(root, makeClaudeAndGrokShim(root)), paths = gskillsPaths(env);
+    const flags = ['--harness', harness, '--yes'];
+    expect(install(src, flags, env).status).toBe(0);
+    const name = 'my-notes', rel = path.join('skills', name, 'SKILL.md');
+    const canonical = path.join(paths.gskills, rel);
+    fs.mkdirSync(path.dirname(canonical), { recursive: true });
+    fs.writeFileSync(canonical, '---\nname: my-notes\ndescription: Take notes.\n---\nFirst draft\n');
+    expect(gskills(['mine', 'save', name], env).status).toBe(0);
+    expect(install(src, flags, env).status).toBe(0);
+    expect(gskills(['mine', 'autosave', 'off'], env).status).toBe(0);
+    const loaded = () => path.join(harness === 'grok' ? readJson(paths.state).harnesses.grok.installed_path : path.join(paths.marketplace, 'plugins', 'gsk'), rel);
+    fs.appendFileSync(loaded(), 'Only in my loaded copy\n');
+    const again = install(src, [...flags, '--take-upstream'], env);
+    expect(again.status, again.out).toBe(0);
+    expect(fs.readFileSync(canonical, 'utf8')).toContain('Only in my loaded copy');
+    if (harness === 'claude-code') {
+      expect(gskills(['mine', 'save', name], env).status).toBe(0);
+      expect(install(src, flags, env).status).toBe(0);
+    }
+    expect(fs.readFileSync(loaded(), 'utf8')).toContain('Only in my loaded copy');
+  });
+
   test('Codex replacement uses the set-aside release bytes for each other plugin host', () => {
     const root = testDir('grok-source-resolution'), env = grokEnv(root, null), paths = gskillsPaths(env);
     const name = 'note', src = path.join(paths.gskills, 'follow', 'replaced', name);
