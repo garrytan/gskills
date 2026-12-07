@@ -1006,7 +1006,7 @@ describe('oss-radar-compendium: audit and delivery contracts', () => {
     expect(parseArgv(['--dry-run', '--out=x']).out).toBe('x');
     expect(parseArgv(['--dry-run=true'])['dry-run']).toBe(true);
     expect(parseArgv(['--dry-run=false'])['dry-run']).toBe(false);
-    for (const a of ['--dryrun', '--dry-run=yes']) expect(() => parseArgv([a])).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
+    for (const args of [['--dryrun'], ['--dry-run=yes'], ['deliver', '-dry-run'], ['deliver', 'unexpected'], ['--baseline', ''], ['--sha', '']]) expect(() => parseArgv(args)).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
     for (const args of [['--token', 'test-marker'], ['--token=test-marker']]) {
       const res = await cli('deliver', ...args, '--json');
       expect(JSON.parse(res.stderr).error.code).toBe('ORC_TOKEN_UNSAFE');
@@ -1035,6 +1035,11 @@ describe('oss-radar-compendium: audit and delivery contracts', () => {
     expect(factsFromInventory(inspectOnline({ ...opts, maxBlobs: 1 })).inspection_completeness).not.toBe('complete');
     expect(factsFromInventory({ ...inv, tree: [], blobs: [] }).inspection_completeness).not.toBe('complete');
     expect(factsFromInventory({ ...inv, blobs: [] }).inspection_completeness).not.toBe('complete');
+    files.push(...Array.from({ length: 40 }, (_, i) => `src/example${i}.rs`));
+    const sampled = factsFromInventory(inspectOnline(opts));
+    expect(sampled.inspection_completeness).toBe('complete');
+    expect(sampled.unseen_test_sources).toBe(true);
+    expect(sampled.read_blobs.length).toBeLessThan(files.length);
   });
 
   test('auth failure replaces stale attempt facts; both trending feeds contribute and missing feeds lower coverage', async () => {
@@ -1109,14 +1114,14 @@ describe('oss-radar-compendium: audit and delivery contracts', () => {
 
   test('fence-like narrative and paths containing parentheses survive render and validation', () => {
     const w = worker(GEM), m = factsMap(), f = m.get(GEM);
-    const route = 'src/(group)/entry.mjs';
+    const route = 'src/(group)/[[...slug]]/entry.mjs';
     f.tree_paths.push(route);
     w.links = ['https://github.com/' + GEM + '/blob/' + f.sha + '/' + route];
     const opts = { workers: [w], mode: 'single-repo', factsByRepo: m, target: 'sample', date: '2026-01-05' };
     for (const narrative of ['```', '~~~']) {
       const report = renderReport({ ...opts, narrative });
       expect(report.split('\n')).not.toContain(narrative);
-      expect(report).toContain('src/%28group%29/entry.mjs');
+      expect(report).toContain('src/%28group%29/%5B%5B...slug%5D%5D/entry.mjs');
       expect(validateReport({ ...opts, report }).violations).toEqual([]);
     }
   });
@@ -1139,10 +1144,30 @@ describe('oss-radar-compendium: audit and delivery contracts', () => {
 
   test('a single-repository audit supplies a reviewed revision to a new disposition', () => {
     const k = deliveryKit(testDir('radar-disposition-sha'), { mode: 'single-repo', workers: [worker(GEM)] });
+    k.workers[0].access_status = 'partial';
+    k.factsByRepo.get(GEM).inspection_completeness = 'capped';
+    k.report = renderReport(k);
+    expect(() => deliver({ ...k, failAt: 'after-ledger' })).toThrow(/injected/);
     deliver(k);
     const row = { repo: GEM, idea_slug: 'test-idea', status: 'planned', reopen_trigger: 'src/' };
     expect(() => dispositionUpsert({ ...k, row: { ...row, last_reviewed_sha: 'invalid' } })).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
     expect(dispositionUpsert({ ...k, row }).last_reviewed_sha).toBe(k.workers[0].sha);
+  });
+
+  test('a new destination gets its own delivery, and a later request to commit is recorded once', () => {
+    const dir = testDir('radar-destination-id');
+    const k = deliveryKit(dir, { mode: 'single-repo', workers: [worker(GEM)] });
+    gitc(dir, 'init', '-q');
+    gitc(dir, 'config', 'user.name', 'Test');
+    gitc(dir, 'config', 'user.email', 'test@example.com');
+    const a = deliver(k), b = deliver({ ...k, revision: 2 }), c = deliver({ ...k, outDir: path.join(dir, 'another') });
+    expect(new Set([a.delivery_id, b.delivery_id, c.delivery_id]).size).toBe(3);
+    const committed = deliver({ ...k, commitReport: true });
+    expect(committed.status).toBe('committed');
+    expect(deliver({ ...k, commitReport: true }).status).toBe('skipped_idempotent');
+    const rows = readJsonl(statePaths(k.stateDir, k.target).ledger).filter((r) => r.final);
+    expect(rows.map((r) => r.delivery_id)).toContain(b.delivery_id);
+    expect(rows.find((r) => r.commit_sha === committed.commit_sha).delivery_id).toBe(a.delivery_id);
   });
 
   test('the scheduled no-work predicate requires both a complete run and an empty queue', () => {

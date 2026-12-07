@@ -14,13 +14,13 @@ share a mutable file:
 | `locks/<target>.lock.d/owner.json` | Lease lock: token hash, host, lease expiry, optional holder PID. |
 | `targets/<target>/dispositions.jsonl` | One row per `(repo, idea_slug)`: proposed, adopted, planned, deferred or rejected. |
 | `targets/<target>/delivery-ledger.jsonl` | One row per delivery stage checkpoint. |
-| `snapshots/<target>.json` | What the last completed delivery audited; written last. |
+| `snapshots/<target>.json` | Weekly audit history, including unchanged repositories; written after the delivery entry. Single-repo deliveries leave it alone. |
 | `evidence-cache/<sha256(repo)>/<sha>.json` | Facts for an immutable `(repo, commit)`, shared by targets. |
 | `traces/` | Redacted stack traces for unexpected failures. |
 
 Every state file carries `schema_version: 1`. A newer version is refused
-(`ORC_STATE_SCHEMA`). A torn final JSONL line is moved to
-`<file>.corrupt-<time>` with a warning; a malformed line elsewhere fails
+(`ORC_STATE_SCHEMA`). Readers warn and skip a torn final JSONL line. The
+next locked write moves it to `<file>.corrupt-<time>`; a malformed line elsewhere fails
 closed (`ORC_STATE_CORRUPT`).
 
 ## Locks
@@ -40,7 +40,7 @@ Live `deliver` re-checks the lease before every write.
 | Field | Meaning |
 |---|---|
 | `inspection_status` | `ok`, `inaccessible`, `timed_out`, `rate_limited`, `private`, `unauthenticated`. |
-| `inspection_completeness` | `complete`, `truncated` (GitHub cut the tree), `capped` (over 5,000 entries), `failed`. |
+| `inspection_completeness` | `complete` (pinned tree and selected reads finished), `truncated` (GitHub cut the tree), `capped` (tree entry limit), `reads_incomplete` (missing or capped reads), `failed`. |
 | `attempt_id` | Identifies one inspection attempt, including failed ones. |
 | `tree_paths` | Every file in the pinned tree: proves a path exists. |
 | `read_blobs` | Files actually read, with line counts: the only files a content claim may cite. |
@@ -93,6 +93,7 @@ One object per audited repository:
   cite any path in the tree; `source_inspected` must cite a file in
   `read_blobs`, with line ranges inside it.
 - `working_tree_only` must be true when the target baseline is dirty.
+- Failed attempts use `Unaudited`, the attempted SHA (or `null`), empty links and source claims, no reproduction, and an unknown licence. A reproduction record from a separate sandbox needs both a nonempty `method` and `result`; otherwise use `"none"`.
 
 ## Eval-rigor tiers
 
@@ -100,8 +101,8 @@ One object per audited repository:
 |---|---|---|
 | 1 | Held-out or deterministic task benchmark, reproducible harness, honest caveats. | Eval or benchmark files exist. |
 | 2 | Partial or dev-set eval, uncalibrated model judge, or a static tripwire. | Eval or benchmark files exist. |
-| 3 | Unit or integration tests only. | Test files exist. |
-| 4 | Verified zero tests and zero benchmarks. | Complete tree with none. |
+| 3 | Unit or integration tests only. | Test paths, embedded Rust tests, or a test command in a read manifest. |
+| 4 | Verified zero tests and zero benchmarks. | Complete tree with none, and no unread Rust sources or package manifests that could hold tests. |
 | `null` | Read failed or was cut short before absence could be verified. | Verdict must be `Unaudited`. |
 
 ## Licence and reuse policy
@@ -174,13 +175,15 @@ must pass the privacy scan.
 
 ## Delivery ledger
 
-`delivery_id` is the first 16 hex of
-`sha256(target, iso_week, date, adapter, content sha256, recipient)`. Write
+`delivery_id` is the first 16 hex digits of the SHA-256 of a JSON array:
+target, ISO week, date, adapter, resolved report path, content SHA-256, recipient. Write
 order: report, optional commit, optional draft, ledger entry, snapshot (last).
 Each row records `stages_completed`. Status values: `written`,
 `committed`, `draft_written`, `skipped_idempotent` (every stage already
-done), `failed`. Every refusal check runs before `--dry-run` returns, so a
-dry run fails exactly when the live run would.
+done), `failed`. Preview checks the evidence, existing report and draft,
+weekly snapshot and allowances without writing. A live run additionally
+needs the lock and a writable destination. Picks already published count
+even if a later delivery stage failed.
 
 ## Errors
 

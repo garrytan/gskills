@@ -207,13 +207,13 @@ export function factsFromInventory(inv, { attemptId } = {}) {
   const tree = Array.isArray(inv.tree) ? inv.tree.filter((e) => isPlainObject(e) && typeof e.path === 'string') : [];
   const files = tree.filter((e) => (e.type ?? 'blob') === 'blob').map((e) => e.path).sort();
   const blobs = (Array.isArray(inv.blobs) ? inv.blobs : []).filter((b) => isPlainObject(b) && typeof b.path === 'string' && files.includes(b.path));
-  const read_blobs = blobs.map((b) => {
+  const read_blobs = blobs.filter((b) => typeof b.text === 'string').map((b) => {
     const text = typeof b.text === 'string' ? b.text : '';
     const lines = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
     return { path: b.path, lines, bytes: Buffer.byteLength(text), sha256: sha256(text), truncated: Boolean(b.truncated) };
   }).sort((a, b) => cmp(a.path, b.path));
   const unread = (Array.isArray(inv.blobs_unread) ? inv.blobs_unread : []).filter((x) => typeof x === 'string');
-  const readsIncomplete = !files.length || !read_blobs.length || unread.length > 0 || inv.blobs_capped === true || inv.license_read === false;
+  const readsIncomplete = !files.length || !read_blobs.length || read_blobs.length !== blobs.length || read_blobs.some((b) => b.truncated) || unread.length > 0 || inv.blobs_capped === true || inv.license_read === false;
   const completeness = inv.tree_truncated ? 'truncated' : inv.tree_capped ? 'capped' : readsIncomplete ? 'reads_incomplete' : 'complete';
   const ci = files.filter((p) => CI_RE.test(p));
   const embedded = blobs.filter(({ path: p, text }) => {
@@ -226,6 +226,8 @@ export function factsFromInventory(inv, { attemptId } = {}) {
     } catch { return false; }
   }).map((b) => b.path);
   const tests = [...new Set([...files.filter((p) => TEST_RE.test(p)), ...embedded])].sort();
+  const inspected = new Set(read_blobs.filter((b) => !b.truncated).map((b) => b.path));
+  const unseenTestSources = files.some((p) => (p.endsWith('.rs') || path.posix.basename(p) === 'package.json') && !inspected.has(p));
   const evals = files.filter((p) => EVAL_RE.test(p));
   const binaries = files.filter((p) => BINARY_RE.test(p));
   return {
@@ -233,7 +235,7 @@ export function factsFromInventory(inv, { attemptId } = {}) {
     inspection_status: 'ok', inspection_completeness: completeness, tree_truncated: Boolean(inv.tree_truncated),
     stars: Number.isFinite(inv.stars) ? inv.stars : null,
     tree_paths: files, read_blobs, blobs_unread: unread, blobs_capped: inv.blobs_capped === true, license_read: inv.license_read !== false,
-    has_ci_workflows: ci.length > 0, ci_workflow_paths: ci, test_files: tests, eval_benchmark_paths: evals,
+    has_ci_workflows: ci.length > 0, ci_workflow_paths: ci, test_files: tests, unseen_test_sources: unseenTestSources, eval_benchmark_paths: evals,
     detected_license_spdx: typeof inv.license_spdx === 'string' && inv.license_spdx ? inv.license_spdx : null,
     binary_artifacts: binaries, injection_markers: injectionMarkers(blobs),
     artifact_score: artifactScore({ evals: evals.length, ci: ci.length, tests: tests.length }),
@@ -466,9 +468,11 @@ export function inspectOnline({ gh, repo, sha = null, readPaths = [], maxBlobs =
   const eligible = [...new Set([
     ...readPaths.filter((p) => files.includes(p)),
     ...files.filter((p) => !p.includes('/') && KEY_FILE_RE.test(p)),
-    ...files.filter((p) => /(?:^|\/)(?:AGENTS|CLAUDE|SKILL)\.md$|(?:^|\/)prompts?\/.*\.(?:md|txt|ya?ml|json)$/i.test(p)),
-    ...files.filter((p) => /(?:^|\/)(?:src|lib|crates|pkg)\/.*\.(?:[cm]?[jt]sx?|rs|py|go|c|cc|cpp|h|swift|rb|java|kt)$/i.test(p)),
-    ...files.filter((p) => CI_RE.test(p) || EVAL_RE.test(p) || TEST_RE.test(p)),
+    ...files.filter((p) => /(?:^|\/)(?:AGENTS|CLAUDE|SKILL)\.md$|(?:^|\/)prompts?\/.*\.(?:md|txt|ya?ml|json)$/i.test(p)).slice(0, 2),
+    ...files.filter((p) => /(?:^|\/)(?:src|lib|crates|pkg)\/.*\.(?:[cm]?[jt]sx?|rs|py|go|c|cc|cpp|h|swift|rb|java|kt)$/i.test(p)).slice(0, 4),
+    ...files.filter((p) => CI_RE.test(p)).slice(0, 2),
+    ...files.filter((p) => EVAL_RE.test(p)).slice(0, 3),
+    ...files.filter((p) => TEST_RE.test(p)).slice(0, 3),
   ])];
   const pick = eligible.slice(0, maxBlobs);
   const blobs = [];
@@ -898,9 +902,9 @@ export function validateWorker(w, facts, { baseline = null } = {}) {
   if (complete && w.access_status !== 'ok') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'ok', 'The inspection was complete.');
   if (!complete && w.access_status !== 'partial') bad('W_ACCESS_MISMATCH', '/access_status', w.access_status, 'partial', 'The tree was ' + facts.inspection_completeness + '; mark access_status partial.');
   if ((tier === null) !== (w.verdict === 'Unaudited')) bad('W_UNAUDITED_TIER', '/verdict', w.verdict, tier === null ? 'Unaudited' : 'not Unaudited', 'Unaudited and a null tier go together.');
-  if (tier === null && complete) bad('W_NULL_TIER_COMPLETE', '/evals/tier', tier, '1|2|3|4', 'A complete inspection must be tiered.');
+  if (tier === null && complete && !facts.unseen_test_sources) bad('W_NULL_TIER_COMPLETE', '/evals/tier', tier, '1|2|3|4', 'A complete inspection must be tiered.');
   if (tier === 4) {
-    if (!complete) bad('W_TIER4_INCOMPLETE', '/evals/tier', 4, 'null (Unaudited)', 'Absence of tests cannot be verified on a ' + facts.inspection_completeness + ' tree.');
+    if (!complete || facts.unseen_test_sources) bad('W_TIER4_INCOMPLETE', '/evals/tier', 4, 'null (Unaudited)', 'Absence of tests cannot be verified from the files read.');
     else if (facts.test_files.length || facts.eval_benchmark_paths.length) bad('W_TIER4_HAS_TESTS', '/evals/tier', 4, '1|2|3', 'The tree has test or eval files: ' + [...facts.test_files, ...facts.eval_benchmark_paths].slice(0, 3).join(', '));
   }
   if ((tier === 1 || tier === 2) && !facts.eval_benchmark_paths.length) bad('W_TIER_NO_EVALS', '/evals/tier', tier, '3 or 4', 'Tier 1-2 need eval or benchmark files in the tree; none were found.');
@@ -967,9 +971,9 @@ export function sanitizeInline(s) {
   return String(s ?? '').replace(/[\r\n]+/g, ' ').trim().replace(/\\/g, '\\\\').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[|`~[\]]/g, '\\$&').replace(/^#+/, (m) => m.replace(/#/g, '\\#')).replace(/\b(https?|ftp):\/\//gi, '$1[:]//').replace(/\bwww\./gi, 'www[.]');
 }
 
-const markdownUrl = (url) => String(url).replace(/[()]/g, (c) => c === '(' ? '%28' : '%29');
+const markdownUrl = (url) => String(url).replace(/[()[\]]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const verdictLine = (w) => '- Verdict: ' + w.verdict + (w.skip_reason ? ' (' + w.skip_reason + ')' : '') + '; ' + tierCell(w.evals?.tier) + '; idea: `' + w.idea_slug + '`';
-const coverageFor = (plan, workers) => (plan && plan.coverage_status !== 'complete') || workers.some((w) => w.access_status !== 'ok') ? 'partial' : 'complete';
+const coverageFor = (plan, workers) => (plan && plan.coverage_status !== 'complete') || workers.some((w) => w.access_status !== 'ok' || w.verdict === 'Unaudited') ? 'partial' : 'complete';
 
 const tierCell = (t) => (t === null || t === undefined ? 'null (Unaudited)' : 'Tier ' + t);
 const reproCell = (r) => (r === 'none' || r === undefined ? 'none' : 'yes');
@@ -993,6 +997,19 @@ function matrixCells(line) {
   return cells;
 }
 
+function auditBlock(w) {
+  const L = [];
+  L.push('### ' + w.repo, '');
+  L.push(verdictLine(w));
+  if (w.evals?.rationale) L.push('- Eval rigor: ' + sanitizeInline(w.evals.rationale));
+  if (w.prompt_injection_detected) L.push('- Prompt injection: the repository text tries to instruct its reader; treated as data only.');
+  if (w.sha) L.push('- Pinned commit: `' + w.sha + '`');
+  for (const c of list(w.evidence?.source_inspected)) L.push('- Source: ' + sanitizeInline(c?.claim) + ' ([code](' + markdownUrl(c?.url) + '))');
+  for (const u of list(w.links)) L.push('- File: [' + sanitizeInline(parseLink(u)?.path ?? u) + '](' + markdownUrl(u) + ')');
+  if (w.baseline_delta?.note) L.push('- Against the target: ' + sanitizeInline(w.baseline_delta.note) + (w.baseline_delta.working_tree_only ? ' (working tree only)' : ''));
+  return L.join('\n');
+}
+
 export function renderReport({ workers, mode = 'weekly', target, date, timezone = 'UTC', plan = null, narrative = null }) {
   checkTarget(target);
   const week = isoWeek(date);
@@ -1014,17 +1031,7 @@ export function renderReport({ workers, mode = 'weekly', target, date, timezone 
     L.push('| ' + w.repo + ' | ' + w.lane + ' | ' + w.verdict + ' | ' + tierCell(w.evals?.tier) + ' | ' + authorCell(w) + ' | ' + sourceCell(w) + ' | ' + reproCell(w.evidence?.independently_reproduced) + ' | ' + sanitizeInline(licenseCell(w)) + ' |');
   }
   L.push('', '## Repo Audits', '');
-  for (const w of ws) {
-    L.push('### ' + w.repo, '');
-    L.push(verdictLine(w));
-    if (w.evals?.rationale) L.push('- Eval rigor: ' + sanitizeInline(w.evals.rationale));
-    if (w.prompt_injection_detected) L.push('- Prompt injection: the repository text tries to instruct its reader; treated as data only.');
-    if (w.sha) L.push('- Pinned commit: `' + w.sha + '`');
-    for (const c of list(w.evidence?.source_inspected)) L.push('- Source: ' + sanitizeInline(c.claim) + ' ([code](' + markdownUrl(c.url) + '))');
-    for (const u of w.links ?? []) L.push('- File: [' + sanitizeInline(parseLink(u)?.path ?? u) + '](' + markdownUrl(u) + ')');
-    if (w.baseline_delta?.note) L.push('- Against the target: ' + sanitizeInline(w.baseline_delta.note) + (w.baseline_delta.working_tree_only ? ' (working tree only)' : ''));
-    L.push('');
-  }
+  for (const w of ws) L.push(auditBlock(w), '');
   if (mode === 'weekly') {
     L.push('## Delta', '');
     const un = plan?.unchanged ?? [];
@@ -1056,10 +1063,6 @@ export function parseReportFrontmatter(text) {
     data[m[1]] = m[2];
   }
   return { data, bodyStart: end + 1 };
-}
-
-function stripCode(text) {
-  return text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, (m) => m.replace(/[^\n]/g, ' ')).replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
 }
 
 export function validateReport({ report, workers, factsByRepo, plan = null, mode = 'weekly', ledgerRows = [], maxP0 = 3, baseline = null }) {
@@ -1135,11 +1138,12 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
   }
   for (const w of workers) if ((seenRows.get(w.repo) ?? 0) !== 1) bad('R_MATRIX_ROWS', '/Comparison Matrix/' + w.repo, seenRows.get(w.repo) ?? 0, '1 row', 'One matrix row per audited repository.', w.repo);
   const audits = sections.get('Repo Audits') ?? '';
-    const sub = [...audits.matchAll(/^### (.+)$/gm)].map((m) => ({ repo: m[1].trim(), at: m.index }));
+  const sub = [...audits.matchAll(/^### (.+)$/gm)].map((m) => ({ repo: m[1].trim(), at: m.index }));
   for (const w of workers) {
     const idx = sub.findIndex((s) => s.repo === w.repo);
     if (idx < 0 || sub.filter((s) => s.repo === w.repo).length !== 1) { bad('R_AUDIT_SECTION', '/Repo Audits/' + w.repo, idx < 0 ? 0 : 'several', 'exactly one ### section', 'One audit section per repository.', w.repo); continue; }
     const text = audits.slice(sub[idx].at, sub[idx + 1]?.at ?? audits.length);
+    if (text.trimEnd() !== auditBlock(w)) bad('R_AUDIT_CONTENT', '/Repo Audits/' + w.repo, 'different audit text', 'the validated worker audit', 'Regenerate the detailed audit.', w.repo);
     const verdicts = text.split('\n').filter((s) => s.startsWith('- Verdict:'));
     if (verdicts.length !== 1 || verdicts[0] !== verdictLine(w)) bad('R_AUDIT_VERDICT', '/Repo Audits/' + w.repo, 'different verdict or tier', 'the worker verdict line', 'Regenerate the report.', w.repo);
     const links = [...text.matchAll(/https:\/\/github\.com\/[^\s)\]]+/g)].map((m) => m[0]);
@@ -1214,7 +1218,7 @@ function deliverHeld(o) {
   if (res.meta.target !== target || res.meta.date !== date) res.violations.push({ code: 'R_FRONTMATTER', repo: null, pointer: '/frontmatter', actual: res.meta.target + ' ' + res.meta.date, expected: target + ' ' + date, fix: 'Deliver with the target and date the report was rendered for.' });
   const content_sha256 = sha256(report);
   const iso_week = isoWeek(date);
-  const delivery_id = sha256([target, iso_week, date, adapter, content_sha256, recipient ?? ''].join('\n')).slice(0, 16);
+  const delivery_id = sha256(JSON.stringify([target, iso_week, date, adapter, reportPath, content_sha256, recipient])).slice(0, 16);
   let draft = null;
   if (adapter === 'draft-artifact') {
     draft = 'Subject: [OSS-RADAR:' + delivery_id + '] OSS radar for ' + target + ' (' + date + ')\n' + (recipient ? 'To: ' + recipient + '\n' : '') + 'X-OSS-Radar-Status: draft, not sent\n\n' + report;
@@ -1244,7 +1248,7 @@ function deliverHeld(o) {
   const prior = ledgerRows.filter((r) => r.delivery_id === delivery_id);
   const done = new Set(prior.flatMap((r) => r.stages_completed ?? []));
   const stages = [];
-  const reviewed_shas = Object.fromEntries(workers.filter((w) => w.access_status === 'ok' && SHA_RE.test(w.sha)).map((w) => [w.repo.toLowerCase(), w.sha]));
+  const reviewed_shas = Object.fromEntries(workers.filter((w) => w.verdict !== 'Unaudited' && SHA_RE.test(w.sha)).map((w) => [w.repo.toLowerCase(), w.sha]));
   const row = (status, extra = {}, done_ = stages) => ({ reviewed_shas, schema_version: SCHEMA_VERSION, target, iso_week, date, mode, adapter, recipient, delivery_id, content_sha256, report_path: reportPath, draft_path: draft ? draftPath : null, p0_slugs: res.p0_slugs, supersedes_delivery_id: revision || overwrite ? (ledgerRows.filter((r) => r.date === date && r.delivery_id !== delivery_id).pop()?.delivery_id ?? null) : null, stages_completed: [...done_], status, at: new Date().toISOString(), ...extra });
   let commit_sha = prior.find((r) => r.commit_sha)?.commit_sha ?? null;
   let wrote = false;
@@ -1284,7 +1288,8 @@ function deliverHeld(o) {
     const lastRowOf = (id) => ledgerRows.map((r) => r.delivery_id).lastIndexOf(id);
     const newer = Boolean(curSnap && curSnap.delivery_id !== delivery_id && (String(curSnap.date) > date || (String(curSnap.date) === date && firstRow >= 0 && lastRowOf(curSnap.delivery_id) > firstRow)));
     const snapshotDue = !single && !newer && curSnap?.delivery_id !== delivery_id && (!done.has('snapshot') || !curSnap);
-    const allDone = !wrote && !snapshotDue && ['report', ...(commitReport ? ['commit'] : []), ...(draft ? ['draft'] : []), 'ledger', ...(single ? [] : ['snapshot'])].every((s) => done.has(s));
+    const requiredStages = ['report', ...(commitReport ? ['commit'] : []), ...(draft ? ['draft'] : []), 'ledger', ...(single ? [] : ['snapshot'])];
+    const allDone = !wrote && !snapshotDue && prior.some((r) => r.final && COMPLETED.has(r.status) && requiredStages.every((s) => r.stages_completed?.includes(s)));
     if (failAt === 'during-ledger') throw new Error('injected crash before the ledger entry');
     if (!allDone && !done.has('ledger')) appendJsonl(p.ledger, row(status, { commit_sha }, [...stages, 'ledger']));
     stages.push('ledger');
@@ -1303,7 +1308,7 @@ function deliverHeld(o) {
       }
       stages.push('snapshot');
     }
-    if (!allDone && (!done.has('ledger') || (!single && (!done.has('snapshot') || snapshotDue)))) appendJsonl(p.ledger, row(status, { commit_sha, final: true }));
+    if (!allDone) appendJsonl(p.ledger, row(status, { commit_sha, final: true }));
     return { delivery_id, status: allDone ? 'skipped_idempotent' : status, report_path: reportPath, draft_path: draft ? draftPath : null, commit_sha, stages_completed: stages, p0_slugs: res.p0_slugs };
   } catch (e) {
     try { if (stages.length) appendJsonl(p.ledger, row('failed', { commit_sha, error: e.code ?? 'ORC_UNEXPECTED' })); } catch {}
@@ -1399,9 +1404,13 @@ export function parseArgv(argv) {
       if (!VALUES.has(k)) throw new OrcError('ORC_USAGE', 'Unknown option; see --help.');
       if (value === '' || (value === undefined && (i + 1 >= argv.length || argv[i + 1].startsWith('--')))) throw new OrcError('ORC_USAGE', '--' + k + ' needs a value.');
       const val = value ?? argv[++i];
+      if (!val.length) throw new OrcError('ORC_USAGE', '--' + k + ' needs a nonempty value.');
       if (k === 'exclude' || k === 'read-path') o[k].push(val); else o[k] = val;
-    } else o._.push(a);
+    } else if (a.startsWith('-')) throw new OrcError('ORC_USAGE', 'Unknown option; see --help.');
+    else o._.push(a);
   }
+  const [cmd] = o._;
+  if (cmd !== 'spdx' && o._.length > (['lock', 'inspect', 'disposition'].includes(cmd) ? 2 : 1)) throw new OrcError('ORC_USAGE', 'Unexpected positional argument; see --help.');
   return o;
 }
 
@@ -1601,6 +1610,6 @@ const isMain = (() => { try { return Boolean(process.argv[1]) && fs.realpathSync
 if (isMain) {
   process.stdout.on('error', (e) => { if (e.code !== 'EPIPE') throw e; });
   const argv = process.argv.slice(2);
-  const stdin = argv.includes('--token-stdin') ? (() => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } })() : '';
+  const stdin = argv.some((a) => a === '--token-stdin' || a === '--token-stdin=true') ? (() => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } })() : '';
   runCli(argv, { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s), stdin }).then((r) => { process.exitCode = r.code; });
 }
