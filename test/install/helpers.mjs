@@ -39,29 +39,33 @@ export function makeSource(root, skillsFixture = 'skills-v1', { name = skillsFix
 }
 
 const FILTERED_HOST_BINS = new Set(['grok', 'muse']);
+export const ALL_HARNESS_BINS = ['claude', 'codex', 'grok', 'muse', 'openclaw'];
 const _shadowDirs = new Map();
 
-// Filters real grok and muse binaries off PATH so existing install tests never
-// detect or touch a developer's real Grok Build / Muse Code installation.
-export function filteredPath(rawPath = process.env.PATH || '') {
+// Filters harness CLI binaries off PATH so tests never detect or touch a host
+// CLI installed on the runner or developer machine.
+export function filteredPath(rawPath = process.env.PATH || '', exclude = FILTERED_HOST_BINS) {
+  const names = exclude instanceof Set ? exclude : new Set(exclude);
+  const keySuffix = [...names].sort().join(',');
   const dirs = rawPath.split(':').filter(Boolean);
   const out = [];
   for (const dir of dirs) {
     let hasFiltered = false;
-    for (const name of FILTERED_HOST_BINS) {
+    for (const name of names) {
       try { fs.accessSync(path.join(dir, name), fs.constants.X_OK); hasFiltered = true; break; } catch {}
     }
     if (!hasFiltered) { out.push(dir); continue; }
-    let shadow = _shadowDirs.get(dir);
+    const cacheKey = dir + '\0' + keySuffix;
+    let shadow = _shadowDirs.get(cacheKey);
     if (!shadow || !fs.existsSync(shadow)) {
       shadow = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'gskills-path-filter-'));
       let entries = [];
       try { entries = fs.readdirSync(dir); } catch {}
       for (const name of entries) {
-        if (FILTERED_HOST_BINS.has(name)) continue;
+        if (names.has(name)) continue;
         try { fs.symlinkSync(path.join(dir, name), path.join(shadow, name)); } catch {}
       }
-      _shadowDirs.set(dir, shadow);
+      _shadowDirs.set(cacheKey, shadow);
     }
     out.push(shadow);
   }

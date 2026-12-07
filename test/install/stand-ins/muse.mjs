@@ -167,8 +167,9 @@ if (args[0] === 'plugins') {
 
   if (sub === 'list') {
     const doc = readInstalled();
+    const omit = process.env.FAKE_MUSE_OMIT_PLUGIN || '';
     console.log(JSON.stringify({
-      plugins: Object.values(doc.plugins).map((p) => {
+      plugins: Object.values(doc.plugins).filter((p) => p.id !== omit).map((p) => {
         const absCache = path.isAbsolute(p.cache_path) ? p.cache_path : path.join(museData, p.cache_path);
         return {
           active: p.enabled !== false,
