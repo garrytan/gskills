@@ -170,7 +170,14 @@ It fails on:
 - an allegation, opposition or "gotcha" angle.
 
 Fix what it names and run it again before handing the brief over. Save the
-brief to the brain only when the user wants it kept. Saving to the brain can
+brief to the brain only when the user wants it kept: give the saved page
+canonical frontmatter (`type: meeting`, `subtype: prep`, and `attendees:` as a
+YAML list of wikilinks such as `- "[[people/alice-example]]"`), and list
+attendees in the Markdown body under `## Attendees` as link-only bullets
+(`- [[people/alice-example]]`) or an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
+line with no trailing parentheticals or roles on the link line (keep roles and
+background in the brief sections below so GBrain captures every `attended`
+edge). Saving to the brain can
 cost money. GBrain's fact extraction is on by default: when GBrain has a key
 for a chat model (Anthropic, OpenAI or a provider you set up), each page you
 write or change can start a paid model call that reads the new text. `gbrain

@@ -125,7 +125,7 @@ About 2,400 words in all, roughly ten pages as a PDF.
    today), add `-2`, `-3` and so on until `get_page` finds nothing. Never
    `put_page` onto a slug that already exists. Save with `put_page`, with
    `visibility: private` in its frontmatter (it is about the reader's life;
-   GBrain's page-privacy convention), `type: book-synthesis`, and `source:
+   GBrain's page-privacy convention), `type: media`, `subtype: book`, and `source:
    media/books/<slug>-personalized`.
 6. **Link it** from the mirror page: if the mirror has no `## Synthesis`
    section yet, add a short one near the top with `edit_page`, linking to the

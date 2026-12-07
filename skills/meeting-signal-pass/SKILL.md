@@ -96,6 +96,14 @@ On yes:
   if absent), each with the transcript line it came from. Never rewrite items
   already there; if one conflicts with the transcript, add a note under it.
 - Add agreed decisions to `## Key Decisions` the same way.
+- Preserve or repair structured attendee metadata on the meeting page: ensure
+  frontmatter has `type: meeting` (with optional `subtype: transcript` on
+  transcript pages) and `attendees:` as a YAML list of wikilinks
+  (`- "[[people/alice-example]]"`), and keep any `## Attendees` /
+  `## Participants` bullets (`- [[people/alice-example]]`) or inline
+  `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line
+  link-only with no trailing parentheticals or roles (put roles and context in
+  a separate section or table so GBrain captures every `attended` edge).
 - One timeline entry on the meeting page, "follow-ups extracted", only when
   something was added; a second pass over the same meeting adds no entry.
 

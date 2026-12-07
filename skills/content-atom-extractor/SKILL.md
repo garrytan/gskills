@@ -94,8 +94,8 @@ fails one:
    overlap by more than about 60%, keep the stronger one and cite both sources.
 5. **Write each atom** (skip local file writes entirely if the user asked for a
    reply-only answer or said not to write files) as a Markdown file in a local
-   staging folder (format below), plus one summary file (`type: atom-extraction`
-   in frontmatter, plus `visibility: private` if any atom is `private`) listing
+   staging folder (format below), plus one summary file (`type: atom`,
+   `subtype: extraction` in frontmatter, plus `visibility: private` if any atom is `private`) listing
    every atom with its score.
 6. **Validate** the staging folder:
 
@@ -137,6 +137,7 @@ also warns when more than half of a batch of ten or more scores above 65
 ---
 title: "Insurer has more claims clerks than salespeople"
 type: atom
+subtype: extraction           # extraction | manual | lore
 atom_type: statistic          # anecdote | quote | insight | framework | story_angle | statistic
 source_type: article          # article | essay | book | newsletter | transcript | thread | video
 source_slug: media/articles/example-source

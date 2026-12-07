@@ -183,4 +183,36 @@ describe("content-atom-extractor validator", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("recognizes canonical type: atom + subtype: extraction run summaries and atom cards", () => {
+    const dir = mkdtempSync(join(tmpdir(), "atoms-canonical-sum-"));
+    try {
+      const canonicalAtom = atom().replace("type: atom", "type: atom\nsubtype: extraction");
+      writeFileSync(join(dir, "a1.md"), canonicalAtom);
+      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction\n---\n\n# Run summary\n");
+      const passPublic = validateFolder(dir);
+      expect(passPublic.ok).toBe(true);
+      expect(passPublic.atoms).toBe(1);
+      expect(passPublic.failed).toEqual([]);
+
+      writeFileSync(join(dir, "priv.md"), atom({ sensitivity: "private", visibility: "private", noDrafts: true, post: "" }).replace("type: atom", "type: atom\nsubtype: extraction"));
+      const failPriv = validateFolder(dir);
+      expect(failPriv.ok).toBe(false);
+      expect(failPriv.atoms).toBe(2);
+      expect(failPriv.failed.map((f) => f.file)).toEqual(["summary.md"]);
+
+      writeFileSync(join(dir, "summary.md"), "---\ntitle: Run summary\ntype: atom\nsubtype: extraction\nvisibility: private\n---\n\n# Run summary\n");
+      const passPriv = validateFolder(dir);
+      expect(passPriv.ok).toBe(true);
+      expect(passPriv.atoms).toBe(2);
+      expect(passPriv.failed).toEqual([]);
+
+      writeFileSync(join(dir, "sneaky-subtype.md"), "---\ntitle: Sneaky\ntype: atom\nsubtype: extraction\natom_type: quote\n---\n");
+      const failSneaky = validateFolder(dir);
+      expect(failSneaky.ok).toBe(false);
+      expect(failSneaky.failed.map((f) => f.file)).toEqual(["sneaky-subtype.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -110,4 +110,48 @@ Transcript: [[sources/meetings/2026-03-09-venue-walk-through-transcript]]
       expect(odd.blocking.map((b) => b.code)).toEqual(["speaker_not_an_attendee"]);
     }
   });
+
+  test("structured YAML wikilinks, ## Attendees bullets, and inline **Attendees:** pass cleanly", () => {
+    const goldBullets = `---
+type: meeting
+subtype: transcript
+title: Quarterly roadmap review
+date: 2026-04-02
+attendees:
+  - "[[people/alice-example]]"
+  - "[[people/bob-example]]"
+---
+# Quarterly roadmap review
+
+## Attendees
+- [[people/alice-example]]
+- [[people/bob-example]]
+
+## Summary
+- Aligned on Q2 release dates.
+
+## Key Decisions
+- Ship v2 on May 1.
+
+## Action Items
+- [ ] Alice publishes the release checklist by Friday
+
+## Transcript
+**Alice Example** (00:00:05): Let's ship v2 on May 1.
+**Bob Example** (00:00:18): Agreed, send over the checklist by Friday.
+`;
+    expect(audit(goldBullets)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    const inlineOnly = goldBullets.replace("## Attendees\n- [[people/alice-example]]\n- [[people/bob-example]]", "**Attendees:** [[people/alice-example]], [[people/bob-example]]");
+    expect(audit(inlineOnly)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    const frontmatterOnly = goldBullets.replace("## Attendees\n- [[people/alice-example]]\n- [[people/bob-example]]\n\n", "");
+    expect(audit(frontmatterOnly)).toEqual({ score: 100, passed: true, blocking: [], warnings: [] });
+
+    const dirtyBullet = goldBullets.replace("- [[people/alice-example]]", "- [[people/alice-example]] (VP Engineering)");
+    expect(audit(dirtyBullet).warnings.map((w) => w.code)).toContain("attendee_line_trailing_text");
+
+    const dirtyInline = inlineOnly.replace("**Attendees:** [[people/alice-example]], [[people/bob-example]]", "**Attendees:** [[people/alice-example]] (Host), [[people/bob-example]]");
+    expect(audit(dirtyInline).warnings.map((w) => w.code)).toContain("attendee_line_trailing_text");
+  });
 });

@@ -116,8 +116,15 @@ Give the user five lines at most:
 5. One concrete change for next week ("make the Monday status a written
    update").
 
+If any scored meeting or meeting-transcript page lacks canonical `type: meeting`
+(with optional `subtype: transcript`), structured `attendees:` frontmatter
+wikilinks (`- "[[people/alice-example]]"`), or link-only `## Attendees` bullets
+or an inline `**Attendees:**` line (with no trailing parentheticals or roles on
+the link line), flag it for repair with `meeting-gold-standard`.
+
 Offer to save the brief as a private page (`reports/meetings/<year>-W<week>`,
-`visibility: private`); write it only on a yes.
+with `type: analysis`, `subtype: meeting-rollup`, and `visibility: private` in
+frontmatter); write it only on a yes.
 Saving to the brain can cost money. GBrain's fact extraction is on by default:
 when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you
 set up), each page you write or change can start a paid model call that reads

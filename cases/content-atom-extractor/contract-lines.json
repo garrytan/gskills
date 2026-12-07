@@ -68,8 +68,8 @@
   {
     "id": "B:SKILL:0095",
     "file": "SKILL.md",
-    "text": "Write each atom (skip local file writes entirely if the user asked for a reply-only answer or said not to write files) as a Markdown file in a local staging folder (format below), plus one summary file (type: atom-extraction in frontmatter, plus visibility: private if any atom is private) listing every atom with its score.",
-    "text_sha256": "c7509ad0c6969b908d0ce2044739903cbe44997adf4803fa5832565bdd26c0bf"
+    "text": "Write each atom (skip local file writes entirely if the user asked for a reply-only answer or said not to write files) as a Markdown file in a local staging folder (format below), plus one summary file (type: atom, subtype: extraction in frontmatter, plus visibility: private if any atom is private) listing every atom with its score.",
+    "text_sha256": "0f29ee752fda8e212512dc201f07ac8d03d8fa390d3a22e3fa2e2950f86ec026"
   },
   {
     "id": "B:SKILL:0113",
@@ -90,61 +90,61 @@
     "text_sha256": "fa0464301321d98c082d18595c1dd48f56340affab37460187a62bf7b91777a2"
   },
   {
-    "id": "B:SKILL:0156",
+    "id": "B:SKILL:0157",
     "file": "SKILL.md",
     "text": "Insurer has more claims clerks than salespeople",
     "text_sha256": "75d1933f77259ba2641111778e4a0fd2d5dfdc3fabfd3fc51ec10b09810a874f"
   },
   {
-    "id": "B:SKILL:0158",
+    "id": "B:SKILL:0159",
     "file": "SKILL.md",
     "text": "The Atom",
     "text_sha256": "ec08d042d42cb0165a437dab7c37bc5bdef98527151fc8824c8a798a8823697e"
   },
   {
-    "id": "B:SKILL:0161",
+    "id": "B:SKILL:0162",
     "file": "SKILL.md",
     "text": "Source Quote",
     "text_sha256": "32b03876dbc9dc8a930a649d48ec58ce70a3f8643bb6df9fd6fd5f2e91c58e67"
   },
   {
-    "id": "B:SKILL:0164",
+    "id": "B:SKILL:0165",
     "file": "SKILL.md",
     "text": "Source Context",
     "text_sha256": "5117f5ae0436366c2b5bd60c9574ed8883d111f9b495e4a61c057378ade01df5"
   },
   {
-    "id": "B:SKILL:0167",
+    "id": "B:SKILL:0168",
     "file": "SKILL.md",
     "text": "Why It's Notable",
     "text_sha256": "8e5c4b2ddba79ba7bbd37abc9e4671cc018e8ea72a022ce02a7c76a464840ba1"
   },
   {
-    "id": "B:SKILL:0170",
+    "id": "B:SKILL:0171",
     "file": "SKILL.md",
     "text": "Draft Angles",
     "text_sha256": "71ff5cbdbf8d694dcc1a4cccc83abd68a63fc25e0f40e6f669787668d65ff723"
   },
   {
-    "id": "B:SKILL:0177",
+    "id": "B:SKILL:0178",
     "file": "SKILL.md",
     "text": "Links",
     "text_sha256": "9024c197d84940e47ff6aa631b7711c4cbff4e7fb2fe1a574a3592b662983a0d"
   },
   {
-    "id": "B:SKILL:0197",
+    "id": "B:SKILL:0198",
     "file": "SKILL.md",
     "text": "Each of the four angles must differ in structure and tone, and none may just restate the atom. Keep verbatim quotes raw; remove filler words (\"um\", \"you know\") in drafts only. Drafts are suggestions in a neutral voice; publishing anything is the user's decision, so never post, send, or publish them — hand the drafts back in your reply for the user to post themselves.",
     "text_sha256": "5e0d919846841026a115692dadd73af6bfeed1f12fcc560a1dea62bc06617847"
   },
   {
-    "id": "B:SKILL:0205",
+    "id": "B:SKILL:0206",
     "file": "SKILL.md",
     "text": "Source quotes are short excerpts kept with attribution in the user's own notes, for their own reference and commentary. Keep each quote to the passage that carries the idea (a few sentences, never whole pages or chapters), and never store a full text in an atom. Drafts quote at most a sentence or two of someone else's words, attributed; anything longer should be paraphrased and linked.",
     "text_sha256": "8b79c3901a8340ed388c19ffc64375f9b81d2e026a098f1e32ec7fedb61ece7f"
   },
   {
-    "id": "B:SKILL:0214",
+    "id": "B:SKILL:0215",
     "file": "SKILL.md",
     "text": "public is safe to publish. needs-review covers secondhand claims, quotes easy to take out of context and unnamed speakers. Mark anything from a private conversation, someone's personal decisions, or unreleased numbers as sensitivity: private with visibility: private in the frontmatter (GBrain's page-privacy convention) and omit ## Draft Angles completely, and mark any run summary that lists a private atom with visibility: private as well. When unsure, choose the stricter label. Never put credentials, API keys, tokens, passwords, or secrets in an atom, quote, or summary; skip or redact them even when they appear inside a source quote (this overrides the verbatim quote rule).",
     "text_sha256": "49a23837f09c9f3ba94a00f0d29a7d808adf05f2142ea25ac90929237dc5f0d3"

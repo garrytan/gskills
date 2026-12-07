@@ -100,14 +100,16 @@ Every item on that list is required in Errata.
 ```yaml
 ---
 title: "<Subject>: <what this is> (<dates or scope>)"
-type: plan
+type: project
+subtype: plan
 status: active
 audience: [who reads and acts on this]
 ---
 ```
 
-`type` is `plan`, `compendium` or `dossier` (a dossier here is a topic file,
-never a file on a private person). Keep any privacy label the source material
+Use canonical `type: project` (with `subtype: plan`) for plans, or
+`type: analysis` (with `subtype: compendium` or `subtype: brief` for topic
+files; never a file on a private person). Keep any privacy label the source material
 or the folder already carries; a page with no label is private, and nothing is
 cleared for publishing by leaving a label out.
 

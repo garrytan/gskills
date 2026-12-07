@@ -98,5 +98,15 @@ Before quoting anyone:
 ## After transcription
 
 Save the full timestamped transcript as its own page or file, then write any
-summary on top of it, so every quote can be traced to a timestamp. Hand the
-transcript to `media-enrichment` for a page worth reading.
+summary on top of it, so every quote can be traced to a timestamp.
+
+- **Meeting transcripts:** when saving a meeting transcript to GBrain, use
+  canonical `type: meeting`, `subtype: transcript`, and `attendees:` as a YAML
+  list of wikilinks (`- "[[people/alice-example]]"`). In the body, list
+  attendees under `## Attendees` (or `## Participants`) as link-only bullets
+  (`- [[people/alice-example]]`) or an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
+  line — never add trailing parentheticals or roles on the link line (put
+  speaker mappings and roles in a separate section so GBrain captures every
+  `attended` edge).
+- **Podcasts, talks, lectures, and public interviews:** hand the transcript to
+  `media-enrichment` (`type: media`) for a page worth reading.

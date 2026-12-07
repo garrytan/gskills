@@ -106,7 +106,14 @@ the person page.
 ## 3. The brief
 
 Save the long version to the brain (`prep/<date>-<slug>`) and give the user
-the short version. When the brief holds anything shared in confidence, private
+the short version. Give saved meeting prep pages canonical frontmatter:
+`type: meeting`, `subtype: prep`, and `attendees:` as a YAML list of wikilinks
+(`- "[[people/alice-example]]"`). In the Markdown body of the saved page, list
+attendees under `## Attendees` (or `## Participants`) as link-only bullets
+(`- [[people/alice-example]]`) or on an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
+line — with no trailing parentheticals or roles on the link line (keep roles,
+bios, and questions in `PEOPLE:` or a separate table so GBrain captures every
+`attended` edge). When the brief holds anything shared in confidence, private
 logistics or promises, write `visibility: private` in the prep page's
 frontmatter, following GBrain's page-privacy convention, so only the user's own
 agents can read it. Never send the brief to anyone else; sharing it is the
@@ -161,5 +168,8 @@ confidence under WATCH with "don't cite".
 
 ## After the meeting
 
-Offer to log what happened: decisions, promises made by each side with dates,
-and follow-ups, on each person's brain page.
+Offer to log what happened: a meeting page (`type: meeting` with `attendees:`
+YAML wikilinks `- "[[people/alice-example]]"` and link-only `## Attendees`
+bullets or an inline `**Attendees:**` line, never trailing roles on the link
+line) plus decisions, promises made by each side with dates, and follow-ups on
+each person's brain page.

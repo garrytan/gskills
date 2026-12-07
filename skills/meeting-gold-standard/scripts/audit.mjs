@@ -55,11 +55,18 @@ export function audit(md, { transcriptText = null } = {}) {
   for (const [name, ok] of checks) { if (ok) score += 5; else blocking.push({ code: "frontmatter_" + name, line: 1, detail: name === "type" ? "type must be meeting" : "frontmatter needs a " + name }); }
   const statedLine = body.find((l) => /^(\*\*)?Attendees:(\*\*)?/i.test(l.text));
   const lineItems = statedLine ? statedLine.text.replace(/^(\*\*)?Attendees:(\*\*)?/i, "").split(",").map((x) => x.trim()).filter(Boolean) : [];
-  const attendees = [...(Array.isArray(fm.attendees) ? fm.attendees : []), ...lineItems];
+  const attendeeSec = find(/^(attendees|participants)$/i);
+  const secBullets = attendeeSec ? attendeeSec.lines.filter((l) => /^\s*[-*]\s+\S/.test(l.text)).map((l) => ({ n: l.n, raw: l.text.replace(/^\s*[-*]\s+/, "").trim() })) : [];
+  const LINK_ONLY = /^(?:\[\[people\/[^\]|]+(?:\|[^\]]+)?\]\]|\[[^\]]+\]\((?:\.\.\/)*people\/[^)]+\))$/i;
+  const HAS_LINK = /(?:\[\[people\/[^\]|]+(?:\|[^\]]+)?\]\]|\[[^\]]+\]\((?:\.\.\/)*people\/[^)]+\))/i;
+  for (const item of lineItems) if (HAS_LINK.test(item) && !LINK_ONLY.test(item)) warnings.push({ code: "attendee_line_trailing_text", line: statedLine.n, detail: "attendee line has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + item });
+  for (const b of secBullets) if (HAS_LINK.test(b.raw) && !LINK_ONLY.test(b.raw)) warnings.push({ code: "attendee_line_trailing_text", line: b.n, detail: "attendee bullet has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + b.raw });
+  const fmAttendees = Array.isArray(fm.attendees) ? fm.attendees : [];
+  const attendees = [...fmAttendees, ...lineItems, ...secBullets.map((b) => b.raw)];
   const nameOf = (a) => {
-    const link = /^\[([^\]]+)\]\([^)]*\)$/.exec(a) ?? /^\[\[[^\]|]*\|([^\]]+)\]\]$/.exec(a);
+    const link = /\[([^\]]+)\]\([^)]*\)/.exec(a) ?? /\[\[[^\]|]*\|([^\]]+)\]\]/.exec(a);
     if (link) return link[1].trim();
-    const wiki = /^\[\[([^\]]+)\]\]$/.exec(a);
+    const wiki = /\[\[([^\]]+)\]\]/.exec(a);
     if (wiki) return fromSlug(wiki[1]);
     return /^people\//.test(a) ? fromSlug(a) : a.replace(/<[^>]*>/g, "").trim();
   };
@@ -68,10 +75,11 @@ export function audit(md, { transcriptText = null } = {}) {
   if (attendees.length) score += 5; else warnings.push({ code: "no_attendees", line: 1, detail: "no attendees listed" });
 
   const text = body.map((l) => l.text).join("\n");
-  const linked = names.filter((n) => new RegExp("\\[\\[people/[^\\]]*\\]\\]|\\]\\((\\.\\./)*people/", "i").test(text) && (text.toLowerCase().includes("people/" + n.toLowerCase().replace(/[^a-z0-9]+/g, "-")) || new RegExp("\\[" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\]\\(", "i").test(text)));
+  const linkSource = text + "\n" + fmAttendees.filter((a) => /\[\[people\//i.test(a)).join("\n");
+  const linked = names.filter((n) => new RegExp("\\[\\[people/[^\\]]*\\]\\]|\\]\\((\\.\\./)*people/", "i").test(linkSource) && (linkSource.toLowerCase().includes("people/" + n.toLowerCase().replace(/[^a-z0-9]+/g, "-")) || new RegExp("\\[" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\]\\(", "i").test(linkSource)));
   if (names.length) {
     score += Math.round((linked.length / names.length) * 20);
-    for (const n of names.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? 1, detail: "attendee has no link to a people page: " + n });
+    for (const n of names.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "attendee has no link to a people page: " + n });
   } else score += 20;
 
   const summary = sections[0].lines.some((l) => l.text.trim() && !/^#|^(\*\*)?(date|attendees|organizer|duration):/i.test(l.text)) || !!find(/summary|overview|tl;?dr/i);
