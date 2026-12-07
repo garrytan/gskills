@@ -136,6 +136,7 @@ node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <fil
 
 ## Related docs
 
+- [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](../README.md#openclaw), [QM](../README.md#qm), [any other Agent Skills harness](../README.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
 - [Install and upgrade](install.md) — per-harness install details, upgrades, and conflict checks
 - [Levels](levels.md) — Level 0 vs. Levels 1–3 behavior
 - [Troubleshooting](troubleshooting.md) — Grok update behavior, Muse cold launcher, and Muse 32 KB compaction fixes
