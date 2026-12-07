@@ -836,4 +836,167 @@ test('scrubCredentialCause redacts bare token=/key= without mangling ordinary pr
     () => loadBoundedYaml('title: "broken depth: [unclosed\n'),
     (err) => !(err instanceof YamlLimitError),
   );
+
+  // Depth >= 99 (js-yaml's internal maxDepth=100) still wraps as YamlLimitError and fails closed in parseSkillDoc
+  const deep100 = 'x: ' + '['.repeat(100) + '1' + ']'.repeat(100) + '\n';
+  assert.throws(
+    () => loadBoundedYaml(deep100),
+    (err) => err instanceof YamlLimitError && err.code === 'yaml_depth_limit',
+  );
+  const deepDoc = parseSkillDoc('---\nname: deep100\ndescription: Deep nesting test.\n' + deep100 + '---\nBody');
+  assert.equal(deepDoc.modelInvocable, false);
+  assert.equal(deepDoc.eligible, false);
+});
+
+test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed keys, base64, bearer prose, composite/gbrain edge cases, and groupState upper bound', async () => {
+  // 1. Quoted auth tokens, URL userinfo, escaped quotes, bracketed vendor keys, and base64 ending in ==
+  const quotedAuth = scrubCredentialCause('Authorization: Bearer "my_secret_value_12345" and Basic \'dXNlcjpwYXNzMTIz\'');
+  assert.equal(quotedAuth.includes('my_secret_value_12345'), false);
+  assert.equal(quotedAuth.includes('dXNlcjpwYXNzMTIz'), false);
+
+  const pgUrl = 'postgres://admin:SuperSecretPass99@db.example.com:5432/mydb';
+  assert.equal(looksLikeSecret(pgUrl), true);
+  const scrubbedPg = scrubCredentialCause('connect failed: ' + pgUrl);
+  assert.equal(scrubbedPg.includes('SuperSecretPass99'), false);
+  assert.ok(scrubbedPg.includes('postgres://[REDACTED]@db.example.com'));
+
+  const escQuote = scrubCredentialCause('api_key="abc\\"def_secret123" failed');
+  assert.equal(escQuote.includes('def_secret123'), false);
+
+  const bracketed = '[' + ['sk', 'ant', 'A1b2C3d4E5f6G7h8I9j0'].join('-') + ']';
+  assert.equal(looksLikeSecret(bracketed), true);
+  assert.equal(scrubCredentialCause('bad ' + bracketed).includes('A1b2C3d4E5f6G7h8I9j0'), false);
+
+  const b64Tok = 'AbCdEf1234567890GhIjKlMnOpQrStUvWxYz==';
+  assert.equal(looksLikeSecret(b64Tok), true);
+  assert.equal(scrubCredentialCause('raw ' + b64Tok + ' end').includes('AbCdEf1234567890'), false);
+
+  // 2. Bearer prose preserved through CompositeCredentialProvider + GBrainCliCredentialProvider kind mismatch
+  const gbrainKindMismatch = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'slack:default', provider: 'slack', account: 'default', kind: 'api_key', scopes: ['channels:read'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const compSlack = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: {} }),
+    connectorProvider: gbrainKindMismatch,
+  });
+  const slackRes = await compSlack.checkReadiness([
+    { provider: 'slack', kind: 'bearer', scopes: ['channels:read'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(slackRes.items[0].readiness, 'missing');
+  assert.ok(slackRes.items[0].fix?.includes('bearer credential'), slackRes.items[0].fix);
+
+  // 3. Composite preserves attested mutating=true and validates accountByProvider up front before calling child or exec
+  const mutChild = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:default', provider: 'google', account: 'default', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: true, offline_capable: true, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const compMut = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: {} }),
+    connectorProvider: mutChild,
+  });
+  const mutRes = await compMut.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(mutRes.items[0].mutating, true);
+  assert.equal(mutRes.items[0].offline_capable, true);
+
+  let execCalls = 0;
+  const spyGbrain = new GBrainCliCredentialProvider({
+    exec: async () => { execCalls++; return { stdout: '{"ok":true,"credentials":[]}', stderr: '' }; },
+  });
+  const secretAcct = ['sk', 'ant', 'SecretAccount1234567890'].join('-');
+  await assert.rejects(
+    () => spyGbrain.checkReadiness(
+      [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+      { accountByProvider: { google: secretAcct } },
+    ),
+    (err) => err instanceof CredentialError,
+  );
+  assert.equal(execCalls, 0);
+
+  let childCalls = 0;
+  const spyComp = new CompositeCredentialProvider({
+    directProvider: {
+      name: 'spy-direct',
+      async checkReadiness() { childCalls++; throw new Error('should not run'); },
+    },
+  });
+  await assert.rejects(
+    () => spyComp.checkReadiness(
+      [{ provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' }],
+      { accountByProvider: { exa: secretAcct } },
+    ),
+    (err) => err instanceof CredentialError,
+  );
+  assert.equal(childCalls, 0);
+
+  // 4. GBrain object-map keys, control-char id fallback, prototype-named provider, and expired > mismatched ready ranking
+  const mapGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:work': { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+          'ctrl': { id: '\u0007', provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, readiness: 'ready' },
+          'constructor:work': { provider: 'constructor', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: true, readiness: 'ready' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const mapRes = await mapGbrain.checkReadiness(
+    [
+      { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+      { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+      { provider: 'constructor', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'CONSTRUCTOR_KEY' },
+    ],
+    { accountByProvider: { google: 'work' } },
+  );
+  assert.equal(mapRes.items[0].readiness, 'ready');
+  assert.equal(mapRes.items[0].grant_id, 'google:work');
+  assert.equal(mapRes.items[1].readiness, 'ready');
+  assert.equal(mapRes.items[1].grant_id, 'ctrl');
+  assert.equal(mapRes.items[2].readiness, 'ready');
+
+  // Matching expired grant ranks ahead of capability-mismatched ready grant
+  const rankGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:ro', provider: 'google', account: 'ro', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+          { id: 'google:rw', provider: 'google', account: 'rw', kind: 'oauth2', scopes: ['gmail:readonly', 'calendar:readonly'], mutating: false, offline_capable: false, readiness: 'expired' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const rankRes = await rankGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly', 'calendar:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(rankRes.items[0].readiness, 'expired');
+
+  // 5. groupState upper-bound: any_of_min=2 with 1 missing + 1 not_checked -> missing (cannot reach 2)
+  assert.equal(
+    aggregateReadiness([
+      { grant_id: 'a:default', provider: 'a', account: 'default', kind: 'api_key', scopes: ['s'], mutating: false, offline_capable: false, optional: false, via: 'direct', any_of_group: 'g', any_of_min: 2, readiness: 'missing', location: 'none', checked_at: '2026-12-07T00:00:00.000Z' },
+      { grant_id: 'b:default', provider: 'b', account: 'default', kind: 'api_key', scopes: ['s'], mutating: false, offline_capable: false, optional: false, via: 'direct', any_of_group: 'g', any_of_min: 2, readiness: 'not_checked', location: 'none', checked_at: '2026-12-07T00:00:00.000Z' },
+    ]),
+    'missing',
+  );
 });

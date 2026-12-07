@@ -110,7 +110,7 @@ export interface CredentialProvider {
 }
 
 const SECRET_PREFIX_RE = new RegExp(
-  "(?:^|[\\s=:'\"({])(?:" +
+  "(^|[\\s=:'\"({\\[,;?])(?:" +
     [
       ['sk', 'ant', '[A-Za-z0-9_-]{12,}'].join('-'),
       ['sk', '(?:proj-)?[A-Za-z0-9_-]{20,}'].join('-'),
@@ -125,20 +125,37 @@ const SECRET_PREFIX_RE = new RegExp(
       ['tskey', '[a-z]+', '[A-Za-z0-9-]{10,}'].join('-'),
       'eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
     ].join('|') +
-    ')|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----',
+    ')|()-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----',
 );
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
-const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+[^\s'"\]);,}]+/gi;
-const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+[^\s'"\]);,}]+/gi;
-const BARE_TOKEN_RE = /\btoken\s+([^\s'"\]);,}]+)/gi;
-const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"\]);,}]+)/gi;
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/i;
+const URL_USERINFO_GLOBAL_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/gi;
+const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const BARE_TOKEN_RE = /\btoken\s+("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const AUTH_PROSE_WORDS = new Set([
+  'credential',
+  'credentials',
+  'auth',
+  'authentication',
+  'token',
+  'tokens',
+  'header',
+  'scheme',
+  'grant',
+  'mode',
+  'type',
+]);
+const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&])/g;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** Detect secret-like literal strings so they are refused in frontmatter and scrubbed from error causes. */
 export function looksLikeSecret(value: string): boolean {
   if (typeof value !== 'string' || !value) return false;
   if (SECRET_PREFIX_RE.test(value)) return true;
+  if (URL_USERINFO_RE.test(value)) return true;
   const trimmed = value.trim();
   if (trimmed.length >= 32 && !/\s/.test(trimmed) && !/^[a-z0-9_:./-]+$/i.test(trimmed)) {
     const classes =
@@ -161,14 +178,22 @@ export function scrubCredentialCause(raw: string): string {
   const cleaned = String(raw ?? '').replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned
+    .replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@')
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
-    .replace(BEARER_BASIC_RE, '[REDACTED]')
+    .replace(BEARER_BASIC_RE, (full, val: string) => {
+      const quoted = (val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"));
+      if (!quoted && AUTH_PROSE_WORDS.has(val.toLowerCase())) return full;
+      return '[REDACTED]';
+    })
     .replace(INLINE_SECRET_KV_RE, '[REDACTED]')
-    .replace(BARE_TOKEN_RE, (full, val: string) =>
-      looksLikeSecret(val) || /[0-9_+=/.:-]/.test(val) ? '[REDACTED]' : full,
-    )
-    .replace(SECRET_PREFIX_GLOBAL_RE, ' [REDACTED]')
-    .replace(/\b[A-Za-z0-9+/=_-]{36,}\b/g, (tok) => (looksLikeSecret(tok) ? '[REDACTED]' : tok))
+    .replace(BARE_TOKEN_RE, (full, val: string) => {
+      const quoted = (val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"));
+      const inner = quoted ? val.slice(1, -1) : val;
+      if (quoted && inner.length > 0) return '[REDACTED]';
+      return looksLikeSecret(inner) || /[0-9_+=/.:-]/.test(inner) ? '[REDACTED]' : full;
+    })
+    .replace(SECRET_PREFIX_GLOBAL_RE, (_m, pre: string | undefined) => (pre ?? '') + '[REDACTED]')
+    .replace(HIGH_ENTROPY_TOKEN_RE, (_m, pre: string, tok: string) => pre + (looksLikeSecret(tok) ? '[REDACTED]' : tok))
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 240);
@@ -461,12 +486,25 @@ function worstRequiredState(states: readonly ReadinessState[]): ReadinessState {
 
 function groupState(items: readonly CredentialGrantReadiness[], minReady: number): ReadinessState {
   const readyProviders = new Set<string>();
+  const potentialProviders = new Set<string>();
   const nonReady: ReadinessState[] = [];
   for (const item of items) {
-    if (item.readiness === 'ready') readyProviders.add(item.provider);
-    else nonReady.push(item.readiness);
+    if (item.readiness === 'ready') {
+      readyProviders.add(item.provider);
+      potentialProviders.add(item.provider);
+    } else {
+      nonReady.push(item.readiness);
+      if (
+        item.readiness === 'expired' ||
+        item.readiness === 'backend_unavailable' ||
+        item.readiness === 'not_checked'
+      ) {
+        potentialProviders.add(item.provider);
+      }
+    }
   }
   if (readyProviders.size >= minReady) return 'ready';
+  if (potentialProviders.size < minReady) return 'missing';
   if (nonReady.includes('expired')) return 'expired';
   if (nonReady.includes('backend_unavailable')) return 'backend_unavailable';
   if (nonReady.includes('not_checked')) return 'not_checked';
@@ -629,6 +667,7 @@ function accountFor(req: CredentialRequirement, ctx?: CredentialReadinessContext
   if (!ctx?.accountByProvider || !Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider)) {
     return 'default';
   }
+  if (!Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider)) return 'default';
   const raw = ctx.accountByProvider[req.provider];
   if (raw === undefined) return 'default';
   if (typeof raw !== 'string' || looksLikeSecret(raw)) {
@@ -826,10 +865,12 @@ function normalizeStatusEntries(
 ): { entries: GBrainCredsStatusEntry[]; malformed: boolean } {
   const raw = payload.credentials;
   if (!raw) return { entries: [], malformed: true };
-  const list = Array.isArray(raw) ? raw : Object.values(raw);
+  const pairs: Array<[string | undefined, unknown]> = Array.isArray(raw)
+    ? raw.map((entry) => [undefined, entry])
+    : Object.entries(raw);
   const safe: GBrainCredsStatusEntry[] = [];
   let malformed = false;
-  for (const entry of list) {
+  for (const [mapKey, entry] of pairs) {
     if (!isRecord(entry)) {
       malformed = true;
       continue;
@@ -839,14 +880,23 @@ function normalizeStatusEntries(
       malformed = true;
       continue;
     }
-    const account =
-      typeof entry.account === 'string' && entry.account.trim() && !looksLikeSecret(entry.account)
+    const cleanAccount =
+      typeof entry.account === 'string' && !looksLikeSecret(entry.account)
         ? entry.account.replace(CONTROL_CHARS_RE, '').trim()
-        : undefined;
-    const id =
-      typeof entry.id === 'string' && entry.id.trim() && !looksLikeSecret(entry.id)
+        : '';
+    const cleanEntryId =
+      typeof entry.id === 'string' && !looksLikeSecret(entry.id)
         ? entry.id.replace(CONTROL_CHARS_RE, '').trim()
-        : `${provider}:${account ?? 'default'}`;
+        : '';
+    const cleanMapKey =
+      typeof mapKey === 'string' && !looksLikeSecret(mapKey)
+        ? mapKey.replace(CONTROL_CHARS_RE, '').trim()
+        : '';
+    const rawId = cleanEntryId || cleanMapKey;
+    const derivedAccount =
+      !cleanAccount && rawId.includes(':') ? rawId.split(':').slice(1).join(':').trim() : '';
+    const account = cleanAccount || derivedAccount || undefined;
+    const id = rawId || `${provider}:${account ?? 'default'}`;
     const readiness =
       entry.readiness === 'ready' || entry.readiness === 'expired' || entry.readiness === 'missing'
         ? entry.readiness
@@ -900,6 +950,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
     ctx?: CredentialReadinessContext,
   ): Promise<CredentialReadinessReport> {
     validateRequirementsOrThrow(reqs);
+    for (const req of reqs) accountFor(req, ctx);
     const checkedAt = this.now().toISOString();
     if (reqs.length === 0) {
       return {
@@ -1038,7 +1089,10 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
 
     let allAuthoritative = true;
     const items: CredentialGrantReadiness[] = reqs.map((req) => {
-      const requestedAccount = ctx?.accountByProvider?.[req.provider];
+      const requestedAccount =
+        ctx?.accountByProvider && Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider)
+          ? ctx.accountByProvider[req.provider]
+          : undefined;
       const account = accountFor(req, ctx);
       const exactId = `${req.provider}:${account}`;
       const exactCandidate = byId.get(exactId);
@@ -1050,6 +1104,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           : undefined;
       const pickBest = (candidates: readonly GBrainCredsStatusEntry[]): GBrainCredsStatusEntry | undefined =>
         candidates.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
+        candidates.find((m) => m.readiness === 'expired' && evaluateGrant(m, req).status === 'ok') ??
         candidates.find((m) => m.readiness === 'ready') ??
         candidates.find((m) => m.readiness === 'expired') ??
         candidates[0];
@@ -1168,6 +1223,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
     ctx?: CredentialReadinessContext,
   ): Promise<CredentialReadinessReport> {
     validateRequirementsOrThrow(reqs);
+    for (const req of reqs) accountFor(req, ctx);
     const checkedAt = this.now().toISOString();
     if (reqs.length === 0) {
       return {
@@ -1227,8 +1283,10 @@ export class CompositeCredentialProvider implements CredentialProvider {
     const isSafePublicItem = (item: unknown, expectedProvider: string): item is CredentialGrantReadiness => {
       if (!isRecord(item)) return false;
       if (item.provider !== expectedProvider) return false;
-      if (typeof item.grant_id !== 'string' || !item.grant_id.trim() || looksLikeSecret(item.grant_id)) return false;
-      if (typeof item.account !== 'string' || !item.account.trim() || looksLikeSecret(item.account)) return false;
+      if (typeof item.grant_id !== 'string' || looksLikeSecret(item.grant_id)) return false;
+      if (!item.grant_id.replace(CONTROL_CHARS_RE, '').trim()) return false;
+      if (typeof item.account !== 'string' || looksLikeSecret(item.account)) return false;
+      if (!item.account.replace(CONTROL_CHARS_RE, '').trim()) return false;
       if (typeof item.readiness !== 'string' || !VALID_READINESS_SET.has(item.readiness)) return false;
       if (typeof item.location !== 'string' || !VALID_LOCATION_SET.has(item.location)) return false;
       if (typeof item.checked_at !== 'string' || Number.isNaN(Date.parse(item.checked_at))) return false;
@@ -1260,7 +1318,10 @@ export class CompositeCredentialProvider implements CredentialProvider {
     // Allowlist public CredentialGrantReadiness fields only and scrub diagnostics at the composite boundary.
     const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => {
       const safeScopes = Array.isArray(item.scopes)
-        ? item.scopes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0 && !looksLikeSecret(s))
+        ? item.scopes
+            .filter((s): s is string => typeof s === 'string' && !looksLikeSecret(s))
+            .map((s) => s.replace(CONTROL_CHARS_RE, '').trim())
+            .filter((s) => s.length > 0)
         : [...req.scopes];
       const safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
       const safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
@@ -1272,13 +1333,13 @@ export class CompositeCredentialProvider implements CredentialProvider {
         ? item.env_vars.filter((v): v is string => typeof v === 'string' && ENV_VAR_NAME_RE.test(v))
         : undefined;
       return {
-        grant_id: item.grant_id.trim(),
+        grant_id: item.grant_id.replace(CONTROL_CHARS_RE, '').trim(),
         provider: req.provider,
-        account: item.account.trim(),
+        account: item.account.replace(CONTROL_CHARS_RE, '').trim(),
         kind: VALID_KINDS.has(item.kind) ? item.kind : req.kind,
         scopes: safeScopes,
-        mutating: Boolean(req.mutating),
-        offline_capable: Boolean(req.offline_capable),
+        mutating: typeof item.mutating === 'boolean' ? item.mutating : Boolean(req.mutating),
+        offline_capable: typeof item.offline_capable === 'boolean' ? item.offline_capable : Boolean(req.offline_capable),
         optional: Boolean(req.optional),
         via: VALID_VIAS.has(item.via) ? item.via : (req.via ?? 'direct'),
         ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
