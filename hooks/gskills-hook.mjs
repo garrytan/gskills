@@ -28,7 +28,9 @@ function readStdin() {
       if (n >= STDIN_CAP) return null;
     }
     const text = buf.subarray(0, n).toString('utf8').trim();
-    return text ? JSON.parse(text) : {};
+    if (!text) return {};
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch { return {}; }
 }
 
@@ -98,6 +100,9 @@ async function main() {
   const event = args[0];
   const harness = args[args.indexOf('--harness') + 1];
   if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event) || !['claude-code', 'codex'].includes(harness)) return;
+  // Grok Build inherits ~/.claude/settings.json hooks and injects GROK_HOOK_EVENT.
+  // Grok Build stays Level 0 in v1, so exit cleanly without touching Claude's ledger or emitting unverified hook output.
+  if (typeof process.env.GROK_HOOK_EVENT === 'string' && process.env.GROK_HOOK_EVENT !== '') return;
 
   const home = process.env.GSKILLS_HOME || path.join(process.env.HOME || os.homedir(), '.gskills');
   const state = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));

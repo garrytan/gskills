@@ -1,0 +1,464 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
+import { parseGrokConfig } from '../../lib/install/grok.mjs';
+import {
+  bun,
+  commitAll,
+  gskills,
+  install,
+  jsonError,
+  makeEnv,
+  makeSource,
+  REPO,
+  run,
+  shimBin,
+  testDir,
+} from './helpers.mjs';
+
+const GROK_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'grok.mjs');
+const CLAUDE_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+
+function makeStandaloneSource(root, fixture = 'skills-v1', opts = {}) {
+  const src = makeSource(root, fixture, opts);
+  const skills = {};
+  for (const ent of fs.readdirSync(path.join(src, 'skills'), { withFileTypes: true })) {
+    if (ent.isDirectory()) skills[ent.name] = { brain_mode: 'none' };
+  }
+  fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills }, null, 2) + '\n');
+  return src;
+}
+
+function makeGrokShim(root, name = 'bin') {
+  return shimBin(path.join(root, name), {
+    grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(GROK_STANDIN) + ' "$@"',
+  });
+}
+
+function makeClaudeAndGrokShim(root, name = 'bin-cg') {
+  return shimBin(path.join(root, name), {
+    claude: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(CLAUDE_STANDIN) + ' "$@"',
+    grok: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(GROK_STANDIN) + ' "$@"',
+  });
+}
+
+function grokEnv(root, binDir, extra = {}) {
+  return makeEnv(root, { PATH: binDir + ':' + makeEnv(root).PATH, ...extra });
+}
+
+describe('Grok Build config parser', () => {
+  test('parses [skills] paths, [plugins] enabled/disabled, and [compat.claude] flags and fails on malformed TOML', () => {
+    const ok = parseGrokConfig([
+      '[skills]',
+      'paths = ["~/my-skills", "/opt/shared/skills"]',
+      '',
+      '[plugins]',
+      'enabled = ["gsk", "other"]',
+      'disabled = ["old-one"]',
+      '',
+      '[compat.claude]',
+      'hooks = false',
+      'skills = true',
+    ].join('\n'));
+    expect(ok.ok).toBe(true);
+    expect(ok.skillsPaths).toEqual(['~/my-skills', '/opt/shared/skills']);
+    expect(ok.pluginsEnabled).toEqual(['gsk', 'other']);
+    expect(ok.pluginsDisabled).toEqual(['old-one']);
+    expect(ok.compatClaudeHooks).toBe(false);
+    expect(ok.compatClaudeSkills).toBe(true);
+
+    const bad = parseGrokConfig('[plugins\nenabled = ["gsk"');
+    expect(bad.ok).toBe(false);
+  });
+});
+
+describe('Grok Build plugin-host lifecycle', () => {
+  test('fresh --harness grok installs isolated local bundle with --trust, zero ~/.agents/skills writes, intact lib/ imports, and zero-subprocess status', () => {
+    const root = testDir('grok-fresh');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const logFile = path.join(root, 'grok-calls.log');
+    const env = grokEnv(root, bin, { FAKE_GROK_LOG: logFile });
+    const paths = gskillsPaths(env);
+
+    const dry = install(src, ['--harness', 'grok', '--dry-run', '--yes'], env);
+    expect(dry.status).toBe(0);
+    expect(dry.out).toContain('--trust');
+    expect(dry.out).toContain('Level 0');
+    expect(fs.existsSync(paths.grokPluginRegistry)).toBe(false);
+
+    const r = install(src, ['--harness', 'grok', '--yes'], env);
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(path.join(paths.home, '.agents', 'skills'))).toBe(false);
+    expect(fs.existsSync(path.join(paths.gskills, 'plugins', 'grok', 'gsk', '.claude-plugin', 'plugin.json'))).toBe(true);
+
+    const state = readJson(paths.state);
+    expect(state.harnesses.grok.status).toBe('active');
+    expect(state.harnesses.grok.version).toBe('1.0.104');
+    expect(fs.existsSync(path.join(state.harnesses.grok.installed_path, 'lib'))).toBe(true);
+    expect(fs.existsSync(path.join(state.harnesses.grok.installed_path, 'config'))).toBe(true);
+    expect(fs.existsSync(path.join(state.harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'))).toBe(true);
+
+    // Clear invocation log and prove gskills status makes ZERO subprocess calls to grok.
+    fs.writeFileSync(logFile, '');
+    const st = gskills(['status', '--json'], env);
+    expect(st.status).toBe(0);
+    const stDoc = JSON.parse(st.stdout);
+    expect(fs.readFileSync(logFile, 'utf8')).toBe('');
+    expect(stDoc.harnesses.grok.effective_level).toBe(0);
+    expect(stDoc.harnesses.grok.status).toBe('active');
+    expect(stDoc.harnesses.grok.stale).toBe(false);
+    expect(stDoc.harnesses.grok.guard.state).toBe('not_applied');
+
+    // Doctor invokes grok inspect --json and verifies package digest.
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).toBe(0);
+    const docJson = JSON.parse(doc.stdout).doctor;
+    expect(docJson.status).toBe('ok');
+    expect(docJson.plugin_hosts.grok.status).toBe('ok');
+    expect(fs.readFileSync(logFile, 'utf8')).toContain('"inspect"');
+  });
+
+  test('fresh auto-detect installs grok (respecting --skip-harness); rerun without --harness preserves prior harnesses and offers union', () => {
+    const root = testDir('grok-autodetect');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const binBoth = makeClaudeAndGrokShim(root, 'bin-both');
+    const binClaudeOnly = shimBin(path.join(root, 'bin-c'), {
+      claude: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(CLAUDE_STANDIN) + ' "$@"',
+    });
+
+    // 1. Fresh install with --skip-harness grok skips grok cleanly.
+    const envSkip = grokEnv(path.join(root, 'skip'), binBoth);
+    const rSkip = install(src, ['--skip-harness', 'grok', '--yes'], envSkip);
+    expect(rSkip.status).toBe(0);
+    const stSkip = readJson(gskillsPaths(envSkip).state);
+    expect(Object.keys(stSkip.harnesses)).toEqual(['claude-code']);
+
+    // 2. Fresh install with Claude only, then grok appears on PATH before upgrade without --harness:
+    //    priorState.harnesses is preserved (grok NOT silently added) and union command is printed.
+    const envRerun = grokEnv(path.join(root, 'rerun'), binClaudeOnly);
+    expect(install(src, ['--yes'], envRerun).status).toBe(0);
+    const envRerunWithGrok = { ...envRerun, PATH: binBoth + ':' + makeEnv(path.join(root, 'rerun')).PATH };
+    const rUp = install(src, ['--yes'], envRerunWithGrok);
+    expect(rUp.status).toBe(0);
+    expect(rUp.out).toContain('--harness claude-code,grok');
+    const stUp = readJson(gskillsPaths(envRerun).state);
+    expect(Object.keys(stUp.harnesses)).toEqual(['claude-code']);
+  });
+
+  test('soft-fails auto-detected grok alongside claude-code, hard-fails explicit --harness grok, and exits non-zero when 0 harnesses end usable', () => {
+    const root = testDir('grok-softfail');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const binBoth = makeClaudeAndGrokShim(root, 'bin-both');
+    const binGrokOnly = makeGrokShim(root, 'bin-g');
+
+    // Auto-detected alongside Claude: Claude succeeds, Grok recorded as failed (no GSKILLS_PARTIAL_INSTALL).
+    const envSoft = grokEnv(path.join(root, 'soft'), binBoth, { FAKE_GROK_FAIL: 'install' });
+    const rSoft = install(src, ['--yes'], envSoft);
+    expect(rSoft.status).toBe(0);
+    const stSoft = readJson(gskillsPaths(envSoft).state);
+    expect(stSoft.harnesses['claude-code']).toBeTruthy();
+    expect(stSoft.harnesses.grok.status).toBe('failed');
+    expect(stSoft.harnesses.grok.code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
+    expect(fs.existsSync(gskillsPaths(envSoft).journal)).toBe(true);
+    expect(readJson(gskillsPaths(envSoft).journal).status).toBe('complete');
+
+    // Explicit --harness grok hard-fails with GSKILLS_PLUGIN_INSTALL_FAILED.
+    const envHard = grokEnv(path.join(root, 'hard'), binGrokOnly, { FAKE_GROK_FAIL: 'install' });
+    const rHard = install(src, ['--harness', 'grok', '--yes', '--json'], envHard);
+    expect(rHard.status).toBe(1);
+    expect(jsonError(rHard).code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
+
+    // Auto-detect when ONLY grok is present and fails -> 0 usable harnesses -> non-zero exit!
+    const envZero = grokEnv(path.join(root, 'zero'), binGrokOnly, { FAKE_GROK_FAIL: 'install' });
+    const rZero = install(src, ['--yes', '--json'], envZero);
+    expect(rZero.status).not.toBe(0);
+    expect(jsonError(rZero).code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
+  });
+
+  test('refuses foreign gsk plugin (GSKILLS_PLUGIN_CONFLICT) including across different GSKILLS_HOME roots', () => {
+    const root = testDir('grok-foreign');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    // Pre-install a foreign gsk plugin from /tmp/someone-else/gsk.
+    const foreignDir = path.join(root, 'foreign-gsk');
+    fs.mkdirSync(path.join(foreignDir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(foreignDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk', version: '9.9.9' }));
+    const pre = run(path.join(bin, 'grok'), ['plugin', 'install', foreignDir, '--trust'], env);
+    expect(pre.status).toBe(0);
+
+    const r = install(src, ['--harness', 'grok', '--yes', '--json'], env);
+    expect(r.status).toBe(1);
+    const err = jsonError(r);
+    expect(err.code).toBe('GSKILLS_PLUGIN_CONFLICT');
+    expect(err.message).toContain(foreignDir);
+
+    // Foreign registry entry must remain untouched.
+    const reg = readJson(paths.grokPluginRegistry);
+    const entry = Object.values(reg.repos)[0];
+    expect(entry.kind.source_path).toBe(foreignDir);
+  });
+
+  test('works around Grok 1.0.104 stale plugin update bug via owned reinstall while preserving user plugin disablement', () => {
+    const root = testDir('grok-stale-update');
+    const src1 = makeStandaloneSource(root, 'skills-v1', { name: 'v1' });
+    const src2 = makeStandaloneSource(root, 'skills-v2', { name: 'v2' });
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src1, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    // User intentionally disables gsk in Grok.
+    expect(run(path.join(bin, 'grok'), ['plugin', 'disable', 'gsk'], env).status).toBe(0);
+
+    // Upgrade to v2: stand-in reproduces Grok 1.0.104 "local symlink, already live" bug on update.
+    // gskills must detect stale digest, run uninstall + install --trust, refresh files, AND re-apply disable!
+    const up = install(src2, ['--harness', 'grok', '--yes'], env);
+    expect(up.status).toBe(0);
+
+    const st = readJson(paths.state);
+    const installedSkills = fs.readdirSync(path.join(st.harnesses.grok.installed_path, 'skills')).sort();
+    expect(installedSkills).toContain('fixture-new-in-v2');
+    const cfg = parseGrokConfig(fs.readFileSync(paths.grokConfig, 'utf8'));
+    expect(cfg.pluginsDisabled).toContain('gsk');
+
+    // Doctor recognizes matching digest with disabled status (not mismatch).
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).toBe(0);
+    const dj = JSON.parse(doc.stdout).doctor;
+    expect(dj.plugin_hosts.grok.status).toBe('disabled');
+  });
+
+  test('detects user edits inside Grok installed plugin copy (GSKILLS_PLUGIN_EDIT_CONFLICT)', () => {
+    const root = testDir('grok-edit-conflict');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    const st = readJson(paths.state);
+
+    // Edit fixture-plain-helper differently in ~/.gskills/skills and Grok's installed plugin copy.
+    fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), '\n<!-- home edit -->\n');
+    fs.appendFileSync(path.join(st.harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), '\n<!-- grok edit -->\n');
+
+    const r = install(src, ['--harness', 'grok', '--yes', '--json'], env);
+    expect(r.status).toBe(3);
+    expect(jsonError(r).code).toBe('GSKILLS_PLUGIN_EDIT_CONFLICT');
+  });
+
+  test('delta-only rollback removes gsk cleanly while preserving a concurrently installed second plugin', () => {
+    const root = testDir('grok-rollback');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+
+    // User installs an unrelated second plugin after gskills installed.
+    const otherDir = path.join(root, 'other-plugin');
+    fs.mkdirSync(path.join(otherDir, '.claude-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(otherDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'other-plugin', version: '1.0.0' }));
+    expect(run(path.join(bin, 'grok'), ['plugin', 'install', otherDir, '--trust'], env).status).toBe(0);
+
+    const rb = gskills(['rollback'], env);
+    expect(rb.status).toBe(0);
+
+    const reg = readJson(paths.grokPluginRegistry);
+    const allPlugins = Object.values(reg.repos).flatMap((r) => Object.keys(r.plugins ?? {}));
+    expect(allPlugins).not.toContain('gsk');
+    expect(allPlugins).toContain('other-plugin');
+  });
+
+  test('asymmetric per-host left_out collisions isolate Grok personal skill without dropping it from Claude Code', () => {
+    const root = testDir('grok-asymmetric');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeClaudeAndGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    // User has a personal fixture-plain-helper skill ONLY in ~/.grok/skills/.
+    fs.mkdirSync(path.join(paths.grokSkills, 'fixture-plain-helper'), { recursive: true });
+    fs.writeFileSync(path.join(paths.grokSkills, 'fixture-plain-helper', 'SKILL.md'), '---\nname: fixture-plain-helper\ndescription: user grok skill\n---\n');
+
+    const r = install(src, ['--harness', 'claude-code,grok', '--yes'], env);
+    expect(r.status).toBe(0);
+
+    const st = readJson(paths.state);
+    const grokSkillDirs = fs.readdirSync(path.join(st.harnesses.grok.installed_path, 'skills'));
+    const claudeSkillDirs = fs.readdirSync(path.join(paths.marketplace, 'plugins', 'gsk', 'skills'));
+    expect(grokSkillDirs).not.toContain('fixture-plain-helper');
+    expect(grokSkillDirs).toContain('fixture-recall-first');
+    expect(claudeSkillDirs).toContain('fixture-plain-helper');
+    expect(claudeSkillDirs).toContain('fixture-recall-first');
+
+    // Status notes Claude hooks inherited on co-install at level 2.
+    const lvl = gskills(['level', '2'], env);
+    expect(lvl.status).toBe(0);
+    const stDoc = JSON.parse(gskills(['status', '--json'], env).stdout);
+    expect(stDoc.harnesses.grok.claude_hooks_inherited).toBe(true);
+    expect(stDoc.harnesses.grok.effective_level).toBe(0);
+  });
+
+  test('dereferences allowed mine-linked skills, refuses escaping symlinks, and refreshes Grok plugin on Day-2 mine save', () => {
+    const root = testDir('grok-mine-refresh');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+
+    // 1. Day-2 refresh via mine save: edit a skill in ~/.gskills/skills and run gskills mine save -> Grok installed copy updates!
+    fs.appendFileSync(path.join(paths.skills, 'fixture-recall-first', 'SKILL.md'), '\nhello day2 save\n');
+    const saved = gskills(['mine', 'save', 'fixture-recall-first'], env);
+    expect(saved.status).toBe(0);
+    const stAfterSave = readJson(paths.state);
+    expect(fs.readFileSync(path.join(stAfterSave.harnesses.grok.installed_path, 'skills', 'fixture-recall-first', 'SKILL.md'), 'utf8')).toContain('hello day2 save');
+
+    // 2. Allowed mine-linked skill via "gskills mine link <folder> --load" dereferences into regular files in Grok's bundle!
+    const linkedRoot = path.join(paths.home, 'my-linked-repo');
+    fs.mkdirSync(path.join(linkedRoot, 'my-custom-skill'), { recursive: true });
+    fs.writeFileSync(path.join(linkedRoot, 'my-custom-skill', 'SKILL.md'), '---\nname: my-custom-skill\ndescription: custom linked skill\n---\nhello linked\n');
+    const linkedRes = gskills(['mine', 'link', linkedRoot, '--load'], env);
+    expect(linkedRes.status).toBe(0);
+    expect(fs.lstatSync(path.join(paths.skills, 'my-custom-skill')).isSymbolicLink()).toBe(true);
+    const st = readJson(paths.state);
+    const grokSkillDir = path.join(st.harnesses.grok.installed_path, 'skills', 'my-custom-skill');
+    expect(fs.existsSync(grokSkillDir)).toBe(true);
+    expect(fs.lstatSync(grokSkillDir).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(grokSkillDir, 'SKILL.md'), 'utf8')).toContain('hello linked');
+
+    // Escaping symlink outside allowed roots must fail bundle build cleanly.
+    const escapeTarget = path.join(path.dirname(root), 'outside-' + path.basename(root));
+    fs.mkdirSync(escapeTarget, { recursive: true });
+    fs.writeFileSync(path.join(escapeTarget, 'SKILL.md'), '---\nname: fixture-plain-helper\ndescription: outside\n---\n');
+    fs.rmSync(path.join(paths.skills, 'fixture-plain-helper'), { recursive: true, force: true });
+    fs.symlinkSync(escapeTarget, path.join(paths.skills, 'fixture-plain-helper'));
+    try {
+      const bad = install(src, ['--harness', 'grok', '--keep-mine', '--yes', '--json'], env);
+      expect(bad.status).not.toBe(0);
+      expect(jsonError(bad).code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
+    } finally {
+      fs.rmSync(escapeTarget, { recursive: true, force: true });
+    }
+  });
+
+  test('check --installed scans ~/.grok/skills, custom [skills] paths, owned plugins (bundled: true), and flags unreadable config.toml', () => {
+    const root = testDir('grok-check-installed');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+
+    // Add a custom skill directory in [skills] paths in config.toml.
+    const extraDir = path.join(paths.home, 'custom-grok-skills');
+    fs.mkdirSync(path.join(extraDir, 'custom-one'), { recursive: true });
+    fs.writeFileSync(path.join(extraDir, 'custom-one', 'SKILL.md'), '---\nname: custom-one\ndescription: custom grok skill\n---\nSafe text.\n');
+    fs.appendFileSync(paths.grokConfig, '\n[skills]\npaths = [' + JSON.stringify(extraDir) + ']\n');
+
+    const chk = gskills(['check', '--installed', '--json'], env);
+    expect(chk.status).toBe(0);
+    const doc = JSON.parse(chk.stdout);
+    expect(doc.complete).toBe(true);
+    expect(doc.skills.some((s) => s.harness === 'grok' && s.scope === 'config' && s.name === 'custom-one')).toBe(true);
+    expect(doc.skills.some((s) => s.harness === 'grok' && s.scope.startsWith('plugin gsk') && s.name === 'fixture-plain-helper' && s.bundled === true)).toBe(true);
+
+    // Corrupt config.toml -> scan must report complete: false and exit 8!
+    fs.writeFileSync(paths.grokConfig, '[skills\npaths = ["broken');
+    const chkBad = gskills(['check', '--installed', '--json'], env);
+    expect(chkBad.status).toBe(8);
+    const badDoc = JSON.parse(chkBad.stdout);
+    expect(badDoc.complete).toBe(false);
+    expect(badDoc.roots.unreadable.some((u) => u.dir === paths.grokConfig)).toBe(true);
+  });
+
+  test('doctor warns on untested Grok version and detects tampered installed copy', () => {
+    const root = testDir('grok-doctor');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+
+    const envFuture = { ...env, FAKE_GROK_VERSION: '2.0.0' };
+    const docFuture = gskills(['doctor', '--json'], envFuture);
+    expect(docFuture.status).toBe(0);
+    const df = JSON.parse(docFuture.stdout).doctor;
+    expect(df.plugin_hosts.grok.warnings.some((w) => w.code === 'untested_version')).toBe(true);
+
+    // Tamper with installed plugin copy -> doctor returns mismatch (exit 1).
+    const st = readJson(paths.state);
+    fs.appendFileSync(path.join(st.harnesses.grok.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md'), '\ntampered\n');
+    const docBad = gskills(['doctor', '--json'], env);
+    expect(docBad.status).toBe(1);
+    const db = JSON.parse(docBad.stdout).doctor;
+    expect(db.status).toBe('mismatch');
+    expect(db.plugin_hosts.grok.status).toBe('mismatch');
+  });
+
+  test('missing grok CLI routes uninstall into deferredHarnesses and completes cleanly once CLI returns', () => {
+    const root = testDir('grok-deferred-uninstall');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    const st = readJson(paths.state);
+    const installedPath = st.harnesses.grok.installed_path;
+
+    // Remove grok from PATH and run gskills uninstall --yes -> must exit 1, keep ownership in state.json, and print leftover path.
+    const envNoGrok = makeEnv(root);
+    const u1 = gskills(['uninstall', '--yes'], envNoGrok);
+    expect(u1.status).toBe(1);
+    expect(u1.out).toContain(installedPath);
+    expect(u1.out).toContain('grok');
+    expect(fs.existsSync(paths.state)).toBe(true);
+    expect(readJson(paths.state).harnesses.grok).toBeTruthy();
+
+    // Put grok back on PATH -> gskills uninstall --yes cleans up completely and exits 0.
+    const u2 = gskills(['uninstall', '--yes'], env);
+    expect(u2.status).toBe(0);
+    expect(fs.existsSync(installedPath)).toBe(false);
+    expect(fs.existsSync(paths.state)).toBe(false);
+  });
+
+  test('narrowing --harness drops grok (or records pending_detach if CLI is missing) and removing claude-code keeps grok bundle intact', () => {
+    const root = testDir('grok-drop');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeClaudeAndGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+
+    expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
+
+    // Narrow to grok only -> grok bundle stays intact even if claude-marketplace is removed.
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    fs.rmSync(paths.marketplace, { recursive: true, force: true });
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).toBe(0);
+    expect(JSON.parse(doc.stdout).doctor.plugin_hosts.grok.status).toBe('ok');
+
+    // Re-add claude-code, then narrow to claude-code while grok CLI is absent -> pending_detach.grok recorded!
+    expect(install(src, ['--harness', 'claude-code,grok', '--yes'], env).status).toBe(0);
+    const binClaudeOnly = shimBin(path.join(root, 'bin-only-c'), {
+      claude: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(CLAUDE_STANDIN) + ' "$@"',
+    });
+    const envNoGrok = makeEnv(root, { PATH: binClaudeOnly + ':' + makeEnv(root).PATH });
+    const rNarrow = install(src, ['--harness', 'claude-code', '--yes'], envNoGrok);
+    expect(rNarrow.status).toBe(0);
+    const stAfter = readJson(paths.state);
+    expect(stAfter.harnesses.grok).toBeUndefined();
+    expect(stAfter.pending_detach?.grok).toBeTruthy();
+  });
+});

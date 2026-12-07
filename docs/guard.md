@@ -1,6 +1,6 @@
 # The guard: tools that ask before they send, spend, delete or publish
 
-At level 2 and 3, gskills makes a short list of MCP tools stop and ask you before they run in Claude Code and Codex: tools that send an email or a message, spend or refund money, delete something for good, or publish something. Drafting, labelling, reading and writing to your brain keep running as before.
+At level 2 and 3, gskills makes a short list of MCP tools stop and ask you before they run in Claude Code and Codex. On Grok Build and Muse Code (Level 0, no hooks in this release), the guard is not applied (`gskills status` and `gskills guard` report `guard: not applied (Level 0, no hooks)`).: tools that send an email or a message, spend or refund money, delete something for good, or publish something. Drafting, labelling, reading and writing to your brain keep running as before.
 
 The list is [guard.json](../guard.json), and [Guarded tools](guarded-tools.md) shows it as a table. Each name was read from the published code of the MCP server it belongs to, not guessed.
 

@@ -2,7 +2,7 @@
 
 ## What you need
 
-- Claude Code (`claude`) or Codex (`codex`), or both, on your PATH.
+- One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`).
 - [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
 - [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
 - Git, to download gskills.
@@ -15,7 +15,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 ~/gskills/install.mjs --yes
 ```
 
-The installer uses every harness it finds. To pick one, add `--harness claude-code` or `--harness codex`. Without a configured GBrain, it installs the 64 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
+On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,grok,muse` to pick specific harnesses. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 64 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
 **Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 64 brain-backed skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
 
@@ -35,6 +35,9 @@ In Codex, approve the new or changed gskills commands in `/hooks`. Then start a 
 - In standalone mode, writes the skill index, pins and routing history under `GSKILLS_STATE_ROOT`, then `GSKILLS_HOME` if set, otherwise `~/.gskills`. It neither installs nor initializes GBrain.
 - **Claude Code:** builds a local plugin called `gsk` and installs it with `claude plugin install`. Its skills appear as `gsk:<name>`. Claude Code reads them from the plugin's folder, `~/.gskills/claude-marketplace/plugins/gsk/skills/`, not from the copy it keeps in its own plugin cache. (Claude Desktop's Code tab read the cache copy until Claude Desktop 2.37337.1.)
 - **Codex:** indexes `~/.gskills/skills` locally, or adds it to GBrain's list of Codex skill folders when linked.
+- **Grok Build:** builds a self-contained local `gsk` plugin bundle in `~/.gskills/plugins/grok/gsk` (with `lib/`, `config/`, and dereferenced skills, skipping any skill that collides with a personal skill in `~/.grok/skills/`, `[skills] paths`, or `~/.agents/skills/`) and installs it with `grok plugin install <dir> --trust`. Stays at Level 0 (no native hooks) and never writes to `~/.agents/skills/`. Before overwriting or removing `gsk`, gskills checks `~/.grok/installed-plugins/registry.json` and refuses with `GSKILLS_PLUGIN_CONFLICT` if a foreign `gsk` plugin is already installed.
+- **Muse Code:** checks whether the Muse launcher is already initialized (never triggering a cold download), validates a self-contained local `gsk` plugin bundle in `~/.gskills/plugins/muse/gsk` with `muse plugins validate`, and installs it with `muse plugins install <dir> --scope user --json`. Stays at Level 0 and never writes to `~/.agents/skills/`. If the loaded skill catalog approaches or exceeds Muse's 32 KB `skills_catalog` limit, both install and `gskills doctor` warn and point to `gskills sets` / `gskills remove <set>`.
+- **Day-2 refresh:** `gskills mine save`, `gskills mine link`, `gskills add`/`remove`, `gskills follow`, and `gskills link-brain` automatically rebuild and refresh your active Grok Build and Muse Code plugin bundles.
 - When linked, turns on GBrain's skill resolver for each harness (`gbrain setup <harness> --skill-loading resolve`).
 - Adds per-turn routing and a session-start brief for your [level](levels.md). Claude Code also records completed Skill calls. Codex approves commands individually; gskills does not grant that approval.
 - Sets the resolver's per-session budget for skill suggestions to 8,000 tokens, unless you already set your own. GBrain's default of 2,000 runs out part way through a long session.

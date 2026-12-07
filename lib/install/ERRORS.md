@@ -44,6 +44,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_OPENCLAW_CONFIG_WRITE_FAILED | 1 | partial | 2 |
 | GSKILLS_OPENCLAW_INDEX_PENDING | 1 | partial | 2 |
 | GSKILLS_PLUGIN_INSTALL_FAILED | 1 | partial | 2 |
+| GSKILLS_PLUGIN_CONFLICT | 1 | none | 0 |
 | GSKILLS_RESOLVER_SETUP_FAILED | 1 | partial | 2 |
 | GSKILLS_PINS_FAILED | 1 | partial | 2 |
 | GSKILLS_HOOKS_FAILED | 1 | partial | 2 |
@@ -146,7 +147,7 @@ The installed GBrain is older than `requires.gbrain.version` in `gskills.json`. 
 
 ## gskills_harness_not_found
 
-Neither Claude Code (`claude`) nor Codex (`codex`) is on PATH, or the harness named with `--harness` is not. Install one, or pass the one you have.
+None of the supported harnesses (`claude`, `codex`, `grok`, or `muse`) is usable on PATH, or a harness named with `--harness` is missing (or Muse Code's launcher has not been initialized online yet). Install one, or pass the harness you have.
 
 ## gskills_openclaw_not_found
 
@@ -178,7 +179,11 @@ Fix: `install.mjs --resume`, or run `gbrain setup openclaw --skills-index-only` 
 
 ## gskills_plugin_install_failed
 
-Claude Code did not install or enable the local gskills plugin (`gsk@gsk-local`). Skills from it have ids like `gsk:<name>`. Run the `claude plugin install` command from the fix line to see Claude Code's own message, then `install.mjs --resume`.
+Claude Code, Grok Build, or Muse Code did not install, validate, update, or enable its local gskills plugin (`gsk@gsk-local` on Claude Code; local `gsk` plugin on Grok Build and Muse Code). Run the host CLI command shown in the fix line to see its own message, then `install.mjs --resume`.
+
+## gskills_plugin_conflict
+
+Grok Build or Muse Code already has a `gsk` plugin installed from another source outside this gskills home (not recorded as owned by gskills). gskills refuses to overwrite or remove someone else's `gsk` plugin, so nothing was changed. Remove or rename the conflicting `gsk` plugin first if you want gskills to manage `gsk`, or exclude that harness with `--skip-harness`.
 
 ## gskills_resolver_setup_failed
 
@@ -210,7 +215,7 @@ You edited a skill and the new release changes it too, and that edit isn't saved
 
 ## gskills_plugin_edit_conflict
 
-You edited the same skill in `~/.gskills/skills/<skill>` and in the copy Claude Code loads, `~/.gskills/claude-marketplace/plugins/gsk/skills/<skill>`, and the two differ. The error names each file that differs in both folders. gskills can't tell which edit to keep, so it changes no installed skill, even with `--keep-mine` or `--take-upstream`; other skills of yours that the save before it kept are named in the recovery line, and changes made then reads `partial`. Copy the version you want over the other (the fix line gives the command for keeping Claude Code's copy), then run the same command again.
+You edited the same skill in `~/.gskills/skills/<skill>` and in a plugin host's installed copy (Claude Code's `~/.gskills/claude-marketplace/plugins/gsk/skills/<skill>`, Grok Build's `~/.grok/installed-plugins/gsk-*/skills/<skill>`, or Muse Code's cached `gsk` plugin copy), or edited a host plugin's bundled `lib/` or `config/`, and the copies differ. The error names each file that differs. gskills can't tell which edit to keep, so it changes no installed skill, even with `--keep-mine` or `--take-upstream`; other skills of yours that the save before it kept are named in the recovery line, and changes made then reads `partial`. Copy the version you want over the other (the fix line gives the command), then run the same command again.
 
 ## gskills_not_installed
 

@@ -69,6 +69,34 @@ describe('frontmatter', () => {
     expect(bundledBad.refusals.map((r) => r.rule)).toEqual(['b/frontmatter-refused-key', 'b/command-inline']);
   });
 
+  test('every KEYS entry defines strict inert|refused columns for all four harnesses and refuses any grok/muse refused key without flipping loadable keys', async () => {
+    const allowedValues = new Set(['inert', 'refused']);
+    for (const [key, def] of Object.entries(KEYS)) {
+      for (const col of ['claude', 'codex', 'grok', 'muse']) {
+        expect(allowedValues.has(def[col])).toBe(true);
+      }
+      if (key === 'allowed-tools') {
+        expect(def.claude).toBe('refused');
+        expect(def.grok).toBe('refused');
+        expect(def.codex).toBe('inert');
+        expect(def.muse).toBe('inert');
+      }
+    }
+    const allInert = Object.entries(KEYS).filter(([, d]) => d.claude === 'inert' && d.codex === 'inert');
+    for (const [key, def] of allInert) {
+      expect(def.grok).toBe('inert');
+      expect(def.muse).toBe('inert');
+      if (key === 'name' || key === 'description') continue;
+      const sample = def.shape === 'map' ? key + ':\n  a: b\n' : key + ': demo\n';
+      expect((await check({ 'SKILL.md': FM(sample) })).verdict).toBe('loads');
+    }
+    for (const [key, def] of Object.entries(KEYS)) {
+      if (key !== 'allowed-tools' && (def.grok === 'refused' || def.muse === 'refused')) {
+        expect(rules(await check({ 'SKILL.md': FM(key + ': x\n') }))).toEqual(['b/frontmatter-refused-key']);
+      }
+    }
+  });
+
   test('every refused key is refused, pin-line and level included', async () => {
     expect(refusedKeys).toEqual(expect.arrayContaining(['hooks', 'context', 'agent', 'background', 'shell', 'pin-line', 'level']));
     for (const k of refusedKeys) expect(rules(await check({ 'SKILL.md': FM(k + ': x\n') }))).toEqual(['b/frontmatter-refused-key']);

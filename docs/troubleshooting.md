@@ -40,4 +40,14 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **The session-start brief has no mail or calendar in it.** Connect them with `gbrain google setup`; see [Connect your mail and calendar](mail-and-calendar.md). If it worked for a week and then stopped, check whether your Google app has user type External and publishing status Testing: Google expires its access after 7 days.
 
+**Grok Build `plugin update` leaves installed skills stale.** Grok Build 1.0.104 prints `local symlink, already live` on `grok plugin update gsk` without refreshing copied files. gskills checks the installed package digest after `grok plugin update`, automatically falls back to an owned `grok plugin uninstall gsk` + `grok plugin install <dir> --trust`, and preserves your `disabled` setting if you had disabled `gsk`. If `gskills doctor` still reports a stale copy, rerun `install.mjs --harness grok --yes`.
+
+**Muse Code launcher is cold (`Muse Code launcher found but not initialized`).** Muse Code's v4 launcher downloads its native binary on first use. gskills checks the launcher before invoking `muse` so installs and `gskills doctor` never trigger a surprise download; run `muse --version` once while online, then run `install.mjs --harness muse`.
+
+**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the full 64-skill standalone pack plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
+
+**Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
+
+**Codex hooks are not firing in headless runs.** Codex requires interactive approval in `/hooks` before new or changed hook commands run. `gskills status --json` shows `hooks_approved` from `~/.codex/config.toml`; start an interactive Codex session and approve gskills' hooks in `/hooks`.
+
 **Something else.** For a failure the installer can't name, it writes a trace under `~/.gskills/traces/`. `./install.mjs --rollback` restores every file the last install's journal recorded.
