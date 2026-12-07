@@ -17,9 +17,9 @@ For installer harnesses, clone once (`git clone https://github.com/garrytan/gski
 | **Claude Code** / **Codex** | `~/gskills/install.mjs --yes` *(or `--harness claude-code` / `--harness codex`)* | **Level 0–3:** local per-turn skill routing, pinned habits, and enforced MCP guard lock (approve hooks via `/hooks` in Codex) |
 | **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | **Level 0:** native local `gsk` plugin (`0` collisions when co-installed with Claude Code) |
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse` *(add `--set <name>` to stay under Muse's 32 KB `skills_catalog` cap)* | **Level 0:** native local `gsk` plugin *(see [Muse Code](#muse-code))* |
-| **OpenClaw** | `GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` — never overwrites existing host skills *(see [OpenClaw](#openclaw))* |
-| **[QM](https://github.com/yc-software/qm)** | **Admin UI → Artifacts → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm))* |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink `~/gskills/skills/<name>`), or paste the 1-line prompt below | All standard `SKILL.md` skills directly, or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
+| **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` by default (never overwrites host skills; levels 1–3 via GBrain's OpenClaw resolver — see [OpenClaw](#openclaw)) |
+| **[QM](https://github.com/yc-software/qm)** | **Admin UI → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm) for helper-script limits)* |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (65 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
 
 ## Install
 
@@ -66,7 +66,7 @@ Confirm discovery with `muse skills list --source plugin --json`. See [Muse Code
 
 [QM](https://github.com/yc-software/qm) (a multiplayer agent harness for teams) imports `garrytan/gskills` through its native git [Skill Registry](https://github.com/yc-software/qm/blob/main/docs/skill-registry.md) with no code changes, image rebuilds, or deploy token (the repo is public):
 
-1. **Register the pack:** Open **Admin UI → Artifacts → Skills → Skill packs** (also linked as **Settings → Skill packs**), paste `https://github.com/garrytan/gskills`, optionally open **Advanced** to set `ref` to `main` or a pinned release commit SHA, and click **Register**.
+1. **Register the pack:** Open **Admin UI → Skills → Skill packs** (called **Settings → Skill packs** / **Admin UI → Skill packs** in QM's docs), paste `https://github.com/garrytan/gskills`, optionally open **Advanced** to set `ref` to `main` or a pinned release commit SHA, and click **Register**.
 2. **Import into scopes:** Click **Browse skills…**, pick specific skills or **Import all**, and choose target scopes (**Add to scopes** — org-wide by default, or specific teams, channels, or projects).
 3. **Or use QM's Admin API (`org_admin`):**
    ```http
@@ -80,7 +80,7 @@ Confirm discovery with `muse skills list --source plugin --json`. See [Muse Code
    {"selected": "all"}
    ```
 
-Pure-instruction skills (and skills with self-contained scripts) work immediately via pack import; for the 43 skill scripts across 39 skills that import `../../../lib/`, keep a clone of `garrytan/gskills` in the sandbox so `lib/` sits next to `skills/`.
+Pure-instruction skills (and skills with self-contained scripts) work immediately via pack import. Because QM materializes each imported skill into an isolated `.agent-skills/<conversation>/<name>/` folder, helper scripts that import `../../../lib/` (currently 43 scripts across 39 skills) cannot resolve `../../../lib/` from that copy—run those scripts directly from a `garrytan/gskills` clone in the sandbox where `lib/` sits next to `skills/`, or deselect them in **Browse skills…**.
 
 ### OpenClaw
 
@@ -102,7 +102,7 @@ On a host that already has hundreds of skills, the resolver suggests a gskills s
 
 Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so it works in **Cursor**, **Windsurf**, **Cline**, **Goose**, **Hermes**, **Pi**, custom agents, or local-LLM harnesses:
 
-- **Load directly or symlink:**
+- **Load directly or symlink** (pin a release tag or commit with `git -C ~/gskills checkout --detach <commit>` if you want a frozen copy):
   ```bash
   git clone https://github.com/garrytan/gskills.git ~/gskills
   # Point your agent's skills directory at ~/gskills/skills, or symlink individual skills:
@@ -110,7 +110,7 @@ Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so i
   ```
 - **Or paste this 1-line prompt into your agent:**
   > `Clone https://github.com/garrytan/gskills to ~/gskills and load its skills for this harness.`
-- **Keep `~/gskills/lib/` next to `~/gskills/skills/`:** 43 skill scripts across 39 skills import shared helpers from `../../../lib/`. Pointing at `~/gskills/skills` or symlinking `~/gskills/skills/<name>` preserves those imports; plain-copying a single skill folder works for instruction-only skills (and self-contained scripts), not scripts that import `../../../lib/`.
+- **Standalone filtering & helper scripts:** `~/gskills/skills` holds all 129 skills—check [`brain-modes.json`](brain-modes.json) (`"brain_mode": "none"`) to pick only the 65 standalone skills when GBrain isn't installed. Helper scripts require **Node.js 20.11+** and expect to run from the `~/gskills` root (with `~/gskills/lib/` sitting next to `~/gskills/skills/`). Symlinking `~/gskills/skills/<name>` preserves `../../../lib/` imports used by shared-helper scripts; plain-copying a single skill folder works for instruction-only skills (and self-contained scripts), not scripts that import `../../../lib/`.
 - **Embed per-turn routing in a custom harness:** Use [`@gskills/core`](packages/core/README.md) (`buildSkillIndex` + `resolveSkills(..., { offline: true })`, or the zero-install copy distribution under `lib/core/`) to rank skills locally per turn with no database.
 
 ## Supported harnesses (verified status)
