@@ -296,71 +296,101 @@ export function renderProofHtml(rawReceipt) {
 `;
 }
 
-// Redacts and validates ALL outputs (traces + receipt + matrix + optional HTML)
-// in memory BEFORE creating or writing a single byte to outDir, and returns the
-// redacted, checked receipt object (never the pre-redaction object).
+// Redacts and validates traces ONE FILE AT A TIME into a private 0700 staging
+// directory (bounding heap memory even across large multi-trial runs) BEFORE
+// publishing any byte to outDir, and returns the checked post-redaction receipt.
 export function writeProofOutputs(outDir, receipt, {
   htmlPath = null,
   secrets = [],
   pathReplacements = [],
   rawDir = null,
-  rawTraces = null, // optional [{ name, content }]
+  rawLogsDir = null,
+  rawTraces = null, // optional [{ name, content }] for in-memory callers
 } = {}) {
   const clean = sanitizeReceipt(receipt);
-  const redactedTraces = [];
-  if (Array.isArray(rawTraces)) {
-    for (const item of rawTraces) {
-      const target = path.join(outDir, 'traces', item.name);
-      const red = assertRedacted(
-        redactText(item.content, { secrets, pathReplacements }),
-        secrets,
-        { rawDir, tracePath: target },
-      );
-      redactedTraces.push({ name: item.name, content: red, path: target });
-    }
-  }
+  const stageParent = rawDir && fs.existsSync(rawDir) ? rawDir : path.dirname(path.resolve(outDir));
+  fs.mkdirSync(stageParent, { recursive: true });
+  const stageDir = fs.mkdtempSync(path.join(stageParent, '.hp-stage-'));
+  fs.chmodSync(stageDir, 0o700);
+  const stagedTraces = [];
 
-  const receiptJson = assertRedacted(
-    redactText(JSON.stringify(clean, null, 2) + '\n', { secrets, pathReplacements }),
-    secrets,
-    { rawDir, tracePath: path.join(outDir, 'receipt.json') },
-  );
-  const redactedReceipt = JSON.parse(receiptJson);
-  const matrixMd = assertRedacted(
-    redactText(renderMatrixMarkdown(redactedReceipt), { secrets, pathReplacements }),
-    secrets,
-    { rawDir, tracePath: path.join(outDir, 'matrix.md') },
-  );
-  let htmlOut = null;
-  if (htmlPath) {
-    htmlOut = assertRedacted(
-      redactText(renderProofHtml(redactedReceipt), { secrets, pathReplacements }),
+  try {
+    const stageTracesDir = path.join(stageDir, 'traces');
+    if (rawLogsDir && fs.existsSync(rawLogsDir)) {
+      const files = fs.readdirSync(rawLogsDir).sort();
+      for (const file of files) {
+        const full = path.join(rawLogsDir, file);
+        const st = fs.lstatSync(full);
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        const target = path.join(outDir, 'traces', file);
+        const rawText = fs.readFileSync(full, 'utf8');
+        const red = assertRedacted(
+          redactText(rawText, { secrets, pathReplacements }),
+          secrets,
+          { rawDir, tracePath: target },
+        );
+        fs.mkdirSync(stageTracesDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(stageTracesDir, file), red, 'utf8');
+        stagedTraces.push({ name: file, staged: path.join(stageTracesDir, file), target });
+      }
+    } else if (Array.isArray(rawTraces)) {
+      for (const item of rawTraces) {
+        const target = path.join(outDir, 'traces', item.name);
+        const red = assertRedacted(
+          redactText(item.content, { secrets, pathReplacements }),
+          secrets,
+          { rawDir, tracePath: target },
+        );
+        fs.mkdirSync(stageTracesDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(stageTracesDir, item.name), red, 'utf8');
+        stagedTraces.push({ name: item.name, staged: path.join(stageTracesDir, item.name), target });
+      }
+    }
+
+    const receiptJson = assertRedacted(
+      redactText(JSON.stringify(clean, null, 2) + '\n', { secrets, pathReplacements }),
       secrets,
-      { rawDir, tracePath: htmlPath },
+      { rawDir, tracePath: path.join(outDir, 'receipt.json') },
     );
-  }
-
-  // Only write after every output passed assertRedacted cleanly
-  fs.mkdirSync(outDir, { recursive: true });
-  if (redactedTraces.length > 0) {
-    fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
-    for (const t of redactedTraces) {
-      fs.writeFileSync(t.path, t.content, 'utf8');
+    const redactedReceipt = JSON.parse(receiptJson);
+    const matrixMd = assertRedacted(
+      redactText(renderMatrixMarkdown(redactedReceipt), { secrets, pathReplacements }),
+      secrets,
+      { rawDir, tracePath: path.join(outDir, 'matrix.md') },
+    );
+    let htmlOut = null;
+    if (htmlPath) {
+      htmlOut = assertRedacted(
+        redactText(renderProofHtml(redactedReceipt), { secrets, pathReplacements }),
+        secrets,
+        { rawDir, tracePath: htmlPath },
+      );
     }
+
+    // Only publish into outDir after every trace and output passed assertRedacted cleanly
+    fs.mkdirSync(outDir, { recursive: true });
+    if (stagedTraces.length > 0) {
+      fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
+      for (const t of stagedTraces) {
+        fs.copyFileSync(t.staged, t.target);
+      }
+    }
+    fs.writeFileSync(path.join(outDir, 'receipt.json'), receiptJson, 'utf8');
+    fs.writeFileSync(path.join(outDir, 'matrix.md'), matrixMd, 'utf8');
+    if (htmlPath && htmlOut != null) {
+      fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
+      fs.writeFileSync(htmlPath, htmlOut, 'utf8');
+    }
+    return {
+      receiptPath: path.join(outDir, 'receipt.json'),
+      matrixPath: path.join(outDir, 'matrix.md'),
+      htmlPath: htmlPath || null,
+      sanitizedTraces: stagedTraces.map((t) => t.target),
+      receipt: redactedReceipt,
+    };
+  } finally {
+    try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
   }
-  fs.writeFileSync(path.join(outDir, 'receipt.json'), receiptJson, 'utf8');
-  fs.writeFileSync(path.join(outDir, 'matrix.md'), matrixMd, 'utf8');
-  if (htmlPath && htmlOut != null) {
-    fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
-    fs.writeFileSync(htmlPath, htmlOut, 'utf8');
-  }
-  return {
-    receiptPath: path.join(outDir, 'receipt.json'),
-    matrixPath: path.join(outDir, 'matrix.md'),
-    htmlPath: htmlPath || null,
-    sanitizedTraces: redactedTraces.map((t) => t.path),
-    receipt: redactedReceipt,
-  };
 }
 
 // Re-sanitizes and re-renders receipt.json, matrix.md, traces, and optional HTML
@@ -422,18 +452,9 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
   }
   const rawReceipt = JSON.parse(fs.readFileSync(receiptRawPath, 'utf8'));
 
-  // Load raw logs for atomic in-memory redaction before any write
-  const rawTraces = [];
   const rawLogsDir = path.join(rawDir, 'logs');
-  if (fs.existsSync(rawLogsDir)) {
-    for (const file of fs.readdirSync(rawLogsDir).sort()) {
-      const full = path.join(rawLogsDir, file);
-      if (!fs.statSync(full).isFile()) continue;
-      rawTraces.push({ name: file, content: fs.readFileSync(full, 'utf8') });
-    }
-  }
 
-  // Re-verify raw event log parses if raw trial metadata exists
+  // Re-verify raw event log parses one file at a time if raw trial metadata exists
   if (Array.isArray(meta.trials)) {
     for (const t of meta.trials) {
       if (!t.stdout_log || !fs.existsSync(path.join(rawDir, t.stdout_log))) continue;
@@ -454,7 +475,7 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
     secrets,
     pathReplacements,
     rawDir,
-    rawTraces,
+    rawLogsDir,
   });
 }
 

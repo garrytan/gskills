@@ -8,25 +8,55 @@ import { HarnessProofError } from './errors.mjs';
 
 export const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
 
+export const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024; // 16 MiB cap on agent-written artifacts
+const MAX_TREE_ENTRIES = 2000;
+
 // Verifies that targetPath sits strictly inside rootDir and that NO path
-// component between rootDir and targetPath (inclusive) is a symlink.
+// component below rootDir (inclusive of targetPath) is a symlink.
+// Canonicalizes rootDir once so a symlinked temp parent (e.g. macOS /var -> /private/var)
+// never falsely rejects legitimate paths inside the sandbox.
 export function assertContainedNoSymlinks(rootDir, targetPath) {
-  const realRoot = fs.realpathSync(rootDir);
-  const absTarget = path.resolve(rootDir, targetPath);
-  const rel = path.relative(realRoot, absTarget);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new HarnessProofError('HP_VERIFIER_FAILED', `Path escapes containment root: ${targetPath}`, {
-      stage: 'verify',
-      expected: `path inside ${realRoot}`,
-      observed: absTarget,
-    });
+  const absRoot = path.resolve(rootDir);
+  const realRoot = fs.realpathSync(absRoot);
+  let rel;
+  if (path.isAbsolute(targetPath)) {
+    const relReal = path.relative(realRoot, targetPath);
+    if (!relReal.startsWith('..') && !path.isAbsolute(relReal)) {
+      rel = relReal;
+    } else {
+      const relLex = path.relative(absRoot, targetPath);
+      if (!relLex.startsWith('..') && !path.isAbsolute(relLex)) {
+        rel = relLex;
+      } else {
+        throw new HarnessProofError('HP_VERIFIER_FAILED', `Path escapes containment root: ${targetPath}`, {
+          stage: 'verify',
+          expected: `path inside ${realRoot}`,
+          observed: targetPath,
+        });
+      }
+    }
+  } else {
+    const resolved = path.resolve(realRoot, targetPath);
+    rel = path.relative(realRoot, resolved);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new HarnessProofError('HP_VERIFIER_FAILED', `Path escapes containment root: ${targetPath}`, {
+        stage: 'verify',
+        expected: `path inside ${realRoot}`,
+        observed: resolved,
+      });
+    }
   }
   const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
   let cur = realRoot;
   for (const part of parts) {
     cur = path.join(cur, part);
-    if (!fs.existsSync(cur)) return { exists: false, path: cur };
-    const lst = fs.lstatSync(cur);
+    let lst;
+    try {
+      lst = fs.lstatSync(cur);
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return { exists: false, path: cur };
+      throw e;
+    }
     if (lst.isSymbolicLink()) {
       throw new HarnessProofError('HP_VERIFIER_FAILED', `Refusing symlink component inside sandbox: ${rel}`, {
         stage: 'verify',
@@ -138,9 +168,9 @@ export function parseSvgDarkGrid(svgText) {
   if (!/<svg\b/i.test(text) || !/<\/svg>/i.test(text)) {
     return { ok: false, reason: 'Not a valid SVG document' };
   }
-  // Reject occlusion / hiding / non-planar transforms that can paint over or hide QR modules
-  if (/<(?:clipPath|mask|foreignObject|image|filter|style|script)\b/i.test(text)) {
-    return { ok: false, reason: 'SVG uses unsupported masking, clipping, filter, or embedded content elements' };
+  // Reject non-rendered containers, occlusion, hiding, or non-planar transforms
+  if (/<(?:defs|symbol|pattern|marker|template|clipPath|mask|foreignObject|image|filter|style|script)\b/i.test(text)) {
+    return { ok: false, reason: 'SVG uses unsupported non-rendered container, masking, clipping, filter, or embedded content elements' };
   }
   if (/\b(?:display\s*=\s*["']?none|visibility\s*=\s*["']?hidden|(?:fill-)?opacity\s*=\s*["']?0(?:\.0+)?["']?)\b/i.test(text)) {
     return { ok: false, reason: 'SVG contains hidden or zero-opacity elements' };
@@ -297,6 +327,9 @@ export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBefo
     if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
       return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: `Artifact ${svgPathOrText} is missing, empty, or a symlink` };
     }
+    if (st.size > MAX_ARTIFACT_BYTES) {
+      return { ok: false, verdict: 'oversized', reason: `Artifact ${svgPathOrText} exceeds ${MAX_ARTIFACT_BYTES} byte limit` };
+    }
     if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
       return { ok: false, verdict: 'stale', reason: `Artifact ${svgPathOrText} predates turn start` };
     }
@@ -360,8 +393,13 @@ export function verifyQrSvg(svgPathOrText, expectedUrl, { isFile = true, notBefo
 
 function hasAnySymlinkInside(dir) {
   const stack = [dir];
+  let visited = 0;
   while (stack.length) {
     const cur = stack.pop();
+    visited += 1;
+    if (visited > MAX_TREE_ENTRIES) {
+      throw new HarnessProofError('HP_VERIFIER_FAILED', `Generated skill directory exceeds ${MAX_TREE_ENTRIES} entries`);
+    }
     const st = fs.lstatSync(cur);
     if (st.isSymbolicLink()) return cur;
     if (st.isDirectory()) {
@@ -469,6 +507,9 @@ export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBef
   const st = fs.lstatSync(haikuPath);
   if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
     return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: 'haiku.txt is empty or a symlink' };
+  }
+  if (st.size > MAX_ARTIFACT_BYTES) {
+    return { ok: false, verdict: 'oversized', reason: `haiku.txt exceeds ${MAX_ARTIFACT_BYTES} byte limit` };
   }
   if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
     return { ok: false, verdict: 'stale', reason: 'haiku.txt predates turn start' };

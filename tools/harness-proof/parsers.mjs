@@ -48,15 +48,25 @@ function extractSkillPathMatches(text) {
   const re = /(?:[^\s"'<>|]*\/)?skills\/([a-z0-9][a-z0-9_-]*)\/(SKILL\.md|scripts\/[^\s"'<>|]+)/gi;
   let m;
   while ((m = re.exec(text))) {
+    // Ignore internal installer app copy (~/.gskills/app/skills/) — only installed
+    // harness skill copies count as skill activation.
+    if (/\.gskills\/app\/skills\//i.test(m[0])) continue;
     out.push({ skill: m[1], path: m[0], kind: m[2].startsWith('scripts/') ? 'script' : 'skill_md' });
   }
   return out;
 }
 
-// Rejects passive directory listings (ls/find/stat/test) from counting as a
-// skill read/execution when scanning shell commands.
+function unwrapShellCommand(command) {
+  let s = String(command || '').trim();
+  const m = /^(?:(?:\/usr)?\/bin\/)?(?:ba|z|da)?sh\s+-[a-z]*c\s+(['"])([\s\S]*)\1$/.exec(s);
+  if (m) s = m[2].trim();
+  return s;
+}
+
+// Rejects passive directory listings (ls/find/stat/test/echo/printf), including
+// shell-wrapped forms like `/bin/bash -lc 'ls .../skills/qr-code/SKILL.md'`.
 function isActiveSkillCommand(command) {
-  const s = String(command || '').trim();
+  const s = unwrapShellCommand(command);
   if (!s) return false;
   if (/^(?:ls|find|tree|stat|test|echo|printf)\b/.test(s) && !/[;|&]/.test(s)) return false;
   return true;
@@ -128,6 +138,17 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
     errors: [],
   };
 
+  const failedToolUseIds = new Set();
+  for (const ev of events) {
+    if (ev.type === 'user' && ev.message && Array.isArray(ev.message.content)) {
+      for (const block of ev.message.content) {
+        if (block?.type === 'tool_result' && block.is_error === true && typeof block.tool_use_id === 'string') {
+          failedToolUseIds.add(block.tool_use_id);
+        }
+      }
+    }
+  }
+
   for (const ev of events) {
     if (ev.type === 'system' && ev.subtype === 'init') {
       if (typeof ev.model === 'string' && ev.model) state.modelObserved = ev.model;
@@ -139,6 +160,7 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
       const content = Array.isArray(ev.message.content) ? ev.message.content : [];
       for (const block of content) {
         if (block?.type !== 'tool_use') continue;
+        if (typeof block.id === 'string' && failedToolUseIds.has(block.id)) continue;
         const toolName = String(block.name || '');
         const inp = block.input && typeof block.input === 'object' ? block.input : {};
         if (toolName === 'Skill' && inp.skill) {

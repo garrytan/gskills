@@ -74,7 +74,7 @@ Options:
   --model <harness>=<id>            Override model for one harness (repeatable)
   --max-turns <n>                   Per-trial turn/step cap (default: 12; note: codex exec has no native turn cap)
   --timeout <seconds>               Per-turn timeout in seconds (default: 300)
-  --max-budget-usd <usd>            Total live spend ceiling in USD (default: 2.00)
+  --max-budget-usd <usd>            Live spend budget in USD (default: 2.00; hard per-turn cap on Claude; halts immediately on uncapped timeout/unknown cost)
   --hard-cap                        Skip live harnesses without native dollar caps (keeps Claude only)
   --allow-partial                   Exit 0 when some harnesses are offline_only (still non-pass in receipt)
   --allow-unsandboxed               Allow --live without Docker container isolation (prints warning)
@@ -325,7 +325,8 @@ export function initSandboxDirs(sandboxRoot, { chownRunner = false } = {}) {
 
 // Safely unlinks transient auth files strictly inside sandboxRoot without
 // following any symlink component (never allows a container-planted symlink to
-// unlink a host file outside the disposable sandbox).
+// unlink a host file outside the disposable sandbox). Returns any refused paths
+// so callers never falsely claim clean scrubbing.
 export function scrubTransientAuth(sandboxRoot) {
   const relTargets = [
     path.join('.codex', 'auth.json'),
@@ -333,6 +334,8 @@ export function scrubTransientAuth(sandboxRoot) {
     path.join('.config', 'muse', 'auth.json'),
     path.join('.claude', '.credentials.json'),
   ];
+  const scrubbed = [];
+  const refused = [];
   for (const rel of relTargets) {
     try {
       const chk = assertContainedNoSymlinks(sandboxRoot, rel);
@@ -340,12 +343,14 @@ export function scrubTransientAuth(sandboxRoot) {
         const st = fs.lstatSync(chk.path);
         if (st.isFile() && !st.isSymbolicLink()) {
           fs.unlinkSync(chk.path);
+          scrubbed.push(rel);
         }
       }
-    } catch {
-      // Refused symlink or already removed — never traverse outside sandboxRoot
+    } catch (e) {
+      refused.push({ rel, reason: e?.message || String(e) });
     }
   }
+  return { ok: refused.length === 0, scrubbed, refused };
 }
 
 export function whichBin(name, envPath = process.env.PATH || '') {
@@ -762,10 +767,21 @@ function readInstalledQrScript(sandboxRoot, harness) {
     if (regRaw) {
       try {
         const reg = JSON.parse(regRaw);
-        const entry = Array.isArray(reg.plugins)
-          ? reg.plugins.find((p) => p.name === 'gsk')
-          : reg.plugins?.gsk || reg.gsk;
-        const instPath = entry?.installed_path || entry?.installPath || entry?.path;
+        let instPath = null;
+        if (reg?.repos && typeof reg.repos === 'object') {
+          for (const repo of Object.values(reg.repos)) {
+            if (repo?.plugins && typeof repo.plugins === 'object' && Object.hasOwn(repo.plugins, 'gsk')) {
+              instPath = typeof repo.path === 'string' ? repo.path : null;
+              break;
+            }
+          }
+        }
+        if (!instPath) {
+          const entry = Array.isArray(reg.plugins)
+            ? reg.plugins.find((p) => p.name === 'gsk')
+            : reg.plugins?.gsk || reg.gsk;
+          instPath = entry?.installed_path || entry?.installPath || entry?.path || null;
+        }
         if (instPath) {
           const mapped = instPath.startsWith('/proof-home/')
             ? path.join(sandboxRoot, instPath.slice('/proof-home/'.length))
@@ -874,6 +890,9 @@ export function verifyCleanUninstall(sandboxRoot, harness) {
     if (hooksRaw && hooksRaw.includes('gskills-hook.mjs')) {
       issues.push('codex hooks.json still references gskills-hook.mjs');
     }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'skills'))) {
+      issues.push('.gskills/skills still present');
+    }
   } else if (harness === 'grok') {
     const regRaw = safeReadContainedText(sandboxRoot, path.join('.grok', 'installed-plugins', 'registry.json'));
     if (regRaw) {
@@ -882,7 +901,12 @@ export function verifyCleanUninstall(sandboxRoot, harness) {
         const hasInRepos = Boolean(
           r?.repos &&
           typeof r.repos === 'object' &&
-          Object.entries(r.repos).some(([k, v]) => k === 'gsk' || v?.name === 'gsk' || (Array.isArray(v?.plugins) && v.plugins.some((p) => p === 'gsk' || p?.name === 'gsk'))),
+          Object.entries(r.repos).some(([k, v]) =>
+            k === 'gsk' ||
+            v?.name === 'gsk' ||
+            (Array.isArray(v?.plugins) && v.plugins.some((p) => p === 'gsk' || p?.name === 'gsk')) ||
+            (v?.plugins && typeof v.plugins === 'object' && !Array.isArray(v.plugins) && Object.hasOwn(v.plugins, 'gsk')),
+          ),
         );
         const hasInPlugins = Array.isArray(r.plugins)
           ? r.plugins.some((p) => p?.name === 'gsk')
@@ -913,8 +937,8 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
   const runId = randomBytes(4).toString('hex');
   const dateStr = new Date().toISOString().slice(0, 10);
   const createdDefaultOut = !opts.outDir;
-  const outDir = opts.outDir || fs.mkdtempSync(path.join(os.tmpdir(), `gskills-harness-proof-${runId}-`));
-  const rawDir = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-proof-raw-${runId}-`));
+  const outDir = opts.outDir || fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gskills-harness-proof-${runId}-`)));
+  const rawDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gskills-proof-raw-${runId}-`)));
   fs.chmodSync(rawDir, 0o700);
   const cleanupEarly = () => {
     if (!opts.keepRaw) { try { fs.rmSync(rawDir, { recursive: true, force: true }); } catch {} }
@@ -927,16 +951,23 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
   const spend = { actual_usd: 0, estimated_usd: 0, unknown_usd: 0 };
   const candidateSecretEnvNames = new Set(STANDARD_SECRET_ENV_NAMES);
 
-  // Run-level cancellation hooks for clean SIGINT/SIGTERM stop
+  // Run-level cancellation hooks for clean SIGINT/SIGTERM/SIGHUP/exit stop
   let cancelledSignal = null;
   const activeCancelHooks = new Set();
-  const handleSignal = (sig) => {
-    if (cancelledSignal) return;
-    cancelledSignal = sig;
+  const runAllCancelHooks = (sig) => {
     for (const fn of [...activeCancelHooks]) {
       try { fn(sig); } catch {}
     }
   };
+  const handleSignal = (sig) => {
+    if (cancelledSignal) {
+      runAllCancelHooks(sig);
+      return;
+    }
+    cancelledSignal = sig;
+    runAllCancelHooks(sig);
+  };
+  const handleExit = () => runAllCancelHooks('EXIT');
   const checkCancelled = () => {
     if (cancelledSignal) {
       throw new HarnessProofError(
@@ -946,7 +977,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           stage: 'signal',
           expected: 'uninterrupted proof run',
           observed: `received ${cancelledSignal}`,
-          exitCode: cancelledSignal === 'SIGTERM' ? 143 : 130,
+          exitCode: cancelledSignal === 'SIGTERM' ? 143 : (cancelledSignal === 'SIGHUP' ? 129 : 130),
           spend,
         },
       );
@@ -955,6 +986,8 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
 
   process.on('SIGINT', handleSignal);
   process.on('SIGTERM', handleSignal);
+  process.on('SIGHUP', handleSignal);
+  process.on('exit', handleExit);
 
   const rows = [];
   const rawTrialsMeta = [];
@@ -999,17 +1032,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
     return { rawReceipt, populatedSecrets };
   };
 
-  const loadRawTraces = () => {
-    const out = [];
-    const logsDir = path.join(rawDir, 'logs');
-    if (!fs.existsSync(logsDir)) return out;
-    for (const f of fs.readdirSync(logsDir).sort()) {
-      const full = path.join(logsDir, f);
-      if (!fs.statSync(full).isFile()) continue;
-      out.push({ name: f, content: fs.readFileSync(full, 'utf8') });
-    }
-    return out;
-  };
+  const rawLogsDir = path.join(rawDir, 'logs');
 
   try {
     // Decide execution boundary (Docker vs host)
@@ -1090,7 +1113,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
     let missingHarnesses = [];
 
     if (useDocker) {
-      const verSandbox = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-ver-${runId}-`));
+      const verSandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-ver-${runId}-`)));
       secureSandboxDir(verSandbox, { chownRunner });
       try {
         const probeCmd = buildDockerVersionProbeScript(requestedList);
@@ -1153,7 +1176,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
 
     for (const harness of activeHarnesses) {
       checkCancelled();
-      const sandboxHostDir = fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-sb-${runId}-${harness}-`));
+      const sandboxHostDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gskills-hp-sb-${runId}-${harness}-`)));
       initSandboxDirs(sandboxHostDir, { chownRunner });
       pathReplacements.push({ from: sandboxHostDir, to: '$PROOF_HOME' });
       pathReplacements.push({ from: '/proof-home', to: '$PROOF_HOME' });
@@ -1575,10 +1598,10 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               terminal_status: forcedTerminal || lastTerminalStatus,
               latency_ms: Math.round(totalLatency / Math.max(1, trialsAttempted)),
               tokens: aggTokens,
-              cost_status: scenarioCostStatus,
-              cost_usd: scenarioCostStatus === 'actual'
-                ? Number(scenarioActualUsd.toFixed(6))
-                : (scenarioCostStatus === 'estimated' ? Number(scenarioEstUsd.toFixed(6)) : null),
+              cost_status: (scenarioActualUsd > 0 && scenarioEstUsd > 0) ? 'estimated' : scenarioCostStatus,
+              cost_usd: (scenarioActualUsd > 0 || scenarioEstUsd > 0)
+                ? Number((scenarioActualUsd + scenarioEstUsd).toFixed(6))
+                : null,
               baseline_ms: baseRes.durationMs,
               baseline_cost_usd: 0,
               baseline_sha256: baseVerify.sha256 ?? null,
@@ -1610,15 +1633,51 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               );
             }
 
-            const trialReserve = Math.min(remaining, ESTIMATED_TURN_RESERVE_USD);
+            // Strict ceiling: never round UP above remaining budget
+            const trialCap = Math.min(1.0, Math.max(0.01, Math.floor(remaining * 100) / 100));
+            // Retain the FULL authorized dollar cap for native-capped legs (Claude)
+            // so even a timeout after billing cannot undercount remaining budget.
+            const trialReserve = probeInv.supportsHardBudgetCap
+              ? trialCap
+              : Math.min(remaining, ESTIMATED_TURN_RESERVE_USD);
             budgetReservedUsd += trialReserve;
 
-            // Fresh initially empty per-trial work directory (Round-2 Guardrail #5)
+            // Fresh initially empty per-trial work directory (Round-2 Guardrail #5).
+            // Verify zero symlinks under trials/ BEFORE any host mkdir/chmod/chown
+            // so a prior approval-bypassing container turn cannot redirect chmod/chown outside sandbox!
             const trialSlug = `${harness}-${scenarioId}-t${t}`;
-            const trialParentHost = path.join(sandboxHostDir, 'trials', trialSlug);
-            const trialWorkHost = path.join(trialParentHost, 'work');
-            secureSandboxDir(trialParentHost, { chownRunner });
-            secureSandboxDir(trialWorkHost, { chownRunner });
+            const trialsRootRel = 'trials';
+            const trialParentRel = path.join(trialsRootRel, trialSlug);
+            const trialWorkRel = path.join(trialParentRel, 'work');
+            let trialParentHost;
+            let trialWorkHost;
+            try {
+              const trialsChk = assertContainedNoSymlinks(sandboxHostDir, trialsRootRel);
+              if (!trialsChk.exists || !fs.lstatSync(trialsChk.path).isDirectory()) {
+                throw new HarnessProofError('HP_INTERNAL', 'Sandbox trials/ root is missing or not a directory.', { harness, spend });
+              }
+              const parentChk = assertContainedNoSymlinks(sandboxHostDir, trialParentRel);
+              if (parentChk.exists) {
+                throw new HarnessProofError('HP_INTERNAL', `Trial directory ${trialParentRel} already exists before launch (possible tampering).`, { harness, spend });
+              }
+              trialParentHost = parentChk.path;
+              fs.mkdirSync(trialParentHost, { mode: 0o700 });
+              fs.chmodSync(trialParentHost, 0o700);
+              if (chownRunner) { try { fs.chownSync(trialParentHost, 10001, 10001); } catch {} }
+
+              const workChk = assertContainedNoSymlinks(sandboxHostDir, trialWorkRel);
+              if (workChk.exists) {
+                throw new HarnessProofError('HP_INTERNAL', `Trial work directory ${trialWorkRel} already exists before launch.`, { harness, spend });
+              }
+              trialWorkHost = workChk.path;
+              fs.mkdirSync(trialWorkHost, { mode: 0o700 });
+              fs.chmodSync(trialWorkHost, 0o700);
+              if (chownRunner) { try { fs.chownSync(trialWorkHost, 10001, 10001); } catch {} }
+            } catch (dirErr) {
+              budgetReservedUsd = Math.max(0, budgetReservedUsd - trialReserve);
+              if (trialsAttempted > 0) pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'internal_error' });
+              throw dirErr;
+            }
             if (fs.readdirSync(trialWorkHost).length !== 0) {
               budgetReservedUsd = Math.max(0, budgetReservedUsd - trialReserve);
               if (trialsAttempted > 0) pushScenarioRow({ forcedStatus: 'fail', forcedTerminal: 'internal_error' });
@@ -1626,8 +1685,6 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             }
 
             const trialWorkEffective = useDocker ? `/proof-home/trials/${trialSlug}/work` : trialWorkHost;
-            // Strict ceiling: never round UP above remaining budget
-            const trialCap = Math.min(1.0, Math.max(0.01, Math.floor(remaining * 100) / 100));
             const inv = buildLiveInvocation(harness, {
               prompt: scenario.promptFor(harness),
               workDir: trialWorkEffective,
@@ -1764,26 +1821,31 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               aggTokens.output += parsed.tokens.output || 0;
             }
 
-            // Conservative budget accounting: unknown/timed-out/crashed turns
-            // charge trialReserve against spend.estimated_usd so --max-budget-usd
-            // can never be bypassed by repeated timeouts or malformed streams.
+            // Conservative budget accounting:
+            // - Native dollar-capped legs (Claude): if actual cost is missing (timeout/crash),
+            //   charge the FULL authorized trialCap (never a smaller flat reserve).
+            // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, or missing-token turn
+            //   consumes the entire remaining budget so we NEVER launch another paid trial after
+            //   an unmeasured uncapped turn!
             if (parsed.costStatus === 'actual' && parsed.costUsd != null) {
               spend.actual_usd += parsed.costUsd;
               scenarioActualUsd += parsed.costUsd;
-              scenarioCostStatus = 'actual';
+              if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
               const est = estimateUsd(harness, parsed.tokens);
-              if (est != null) {
-                const charged = (liveRes.timedOut || liveRes.outputOverflow) ? Math.max(est, trialReserve) : est;
-                spend.estimated_usd += charged;
-                scenarioEstUsd += charged;
-                if (liveRes.timedOut || liveRes.outputOverflow) spend.unknown_usd += 1;
-                if (scenarioCostStatus !== 'actual') scenarioCostStatus = 'estimated';
+              const isUnmeasured = liveRes.timedOut || liveRes.outputOverflow || est === null;
+              if (!isUnmeasured) {
+                spend.estimated_usd += est;
+                scenarioEstUsd += est;
+                scenarioCostStatus = 'estimated';
               } else {
                 spend.unknown_usd += 1;
-                spend.estimated_usd += trialReserve;
-                scenarioEstUsd += trialReserve;
-                if (scenarioCostStatus !== 'actual') scenarioCostStatus = 'estimated';
+                const penalty = probeInv.supportsHardBudgetCap
+                  ? Math.max(est ?? 0, trialCap)
+                  : Math.max(est ?? 0, remaining);
+                spend.estimated_usd += penalty;
+                scenarioEstUsd += penalty;
+                scenarioCostStatus = 'estimated';
               }
             }
 
@@ -1811,7 +1873,9 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               });
             }
 
-            const activationOk = scenario.expectedSkill ? parsed.expectedLoaded : parsed.skillInvocations.length === 0;
+            const requireCodexHook = harness === 'codex' && opts.codexHookTrust === 'bypass' && Boolean(scenario.expectedSkill);
+            const hookOk = !requireCodexHook || parsed.hookDelivered === true;
+            const activationOk = scenario.expectedSkill ? (parsed.expectedLoaded && hookOk) : parsed.skillInvocations.length === 0;
             const trialOk = parsed.terminalOk && activationOk && artifactRes.ok;
             if (trialOk) trialsPassed += 1;
 
@@ -1821,7 +1885,9 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             if (!trialOk) {
               const reason = !parsed.terminalOk
                 ? `terminal=${parsed.terminalStatus}`
-                : (!activationOk ? `expected_skill=${scenario.expectedSkill || 'none'} got=[${parsed.skillInvocations.join(',')}]` : artifactRes.reason);
+                : (!hookOk
+                  ? 'codex UserPromptSubmit hook did not deliver during trial'
+                  : (!activationOk ? `expected_skill=${scenario.expectedSkill || 'none'} got=[${parsed.skillInvocations.join(',')}]` : artifactRes.reason));
               notesList.push(`t${t}: ${reason}`);
             }
           }
@@ -1842,9 +1908,13 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           }
         }
       } finally {
-        scrubTransientAuth(sandboxHostDir);
+        const scrubRes = scrubTransientAuth(sandboxHostDir);
         if (opts.keepSandbox) {
-          stderr.write(`harness-proof: --keep-sandbox retained ${sandboxHostDir} (transient auth files scrubbed).\n`);
+          if (scrubRes.ok) {
+            stderr.write(`harness-proof: --keep-sandbox retained ${sandboxHostDir} (transient auth files scrubbed).\n`);
+          } else {
+            stderr.write(`harness-proof: WARNING --keep-sandbox retained ${sandboxHostDir}; refused symlink scrub on: ${scrubRes.refused.map((r) => r.rel).join(', ')}.\n`);
+          }
         } else {
           if (useDocker) {
             await runDockerStep({
@@ -1869,7 +1939,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
       secrets: populatedSecrets,
       pathReplacements,
       rawDir,
-      rawTraces: loadRawTraces(),
+      rawLogsDir,
     });
 
     if (!opts.keepRaw) {
@@ -1902,7 +1972,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             secrets: populatedSecrets,
             pathReplacements,
             rawDir,
-            rawTraces: loadRawTraces(),
+            rawLogsDir,
           });
         } catch {
           // If redaction itself refused, rawDir remains preserved at 0700
@@ -1914,11 +1984,15 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           }
         }
       } catch {}
+    } else {
+      cleanupEarly();
     }
     throw err;
   } finally {
     process.removeListener('SIGINT', handleSignal);
     process.removeListener('SIGTERM', handleSignal);
+    process.removeListener('SIGHUP', handleSignal);
+    process.removeListener('exit', handleExit);
   }
 }
 

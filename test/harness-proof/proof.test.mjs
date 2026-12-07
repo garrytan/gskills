@@ -43,6 +43,7 @@ import {
   upsertGrokOpenRouterConfig,
 } from '../../tools/harness-proof/scenarios.mjs';
 import {
+  assertContainedNoSymlinks,
   assertRedacted,
   redactText,
   secretCommitment,
@@ -1001,4 +1002,79 @@ process.exit(0);
     expect(partial.spend.estimated_usd).toBeGreaterThanOrEqual(0.25);
     expect(partial.rows[0].terminal_status).toBe('budget_exceeded');
   }, 30_000);
+});
+
+describe('Pass-2 macOS symlink-root, Claude tool_result, Codex wrapper, Grok repos map & SVG defs hardening', () => {
+  test('assertContainedNoSymlinks, verifyQrSvg, and scrubTransientAuth work under a symlinked tmp root (macOS /var -> /private/var)', () => {
+    const base = mkTmp('hp-macos-root-');
+    const realParent = path.join(base, 'private-var');
+    const linkParent = path.join(base, 'var');
+    fs.mkdirSync(realParent, { recursive: true });
+    fs.symlinkSync(realParent, linkParent);
+
+    const sandboxViaLink = path.join(linkParent, 'sb-1');
+    fs.mkdirSync(path.join(sandboxViaLink, '.codex'), { recursive: true });
+    const url = 'https://example.com/gskills-proof-claude-code';
+    const svgPath = path.join(sandboxViaLink, 'proof.svg');
+    fs.writeFileSync(svgPath, toSvg(encodeQr(url, { ecl: 'M' }).modules), 'utf8');
+    fs.writeFileSync(path.join(sandboxViaLink, '.codex', 'auth.json'), '{"k":"v"}', 'utf8');
+
+    // Both relative and absolute (via symlinked parent) paths inside sandbox MUST pass
+    expect(assertContainedNoSymlinks(sandboxViaLink, 'proof.svg').exists).toBe(true);
+    expect(assertContainedNoSymlinks(sandboxViaLink, svgPath).exists).toBe(true);
+    expect(verifyQrSvg(svgPath, url, { isFile: true, containRoot: sandboxViaLink }).ok).toBe(true);
+
+    const scrub = scrubTransientAuth(sandboxViaLink);
+    expect(scrub.ok).toBe(true);
+    expect(fs.existsSync(path.join(sandboxViaLink, '.codex', 'auth.json'))).toBe(false);
+
+    // A symlink planted INSIDE the symlink-parented sandbox MUST still be refused
+    const outside = path.join(base, 'outside.svg');
+    fs.writeFileSync(outside, toSvg(encodeQr(url, { ecl: 'M' }).modules), 'utf8');
+    fs.symlinkSync(outside, path.join(sandboxViaLink, 'evil.svg'));
+    expect(verifyQrSvg(path.join(sandboxViaLink, 'evil.svg'), url, { isFile: true, containRoot: sandboxViaLink }).verdict).toBe('symlink_refused');
+  });
+
+  test('rejects unrendered <defs> QR SVG and ignores failed Claude Read tool_result + wrapped Codex ls + .gskills/app/skills', () => {
+    const url = 'https://example.com/gskills-proof-grok';
+    const goodSvg = toSvg(encodeQr(url, { ecl: 'M' }).modules);
+    const defsSvg = goodSvg.replace('<path ', '<defs><path ').replace('</svg>', '</defs></svg>');
+    expect(verifyQrSvg(defsSvg, url, { isFile: false }).ok).toBe(false);
+
+    // Claude: Read tool_use whose matching tool_result has is_error: true MUST NOT count
+    const claudeFailedRead = [
+      JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: '/proof-home/.gskills/skills/qr-code/SKILL.md' } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu_1', is_error: true, content: 'File not found' }] } }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02 }),
+    ].join('\n');
+    const pc = parseClaudeEvents(claudeFailedRead, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(pc.terminalOk).toBe(true);
+    expect(pc.expectedLoaded).toBe(false);
+
+    // Codex: shell-wrapped ls and internal .gskills/app/skills/ MUST NOT count
+    const codexWrapped = [
+      JSON.stringify({ type: 'turn.started' }),
+      JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: "/bin/bash -lc 'ls /proof-home/.gskills/skills/qr-code/SKILL.md'", exit_code: 0 } }),
+      JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat /proof-home/.gskills/app/skills/qr-code/SKILL.md', exit_code: 0 } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 10 } }),
+    ].join('\n');
+    const pcodex = parseCodexEvents(codexWrapped, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(pcodex.expectedLoaded).toBe(false);
+    expect(pcodex.skillInvocations).toEqual([]);
+  });
+
+  test('verifyCleanUninstall catches Grok object-valued repos[hash].plugins.gsk and Codex leftover .gskills/skills', () => {
+    const sb = mkTmp('hp-uninst-p2-');
+    fs.mkdirSync(path.join(sb, '.grok', 'installed-plugins'), { recursive: true });
+    fs.writeFileSync(
+      path.join(sb, '.grok', 'installed-plugins', 'registry.json'),
+      JSON.stringify({ version: 1, repos: { 'gsk-39504e29': { path: path.join(sb, '.grok/installed-plugins/gsk-39504e29'), plugins: { gsk: { version: '1.0.0' } } } } }),
+      'utf8',
+    );
+    expect(verifyCleanUninstall(sb, 'grok').ok).toBe(false);
+
+    fs.mkdirSync(path.join(sb, '.gskills', 'skills'), { recursive: true });
+    expect(verifyCleanUninstall(sb, 'codex').ok).toBe(false);
+  });
 });
