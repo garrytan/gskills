@@ -413,13 +413,16 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
     ? meta.redacted_env_commitments
     : {};
 
-  // Fail closed when any persisted secret name from the original run is missing or rotated
+  // Fail closed when any persisted secret name lacks a valid original commitment, is unset, or changed
   const missingOrChanged = [];
   for (const name of redactedEnvNames) {
+    const expectedCommitment = recordedCommitments[name];
     const val = env[name];
-    if (typeof val !== 'string' || val.length < 6) {
+    if (typeof expectedCommitment !== 'string' || expectedCommitment.length < 16) {
+      missingOrChanged.push(`${name} (missing commitment in redaction-meta.json)`);
+    } else if (typeof val !== 'string' || val.length < 6) {
       missingOrChanged.push(`${name} (unset)`);
-    } else if (recordedCommitments[name] && secretCommitment(name, val) !== recordedCommitments[name]) {
+    } else if (secretCommitment(name, val) !== expectedCommitment) {
       missingOrChanged.push(`${name} (value differs from original run)`);
     }
   }

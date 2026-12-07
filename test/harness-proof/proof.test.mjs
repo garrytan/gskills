@@ -27,11 +27,13 @@ import {
   buildDockerRunSpec,
   buildDockerVersionProbeScript,
   buildSandboxEnv,
+  estimateUsd,
   parseArgs,
   parseDockerVersionProbeOutput,
   readLatestCodexHookLog,
   runProcessWithTimeout,
   scrubTransientAuth,
+  snapshotCodexHookLog,
   verifyCleanUninstall,
 } from '../../tools/harness-proof/run.mjs';
 import {
@@ -533,6 +535,7 @@ process.exit(0);
       run_id: 'rerender1',
       out_dir: outDir,
       redacted_env_names: ['CUSTOM_PROOF_CANARY_KEY'],
+      redacted_env_commitments: { CUSTOM_PROOF_CANARY_KEY: secretCommitment('CUSTOM_PROOF_CANARY_KEY', secretVal) },
       path_replacements: [{ from: '/tmp/sb-x', to: '$PROOF_HOME' }],
       trials: [{ harness: 'claude-code', exit_code: 0, expected_skill: 'qr-code', stdout_log: 'logs/claude-code-qr-code-t1.stdout.jsonl' }],
     }), 'utf8');
@@ -1076,5 +1079,154 @@ describe('Pass-2 macOS symlink-root, Claude tool_result, Codex wrapper, Grok rep
 
     fs.mkdirSync(path.join(sb, '.gskills', 'skills'), { recursive: true });
     expect(verifyCleanUninstall(sb, 'codex').ok).toBe(false);
+  });
+});
+
+describe('Pass-3 Captain-ruled polish (#1-#5, #7)', () => {
+  test('#1 buildDockerRunSpec passes --rm so containers auto-remove even on abrupt host kill', () => {
+    const spec = buildDockerRunSpec({
+      image: 'gskills-harness-proof:local',
+      containerName: 'gskills-hp-rm-check',
+      sandboxHostDir: '/tmp/sb-rm',
+      command: ['echo', 'ok'],
+    });
+    expect(spec.args[0]).toBe('run');
+    expect(spec.args).toContain('--rm');
+  });
+
+  test('#2 post-turn verification anchored at sandboxHostDir refuses a trial work dir replaced with a symlink', () => {
+    const base = mkTmp('hp-anchor-sb-');
+    const outside = path.join(base, 'outside');
+    const sb = path.join(base, 'sandbox');
+    const trialParent = path.join(sb, 'trials', 'codex-qr-code-t1');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.mkdirSync(trialParent, { recursive: true });
+    const url = 'https://example.com/gskills-proof-codex';
+    fs.writeFileSync(path.join(outside, 'proof.svg'), toSvg(encodeQr(url, { ecl: 'M' }).modules), 'utf8');
+    fs.writeFileSync(path.join(outside, 'haiku.txt'), 'One\nTwo\nThree\n', 'utf8');
+    // Simulate agent replacing trials/<slug>/work with a symlink to outside host dir
+    fs.symlinkSync(outside, path.join(trialParent, 'work'));
+
+    const qrRes = verifyQrSvg(path.join(trialParent, 'work', 'proof.svg'), url, { isFile: true, containRoot: sb });
+    expect(qrRes.ok).toBe(false);
+    expect(qrRes.verdict).toBe('symlink_refused');
+
+    const negRes = verifyNegativeControl(path.join(trialParent, 'work', 'haiku.txt'), { skillInvocations: [], containRoot: sb });
+    expect(negRes.ok).toBe(false);
+    expect(negRes.verdict).toBe('symlink_refused');
+  });
+
+  test('#3 reRenderFromRawDir refuses when redacted_env_names entry has no commitment', () => {
+    const dir = mkTmp('hp-nocommit-');
+    const rawDir = path.join(dir, 'raw');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(rawDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(rawDir, 'receipt-raw.json'), JSON.stringify({ date: '2026-12-07', rows: [] }), 'utf8');
+    fs.writeFileSync(path.join(rawDir, 'redaction-meta.json'), JSON.stringify({
+      schema_version: 1,
+      redacted_env_names: ['LEGACY_NO_COMMITMENT_KEY'],
+      path_replacements: [],
+      trials: [],
+    }), 'utf8');
+    expect(() => reRenderFromRawDir(rawDir, { outDir, env: { LEGACY_NO_COMMITMENT_KEY: 'ANY_REPLACEMENT_123456' } })).toThrow(/missing commitment/);
+    expect(fs.existsSync(outDir)).toBe(false);
+  });
+
+  test('#4 estimateUsd returns null on non-numeric or negative token counters instead of NaN', () => {
+    expect(estimateUsd('codex', { input: 'not-a-number', cached_input: 0, output: 10 })).toBeNull();
+    expect(estimateUsd('codex', { input: NaN, cached_input: 0, output: 10 })).toBeNull();
+    expect(estimateUsd('codex', { input: -5, cached_input: 0, output: 10 })).toBeNull();
+    expect(estimateUsd('codex', { input: Infinity, cached_input: 0, output: 10 })).toBeNull();
+    expect(estimateUsd('codex', { input: 1000, cached_input: 0, output: 500 })).toBeGreaterThan(0);
+  });
+
+  test('#5 timed-out uncapped Grok trial with partial cost_usd still triggers budget halt before trial 2', () => {
+    const dir = mkTmp('hp-grok-partial-timeout-');
+    const binDir = path.join(dir, 'bin');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const mockGrok = path.join(binDir, 'grok');
+    fs.writeFileSync(mockGrok, `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const grokHome = process.env.GROK_HOME || path.join(process.env.HOME, '.grok');
+const regFile = path.join(grokHome, 'installed-plugins', 'registry.json');
+if (args[0] === '--version') { console.log('grok 1.0.104 (mock-timeout)'); process.exit(0); }
+if (args[0] === 'plugin' && args[1] === 'install') {
+  const src = args[2];
+  const dst = path.join(grokHome, 'installed-plugins', 'gsk-mock');
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.cpSync(src, dst, { recursive: true });
+  fs.writeFileSync(regFile, JSON.stringify({ version: 1, repos: { 'gsk-mock': { path: dst, plugins: { gsk: { version: '1.0.0' } }, kind: { type: 'local', source_path: src } } } }));
+  console.log('installed');
+  process.exit(0);
+}
+if (args[0] === 'plugin' && args[1] === 'uninstall') {
+  fs.writeFileSync(regFile, JSON.stringify({ version: 1, repos: {} }));
+  process.exit(0);
+}
+if (args[0] === 'inspect') {
+  const skillsDir = path.join(grokHome, 'installed-plugins', 'gsk-mock', 'skills');
+  const names = fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir).filter((n) => fs.existsSync(path.join(skillsDir, n, 'SKILL.md'))) : [];
+  console.log(JSON.stringify({ plugins: [{ name: 'gsk', enabled: true, provides: { skills: names.length } }], skills: names, collisions: [] }));
+  process.exit(0);
+}
+if (args[0] === '-p') {
+  // Emit a tiny partial cost_usd event, then hang past --timeout 5
+  console.log(JSON.stringify({ type: 'step', stats: { cost_usd: 0.01 } }));
+  setTimeout(() => {}, 30_000);
+  return;
+}
+process.exit(0);
+`, 'utf8');
+    fs.chmodSync(mockGrok, 0o755);
+
+    const res = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'grok', '--trials', '3', '--timeout', '5', '--max-budget-usd', '1.00', '--out', outDir],
+      {
+        cwd: REPO_ROOT,
+        env: { PATH: binDir + path.delimiter + (process.env.PATH || ''), HOME: dir, XAI_API_KEY: ['CANARY', 'EXAMPLE', 'AAAA0000', 'xai'].join('_') },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+      },
+    );
+    expect(res.status).toBe(EXITS.fail);
+    expect(res.stderr).toContain('HP_BUDGET_EXCEEDED');
+    const partial = JSON.parse(fs.readFileSync(path.join(outDir, 'receipt.json'), 'utf8'));
+    expect(partial.spend.unknown_usd).toBe(1);
+    expect(partial.spend.estimated_usd).toBeGreaterThanOrEqual(1.0);
+    expect(partial.rows[0].terminal_status).toBe('budget_exceeded');
+  }, 30_000);
+
+  test('#7 snapshotCodexHookLog + zero-slack readLatestCodexHookLog never credit pre-trial dry-run rows to trial 1', () => {
+    const sb = mkTmp('hp-hook-snap-');
+    const logsDir = path.join(sb, '.gskills', 'skill-index', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const logFile = path.join(logsDir, '2026-12-07.jsonl');
+    const dryRunTs = Date.now();
+    fs.writeFileSync(
+      logFile,
+      JSON.stringify({ at: new Date(dryRunTs).toISOString(), harness: 'codex', event: 'UserPromptSubmit', outcome: 'delivered', ms: 12 }) + '\n',
+      'utf8',
+    );
+    const snap = snapshotCodexHookLog(sb);
+    // Immediately (even 10ms later, well inside old 1000ms slack) trial 1 runs without triggering hook
+    const trialStart = dryRunTs + 10;
+    const afterEmptyTrial = readLatestCodexHookLog(sb, { notBeforeMs: trialStart, afterSnapshot: snap });
+    expect(afterEmptyTrial).toBe('');
+
+    // When trial 1 DOES fire the hook, only the newly appended row is returned
+    fs.appendFileSync(
+      logFile,
+      JSON.stringify({ at: new Date(trialStart + 5).toISOString(), harness: 'codex', event: 'UserPromptSubmit', outcome: 'delivered', ms: 19 }) + '\n',
+      'utf8',
+    );
+    const afterRealTrial = readLatestCodexHookLog(sb, { notBeforeMs: trialStart, afterSnapshot: snap });
+    expect(afterRealTrial.split('\n').filter(Boolean).length).toBe(1);
+    expect(afterRealTrial).toContain('"ms":19');
   });
 });

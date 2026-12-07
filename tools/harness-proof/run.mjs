@@ -529,6 +529,7 @@ export function buildDockerRunSpec({
 }) {
   const args = [
     'run',
+    '--rm',
     '--name', containerName,
     '--user', resolveContainerUser(),
     '--init',
@@ -726,15 +727,21 @@ function getCatalogCount(repoRoot) {
   }
 }
 
-function estimateUsd(harness, tokens) {
-  if (!tokens) return null;
+export function estimateUsd(harness, tokens) {
+  if (!tokens || typeof tokens !== 'object') return null;
   const rates = EST_RATES_PER_MTOK[harness];
   if (!rates) return null;
-  const cached = Math.max(0, Number(tokens.cached_input ?? 0));
-  const uncached = Math.max(0, Number(tokens.input ?? 0) - cached);
-  const out = Math.max(0, Number(tokens.output ?? 0));
+  const rawIn = Number(tokens.input ?? 0);
+  const rawCached = Number(tokens.cached_input ?? 0);
+  const rawOut = Number(tokens.output ?? 0);
+  if (!Number.isFinite(rawIn) || !Number.isFinite(rawCached) || !Number.isFinite(rawOut)) return null;
+  if (rawIn < 0 || rawCached < 0 || rawOut < 0) return null;
+  const cached = Math.min(rawIn, rawCached);
+  const uncached = Math.max(0, rawIn - cached);
+  const out = rawOut;
   if (uncached === 0 && cached === 0 && out === 0) return null;
-  return Number(((uncached * rates.input + cached * rates.cached + out * rates.output) / 1_000_000).toFixed(6));
+  const usd = (uncached * rates.input + cached * rates.cached + out * rates.output) / 1_000_000;
+  return Number.isFinite(usd) ? Number(usd.toFixed(6)) : null;
 }
 
 function shellEscape(s) {
@@ -832,28 +839,47 @@ function readReceiptSkillCount(sandboxRoot) {
   return null;
 }
 
-export function readLatestCodexHookLog(sandboxRoot, { notBeforeMs = null } = {}) {
+export function snapshotCodexHookLog(sandboxRoot) {
+  const counts = {};
+  try {
+    const dirChk = assertContainedNoSymlinks(sandboxRoot, path.join('.gskills', 'skill-index', 'logs'));
+    if (!dirChk.exists || !fs.lstatSync(dirChk.path).isDirectory()) return counts;
+    for (const f of fs.readdirSync(dirChk.path).filter((n) => n.endsWith('.jsonl')).sort()) {
+      const raw = safeReadContainedText(sandboxRoot, path.join('.gskills', 'skill-index', 'logs', f)) ?? '';
+      counts[f] = raw ? raw.split(/\r?\n/).filter((l) => l.trim().length > 0).length : 0;
+    }
+  } catch {}
+  return counts;
+}
+
+export function readLatestCodexHookLog(sandboxRoot, { notBeforeMs = null, afterSnapshot = null } = {}) {
   try {
     const dirChk = assertContainedNoSymlinks(sandboxRoot, path.join('.gskills', 'skill-index', 'logs'));
     if (!dirChk.exists) return '';
     if (!fs.lstatSync(dirChk.path).isDirectory()) return '';
     const files = fs.readdirSync(dirChk.path).filter((f) => f.endsWith('.jsonl')).sort();
     if (!files.length) return '';
-    const latestRel = path.join('.gskills', 'skill-index', 'logs', files[files.length - 1]);
+    const latestName = files[files.length - 1];
+    const latestRel = path.join('.gskills', 'skill-index', 'logs', latestName);
     const raw = safeReadContainedText(sandboxRoot, latestRel) ?? '';
-    if (notBeforeMs === null || !raw) return raw;
-    return raw
-      .split(/\r?\n/)
+    if (!raw) return '';
+    const nonEmptyLines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const skipLines = afterSnapshot && typeof afterSnapshot[latestName] === 'number'
+      ? Math.min(nonEmptyLines.length, afterSnapshot[latestName])
+      : 0;
+    const candidateLines = nonEmptyLines.slice(skipLines);
+    if (notBeforeMs === null) return candidateLines.join('\n');
+    return candidateLines
       .filter((line) => {
-        const t = line.trim();
-        if (!t) return false;
         try {
-          const row = JSON.parse(t);
+          const row = JSON.parse(line);
           if (typeof row.at === 'string') {
             const ts = Date.parse(row.at);
-            if (Number.isFinite(ts) && ts < notBeforeMs - 1000) return false;
+            if (!Number.isFinite(ts) || ts < notBeforeMs) return false;
           }
-        } catch {}
+        } catch {
+          return false;
+        }
         return true;
       })
       .join('\n');
@@ -1696,6 +1722,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               codexHookTrust: opts.codexHookTrust,
             });
 
+            const preTrialHookSnapshot = harness === 'codex' ? snapshotCodexHookLog(sandboxHostDir) : null;
             const turnStartedAtMs = Date.now();
             let liveRes;
             const singleSecretEnv = { [inv.authEnvVar]: authKeyVal };
@@ -1781,7 +1808,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             let hookLogText = '';
             let hookLogRel = null;
             if (harness === 'codex') {
-              hookLogText = readLatestCodexHookLog(sandboxHostDir, { notBeforeMs: turnStartedAtMs });
+              hookLogText = readLatestCodexHookLog(sandboxHostDir, { notBeforeMs: turnStartedAtMs, afterSnapshot: preTrialHookSnapshot });
               if (hookLogText) {
                 hookLogRel = path.join('logs', `${trialSlug}.hook.jsonl`);
                 fs.writeFileSync(path.join(rawDir, hookLogRel), hookLogText, 'utf8');
@@ -1816,33 +1843,41 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             if (parsed.modelObserved) observedModel = parsed.modelObserved;
             totalLatency += liveRes.durationMs;
             if (parsed.tokens) {
-              aggTokens.input += parsed.tokens.input || 0;
-              aggTokens.cached_input += parsed.tokens.cached_input || 0;
-              aggTokens.output += parsed.tokens.output || 0;
+              const tIn = Number(parsed.tokens.input ?? 0);
+              const tCached = Number(parsed.tokens.cached_input ?? 0);
+              const tOut = Number(parsed.tokens.output ?? 0);
+              if (Number.isFinite(tIn) && tIn >= 0) aggTokens.input += tIn;
+              if (Number.isFinite(tCached) && tCached >= 0) aggTokens.cached_input += tCached;
+              if (Number.isFinite(tOut) && tOut >= 0) aggTokens.output += tOut;
             }
 
             // Conservative budget accounting:
-            // - Native dollar-capped legs (Claude): if actual cost is missing (timeout/crash),
-            //   charge the FULL authorized trialCap (never a smaller flat reserve).
-            // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, or missing-token turn
-            //   consumes the entire remaining budget so we NEVER launch another paid trial after
-            //   an unmeasured uncapped turn!
-            if (parsed.costStatus === 'actual' && parsed.costUsd != null) {
-              spend.actual_usd += parsed.costUsd;
-              scenarioActualUsd += parsed.costUsd;
+            // - Interrupted/timed-out/overflowed turns ALWAYS take the penalty branch even if
+            //   a partial intermediate cost_usd was emitted before termination.
+            // - Native dollar-capped legs (Claude): charge at least full authorized trialCap.
+            // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, cancellation, or
+            //   unparseable token usage consumes the remaining budget so no further paid trial runs.
+            const isInterruptedOrOverflow = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled;
+            const reportedActualUsd = parsed.costStatus === 'actual' && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0
+              ? parsed.costUsd
+              : null;
+            if (!isInterruptedOrOverflow && reportedActualUsd !== null) {
+              spend.actual_usd += reportedActualUsd;
+              scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
               const est = estimateUsd(harness, parsed.tokens);
-              const isUnmeasured = liveRes.timedOut || liveRes.outputOverflow || est === null;
+              const isUnmeasured = isInterruptedOrOverflow || est === null;
               if (!isUnmeasured) {
                 spend.estimated_usd += est;
                 scenarioEstUsd += est;
                 scenarioCostStatus = 'estimated';
               } else {
                 spend.unknown_usd += 1;
+                const partialCost = Math.max(reportedActualUsd ?? 0, est ?? 0);
                 const penalty = probeInv.supportsHardBudgetCap
-                  ? Math.max(est ?? 0, trialCap)
-                  : Math.max(est ?? 0, remaining);
+                  ? Math.max(partialCost, trialCap)
+                  : Math.max(partialCost, remaining);
                 spend.estimated_usd += penalty;
                 scenarioEstUsd += penalty;
                 scenarioCostStatus = 'estimated';
@@ -1855,21 +1890,25 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               checkCancelled();
             }
 
-            // Verify scenario artifact & unforced activation (with symlink containment!)
+            // Verify scenario artifact & unforced activation anchored at immutable sandboxHostDir
+            // so even a mid-turn replacement of trials/<slug>/work with a symlink is refused.
             let artifactRes;
             if (scenarioId === 'qr-code') {
               artifactRes = verifyQrSvg(path.join(trialWorkHost, 'proof.svg'), scenario.expectedUrlFor(harness), {
                 isFile: true,
                 notBeforeMs: turnStartedAtMs,
-                containRoot: trialWorkHost,
+                containRoot: sandboxHostDir,
               });
             } else if (scenarioId === 'automate-workflow') {
-              artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, { notBeforeMs: turnStartedAtMs });
+              artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, {
+                notBeforeMs: turnStartedAtMs,
+                containRoot: sandboxHostDir,
+              });
             } else {
               artifactRes = verifyNegativeControl(path.join(trialWorkHost, 'haiku.txt'), {
                 skillInvocations: parsed.skillInvocations,
                 notBeforeMs: turnStartedAtMs,
-                containRoot: trialWorkHost,
+                containRoot: sandboxHostDir,
               });
             }
 

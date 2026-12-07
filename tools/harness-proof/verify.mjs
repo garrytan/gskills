@@ -415,10 +415,11 @@ function hasAnySymlinkInside(dir) {
 // WITHOUT --strict (benign stub warnings do not fail validation), requiring
 // both the named skill directory and a real workflow spec (never structural-only)
 // and using a stripped environment with zero caller API keys.
-export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, specPath = null, notBeforeMs = null } = {}) {
+export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, specPath = null, notBeforeMs = null, containRoot = null } = {}) {
+  const rootAnchor = containRoot || workDir;
   const resolvedSkillDir = skillDir ? path.resolve(workDir, skillDir) : path.join(workDir, 'triage-skill');
   try {
-    const chk = assertContainedNoSymlinks(workDir, resolvedSkillDir);
+    const chk = assertContainedNoSymlinks(rootAnchor, resolvedSkillDir);
     if (!chk.exists) {
       return { ok: false, verdict: 'missing_skill_dir', reason: `Expected scaffolded skill directory not found at ${resolvedSkillDir}` };
     }
@@ -448,7 +449,7 @@ export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, spe
     : [path.join(workDir, 'workflow.spec.json'), path.join(resolvedSkillDir, 'automation-spec.json')];
   for (const cand of specCandidates) {
     try {
-      const chk = assertContainedNoSymlinks(workDir, cand);
+      const chk = assertContainedNoSymlinks(rootAnchor, cand);
       if (chk.exists && fs.lstatSync(cand).isFile()) {
         resolvedSpec = cand;
         break;

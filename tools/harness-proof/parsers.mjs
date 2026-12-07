@@ -187,9 +187,10 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
         state.costStatus = 'actual';
       }
       if (ev.usage && typeof ev.usage === 'object') {
-        state.tokens.input = Number(ev.usage.input_tokens ?? 0) + Number(ev.usage.cache_creation_input_tokens ?? 0) + Number(ev.usage.cache_read_input_tokens ?? 0);
-        state.tokens.cached_input = Number(ev.usage.cache_read_input_tokens ?? 0);
-        state.tokens.output = Number(ev.usage.output_tokens ?? 0);
+        const fin = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+        state.tokens.input = fin(ev.usage.input_tokens) + fin(ev.usage.cache_creation_input_tokens) + fin(ev.usage.cache_read_input_tokens);
+        state.tokens.cached_input = fin(ev.usage.cache_read_input_tokens);
+        state.tokens.output = fin(ev.usage.output_tokens);
       }
       if (ev.subtype === 'success' && !ev.is_error) {
         state.terminalStatus = 'completed';
@@ -235,7 +236,9 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
       if (!t) continue;
       let row;
       try { row = JSON.parse(t); } catch { continue; }
-      if (row.outcome === 'delivered' || row.outcome === 'injected') {
+      const harnessOk = !row.harness || row.harness === 'codex';
+      const eventOk = !row.event || row.event === 'UserPromptSubmit';
+      if (harnessOk && eventOk && (row.outcome === 'delivered' || row.outcome === 'injected')) {
         state.hookDelivered = true;
         const msVal = typeof row.ms === 'number' ? row.ms : (typeof row.latency_ms === 'number' ? row.latency_ms : null);
         if (msVal !== null) state.hookLatencyMs = msVal;
@@ -286,9 +289,10 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
     if (ev.type === 'turn.completed') {
       sawTurnCompleted = true;
       if (ev.usage && typeof ev.usage === 'object') {
-        state.tokens.input += Number(ev.usage.input_tokens ?? 0);
-        state.tokens.cached_input += Number(ev.usage.cached_input_tokens ?? 0);
-        state.tokens.output += Number(ev.usage.output_tokens ?? 0);
+        const fin = (v) => { const n = Number(v ?? 0); return Number.isFinite(n) && n >= 0 ? n : NaN; };
+        state.tokens.input += fin(ev.usage.input_tokens);
+        state.tokens.cached_input += fin(ev.usage.cached_input_tokens);
+        state.tokens.output += fin(ev.usage.output_tokens);
       }
     }
     if (ev.type === 'turn.failed' || ev.type === 'error') {
