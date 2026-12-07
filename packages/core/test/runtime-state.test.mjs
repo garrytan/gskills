@@ -1342,6 +1342,48 @@ test('budget ledger retries contended locks across a bounded window and fails cl
   releaseFinalize();
   assert.equal(await finalizeDone, true);
   assert.equal(finalizeFinished, true);
+
+  let timeoutFinalizeStarted = false;
+  let timeoutFinalizeFinished = false;
+  let releaseTimeoutFinalize;
+  const timeoutFinalizeGate = new Promise((resolve) => {
+    releaseTimeoutFinalize = resolve;
+  });
+  let resolveTimeoutFinalizeDone;
+  const timeoutFinalizeDone = new Promise((resolve) => {
+    resolveTimeoutFinalizeDone = resolve;
+  });
+  transport(() => new Promise(() => {}));
+  const timedOutPick = await pickSkills(
+    hPick,
+    'sort books',
+    [{ id: 'books', description: 'sort books' }],
+    { model: 'google:gemini-3.5-flash-lite', promptVersion: null, maxUsdPerDay: 0.5 },
+    25,
+    {},
+    () => ms,
+    {
+      configFile: join(hPick, 'none'),
+      budgetLedger: {
+        readSpend: async () => ({ day: '2026-01-02', settled_usd: 0, active_reserved_usd: 0, charged_usd: 0 }),
+        reserve: async () => ({ ok: true, day: '2026-01-02', spentUsd: 0.001 }),
+        async finalize() {
+          timeoutFinalizeStarted = true;
+          await timeoutFinalizeGate;
+          timeoutFinalizeFinished = true;
+          resolveTimeoutFinalizeDone(true);
+          return true;
+        },
+      },
+    },
+  );
+  assert.equal(timedOutPick.ok, false);
+  assert.equal(timedOutPick.code, 'timeout');
+  assert.equal(timeoutFinalizeStarted, true);
+  assert.equal(timeoutFinalizeFinished, false);
+  releaseTimeoutFinalize();
+  assert.equal(await timeoutFinalizeDone, true);
+  assert.equal(timeoutFinalizeFinished, true);
 });
 
 test('dormancy recovers valid entries alongside malformed legacy entries while failing closed on all-invalid maps', async (t) => {
@@ -1451,6 +1493,27 @@ test('dormancy recovers valid entries alongside malformed legacy entries while f
     'half-bad': { last: '2026-01-05', days: 2 },
   });
   assert.deepEqual(json(a2).skills, { books: { last: '2026-01-05', days: 1 } });
+
+  const hEmptyV2 = root(t),
+    sEmptyV2 = join(hEmptyV2, 'skill-surfaced.json'),
+    aEmptyV2 = join(hEmptyV2, 'skill-activated.json');
+  put(sEmptyV2, {
+    skill_surfaced: 2,
+    since: '2026-01-01',
+    harnesses: { 'claude-code': { since: '2026-01-01', last: '2026-01-05', activation_observable: true } },
+    skills: { 'empty-v2': { surfaced_last: null, surfaced_days: 0, activated_last: null, activated_days: 0 } },
+  });
+  put(aEmptyV2, {
+    skill_activated: 1,
+    since: '2026-01-02',
+    harnesses: { 'claude-code': { since: '2026-01-02', last: '2026-01-05', observable: true } },
+    skills: { books: { last: '2026-01-05', days: 2 } },
+  });
+  assert.equal(history.readSync(hEmptyV2).skills.books.activated_days, 2);
+  assert.deepEqual(await history.read(hEmptyV2), history.readSync(hEmptyV2));
+  assert.equal(await noteActivated(hEmptyV2, 'maps', 'claude-code', day5), true);
+  assert.equal(json(aEmptyV2).skills.books.days, 2);
+  assert.equal(json(aEmptyV2).skills.maps.days, 1);
 
   const h3 = root(t),
     s3 = join(h3, 'skill-surfaced.json');

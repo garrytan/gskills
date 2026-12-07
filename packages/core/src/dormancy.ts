@@ -100,6 +100,7 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
     if (rawHarnesses.length > 0 && parsedHarnesses.length === 0) throw new Error('Invalid dormancy harness entry');
     const rawSkills = Object.entries(doc.skills);
     const parsedSkills: Array<[string, SurfacedSkillEntryV2]> = [];
+    let validSkills = 0;
     for (const [raw, v] of rawSkills) {
       const id = canonical(raw);
       if (!validId(id) || !obj(v)) {
@@ -113,6 +114,7 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
         activated_days: 0,
       };
       let hasAny = false;
+      let hadInvalidField = false;
       for (const kind of ['activated', 'surfaced'] as const) {
         if (!v2 && side !== (kind === 'activated')) continue;
         const l = `${kind}_last` as const,
@@ -122,19 +124,23 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
         if (v2 && last === null && days === 0) continue;
         if (!day(last) || typeof days !== 'number' || !Number.isSafeInteger(days) || days <= 0) {
           skipped = true;
+          hadInvalidField = true;
           continue;
         }
         hasAny = true;
         parsed[l] = last;
         parsed[d] = days;
       }
-      if (!hasAny) {
+      if (hasAny) {
+        validSkills++;
+        parsedSkills.push([id, parsed]);
+      } else if (v2 && !hadInvalidField) {
+        validSkills++;
+      } else {
         skipped = true;
-        continue;
       }
-      parsedSkills.push([id, parsed]);
     }
-    if (rawSkills.length > 0 && parsedSkills.length === 0) throw new Error('Invalid dormancy skill entry');
+    if (rawSkills.length > 0 && validSkills === 0) throw new Error('Invalid dormancy skill entry');
     rec ??= empty(doc.since);
     if (doc.since < rec.since) rec.since = doc.since;
     for (const [h, span] of parsedHarnesses) {

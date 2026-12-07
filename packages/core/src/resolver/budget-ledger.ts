@@ -287,20 +287,17 @@ export function createBudgetLedger(home: string): BudgetLedgerAdapter {
     const startedAt = performance.now();
     const waitDeadline = startedAt + Math.min(LOCK_WAIT_BUDGET_MS, Math.max(0, maxWaitMs));
     let lease;
-    let waited = false;
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       lease = await tryAcquireLeaseAsync(path + '.lock', { purpose: 'router-spend', leaseMs: 2000 });
       if (lease) break;
       const remaining = waitDeadline - performance.now();
       if (remaining <= 0) break;
-      waited = true;
       const base = Math.min(LOCK_BACKOFF_CAP_MS, LOCK_BACKOFF_BASE_MS * 2 ** Math.min(attempt, 4));
       const delay = Math.min(Math.ceil(base * (0.75 + Math.random() * 0.5)), Math.ceil(remaining));
       await sleep(delay, undefined, { signal });
     }
     if (!lease) throw new Error('Spend ledger is busy.');
-    const waitedMs = waited ? performance.now() - startedAt : 0;
     try {
       signal?.throwIfAborted();
       const v1Status = parseV1Status(loadRegular(path));
@@ -315,7 +312,7 @@ export function createBudgetLedger(home: string): BudgetLedgerAdapter {
       if (resolved.kind === 'ambiguous') throw new Error('Ambiguous interrupted spend ledger.');
       const prevClean = prev ? stripPending(prev) : null;
       const { day, state } = reconcile(resolved.effectiveV1, prevClean, now);
-      const result = fn(state, waitedMs);
+      const result = fn(state, Math.max(0, performance.now() - startedAt));
       const recent = Object.entries(state.recent_finalized)
         .filter(([, t]) => t > now - 600000)
         .sort((a, b) => b[1] - a[1]);

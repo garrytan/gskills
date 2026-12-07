@@ -280,8 +280,8 @@ async function callPicker(home: string, message: string, skills: readonly Picker
     const p = Promise.resolve()
       .then(() => ledger.finalize(id, reserved.day, reason, cost, now()))
       .catch(() => false);
-    const deadlineMs = opts.finalizeDeadlineMs ?? (signal.aborted ? undefined : pickerDeadlineMs);
-    if (deadlineMs === undefined) return await p;
+    const deadlineMs =
+      opts.finalizeDeadlineMs ?? (signal.aborted ? performance.now() + Math.min(250, timeoutMs) : pickerDeadlineMs);
     const waitMs = deadlineMs - performance.now();
     if (waitMs <= 0) return false;
     let timer: ReturnType<typeof setTimeout> | undefined;
