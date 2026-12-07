@@ -605,4 +605,89 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
   ]);
   assert.equal(bestRes.readiness, 'ready');
   assert.equal(bestRes.items[0].grant_id, 'google:work');
+
+  // Requested account rejects exact-ID grant whose attested account conflicts
+  const conflictAcctProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:work': { id: 'google:work', provider: 'google', account: 'personal', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, readiness: 'ready' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const conflictRes = await conflictAcctProv.checkReadiness(
+    [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { accountByProvider: { google: 'work' } },
+  );
+  assert.equal(conflictRes.readiness, 'missing');
+
+  // Matched grant with omitted readiness fails closed as not_checked + authoritative: false (not confirmed missing)
+  const noReadinessProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:default': { id: 'google:default', provider: 'google', account: 'default', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const noReadRes = await noReadinessProv.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(noReadRes.authoritative, false);
+  assert.equal(noReadRes.readiness, 'not_checked');
+
+  // EnvCredentialProvider returns not_checked + authoritative: false for cli_auth when no env fallback is set
+  const cliAuthRes = await new EnvCredentialProvider({ env: {} }).checkReadiness([
+    { provider: 'github', kind: 'oauth2', scopes: ['repo'], mutating: true, offline_capable: false, via: 'cli_auth', env_fallback: ['GH_TOKEN', 'GITHUB_TOKEN'] },
+  ]);
+  assert.equal(cliAuthRes.items[0].readiness, 'not_checked');
+  assert.equal(cliAuthRes.authoritative, false);
+
+  // CompositeCredentialProvider isolates synchronous throws and mismatched provider order
+  const syncThrowComposite = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: { EXA_API_KEY: 'ok-key' } }),
+    connectorProvider: {
+      name: 'sync-boom',
+      checkReadiness() {
+        throw new Error('sync boom');
+      },
+    },
+  });
+  const syncRes = await syncThrowComposite.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(syncRes.items[0].readiness, 'ready');
+  assert.equal(syncRes.items[1].readiness, 'backend_unavailable');
+  assert.equal(syncRes.authoritative, false);
+
+  const wrongProviderComposite = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: { EXA_API_KEY: 'ok-key' } }),
+    connectorProvider: {
+      name: 'wrong-provider',
+      async checkReadiness() {
+        return {
+          contract_version: CREDENTIALS_CONTRACT_VERSION,
+          provider_name: 'wrong-provider',
+          authoritative: true,
+          readiness: 'ready',
+          checked_at: '2026-12-07T00:00:00.000Z',
+          items: [{ grant_id: 'other:default', provider: 'other', account: 'default', kind: 'oauth2', scopes: ['x'], mutating: false, offline_capable: false, optional: false, via: 'gbrain_connector', readiness: 'ready', location: 'gateway', checked_at: '2026-12-07T00:00:00.000Z' }],
+        };
+      },
+    },
+  });
+  const wrongRes = await wrongProviderComposite.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(wrongRes.items[0].readiness, 'ready');
+  assert.equal(wrongRes.items[1].readiness, 'backend_unavailable');
+  assert.equal(wrongRes.authoritative, false);
 });

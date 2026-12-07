@@ -674,6 +674,15 @@ export class EnvCredentialProvider implements CredentialProvider {
       }
       const candidates = resolveEnvCandidates(req, reqs, ctx);
       const ready = candidates.some((name) => hasEnvValue(this.env, name));
+      if (!ready && via === 'cli_auth') {
+        return {
+          ...base,
+          readiness: 'not_checked' as const,
+          location: 'none' as const,
+          ...(candidates.length ? { env_vars: candidates } : {}),
+          fix: missingEnvFix(req, candidates),
+        };
+      }
       return {
         ...base,
         readiness: ready ? ('ready' as const) : ('missing' as const),
@@ -682,10 +691,11 @@ export class EnvCredentialProvider implements CredentialProvider {
         ...(ready ? {} : { fix: missingEnvFix(req, candidates) }),
       };
     });
+    const authoritative = !items.some((item) => item.readiness === 'not_checked');
     return {
       contract_version: CREDENTIALS_CONTRACT_VERSION,
       provider_name: this.name,
-      authoritative: true,
+      authoritative,
       readiness: aggregateReadiness(items),
       checked_at: checkedAt,
       items,
@@ -742,6 +752,7 @@ function defaultCliExec(
       args,
       {
         timeout: opts.timeoutMs,
+        killSignal: 'SIGKILL',
         maxBuffer: opts.maxBuffer,
         env: opts.env as NodeJS.ProcessEnv | undefined,
         encoding: 'utf8',
@@ -968,7 +979,12 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       const account = accountFor(req, ctx);
       const exactId = `${req.provider}:${account}`;
       const exactCandidate = byId.get(exactId);
-      const validExact = exactCandidate && exactCandidate.provider === req.provider ? exactCandidate : undefined;
+      const validExact =
+        exactCandidate &&
+        exactCandidate.provider === req.provider &&
+        (!requestedAccount || exactCandidate.account === undefined || exactCandidate.account === account)
+          ? exactCandidate
+          : undefined;
       const pickBest = (candidates: readonly GBrainCredsStatusEntry[]): GBrainCredsStatusEntry | undefined =>
         candidates.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
         candidates.find((m) => m.readiness === 'ready') ??
@@ -992,10 +1008,14 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       const resolvedAccount =
         matched?.account ?? (matched?.id.includes(':') ? matched.id.split(':').slice(1).join(':') : account);
       const grantId = matched?.id ?? exactId;
-      let readiness: ReadinessState = matched?.readiness ?? 'missing';
+      let readiness: ReadinessState = matched ? (matched.readiness ?? 'not_checked') : 'missing';
       let itemFix: string | null = null;
       let itemCause: string | undefined;
-      if (matched && readiness === 'ready') {
+      if (matched && matched.readiness === undefined) {
+        itemFix = `Upgrade GBrain so creds status --json reports readiness for ${req.provider}.`;
+        itemCause = 'grant metadata incomplete';
+        allAuthoritative = false;
+      } else if (matched && readiness === 'ready') {
         const check = evaluateGrant(matched, req);
         if (check.status === 'incomplete') {
           readiness = 'not_checked';
@@ -1135,10 +1155,27 @@ export class CompositeCredentialProvider implements CredentialProvider {
         };
       });
 
+    const invokeSafe = (
+      provider: CredentialProvider,
+      subReqs: readonly CredentialRequirement[],
+    ): Promise<CredentialReadinessReport> =>
+      Promise.resolve().then(() => provider.checkReadiness(subReqs, ctx));
+
+    const itemsMatchReqs = (
+      report: CredentialReadinessReport | null,
+      subReqs: readonly CredentialRequirement[],
+    ): report is CredentialReadinessReport =>
+      Boolean(
+        report &&
+          Array.isArray(report.items) &&
+          report.items.length === subReqs.length &&
+          report.items.every((item, i) => item && item.provider === subReqs[i]!.provider),
+      );
+
     const [directSettled, connectorSettled] = await Promise.allSettled([
-      directReqs.length ? this.directProvider.checkReadiness(directReqs, ctx) : Promise.resolve(null),
+      directReqs.length ? invokeSafe(this.directProvider, directReqs) : Promise.resolve(null),
       connectorReqs.length && this.connectorProvider
-        ? this.connectorProvider.checkReadiness(connectorReqs, ctx)
+        ? invokeSafe(this.connectorProvider, connectorReqs)
         : Promise.resolve(null),
     ]);
 
@@ -1147,7 +1184,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
     let authoritative = true;
 
     if (directReqs.length > 0) {
-      if (directSettled.status === 'fulfilled' && directSettled.value && directSettled.value.items.length === directReqs.length) {
+      if (directSettled.status === 'fulfilled' && itemsMatchReqs(directSettled.value, directReqs)) {
         const directReport = directSettled.value;
         directIdx.forEach((origIdx, i) => {
           items[origIdx] = directReport.items[i]!;
@@ -1166,11 +1203,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
     }
 
     if (connectorReqs.length > 0 && this.connectorProvider) {
-      if (
-        connectorSettled.status === 'fulfilled' &&
-        connectorSettled.value &&
-        connectorSettled.value.items.length === connectorReqs.length
-      ) {
+      if (connectorSettled.status === 'fulfilled' && itemsMatchReqs(connectorSettled.value, connectorReqs)) {
         const connectorReport = connectorSettled.value;
         connectorIdx.forEach((origIdx, i) => {
           items[origIdx] = connectorReport.items[i]!;

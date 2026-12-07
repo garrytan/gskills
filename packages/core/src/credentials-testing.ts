@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   CREDENTIALS_CONTRACT_VERSION,
   CREDENTIAL_LOCATIONS,
+  PROVIDER_SLUG_RE,
   READINESS_STATES,
   type CredentialProvider,
   type CredentialRequirement,
@@ -55,7 +56,11 @@ function assertReportShape(report: Awaited<ReturnType<CredentialProvider['checkR
   assert.ok(!Number.isNaN(Date.parse(report.checked_at)), `${label}: checked_at must be ISO-8601`);
   assert.ok(Array.isArray(report.items), `${label}: items must be an array`);
   for (const item of report.items) {
-    assert.match(item.grant_id, /^[a-z][a-z0-9_-]{0,47}:.+$/, `${label}: invalid grant_id ${item.grant_id}`);
+    assert.equal(typeof item.grant_id, 'string', `${label}: grant_id must be a string`);
+    assert.ok(item.grant_id.trim().length > 0, `${label}: grant_id must be non-empty`);
+    assert.match(item.provider, PROVIDER_SLUG_RE, `${label}: invalid provider ${item.provider}`);
+    assert.equal(typeof item.account, 'string', `${label}: account must be a string`);
+    assert.ok(item.account.trim().length > 0, `${label}: account must be non-empty`);
     assert.ok(VALID_READINESS.has(item.readiness), `${label}: invalid item readiness ${item.readiness}`);
     assert.ok(VALID_LOCATIONS.has(item.location), `${label}: invalid item location ${item.location}`);
     assert.ok(!Number.isNaN(Date.parse(item.checked_at)), `${label}: item checked_at must be ISO-8601`);

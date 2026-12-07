@@ -73,21 +73,35 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
   }
 
   let anchorRejected: YamlMark | null = null;
-  const value = load(text, {
-    schema: opts.schema,
-    json: opts.json,
-    listener(_eventType, state) {
-      if (!rejectAliases || anchorRejected) return;
-      const anchors = (state as StateWithAnchors).anchorMap;
-      if (anchors && Object.keys(anchors).length > 0) {
-        anchorRejected = {
-          line: Math.max(0, state.line ?? 0),
-          column: Math.max(0, (state.position ?? 0) - (state.lineStart ?? 0)),
-        };
-        throw new YamlAliasBoundError(anchorRejected);
-      }
-    },
-  });
+  let value: unknown;
+  try {
+    value = load(text, {
+      schema: opts.schema,
+      json: opts.json,
+      listener(_eventType, state) {
+        if (!rejectAliases || anchorRejected) return;
+        const anchors = (state as StateWithAnchors).anchorMap;
+        if (anchors && Object.keys(anchors).length > 0) {
+          anchorRejected = {
+            line: Math.max(0, state.line ?? 0),
+            column: Math.max(0, (state.position ?? 0) - (state.lineStart ?? 0)),
+          };
+          throw new YamlAliasBoundError(anchorRejected);
+        }
+      },
+    });
+  } catch (err) {
+    if (err instanceof YamlLimitError) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (err instanceof RangeError || /nesting|depth|recursion|call stack/i.test(msg)) {
+      throw new YamlLimitError(
+        'yaml_depth_limit',
+        `YAML nesting depth exceeds the maximum of ${maxDepth}`,
+        { line: 0, column: 0 },
+      );
+    }
+    throw err;
+  }
 
   const limit = text.length + MAX_YAML_ALIAS_EXPANSION;
   const sizes = new Map<object, number>();
