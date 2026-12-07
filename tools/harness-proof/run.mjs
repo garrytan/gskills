@@ -495,6 +495,7 @@ export function runProcessWithTimeout(cmd, args, {
     child.on('close', (code, signal) => finish(code, signal, null));
 
     if (stdinText !== null && child.stdin) {
+      child.stdin.on('error', () => {});
       child.stdin.end(stdinText, 'utf8');
     }
   });
@@ -1064,6 +1065,20 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
     // Decide execution boundary (Docker vs host)
     let useDocker = false;
     let dockerInfo = { available: false, imageReady: false, reason: 'disabled' };
+    if (opts.dockerMode === 'force' && opts.allowUnsandboxed) {
+      cleanupEarly();
+      throw new HarnessProofError(
+        'HP_USAGE',
+        'Conflicting flags: --docker requires container isolation and cannot be combined with --allow-unsandboxed.',
+        {
+          stage: 'sandbox',
+          expected: 'Either --docker (sandboxed) or --allow-unsandboxed (unsandboxed host)',
+          observed: '--docker with --allow-unsandboxed',
+          fix: 'Remove --allow-unsandboxed to require Docker, or remove --docker to opt into unsandboxed host execution',
+          spend,
+        },
+      );
+    }
     if (opts.mode === 'live') {
       if (opts.allowUnsandboxed) {
         stderr.write('harness-proof: WARNING --allow-unsandboxed bypasses container isolation for approval-bypassing live runs.\n');
@@ -1857,17 +1872,17 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             // - Native dollar-capped legs (Claude): charge at least full authorized trialCap.
             // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, cancellation, or
             //   unparseable token usage consumes the remaining budget so no further paid trial runs.
-            const isInterruptedOrOverflow = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled;
+            const isIncompleteTurn = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled || !parsed.terminalOk;
             const reportedActualUsd = parsed.costStatus === 'actual' && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0
               ? parsed.costUsd
               : null;
-            if (!isInterruptedOrOverflow && reportedActualUsd !== null) {
+            if (!isIncompleteTurn && reportedActualUsd !== null) {
               spend.actual_usd += reportedActualUsd;
               scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
               const est = estimateUsd(harness, parsed.tokens);
-              const isUnmeasured = isInterruptedOrOverflow || est === null;
+              const isUnmeasured = isIncompleteTurn || est === null;
               if (!isUnmeasured) {
                 spend.estimated_usd += est;
                 scenarioEstUsd += est;

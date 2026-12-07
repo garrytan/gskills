@@ -63,13 +63,56 @@ function unwrapShellCommand(command) {
   return s;
 }
 
-// Rejects passive directory listings (ls/find/stat/test/echo/printf), including
-// shell-wrapped forms like `/bin/bash -lc 'ls .../skills/qr-code/SKILL.md'`.
-function isActiveSkillCommand(command) {
+const PASSIVE_CMD_RE = /^(?:(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)*)(?:(?:\/usr)?\/bin\/)?(?:ls|find|tree|stat|test|\[|echo|printf|pwd|dirname|basename|realpath|readlink|which|command|type|true|false)\b/;
+
+function splitShellOn(command, delims) {
   const s = unwrapShellCommand(command);
-  if (!s) return false;
-  if (/^(?:ls|find|tree|stat|test|echo|printf)\b/.test(s) && !/[;|&]/.test(s)) return false;
-  return true;
+  if (!s) return [];
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  let esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '\\' && quote !== "'") { cur += ch; esc = true; continue; }
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; cur += ch; continue; }
+    const next = s[i + 1];
+    if (delims === 'all' && ((ch === '&' && next === '&') || (ch === '|' && next === '|'))) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    if ((delims === 'all' && (ch === ';' || ch === '|' || ch === '\n')) || (delims === 'stmt' && (ch === ';' || ch === '\n'))) {
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+// Extracts installed skill path hits only from non-passive shell command segments,
+// rejecting passive listings even inside compound chains (e.g. `pwd && ls .../SKILL.md`).
+function extractActiveSkillMatchesFromCommand(command) {
+  const out = [];
+  for (const seg of splitShellOn(command, 'all')) {
+    if (PASSIVE_CMD_RE.test(seg)) continue;
+    for (const hit of extractSkillPathMatches(seg)) out.push(hit);
+  }
+  return out;
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function addSkillLoad(state, skillName, source, { ignorePins = true } = {}) {
@@ -171,10 +214,8 @@ export function parseClaudeEvents(rawText, { exitCode = 0, expectedSkill = null 
           }
         } else if ((toolName === 'Bash' || toolName === 'Shell') && typeof (inp.command || inp.cmd) === 'string') {
           const cmd = inp.command || inp.cmd;
-          if (isActiveSkillCommand(cmd)) {
-            for (const hit of extractSkillPathMatches(cmd)) {
-              addSkillLoad(state, hit.skill, hit.path);
-            }
+          for (const hit of extractActiveSkillMatchesFromCommand(cmd)) {
+            addSkillLoad(state, hit.skill, hit.path);
           }
         }
       }
@@ -237,7 +278,8 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
       let row;
       try { row = JSON.parse(t); } catch { continue; }
       const harnessOk = !row.harness || row.harness === 'codex';
-      const eventOk = !row.event || row.event === 'UserPromptSubmit';
+      // Real router-hook.mjs -> hook-lane.js writes event: 'user-prompt' (accept legacy 'UserPromptSubmit' too)
+      const eventOk = row.event === 'user-prompt' || row.event === 'UserPromptSubmit';
       if (harnessOk && eventOk && (row.outcome === 'delivered' || row.outcome === 'injected')) {
         state.hookDelivered = true;
         const msVal = typeof row.ms === 'number' ? row.ms : (typeof row.latency_ms === 'number' ? row.latency_ms : null);
@@ -262,11 +304,11 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
     if (ev.type === 'item.completed') {
       const item = ev.item && typeof ev.item === 'object' ? ev.item : {};
       // Strictly inspect tool-call inputs (command / path / file_path / arguments),
-      // NEVER item.aggregated_output or assistant message prose!
+      // NEVER assistant message prose or arbitrary stdout.
       const failedExec = typeof item.exit_code === 'number' && item.exit_code !== 0;
       if (!failedExec) {
-        if (typeof item.command === 'string' && isActiveSkillCommand(item.command)) {
-          for (const hit of extractSkillPathMatches(item.command)) {
+        if (typeof item.command === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(item.command)) {
             const name = normalizeSkillName(hit.skill);
             if (name && !STANDALONE_PINS.has(name)) {
               if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
@@ -281,6 +323,26 @@ export function parseCodexEvents(rawText, { exitCode = 0, expectedSkill = null, 
             if (name && !STANDALONE_PINS.has(name)) {
               if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
               state.skillSources.set(name, hit.path);
+            }
+          }
+        }
+      } else if (typeof item.command === 'string' && typeof item.aggregated_output === 'string' && item.aggregated_output) {
+        // Multi-statement shell call whose earlier statement read SKILL.md cleanly before a later
+        // optional probe (e.g. `command -v qrencode` or `python -c`) exited non-zero: accept ONLY
+        // when an earlier (non-final) non-passive statement targeted SKILL.md AND stdout contains
+        // that skill's YAML frontmatter `name: <skill>`.
+        const stmts = splitShellOn(item.command, 'stmt');
+        if (stmts.length > 1) {
+          for (let i = 0; i < stmts.length - 1; i++) {
+            for (const hit of extractActiveSkillMatchesFromCommand(stmts[i])) {
+              if (hit.kind !== 'skill_md') continue;
+              const name = normalizeSkillName(hit.skill);
+              if (!name || STANDALONE_PINS.has(name)) continue;
+              const fmRe = new RegExp('^name:\\s*["\']?' + escapeRegExp(name) + '["\']?\\s*$', 'm');
+              if (fmRe.test(item.aggregated_output)) {
+                if (!state.skillInvocations.includes(name)) state.skillInvocations.push(name);
+                state.skillSources.set(name, hit.path);
+              }
             }
           }
         }
@@ -382,8 +444,8 @@ export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } 
       }
       if (shellCall && !shellFailed) {
         const cmd = shellCall.args?.command || shellCall.command;
-        if (typeof cmd === 'string' && isActiveSkillCommand(cmd)) {
-          for (const hit of extractSkillPathMatches(cmd)) {
+        if (typeof cmd === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(cmd)) {
             addSkillLoad(state, hit.skill, hit.path);
           }
         }
@@ -404,8 +466,8 @@ export function parseGrokEvents(rawText, { exitCode = 0, expectedSkill = null } 
           for (const hit of extractSkillPathMatches(inp.path || inp.file_path)) {
             addSkillLoad(state, hit.skill, hit.path);
           }
-        } else if (typeof inp.command === 'string' && isActiveSkillCommand(inp.command)) {
-          for (const hit of extractSkillPathMatches(inp.command)) {
+        } else if (typeof inp.command === 'string') {
+          for (const hit of extractActiveSkillMatchesFromCommand(inp.command)) {
             addSkillLoad(state, hit.skill, hit.path);
           }
         }
@@ -521,8 +583,8 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
         }
       }
       const argCmd = payload.arguments?.command || payload.command;
-      if (typeof argCmd === 'string' && isActiveSkillCommand(argCmd)) {
-        for (const hit of extractSkillPathMatches(argCmd)) {
+      if (typeof argCmd === 'string') {
+        for (const hit of extractActiveSkillMatchesFromCommand(argCmd)) {
           addSkillLoad(state, hit.skill, hit.path);
         }
       }

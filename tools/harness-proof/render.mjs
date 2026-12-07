@@ -307,7 +307,12 @@ export function writeProofOutputs(outDir, receipt, {
   rawLogsDir = null,
   rawTraces = null, // optional [{ name, content }] for in-memory callers
 } = {}) {
-  const clean = sanitizeReceipt(receipt);
+  // Redact raw receipt strings BEFORE sanitizeReceipt truncates fields so a secret
+  // straddling a length cut can never survive as an unredacted fragment.
+  const preRedactedRaw = JSON.parse(
+    redactText(JSON.stringify(receipt ?? {}), { secrets, pathReplacements }),
+  );
+  const clean = sanitizeReceipt(preRedactedRaw);
   const stageParent = rawDir && fs.existsSync(rawDir) ? rawDir : path.dirname(path.resolve(outDir));
   fs.mkdirSync(stageParent, { recursive: true });
   const stageDir = fs.mkdtempSync(path.join(stageParent, '.hp-stage-'));
@@ -369,8 +374,10 @@ export function writeProofOutputs(outDir, receipt, {
 
     // Only publish into outDir after every trace and output passed assertRedacted cleanly
     fs.mkdirSync(outDir, { recursive: true });
+    const outTracesDir = path.join(outDir, 'traces');
+    fs.rmSync(outTracesDir, { recursive: true, force: true });
     if (stagedTraces.length > 0) {
-      fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
+      fs.mkdirSync(outTracesDir, { recursive: true });
       for (const t of stagedTraces) {
         fs.copyFileSync(t.staged, t.target);
       }
@@ -408,10 +415,49 @@ export function reRenderFromRawDir(rawDir, { outDir = null, htmlPath = null, env
     });
   }
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-  const redactedEnvNames = Array.isArray(meta.redacted_env_names) ? meta.redacted_env_names : [];
-  const recordedCommitments = meta.redacted_env_commitments && typeof meta.redacted_env_commitments === 'object'
-    ? meta.redacted_env_commitments
-    : {};
+  if (!Array.isArray(meta.redacted_env_names) || !meta.redacted_env_names.every((n) => typeof n === 'string' && n.length > 0)) {
+    throw new HarnessProofError(
+      'HP_REDACTION_REFUSED',
+      'Refusing to re-render raw diagnostics: redaction-meta.json has missing or invalid redacted_env_names.',
+      {
+        stage: 'redact',
+        expected: 'Array of non-empty secret env var names in redaction-meta.json',
+        observed: typeof meta.redacted_env_names,
+        fix: `Re-run tools/harness-proof/run.mjs to regenerate ${rawDir}`,
+        side_effects: `Preserved raw diagnostics in ${rawDir} (mode 0700); nothing written to export dir.`,
+      },
+    );
+  }
+  if (!meta.redacted_env_commitments || typeof meta.redacted_env_commitments !== 'object' || Array.isArray(meta.redacted_env_commitments)) {
+    throw new HarnessProofError(
+      'HP_REDACTION_REFUSED',
+      'Refusing to re-render raw diagnostics: redaction-meta.json has missing or invalid redacted_env_commitments.',
+      {
+        stage: 'redact',
+        expected: 'Object mapping each redacted env var name to its SHA-256 commitment',
+        observed: typeof meta.redacted_env_commitments,
+        fix: `Re-run tools/harness-proof/run.mjs to regenerate ${rawDir}`,
+        side_effects: `Preserved raw diagnostics in ${rawDir} (mode 0700); nothing written to export dir.`,
+      },
+    );
+  }
+  const redactedEnvNames = meta.redacted_env_names;
+  const recordedCommitments = meta.redacted_env_commitments;
+  const nameSet = new Set(redactedEnvNames);
+  const extraCommitments = Object.keys(recordedCommitments).filter((k) => !nameSet.has(k));
+  if (extraCommitments.length > 0) {
+    throw new HarnessProofError(
+      'HP_REDACTION_REFUSED',
+      `Refusing to re-render raw diagnostics: commitment key(s) missing from redacted_env_names: ${extraCommitments.join(', ')}.`,
+      {
+        stage: 'redact',
+        expected: 'redacted_env_names and redacted_env_commitments keys must match',
+        observed: `extra commitments: ${extraCommitments.join(', ')}`,
+        fix: `Re-run tools/harness-proof/run.mjs to regenerate ${rawDir}`,
+        side_effects: `Preserved raw diagnostics in ${rawDir} (mode 0700); nothing written to export dir.`,
+      },
+    );
+  }
 
   // Fail closed when any persisted secret name lacks a valid original commitment, is unset, or changed
   const missingOrChanged = [];

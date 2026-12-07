@@ -165,8 +165,25 @@ function extractPathRects(d) {
 
 export function parseSvgDarkGrid(svgText) {
   const text = String(svgText || '');
-  if (!/<svg\b/i.test(text) || !/<\/svg>/i.test(text)) {
+  const svgOpenMatch = /<svg\b[^>]*>/i.exec(text);
+  if (!svgOpenMatch || !/<\/svg>/i.test(text)) {
     return { ok: false, reason: 'Not a valid SVG document' };
+  }
+  const svgTag = svgOpenMatch[0];
+  let viewBox = null;
+  const vbRaw = parseAttr(svgTag, 'viewBox');
+  if (vbRaw !== null) {
+    const nums = vbRaw.trim().split(/[\s,]+/).map(Number);
+    if (nums.length !== 4 || nums.some((n) => !Number.isFinite(n)) || nums[2] <= 0 || nums[3] <= 0) {
+      return { ok: false, reason: `Invalid or non-positive SVG viewBox: ${vbRaw}` };
+    }
+    viewBox = { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+  }
+  const svgW = parseAttr(svgTag, 'width');
+  const svgH = parseAttr(svgTag, 'height');
+  if ((svgW !== null && /^[+-]?\d*(?:\.\d+)?$/.test(svgW.trim()) && Number(svgW) <= 0)
+    || (svgH !== null && /^[+-]?\d*(?:\.\d+)?$/.test(svgH.trim()) && Number(svgH) <= 0)) {
+    return { ok: false, reason: 'SVG has non-positive width or height' };
   }
   // Reject non-rendered containers, occlusion, hiding, or non-planar transforms
   if (/<(?:defs|symbol|pattern|marker|template|clipPath|mask|foreignObject|image|filter|style|script)\b/i.test(text)) {
@@ -245,6 +262,17 @@ export function parseSvgDarkGrid(svgText) {
     if (r.y < minY) minY = r.y;
     if (r.x + r.w > maxX) maxX = r.x + r.w;
     if (r.y + r.h > maxY) maxY = r.y + r.h;
+  }
+
+  if (viewBox) {
+    if (
+      minX < viewBox.x - 1e-6 ||
+      minY < viewBox.y - 1e-6 ||
+      maxX > viewBox.x + viewBox.w + 1e-6 ||
+      maxY > viewBox.y + viewBox.h + 1e-6
+    ) {
+      return { ok: false, reason: 'Dark QR modules fall outside SVG viewBox (clipped or invisible)' };
+    }
   }
 
   const colsFloat = (maxX - minX) / pitch;
@@ -489,7 +517,7 @@ export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, spe
     specPath: resolvedSpec,
     errors: parsed?.errors ?? [],
     warnings: parsed?.warnings ?? [],
-    reason: ok ? null : (parsed?.errors?.map((e) => `${e.code || 'ERR'}: ${e.message || e}`).join('; ') || (res.stderr || res.stdout || '').trim().slice(0, 400)),
+    reason: ok ? null : (parsed?.errors?.map((e) => `${e.code || 'ERR'}: ${e.message || e}`).join('; ') || (res.stderr || res.stdout || '').trim()),
   };
 }
 

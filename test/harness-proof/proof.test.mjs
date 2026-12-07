@@ -132,7 +132,7 @@ describe('all 4 harness event-log parsers', () => {
       JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat ~/.gskills/skills/qr-code/SKILL.md' } }),
       JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 48000, cached_input_tokens: 30000, output_tokens: 270 } }),
     ].join('\n');
-    const hookLog = JSON.stringify({ outcome: 'delivered', latency_ms: 34, skills: ['qr-code', 'live-state-check'] });
+    const hookLog = JSON.stringify({ harness: 'codex', event: 'user-prompt', outcome: 'delivered', latency_ms: 34, skills: ['qr-code', 'live-state-check'] });
     const p = parseCodexEvents(good, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: hookLog });
     expect(p.terminalOk).toBe(true);
     expect(p.expectedLoaded).toBe(true);
@@ -726,7 +726,7 @@ describe('Pass-1 security, containment, parser, budget & uninstall hardening', (
     expect(pc.expectedLoaded).toBe(false);
     expect(pc.skillInvocations).toEqual([]);
 
-    const realHookLog = JSON.stringify({ at: '2026-12-07T00:00:00Z', harness: 'codex', event: 'UserPromptSubmit', outcome: 'delivered', ms: 27 });
+    const realHookLog = JSON.stringify({ at: '2026-12-07T00:00:00Z', harness: 'codex', event: 'user-prompt', outcome: 'delivered', ms: 27 });
     const pcHook = parseCodexEvents(codexLs, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: realHookLog });
     expect(pcHook.hookDelivered).toBe(true);
     expect(pcHook.hookLatencyMs).toBe(27);
@@ -1128,7 +1128,7 @@ describe('Pass-3 Captain-ruled polish (#1-#5, #7)', () => {
       path_replacements: [],
       trials: [],
     }), 'utf8');
-    expect(() => reRenderFromRawDir(rawDir, { outDir, env: { LEGACY_NO_COMMITMENT_KEY: 'ANY_REPLACEMENT_123456' } })).toThrow(/missing commitment/);
+    expect(() => reRenderFromRawDir(rawDir, { outDir, env: { LEGACY_NO_COMMITMENT_KEY: 'ANY_REPLACEMENT_123456' } })).toThrow(/redacted_env_commitments/);
     expect(fs.existsSync(outDir)).toBe(false);
   });
 
@@ -1210,23 +1210,188 @@ process.exit(0);
     const dryRunTs = Date.now();
     fs.writeFileSync(
       logFile,
-      JSON.stringify({ at: new Date(dryRunTs).toISOString(), harness: 'codex', event: 'UserPromptSubmit', outcome: 'delivered', ms: 12 }) + '\n',
+      JSON.stringify({ at: new Date(dryRunTs).toISOString(), harness: 'codex', event: 'user-prompt', outcome: 'delivered', ms: 12 }) + '\n',
       'utf8',
     );
     const snap = snapshotCodexHookLog(sb);
-    // Immediately (even 10ms later, well inside old 1000ms slack) trial 1 runs without triggering hook
     const trialStart = dryRunTs + 10;
     const afterEmptyTrial = readLatestCodexHookLog(sb, { notBeforeMs: trialStart, afterSnapshot: snap });
     expect(afterEmptyTrial).toBe('');
 
-    // When trial 1 DOES fire the hook, only the newly appended row is returned
     fs.appendFileSync(
       logFile,
-      JSON.stringify({ at: new Date(trialStart + 5).toISOString(), harness: 'codex', event: 'UserPromptSubmit', outcome: 'delivered', ms: 19 }) + '\n',
+      JSON.stringify({ at: new Date(trialStart + 5).toISOString(), harness: 'codex', event: 'user-prompt', outcome: 'delivered', ms: 19 }) + '\n',
       'utf8',
     );
     const afterRealTrial = readLatestCodexHookLog(sb, { notBeforeMs: trialStart, afterSnapshot: snap });
     expect(afterRealTrial.split('\n').filter(Boolean).length).toBe(1);
     expect(afterRealTrial).toContain('"ms":19');
   });
+});
+
+describe('Pass-4 regression fixes', () => {
+  test('Codex hook parser accepts producer event "user-prompt", rejects unrelated/missing events', () => {
+    const turn = [
+      JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat /proof-home/.gskills/skills/qr-code/SKILL.md', exit_code: 0 } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 20 } }),
+    ].join('\n');
+    const prodRow = JSON.stringify({ at: '2026-12-07T06:01:19.160Z', harness: 'codex', event: 'user-prompt', outcome: 'delivered', ms: 42.1, catalogs: ['codex-user'] });
+    const ok = parseCodexEvents(turn, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: prodRow });
+    expect(ok.hookDelivered).toBe(true);
+    expect(ok.hookLatencyMs).toBe(42.1);
+    expect(ok.expectedLoaded).toBe(true);
+
+    const wrongEvent = JSON.stringify({ at: '2026-12-07T06:01:19.160Z', harness: 'codex', event: 'session-start', outcome: 'delivered', ms: 10 });
+    expect(parseCodexEvents(turn, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: wrongEvent }).hookDelivered).toBe(false);
+
+    const missingEvent = JSON.stringify({ at: '2026-12-07T06:01:19.160Z', harness: 'codex', outcome: 'delivered', ms: 10 });
+    expect(parseCodexEvents(turn, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: missingEvent }).hookDelivered).toBe(false);
+  });
+
+  test('Per-segment passive filter rejects compound pwd && ls, while accepting multi-statement SKILL.md read with trailing failed probe', () => {
+    const compoundLs = [
+      JSON.stringify({
+        type: 'item.completed',
+        item: {
+          type: 'command_execution',
+          command: "/usr/bin/bash -lc 'pwd && ls /proof-home/.gskills/skills/qr-code/SKILL.md'",
+          exit_code: 0,
+        },
+      }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 10 } }),
+    ].join('\n');
+    expect(parseCodexEvents(compoundLs, { exitCode: 0, expectedSkill: 'qr-code' }).expectedLoaded).toBe(false);
+
+    const realTrailingProbe = [
+      JSON.stringify({
+        type: 'item.completed',
+        item: {
+          type: 'command_execution',
+          command: "/usr/bin/bash -lc 'cat /proof-home/.gskills/skills/qr-code/SKILL.md; ls -a; command -v qrencode'",
+          aggregated_output: '---\nname: qr-code\nversion: 1.0.0\n---\n',
+          exit_code: 1,
+        },
+      }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 10 } }),
+    ].join('\n');
+    expect(parseCodexEvents(realTrailingProbe, { exitCode: 0, expectedSkill: 'qr-code' }).expectedLoaded).toBe(true);
+
+    const failedCat = [
+      JSON.stringify({
+        type: 'item.completed',
+        item: {
+          type: 'command_execution',
+          command: "/usr/bin/bash -lc 'cat /proof-home/.gskills/skills/qr-code/SKILL.md; false'",
+          aggregated_output: 'cat: /proof-home/.gskills/skills/qr-code/SKILL.md: No such file or directory\n',
+          exit_code: 1,
+        },
+      }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 100, output_tokens: 10 } }),
+    ].join('\n');
+    expect(parseCodexEvents(failedCat, { exitCode: 0, expectedSkill: 'qr-code' }).expectedLoaded).toBe(false);
+  });
+
+  test('reRenderFromRawDir rejects malformed redacted_env_names and mismatched commitment keys', () => {
+    const dir = mkTmp('hp-rerender-meta-');
+    const rawDir = path.join(dir, 'raw');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(path.join(rawDir, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(rawDir, 'receipt-raw.json'), JSON.stringify({ schema_version: 1, rows: [] }), 'utf8');
+
+    fs.writeFileSync(path.join(rawDir, 'redaction-meta.json'), JSON.stringify({
+      redacted_env_commitments: { META_API_KEY: 'a'.repeat(64) },
+    }), 'utf8');
+    expect(() => reRenderFromRawDir(rawDir, { outDir, env: {} })).toThrow(/redacted_env_names/);
+
+    fs.writeFileSync(path.join(rawDir, 'redaction-meta.json'), JSON.stringify({
+      redacted_env_names: [],
+      redacted_env_commitments: { META_API_KEY: 'a'.repeat(64) },
+    }), 'utf8');
+    expect(() => reRenderFromRawDir(rawDir, { outDir, env: {} })).toThrow(/commitment key\(s\) missing/);
+  });
+
+  test('writeProofOutputs redacts secrets BEFORE truncating fields and removes stale traces on --out reuse', () => {
+    const dir = mkTmp('hp-redact-trunc-');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'traces', 'stale-old-run.log'), 'old paid trial trace', 'utf8');
+
+    const opaqueSecret = 'OPAQUE_CANARY_9876543210_SECRET_TOKEN_XYZ';
+    const rawReceipt = {
+      schema_version: 1,
+      date: '2026-12-07',
+      commit: 'abc1234',
+      tier: 'live',
+      scenario: 'qr-code',
+      host: 'test',
+      spend: { actual_usd: 0, estimated_usd: 0, unknown_usd: 0 },
+      rows: [{
+        harness: 'muse',
+        status: 'fail',
+        notes: 'A'.repeat(185) + opaqueSecret + ' trailing text',
+      }],
+    };
+    const res = writeProofOutputs(outDir, rawReceipt, {
+      secrets: [{ name: 'META_API_KEY', value: opaqueSecret }],
+      rawTraces: [{ name: 'fresh.log', content: 'clean trace' }],
+    });
+    expect(res.receipt.rows[0].notes).not.toContain('OPAQUE_CANARY');
+    expect(res.receipt.rows[0].notes).toContain('[REDACTED:');
+    expect(fs.existsSync(path.join(outDir, 'traces', 'stale-old-run.log'))).toBe(false);
+    expect(fs.existsSync(path.join(outDir, 'traces', 'fresh.log'))).toBe(true);
+  });
+
+  test('verifyQrSvg rejects QR SVG clipped outside its viewBox', () => {
+    const dir = mkTmp('hp-vb-');
+    const svgPath = path.join(dir, 'valid.svg');
+    const clippedPath = path.join(dir, 'clipped.svg');
+    const url = 'https://example.com/vb-test';
+    spawnSync('node', [path.join(REPO_ROOT, 'skills/qr-code/scripts/qr.mjs'), url, '--svg', svgPath], { encoding: 'utf8' });
+    const validSvg = fs.readFileSync(svgPath, 'utf8');
+    expect(verifyQrSvg(svgPath, url, { isFile: true }).ok).toBe(true);
+
+    const clippedSvg = validSvg.replace(/viewBox="[^"]+"/, 'viewBox="200 200 37 37"');
+    fs.writeFileSync(clippedPath, clippedSvg, 'utf8');
+    const bad = verifyQrSvg(clippedPath, url, { isFile: true });
+    expect(bad.ok).toBe(false);
+    expect(bad.reason).toContain('outside SVG viewBox');
+  });
+
+  test('conflicting --docker and --allow-unsandboxed flags are refused with HP_USAGE', () => {
+    const res = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--docker', '--allow-unsandboxed', '--harness', 'claude-code'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 },
+    );
+    expect(res.status).toBe(EXITS.usage);
+    expect(res.stderr).toContain('HP_USAGE');
+    expect(res.stderr).toContain('--docker with --allow-unsandboxed');
+  });
+
+  test('crashed CLI (exit 137 / missing_terminal) with intermediate cost event halts further uncapped spend', () => {
+    const dir = mkTmp('hp-oom-budget-');
+    const binDir = path.join(dir, 'bin');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(binDir, { recursive: true });
+    const mockGrok = path.join(binDir, 'grok');
+    fs.writeFileSync(mockGrok, "#!/usr/bin/env node\nconst fs = require('node:fs');\nconst path = require('node:path');\nconst args = process.argv.slice(2);\nconst grokHome = process.env.GROK_HOME || path.join(process.env.HOME, '.grok');\nconst regFile = path.join(grokHome, 'installed-plugins', 'registry.json');\nif (args[0] === '--version') { console.log('grok 1.0.104 (mock-oom)'); process.exit(0); }\nif (args[0] === 'plugin' && args[1] === 'install') {\n  const src = args[2];\n  const dst = path.join(grokHome, 'installed-plugins', 'gsk-mock');\n  fs.mkdirSync(path.dirname(dst), { recursive: true });\n  fs.cpSync(src, dst, { recursive: true });\n  fs.writeFileSync(regFile, JSON.stringify({ version: 1, repos: { 'gsk-mock': { path: dst, plugins: { gsk: { version: '1.0.0' } }, kind: { type: 'local', source_path: src } } } }));\n  process.exit(0);\n}\nif (args[0] === 'plugin' && args[1] === 'uninstall') { fs.writeFileSync(regFile, JSON.stringify({ version: 1, repos: {} })); process.exit(0); }\nif (args[0] === 'inspect') {\n  const skillsDir = path.join(grokHome, 'installed-plugins', 'gsk-mock', 'skills');\n  const names = fs.existsSync(skillsDir) ? fs.readdirSync(skillsDir).filter((n) => fs.existsSync(path.join(skillsDir, n, 'SKILL.md'))) : [];\n  console.log(JSON.stringify({ plugins: [{ name: 'gsk', enabled: true, provides: { skills: names.length } }], skills: names, collisions: [] }));\n  process.exit(0);\n}\nif (args[0] === '-p') {\n  console.log(JSON.stringify({ type: 'step', total_cost_usd: 0.02, usage: { inputTokens: 1000, outputTokens: 100 } }));\n  process.exit(137);\n}\nprocess.exit(0);", 'utf8');
+    fs.chmodSync(mockGrok, 0o755);
+
+    const res = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'grok', '--trials', '3', '--max-budget-usd', '1.00', '--out', outDir],
+      {
+        cwd: REPO_ROOT,
+        env: { PATH: binDir + path.delimiter + (process.env.PATH || ''), HOME: dir, XAI_API_KEY: ['CANARY', 'EXAMPLE', 'OOM0000', 'xai'].join('_') },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+      },
+    );
+    expect(res.status).toBe(EXITS.fail);
+    expect(res.stderr).toContain('HP_BUDGET_EXCEEDED');
+    const receipt = JSON.parse(fs.readFileSync(path.join(outDir, 'receipt.json'), 'utf8'));
+    expect(receipt.spend.unknown_usd).toBe(1);
+    expect(receipt.spend.estimated_usd).toBeGreaterThanOrEqual(1.0);
+  }, 30_000);
 });
