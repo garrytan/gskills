@@ -11,6 +11,7 @@ Short pages for someone who has used Claude Code, Codex, Grok Build, or Muse Cod
 - [The guard: tools that ask before they send, spend, delete or publish](guard.md), and the [list of guarded tools](guarded-tools.md)
 - [Sets: adding and removing skills](sets.md)
 - [The skill catalog](catalog.md): every skill, its set and when it acts on its own
+- [Credentials and skill frontmatter](credentials.md): readiness-first `credentials:` metadata, `mutating:`, `brain-modes.json`, and `gskills status`
 - [Connect your mail and calendar](mail-and-calendar.md)
 - [Which skills the agent sees, and why](skill-resolver.md)
 - [Roll back or uninstall](uninstall.md)

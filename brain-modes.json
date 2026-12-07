@@ -1,13 +1,13 @@
 {
   "skills": {
     "academic-verify": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "analysis-pdf-replication-appendix": {
       "brain_mode": "none"
     },
     "archive-data": {
-      "brain_mode": "required"
+      "brain_mode": "none"
     },
     "article-enrichment": {
       "brain_mode": "required"
@@ -16,7 +16,7 @@
       "brain_mode": "none"
     },
     "ask-user": {
-      "brain_mode": "required"
+      "brain_mode": "none"
     },
     "atom-keep-delete": {
       "brain_mode": "required"
@@ -25,7 +25,7 @@
       "brain_mode": "none"
     },
     "audio-archive-to-clips": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "automate-workflow": {
       "brain_mode": "none"
@@ -40,7 +40,7 @@
       "brain_mode": "required"
     },
     "book-mirror-synthesis": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "brain-enrichment-pipeline": {
       "brain_mode": "required"
@@ -115,7 +115,7 @@
       "brain_mode": "required"
     },
     "context-now": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "conversation-archive": {
       "brain_mode": "required"
@@ -133,7 +133,7 @@
       "brain_mode": "none"
     },
     "cronify": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "cross-modal-eval": {
       "brain_mode": "none"
@@ -151,13 +151,13 @@
       "brain_mode": "none"
     },
     "eli5-compendium": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "essay-review": {
       "brain_mode": "none"
     },
     "exa": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "excalidraw": {
       "brain_mode": "none"
@@ -166,7 +166,7 @@
       "brain_mode": "none"
     },
     "fact-check": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "fail-improve-loop": {
       "brain_mode": "none"
@@ -178,7 +178,7 @@
       "brain_mode": "required"
     },
     "firecrawl": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "git-history-scrub": {
       "brain_mode": "none"
@@ -196,7 +196,7 @@
       "brain_mode": "required"
     },
     "interview-prep": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "launch-positioning-coach": {
       "brain_mode": "none"
@@ -247,7 +247,7 @@
       "brain_mode": "none"
     },
     "newsletter-crawler": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "oss-radar-compendium": {
       "brain_mode": "none"
@@ -259,13 +259,13 @@
       "brain_mode": "none"
     },
     "pdf-ingest": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "perplexity-research": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "phonetic-name-guard": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "pixel-match": {
       "brain_mode": "none"
@@ -286,10 +286,10 @@
       "brain_mode": "none"
     },
     "recall": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "redline-diff": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "refactor": {
       "brain_mode": "none"
@@ -334,7 +334,7 @@
       "brain_mode": "required"
     },
     "stage-interview-prep": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "supabase-hybrid-connections": {
       "brain_mode": "required"
@@ -343,10 +343,10 @@
       "brain_mode": "none"
     },
     "task-hygiene": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "techmeme": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "tldraw-diagram": {
       "brain_mode": "none"
@@ -379,7 +379,7 @@
       "brain_mode": "required"
     },
     "web-archive": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "web-screenshot": {
       "brain_mode": "none"

@@ -9,7 +9,15 @@
  * fence, trim, keep the first 4,096 UTF-8 bytes without a split character.
  */
 import { CORE_SCHEMA } from 'js-yaml';
-import { loadBoundedYaml } from '../util/bounded-yaml.js';
+import {
+  loadBoundedYaml,
+  MAX_YAML_FRONTMATTER_BYTES,
+  type LoadBoundedYamlOptions,
+} from '../util/bounded-yaml.js';
+import {
+  parseCredentialRequirements,
+  type CredentialRequirement,
+} from '../credentials.js';
 import { oneLineDescription } from '../util/skill-description.js';
 
 export const SKILL_FILE_CAP_BYTES = 64 * 1024;
@@ -44,7 +52,21 @@ export interface SkillDoc {
   audience?: 'owner';
   /** The valid `gbrain_jobs` entries; a skill without the key declares none. */
   jobs?: SkillJob[];
+  mutating?: boolean;
+  pinLine?: string;
+  proactive?: string;
+  env?: string[];
+  credentials?: CredentialRequirement[];
   body: string;
+}
+
+export interface ExtractedFrontmatter {
+  present: boolean;
+  raw: string;
+  data: Record<string, unknown> | null;
+  body: string;
+  frontmatterBytes: number;
+  error?: Error;
 }
 
 /** What a declared job needs in the brain before it can win its signal. */
@@ -110,12 +132,47 @@ export function boundBody(text: string): string {
   return sliceUtf8(body, BODY_CAP_BYTES);
 }
 
-export function yamlFields(raw: string): Record<string, unknown> | null {
+export function yamlFields(raw: string, opts: LoadBoundedYamlOptions = {}): Record<string, unknown> | null {
   try {
-    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true });
+    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true, ...opts });
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Extract and parse YAML frontmatter from a Markdown document with bounded
+ * size (default 64 KiB frontmatter cap), depth (<= 8), and alias rejection.
+ * Preserves the remainder of the document in `body` without dropping >64 KiB bodies.
+ */
+export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions = {}): ExtractedFrontmatter {
+  const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  if (!m) {
+    return { present: false, raw: '', data: null, body: text, frontmatterBytes: 0 };
+  }
+  const raw = m[1]!;
+  const body = text.slice(m[0].length);
+  const frontmatterBytes = Buffer.byteLength(raw, 'utf8');
+  try {
+    const v = loadBoundedYaml(raw, {
+      schema: CORE_SCHEMA,
+      json: true,
+      maxBytes: MAX_YAML_FRONTMATTER_BYTES,
+      ...opts,
+    });
+    const data = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return { present: true, raw, data, body, frontmatterBytes };
+  } catch (err) {
+    return {
+      present: true,
+      raw,
+      data: null,
+      body,
+      frontmatterBytes,
+      error: err instanceof Error ? err : new Error(String(err)),
+    };
   }
 }
 
@@ -159,6 +216,16 @@ export function parseSkillDoc(input: string): SkillDoc {
   const whenToUse = fm ? cleanText(fm.when_to_use ?? fm['when-to-use'] ?? '') : '';
   const replacedBy = fm && typeof fm.replaced_by === 'string' ? cleanText(fm.replaced_by) : '';
   const jobs = fm ? parseSkillJobs(fm.gbrain_jobs).jobs : [];
+  const mutating =
+    fm && typeof fm.mutating === 'boolean'
+      ? fm.mutating
+      : fm && (fm.mutating === 'true' || fm.mutating === 'false')
+        ? fm.mutating === 'true'
+        : undefined;
+  const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
+  const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
+  const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
+  const credentials = fm ? parseCredentialRequirements(fm.credentials, { skillEnv: env }).credentials : [];
   return {
     name: fm && (typeof fm.name === 'string' || typeof fm.name === 'number') ? cleanText(fm.name) || undefined : undefined,
     description,
@@ -170,6 +237,11 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(replacedBy ? { replacedBy } : {}),
     ...(ownerOnly(text, m ? raw : null, fm) ? { audience: 'owner' as const } : {}),
     ...(jobs.length ? { jobs } : {}),
+    ...(mutating !== undefined ? { mutating } : {}),
+    ...(pinLine ? { pinLine } : {}),
+    ...(proactive ? { proactive } : {}),
+    ...(env.length ? { env } : {}),
+    ...(credentials.length ? { credentials } : {}),
     body: boundBody(text),
   };
 }

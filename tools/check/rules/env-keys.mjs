@@ -1,10 +1,30 @@
 import { finding, lineOf, parseFrontmatter, skillDirs } from "../lib.mjs";
 import { closure } from "./helper-closure.mjs";
+import { lockedUpstreamSkills } from "./page-types.mjs";
+import { parseCredentialRequirements } from "../../../lib/core/credentials.js";
 
 export const id = "env-keys";
-export const description = "the environment variables each skill reads are found by reading its code and its helpers, and must match the env list in its SKILL.md";
+export const description = "the environment variables each skill reads are found by reading its code and its helpers, must match the env list in its SKILL.md, and secret-class env vars must map to credentials[]";
 
 const COMMON = new Set(["HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TERM", "CI", "NODE_ENV", "EDITOR", "VISUAL", "NO_COLOR", "FORCE_COLOR", "DEBUG", "OLDPWD", "HOSTNAME", "IFS", "RANDOM", "SECONDS", "LINENO", "BASH_SOURCE", "PPID", "UID", "EUID", "OSTYPE"]);
+const NON_SECRET_CONFIG = new Set([
+  "BRAIN_DIR",
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "PAGE_LAYOUT_SCRATCH",
+  "PLAYWRIGHT_BROWSERS_PATH",
+  "RESTIC_CACHE_DIR",
+  "RESTIC_REPOSITORY",
+  "RESTIC_REPOSITORY_FILE",
+]);
+const SECRET_VAR_RE = /(?:^|_)(?:API_KEY|KEY|KEY_ID|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS)(?:_|$)/;
+
+export function isSecretEnvVar(name) {
+  if (NON_SECRET_CONFIG.has(name)) return false;
+  if (name.startsWith("GSKILLS_") && !SECRET_VAR_RE.test(name)) return false;
+  return SECRET_VAR_RE.test(name);
+}
+
 const NAME = "([A-Z][A-Z0-9_]*[A-Z0-9])";
 const CODE_PATTERNS = [
   new RegExp("\\b(?:process|Bun|Deno)\\.env\\." + NAME + "\\b", "g"),
@@ -50,8 +70,22 @@ export function keysBySkill(ctx) {
   return result;
 }
 
+function declaredCredEnvVars(credentials, declaredSecretVars) {
+  const covered = new Set();
+  const direct = credentials.filter((c) => c.via !== "gbrain_connector");
+  for (const c of direct) {
+    if (typeof c.env_fallback === "string") covered.add(c.env_fallback);
+    else if (Array.isArray(c.env_fallback)) for (const v of c.env_fallback) covered.add(v);
+  }
+  if (direct.length === 1 && direct[0].env_fallback === undefined && declaredSecretVars.length === 1) {
+    covered.add(declaredSecretVars[0]);
+  }
+  return covered;
+}
+
 export function run(ctx) {
   const out = [];
+  const locked = lockedUpstreamSkills(ctx);
   const all = keysBySkill(ctx);
   for (const [dir, reads] of Object.entries(all)) {
     const rel = "skills/" + dir + "/SKILL.md";
@@ -62,6 +96,19 @@ export function run(ctx) {
     const reported = new Set();
     for (const r of reads) if (!declared.includes(r.name) && !reported.has(r.name)) { reported.add(r.name); out.push(finding(id, r.path, r.line, dir + " reads " + r.name + " but its SKILL.md env list does not name it")); }
     for (const name of declared) if (!read.has(name)) out.push(finding(id, rel, fm.lineOfKey.env || 1, "env lists " + name + " but no code reachable from " + dir + " reads it"));
+
+    if (!locked.has(dir)) {
+      const secretDeclared = declared.filter((name) => isSecretEnvVar(name));
+      if (secretDeclared.length > 0) {
+        const { credentials } = parseCredentialRequirements(fm.data.credentials, { skillEnv: declared });
+        const covered = declaredCredEnvVars(credentials, secretDeclared);
+        for (const name of secretDeclared) {
+          if (!covered.has(name)) {
+            out.push(finding(id, rel, fm.lineOfKey.credentials || fm.lineOfKey.env || 1, "secret env var " + name + " in " + dir + " must be mapped in credentials[]"));
+          }
+        }
+      }
+    }
   }
   return out;
 }

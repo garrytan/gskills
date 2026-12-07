@@ -16,7 +16,7 @@ import { loadBoundedYaml } from '../dist/util/bounded-yaml.js';
 import { runtime, skills } from './runtime.mjs';
 
 test('compiled hook graphs and leaf exports stay isolated from the catalog builder', () => {
-  for (const subpath of ['hook-lane', 'hook-worker', 'lane-worker', 'paths', 'resolver/paths', 'hooks', 'packs', 'dormancy']) {
+  for (const subpath of ['hook-lane', 'hook-worker', 'lane-worker', 'paths', 'resolver/paths', 'hooks', 'packs', 'dormancy', 'credentials', 'yaml']) {
     const seen = new Set();
     function walk(url) {
       if (seen.has(url.href)) return;

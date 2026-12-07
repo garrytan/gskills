@@ -3,16 +3,16 @@
   "about": "What tools/cases/cut.mjs treats as script material in each Phase 1 skill with scripts: the lines (or one sentence of a line) whose only content is how to run a script or what its output means. text-only removes them, tools-only adds them to the core text. A contract line is never removed, so none is listed here. kept_references lists every line text-only keeps that still names a removed script, its flags or its output, and why it stays. Line numbers are for the SKILL.md whose sha256 is given; the cut refuses any other.",
   "skills": {
     "task-hygiene": {
-      "skill_md_sha256": "92d95c10b7b3577ece72e857760ea31d68ede9952a257af51fe24c9ea9645cf8",
+      "skill_md_sha256": "89ccf5f362aae4312bc5fbc7a1a86acee5d1dc068f5fcb58d83f2fad9f03a720",
       "material": [
         {
-          "lines": "48-51",
+          "lines": "59-62",
           "why": "the code block that runs scripts/audit.mjs"
         }
       ],
       "kept_references": [
         {
-          "line": 53,
+          "line": 64,
           "why": "contract line 53 to 58: what audit.mjs prints, starting \"It prints\""
         }
       ]
@@ -49,73 +49,73 @@
       ]
     },
     "catch-up": {
-      "skill_md_sha256": "ea681beee61bffb7534e01244947079854500bde9f7241c0e26ad0b7538868a4",
+      "skill_md_sha256": "73b1fea3dd04f56939a3f0e27a47edb01ec8c21e8641f8e023e82512d9c47bae",
       "material": [
         {
-          "lines": "43-46",
+          "lines": "53-56",
           "why": "the code block that runs scripts/since.mjs"
         },
         {
-          "lines": "48",
+          "lines": "58",
           "why": "\"Run it from the folder gskills installed this skill into. It prints JSON:\""
         },
         {
-          "lines": "50-51",
+          "lines": "60-61",
           "why": "the script's output fields level, last_seen, away_hours and first_run"
         },
         {
-          "lines": "54-55",
+          "lines": "64-65",
           "why": "the script's output field calendar"
         },
         {
-          "lines": "59",
+          "lines": "69",
           "why": "the script's output field weekly_due"
         },
         {
-          "line": 107,
+          "line": 117,
           "text": " Then",
           "why": "the first word of the sentence that runs since.mjs --weekly-done"
         },
         {
-          "lines": "108",
+          "lines": "118",
           "why": "the rest of that sentence: \"record it: node skills/catch-up/scripts/since.mjs --weekly-done.\""
         },
         {
-          "lines": "130-131",
+          "lines": "140-141",
           "why": "table rows for the script's statuses calendar.status: none and changed.status: more"
         }
       ],
       "kept_references": [
         {
-          "line": 52,
+          "line": 62,
           "why": "contract line 52 to 53: the script's output field waiting"
         },
         {
-          "line": 56,
+          "line": 66,
           "why": "contract line 56 to 58: the script's output field changed"
         },
         {
-          "line": 80,
+          "line": 90,
           "why": "contract line 78 to 80: \"then run the script again with --peek\""
         },
         {
-          "line": 105,
+          "line": 115,
           "why": "numbered step 5 names the script's output field weekly_due"
         },
         {
-          "line": 125,
+          "line": 135,
           "why": "the header row \"What the script says\" of a table whose rows 127 to 129 are contract lines"
         },
         {
-          "line": 127,
+          "line": 137,
           "why": "contract line: the script's status waiting.status: not-connected"
         },
         {
-          "line": 128,
+          "line": 138,
           "why": "contract line: the script's status waiting.status: partial"
         },
         {
-          "line": 129,
+          "line": 139,
           "why": "contract line: the script's status unreadable"
         }
       ]

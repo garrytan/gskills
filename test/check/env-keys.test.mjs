@@ -1,10 +1,30 @@
 import { test, expect } from "bun:test";
 import { run, skill, tree } from "./_import.mjs";
-import { keysBySkill } from "../../tools/check/rules/env-keys.mjs";
+import { keysBySkill, isSecretEnvVar } from "../../tools/check/rules/env-keys.mjs";
 import { listFiles, readText } from "../../tools/check/lib.mjs";
 
+const DEMO_CREDS = [
+  "credentials:",
+  "  - provider: demo_search",
+  "    kind: api_key",
+  "    scopes:",
+  "      - search:read",
+  "    mutating: false",
+  "    offline_capable: false",
+  "    via: direct",
+  "    env_fallback: DEMO_SEARCH_KEY",
+  "  - provider: demo_shell",
+  "    kind: bearer",
+  "    scopes:",
+  "      - shell:run",
+  "    mutating: false",
+  "    offline_capable: false",
+  "    via: direct",
+  "    env_fallback: DEMO_SHELL_TOKEN",
+].join("\n") + "\n";
+
 const files = {
-  "skills/web-lookup/SKILL.md": skill("web-lookup", "env:\n  - DEMO_SEARCH_KEY\n  - DEMO_REGION\n  - DEMO_SHELL_TOKEN\n"),
+  "skills/web-lookup/SKILL.md": skill("web-lookup", "env:\n  - DEMO_SEARCH_KEY\n  - DEMO_REGION\n  - DEMO_SHELL_TOKEN\n" + DEMO_CREDS),
   "skills/web-lookup/scripts/search.mjs": "import { client } from \"../../../lib/client.mjs\";\nconst key = process.env.DEMO_SEARCH_KEY;\nconst home = process.env.HOME;\n",
   "lib/client.mjs": "export const client = () => process.env[\"DEMO_REGION\"];\n",
   "skills/web-lookup/run.sh": "#!/bin/sh\nLOCAL_VAR=1\necho \"$LOCAL_VAR $" + "{DEMO_SHELL_TOKEN}\"\n",
@@ -24,12 +44,41 @@ test("a declared list that matches the code passes", () => {
 test("an undeclared read and a stale declaration both fire", () => {
   const f = run({
     ...files,
-    "skills/web-lookup/SKILL.md": skill("web-lookup", "env:\n  - DEMO_SEARCH_KEY\n  - DEMO_SHELL_TOKEN\n  - DEMO_UNUSED\n"),
+    "skills/web-lookup/SKILL.md": skill("web-lookup", "env:\n  - DEMO_SEARCH_KEY\n  - DEMO_SHELL_TOKEN\n  - DEMO_UNUSED\n" + DEMO_CREDS),
   }, "env-keys");
   expect(f.map((x) => x.path + " " + x.message)).toEqual([
     "lib/client.mjs web-lookup reads DEMO_REGION but its SKILL.md env list does not name it",
     "skills/web-lookup/SKILL.md env lists DEMO_UNUSED but no code reachable from web-lookup reads it",
   ]);
+});
+
+test("secret-class env vars require credentials[] mapping while config vars are excluded", () => {
+  expect(isSecretEnvVar("EXA_API_KEY")).toBe(true);
+  expect(isSecretEnvVar("GSKILLS_STORAGE_SECRET_ACCESS_KEY")).toBe(true);
+  expect(isSecretEnvVar("GSKILLS_HOME")).toBe(false);
+  expect(isSecretEnvVar("BRAIN_DIR")).toBe(false);
+  expect(isSecretEnvVar("RESTIC_CACHE_DIR")).toBe(false);
+
+  const missingCred = run({
+    "skills/secret-no-cred/SKILL.md": skill("secret-no-cred", "env:\n  - DEMO_API_KEY\n"),
+    "skills/secret-no-cred/run.mjs": "process.env.DEMO_API_KEY;\n",
+  }, "env-keys");
+  expect(missingCred.some((x) => x.message.includes("secret env var DEMO_API_KEY"))).toBe(true);
+
+  const configOnly = run({
+    "skills/cfg-only/SKILL.md": skill("cfg-only", "env:\n  - GSKILLS_HOME\n  - BRAIN_DIR\n"),
+    "skills/cfg-only/run.mjs": "process.env.GSKILLS_HOME; process.env.BRAIN_DIR;\n",
+  }, "env-keys");
+  expect(configOnly).toEqual([]);
+
+  // Prose/CLI credentials not read by scripts are allowed without listing them in env:
+  const proseOnly = run({
+    "skills/prose-cred/SKILL.md": skill(
+      "prose-cred",
+      "credentials:\n  - provider: github\n    kind: bearer\n    scopes:\n      - repo:read\n    mutating: false\n    offline_capable: false\n    via: cli_auth\n    env_fallback: GH_TOKEN\n",
+    ),
+  }, "env-keys");
+  expect(proseOnly).toEqual([]);
 });
 
 test("Python and destructured reads are found", () => {

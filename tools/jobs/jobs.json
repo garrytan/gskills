@@ -35,7 +35,7 @@
     },
     {
       "title": "Prep for a meeting",
-      "mode": "linked",
+      "mode": "standalone",
       "say": "Prep me for my 3pm call with the founders of Example Robotics.",
       "skill": "interview-prep",
       "needs": "Who you are meeting. What your brain already holds about them makes the brief better; on a new brain, paste the invite or the agenda."
@@ -64,21 +64,21 @@
     },
     {
       "title": "Turn a newsletter into notes",
-      "mode": "linked",
+      "mode": "standalone",
       "say": "Here's this week's issue of Example Weekly. Pull out what matters to me.",
       "skill": "newsletter-crawler",
       "needs": "The newsletter: a forwarded email (an .eml file), its HTML or the link to its web version."
     },
     {
       "title": "Read a PDF into your notes",
-      "mode": "linked",
+      "mode": "standalone",
       "say": "Read ~/Downloads/example-report.pdf into my notes.",
       "skill": "pdf-ingest",
       "needs": "The PDF on this machine, and poppler (pdfinfo, pdftotext, pdfimages) installed."
     },
     {
       "title": "Check the facts in a draft before it goes out",
-      "mode": "linked",
+      "mode": "standalone",
       "say": "Fact-check this post before I publish it.",
       "skill": "fact-check",
       "needs": "The draft, pasted in or as a file."
@@ -92,7 +92,7 @@
     },
     {
       "title": "Keep a copy of a web page",
-      "mode": "linked",
+      "mode": "standalone",
       "say": "Save a copy of this page before it changes: https://example.com/pricing",
       "skill": "web-archive",
       "needs": "The page's address, monolith, and Chrome, Chromium or Edge on this machine."

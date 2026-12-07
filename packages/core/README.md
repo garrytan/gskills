@@ -22,6 +22,58 @@ Both hosts use the same carrier order for prompt routing. During migration, an a
 
 For Codex, hosts can register `effectiveCodexHooks(event, cwd)` to return enabled, trusted or managed command entries in order: managed entries, user entries, then trusted project entries from the project root down to the working directory. Without it the library reads the managed and user hook files and trusted ancestor project hook files. Project entries need explicit project trust and an existing approval matching the current command. The fallback never writes approval state; use the host callback for other effective configuration layers.
 
+## Credentials and bounded YAML
+
+`@gskills/core/credentials` provides a readiness-first `CredentialProvider` abstraction with zero secret strings in its types or runtime results. Built-in implementations cover standalone environments (`EnvCredentialProvider`), linked GBrain vaults via redacted `gbrain creds status --json` (`GBrainCliCredentialProvider`), and layered resolution (`CompositeCredentialProvider`), alongside `parseCredentialRequirements`, `aggregateReadiness`, `looksLikeSecret`, and typed `CredentialError`.
+
+A custom host provider implements `name` and `checkReadiness(requirements, ctx)` and can verify conformance with `runCredentialProviderContractTests` from `@gskills/core/testing`:
+
+```js
+import { CREDENTIALS_CONTRACT_VERSION, aggregateReadiness } from '@gskills/core/credentials';
+import { runCredentialProviderContractTests } from '@gskills/core/testing';
+
+export class MemoryReadinessProvider {
+  name = 'memory-vault';
+  constructor(readyProviders = new Set()) { this.ready = readyProviders; }
+  async checkReadiness(requirements, ctx = {}) {
+    const checked_at = new Date().toISOString();
+    const items = requirements.map((req) => {
+      const account = ctx.accountByProvider?.[req.provider] ?? 'default';
+      const isReady = this.ready.has(req.provider);
+      return {
+        grant_id: `${req.provider}:${account}`,
+        provider: req.provider,
+        account,
+        kind: req.kind,
+        scopes: [...req.scopes],
+        mutating: Boolean(req.mutating),
+        offline_capable: Boolean(req.offline_capable),
+        optional: Boolean(req.optional),
+        via: req.via ?? 'direct',
+        ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
+        readiness: isReady ? 'ready' : 'missing',
+        location: isReady ? 'gateway' : 'none',
+        checked_at,
+        ...(isReady ? {} : { fix: `Configure ${req.provider} credentials in your host.` }),
+      };
+    });
+    return {
+      contract_version: CREDENTIALS_CONTRACT_VERSION,
+      provider_name: this.name,
+      authoritative: true,
+      readiness: aggregateReadiness(items),
+      checked_at,
+      items,
+    };
+  }
+}
+
+await runCredentialProviderContractTests(({ configured }) =>
+  new MemoryReadinessProvider(new Set(Object.keys(configured).filter((k) => configured[k]?.trim()))));
+```
+
+`@gskills/core/yaml` exposes the bounded YAML frontmatter parser (`loadBoundedYaml`, `extractFrontmatter`, `YamlLimitError`, `YamlAliasBoundError`). It enforces a 64 KiB frontmatter cap, maximum nesting depth 8, and rejects YAML anchors and aliases before returning parsed objects.
+
 Supported library consumer runtimes are Node.js 22+ (`engines.node: ">=22"`; CI tests Node 22 and Node 24) and Bun (CI tests Bun 1.4.2 and 1.4.4). This runtime requirement applies to `@gskills/core` library consumers; individual skills in the `gskills` catalog may declare their own script or tool runtimes.
 
 Build from the workspace root with `npm ci` and `npm run build -w packages/core`. Packing the package from a clean checkout (`npm pack -w packages/core`) runs `prepack` to build `dist/` automatically. Run `node packages/core/scripts/build.mjs --check` to compare the checked-in copy distribution against a fresh build.

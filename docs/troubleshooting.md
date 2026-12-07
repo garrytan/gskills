@@ -44,10 +44,19 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **Muse Code launcher is cold (`Muse Code launcher found but not initialized`).** Muse Code's v4 launcher downloads its native binary on first use. gskills checks the launcher before invoking `muse` so installs and `gskills doctor` never trigger a surprise download; run `muse --version` once while online, then run `install.mjs --harness muse`.
 
-**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the full 65-skill standalone pack plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
+**Muse Code 32 KB `skills_catalog` warning.** Muse Code compacts loaded skill descriptions once total startup metadata exceeds 32 KB (the full 87-skill standalone pack plus Muse's built-in skills exceeds 32 KB). Run `gskills sets` and narrow installed sets with `gskills remove <set>` (or reinstall selectively with `install.mjs --harness muse --set <name>`) to keep the skills you use most under 32 KB.
 
 **Foreign `gsk` plugin conflict (`GSKILLS_PLUGIN_CONFLICT`).** Grok Build or Muse Code already has a `gsk` plugin whose source path is outside this gskills home. gskills refuses to overwrite or uninstall it. Remove or rename the conflicting `gsk` plugin first, or skip that harness with `--skip-harness grok` (or `muse`).
 
 **Codex hooks are not firing in headless runs.** Start an interactive Codex session and approve gskills' new or changed hook commands in `/hooks`. In `gskills status --json`, `hooks_approved: false` means no trust entry was found. `null` means gskills could not verify approval for these commands; another hook's trust entry does not count.
+
+**Missing skill credentials (`MissingEnvError`, `gskills status`).** `gskills status` (and `gskills status --json`) lists which installed skills need API keys, CLI sign-ins, or linked GBrain connectors, reporting required environment variable names and the active backend without printing secret values. When a skill helper throws `MissingEnvError`, set the named environment variable in your shell or host configuration (or link GBrain for `via: gbrain_connector` skills) and rerun. See [Credentials and skill frontmatter](credentials.md).
+
+**`@gskills/core` credential and YAML parser errors.** Library consumers integrating `@gskills/core/credentials` or `@gskills/core/yaml` can handle these typed error codes:
+
+- `credential_invalid_requirement`: a `credentials:` requirement failed validation (invalid `provider` slug, `kind`, or requirement array shape).
+- `credential_backend_unavailable`: a configured external credential backend could not be reached or timed out (built-in `GBrainCliCredentialProvider` degrades cleanly to `backend_unavailable` readiness with a scrubbed `cause` rather than crashing or reporting a false `ready`).
+- `credential_provider_error`: a credential provider encountered an unexpected failure while inspecting readiness.
+- `YamlLimitError` / `YamlAliasBoundError`: a `SKILL.md` frontmatter block exceeded the 64 KiB byte limit, nested deeper than 8 levels, or used YAML anchors/aliases.
 
 **Something else.** For a failure the installer can't name, it writes a trace under `~/.gskills/traces/`. `./install.mjs --rollback` restores every file the last install's journal recorded.

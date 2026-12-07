@@ -1808,7 +1808,7 @@ describe('automate-workflow CLI & validator', () => {
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
     for (const name of Object.keys(modes)) {
       fs.cpSync(path.join(REPO, 'skills', name), path.join(fullDir, name), { recursive: true });
-      if (modes[name].brain_mode === 'none') {
+      if (modes[name].brain_mode !== 'required') {
         fs.cpSync(path.join(REPO, 'skills', name), path.join(standaloneDir, name), { recursive: true });
       }
     }
@@ -1833,7 +1833,7 @@ describe('automate-workflow CLI & validator', () => {
     };
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(65);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(87);
     expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(129);
 
     const evalLines = fs

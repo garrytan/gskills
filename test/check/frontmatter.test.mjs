@@ -55,6 +55,50 @@ test.skipIf(!gbrain)("GBrain's own frontmatter validator runs and fires on neste
   expect(bad.some((x) => x.message.includes("GBrain frontmatter validator: NESTED_QUOTES"))).toBe(true);
 });
 
+test("unlocked skills require boolean mutating and valid credentials schema", () => {
+  const missingMut = run({
+    "skills/no-mut/SKILL.md": "---\nname: no-mut\ndescription: A skill missing its mutating flag.\n---\n",
+  }, "frontmatter");
+  expect(missingMut.some((x) => x.message.includes("boolean mutating field"))).toBe(true);
+
+  const lockedExempt = run({
+    "coverage/gbrain-skills.json": JSON.stringify({ skills: { "locked-upstream": { disposition: "move", reason: "upstream" } } }),
+    "skills/locked-upstream/SKILL.md": "---\nname: locked-upstream\ndescription: Locked upstream skill without mutating flag.\n---\n",
+  }, "frontmatter");
+  expect(lockedExempt).toEqual([]);
+
+  const validCreds = run({
+    "skills/cred-ok/SKILL.md": skill(
+      "cred-ok",
+      "env:\n  - X_BEARER_TOKEN\ncredentials:\n  - provider: x\n    kind: bearer\n    scopes:\n      - tweets:read\n    mutating: false\n    offline_capable: true\n    via: direct\n    env_fallback: X_BEARER_TOKEN\n",
+    ),
+  }, "frontmatter");
+  expect(validCreds).toEqual([]);
+
+  const secretLit = ["sk", "proj", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"].join("-");
+  const badCreds = run({
+    "skills/cred-secret/SKILL.md": skill(
+      "cred-secret",
+      "credentials:\n  - provider: exa\n    kind: api_key\n    scopes:\n      - " + secretLit + "\n    mutating: false\n    offline_capable: true\n    env_fallback: EXA_API_KEY\n",
+    ),
+    "skills/cred-multi-no-fallback/SKILL.md": skill(
+      "cred-multi-no-fallback",
+      "credentials:\n  - provider: exa\n    kind: api_key\n    scopes:\n      - search:read\n    mutating: false\n    offline_capable: true\n  - provider: firecrawl\n    kind: api_key\n    scopes:\n      - scrape:read\n    mutating: false\n    offline_capable: true\n",
+    ),
+    "skills/cred-dup-group/SKILL.md": skill(
+      "cred-dup-group",
+      "credentials:\n  - provider: groq\n    kind: api_key\n    scopes:\n      - audio:transcribe\n    mutating: false\n    offline_capable: true\n    any_of_group: stt\n    env_fallback: GROQ_API_KEY\n  - provider: groq\n    kind: api_key\n    scopes:\n      - audio:transcribe\n    mutating: false\n    offline_capable: true\n    any_of_group: stt\n    env_fallback: GROQ_API_KEY\n",
+    ),
+  }, "frontmatter");
+  const msgs = badCreds.map((x) => x.path + " " + x.message).join("\n");
+  expect(msgs).toContain("skills/cred-secret/SKILL.md");
+  expect(msgs).toContain("secret");
+  expect(msgs).toContain("skills/cred-multi-no-fallback/SKILL.md");
+  expect(msgs).toContain("explicit env_fallback");
+  expect(msgs).toContain("skills/cred-dup-group/SKILL.md");
+  expect(msgs).toContain("duplicate provider");
+});
+
 test("a gbrain that fails without reporting validation errors fails the check", () => {
   const stubs = tree({ "error-json.sh": "#!/bin/sh\necho '{\"error\":\"unknown command\"}'\nexit 1\n", "not-json.sh": "#!/bin/sh\necho boom\nexit 1\n" });
   for (const s of ["error-json.sh", "not-json.sh"]) {
