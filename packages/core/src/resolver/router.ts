@@ -238,13 +238,14 @@ export interface PickerOptions {
 export async function pickSkills(home: string, message: string, skills: readonly PickerSkill[], s: RouterSettings, timeoutMs: number, env: NodeJS.ProcessEnv, now: () => number = Date.now, opts: PickerOptions): Promise<PickOutcome> {
   if (s.invalid) return { ok: false, code: 'config_invalid', model: null, usd: 0, detail: s.invalid };
   if (timeoutMs <= 0) return {ok:false, code:'timeout', model:s.model, usd:0};
+  const pickerDeadlineMs = performance.now() + timeoutMs;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
-  try { return await callPicker(home, message, skills, s, abort.signal, timeoutMs, env, now, opts); }
+  try { return await callPicker(home, message, skills, s, abort.signal, timeoutMs, pickerDeadlineMs, env, now, opts); }
   finally { clearTimeout(timer); }
 }
 
-async function callPicker(home: string, message: string, skills: readonly PickerSkill[], s: RouterSettings, signal: AbortSignal, timeoutMs: number, env: NodeJS.ProcessEnv, now: () => number, opts: PickerOptions): Promise<PickOutcome> {
+async function callPicker(home: string, message: string, skills: readonly PickerSkill[], s: RouterSettings, signal: AbortSignal, timeoutMs: number, pickerDeadlineMs: number, env: NodeJS.ProcessEnv, now: () => number, opts: PickerOptions): Promise<PickOutcome> {
   const {configFile, pricing} = opts;
   const { model, key } = routerModel(s, configFile, env);
   if (!model || key === null) return { ok: false, code: 'missing_key', model, usd: 0 };
@@ -279,8 +280,9 @@ async function callPicker(home: string, message: string, skills: readonly Picker
     const p = Promise.resolve()
       .then(() => ledger.finalize(id, reserved.day, reason, cost, now()))
       .catch(() => false);
-    if (opts.finalizeDeadlineMs === undefined) return await p;
-    const waitMs = opts.finalizeDeadlineMs - performance.now();
+    const deadlineMs =
+      opts.finalizeDeadlineMs ?? (signal.aborted ? performance.now() + Math.min(250, timeoutMs) : pickerDeadlineMs);
+    const waitMs = deadlineMs - performance.now();
     if (waitMs <= 0) return false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {

@@ -1248,3 +1248,303 @@ test('a GBrain invocation preserves a standalone sibling’s shell root and igno
   assert.deepEqual(await run(['GSKILLS_STATE_ROOT=' + disabled + ' ' + on, on, own]), before);
   assert.deepEqual(await run([on, own + ' GSKILLS_STATE_ROOT=' + sibling]), before);
 });
+
+test('budget ledger retries contended locks across a bounded window and fails closed on sustained lock', async (t) => {
+  const h = root(t),
+    dir = join(h, 'skill-index'),
+    lockPath = join(dir, 'router-spend.json.lock');
+  mkdirSync(dir);
+  const l = createBudgetLedger(h);
+
+  put(lockPath, { token: 'holder', expires_ms: Date.now() + 10000 });
+  const releaser = setTimeout(() => {
+    try {
+      unlinkSync(lockPath);
+    } catch {}
+  }, 120);
+  try {
+    const admitted = await l.reserve(request('after-contention'));
+    assert.equal(admitted.ok, true);
+    assert.equal(admitted.spentUsd, 0.1);
+  } finally {
+    clearTimeout(releaser);
+  }
+
+  put(lockPath, { token: 'stuck', expires_ms: Date.now() + 60000 });
+  try {
+    const blocked = await l.reserve(request('permanently-locked'));
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.reason, 'ledger_unavailable');
+
+    const abort = new AbortController();
+    const abortTimer = setTimeout(() => abort.abort(), 15);
+    try {
+      const aborted = await l.reserve(request('fast-abort'), abort.signal);
+      assert.equal(aborted.ok, false);
+      assert.equal(aborted.reason, 'aborted');
+    } finally {
+      clearTimeout(abortTimer);
+    }
+
+    const shortTtl = await l.reserve({ ...request('expired-during-wait'), ttlMs: 80 });
+    assert.equal(shortTtl.ok, false);
+    assert.equal(shortTtl.reason, 'ledger_unavailable');
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {}
+  }
+  const postShortTtl = await l.readSpend(ms);
+  assert.equal(postShortTtl.active_reserved_usd, 0.1);
+  assert.equal(postShortTtl.settled_usd, 0);
+
+  const hPick = root(t);
+  t.after(() => transport(null));
+  transport(async () => ({
+    text: '{"needed":true,"skills":["books"]}',
+    usage: { input: 20, cacheRead: 0, cacheWrite: 0, output: 10 },
+  }));
+  let finalizeStarted = false;
+  let finalizeFinished = false;
+  let releaseFinalize;
+  const finalizeGate = new Promise((resolve) => {
+    releaseFinalize = resolve;
+  });
+  let resolveFinalizeDone;
+  const finalizeDone = new Promise((resolve) => {
+    resolveFinalizeDone = resolve;
+  });
+  const slowFinalizer = {
+    readSpend: async () => ({ day: '2026-01-02', settled_usd: 0, active_reserved_usd: 0, charged_usd: 0 }),
+    reserve: async () => ({ ok: true, day: '2026-01-02', spentUsd: 0.001 }),
+    async finalize() {
+      finalizeStarted = true;
+      await finalizeGate;
+      finalizeFinished = true;
+      resolveFinalizeDone(true);
+      return true;
+    },
+  };
+  const pickOut = await pickSkills(
+    hPick,
+    'sort books',
+    [{ id: 'books', description: 'sort books' }],
+    { model: 'google:gemini-3.5-flash-lite', promptVersion: null, maxUsdPerDay: 0.5 },
+    80,
+    {},
+    () => ms,
+    { configFile: join(hPick, 'none'), budgetLedger: slowFinalizer },
+  );
+  assert.equal(pickOut.ok, true);
+  assert.deepEqual(pickOut.ids, ['books']);
+  assert.equal(finalizeStarted, true);
+  assert.equal(finalizeFinished, false);
+  releaseFinalize();
+  assert.equal(await finalizeDone, true);
+  assert.equal(finalizeFinished, true);
+
+  let timeoutFinalizeStarted = false;
+  let timeoutFinalizeFinished = false;
+  let releaseTimeoutFinalize;
+  const timeoutFinalizeGate = new Promise((resolve) => {
+    releaseTimeoutFinalize = resolve;
+  });
+  let resolveTimeoutFinalizeDone;
+  const timeoutFinalizeDone = new Promise((resolve) => {
+    resolveTimeoutFinalizeDone = resolve;
+  });
+  transport(() => new Promise(() => {}));
+  const timedOutPick = await pickSkills(
+    hPick,
+    'sort books',
+    [{ id: 'books', description: 'sort books' }],
+    { model: 'google:gemini-3.5-flash-lite', promptVersion: null, maxUsdPerDay: 0.5 },
+    25,
+    {},
+    () => ms,
+    {
+      configFile: join(hPick, 'none'),
+      budgetLedger: {
+        readSpend: async () => ({ day: '2026-01-02', settled_usd: 0, active_reserved_usd: 0, charged_usd: 0 }),
+        reserve: async () => ({ ok: true, day: '2026-01-02', spentUsd: 0.001 }),
+        async finalize() {
+          timeoutFinalizeStarted = true;
+          await timeoutFinalizeGate;
+          timeoutFinalizeFinished = true;
+          resolveTimeoutFinalizeDone(true);
+          return true;
+        },
+      },
+    },
+  );
+  assert.equal(timedOutPick.ok, false);
+  assert.equal(timedOutPick.code, 'timeout');
+  assert.equal(timeoutFinalizeStarted, true);
+  assert.equal(timeoutFinalizeFinished, false);
+  releaseTimeoutFinalize();
+  assert.equal(await timeoutFinalizeDone, true);
+  assert.equal(timeoutFinalizeFinished, true);
+});
+
+test('dormancy recovers valid entries alongside malformed legacy entries while failing closed on all-invalid maps', async (t) => {
+  const h = root(t),
+    surfaced = join(h, 'skill-surfaced.json'),
+    activated = join(h, 'skill-activated.json');
+  const day5 = new Date('2026-01-05T12:00:00Z');
+
+  put(surfaced, {
+    skill_surfaced: 1,
+    since: '2026-01-01',
+    harnesses: {
+      'claude-code': { since: '2026-01-01', last: '2026-01-05' },
+      'bad\u0001harness': { since: '2026-01-01', last: '2026-01-05' },
+      'broken-harness': { since: '2026-01-01' },
+      'bad-date-harness': { since: '2026-04-31', last: '2026-01-05' },
+    },
+    skills: {
+      'gsk:books': { last: '2026-01-05', days: 4 },
+      books: { last: '2026-01-06' },
+      maps: { last: '2026-01-03', days: 2 },
+      'bad\u0007name': { last: '2026-01-05', days: 1 },
+      'zero-days': { last: '2026-01-05', days: 0 },
+      'bad-date': { last: '2026-99-99', days: 2 },
+      'leap-invalid': { last: '2026-02-29', days: 1 },
+      'non-object': null,
+    },
+  });
+  const rawBefore = readFileSync(surfaced, 'utf8');
+  const syncRec = history.readSync(h);
+  assert.deepEqual(await history.read(h), syncRec);
+  assert.deepEqual(Object.keys(syncRec.harnesses), ['claude-code']);
+  assert.deepEqual(Object.keys(syncRec.skills).sort(), ['books', 'maps']);
+  assert.deepEqual(syncRec.skills.books, {
+    surfaced_last: '2026-01-05',
+    surfaced_days: 4,
+    activated_last: null,
+    activated_days: 0,
+  });
+  assert.deepEqual(readSurfaced(h).skills, {
+    books: { last: '2026-01-05', days: 4 },
+    maps: { last: '2026-01-03', days: 2 },
+  });
+  assert.equal(readFileSync(surfaced, 'utf8'), rawBefore);
+
+  assert.equal(await noteSurfaced(h, ['books'], 'claude-code', day5), true);
+  assert.equal(existsSync(activated), false);
+  const healed = json(surfaced);
+  assert.equal(healed.skill_surfaced, 1);
+  assert.deepEqual(Object.keys(healed.harnesses), ['claude-code']);
+  assert.deepEqual(healed.skills, {
+    books: { last: '2026-01-05', days: 4 },
+    maps: { last: '2026-01-03', days: 2 },
+  });
+
+  put(activated, {
+    skill_activated: 1,
+    since: '2026-01-02',
+    harnesses: {
+      'claude-code': { since: '2026-01-02', last: '2026-01-05', observable: true },
+      'bad-obs': { since: '2026-01-02', last: '2026-01-05', observable: 'yes' },
+    },
+    skills: {
+      books: { last: '2026-01-05', days: 2 },
+      'corrupt-act': { last: '2026-02-30', days: 1 },
+    },
+  });
+  const activatedCorruptBefore = readFileSync(activated, 'utf8');
+  const surfacedStatBefore = statSync(surfaced, { bigint: true });
+  const surfacedBytesBefore = readFileSync(surfaced, 'utf8');
+  assert.equal(await noteSurfaced(h, ['books'], 'claude-code', day5), false);
+  assert.equal(readFileSync(activated, 'utf8'), activatedCorruptBefore);
+  assert.equal(await noteActivated(h, 'books', 'claude-code', day5), true);
+  assert.equal(statSync(surfaced, { bigint: true }).ino, surfacedStatBefore.ino);
+  assert.equal(readFileSync(surfaced, 'utf8'), surfacedBytesBefore);
+  assert.deepEqual(json(activated).skills, { books: { last: '2026-01-05', days: 2 } });
+  assert.deepEqual(Object.keys(json(activated).harnesses), ['claude-code']);
+
+  const h2 = root(t),
+    s2 = join(h2, 'skill-surfaced.json'),
+    a2 = join(h2, 'skill-activated.json');
+  put(s2, {
+    skill_surfaced: 2,
+    since: '2026-01-01',
+    harnesses: {
+      'claude-code': { since: '2026-01-01', last: '2026-01-05', activation_observable: true },
+      'bad-v2-h': { since: '2026-01-01', last: '2026-01-05' },
+    },
+    skills: {
+      books: { surfaced_last: '2026-01-05', surfaced_days: 3, activated_last: null, activated_days: 0 },
+      'half-bad': { surfaced_last: '2026-01-05', surfaced_days: 2, activated_last: '2026-99-99', activated_days: 1 },
+      'empty-v2': { surfaced_last: null, surfaced_days: 0, activated_last: null, activated_days: 0 },
+    },
+  });
+  const v2Recovered = history.readSync(h2);
+  assert.deepEqual(Object.keys(v2Recovered.skills).sort(), ['books', 'half-bad']);
+  assert.deepEqual(v2Recovered.skills['half-bad'], {
+    surfaced_last: '2026-01-05',
+    surfaced_days: 2,
+    activated_last: null,
+    activated_days: 0,
+  });
+  assert.equal(await noteActivated(h2, 'books', 'claude-code', day5), true);
+  assert.equal(json(s2).skill_surfaced, 1);
+  assert.deepEqual(json(s2).skills, {
+    books: { last: '2026-01-05', days: 3 },
+    'half-bad': { last: '2026-01-05', days: 2 },
+  });
+  assert.deepEqual(json(a2).skills, { books: { last: '2026-01-05', days: 1 } });
+
+  const hEmptyV2 = root(t),
+    sEmptyV2 = join(hEmptyV2, 'skill-surfaced.json'),
+    aEmptyV2 = join(hEmptyV2, 'skill-activated.json');
+  put(sEmptyV2, {
+    skill_surfaced: 2,
+    since: '2026-01-01',
+    harnesses: { 'claude-code': { since: '2026-01-01', last: '2026-01-05', activation_observable: true } },
+    skills: { 'empty-v2': { surfaced_last: null, surfaced_days: 0, activated_last: null, activated_days: 0 } },
+  });
+  put(aEmptyV2, {
+    skill_activated: 1,
+    since: '2026-01-02',
+    harnesses: { 'claude-code': { since: '2026-01-02', last: '2026-01-05', observable: true } },
+    skills: { books: { last: '2026-01-05', days: 2 } },
+  });
+  assert.equal(history.readSync(hEmptyV2).skills.books.activated_days, 2);
+  assert.deepEqual(await history.read(hEmptyV2), history.readSync(hEmptyV2));
+  assert.equal(await noteActivated(hEmptyV2, 'maps', 'claude-code', day5), true);
+  assert.equal(json(aEmptyV2).skills.books.days, 2);
+  assert.equal(json(aEmptyV2).skills.maps.days, 1);
+
+  const h3 = root(t),
+    s3 = join(h3, 'skill-surfaced.json');
+  const failClosedCases = [
+    {
+      skill_surfaced: 1,
+      since: '2026-99-99',
+      harnesses: {},
+      skills: { books: { last: '2026-01-05', days: 1 } },
+    },
+    {
+      skill_surfaced: 1,
+      since: '2026-01-01',
+      harnesses: { broken: { since: '2026-01-01' } },
+      skills: { books: { last: '2026-01-05', days: 1 } },
+    },
+    {
+      skill_surfaced: 1,
+      since: '2026-01-01',
+      harnesses: { 'claude-code': { since: '2026-01-01', last: '2026-01-05' } },
+      skills: { 'bad\u0007only': { last: '2026-01-05', days: 1 } },
+    },
+  ];
+  for (const doc of failClosedCases) {
+    put(s3, doc);
+    const before = readFileSync(s3, 'utf8');
+    assert.equal(history.readSync(h3), null);
+    assert.equal(await history.read(h3), null);
+    assert.equal(readSurfaced(h3), null);
+    assert.equal(await noteSurfaced(h3, ['maps'], 'claude-code', day5), false);
+    assert.equal(await noteActivated(h3, 'maps', 'claude-code', day5), false);
+    assert.equal(readFileSync(s3, 'utf8'), before);
+  }
+});
