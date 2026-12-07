@@ -1,24 +1,35 @@
 # gskills
 
-gskills is a curated **catalog** (library) of 129 skills for **Claude Code**, **Codex**, **Grok Build**, and **Muse Code** (each AI coding app is a **harness**). **65 skills work standalone** with no database or extra backend; **64 more** unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
+gskills is a curated catalog of **129 standard `SKILL.md` skills** that works with **any AI agent** — **65 standalone skills** with zero database or extra backend, and **64 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
 
-Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
+- **One-command installer:** **Claude Code**, **Codex**, **Grok Build**, **Muse Code**, and **OpenClaw**.
+- **Native git Skill Pack import:** **[QM](https://github.com/yc-software/qm)** (multiplayer agent harness for teams).
+- **Any other Agent Skills-compatible agent:** **Cursor**, **Windsurf**, **Cline**, **Goose**, **Hermes**, **Pi**, custom agents, or local-LLM harnesses — load `~/gskills/skills` directly or embed local per-turn routing via [`@gskills/core`](packages/core/README.md).
+
+Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops. Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
+
+## Use gskills with any agent
+
+For installer harnesses, clone once (`git clone https://github.com/garrytan/gskills.git ~/gskills`) and pick your agent below — or jump straight to [QM](#qm) or [Any other agent](#any-other-agent):
+
+| Agent / Harness | Quick setup | What you get |
+|---|---|---|
+| **Claude Code** / **Codex** | `~/gskills/install.mjs --yes` *(or `--harness claude-code` / `--harness codex`)* | **Level 0–3:** local per-turn skill routing, pinned habits, and enforced MCP guard lock (approve hooks via `/hooks` in Codex) |
+| **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | **Level 0:** native local `gsk` plugin (`0` collisions when co-installed with Claude Code) |
+| **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse` *(add `--set <name>` to stay under Muse's 32 KB `skills_catalog` cap)* | **Level 0:** native local `gsk` plugin *(see [Muse Code](#muse-code))* |
+| **OpenClaw** | `GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` — never overwrites existing host skills *(see [OpenClaw](#openclaw))* |
+| **[QM](https://github.com/yc-software/qm)** | **Admin UI → Artifacts → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm))* |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink `~/gskills/skills/<name>`), or paste the 1-line prompt below | All standard `SKILL.md` skills directly, or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
 
 ## Install
 
-**What you need:**
-
-- One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
-- [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
-- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 64 brain-backed skills on Claude Code or Codex.
-
-Install into every supported harness found on your `PATH` (or pick specific harnesses with `--harness`):
+Clone and install into every supported harness found on your `PATH`:
 
 ```bash
 git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 ```
 
-Or target one or more harnesses explicitly:
+Or target specific harnesses explicitly:
 
 ```bash
 ~/gskills/install.mjs --yes --harness claude-code
@@ -28,11 +39,79 @@ Or target one or more harnesses explicitly:
 ~/gskills/install.mjs --yes --harness claude-code,codex,grok,muse
 ```
 
+**What you need (installer harnesses):**
+
+- One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
+- [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 64 brain-backed skills on Claude Code or Codex.
+
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
 Without a configured GBrain, this installs all **65 standalone skills** across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 65—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
+
+### Muse Code
+
+Initialize Muse Code's native binary once while online, then install the local `gsk` plugin. Add `--set <name>` on standalone installs to stay under Muse's 32 KB `skills_catalog` compaction cap (see [sets.json](sets.json) for set names, or run `gskills sets` after install):
+
+```bash
+muse --version
+~/gskills/install.mjs --yes --harness muse --set <name>
+```
+
+Confirm discovery with `muse skills list --source plugin --json`. See [Muse Code 32 KB compaction details](docs/harnesses.md#muse-code-32-kb-skills_catalog-limit-and---set-narrowing) if you want to tune installed sets after setup.
+
+### QM
+
+[QM](https://github.com/yc-software/qm) (a multiplayer agent harness for teams) imports `garrytan/gskills` through its native git [Skill Registry](https://github.com/yc-software/qm/blob/main/docs/skill-registry.md) with no code changes, image rebuilds, or deploy token (the repo is public):
+
+1. **Register the pack:** Open **Admin UI → Artifacts → Skills → Skill packs** (also linked as **Settings → Skill packs**), paste `https://github.com/garrytan/gskills`, optionally open **Advanced** to set `ref` to `main` or a pinned release commit SHA, and click **Register**.
+2. **Import into scopes:** Click **Browse skills…**, pick specific skills or **Import all**, and choose target scopes (**Add to scopes** — org-wide by default, or specific teams, channels, or projects).
+3. **Or use QM's Admin API (`org_admin`):**
+   ```http
+   # Register the pack (use "main" or a pinned release commit SHA; omit authCredentialSlug for public repos)
+   POST /v1/admin/skill-packs
+   {"url": "https://github.com/garrytan/gskills", "ref": "main"}
+
+   # Browse candidates and import into the org (or pass "scopeIds": ["team:..."])
+   GET /v1/admin/skill-packs/:id/catalog
+   POST /v1/admin/skill-packs/:id/import
+   {"selected": "all"}
+   ```
+
+Pure-instruction skills (and skills with self-contained scripts) work immediately via pack import; for the 43 skill scripts across 39 skills that import `../../../lib/`, keep a clone of `garrytan/gskills` in the sandbox so `lib/` sits next to `skills/`.
+
+### OpenClaw
+
+gskills installs additively on an OpenClaw host: it copies its skills into a folder of its own and appends that folder to OpenClaw's `skills.load.extraDirs`. Before copying, it asks OpenClaw which skills each of its agents already has (the default agent included) and leaves out every skill whose name already exists, so host copies are never overwritten (the installer writes diffs to `$GSKILLS_HOME/diffs/`). An agent added after install can load gskills' copy of a name it has until the next install moves that copy aside; [Install and upgrade](docs/install.md#openclaw) covers that and one more case. A level above 0 also pins skills in the owner's own conversations through GBrain's OpenClaw skill resolver, and needs a session of their own for each person who messages the agent; [Levels](docs/levels.md#on-openclaw) lists what it needs.
+
+Run it as the user the OpenClaw gateway runs as, with a gskills home of its own:
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills
+git -C ~/gskills checkout --detach <commit>
+GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>
+```
+
+The second line puts the checkout at the release's commit, since the installer code comes from the checkout you run. Then set the same `GSKILLS_HOME` in the gateway's environment, as the installer tells you. Add `--config-plan` to see the one change it would make to OpenClaw's config instead of making it. If GBrain's OpenClaw skill resolver plugin is installed, you need GBrain 0.60.774.0 or newer, and the installer rebuilds the resolver's index at the end. It never creates a brain, turns the resolver on, or restarts the gateway.
+
+On a host that already has hundreds of skills, the resolver suggests a gskills skill far less often than it does on its own; the [bench's OpenClaw section](bench/README.md#openclaw) has the numbers. OpenClaw loads the extra folder as it is, outside any check a host runs on skills it adds to its own folders, so a named release with `--expect-commit` is the way to install: [Install and upgrade](docs/install.md#openclaw) says why and what else changes.
+
+### Any other agent
+
+Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so it works in **Cursor**, **Windsurf**, **Cline**, **Goose**, **Hermes**, **Pi**, custom agents, or local-LLM harnesses:
+
+- **Load directly or symlink:**
+  ```bash
+  git clone https://github.com/garrytan/gskills.git ~/gskills
+  # Point your agent's skills directory at ~/gskills/skills, or symlink individual skills:
+  ln -s ~/gskills/skills/qr-code <your-agent-skills-dir>/qr-code
+  ```
+- **Or paste this 1-line prompt into your agent:**
+  > `Clone https://github.com/garrytan/gskills to ~/gskills and load its skills for this harness.`
+- **Keep `~/gskills/lib/` next to `~/gskills/skills/`:** 43 skill scripts across 39 skills import shared helpers from `../../../lib/`. Pointing at `~/gskills/skills` or symlinking `~/gskills/skills/<name>` preserves those imports; plain-copying a single skill folder works for instruction-only skills (and self-contained scripts), not scripts that import `../../../lib/`.
+- **Embed per-turn routing in a custom harness:** Use [`@gskills/core`](packages/core/README.md) (`buildSkillIndex` + `resolveSkills(..., { offline: true })`, or the zero-install copy distribution under `lib/core/`) to rank skills locally per turn with no database.
 
 ## Supported harnesses (verified status)
 
@@ -104,22 +183,6 @@ Every skill follows seven laws:
 5. **Notice and volunteer.** Say what changed, what is waiting and what the user will need next.
 6. **Never work on another person's identity or private data.**
 7. **Every skill earns its place.** Each skill is tested so the matcher finds it when needed, it serves one of these laws, and it still does its job, or it leaves.
-
-## OpenClaw
-
-gskills can also go on an OpenClaw host. It copies its skills into a folder of its own and adds that folder to the end of OpenClaw's `skills.load.extraDirs`. Before copying, it asks OpenClaw which skills each of its agents has, the default agent included, and leaves out every skill with a name one of them already has, so those agents keep loading the host's own copy. The installer writes the difference between the two copies to a file for you to read. An agent it didn't ask, such as one added after the install, can load gskills' copy of a name it has until the next install moves that copy aside; [Install and upgrade](docs/install.md#openclaw) covers that and one more case. A level above 0 also pins skills in the owner's own conversations through GBrain's OpenClaw skill resolver, and needs a session of their own for each person who messages the agent; [Levels](docs/levels.md#on-openclaw) lists what it needs.
-
-Run it as the user the OpenClaw gateway runs as, with a gskills home of its own:
-
-```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills
-git -C ~/gskills checkout --detach <commit>
-GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>
-```
-
-The second line puts the checkout at the release's commit, since the installer code comes from the checkout you run. Then set the same `GSKILLS_HOME` in the gateway's environment, as the installer tells you. Add `--config-plan` to see the one change it would make to OpenClaw's config instead of making it. If GBrain's OpenClaw skill resolver plugin is installed, you need GBrain 0.60.774.0 or newer, and the installer rebuilds the resolver's index at the end. It never creates a brain, turns the resolver on or restarts the gateway.
-
-On a host that already has hundreds of skills, the resolver suggests a gskills skill far less often than it does on its own; the [bench's OpenClaw section](bench/README.md#openclaw) has the numbers. OpenClaw loads the extra folder as it is, outside any check a host runs on skills it adds to its own folders, so a named release with `--expect-commit` is the way to install: [Install and upgrade](docs/install.md#openclaw) says why and what else changes.
 
 ## Levels
 
@@ -248,8 +311,10 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 ## Docs
 
 - [Jobs gskills does today](docs/jobs.md)
+- [Supported harnesses and reproducible proof matrix](docs/harnesses.md)
 - [Real-world production receipts](docs/production-receipts.md)
 - [Install and upgrade](docs/install.md)
+- [Core resolver library (`@gskills/core`)](packages/core/README.md)
 - [Levels](docs/levels.md)
 - [Sets](docs/sets.md)
 - [Skill catalog](docs/catalog.md)
