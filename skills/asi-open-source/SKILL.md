@@ -14,7 +14,7 @@ triggers:
   - "grade open source repository"
   - "closed supply chain open source"
 proactive: on-request
-mutating: false
+mutating: true
 ---
 
 # ASI-Era Open Source Stewardship

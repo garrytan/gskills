@@ -37,6 +37,7 @@ credentials:
     offline_capable: false
     via: direct
     any_of_group: llm_model
+    any_of_min: 2
     env_fallback: ANTHROPIC_API_KEY
   - provider: openai
     kind: api_key
@@ -46,6 +47,7 @@ credentials:
     offline_capable: false
     via: direct
     any_of_group: llm_model
+    any_of_min: 2
     env_fallback: OPENAI_API_KEY
   - provider: google_gemini
     kind: api_key
@@ -55,6 +57,7 @@ credentials:
     offline_capable: false
     via: direct
     any_of_group: llm_model
+    any_of_min: 2
     env_fallback: GEMINI_API_KEY
   - provider: xai
     kind: api_key
@@ -64,6 +67,7 @@ credentials:
     offline_capable: false
     via: direct
     any_of_group: llm_model
+    any_of_min: 2
     env_fallback: XAI_API_KEY
 ---
 

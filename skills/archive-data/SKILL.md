@@ -45,7 +45,7 @@ credentials:
       - RESTIC_PASSWORD_FILE
       - RESTIC_PASSWORD
       - RESTIC_PASSWORD_COMMAND
-  - provider: aws_s3
+  - provider: aws_s3_access_key
     kind: api_key
     scopes:
       - storage:rw
@@ -56,6 +56,16 @@ credentials:
     env_fallback:
       - AWS_SHARED_CREDENTIALS_FILE
       - AWS_ACCESS_KEY_ID
+  - provider: aws_s3_secret_key
+    kind: api_key
+    scopes:
+      - storage:rw
+    mutating: true
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback:
+      - AWS_SHARED_CREDENTIALS_FILE
       - AWS_SECRET_ACCESS_KEY
   - provider: gcs
     kind: api_key
@@ -66,7 +76,7 @@ credentials:
     optional: true
     via: direct
     env_fallback: GOOGLE_APPLICATION_CREDENTIALS
-  - provider: backblaze_b2
+  - provider: backblaze_b2_id
     kind: api_key
     scopes:
       - storage:rw
@@ -74,9 +84,16 @@ credentials:
     offline_capable: false
     optional: true
     via: direct
-    env_fallback:
-      - B2_ACCOUNT_ID
-      - B2_ACCOUNT_KEY
+    env_fallback: B2_ACCOUNT_ID
+  - provider: backblaze_b2_key
+    kind: api_key
+    scopes:
+      - storage:rw
+    mutating: true
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: B2_ACCOUNT_KEY
 ---
 
 # Archive data

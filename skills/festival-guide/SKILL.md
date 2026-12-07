@@ -18,7 +18,7 @@ tools:
   - exec
   - read
   - write
-mutating: false
+mutating: true
 ---
 
 # Festival guide

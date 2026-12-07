@@ -27,17 +27,31 @@ env:
   - GSKILLS_STORAGE_VIRTUAL_HOST
 proactive: on-request
 credentials:
-  - provider: s3_storage
+  - provider: s3_storage_access_key
     kind: api_key
     scopes:
       - storage:rw
     mutating: true
     offline_capable: false
     via: direct
-    env_fallback:
-      - GSKILLS_STORAGE_ACCESS_KEY_ID
-      - GSKILLS_STORAGE_SECRET_ACCESS_KEY
-      - GSKILLS_STORAGE_SESSION_TOKEN
+    env_fallback: GSKILLS_STORAGE_ACCESS_KEY_ID
+  - provider: s3_storage_secret_key
+    kind: api_key
+    scopes:
+      - storage:rw
+    mutating: true
+    offline_capable: false
+    via: direct
+    env_fallback: GSKILLS_STORAGE_SECRET_ACCESS_KEY
+  - provider: s3_storage_session_token
+    kind: bearer
+    scopes:
+      - storage:rw
+    mutating: true
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: GSKILLS_STORAGE_SESSION_TOKEN
 ---
 
 # Brain storage: three tiers

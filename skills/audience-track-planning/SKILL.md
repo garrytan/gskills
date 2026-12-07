@@ -16,7 +16,7 @@ tools:
   - exec
   - read
   - write
-mutating: false
+mutating: true
 ---
 
 # Audience track planning
