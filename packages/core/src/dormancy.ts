@@ -41,7 +41,11 @@ export interface DormancyRecorder {
   noteActivated(home: string, id: string, harness: string, now?: Date): Promise<boolean>;
 }
 
-const day = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const day = (s: unknown): s is string => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(s + 'T00:00:00Z');
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
+};
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const observable = (h: string) => h === 'claude-code' || h === 'openclaw';
 const canonical = (s: string) => s.replace(/^gsk:/, '');
@@ -53,8 +57,15 @@ const empty = (since: string): SurfacedRecordV2 => ({
   harnesses: Object.create(null),
 });
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-function merge(surfaced: unknown, activated: unknown): SurfacedRecordV2 | null {
+interface MergeResult {
+  rec: SurfacedRecordV2 | null;
+  skippedSurfaced: boolean;
+  skippedActivated: boolean;
+}
+function merge(surfaced: unknown, activated: unknown): MergeResult {
   let rec: SurfacedRecordV2 | null = null;
+  let skippedSurfaced = false;
+  let skippedActivated = false;
   for (const [doc, side] of [
     [surfaced, false],
     [activated, true],
@@ -68,17 +79,71 @@ function merge(surfaced: unknown, activated: unknown): SurfacedRecordV2 | null {
       (side ? doc.skill_activated !== 1 : doc.skill_surfaced !== 1 && doc.skill_surfaced !== 2)
     )
       throw new Error('Unsupported dormancy record');
-    rec ??= empty(doc.since);
-    if (doc.since < rec.since) rec.since = doc.since;
-    for (const [h, span] of Object.entries(doc.harnesses)) {
+    const v2 = !side && doc.skill_surfaced === 2;
+    let skipped = false;
+    const rawHarnesses = Object.entries(doc.harnesses);
+    const parsedHarnesses: Array<[string, { since: string; last: string }]> = [];
+    for (const [h, span] of rawHarnesses) {
       if (
+        !validId(h) ||
         !obj(span) ||
         !day(span.since) ||
         !day(span.last) ||
         (side && typeof span.observable !== 'boolean') ||
-        (!side && doc.skill_surfaced === 2 && typeof span.activation_observable !== 'boolean')
-      )
-        throw new Error('Invalid dormancy harness entry');
+        (v2 && typeof span.activation_observable !== 'boolean')
+      ) {
+        skipped = true;
+        continue;
+      }
+      parsedHarnesses.push([h, { since: span.since, last: span.last }]);
+    }
+    if (rawHarnesses.length > 0 && parsedHarnesses.length === 0) throw new Error('Invalid dormancy harness entry');
+    const rawSkills = Object.entries(doc.skills);
+    const parsedSkills: Array<[string, SurfacedSkillEntryV2]> = [];
+    let validSkills = 0;
+    for (const [raw, v] of rawSkills) {
+      const id = canonical(raw);
+      if (!validId(id) || !obj(v)) {
+        skipped = true;
+        continue;
+      }
+      const parsed: SurfacedSkillEntryV2 = {
+        surfaced_last: null,
+        surfaced_days: 0,
+        activated_last: null,
+        activated_days: 0,
+      };
+      let hasAny = false;
+      let hadInvalidField = false;
+      for (const kind of ['activated', 'surfaced'] as const) {
+        if (!v2 && side !== (kind === 'activated')) continue;
+        const l = `${kind}_last` as const,
+          d = `${kind}_days` as const;
+        const last = v[v2 ? l : 'last'],
+          days = v[v2 ? d : 'days'];
+        if (v2 && last === null && days === 0) continue;
+        if (!day(last) || typeof days !== 'number' || !Number.isSafeInteger(days) || days <= 0) {
+          skipped = true;
+          hadInvalidField = true;
+          continue;
+        }
+        hasAny = true;
+        parsed[l] = last;
+        parsed[d] = days;
+      }
+      if (hasAny) {
+        validSkills++;
+        parsedSkills.push([id, parsed]);
+      } else if (v2 && !hadInvalidField) {
+        validSkills++;
+      } else {
+        skipped = true;
+      }
+    }
+    if (rawSkills.length > 0 && validSkills === 0) throw new Error('Invalid dormancy skill entry');
+    rec ??= empty(doc.since);
+    if (doc.since < rec.since) rec.since = doc.since;
+    for (const [h, span] of parsedHarnesses) {
       const prev = rec.harnesses[h];
       rec.harnesses[h] = {
         since: prev && prev.since < span.since ? prev.since : span.since,
@@ -86,33 +151,30 @@ function merge(surfaced: unknown, activated: unknown): SurfacedRecordV2 | null {
         activation_observable: observable(h),
       };
     }
-    for (const [raw, v] of Object.entries(doc.skills)) {
-      const id = canonical(raw);
-      if (!validId(id) || !obj(v)) throw new Error('Invalid dormancy skill entry');
+    for (const [id, parsed] of parsedSkills) {
       const entry = rec.skills[id] ?? {
         surfaced_last: null,
         surfaced_days: 0,
         activated_last: null,
         activated_days: 0,
       };
-      for (const kind of ['activated', 'surfaced'] as const) {
-        const v2 = !side && doc.skill_surfaced === 2;
-        if (!v2 && side !== (kind === 'activated')) continue;
-        const l = `${kind}_last` as const,
-          d = `${kind}_days` as const;
-        const last = v[v2 ? l : 'last'],
-          days = v[v2 ? d : 'days'];
-        if (v2 && last === null && days === 0) continue;
-        if (!day(last) || typeof days !== 'number' || !Number.isSafeInteger(days) || days <= 0)
-          throw new Error('Invalid dormancy day count');
-        if (!entry[l] || last > entry[l]!) entry[l] = last;
-        entry[d] = Math.max(days, entry[d]);
-        rec.skills[id] = entry;
+      if (parsed.surfaced_last) {
+        if (!entry.surfaced_last || parsed.surfaced_last > entry.surfaced_last) entry.surfaced_last = parsed.surfaced_last;
+        entry.surfaced_days = Math.max(parsed.surfaced_days, entry.surfaced_days);
       }
+      if (parsed.activated_last) {
+        if (!entry.activated_last || parsed.activated_last > entry.activated_last) entry.activated_last = parsed.activated_last;
+        entry.activated_days = Math.max(parsed.activated_days, entry.activated_days);
+      }
+      rec.skills[id] = entry;
+    }
+    if (skipped) {
+      if (side) skippedActivated = true;
+      else skippedSurfaced = true;
     }
   }
   if (rec) trim(rec);
-  return rec;
+  return { rec, skippedSurfaced, skippedActivated };
 }
 function trim(rec: SurfacedRecordV2) {
   const latest = (e: SurfacedSkillEntryV2) =>
@@ -154,7 +216,7 @@ function readOne(path: string): unknown {
 }
 const readSync: DormancyRecorder['readSync'] = (home) => {
   try {
-    return merge(readOne(join(home, SURFACED_FILE)), readOne(join(home, ACTIVATED_FILE)));
+    return merge(readOne(join(home, SURFACED_FILE)), readOne(join(home, ACTIVATED_FILE))).rec;
   } catch {
     return null;
   }
@@ -173,7 +235,7 @@ const read: DormancyRecorder['read'] = async (home) => {
         return JSON.parse(await readFile(p, 'utf8'));
       }),
     );
-    return merge(parts[0], parts[1]);
+    return merge(parts[0], parts[1]).rec;
   } catch {
     return null;
   }
@@ -195,7 +257,7 @@ function projection(rec: SurfacedRecordV2, activation: boolean) {
 }
 export function readSurfaced(home: string): SurfacedRecord | null {
   try {
-    const rec = merge(readOne(join(home, SURFACED_FILE)), undefined);
+    const rec = merge(readOne(join(home, SURFACED_FILE)), undefined).rec;
     return rec ? (projection(rec, false) as SurfacedRecord) : null;
   } catch {
     return null;
@@ -240,7 +302,11 @@ async function note(home: string, names: readonly string[], harness: string, now
           throw e;
         }
       }
-      rec = merge(surfaced, readOne(a)) ?? empty(today);
+      const merged = merge(surfaced, readOne(a));
+      rec = merged.rec ?? empty(today);
+      if ((!activation && merged.skippedSurfaced) || (activation && merged.skippedActivated)) {
+        recovered = true;
+      }
     } catch {
       return false;
     }
