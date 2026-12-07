@@ -48,8 +48,10 @@ export function card(md, { speaker } = {}) {
   for (const raw of md.split("\n")) {
     const h = /^#{1,3}\s+(.*)$/.exec(raw);
     if (h) { inTranscript = /transcript/i.test(h[1]); continue; }
-    let m = /^\s*\*\*([^*]{1,80})\*\*\s*(?:\(([\d:]+)\))?\s*:\s*(.+)$/.exec(raw);
-    if (!m && inTranscript) { const p = /^\s*(?:\[([\d:]+)\]\s*)?([A-Z][\w .'-]{0,60}?|UNKNOWN_\d+|Speaker \d+)\s*:\s+(.+)$/.exec(raw); if (p) m = [p[0], p[2], p[1], p[3]]; }
+    let m = /^\s*\*\*\[([\d:]+)\]\s+([^*:]{1,80}?)(?::\*\*|\*\*\s*:)\s*(.+)$/.exec(raw);
+    if (m) m = [m[0], m[2], m[1], m[3]];
+    if (!m) m = /^\s*\*\*([^*]{1,80})\*\*\s*(?:\(([\d:]+)\))?\s*:\s*(.+)$/.exec(raw);
+    if (!m && inTranscript) { const p = /^\s*(?:\[([\d:]+)\]\s*)?([A-Z][\w .'-]{0,60}?|UNKNOWN_\d+|Speaker (?:[A-Z]|\d+))\s*:\s+(.+)$/.exec(raw); if (p) m = [p[0], p[2], p[1], p[3]]; }
     if (!m || /^(date|attendees|organizer|duration|title|location)$/i.test(clean(m[1]))) continue;
     words[clean(m[1])] = (words[clean(m[1])] ?? 0) + m[3].split(/\s+/).filter(Boolean).length;
     if (m[2]) lastAt = Math.max(lastAt, secs(m[2]));

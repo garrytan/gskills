@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { check, sections } from "../../../skills/book-mirror-synthesis/scripts/check.mjs";
 
 const para = (n) => Array.from({ length: n }, (_, i) => "word" + (i % 7)).join(" ");
-const doc = (counts, extra = "") => "---\ntype: book-synthesis\n---\n# What Example Book tells you about your life\n\n" + counts.map((c, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para(c) + "\n").join("\n---\n\n") + extra;
+const doc = (counts, extra = "") => "---\ntype: media\nsubtype: book\n---\n# What Example Book tells you about your life\n\n" + counts.map((c, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para(c) + "\n").join("\n---\n\n") + extra;
 
 describe("book-mirror-synthesis", () => {
   test("a well-formed ten-section draft passes", () => {

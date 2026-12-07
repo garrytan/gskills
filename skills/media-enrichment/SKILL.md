@@ -41,12 +41,18 @@ Work from the full text the user has: a transcript (from `transcribe`), a
 saved article, notes. If a page can't be read (a paywall, a login, a blocked
 site), say so and ask the user for the text; don't go around it.
 
+For a meeting transcript rather than public media, file it as a meeting page
+(`type: meeting`, `subtype: transcript`, and `attendees:` as a YAML list of
+wikilinks such as `- "[[people/alice-example]]"`) via `meeting-ingestion` so
+GBrain records `attended` edges.
+
 ## The page
 
 ```markdown
 ---
 title: "<a headline that says what's interesting, not what it is>"
 type: media
+subtype: <video | article | essay | blog | book | podcast>
 source: "<where it came from>"
 date: <when it was published or recorded>
 ---

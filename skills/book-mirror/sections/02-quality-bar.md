@@ -43,7 +43,7 @@ For picture books and children's books (under ~5,000 words), use a **Parent's Re
 
 ## Output Format
 
-**Brain page (`media/books/<slug>-personalized.md`):** YAML frontmatter (including `visibility: private`, `sensitivity: private`, and `validate: false`), a brief intro, one `## Chapter N: <title>` section per chapter containing a 2–4 sentence *Key Ideas* thesis and either:
+**Brain page (`media/books/<slug>-personalized.md`):** YAML frontmatter (including `type: media`, `subtype: book`, `visibility: private`, `sensitivity: private`, and `validate: false`), a brief intro, one `## Chapter N: <title>` section per chapter containing a 2–4 sentence *Key Ideas* thesis and either:
 - **Top-aligned HTML table (default):** `<table>` with `valign="top"` on every `<td>` (`What the Author Says` | `How This Applies to You`, `<em>`/`<strong>` for emphasis, `<br><br>` between paragraphs inside a cell), or
 - **Stacked sections (on request or for mobile-first / hand-assembled mirrors):** `**The Chapter**` and `**The Mirror**` headings with normal blank-line paragraphs (never `<br><br>` outside a table cell),
 
@@ -75,7 +75,7 @@ Set `pdf` to `null` when no PDF was requested or rendered. Set `work_dir` to `nu
 - [ ] `$WORK/chapters/NNN.txt` extracted in reading order; extraction acceptance gate passed; `INDEX.md` written.
 - [ ] `$CONTEXT` combines baseline pack + per-chapter deep retrieval; sufficiency gate passed or thin-context mirror explicitly approved.
 - [ ] User approved the cost estimate (and paid fact-extraction notice for first save in the session); `gbrain book-mirror` exited 0 (or partial coverage explicitly labelled).
-- [ ] `media/books/<slug>-personalized.md` written with `visibility: private`, `sensitivity: private`, and `validate: false` in frontmatter; layout check clean (zero bare markdown pipe tables).
+- [ ] `media/books/<slug>-personalized.md` written with `type: media`, `subtype: book`, `visibility: private`, `sensitivity: private`, and `validate: false` in frontmatter; layout check clean (zero bare markdown pipe tables).
 - [ ] Fact-check complete against retrieved sources and `USER.md`; back-links added on referenced pages; 1–5 atoms extracted (with `sensitivity: private` and `visibility: private` on any reader-derived atom) and back-linked both ways.
 - [ ] Repetition self-check clean (no theme anchors more than 3 chapters); optional cross-modal eval run when requested.
 - [ ] Optional PDF rendered via `brain-pdf` to a private user-only path outside `media/books/` (not committed into the brain repo); brain page, atoms, and back-links committed via GBrain's usual path; delivered privately to the reader (or status envelope returned to parent); `$WORK` verified and removed after `success` delivery (or recorded as `work_dir` when `partial`/`blocked` or if cleanup refused).

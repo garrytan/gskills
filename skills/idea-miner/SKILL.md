@@ -58,7 +58,8 @@ Save it to `$BRAIN_DIR/idea-miner/<YYYY-MM-DD>.md`:
 
 ```markdown
 ---
-type: idea-miner
+type: concept
+subtype: idea
 date: YYYY-MM-DD
 window: 48h
 idea_count: 4

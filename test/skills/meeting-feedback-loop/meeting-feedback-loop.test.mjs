@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileS
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { card, rollup, main, scoresPath } from "../../../skills/meeting-feedback-loop/scripts/scorecard.mjs";
+import { toMarkdown } from "../../../skills/transcribe/scripts/transcribe.mjs";
 
 const PAGE = `---
 type: meeting
@@ -89,6 +90,24 @@ describe("meeting-feedback-loop scorecard", () => {
     const r = JSON.parse(out[0]);
     expect(r.minutes).toBe(45);
     expect(r.user_talk_share).toBe(0.67);
+
+    const transcribeSidecar = toMarkdown(
+      [
+        { start: 0, end: 10, speaker: "Alex Example", text: "one two three four" },
+        { start: 65, end: 80, speaker: "Sam Example", text: "five six" },
+      ],
+      { title: "Sync", source: "sync.mp3", engine: "assemblyai", minutes: 45 },
+    );
+    const runTranscribe = (cmd, a) => ({ code: 0, out: a[1].startsWith("sources/") ? transcribeSidecar : page });
+    const out2 = [];
+    expect(main(["card", "meetings/2026-03-09-sync", "--speaker", "Alex Example"], { run: runTranscribe, env: {}, write: (s) => out2.push(s) })).toBe(0);
+    const r2 = JSON.parse(out2[0]);
+    expect(r2.speakers).toEqual([
+      { name: "Alex Example", words: 4, share: 0.67 },
+      { name: "Sam Example", words: 2, share: 0.33 },
+    ]);
+    expect(r2.user_talk_share).toBe(0.67);
+    expect(r2.flags).toEqual([]);
   });
 });
 

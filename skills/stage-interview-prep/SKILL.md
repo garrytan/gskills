@@ -170,7 +170,11 @@ It fails on:
 - an allegation, opposition or "gotcha" angle.
 
 Fix what it names and run it again before handing the brief over. Save the
-brief to the brain only when the user wants it kept. Saving to the brain can
+brief to the brain only when the user wants it kept: give the saved page
+canonical frontmatter `type: analysis`, `subtype: prep`, and link expected
+interviewees with ordinary wikilinks (`[[people/alice-example]]`) in the brief
+body — do not use `type: meeting` or `attendees:` on a pre-event brief, so a
+canceled or changed guest never creates a false `attended` edge. Saving to the brain can
 cost money. GBrain's fact extraction is on by default: when GBrain has a key
 for a chat model (Anthropic, OpenAI or a provider you set up), each page you
 write or change can start a paid model call that reads the new text. `gbrain

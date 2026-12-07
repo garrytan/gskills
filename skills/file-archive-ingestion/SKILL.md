@@ -115,7 +115,8 @@ Personal writing:
 ```markdown
 ---
 title: "<summary>"
-type: personal-writing
+type: writing
+subtype: personal
 category: journal
 source: "archive:<source>/<path>"
 written: YYYY-MM-DD

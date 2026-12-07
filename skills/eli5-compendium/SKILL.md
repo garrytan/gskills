@@ -114,7 +114,7 @@ In this order:
   title. If the user already has a ladder for it, save the new one beside
   it with the date in the slug instead of overwriting.
 - Save with `put_page` under `compendiums/eli5/<slug>`, with `type:
-  compendium`, `format: eli5-ladder` and `source_url` in the frontmatter.
+  analysis`, `subtype: compendium`, `format: eli5-ladder` and `source_url` in the frontmatter.
   An explanation of a public source needs no privacy label; if it draws on
   the user's private notes, mark it `visibility: private`. A missing label
   means private. Save only to the user's own brain; ask before sending the

@@ -48,12 +48,42 @@ node skills/meeting-gold-standard/scripts/audit.mjs <meeting-page-slug>
 node skills/meeting-gold-standard/scripts/audit.mjs --file meeting.md [--transcript transcript.md]
 ```
 
-It reads pages in GBrain's meeting-ingestion shape (title and date in the
-heading, the `Attendees:` line, quotes as `>` blockquotes) and checks quotes and
-speakers against the transcript on the page or the linked transcript page
-(`sources/meetings/...-transcript`). If there is no transcript to read, the page
-can still pass, but the result lists `unchecked`: never call such a page
-checked, and say which checks did not run.
+It reads pages in GBrain's meeting shape (title and date in frontmatter or the
+heading, `attendees:` frontmatter wikilinks, `## Attendees` / `## Participants`
+bullets or an inline `**Attendees:**` / `Attendees:` line, and quotes as `>`
+blockquotes) and checks quotes and speakers against the transcript on the page
+or the linked transcript page (`sources/meetings/...-transcript`). If there is
+no transcript to read, the page can still pass, but the result lists
+`unchecked`: never call such a page checked, and say which checks did not run.
+
+## Gold-standard `attended` syntax
+
+Every synthesized meeting page (including one carrying an inline transcript)
+must follow GBrain's structured `attended` edge syntax so no meeting page is
+left unlinked; leave raw transcript sidecars under `sources/meetings/` as
+`type: source`, `subtype: transcript` with `facts_backstop: false` (per
+`meeting-ingestion`) so one call is never counted twice:
+
+```markdown
+---
+type: meeting
+attendees:
+  - "[[people/alice-example]]"
+  - "[[people/bob-example]]"
+---
+
+## Attendees
+- [[people/alice-example]]
+- [[people/bob-example]]
+```
+
+- **Frontmatter (preferred):** `type: meeting` and `attendees:` as a YAML list
+  of wikilinks (`- "[[people/alice-example]]"`).
+- **Body:** either `## Attendees` (or `## Participants`) with link-only bullets
+  (`- [[people/alice-example]]`) OR an inline `**Attendees:** [[people/alice-example]], [[people/bob-example]]`
+  line — never add trailing parentheticals, roles, or commentary on the link
+  line. Put roles and context in a separate section or table so GBrain's
+  attendance extractor captures every `attended` edge.
 
 It scores the page out of 100, exits 0 when it passes and 3 when it doesn't, and
 lists `blocking` problems and `warnings` with line numbers:
@@ -61,12 +91,14 @@ lists `blocking` problems and `warnings` with line numbers:
 | Blocking | Why it blocks |
 |---|---|
 | `frontmatter_type`, `frontmatter_title`, `frontmatter_date` | the page can't be found or dated (title and date may sit in the heading) |
+| `attendees_mismatch` | frontmatter `attendees:` and body attendees disagree on who attended |
 | `quote_not_in_transcript` | a quote that may never have been said |
 | `speaker_not_an_attendee` | a speaker label that may be wrong, so every line under it may be misattributed |
 
-Warnings: attendees not linked to people pages, no summary, no decisions or
-action-items section, action items without a checkbox and owner, no transcript
-or link to one, unresolved speaker labels.
+Warnings: attendees not linked to people pages, trailing parentheticals or
+roles on attendee link lines (`attendee_line_trailing_text`), no summary, no
+decisions or action-items section, action items without a checkbox and owner,
+no transcript or link to one, unresolved speaker labels.
 
 ## 2. Propose repairs, apply them on yes
 
@@ -83,9 +115,15 @@ never from memory:
   Speaker 2 in the transcript)") so the change can be checked; if you can't
   tell, leave it and flag it to the user with the line.
 - Missing frontmatter: take it from the calendar page or the recording's own
-  metadata.
-- Unlinked attendees: link the people pages that exist (`gbrain search`);
-  don't create new people pages from here.
+  metadata, using `type: meeting` and `attendees:` YAML wikilinks.
+- Contradictory attendee lists (`attendees_mismatch`): reconcile frontmatter
+  `attendees:` and the body attendee section against the invite and transcript
+  so both list the exact same people.
+- Unlinked attendees or dirty attendee lines: link the people pages that exist
+  (`gbrain search`) using `attendees:` YAML wikilinks (`- "[[people/<slug>]]"`)
+  and link-only `## Attendees` bullets or an inline `**Attendees:**` line with
+  no trailing parentheticals or roles (move roles to a separate section or
+  table); don't create new people pages from here.
 - Missing sections: add them, with "none" when there was nothing.
 
 Edit only the lines at fault; never rewrite the page. After the edit, run the

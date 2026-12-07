@@ -66,55 +66,55 @@
     "text_sha256": "585075f68651720dd959f99f236abe5d01fe17dcb8073793b4818d450af5c7f1"
   },
   {
-    "id": "B:SKILL:0125",
+    "id": "B:SKILL:0126",
     "file": "SKILL.md",
     "text": "<Title>",
     "text_sha256": "dbb46fdb0ed5232d4560b14702b896fa420a7ff6d439bafc35ae0b1b405b6d38"
   },
   {
-    "id": "B:SKILL:0127",
+    "id": "B:SKILL:0128",
     "file": "SKILL.md",
     "text": "Context",
     "text_sha256": "a6e600a10fede40f648be37a700467776215ed2da3c271e9d02fa2987190a0a0"
   },
   {
-    "id": "B:SKILL:0130",
+    "id": "B:SKILL:0131",
     "file": "SKILL.md",
     "text": "Content",
     "text_sha256": "47bd29075f8b8019f0beec6d86beda7c9bf67aaf05053dcbe0b3bcb63968517f"
   },
   {
-    "id": "B:SKILL:0133",
+    "id": "B:SKILL:0134",
     "file": "SKILL.md",
     "text": "People and places",
     "text_sha256": "80ed1918e4d1680a613e514a759ad5a92bad7f0765c6a780937087d62a533a08"
   },
   {
-    "id": "B:SKILL:0140",
+    "id": "B:SKILL:0141",
     "file": "SKILL.md",
     "text": "Mail, <period>",
     "text_sha256": "5513b9de0af9c6760e400ede43f6c402e6974d6d7ffd339fbde6226f72a58319"
   },
   {
-    "id": "B:SKILL:0142",
+    "id": "B:SKILL:0143",
     "file": "SKILL.md",
     "text": "Top correspondents",
     "text_sha256": "73f13f11cfe93f1aa2b57a2a3eaaf019fc7e2bc474f6654266d3ff83a9f03a97"
   },
   {
-    "id": "B:SKILL:0145",
+    "id": "B:SKILL:0146",
     "file": "SKILL.md",
     "text": "Key threads",
     "text_sha256": "8017d4c3a1fc408ed5ba0d0d3ef959fd618a74be8ecd4d9b283afdece44789c6"
   },
   {
-    "id": "B:SKILL:0146",
+    "id": "B:SKILL:0147",
     "file": "SKILL.md",
     "text": "<subject>",
     "text_sha256": "bff99b1622f3c68021b1a7d5fd5b75b90d033eca25413b3dc67a705571519390"
   },
   {
-    "id": "B:SKILL:0150",
+    "id": "B:SKILL:0151",
     "file": "SKILL.md",
     "text": "Update a page when it already exists; never make a second page for the same file. Commit every 10 to 20 pages, not per file. Set each file's manifest status to written with its page.",
     "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"

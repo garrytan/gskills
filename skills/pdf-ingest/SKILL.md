@@ -95,7 +95,8 @@ it, unless this skill says otherwise.
 ```markdown
 ---
 title: "<document title>"
-type: document
+type: source
+subtype: document
 author: "<author>"
 date: <publication date>
 pages: <N>

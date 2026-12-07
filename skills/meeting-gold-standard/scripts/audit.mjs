@@ -15,6 +15,37 @@ function defaultRun(cmd, args) {
 const squash = (s) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
 const clean = (s) => s.replace(/\*\*/g, "").trim();
 
+function stripYamlVal(raw) {
+  const s = raw.trim();
+  if (!s || s.startsWith("#")) return "";
+  const dbl = /^"((?:\\.|[^"\\])*)"(?:\s+#.*)?$/.exec(s);
+  if (dbl) return dbl[1].replace(/\\(["\\])/g, "$1").trim();
+  const sgl = /^'((?:''|[^'])*)'(?:\s+#.*)?$/.exec(s);
+  if (sgl) return sgl[1].replace(/''/g, "'").trim();
+  return s.replace(/\s+#.*$/, "").trim();
+}
+
+function splitTopLevel(s, { parens = false } = {}) {
+  const out = [];
+  let cur = "", quote = null, depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === "\\" && i + 1 < s.length) { cur += s[++i]; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (parens && (ch === "(" || ch === "[")) { depth++; cur += ch; continue; }
+    if (parens && (ch === ")" || ch === "]")) { depth = Math.max(0, depth - 1); cur += ch; continue; }
+    if (ch === "," && depth === 0) { out.push(cur); cur = ""; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
 function parse(md) {
   const lines = md.split("\n");
   const fmEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
@@ -22,9 +53,23 @@ function parse(md) {
   let listKey = null;
   for (let i = 1; i < fmEnd; i++) {
     const kv = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(lines[i]);
-    if (kv) { listKey = kv[2] === "" ? kv[1] : null; fm[kv[1]] = kv[2].startsWith("[") ? kv[2].slice(1, -1).split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")).filter(Boolean) : kv[2] === "" ? [] : kv[2].replace(/^["']|["']$/g, ""); continue; }
-    const item = /^\s+-\s+(.*)$/.exec(lines[i]);
-    if (item && listKey) fm[listKey].push(item[1].replace(/^["']|["']$/g, ""));
+    if (kv) {
+      const val = kv[2].startsWith("#") ? "" : kv[2].trim();
+      listKey = val === "" ? kv[1] : null;
+      if (val.startsWith("[")) {
+        const cleanFlow = val.replace(/\s+#[^"'\]]*$/, "").trim();
+        const inner = cleanFlow.endsWith("]") ? cleanFlow.slice(1, -1) : cleanFlow.slice(1);
+        fm[kv[1]] = splitTopLevel(inner).map(stripYamlVal).filter(Boolean);
+      } else {
+        fm[kv[1]] = val === "" ? [] : stripYamlVal(val);
+      }
+      continue;
+    }
+    const item = /^\s*-\s+(.*)$/.exec(lines[i]);
+    if (item && listKey) {
+      const v = stripYamlVal(item[1]);
+      if (v) fm[listKey].push(v);
+    }
   }
   const sections = [];
   let cur = { name: "", start: fmEnd + 2, lines: [] };
@@ -53,25 +98,129 @@ export function audit(md, { transcriptText = null } = {}) {
   const dated = (s) => /\b\d{4}-\d{2}-\d{2}\b/.test(s);
   const checks = [["type", fm.type === "meeting"], ["title", !!(fm.title || h1)], ["date", !!(fm.date || fm.start || body.some((l) => /^\*\*Date:\*\*/i.test(l.text) && dated(l.text)) || dated(h1))]];
   for (const [name, ok] of checks) { if (ok) score += 5; else blocking.push({ code: "frontmatter_" + name, line: 1, detail: name === "type" ? "type must be meeting" : "frontmatter needs a " + name }); }
-  const statedLine = body.find((l) => /^(\*\*)?Attendees:(\*\*)?/i.test(l.text));
-  const lineItems = statedLine ? statedLine.text.replace(/^(\*\*)?Attendees:(\*\*)?/i, "").split(",").map((x) => x.trim()).filter(Boolean) : [];
-  const attendees = [...(Array.isArray(fm.attendees) ? fm.attendees : []), ...lineItems];
-  const nameOf = (a) => {
-    const link = /^\[([^\]]+)\]\([^)]*\)$/.exec(a) ?? /^\[\[[^\]|]*\|([^\]]+)\]\]$/.exec(a);
-    if (link) return link[1].trim();
-    const wiki = /^\[\[([^\]]+)\]\]$/.exec(a);
-    if (wiki) return fromSlug(wiki[1]);
-    return /^people\//.test(a) ? fromSlug(a) : a.replace(/<[^>]*>/g, "").trim();
+  const nonTranscriptLines = sections.filter((s) => !/transcript/i.test(s.name)).flatMap((s) => s.lines);
+  const statedLine = nonTranscriptLines.find((l) => /^(\*\*)?Attendees:(\*\*)?/i.test(l.text));
+  const lineItems = statedLine ? splitTopLevel(statedLine.text.replace(/^(\*\*)?Attendees:(\*\*)?/i, ""), { parens: true }).map((x) => x.trim()).filter(Boolean) : [];
+  const attendeeSec = find(/^(attendees|participants)$/i);
+  const secBullets = attendeeSec ? attendeeSec.lines.filter((l) => /^[-*]\s+\S/.test(l.text)).map((l) => ({ n: l.n, raw: l.text.replace(/^[-*]\s+/, "").trim() })) : [];
+  const normSlug = (s) => s.replace(/^(?:\.\.\/)+/, "").replace(/\.md$/i, "").trim().toLowerCase();
+  const cleanPlainName = (s) => s
+    .replace(/<[^>]*>/g, "")
+    .replace(/\*\*|__|[*_]/g, "")
+    .replace(/\s*(?:[\u2014\u2013]|\s-\s|\().*$/, "")
+    .replace(/^(?:dr|mr|mrs|ms|prof)\.\s+/i, "")
+    .trim();
+  const parseAttendee = (raw) => {
+    const trimmed = raw.trim();
+    const exactWiki = /^\[\[(people\/[^\]|]+?)(?:\|([^\]]+))?\]\]$/i.exec(trimmed);
+    if (exactWiki) {
+      const targetSlug = normSlug(exactWiki[1]);
+      return { raw: trimmed, targetSlug, label: (exactWiki[2] ?? fromSlug(targetSlug)).trim(), linked: true, trailingText: false };
+    }
+    const exactMd = /^\[([^\]]+)\]\((?:\.\.\/)*(people\/[^)]+)\)$/i.exec(trimmed);
+    if (exactMd) {
+      const targetSlug = normSlug(exactMd[2]);
+      return { raw: trimmed, targetSlug, label: exactMd[1].trim(), linked: true, trailingText: false };
+    }
+    const anyWiki = /\[\[(people\/[^\]|]+?)(?:\|([^\]]+))?\]\]/i.exec(trimmed);
+    if (anyWiki) {
+      const targetSlug = normSlug(anyWiki[1]);
+      return { raw: trimmed, targetSlug, label: (anyWiki[2] ?? fromSlug(targetSlug)).trim(), linked: false, trailingText: true };
+    }
+    const anyMd = /\[([^\]]+)\]\((?:\.\.\/)*(people\/[^)]+)\)/i.exec(trimmed);
+    if (anyMd) {
+      const targetSlug = normSlug(anyMd[2]);
+      return { raw: trimmed, targetSlug, label: anyMd[1].trim(), linked: false, trailingText: true };
+    }
+    const otherLink = /^\[([^\]]+)\]\([^)]*\)$/.exec(trimmed) ?? /^\[\[[^\]|]*\|([^\]]+)\]\]$/.exec(trimmed);
+    if (otherLink) return { raw: trimmed, targetSlug: null, label: otherLink[1].trim(), linked: false, trailingText: false };
+    if (/^people\/[a-z0-9._-]+(?:\.md)?$/i.test(trimmed)) {
+      const targetSlug = normSlug(trimmed);
+      return { raw: trimmed, targetSlug, label: fromSlug(targetSlug), linked: false, trailingText: false };
+    }
+    return { raw: trimmed, targetSlug: null, label: cleanPlainName(trimmed), linked: false, trailingText: false };
   };
-  const seen = new Set();
-  const names = attendees.map(nameOf).filter((a) => a && !a.includes("@") && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
-  if (attendees.length) score += 5; else warnings.push({ code: "no_attendees", line: 1, detail: "no attendees listed" });
+  const fmAttendees = Array.isArray(fm.attendees) ? fm.attendees : [];
+  const fmParsed = fmAttendees.map((raw) => ({ ...parseAttendee(raw), line: 1, source: "frontmatter" }));
+  const bodyParsed = [
+    ...lineItems.map((raw) => ({ ...parseAttendee(raw), line: statedLine.n, source: "inline" })),
+    ...secBullets.map((b) => ({ ...parseAttendee(b.raw), line: b.n, source: "section" })),
+  ];
+  for (const a of [...fmParsed, ...bodyParsed]) {
+    if (a.trailingText) {
+      const kind = a.source === "frontmatter" ? "frontmatter attendee item" : a.source === "section" ? "attendee bullet" : "attendee line";
+      warnings.push({ code: "attendee_line_trailing_text", line: a.line, detail: kind + " has trailing text or roles beside a link; move roles to another section so GBrain captures the attended edge: " + a.raw });
+    }
+  }
+  const labelSetOf = (a) => {
+    const s = new Set();
+    if (a.labels) for (const l of a.labels) if (l) s.add(l.toLowerCase());
+    if (a.label) s.add(a.label.toLowerCase());
+    if (a.targetSlug) s.add(fromSlug(a.targetSlug).toLowerCase());
+    return s;
+  };
+  const sameAttendee = (a, b) => {
+    if (a.targetSlug && b.targetSlug) return a.targetSlug === b.targetSlug;
+    const aLabels = labelSetOf(a), bLabels = labelSetOf(b);
+    for (const x of aLabels) if (bLabels.has(x)) return true;
+    // Allow unlinked single-word first name (e.g. "Alice") to match a full name ("Alice Example").
+    if (!a.targetSlug && a.label && !/\s/.test(a.label)) {
+      const f = a.label.toLowerCase();
+      for (const y of bLabels) if (y.split(/\s+/)[0] === f) return true;
+    }
+    if (!b.targetSlug && b.label && !/\s/.test(b.label)) {
+      const f = b.label.toLowerCase();
+      for (const x of aLabels) if (x.split(/\s+/)[0] === f) return true;
+    }
+    return false;
+  };
+  const comparable = (list) => list.filter((x) => x.targetSlug || (x.label && !x.label.includes("@")));
+  const fmComparable = comparable(fmParsed);
+  const bodyComparable = comparable(bodyParsed);
+  if (fmComparable.length && bodyComparable.length) {
+    const onlyInFm = fmComparable.filter((a) => !bodyComparable.some((b) => sameAttendee(a, b)));
+    const onlyInBody = bodyComparable.filter((b) => !fmComparable.some((a) => sameAttendee(a, b)));
+    if (onlyInFm.length || onlyInBody.length) {
+      const parts = [];
+      if (onlyInFm.length) parts.push("only in frontmatter: " + onlyInFm.map((x) => x.targetSlug ?? x.label).join(", "));
+      if (onlyInBody.length) parts.push("only in body: " + onlyInBody.map((x) => x.targetSlug ?? x.label).join(", "));
+      blocking.push({ code: "attendees_mismatch", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "frontmatter attendees and body attendees disagree (" + parts.join("; ") + ")" });
+    }
+  }
+  const allParsed = [...fmParsed, ...bodyParsed];
+  const entries = [];
+  for (const item of allParsed) {
+    if (!item.label || item.label.includes("@")) continue;
+    const existing = entries.find((e) => sameAttendee(e, item));
+    if (existing) {
+      if (item.linked) existing.linked = true;
+      if (!existing.targetSlug && item.targetSlug) existing.targetSlug = item.targetSlug;
+      if (item.label) existing.labels.add(item.label);
+      if (item.targetSlug) existing.labels.add(fromSlug(item.targetSlug));
+      if (item.linked && existing.label === fromSlug(existing.targetSlug ?? "") && item.label) existing.label = item.label;
+    } else {
+      const labels = new Set([item.label]);
+      if (item.targetSlug) labels.add(fromSlug(item.targetSlug));
+      entries.push({ targetSlug: item.targetSlug, label: item.label, labels, linked: item.linked, line: item.line });
+    }
+  }
+  const names = [...new Set(entries.flatMap((e) => [...e.labels]))];
+  if (allParsed.length) score += 5; else warnings.push({ code: "no_attendees", line: 1, detail: "no attendees listed" });
 
   const text = body.map((l) => l.text).join("\n");
-  const linked = names.filter((n) => new RegExp("\\[\\[people/[^\\]]*\\]\\]|\\]\\((\\.\\./)*people/", "i").test(text) && (text.toLowerCase().includes("people/" + n.toLowerCase().replace(/[^a-z0-9]+/g, "-")) || new RegExp("\\[" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\]\\(", "i").test(text)));
-  if (names.length) {
-    score += Math.round((linked.length / names.length) * 20);
-    for (const n of names.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? 1, detail: "attendee has no link to a people page: " + n });
+  const bodyLinked = (entry) => {
+    const slug = entry.targetSlug ?? ("people/" + entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
+    const escSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escLabel = entry.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("\\[\\[" + escSlug + "(?:\\|[^\\]]+)?\\]\\]", "i").test(text)
+      || new RegExp("\\]\\((?:\\.\\./)*" + escSlug + "(?:\\.md)?\\)", "i").test(text)
+      || new RegExp("\\[" + escLabel + "\\]\\((?:\\.\\./)*people/[^)]+\\)", "i").test(text)
+      || new RegExp("\\[\\[people/[^\\]|]+\\|" + escLabel + "\\]\\]", "i").test(text);
+  };
+  const linked = entries.filter((e) => e.linked || bodyLinked(e));
+  if (entries.length) {
+    score += Math.round((linked.length / entries.length) * 20);
+    for (const e of entries.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "attendee has no link to a people page: " + e.label });
   } else score += 20;
 
   const summary = sections[0].lines.some((l) => l.text.trim() && !/^#|^(\*\*)?(date|attendees|organizer|duration):/i.test(l.text)) || !!find(/summary|overview|tl;?dr/i);
@@ -111,14 +260,17 @@ export function audit(md, { transcriptText = null } = {}) {
   if (tSource) {
     const speakers = new Set();
     for (const l of tSource) {
-      const m = /^\s*\*\*([^*]{1,80})\*\*\s*(?:\([\d:]+\))?\s*:/.exec(l.text) ?? /^\s*(?:\[[\d:]+\]\s*)?(UNKNOWN_\d+|Speaker \d+|[A-Z][A-Za-z'.-]*(?: [A-Z][A-Za-z'.-]*){0,2})\s*:\s+/.exec(l.text);
+      const m = /^\s*\*\*\[[\d:]+\]\s+([^*:]{1,80}?)(?::\*\*|\*\*\s*:)\s+\S/.exec(l.text)
+        ?? /^\s*\*\*([^*]{1,80})\*\*\s*(?:\([\d:]+\))?\s*:/.exec(l.text)
+        ?? /^\s*(?:\[[\d:]+\]\s*)?(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|[A-Z][A-Za-z'.-]*(?: [A-Z][A-Za-z'.-]*){0,2})\s*:\s+/.exec(l.text);
       if (m && !/^(date|time|attendees|organizer|duration|title|location|source|note|notes|summary|agenda|transcript|recording)$/i.test(clean(m[1]))) speakers.add(clean(m[1]));
     }
     const known = names.map((n) => n.toLowerCase());
-    const odd = [...speakers].filter((s) => !/^(UNKNOWN_\d+|Speaker \d+|Unknown speaker)$/i.test(s) && known.length && !known.some((k) => k === s.toLowerCase() || k.split(/\s+/)[0] === s.toLowerCase().split(/\s+/)[0]));
+    const isUnresolvedSpeaker = (s) => /^(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|Unknown speaker)$/i.test(s);
+    const odd = [...speakers].filter((s) => !isUnresolvedSpeaker(s) && known.length && !known.some((k) => k === s.toLowerCase() || k.split(/\s+/)[0] === s.toLowerCase().split(/\s+/)[0]));
     const at = transcript ? transcript.start : 1;
     for (const s of odd) blocking.push({ code: "speaker_not_an_attendee", line: at, detail: (transcript ? "" : "in the linked transcript: ") + "a transcript speaker who is not among the attendees: " + s + "; check the speaker labels against the recording before trusting the page" });
-    const unresolved = [...speakers].filter((s) => /^(UNKNOWN_\d+|Speaker \d+|Unknown speaker)$/i.test(s));
+    const unresolved = [...speakers].filter(isUnresolvedSpeaker);
     if (unresolved.length) warnings.push({ code: "speakers_unresolved", line: at, detail: unresolved.length + " unresolved speaker labels" });
     score += odd.length ? 0 : 15;
   } else score += 15;
