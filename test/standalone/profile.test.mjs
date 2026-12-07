@@ -22,7 +22,7 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   const { env, paths } = machine('standalone');
   const result = install(REPO, ['--yes'], env);
   expect(result.status, result.out).toBe(0);
-  expect(result.out).toContain('45 brain-backed skills');
+  expect(result.out).toContain('46 brain-backed skills');
   expect(result.out).toContain('Codex /hooks');
   const state = readJson(paths.state);
   expect(state.install_profile).toBe('standalone');
@@ -36,12 +36,12 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(fs.existsSync(paths.gbrainDir)).toBe(false);
   const modes = readJson(path.join(paths.app, 'brain-modes.json')).skills;
   const names = Object.keys(modes).filter((n) => modes[n].brain_mode !== 'required').sort();
-  expect(names).toHaveLength(84);
+  expect(names).toHaveLength(83);
   expect(Object.keys(state.skills).sort()).toEqual(names);
   const runtime = resolverRuntime(paths, state, env);
   const { catalogStatus, resolveSkills } = await import(path.join(paths.app, 'lib/core/resolver.js'));
   for (const [harness, { catalog }] of Object.entries(state.harnesses)) {
-    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(84);
+    expect((await catalogStatus(catalog, { runtime })).receipt.skill_count).toBe(83);
     for (const name of names) {
       const { output } = await resolveSkills({ message: 'Use /' + name, harness }, { runtime, catalogs: [catalog], router: false });
       expect(output.suggestions.map((s) => s.id), name).toContain(harness === 'codex' ? name : 'gsk:' + name);
@@ -53,7 +53,7 @@ test('a copy install indexes and routes every standalone skill without GBrain or
   expect(config().pins['codex-user']).toEqual([]);
   const rebuilt = gskills(['skills', 'index', 'build', '--catalog', 'codex-user', '--json'], env);
   expect(rebuilt.status, rebuilt.out).toBe(0);
-  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(84);
+  expect(JSON.parse(rebuilt.stdout).receipt.skill_count).toBe(83);
   const hook = readJson(paths.codexHooks).hooks.UserPromptSubmit[0].hooks[0].command;
   for (const rt of ['bun', 'node']) {
     const command = rt === 'bun' ? hook : ['node', shellQuote(path.join(paths.app, 'hooks/gskills-hook.mjs')), 'user-prompt --harness codex'].join(' ');
@@ -143,19 +143,19 @@ test('uninstall clears its default resolver and saves edited settings', () => {
 });
 
 for (const harness of ['claude-code', 'codex']) {
-  test('standalone ' + harness + ': check --installed verifies all 84 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
+  test('standalone ' + harness + ': check --installed verifies all 83 bundled skills and still catches tampered bundled files, third-party pins and broken third-party refs', () => {
     const { env, paths, root } = machine('standalone-check-' + harness);
     const inst = install(REPO, ['--yes', '--harness', harness], env);
     expect(inst.status, inst.out).toBe(0);
 
-    // 1. Clean standalone install scans exact 84 bundled skills, 0 refused, 0 path warnings.
+    // 1. Clean standalone install scans exact 83 bundled skills, 0 refused, 0 path warnings.
     const clean = gskills(['check', '--installed', '--json'], env);
     expect(clean.status, clean.out).toBe(0);
     const cleanJson = JSON.parse(clean.stdout);
     expect(cleanJson.complete).toBe(true);
-    expect(cleanJson.skills).toHaveLength(84);
-    expect(cleanJson.loads).toBe(84);
-    expect(cleanJson.bundled).toBe(84);
+    expect(cleanJson.skills).toHaveLength(83);
+    expect(cleanJson.loads).toBe(83);
+    expect(cleanJson.bundled).toBe(83);
     expect(cleanJson.refused).toEqual([]);
     expect(cleanJson.skills.flatMap((s) => s.may_not_work)).toEqual([]);
     expect(cleanJson.skills.every((s) => s.bundled === true && s.harness === harness)).toBe(true);
@@ -173,8 +173,8 @@ for (const harness of ['claude-code', 'codex']) {
     const withThirdParty = gskills(['check', '--installed', '--json'], env);
     expect(withThirdParty.status, withThirdParty.out).toBe(4);
     const tpJson = JSON.parse(withThirdParty.stdout);
-    expect(tpJson.skills).toHaveLength(86);
-    expect(tpJson.bundled).toBe(84);
+    expect(tpJson.skills).toHaveLength(85);
+    expect(tpJson.bundled).toBe(83);
     expect(tpJson.refused).toEqual(['live-state-check']);
     const tpPin = tpJson.skills.find((s) => s.scope === 'personal' && s.name === 'live-state-check');
     expect(tpPin.bundled).toBeUndefined();
@@ -195,7 +195,7 @@ for (const harness of ['claude-code', 'codex']) {
     const tampered = gskills(['check', '--installed', '--json'], env);
     expect(tampered.status, tampered.out).toBe(4);
     const tamperedJson = JSON.parse(tampered.stdout);
-    expect(tamperedJson.bundled).toBe(83);
+    expect(tamperedJson.bundled).toBe(82);
     expect(tamperedJson.refused).toEqual([harness === 'claude-code' ? 'gsk:live-state-check' : 'live-state-check']);
     fs.writeFileSync(bundledLive, origLive);
 
@@ -207,7 +207,7 @@ for (const harness of ['claude-code', 'codex']) {
     const tamperedRef = gskills(['check', '--installed', '--json'], env);
     expect(tamperedRef.status, tamperedRef.out).toBe(0);
     const refJson = JSON.parse(tamperedRef.stdout);
-    expect(refJson.bundled).toBe(83);
+    expect(refJson.bundled).toBe(82);
     const qrSkill = refJson.skills.find((s) => s.name === 'qr-code');
     expect(qrSkill.bundled).toBeUndefined();
     expect(qrSkill.may_not_work.some((m) => m.target.endsWith('gone.md'))).toBe(true);
@@ -231,12 +231,12 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
 
   // Item #4: gskills sets separates catalog, installed, and available-after-link counts.
   const setsJson = JSON.parse(gskills(['sets', '--json'], env).stdout);
-  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 129, installed_skills: 84, available_after_link: 45 });
-  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 54, selected: true, installed_skills: 17, available_after_link: 37, installed: true });
+  expect(setsJson).toMatchObject({ profile: 'standalone', catalog_skills: 129, installed_skills: 83, available_after_link: 46 });
+  expect(setsJson.sets.find((s) => s.name === 'default')).toMatchObject({ skills: 54, selected: true, installed_skills: 16, available_after_link: 38, installed: true });
   expect(setsJson.sets.find((s) => s.name === 'comms')).toMatchObject({ skills: 2, selected: true, installed_skills: 0, available_after_link: 2, installed: false });
   expect(setsJson.sets.find((s) => s.name === 'meetings')).toMatchObject({ skills: 1, selected: true, installed_skills: 0, available_after_link: 1, installed: false });
   const setsText = gskills(['sets'], env).stdout;
-  expect(setsText).toContain('17 installed / 54 in set, 37 after link-brain');
+  expect(setsText).toContain('16 installed / 54 in set, 38 after link-brain');
 
   // Standalone credential readiness in gskills status --json and gskills doctor (secret-free, no export VAR=... traps).
   const canarySecret = ['standalone', 'secret', 'exa', 'canary', '9a8b7c'].join('-');
@@ -244,7 +244,7 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(statusMissing.status, statusMissing.out).toBe(0);
   const stMissingJson = JSON.parse(statusMissing.stdout);
   expect(stMissingJson.credentials.backend).toBe('env');
-  expect(stMissingJson.credentials.summary.total_installed).toBe(84);
+  expect(stMissingJson.credentials.summary.total_installed).toBe(83);
   expect(stMissingJson.credentials.summary.missing).toBeGreaterThan(0);
   const exaMissing = stMissingJson.credentials.skills.find((s) => s.skill === 'exa');
   expect(exaMissing).toMatchObject({ skill: 'exa', readiness: 'missing' });
@@ -264,11 +264,16 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(statusText.stdout).not.toMatch(/export\s+[A-Z0-9_]+=/);
   expect(statusText.stdout).not.toContain('gbrain creds set');
 
-  // any_of_min: 2 on hackathon-eval requires at least two distinct lab keys
+  // any_of_min: 2 on hackathon-eval requires at least two distinct lab keys, and text reports remaining deficit
   const oneLab = JSON.parse(gskills(['status', '--json'], { ...env, OPENAI_API_KEY: 'key-1' }).stdout);
   expect(oneLab.credentials.skills.find((s) => s.skill === 'hackathon-eval')?.readiness).toBe('missing');
+  const oneLabText = gskills(['status'], { ...env, OPENAI_API_KEY: 'key-1' }).stdout;
+  expect(oneLabText).toContain('hackathon-eval: missing 1 more of (');
   const twoLabs = JSON.parse(gskills(['status', '--json'], { ...env, OPENAI_API_KEY: 'key-1', ANTHROPIC_API_KEY: 'key-2' }).stdout);
   expect(twoLabs.credentials.skills.find((s) => s.skill === 'hackathon-eval')?.readiness).toBe('ready');
+  // video-clip has only optional OpenAI fallback (local Whisper is primary), screenshot-eval requires default vision role GEMINI_API_KEY
+  expect(oneLab.credentials.skills.find((s) => s.skill === 'video-clip')?.readiness).toBe('not_required');
+  expect(oneLab.credentials.skills.find((s) => s.skill === 'screenshot-eval')?.readiness).toBe('missing');
 
   // Corrupt SKILL.md frontmatter is counted as not_checked (never not_required)
   const exaMd = path.join(paths.skills, 'exa', 'SKILL.md');
@@ -276,6 +281,11 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   fs.writeFileSync(exaMd, '---\nname: exa\nbad: [unclosed\n---\n');
   const badFmStatus = JSON.parse(gskills(['status', '--json'], env).stdout);
   expect(badFmStatus.credentials.skills.find((s) => s.skill === 'exa')?.readiness).toBe('not_checked');
+  // Invalid credentials frontmatter is counted once as not checked, never double-counted as optional only
+  fs.writeFileSync(exaMd, '---\nname: exa\ndescription: Invalid credential kind test.\nmutating: false\ncredentials:\n  - provider: exa\n    kind: nope\n    scopes: [search:read]\n    mutating: false\n    offline_capable: true\n---\n');
+  const badCredText = gskills(['status'], env).stdout;
+  expect(badCredText).toContain('1 not checked');
+  expect(badCredText).not.toContain('optional only across 1');
   fs.writeFileSync(exaMd, origExaMd);
 
   const docRes = gskills(['doctor', '--json'], env);

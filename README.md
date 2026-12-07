@@ -1,6 +1,6 @@
 # gskills
 
-gskills is a curated catalog of **129 standard `SKILL.md` skills** that works with **any AI agent** — **84 standalone skills** (67 with no GBrain dependency and 17 brain-optional) with zero database or extra backend, and **45 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
+gskills is a curated catalog of **129 standard `SKILL.md` skills** that works with **any AI agent** — **83 standalone skills** (67 with no GBrain dependency and 16 brain-optional) with zero database or extra backend, and **46 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
 
 - **One-command installer:** **Claude Code**, **Codex**, **Grok Build**, **Muse Code**, and **OpenClaw**.
 - **Native git Skill Pack import:** **[QM](https://github.com/yc-software/qm)** (multiplayer agent harness for teams).
@@ -19,7 +19,7 @@ For installer harnesses, clone once (`git clone https://github.com/garrytan/gski
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse` *(add `--set <name>` to stay under Muse's 32 KB `skills_catalog` cap)* | **Level 0:** native local `gsk` plugin *(see [Muse Code](#muse-code))* |
 | **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` by default (never overwrites host skills; levels 1–3 via GBrain's OpenClaw resolver — see [OpenClaw](#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | **Admin UI → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm) for helper-script limits)* |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (84 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (83 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
 
 ## Install
 
@@ -43,11 +43,11 @@ Or target specific harnesses explicitly:
 
 - One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
 - [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
-- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 45 brain-required skills on Claude Code or Codex.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 46 brain-required skills on Claude Code or Codex.
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **84 standalone skills** (67 `brain_mode: "none"` + 17 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 84—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 45 brain-required skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **83 standalone skills** (67 `brain_mode: "none"` + 16 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 83—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 46 brain-required skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
@@ -110,7 +110,7 @@ Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so i
   ```
 - **Or paste this 1-line prompt into your agent:**
   > `Clone https://github.com/garrytan/gskills to ~/gskills and load its skills for this harness.`
-- **Standalone filtering & helper scripts:** `~/gskills/skills` holds all 129 skills—check [`brain-modes.json`](brain-modes.json) (`"brain_mode": "none"` or `"optional"`) to pick only the 84 standalone skills when GBrain isn't installed. Helper scripts require **Node.js 20.11+** and expect to run from the `~/gskills` root (with `~/gskills/lib/` sitting next to `~/gskills/skills/`). Symlinking `~/gskills/skills/<name>` preserves `../../../lib/` imports used by shared-helper scripts; plain-copying a single skill folder works for instruction-only skills (and self-contained scripts), not scripts that import `../../../lib/`.
+- **Standalone filtering & helper scripts:** `~/gskills/skills` holds all 129 skills—check [`brain-modes.json`](brain-modes.json) (`"brain_mode": "none"` or `"optional"`) to pick only the 83 standalone skills when GBrain isn't installed. Helper scripts require **Node.js 20.11+** and expect to run from the `~/gskills` root (with `~/gskills/lib/` sitting next to `~/gskills/skills/`). Symlinking `~/gskills/skills/<name>` preserves `../../../lib/` imports used by shared-helper scripts; plain-copying a single skill folder works for instruction-only skills (and self-contained scripts), not scripts that import `../../../lib/`.
 - **Embed per-turn routing in a custom harness:** Use [`@gskills/core`](packages/core/README.md) (`buildSkillIndex` + `resolveSkills(..., { offline: true })`, or the zero-install copy distribution under `lib/core/`) to rank skills locally per turn with no database.
 
 ## Supported harnesses (verified status)
@@ -163,7 +163,7 @@ Start a new session in your harness (skills load at session start), then verify 
    gskills doctor               # confirms installed files and plugin bundles match the sealed receipt
    gskills sets                 # shows installed vs. catalog and available-after-link counts
    gskills status               # shows installed sets, harnesses, and credential readiness
-   gskills check --installed    # verifies all 84 bundled skills across installed harness roots
+   gskills check --installed    # verifies all 83 bundled skills across installed harness roots
    ```
 4. **Stop or uninstall:**
    ```bash

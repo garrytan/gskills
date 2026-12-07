@@ -40,7 +40,7 @@
       "brain_mode": "required"
     },
     "book-mirror-synthesis": {
-      "brain_mode": "optional"
+      "brain_mode": "required"
     },
     "brain-enrichment-pipeline": {
       "brain_mode": "required"

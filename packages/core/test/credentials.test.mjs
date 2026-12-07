@@ -333,7 +333,17 @@ test('CompositeCredentialProvider routes direct creds to env and gbrain_connecto
         stdout: JSON.stringify({
           ok: true,
           authoritative: true,
-          credentials: { 'google:default': { id: 'google:default', provider: 'google', readiness: 'ready', grant_generation: 2 } },
+          credentials: {
+            'google:default': {
+              id: 'google:default',
+              provider: 'google',
+              kind: 'oauth2',
+              scopes: ['calendar:readonly'],
+              mutating: false,
+              readiness: 'ready',
+              grant_generation: 2,
+            },
+          },
         }),
         stderr: '',
       }),
@@ -450,4 +460,123 @@ test('extractFrontmatter and parseSkillDoc parse credentials, mutating, pin-line
   assert.equal(doc.credentials?.[0].provider, 'exa');
   assert.equal(doc.credentials?.[0].offline_capable, true);
   assert.equal(doc.description, 'A multi-line folded description for testing.');
+
+  // YAML limit/alias error fails closed on modelInvocable & eligible (never exposes disabled skill)
+  const anchoredDisabled = [
+    '---',
+    'name: anchored-disabled',
+    'description: Disabled skill using YAML anchor.',
+    'disable-model-invocation: true',
+    'eligible: false',
+    'meta: &m [1, 2]',
+    'copy: *m',
+    '---',
+    'Body',
+  ].join('\n');
+  const blockedDoc = parseSkillDoc(anchoredDisabled);
+  assert.equal(blockedDoc.modelInvocable, false);
+  assert.equal(blockedDoc.eligible, false);
+
+  // Invalid credentials entry is NOT silently dropped; surfaces credentialsProblems instead of partial credentials
+  const badCredDoc = parseSkillDoc([
+    '---',
+    'name: partial-cred',
+    'description: Skill with one valid and one broken credential entry.',
+    'credentials:',
+    '  - provider: exa',
+    '    kind: api_key',
+    '    scopes: [search:read]',
+    '    mutating: false',
+    '    offline_capable: true',
+    '    env_fallback: EXA_API_KEY',
+    '  - provider: openai',
+    '    kind: apikey',
+    '    scopes: [models:invoke]',
+    '    mutating: false',
+    '    offline_capable: false',
+    '    env_fallback: OPENAI_API_KEY',
+    '---',
+    'Body',
+  ].join('\n'));
+  assert.equal(badCredDoc.credentials, undefined);
+  assert.ok(badCredDoc.credentialsProblems && badCredDoc.credentialsProblems.length > 0);
+});
+
+test('strict validation never echoes unknown secret key, checks duplicate providers, and providers reject secret env_fallback & incomplete grants', async () => {
+  const secretKey = ['sk', 'proj', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'].join('-');
+  const unknownKeyRes = parseCredentialRequirements(
+    [{ provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, env_fallback: 'EXA_API_KEY', [secretKey]: 1 }],
+    { strict: true },
+  );
+  assert.ok(unknownKeyRes.problems.length > 0);
+  assert.equal(unknownKeyRes.problems.join(' ').includes(secretKey), false);
+
+  // Duplicate provider in any_of_group rejected by shared parser AND deduped in aggregateReadiness
+  const dupGroup = parseCredentialRequirements(
+    [
+      { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+      { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+    ],
+    { strict: true },
+  );
+  assert.ok(dupGroup.problems.some((p) => p.includes('duplicate provider')));
+  const dupReport = await new EnvCredentialProvider({ env: { OPENAI_API_KEY: 'k1' } }).checkReadiness([
+    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
+  ]);
+  assert.equal(dupReport.readiness, 'missing');
+
+  // Direct JS caller passing raw secret in env_fallback or missing scopes throws CredentialError without echoing secret
+  const envProv = new EnvCredentialProvider({ env: {} });
+  await assert.rejects(
+    envProv.checkReadiness([
+      { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, env_fallback: secretKey },
+    ]),
+    (err) => err instanceof CredentialError && !err.message.includes(secretKey),
+  );
+  await assert.rejects(
+    envProv.checkReadiness([
+      { provider: 'exa', kind: 'api_key', scopes: undefined, mutating: false, offline_capable: true, env_fallback: 'EXA_API_KEY' },
+    ]),
+    (err) => err instanceof CredentialError && err.code === 'credential_invalid_requirement',
+  );
+
+  // GBrainCliCredentialProvider: incomplete grant metadata fails closed (not_checked, authoritative: false, never fabricates write scopes)
+  const incompleteProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: { 'google:default': { id: 'google:default', provider: 'google', readiness: 'ready' } },
+      }),
+      stderr: '',
+    }),
+  });
+  const incRes = await incompleteProv.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['calendar:write'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(incRes.authoritative, false);
+  assert.equal(incRes.readiness, 'not_checked');
+  assert.equal(incRes.items[0].readiness, 'not_checked');
+  assert.equal(incRes.items[0].mutating, false);
+  assert.deepEqual(incRes.items[0].scopes, []);
+
+  // GBrainCliCredentialProvider: opaque grant id matches requested account via entry.account
+  const opaqueAcctProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          grant_7f3a: { id: 'grant_7f3a', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, readiness: 'ready' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const acctRes = await opaqueAcctProv.checkReadiness(
+    [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { accountByProvider: { google: 'work' } },
+  );
+  assert.equal(acctRes.readiness, 'ready');
+  assert.equal(acctRes.items[0].grant_id, 'grant_7f3a');
+  assert.equal(acctRes.items[0].account, 'work');
 });

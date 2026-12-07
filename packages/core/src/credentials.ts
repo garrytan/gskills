@@ -218,7 +218,7 @@ export function parseCredentialRequirements(
     if (opts.strict) {
       for (const k of Object.keys(entry)) {
         if (!ALLOWED_CRED_KEYS.has(k)) {
-          problems.push(`${label} has unknown key ${JSON.stringify(k)}`);
+          problems.push(`${label} has an unexpected key`);
         }
       }
     }
@@ -377,7 +377,7 @@ export function parseCredentialRequirements(
     });
   });
 
-  // Validate group-wide any_of_min consistency and bounds.
+  // Validate group-wide provider uniqueness, optional consistency, and any_of_min bounds.
   const groupMembers = new Map<string, CredentialRequirement[]>();
   for (const c of credentials) {
     if (!c.any_of_group) continue;
@@ -386,14 +386,28 @@ export function parseCredentialRequirements(
     groupMembers.set(c.any_of_group, list);
   }
   for (const [group, members] of groupMembers.entries()) {
+    const seenProviders = new Set<string>();
+    for (const m of members) {
+      if (seenProviders.has(m.provider)) {
+        problems.push(
+          `credentials any_of_group ${JSON.stringify(group)} lists duplicate provider ${JSON.stringify(m.provider)}`,
+        );
+      }
+      seenProviders.add(m.provider);
+    }
     const mins = new Set(members.map((m) => m.any_of_min ?? 1));
     if (mins.size > 1) {
       problems.push(`credentials any_of_group ${JSON.stringify(group)} has conflicting any_of_min values`);
     }
+    const requiredDistinct = new Set(members.filter((m) => !m.optional).map((m) => m.provider));
     const maxMin = Math.max(...mins);
-    if (maxMin > members.length) {
+    if (members.some((m) => m.optional) && members.some((m) => !m.optional)) {
+      problems.push(`credentials any_of_group ${JSON.stringify(group)} cannot mix optional and required providers`);
+    }
+    const effectiveSize = requiredDistinct.size > 0 ? requiredDistinct.size : seenProviders.size;
+    if (maxMin > effectiveSize) {
       problems.push(
-        `credentials any_of_group ${JSON.stringify(group)} requires any_of_min=${maxMin} but only declares ${members.length} provider(s)`,
+        `credentials any_of_group ${JSON.stringify(group)} requires any_of_min=${maxMin} but only declares ${effectiveSize} distinct provider(s)`,
       );
     }
   }
@@ -430,10 +444,14 @@ function worstRequiredState(states: readonly ReadinessState[]): ReadinessState {
   return 'not_required';
 }
 
-function groupState(states: readonly ReadinessState[], minReady: number): ReadinessState {
-  const readyCount = states.filter((s) => s === 'ready').length;
-  if (readyCount >= minReady) return 'ready';
-  const nonReady = states.filter((s) => s !== 'ready');
+function groupState(items: readonly CredentialGrantReadiness[], minReady: number): ReadinessState {
+  const readyProviders = new Set<string>();
+  const nonReady: ReadinessState[] = [];
+  for (const item of items) {
+    if (item.readiness === 'ready') readyProviders.add(item.provider);
+    else nonReady.push(item.readiness);
+  }
+  if (readyProviders.size >= minReady) return 'ready';
   if (nonReady.includes('expired')) return 'expired';
   if (nonReady.includes('backend_unavailable')) return 'backend_unavailable';
   if (nonReady.includes('not_checked')) return 'not_checked';
@@ -442,17 +460,18 @@ function groupState(states: readonly ReadinessState[], minReady: number): Readin
 
 /**
  * Aggregate per-requirement readiness items into one skill-level ReadinessState,
- * respecting `optional` items, `any_of_group` alternatives, and `any_of_min` thresholds.
+ * respecting `optional` items, `any_of_group` alternatives, and `any_of_min` thresholds
+ * counted across distinct providers.
  */
 export function aggregateReadiness(items: readonly CredentialGrantReadiness[]): ReadinessState {
   const required = items.filter((item) => !item.optional);
   if (required.length === 0) return 'not_required';
   const units: ReadinessState[] = [];
-  const groups = new Map<string, { states: ReadinessState[]; min: number }>();
+  const groups = new Map<string, { items: CredentialGrantReadiness[]; min: number }>();
   for (const item of required) {
     if (item.any_of_group) {
-      const entry = groups.get(item.any_of_group) ?? { states: [], min: 1 };
-      entry.states.push(item.readiness);
+      const entry = groups.get(item.any_of_group) ?? { items: [], min: 1 };
+      entry.items.push(item);
       if (typeof item.any_of_min === 'number' && Number.isInteger(item.any_of_min) && item.any_of_min > entry.min) {
         entry.min = item.any_of_min;
       }
@@ -461,8 +480,8 @@ export function aggregateReadiness(items: readonly CredentialGrantReadiness[]): 
       units.push(item.readiness);
     }
   }
-  for (const { states, min } of groups.values()) {
-    units.push(groupState(states, min));
+  for (const { items: groupItems, min } of groups.values()) {
+    units.push(groupState(groupItems, min));
   }
   return worstRequiredState(units);
 }
@@ -492,7 +511,7 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
   }
   for (let i = 0; i < reqs.length; i++) {
     const r = reqs[i]!;
-    if (!r || typeof r.provider !== 'string' || !PROVIDER_SLUG_RE.test(r.provider)) {
+    if (!r || typeof r.provider !== 'string' || !PROVIDER_SLUG_RE.test(r.provider) || looksLikeSecret(r.provider)) {
       throw new CredentialError(
         'credential_invalid_requirement',
         `Invalid credential provider at index ${i}.`,
@@ -507,6 +526,62 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
         { suggestion: 'Use one of: oauth2, bearer, api_key.' },
         { provider: r.provider },
       );
+    }
+    if (
+      !Array.isArray(r.scopes) ||
+      r.scopes.length === 0 ||
+      r.scopes.some((s: unknown) => typeof s !== 'string' || !s.trim() || looksLikeSecret(s))
+    ) {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid credential scopes for provider ${r.provider}.`,
+        { suggestion: 'Pass a non-empty list of non-secret scope strings.' },
+        { provider: r.provider },
+      );
+    }
+    if (r.via !== undefined && !VALID_VIAS.has(r.via)) {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid credential delivery mode for provider ${r.provider}.`,
+        { suggestion: 'Use one of: direct, env, gbrain_connector, cli_auth.' },
+        { provider: r.provider },
+      );
+    }
+    if (
+      r.any_of_group !== undefined &&
+      (typeof r.any_of_group !== 'string' || !PROVIDER_SLUG_RE.test(r.any_of_group) || looksLikeSecret(r.any_of_group))
+    ) {
+      throw new CredentialError(
+        'credential_invalid_requirement',
+        `Invalid any_of_group for provider ${r.provider}.`,
+        { suggestion: 'Use a lowercase slug matching /^[a-z][a-z0-9_-]{0,47}$/.' },
+        { provider: r.provider },
+      );
+    }
+    if (r.any_of_min !== undefined) {
+      if (typeof r.any_of_min !== 'number' || !Number.isInteger(r.any_of_min) || r.any_of_min < 1 || !r.any_of_group) {
+        throw new CredentialError(
+          'credential_invalid_requirement',
+          `Invalid any_of_min for provider ${r.provider}.`,
+          { suggestion: 'Set any_of_min to a positive integer alongside any_of_group.' },
+          { provider: r.provider },
+        );
+      }
+    }
+    if (r.env_fallback !== undefined && r.env_fallback !== null) {
+      const vars = typeof r.env_fallback === 'string' ? [r.env_fallback] : Array.isArray(r.env_fallback) ? r.env_fallback : null;
+      if (
+        !vars ||
+        vars.length === 0 ||
+        vars.some((v: unknown) => typeof v !== 'string' || !ENV_VAR_NAME_RE.test(v) || looksLikeSecret(v))
+      ) {
+        throw new CredentialError(
+          'credential_invalid_requirement',
+          `Invalid env_fallback variable name for provider ${r.provider}.`,
+          { suggestion: 'Pass uppercase environment variable names (never raw secret values) in env_fallback.' },
+          { provider: r.provider },
+        );
+      }
     }
   }
 }
@@ -844,38 +919,62 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         ? payload.checked_at
         : checkedAt;
 
-    const grantCompatibilityFix = (
+    const evaluateGrant = (
       entry: GBrainCredsStatusEntry,
       req: CredentialRequirement,
-    ): string | null => {
-      if (entry.kind !== undefined && entry.kind !== req.kind) {
-        return `Configure a ${req.kind} credential for ${req.provider} in GBrain (found ${entry.kind}).`;
+    ): { status: 'ok' } | { status: 'incomplete'; fix: string } | { status: 'mismatch'; fix: string } => {
+      if (entry.kind === undefined || entry.scopes === undefined || (req.mutating && entry.mutating === undefined)) {
+        return {
+          status: 'incomplete',
+          fix: `Upgrade GBrain so creds status --json attests kind, scopes, and mutating for ${req.provider}.`,
+        };
+      }
+      if (entry.kind !== req.kind) {
+        return {
+          status: 'mismatch',
+          fix: `Configure a ${req.kind} credential for ${req.provider} in GBrain (found ${entry.kind}).`,
+        };
       }
       if (req.mutating && entry.mutating === false) {
-        return `Configure a mutating credential for ${req.provider} in GBrain (current grant is read-only).`;
+        return {
+          status: 'mismatch',
+          fix: `Configure a mutating credential for ${req.provider} in GBrain (current grant is read-only).`,
+        };
       }
-      if (req.scopes.length > 0 && entry.scopes !== undefined) {
+      if (req.scopes.length > 0) {
         const granted = new Set(entry.scopes);
         if (!granted.has('*')) {
           const missingScopes = req.scopes.filter((s) => !granted.has(s));
           if (missingScopes.length > 0) {
-            return `Grant required scope(s) (${missingScopes.join(', ')}) for ${req.provider} in GBrain.`;
+            return {
+              status: 'mismatch',
+              fix: `Grant required scope(s) (${missingScopes.join(', ')}) for ${req.provider} in GBrain.`,
+            };
           }
         }
       }
-      return null;
+      return { status: 'ok' };
     };
 
+    let allAuthoritative = true;
     const items: CredentialGrantReadiness[] = reqs.map((req) => {
       const requestedAccount = ctx?.accountByProvider?.[req.provider];
       const account = accountFor(req, ctx);
       const exactId = `${req.provider}:${account}`;
       const exactCandidate = byId.get(exactId);
       let matched = exactCandidate && exactCandidate.provider === req.provider ? exactCandidate : undefined;
+      if (!matched && requestedAccount) {
+        const acctMatches = (byProvider.get(req.provider) ?? []).filter((m) => m.account === account);
+        matched =
+          acctMatches.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
+          acctMatches.find((m) => m.readiness === 'ready') ??
+          acctMatches.find((m) => m.readiness === 'expired') ??
+          acctMatches[0];
+      }
       if (!matched && !requestedAccount) {
         const providerMatches = byProvider.get(req.provider) ?? [];
         matched =
-          providerMatches.find((m) => m.readiness === 'ready' && grantCompatibilityFix(m, req) === null) ??
+          providerMatches.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
           providerMatches.find((m) => m.readiness === 'ready') ??
           providerMatches.find((m) => m.readiness === 'expired') ??
           providerMatches[0];
@@ -885,19 +984,30 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         matched?.account ?? (matched?.id.includes(':') ? matched.id.split(':').slice(1).join(':') : account);
       const grantId = matched?.id ?? exactId;
       let readiness: ReadinessState = matched?.readiness ?? 'missing';
-      let mismatchFix: string | null = null;
+      let itemFix: string | null = null;
+      let itemCause: string | undefined;
       if (matched && readiness === 'ready') {
-        mismatchFix = grantCompatibilityFix(matched, req);
-        if (mismatchFix) readiness = 'missing';
+        const check = evaluateGrant(matched, req);
+        if (check.status === 'incomplete') {
+          readiness = 'not_checked';
+          itemFix = check.fix;
+          itemCause = 'grant metadata incomplete';
+          allAuthoritative = false;
+        } else if (check.status === 'mismatch') {
+          readiness = 'missing';
+          itemFix = check.fix;
+        }
       }
       const location: CredentialLocation = readiness === 'ready' ? 'gateway' : 'none';
+      const attestedScopes = matched?.scopes ? [...matched.scopes] : [];
+      const attestedMutating = matched?.mutating ?? false;
       return {
         grant_id: grantId,
         provider: req.provider,
         account: resolvedAccount || account,
         kind: matched?.kind ?? req.kind,
-        scopes: matched?.scopes ? [...matched.scopes] : [...req.scopes],
-        mutating: matched?.mutating ?? Boolean(req.mutating),
+        scopes: matched ? attestedScopes : [...req.scopes],
+        mutating: matched ? attestedMutating : Boolean(req.mutating),
         offline_capable: matched?.offline_capable ?? Boolean(req.offline_capable),
         optional: Boolean(req.optional),
         via: req.via ?? 'direct',
@@ -907,11 +1017,12 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         location,
         checked_at: reportTime,
         ...(matched?.grant_generation !== undefined ? { grant_generation: matched.grant_generation } : {}),
+        ...(itemCause ? { cause: itemCause } : {}),
         ...(readiness === 'ready'
           ? {}
           : {
               fix:
-                mismatchFix ??
+                itemFix ??
                 (readiness === 'expired'
                   ? `Refresh the ${req.provider} credential in GBrain.`
                   : `Configure the ${req.provider} credential in GBrain (backend: gbrain-cli).`),
@@ -922,10 +1033,11 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
     return {
       contract_version: CREDENTIALS_CONTRACT_VERSION,
       provider_name: this.name,
-      authoritative: true,
+      authoritative: allAuthoritative,
       readiness: aggregateReadiness(items),
       checked_at: reportTime,
       items,
+      ...(allAuthoritative ? {} : { cause: 'gbrain creds status omitted required capability metadata' }),
     };
   }
 }

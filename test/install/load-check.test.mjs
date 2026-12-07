@@ -54,7 +54,7 @@ describe('what Claude Code would run', () => {
 
 describe('frontmatter', () => {
   const refusedKeys = Object.entries(KEYS).filter(([k, d]) => d.claude === 'refused' && k !== 'allowed-tools').map(([k]) => k);
-  test('bundled: true with root dir still warns on explicit broken links', async () => {
+  test('bundled: true with root skill dir still warns on explicit broken links', async () => {
     const dir = testDir('bundled-root-broken-ref');
     fs.writeFileSync(path.join(dir, 'SKILL.md'), FM() + 'See [missing](./missing.md).\n');
     const res = await reviewFolder(dir, { bundled: true });

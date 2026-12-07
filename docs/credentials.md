@@ -26,7 +26,7 @@ Every skill in `skills/*/SKILL.md` must declare a boolean `mutating:` field (whe
 | `via` | string | no (default `direct`) | How the credential is supplied: `direct` (or `env`) for an environment variable or host vault, `cli_auth` for CLI sign-in such as `gh auth`, or `gbrain_connector` for a linked GBrain connector. |
 | `any_of_group` | string | no | Group name for alternative providers. Readiness is satisfied when at least `any_of_min` (default `1`) members of the group are `ready` (for example, `transcribe` accepts `assemblyai`, `deepgram`, or `groq`). |
 | `any_of_min` | integer | no (default `1`) | Optional minimum number of distinct `ready` providers required within an `any_of_group` (for example, `2` on cross-lab panels such as `hackathon-eval` and `cross-modal-eval`). Requires `any_of_group`. |
-| `env_fallback` | string \| null | conditional | Environment variable name checked by `EnvCredentialProvider`, or `null` when no env var applies (required for `via: gbrain_connector`). May be omitted **only** when the skill has a single provider and a single non-config secret var in `env:`; multi-provider skills must declare `env_fallback` explicitly on every entry. |
+| `env_fallback` | string \| null | conditional | Environment variable name checked by `EnvCredentialProvider`, or `null` when no env var applies (required for `via: gbrain_connector`). May be omitted **only** when the skill has a single provider and a single entry in `env:`; skills with multiple providers or multiple `env:` entries must declare `env_fallback` explicitly on every entry. |
 
 ### Copy-paste examples
 
@@ -125,10 +125,10 @@ credentials:
 Whether a skill installs without a linked GBrain lives solely in [`brain-modes.json`](../brain-modes.json) (never in `SKILL.md`):
 
 - `"none"` (67 skills): never calls GBrain; installs standalone.
-- `"optional"` (17 skills): runs standalone without GBrain and automatically enriches or files results when a linked GBrain is present; installs standalone.
-- `"required"` (45 skills): depends on a linked GBrain database or connector; unlocks when you run `gskills link-brain`.
+- `"optional"` (16 skills): runs standalone without GBrain and automatically enriches or files results when a linked GBrain is present; installs standalone.
+- `"required"` (46 skills): depends on a linked GBrain database or connector; unlocks when you run `gskills link-brain`.
 
-Together, **84 of 129 skills** work standalone out of the box.
+Together, **83 of 129 skills** work standalone out of the box.
 
 ## Static validation and load checks
 
@@ -136,7 +136,7 @@ Run `node tools/check/run.mjs` to verify:
 
 - Every skill has a boolean `mutating:` field.
 - Every `credentials:` entry matches the schema above and contains no secret-looking literal tokens (such as vendor-prefixed API keys, personal access tokens, private key headers, or high-entropy bearer strings).
-- Every secret-class environment variable listed in `env:` maps to a matching `credentials:` entry (excluding non-secret config/path variables such as `GSKILLS_*`, `BRAIN_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `RESTIC_*`).
+- Every secret-class environment variable listed in `env:` (names matching `API_KEY`, `KEY`, `KEY_ID`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, or `CREDENTIALS`) maps to a matching `credentials:` entry; non-secret config/path variables such as `BRAIN_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `RESTIC_REPOSITORY`, `RESTIC_REPOSITORY_FILE`, `RESTIC_CACHE_DIR`, and non-secret `GSKILLS_*` settings are excluded.
 - `brain-modes.json` covers every skill and stays consistent with skill-body GBrain usage.
 - `lib/load-check.mjs` accepts `credentials` as a `gskills` inert frontmatter key (`KEYS_VERSION: 2026-12-07`) so `gskills check`, `gskills follow`, and `gskills mine lint` load credential-annotated skills cleanly.
 

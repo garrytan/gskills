@@ -12,6 +12,7 @@ import { CORE_SCHEMA } from 'js-yaml';
 import {
   loadBoundedYaml,
   MAX_YAML_FRONTMATTER_BYTES,
+  YamlLimitError,
   type LoadBoundedYamlOptions,
 } from '../util/bounded-yaml.js';
 import {
@@ -57,6 +58,7 @@ export interface SkillDoc {
   proactive?: string;
   env?: string[];
   credentials?: CredentialRequirement[];
+  credentialsProblems?: string[];
   body: string;
 }
 
@@ -177,6 +179,8 @@ export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions =
 }
 
 const DEPRECATED_LINE = /^deprecated:\s*["']?true["']?\s*(?:#.*)?$/im;
+const DISABLE_MODEL_INVOCATION_LINE = /^\s*["']?disable-model-invocation["']?\s*:\s*["']?true["']?\s*(?:#.*)?$/im;
+const INELIGIBLE_LINE = /^\s*["']?eligible["']?\s*:\s*["']?false["']?\s*(?:#.*)?$/im;
 
 /** `deprecated: true` (or the string "true"); fails closed on a `deprecated: true` line when the front matter does not parse. The trigger index reads it through this too. */
 export const isDeprecated = (fm: Record<string, unknown> | null, raw: string): boolean => fm ? fm.deprecated === true || fm.deprecated === 'true' : DEPRECATED_LINE.test(raw);
@@ -208,8 +212,18 @@ function stringList(v: unknown): string[] {
 export function parseSkillDoc(input: string): SkillDoc {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const m = /^---\n([\s\S]*?)\n---/.exec(text);
-  const raw = m ? m[1] : '';
-  const fm = m ? yamlFields(raw) : null;
+  const raw = m ? m[1]! : '';
+  let fm: Record<string, unknown> | null = null;
+  let fmRejectedByLimit = false;
+  if (m) {
+    try {
+      const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true });
+      fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    } catch (err) {
+      fm = null;
+      if (err instanceof YamlLimitError) fmRejectedByLimit = true;
+    }
+  }
   const bodyText = m ? text.slice(m[0].length) : text;
   const yamlDescription = fm && typeof fm.description === 'string' ? cleanText(fm.description) : '';
   const description = yamlDescription || cleanText(oneLineDescription(raw, bodyText.replace(/^\n/, '')));
@@ -225,14 +239,29 @@ export function parseSkillDoc(input: string): SkillDoc {
   const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
   const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
   const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
-  const credentials = fm ? parseCredentialRequirements(fm.credentials, { skillEnv: env }).credentials : [];
+  const parsedCreds =
+    fm && fm.credentials !== undefined && fm.credentials !== null
+      ? parseCredentialRequirements(fm.credentials, { skillEnv: env })
+      : { credentials: [], problems: [] };
+  const credentials = parsedCreds.problems.length === 0 ? parsedCreds.credentials : [];
+  const credentialsProblems = parsedCreds.problems;
+  const modelInvocable = fmRejectedByLimit
+    ? false
+    : fm
+      ? !(fm['disable-model-invocation'] === true || fm['disable-model-invocation'] === 'true')
+      : !(m && DISABLE_MODEL_INVOCATION_LINE.test(raw));
+  const eligible = fmRejectedByLimit
+    ? false
+    : fm
+      ? !(fm.eligible === false || fm.eligible === 'false')
+      : !(m && INELIGIBLE_LINE.test(raw));
   return {
     name: fm && (typeof fm.name === 'string' || typeof fm.name === 'number') ? cleanText(fm.name) || undefined : undefined,
     description,
     ...(whenToUse ? { whenToUse } : {}),
     triggers: fm ? stringList(fm.triggers) : [],
-    modelInvocable: !(fm && (fm['disable-model-invocation'] === true || fm['disable-model-invocation'] === 'true')),
-    eligible: !(fm && (fm.eligible === false || fm.eligible === 'false')),
+    modelInvocable,
+    eligible,
     deprecated: isDeprecated(fm, raw),
     ...(replacedBy ? { replacedBy } : {}),
     ...(ownerOnly(text, m ? raw : null, fm) ? { audience: 'owner' as const } : {}),
@@ -242,6 +271,7 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(proactive ? { proactive } : {}),
     ...(env.length ? { env } : {}),
     ...(credentials.length ? { credentials } : {}),
+    ...(credentialsProblems.length ? { credentialsProblems } : {}),
     body: boundBody(text),
   };
 }
