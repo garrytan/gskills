@@ -5,7 +5,7 @@
 - **Lane A, trending and velocity:** GitHub trending pages (7 and 30 days)
   plus `is:public created:>` and `pushed:>` searches sorted by stars.
 - **Lane B, small and rigorous:** `is:public stars:20..200 pushed:>(30 days)`
-  plus your profile terms, then one tree read per candidate (budgeted by
+  plus your profile terms, then a commit lookup and a pinned tree read per candidate (budgeted by
   `--max-api-calls`, default 180) to score eval, benchmark, CI and test
   files. Lane B is ranked by that artifact score and recency, never by stars,
   and gets a target share of the shortlist (`--lane-b-min-share`, default
@@ -67,7 +67,7 @@ trap release ERR
 node "$R" baseline --repo "$HOME/code/example-repo" --target example-target --check-remote --out "$WORK/baseline.json"
 node "$R" discover --terms "agent eval harness" --out "$WORK/candidates.json" || test $? -eq 4
 node "$R" delta --target example-target --candidates "$WORK/candidates.json" --baseline "$WORK/baseline.json" --state-dir "$STATE" --out "$WORK/plan.json"
-if node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).audit_queue.length ? 1 : 0)' "$WORK/plan.json"; then
+if node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(p.coverage_status === "complete" && p.audit_queue.length === 0 ? 0 : 1)' "$WORK/plan.json"; then
   release
   exit 0
 fi
@@ -76,6 +76,8 @@ fi
 
 3. `automate-workflow` can wrap the whole run as its own skill with a
    draft-first delivery stage if you want it end to end.
+
+An empty queue with partial coverage still needs a report; it is not a successful no-work run. Inspect each queued revision with `inspect <repo> --sha <queued-sha>` when pinned. Use repeatable `--read-path` flags to include the implementation files behind each claim. Weekly and monthly trending are on by default; set `--trending=false` for a search-only profile.
 
 The agent then audits the queue, renews the lease on long runs, finishes
 with `render`, `validate-report` and `deliver --token-file "$WORK/lock.token"`,

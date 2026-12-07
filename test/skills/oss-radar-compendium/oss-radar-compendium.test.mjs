@@ -13,7 +13,7 @@ import { parseRows } from '../../../bench/lib/rows.ts';
 import {
   captureBaseline, classifySpdx, computeDelta, deliver, discoverMerge, dispositionUpsert, factsFromInventory, failureFacts,
   isoWeek, loadDemoFixture, lockAcquire, lockRelease, lockRenew, lockStatus, parseTrending, POLICIES_FOR_RISK, readJsonl,
-  renderReport, runCli, sanitizeInline, statePaths, validateReport, validateWorker,
+  renderReport, runCli, runDemo, parseArgv, inspectOnline, sanitizeInline, statePaths, validateReport, validateWorker,
 } from '../../../skills/oss-radar-compendium/scripts/radar.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -30,9 +30,9 @@ const HYPE = 'example-org/hype-prompt-pack';
 const KIT = 'example-org/agent-prompt-kit';
 const HASH = 'example-org/fast-hash-embed';
 const codes = (v) => v.map((x) => x.code);
-const planFor = (workers, extra = {}) => ({ audit_queue: workers.map((w) => ({ repo: w.repo, lane: w.lane })), unchanged: [], suppressed: [], coverage_status: 'complete', lane_b_shortfall: 0, ...extra });
+const planFor = (workers, extra = {}) => ({ target: fx().target, baseline_fingerprint: null, profile_hash: null, audit_queue: workers.map((w) => ({ repo: w.repo, lane: w.lane })), unchanged: [], suppressed: [], coverage_status: 'complete', lane_b_shortfall: 0, ...extra });
 const gitc = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Radar Test', '-c', 'user.email=radar@example.com', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-const cli = (...argv) => runCli(argv);
+const cli = (...argv) => runCli(argv[0] === 'discover' ? [...argv, '--trending=false'] : argv);
 const writeJson = (file, v) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(v, null, 2)); return file; };
 
 function stubGh(dir, cfg) {
@@ -173,7 +173,8 @@ describe('oss-radar-compendium: worker validation', () => {
     expect(codes(validateWorker(p1Injected, m.get(KIT)))).toContain('W_INJECTION_RANK');
     const failed = failureFacts(GEM, 'timed_out', { attempt_id: 't1' });
     expect(codes(validateWorker(worker(GEM), failed))).toEqual(expect.arrayContaining(['W_UNAUDITED_REQUIRED', 'W_TIER_ON_FAILED']));
-    expect(validateWorker({ ...worker(GEM), verdict: 'Unaudited', evals: { tier: null }, access_status: 'timed_out', skip_reason: null }, failed)).toEqual([]);
+    const unavailable = { ...worker(GEM), verdict: 'Unaudited', evals: { tier: null }, access_status: 'timed_out', skip_reason: null, sha: null, links: [], evidence: { author_reported: [], source_inspected: [], independently_reproduced: 'none' }, license_spdx: null, ip_risk: 'unknown', ip_policy: 'do-not-copy' };
+    expect(validateWorker(unavailable, failed)).toEqual([]);
     expect(codes(validateWorker(worker(GEM), m.get(GEM), { baseline: { dirty: true } }))).toContain('W_DIRTY_BASELINE');
   });
 
@@ -428,7 +429,7 @@ describe('oss-radar-compendium: delta, dispositions and state', () => {
 
   test('dispositions are per target and suppress ideas until a reopen trigger matches', () => {
     const state = path.join(testDir('radar-disp'), 'state');
-    dispositionUpsert({ stateDir: state, target: 'alpha', row: { repo: GEM, idea_slug: 'held-out-rerank-benchmark', status: 'adopted', reopen_trigger: 'evals/' } });
+    dispositionUpsert({ stateDir: state, target: 'alpha', row: { repo: GEM, idea_slug: 'held-out-rerank-benchmark', status: 'adopted', reopen_trigger: 'evals/', last_reviewed_sha: 'a'.repeat(40) } });
     const cands = { candidates: [{ repo: GEM, sha: 'a'.repeat(40) }] };
     expect(computeDelta({ stateDir: state, target: 'alpha', candidates: cands, baseline }).suppressed.length).toBe(1);
     expect(computeDelta({ stateDir: state, target: 'beta', candidates: cands, baseline }).audit_queue.length).toBe(1);
@@ -842,12 +843,13 @@ fs.writeFileSync(p.ledger, JSON.stringify({ schema_version: 1, target: 'alpha', 
     const f = fx();
     const a = worker(GEM, f);
     const b = worker(HASH, f);
-    const baseline = { baseline_fingerprint: 'fp1' };
+    const baseline = { target: f.target, baseline_fingerprint: 'fp1' };
     const k1 = { ...deliveryKit(dir, { workers: [a, b] }), baseline };
     const { token } = lockAcquire({ stateDir: k1.stateDir, target: k1.target });
+    k1.plan.baseline_fingerprint = 'fp1';
     deliver({ ...k1, token });
     const next = { ...k1, date: '2026-01-13' };
-    const plan = { ...planFor([b]), unchanged: [{ repo: GEM, sha: k1.factsByRepo.get(GEM).sha }] };
+    const plan = { ...planFor([b]), baseline_fingerprint: 'fp1', unchanged: [{ repo: GEM, sha: k1.factsByRepo.get(GEM).sha }] };
     const report = renderReport({ workers: [b], mode: 'weekly', target: next.target, date: next.date, plan });
     deliver({ ...next, workers: [b], plan, report, token });
     const snap = JSON.parse(fs.readFileSync(statePaths(k1.stateDir, k1.target).snapshot, 'utf8'));
@@ -977,6 +979,181 @@ describe('oss-radar-compendium: review fixes, round 2', () => {
     workers.find((w) => w.repo === GEM).evidence.author_reported = 'a string';
     const v = validateReport({ report, workers, factsByRepo: factsMap(f), plan, mode: 'weekly' }).violations;
     expect(codes(v)).toContain('W_EVIDENCE');
+  });
+});
+
+describe('oss-radar-compendium: audit and delivery contracts', () => {
+  test('a reviewed draft and the weekly snapshot are preflighted before publication', () => {
+    const k = deliveryKit(testDir('radar-preflight'));
+    const { token } = lockAcquire(k);
+    const opts = { ...k, token, adapter: 'draft-artifact' };
+    const sent = deliver(opts);
+    fs.appendFileSync(sent.draft_path, 'Reviewed\n');
+    fs.unlinkSync(sent.report_path);
+    for (const dryRun of [true, false]) expect(() => deliver({ ...opts, dryRun })).toThrow(expect.objectContaining({ code: 'ORC_REPORT_EXISTS_MODIFIED' }));
+    expect(fs.existsSync(sent.report_path)).toBe(false);
+    expect(fs.readFileSync(sent.draft_path, 'utf8')).toEndWith('Reviewed\n');
+    deliver({ ...opts, overwrite: true });
+    fs.unlinkSync(sent.report_path);
+    for (const [raw, code] of [['{', 'ORC_STATE_CORRUPT'], ['{"schema_version":99}', 'ORC_STATE_SCHEMA']]) {
+      fs.writeFileSync(statePaths(k.stateDir, k.target).snapshot, raw);
+      for (const dryRun of [true, false]) expect(() => deliver({ ...opts, dryRun })).toThrow(expect.objectContaining({ code }));
+      expect(fs.existsSync(sent.report_path)).toBe(false);
+    }
+  });
+
+  test('option values never change preview into publication by accident or expose the lock token', async () => {
+    expect(parseArgv(['--dry-run', '--out=x']).out).toBe('x');
+    expect(parseArgv(['--dry-run=true'])['dry-run']).toBe(true);
+    expect(parseArgv(['--dry-run=false'])['dry-run']).toBe(false);
+    for (const a of ['--dryrun', '--dry-run=yes']) expect(() => parseArgv([a])).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
+    for (const args of [['--token', 'test-marker'], ['--token=test-marker']]) {
+      const res = await cli('deliver', ...args, '--json');
+      expect(JSON.parse(res.stderr).error.code).toBe('ORC_TOKEN_UNSAFE');
+      expect(res.stderr).not.toContain('test-marker');
+    }
+    const w = worker(GEM), dir = testDir('radar-worker-diagnostics');
+    w.evidence.source_inspected[0].url += '?label=test-marker';
+    for (const args of [[], ['--json']]) {
+      const res = await cli('validate-worker', '--input', writeJson(path.join(dir, 'worker.json'), w), '--facts', writeJson(path.join(dir, 'facts.json'), factsMap().get(GEM)), ...args);
+      expect(res.stderr).toContain('W_LINK_FORMAT');
+      expect(res.stderr).not.toContain('test-marker');
+    }
+  });
+
+  test('pinned implementation reads, inline tests, count caps and empty inventories are distinguished', () => {
+    const sha = 'a'.repeat(40), files = ['README.md', 'src/lib.rs', 'custom/entry.txt'];
+    const gh = (args) => {
+      const ep = args.at(-1);
+      const json = ep.includes('/git/trees/') ? { tree: files.map((p) => ({ path: p, type: 'blob' })) } : ep.includes('/contents/') ? { encoding: 'base64', content: Buffer.from(ep.includes('src/lib.rs') ? '#[cfg(test)]\nmod tests {}' : 'example').toString('base64') } : { private: false, visibility: 'public', license: { spdx_id: 'MIT' } };
+      return { ok: true, stdout: JSON.stringify(json) };
+    };
+    const opts = { gh, repo: GEM, sha, readPaths: ['custom/entry.txt'] };
+    const inv = inspectOnline(opts), f = factsFromInventory(inv);
+    expect(f.read_blobs.map((x) => x.path).sort()).toEqual([...files].sort());
+    expect(f.test_files).toContain('src/lib.rs');
+    expect(factsFromInventory(inspectOnline({ ...opts, maxBlobs: 1 })).inspection_completeness).not.toBe('complete');
+    expect(factsFromInventory({ ...inv, tree: [], blobs: [] }).inspection_completeness).not.toBe('complete');
+    expect(factsFromInventory({ ...inv, blobs: [] }).inspection_completeness).not.toBe('complete');
+  });
+
+  test('auth failure replaces stale attempt facts; both trending feeds contribute and missing feeds lower coverage', async () => {
+    const dir = testDir('radar-sources'), out = writeJson(path.join(dir, 'out.json'), factsMap().get(GEM));
+    const gh = stubGh(dir, { auth: false, routes: [] });
+    expect((await cli('inspect', GEM, '--gh', gh, '--out', out)).code).not.toBe(0);
+    expect(JSON.parse(fs.readFileSync(out))).toMatchObject({ inspection_status: 'unauthenticated', inspection_completeness: 'failed', read_blobs: [] });
+    stubGh(dir, { routes: [{ prefix: 'search/', json: { items: [] } }, { prefix: 'repos/example-org/feed/commits/', json: { sha: 'a'.repeat(40) } }, { prefix: 'repos/example-org/feed', json: { private: false, visibility: 'public' } }] });
+    const urls = [];
+    const res = await runCli(['discover', '--out', out, '--gh', gh], { fetch: async (url) => { urls.push(url); return url.endsWith('monthly') ? new Response(null, { status: 503 }) : new Response('<h2><a href="/example-org/feed">Feed</a></h2>'); } });
+    expect(urls.map((url) => new URL(url).searchParams.get('since'))).toEqual(['weekly', 'monthly']);
+    expect(res.code).toBe(4);
+    expect(JSON.parse(fs.readFileSync(out))).toMatchObject({ coverage_status: 'partial', trending_missing: ['monthly'], candidates: [{ repo: 'example-org/feed' }] });
+  });
+
+  test('CI and recency alone do not qualify a small repository and malformed licenses stay unknown', () => {
+    const c = discoverMerge({ generated_at: '2026-01-05', lane_b_search: [{ full_name: GEM, pushed_at: '2026-01-04' }], trees: { [GEM]: ['.github/workflows/check.yml'] } });
+    expect(c.lane_b_qualifying_count).toBe(0);
+    for (const expr of ['MIT?', 'Apache-2.0 WITH unexpected']) expect(classifySpdx(expr).ip_risk).toBe('unknown');
+  });
+
+  test('weekly pins, scope, duplicate workers and detailed verdicts are checked against the plan', () => {
+    const k = deliveryKit(testDir('radar-plan-binding'));
+    const check = (options) => codes(validateReport({ ...k, ...options }).violations);
+    const w = k.workers[0], q = k.plan.audit_queue;
+    for (const mismatch of [{ sha: '0'.repeat(40) }, { lane: 'other' }]) expect(check({ plan: { ...k.plan, audit_queue: [{ ...q[0], ...mismatch }, ...q.slice(1)] } })).toContain('R_QUEUE_PIN');
+    expect(check({ plan: { ...k.plan, target: 'another' } })).toContain('R_PLAN_TARGET');
+    expect(check({ baseline: { target: k.target, baseline_fingerprint: 'different' } })).toContain('R_PLAN_TARGET');
+    expect(check({ workers: [...k.workers, w] })).toContain('R_WORKER_DUPLICATE');
+    expect(check({ report: k.report.replace('- Verdict: ', '- Verdict: different ') })).toContain('R_AUDIT_VERDICT');
+    const plan = { ...k.plan, profile_hash: 'profile', baseline_fingerprint: 'baseline' };
+    const { token } = lockAcquire(k);
+    expect(() => deliver({ ...k, token, plan, profileHash: 'other' })).toThrow(expect.objectContaining({ code: 'ORC_VALIDATION_FAILED' }));
+    deliver({ ...k, token, plan });
+    const snap = JSON.parse(fs.readFileSync(statePaths(k.stateDir, k.target).snapshot));
+    expect(snap.repos[0]).toMatchObject({ profile_hash: 'profile', baseline_fingerprint: 'baseline' });
+  });
+
+  test('failed inspections cannot support complete coverage, source claims or a reproduction', () => {
+    const k = deliveryKit(testDir('radar-partial-report')), w = worker(GEM);
+    const failed = failureFacts(GEM, 'timed_out');
+    const missing = { ...w, access_status: 'timed_out', verdict: 'Unaudited', evals: { tier: null }, lane: 'unknown', skip_reason: 'low_rigor' };
+    expect(codes(validateWorker(missing, failed))).toEqual(expect.arrayContaining(['W_EVIDENCE', 'W_UNAUDITED_FIELDS', 'W_LICENSE_MISMATCH', 'W_SHA_MISMATCH']));
+    const report = renderReport({ ...k, workers: [missing] });
+    expect(report).toContain('coverage_status: partial');
+    const m = factsMap(), f = m.get(GEM);
+    w.evidence.independently_reproduced = {};
+    w.evidence.source_inspected[0].url = w.evidence.source_inspected[0].url.split('#')[0] + '#L0';
+    expect(codes(validateWorker(w, f))).toEqual(expect.arrayContaining(['W_EVIDENCE', 'W_LINK_LINES']));
+  });
+
+  test('later failure cannot remove a published recommendation from the weekly allowance', () => {
+    const k = deliveryKit(testDir('radar-published'), { workers: [worker(GEM)] });
+    const ledgerRows = [{ target: k.target, iso_week: isoWeek(k.date), status: 'failed', stages_completed: ['report', 'commit'], p0_slugs: ['earlier'] }];
+    expect(codes(validateReport({ ...k, ledgerRows, maxP0: 1 }).violations)).toContain('ORC_P0_CAP_EXCEEDED');
+  });
+
+  test('baseline uses the root of the worktree and tracks changes it cannot compare as text', () => {
+    const root = testDir('radar-subdir'), sub = path.join(root, 'package');
+    fs.mkdirSync(sub);
+    gitc(root, 'init', '-q');
+    const f = path.join(sub, 'samples.bin');
+    fs.writeFileSync(f, Buffer.from([0, 1]));
+    const read = () => captureBaseline({ repo: sub, target: 'sample' });
+    const a = read();
+    expect(a.repo_path).toBe(fs.realpathSync(root));
+    expect(a.dirty).toBe(true);
+    expect(a.skipped_files[0]).toMatchObject({ path: 'package/samples.bin', reason: 'binary' });
+    fs.writeFileSync(f, Buffer.from([0, 1, 2]));
+    expect(read().baseline_fingerprint).not.toBe(a.baseline_fingerprint);
+  });
+
+  test('fence-like narrative and paths containing parentheses survive render and validation', () => {
+    const w = worker(GEM), m = factsMap(), f = m.get(GEM);
+    const route = 'src/(group)/entry.mjs';
+    f.tree_paths.push(route);
+    w.links = ['https://github.com/' + GEM + '/blob/' + f.sha + '/' + route];
+    const opts = { workers: [w], mode: 'single-repo', factsByRepo: m, target: 'sample', date: '2026-01-05' };
+    for (const narrative of ['```', '~~~']) {
+      const report = renderReport({ ...opts, narrative });
+      expect(report.split('\n')).not.toContain(narrative);
+      expect(report).toContain('src/%28group%29/entry.mjs');
+      expect(validateReport({ ...opts, report }).violations).toEqual([]);
+    }
+  });
+
+  test('new nested report directory, real calendar dates, meaningful input errors and demo controls', async () => {
+    const dir = testDir('radar-nested-out');
+    const k = deliveryKit(dir, { workers: [worker(GEM)], mode: 'single-repo' });
+    gitc(dir, 'init', '-q');
+    gitc(dir, 'config', 'user.email', 'test@example.com');
+    gitc(dir, 'config', 'user.name', 'Test');
+    expect(deliver({ ...k, outDir: path.join(dir, 'nested', 'reports'), commitReport: true }).status).toBe('committed');
+    for (const date of ['2026-02-31', '2026-99-99']) expect(() => isoWeek(date)).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
+    expect(isoWeek('2024-02-29')).toBe('2024-W09');
+    const missing = path.join(dir, 'missing');
+    for (const args of [['baseline', '--repo', missing, '--target', 'sample'], ['validate-report', '--report', missing, '--workers', missing, '--facts-dir', missing]]) expect((await cli(...args)).code).toBe(2);
+    const altered = fx();
+    altered.mutations[0].set = {};
+    expect(runDemo(altered).ok).toBe(false);
+  });
+
+  test('a single-repository audit supplies a reviewed revision to a new disposition', () => {
+    const k = deliveryKit(testDir('radar-disposition-sha'), { mode: 'single-repo', workers: [worker(GEM)] });
+    deliver(k);
+    const row = { repo: GEM, idea_slug: 'test-idea', status: 'planned', reopen_trigger: 'src/' };
+    expect(() => dispositionUpsert({ ...k, row: { ...row, last_reviewed_sha: 'invalid' } })).toThrow(expect.objectContaining({ code: 'ORC_USAGE' }));
+    expect(dispositionUpsert({ ...k, row }).last_reviewed_sha).toBe(k.workers[0].sha);
+  });
+
+  test('the scheduled no-work predicate requires both a complete run and an empty queue', () => {
+    const doc = fs.readFileSync(path.join(SKILL_DIR, 'references', 'discovery-profiles.md'), 'utf8');
+    const script = /if node -e '([^']+)' "\$WORK\/plan\.json"/.exec(doc)[1];
+    const file = path.join(testDir('radar-queue-predicate'), 'plan.json');
+    for (const [coverage_status, audit_queue, status] of [['complete', [], 0], ['partial', [], 1], ['complete', [{}], 1]]) {
+      writeJson(file, { coverage_status, audit_queue });
+      expect(spawnSync(process.execPath, ['-e', script, file]).status).toBe(status);
+    }
+    expect(fs.readFileSync(path.join(REPO, 'README.md'), 'utf8')).not.toContain('adding on top of 64');
   });
 });
 

@@ -26,7 +26,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **65 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 64. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **65 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 65. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
