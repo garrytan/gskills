@@ -6,8 +6,11 @@ description: |
   model answers the same task, then every model judges all the answers
   blind, scoring five dimensions; the result is a leaderboard corrected for
   lenient judges and a table of which models rate their own answers above
-  what their peers give them. Models come from the roster; there's a cost
-  cap per run and a yes before the first paid call.
+  what their peers give them. Models come from the roster; there's a hard
+  output-token ceiling, an optional dollar estimate, and confirmation before
+  paid calls. Use model-bakeoff to
+  choose which model performs a prompt best; use cross-modal-eval when grading
+  an existing draft or plan.
 triggers:
   - "model bakeoff"
   - "which model is best for this"
@@ -83,7 +86,9 @@ better for this?"
 
 1. **Every model answers** the same task prompt.
 2. **Every model judges** all the answers, its own included, without knowing
-   which is which: the answers are relabelled A, B, C in a random order.
+   which is which: answers receive randomized blind labels (A, B, C, ...) and
+   their presentation order is counterbalanced (rotated) across judges to cancel
+   position bias.
    Each judge scores every answer from 1 to 10 on instruction fidelity,
    reasoning, fit to the voice and format asked for, specificity and
    judgment.
@@ -109,35 +114,45 @@ Under 20,000 characters.
 
 ## Run it
 
+**Prerequisites:** Node.js 20.11+ and a full gskills checkout/install (the
+helper imports `lib/models.mjs` and `config/models.json`). **Provider API
+keys:** Only providers included in the run need keys:
+`anthropic` -> `ANTHROPIC_API_KEY`, `openai` -> `OPENAI_API_KEY`, `google`
+-> `GEMINI_API_KEY`, `xai` -> `XAI_API_KEY`. The script preflights required
+keys before asking for `--yes` or making any paid call; pass `--models` to
+run with fewer keys.
+
+Resolve the helper from this skill's installed directory:
+
 ```bash
-B=skills/model-bakeoff/scripts/bakeoff.mjs
-node $B task.md                                         # the plan: models, providers, calls, token ceiling; no paid call
-node $B task.md --models claude-opus-5-5,gpt-6.2-sol --prices prices.json --max-dollars 5         # adds a dollar estimate and refuses a run above the cap
-node $B task.md --models claude-opus-5-5,gpt-6.2-sol --prices prices.json --max-dollars 5 --yes --out bakeoff.json
+B="<this-skill-dir>/scripts/bakeoff.mjs"
+node "$B" task.md                                         # preflights keys + shows plan; no paid call
+node "$B" task.md --models claude-opus-5-5,gpt-6.2-sol --prices prices.json --max-dollars 5
+node "$B" task.md --models claude-opus-5-5,gpt-6.2-sol --prices prices.json --max-dollars 5 --yes --out bakeoff.json
 ```
 
 The models are the `panel` in [config/models.json](../../config/models.json)
 (one per lab), or `--models` with roster ids or roles, 2 to 8 of them. Edit
 the roster, or point `GSKILLS_MODELS_FILE` at your own copy, to add a model.
 
-**The cost cap.** Each model makes two calls: one answer (at most 4,000
-output tokens) and one judging call (at most 2,000). Those output limits are
-sent with every request, so the output-token ceiling in the plan is a hard
-bound; `--max-output-tokens` refuses a run above a total you set. Without
-`--yes` the script only shows the plan. Prices change, so they aren't built
-in: put the current per-million-token prices from each provider's pricing
-page in a file, one entry for every model in the run, and the plan adds a
-dollar estimate; `--max-dollars` refuses a run whose estimate is higher, even
-with `--yes`. The estimate counts output at its ceiling but guesses input
-tokens from characters (about four per token), so treat it as an estimate,
-not a bill, and leave some room under the user's budget.
+**The cost cap & token limits.** Each model makes two calls: one answer (default
+4,000 output tokens, tunable with `--answer-tokens N`) and one judging call
+(default 2,000 output tokens, tunable with `--judge-tokens N` for long or
+reasoning-heavy runs). Those output limits are sent with every request, so the
+output-token ceiling in the plan is a hard bound (`--max-output-tokens`
+refuses a run above a total you set). Truncated replies keep their text in the
+`--out` receipt and are labelled `hit the output limit`. Without `--yes` the
+script only shows the plan. Prices change, so supply current per-million-token
+prices via `--prices` for a rough dollar **estimate** (not a billing maximum,
+since input tokens vary by tokenizer); decline hard-dollar-budget guarantees
+unless a real upper bound exists.
 
 ```json
 {"claude-opus-5-5": {"input": 1.0, "output": 2.0}, "gpt-6.2-sol": {"input": 1.0, "output": 2.0}}
 ```
 
-(Placeholder numbers, not real prices: fill in today's from each provider.) Show the user the plan and
-ask before the first paid call; then run with `--yes`.
+(Placeholder numbers, not real prices: fill in today's from each provider; keys match canonical model IDs or roster role names.) Show the user the plan and
+ask before the first paid call; always pass `--out bakeoff.json` with `--yes` so answers, per-dimension scores, and judge notes are saved instead of discarded. **Exit codes:** `0` leaderboard printed; `3` plan shown (waiting for `--yes`); `1` refused/failed (missing keys, over cap, or <2 usable answers/judges); `2` usage error.
 
 ## Reading the result
 
@@ -160,9 +175,10 @@ ask before the first paid call; then run with `--yes`.
 - The `--out` receipt (readable by you only) keeps every answer, every
   judge's scores and notes, the blind map and any provider error text. A
   failed run prints only each model's status. If the receipt can't be
-  written, it is saved to a private file in the system temp folder and the
-  run names it; if that fails too, the full result is printed on standard
-  error, so nothing paid for is lost. Read the top answers yourself
+  written, it is saved to a private (`0600`) file in the system temp folder
+  and the run names it; if that fails too, the default is a status-only error
+  so model answers are not dumped into harness logs (pass `--stderr-fallback`
+  only if you explicitly opt in to printing the full result to stderr). Read the top answers yourself
   before recommending a switch.
 
 ## Rules

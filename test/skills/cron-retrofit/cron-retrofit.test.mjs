@@ -74,4 +74,28 @@ describe("run-log", () => {
     expect(wrap("missing-job", ["nope"], { dir, run: missing })).toBe(127);
     expect(lines(join(dir, "missing-job", "runs.jsonl"))[1].summary).toBe("missing-job: failed (not started)");
   });
+
+  test("fails open on unwritable log dir, clips Date/Error/cycles safely, and avoids raw spawn error message", () => {
+    const dir = mkdtempSync(join(tmpdir(), "runlog-clip-"));
+    const log = createRunLog("safe-job", { dir });
+    const cyc = { when: new Date("2026-04-01T00:00:00Z") };
+    cyc.self = cyc;
+    log.debug("check", cyc);
+    log.finish();
+    const rec = lines(log.file)[0];
+    expect(rec.data.when).toBe("2026-04-01T00:00:00.000Z");
+    expect(rec.data.self).toBe("[Circular]");
+    const ran = wrap("unwritable-job", ["node", "-e", "process.exit(0)"], { dir: "/dev/null/cannot-mkdir" });
+    expect(ran).toBe(0);
+    const dir2 = mkdtempSync(join(tmpdir(), "runlog-spawn-"));
+    const secretPath = "/private/path/secret-bin";
+    const missing = () => ({ error: Object.assign(new Error("spawnSync " + secretPath + " ENOENT"), { code: "ENOENT" }), status: null, stdout: "", stderr: "" });
+    expect(wrap("spawn-job", [secretPath], { dir: dir2, run: missing })).toBe(127);
+    const runFiles = readdirSync(join(dir2, "spawn-job")).filter((d) => !d.endsWith(".jsonl"));
+    const eventText = runFiles.flatMap((d) => readdirSync(join(dir2, "spawn-job", d)).map((f) => readFileSync(join(dir2, "spawn-job", d, f), "utf8"))).join("");
+    expect(eventText).not.toContain("/private/path/");
+    let seenStdio;
+    wrap("stream-job", ["node", "-v"], { dir: dir2, run: (_c, _a, opts) => { seenStdio = opts.stdio; return { status: 0 }; } });
+    expect(seenStdio).toBe("inherit");
+  });
 });

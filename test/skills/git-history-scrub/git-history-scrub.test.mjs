@@ -33,6 +33,8 @@ describe("git-history-scrub", () => {
     expect(parseRules("regex:abc.*\n").errors[0]).toMatch(/literal/);
     expect(parseRules("abc\n").errors[0]).toMatch(/shorter/);
     expect(parseRules("secret-xyz==>secret-xyz!\n").errors[0]).toMatch(/replacement/);
+    expect(parseRules("secret-space \n").errors[0]).toMatch(/whitespace/);
+    expect(parseRules("  indented-secret\n").errors[0]).toMatch(/whitespace/);
   });
 
   test("reads git-filter-repo's literal: prefix and splits at the last ==>", () => {

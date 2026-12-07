@@ -22,26 +22,51 @@ export function decodePng(buf) {
     pos += 12 + len;
   }
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
-  if (depth !== 8 || !channels || interlace) throw new Error("only 8-bit, non-interlaced PNGs are supported (what browsers and screenshot tools write)");
-  const raw = inflateSync(Buffer.concat(data));
-  const stride = width * channels, rows = Buffer.alloc(stride * height), rgba = Buffer.alloc(width * height * 4);
+  if ((depth !== 8 && depth !== 16) || !channels || interlace) throw new Error("only 8-bit or 16-bit, non-interlaced PNGs are supported (what browsers and screenshot tools write)");
+  if (type === 3 && depth !== 8) throw new Error("indexed PNGs must be 8-bit");
+  if (!(width >= 1 && height >= 1 && width <= 16384 && height <= 16384 && width * height <= 64000000)) {
+    throw new Error("PNG dimensions exceed supported bounds (" + width + "x" + height + ")");
+  }
+  const bytesPerSample = depth / 8;
+  const bpp = channels * bytesPerSample;
+  const stride = width * bpp;
+  const expectedRaw = (stride + 1) * height;
+  const raw = inflateSync(Buffer.concat(data), { maxOutputLength: expectedRaw + 1024 });
+  if (raw.length < expectedRaw) throw new Error("PNG image data is truncated (" + raw.length + " < " + expectedRaw + " bytes)");
+  const rows = Buffer.alloc(stride * height), rgba = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? rows[y * stride + x - channels] : 0, b = y ? rows[(y - 1) * stride + x] : 0, c = x >= channels && y ? rows[(y - 1) * stride + x - channels] : 0;
+      const a = x >= bpp ? rows[y * stride + x - bpp] : 0, b = y ? rows[(y - 1) * stride + x] : 0, c = x >= bpp && y ? rows[(y - 1) * stride + x - bpp] : 0;
       let pred = 0;
       if (filter === 1) pred = a; else if (filter === 2) pred = b; else if (filter === 3) pred = (a + b) >> 1;
       else if (filter === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); pred = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
       rows[y * stride + x] = (line[x] + pred) & 255;
     }
   }
+  const sampleAt = (i, ch) => rows[i * bpp + ch * bytesPerSample];
+  const sampleRaw = (i, ch) => bytesPerSample === 2 ? rows.readUInt16BE(i * bpp + ch * 2) : rows[i * bpp + ch];
+  const trnsGray = type === 0 && alphaTable && alphaTable.length >= 2 ? alphaTable.readUInt16BE(0) : null;
+  const trnsRgb = type === 2 && alphaTable && alphaTable.length >= 6 ? [alphaTable.readUInt16BE(0), alphaTable.readUInt16BE(2), alphaTable.readUInt16BE(4)] : null;
   for (let i = 0; i < width * height; i++) {
-    const s = i * channels, d = i * 4;
-    if (type === 6) rows.copy(rgba, d, s, s + 4);
-    else if (type === 2) { rows.copy(rgba, d, s, s + 3); rgba[d + 3] = 255; }
-    else if (type === 0) { rgba[d] = rgba[d + 1] = rgba[d + 2] = rows[s]; rgba[d + 3] = 255; }
-    else if (type === 4) { rgba[d] = rgba[d + 1] = rgba[d + 2] = rows[s]; rgba[d + 3] = rows[s + 1]; }
-    else { const p = rows[s]; palette.copy(rgba, d, p * 3, p * 3 + 3); rgba[d + 3] = alphaTable && p < alphaTable.length ? alphaTable[p] : 255; }
+    const d = i * 4;
+    if (type === 6) { rgba[d] = sampleAt(i, 0); rgba[d + 1] = sampleAt(i, 1); rgba[d + 2] = sampleAt(i, 2); rgba[d + 3] = sampleAt(i, 3); }
+    else if (type === 2) {
+      rgba[d] = sampleAt(i, 0); rgba[d + 1] = sampleAt(i, 1); rgba[d + 2] = sampleAt(i, 2);
+      rgba[d + 3] = trnsRgb && sampleRaw(i, 0) === trnsRgb[0] && sampleRaw(i, 1) === trnsRgb[1] && sampleRaw(i, 2) === trnsRgb[2] ? 0 : 255;
+    }
+    else if (type === 0) {
+      const g = sampleAt(i, 0);
+      rgba[d] = rgba[d + 1] = rgba[d + 2] = g;
+      rgba[d + 3] = trnsGray !== null && sampleRaw(i, 0) === trnsGray ? 0 : 255;
+    }
+    else if (type === 4) { const g = sampleAt(i, 0); rgba[d] = rgba[d + 1] = rgba[d + 2] = g; rgba[d + 3] = sampleAt(i, 1); }
+    else {
+      const p = rows[i];
+      if (!palette || (p + 1) * 3 > palette.length) throw new Error("indexed PNG has missing or truncated PLTE chunk");
+      palette.copy(rgba, d, p * 3, p * 3 + 3);
+      rgba[d + 3] = alphaTable && p < alphaTable.length ? alphaTable[p] : 255;
+    }
   }
   return { width, height, data: rgba };
 }
@@ -55,24 +80,50 @@ export function encodePng({ width, height, data }) {
 }
 
 const over = (img, i) => { const a = img.data[i + 3] / 255; return [0, 1, 2].map((k) => img.data[i + k] * a + 255 * (1 - a)); };
+const lum = (rgb) => 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+
+function estimateBgLum(ref) {
+  const { width, height } = ref;
+  const samples = [];
+  for (let x = 0; x < width; x++) {
+    samples.push(lum(over(ref, x * 4)));
+    samples.push(lum(over(ref, ((height - 1) * width + x) * 4)));
+  }
+  for (let y = 1; y < height - 1; y++) {
+    samples.push(lum(over(ref, (y * width) * 4)));
+    samples.push(lum(over(ref, (y * width + width - 1) * 4)));
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] ?? 255;
+}
 
 export function compare(ref, ours, { grid = [3, 3], threshold = 1, tolerance = 32 } = {}) {
   const dims = { reference: [ref.width, ref.height], ours: [ours.width, ours.height] };
   if (ref.width !== ours.width || ref.height !== ours.height) return { dim_match: false, dims, converged: false, next: "make the render the same size as the reference first (" + ref.width + "x" + ref.height + " against " + ours.width + "x" + ours.height + "); check the width, padding and device scale. Nothing else is worth tuning until the sizes match" };
   const { width, height } = ref;
   const [cols, rows] = grid;
+  const bgLum = estimateBgLum(ref);
+  // Compute exact integer grid edges once so pixel assignment and reported rectangles match 1:1.
+  const xEdges = Array.from({ length: cols + 1 }, (_, c) => Math.floor((c * width) / cols));
+  const yEdges = Array.from({ length: rows + 1 }, (_, r) => Math.floor((r * height) / rows));
+  const colOf = new Int32Array(width);
+  for (let c = 0; c < cols; c++) for (let x = xEdges[c]; x < xEdges[c + 1]; x++) colOf[x] = c;
+  const rowOf = new Int32Array(height);
+  for (let r = 0; r < rows; r++) for (let y = yEdges[r]; y < yEdges[r + 1]; y++) rowOf[y] = r;
+
   const overlay = Buffer.alloc(width * height * 4), diff = Buffer.alloc(width * height * 4);
   const bad = Array(cols * rows).fill(0), total = Array(cols * rows).fill(0);
   let mismatched = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     const i = (y * width + x) * 4, r = over(ref, i), o = over(ours, i);
-    const region = Math.min(rows - 1, Math.floor((y * rows) / height)) * cols + Math.min(cols - 1, Math.floor((x * cols) / width));
+    const region = rowOf[y] * cols + colOf[x];
     total[region]++;
     const differs = Math.max(...[0, 1, 2].map((k) => Math.abs(r[k] - o[k]))) > tolerance;
-    const lr = 0.299 * r[0] + 0.587 * r[1] + 0.114 * r[2], lo = 0.299 * o[0] + 0.587 * o[1] + 0.114 * o[2];
+    const lr = lum(r), lo = lum(o);
     if (differs) {
       mismatched++; bad[region]++;
-      const rInk = lr < lo;
+      // Ink distance from dominant background works identically on light and dark themes.
+      const rInk = Math.abs(lr - bgLum) > Math.abs(lo - bgLum);
       overlay.set(rInk ? [220, 40, 40, 255] : [0, 180, 200, 255], i);
       diff.set([255, 0, 0, 255], i);
     } else {
@@ -84,12 +135,15 @@ export function compare(ref, ours, { grid = [3, 3], threshold = 1, tolerance = 3
   }
   const regions = bad.map((n, k) => {
     const col = k % cols, row = Math.floor(k / cols);
-    const x0 = Math.floor((col * width) / cols), y0 = Math.floor((row * height) / rows);
-    return { index: k, row, col, rect: { x: x0, y: y0, w: Math.floor(((col + 1) * width) / cols) - x0, h: Math.floor(((row + 1) * height) / rows) - y0 }, mismatch_pct: Math.round((n / total[k]) * 10000) / 100 };
+    const x0 = xEdges[col], y0 = yEdges[row];
+    const exactPct = total[k] ? (n * 100) / total[k] : 0;
+    const item = { index: k, row, col, rect: { x: x0, y: y0, w: xEdges[col + 1] - x0, h: yEdges[row + 1] - y0 }, mismatch_pct: Math.round(exactPct * 100) / 100 };
+    Object.defineProperty(item, "_exactPct", { value: exactPct, enumerable: false });
+    return item;
   });
-  const next = regions.find((r) => r.mismatch_pct > threshold) || null;
+  const next = regions.find((r) => r._exactPct > threshold) || null;
   const worst = regions.reduce((a, b) => (b.mismatch_pct > a.mismatch_pct ? b : a));
-  return { dim_match: true, dims, mismatch_pct: Math.round((mismatched / (width * height)) * 10000) / 100, threshold, converged: !next, next_region: next, worst_region: worst, regions, images: { overlay: { width, height, data: overlay }, diff: { width, height, data: diff } } };
+  return { dim_match: true, dims, theme: bgLum < 128 ? "dark" : "light", mismatch_pct: Math.round((mismatched / (width * height)) * 10000) / 100, threshold, converged: !next, next_region: next, worst_region: worst, regions, images: { overlay: { width, height, data: overlay }, diff: { width, height, data: diff } } };
 }
 
 export function parseArgs(argv) {
@@ -102,7 +156,7 @@ export function parseArgs(argv) {
     else if (a === "--threshold") o.threshold = Number(next());
     else if (a === "--tolerance") o.tolerance = Number(next());
     else if (a === "--out") o.out = next();
-    else if (a.startsWith("--")) throw new Error("unknown option " + a);
+    else if (a.startsWith("-")) throw new Error("unknown option " + a);
     else rest.push(a);
   }
   if (rest.length !== 2) throw new Error("give the reference PNG and your render PNG");
@@ -113,8 +167,11 @@ export function parseArgs(argv) {
 }
 
 function main() {
+  const argv = process.argv.slice(2);
+  const usage = "usage: compare.mjs <reference.png> <render.png> [--grid 3x3] [--threshold 1] [--tolerance 32] [--out dir]";
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); process.exit(0); }
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message + "\nusage: compare.mjs <reference.png> <render.png> [--grid 3x3] [--threshold 1] [--tolerance 32] [--out dir]"); process.exit(2); }
+  try { o = parseArgs(argv); } catch (e) { console.error(e.message + "\n" + usage); process.exit(2); }
   const r = compare(decodePng(readFileSync(o.reference)), decodePng(readFileSync(o.ours)), o);
   const out = resolve(o.out);
   mkdirSync(out, { recursive: true });
@@ -126,6 +183,6 @@ function main() {
   process.exit(report.converged ? 0 : 3);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try { main(); } catch (e) { console.error(e.message); process.exit(1); }
 }

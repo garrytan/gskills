@@ -1,8 +1,11 @@
-// Routing eval fixtures for skills/verify-release. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"verify the deploy","expected_skill":"verify-release"}
-{"intent":"is it live yet","expected_skill":"verify-release"}
-{"intent":"did the deploy work","expected_skill":"verify-release"}
-{"intent":"is the new version running","expected_skill":"verify-release"}
-{"intent":"check the release is serving","expected_skill":"verify-release"}
-{"intent":"prove the fix is in production","expected_skill":"verify-release"}
-{"intent":"what's 12 times 14","expected_skill":null}
+// Routing eval fixtures for skills/verify-release.
+{"intent":"can you check if commit 9ab42c is actually serving in staging?","expected_skill":"verify-release"}
+{"intent":"we just shipped v2.4.1 — confirm the live API is running the new build and the fix works","expected_skill":"verify-release"}
+{"intent":"prove the checkout bug fix is really live in production after the rollout","expected_skill":"verify-release"}
+{"intent":"did our latest Vercel deploy go live and pass health checks?","expected_skill":"verify-release"}
+{"intent":"is the deploy live yet on prod?","expected_skill":"verify-release"}
+{"intent":"check the release is serving the right image digest across all pods","expected_skill":"verify-release"}
+{"intent":"is the livestream live yet on YouTube?","expected_skill":null}
+{"intent":"deploy main to production now","expected_skill":null}
+{"intent":"are my scheduled background jobs healthy?","expected_skill":null}
+{"intent":"what is 12 times 14","expected_skill":null}

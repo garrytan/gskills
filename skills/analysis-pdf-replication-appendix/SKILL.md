@@ -8,7 +8,11 @@ description: |
   access and snapshot date it needs, the field or threshold choice that
   mattered and how the answer moves without it, the exact queries, the
   arithmetic with its assumptions as named constants, the rebuild command, and
-  drift and known gaps. Appends it by default and checks it before delivery.
+  drift and known gaps. Appends it when authoring or revising formal
+  query-derived deliverables and checks it before delivery. Not for plain PDF
+  rendering without query derivations (render-pdf), exporting an already-approved
+  pack unchanged (compendium-export), or prose claim verification (fact-check,
+  citation-gate).
 triggers:
   - "replication appendix"
   - "make this analysis reproducible"
@@ -30,22 +34,29 @@ regenerate the document end to end from the appendix alone, without asking the
 author anything. If a reader would have to ask "which column?", "pulled when?"
 or "how do I rebuild the PDF?", the appendix has failed.
 
+**Prerequisites:** Standalone (no GBrain required; works across any Agent Skills
+harness). Requires Node.js 20.11+ only to run the bundled validator script.
+
 ## When it applies
 
-Append it without being asked to: analysis memos built on database, spreadsheet
-or API queries; any PDF of findings going to other people; brain pages that
-present counts, rates, percentiles or trends.
+Append it when authoring or revising formal deliverables whose conclusions rest
+on queries: analysis memos built on database, spreadsheet, or API queries; PDFs
+of quantitative findings going to other people; and formal analytical reports
+with tables of counts, rates, percentiles, or trends.
 
-Skip it for narrative writing, meeting notes, personal memos and anything with
-no data behind it.
+Skip it for narrative writing, meeting notes, personal scratch notes, and
+export-only requests on an already-approved document (preserve an existing
+appendix unchanged during `compendium-export`).
 
-This adds a section to a document the user asked you to write, so it needs no
-permission. Editing a document someone else owns is different: propose the
-appendix there instead.
+Confirm with the user before replacing an existing method section, editing a
+document someone else owns, or appending a full appendix to a lightweight quick
+note.
 
 ## The six parts
 
-Put them after the document's method section, or replace a thin one.
+Place the appendix after the method section (or confirm before replacing a thin
+one). Use one heading level below the appendix heading (for example `###` under
+`## Replication appendix`) so the automated checker locates every part.
 
 ### 1. Header: what you can do with it
 
@@ -83,11 +94,13 @@ Always include an **Outcome sensitivity** line.
 
 ### 3. The exact queries
 
-Every query that produced a number, copy-pasteable, in the order the findings
-appear, each labelled by the finding it supports. Never paraphrase a query and
-never write "similar to the above". Add the schema notes a replicator would get
-wrong: what an enum value means, a join that is not the obvious one, a column
-that does not exist although it sounds like it should.
+Include every query that produced a number, copy-pasteable, in the order the
+findings appear, each labelled by the finding it supports. Never paraphrase a
+query and never write "similar to the above". Add schema notes a replicator
+would get wrong (enum meanings, non-obvious joins, missing columns).
+
+````markdown
+### Queries
 
 ```sql
 -- Finding 1: completed orders by month
@@ -96,42 +109,53 @@ FROM orders
 WHERE completed_at >= '2025-10-01' AND status = 'paid'
 GROUP BY 1 ORDER BY 1;
 ```
+````
 
-Keep each query as it ran, from the start: log them while you work, because a
-query retyped from memory is how appendices go wrong. Exact does not mean
-secret: a connection string, password, token or signed link never goes in the
-appendix. Name the database and role in the Access line, and where a query
-filters on something private (a customer's email, an account number), show the
-parameter (`WHERE customer_id = :customer_id`) and keep the real value in the
-user's private notes.
+Log each query as it runs—never retype from memory. Strip secrets: never put a
+connection string, password, token, or signed link in the appendix. Name the
+database and role in the Access line, and parameterize private filters
+(`WHERE customer_id = :customer_id`) while keeping real values in private notes.
 
 ### 4. The arithmetic
 
 Queries give raw counts; documents contain derived figures. Show the
-derivation, with every assumption as a named constant a reader can change.
+derivation, with every assumption as a named constant a reader can change. Make
+sure the constant matches the operation (use arithmetic mean—or sum actual order
+totals—to reconstruct revenue; if you intentionally substitute a median, label
+the output a scenario estimate).
+
+````markdown
+### Arithmetic
 
 ```text
-AVG_ORDER_VALUE   = 38.50     # March median, query 2
+MEAN_ORDER_VALUE  = 38.50     # March arithmetic mean over paid orders, query 2
 RETURN_RATE       = 0.06      # 2025 average, query 4
 GROWTH_SCENARIO   = 0.05..0.10
 
-net_revenue  = orders * AVG_ORDER_VALUE * (1 - RETURN_RATE)
+net_revenue  = orders * MEAN_ORDER_VALUE * (1 - RETURN_RATE)
 next_quarter = net_revenue * 3 * (1 + GROWTH_SCENARIO)
 ```
+````
 
 Say which constant, if changed, changes the recommendation and not just the
 number.
 
 ### 5. Rebuild command
 
-The literal commands from source to a checked file:
+Record the exact source of record (the Markdown file or note) and the literal
+command using whichever renderer produced the deliverable (for example
+`pandoc --pdf-engine=typst`, `weasyprint`, Quarto, or your project's build script):
+
+````markdown
+### Rebuild command
+
+Source of record: `analysis/march-orders.md` (the PDF is a rendered output,
+never the original).
 
 ```bash
-node skills/render-pdf/scripts/render-pdf.mjs analysis/march-orders.md out/march-orders.pdf
+pandoc analysis/march-orders.md --from=gfm --standalone --pdf-engine=typst -o out/march-orders.pdf
 ```
-
-Name the source of record (the Markdown file or brain page): the PDF is a
-rendering of it, never the original.
+````
 
 ### 6. Drift and limits
 
@@ -151,16 +175,23 @@ What changes on a re-run and what the analysis cannot see:
 
 ## Check it before delivery
 
+Resolve the bundled validator relative to this skill's installed directory
+(never assume the repository root is your working directory):
+
 ```bash
-node skills/analysis-pdf-replication-appendix/scripts/check-appendix.mjs analysis/march-orders.md
+node "<this-skill-dir>/scripts/check-appendix.mjs" analysis/march-orders.md
 ```
 
-It finds the appendix and reports which of the six parts are missing, whether
-there is an Outcome sensitivity line, at least one query block, a derivation
-block, a rebuild command and a real snapshot date (not "TBD"), and counts a
-query block that contains a placeholder like "..." or "similar to the above" as
-missing. Exit 0 when complete,
-3 when something is missing. It reads the file and changes nothing.
+Contract checked under `## Replication appendix` (with credential scanning across the header and every subsection):
+- Header (before the first sub-heading): an `Access` line and a calendar-valid `Snapshot date` (ISO `YYYY-MM-DD`, `D Mon YYYY`, `Mon D, YYYY`, or `M/D/YYYY`)
+- Definitions: heading matching `definition`, `signal`, or `field` + an `Outcome sensitivity` line
+- Queries: heading matching `quer` + at least one non-empty fenced code block with executable content and no elided placeholders or credentials
+- Arithmetic: heading matching `arithmetic`, `derivation`, `pseudocode`, or `calculation` + fenced block (warns if no `UPPER_CASE = value` constant)
+- Rebuild: heading matching `rebuild`, `regenerat`, or `render` + non-empty fenced block with a literal command (no placeholders or credentials)
+- Drift: heading matching `drift`, `limit`, or `gap`
+
+Exit codes: `0` complete; `3` missing parts or detected credentials/placeholders;
+`2` usage error; `1` file read error. The script is strictly read-only.
 
 ## On revision
 
@@ -172,6 +203,6 @@ that describes a superseded method is worse than none.
 - Could someone re-run this without asking anything?
 - Does every headline number trace to a pasted query?
 - Is the key definition named, with alternatives and their effect?
-- Are derived figures shown as arithmetic over named constants?
-- Is the rebuild command present and does it run?
-- Are drift, gaps and retractions stated?
+- Are derived figures shown as valid arithmetic over named constants?
+- Is the rebuild command present and does it match the actual renderer used?
+- Are drift, gaps and retractions stated, with zero leaked secrets or PII?

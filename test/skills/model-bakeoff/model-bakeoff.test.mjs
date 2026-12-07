@@ -38,6 +38,7 @@ describe("model-bakeoff", () => {
     expect(parseScores(JSON.stringify({ scores: [row("A", 8), row("B", 6)] }), ["A", "B"]).A.mean).toBe(8);
     expect(parseScores(JSON.stringify({ scores: [row("A", 8)] }), ["A", "B"])).toBeNull();
     expect(parseScores(JSON.stringify({ scores: [row("A", 11), row("B", 6)] }), ["A", "B"])).toBeNull();
+    expect(parseScores("Scores for {A, B}: " + JSON.stringify({ scores: [row("A", 8), row("B", 7)] }), ["A", "B"]).A.mean).toBe(8);
   });
 
   test("adjusts for lenient judges and flags self-flattery", () => {

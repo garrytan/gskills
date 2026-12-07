@@ -1021,7 +1021,8 @@ const coverageFor = (plan, workers) => (plan && plan.coverage_status !== 'comple
 
 const tierCell = (t, verdict = null) => (t === null || t === undefined ? (verdict === 'Skip' ? 'null (metadata-only)' : 'null (Unaudited)') : 'Tier ' + t);
 const reproCell = (r) => (r === 'none' || r === undefined ? 'none' : 'yes');
-const licenseCell = (w) => (w.license_spdx ?? 'unknown') + ' / ' + (w.ip_risk ?? 'unknown') + ' / ' + (w.ip_policy ?? 'unknown');
+const publicLicenseLabel = (w) => (!w.license_spdx || w.license_spdx === 'NOASSERTION') ? (w.license_spdx ?? 'unknown') : (classifySpdx(w.license_spdx).ip_risk === 'clean' ? w.license_spdx : 'restricted (non-permissive)');
+const licenseCell = (w) => publicLicenseLabel(w) + ' / ' + (w.ip_risk ?? 'unknown') + ' / ' + (w.ip_policy ?? 'unknown');
 const list = (x) => (Array.isArray(x) ? x : []);
 const authorCell = (w) => list(w.evidence?.author_reported).map(sanitizeInline).join('; ') || 'none';
 const sourceCell = (w) => list(w.evidence?.source_inspected).map((c) => sanitizeInline(c?.claim)).join('; ') || 'none';
@@ -1183,6 +1184,16 @@ export function validateReport({ report, workers, factsByRepo, plan = null, mode
   for (const w of workers) if ((seenRows.get(w.repo) ?? 0) !== 1) bad('R_MATRIX_ROWS', '/Comparison Matrix/' + w.repo, seenRows.get(w.repo) ?? 0, '1 row', 'One matrix row per audited repository.', w.repo);
   const audits = sections.get('Repo Audits') ?? '';
   const sub = [...audits.matchAll(/^### (.+)$/gm)].map((m) => ({ repo: m[1].trim(), at: m.index }));
+  const workerRepoSet = new Set(workers.map((w) => w.repo));
+  for (const s of sub) {
+    if (!workerRepoSet.has(s.repo)) bad('R_AUDIT_EXTRA', '/Repo Audits/' + s.repo, s.repo, 'only validated workers', 'Remove unexpected audit subsection not backed by a validated worker.', s.repo);
+  }
+  const execSec = sections.get('Executive Verdict') ?? '';
+  const p0RepoSet = new Set(workers.filter((w) => w.verdict === 'P0').map((w) => w.repo));
+  for (const m of execSec.matchAll(/^- \*\*P0\*\*\s+`?([^`\s:()]+)`?/gm)) {
+    const repo = m[1];
+    if (!p0RepoSet.has(repo)) bad('R_VERDICT_PHANTOM_P0', '/Executive Verdict/' + repo, repo, 'a validated P0 worker', 'Executive Verdict P0 picks must match validated workers.', repo);
+  }
   for (const w of workers) {
     const idx = sub.findIndex((s) => s.repo === w.repo);
     if (idx < 0 || sub.filter((s) => s.repo === w.repo).length !== 1) { bad('R_AUDIT_SECTION', '/Repo Audits/' + w.repo, idx < 0 ? 0 : 'several', 'exactly one ### section', 'One audit section per repository.', w.repo); continue; }
@@ -1406,9 +1417,9 @@ Usage: node radar.mjs <command> [options] [--json]
                                           acquire: [--token-out FILE] (written 0600); renew/release:
                                           --token-file FILE | --token-stdin (never on the command line)
   baseline --repo PATH --target T [--out F] [--check-remote] [--compare PRIOR.json] [--exclude P]...
-  discover --out F [--terms "a b"] [--stars 20..200] [--trending=true|false] [--lane-b-pool 40] [--max-api-calls 180] [--gh BIN]
+  discover --out F [--terms "a b"] [--stars 20..200] [--trending=true|false] [--lane-b-pool 40] [--limit 12] [--lane-b-min-share 0.35] [--bundle-out F] [--max-api-calls 180] [--timeout 60] [--gh BIN]
   discover-merge --input BUNDLE.json [--limit 12] [--lane-b-min-share 0.35] [--out F]
-  inspect OWNER/REPO [--sha SHA] [--read-path FILE]... [--out F] [--state-dir D] [--timeout 60] [--max-blobs 20] [--gh BIN]
+  inspect OWNER/REPO [--sha SHA] [--read-path FILE]... [--out F] [--inventory-out F] [--state-dir D] [--timeout 60] [--max-blobs 20] [--max-blob-bytes 262144] [--gh BIN]
   facts --inventory F [--out F]
   delta --target T --candidates F --baseline F --state-dir D [--profile-hash H] [--force-revisit] [--out F]
   disposition list|upsert|check --state-dir D --target T [--repo R --idea I --status S --reason TEXT
@@ -1419,9 +1430,9 @@ Usage: node radar.mjs <command> [options] [--json]
   validate-report --report R.md --workers W.json --facts-dir D [--mode weekly|single-repo]
                   [--queue PLAN.json] [--state-dir D --target T] [--max-p0 3] [--baseline B.json]
   deliver --report R.md --workers W.json --facts-dir D --target T --date YYYY-MM-DD --state-dir D
-          --out-dir D [--mode weekly|single-repo] [--queue PLAN.json] [--baseline B.json]
+          --out-dir D [--mode weekly|single-repo] [--queue PLAN.json] [--baseline B.json] [--max-p0 3]
           [--adapter local-markdown|draft-artifact] [--recipient LABEL] [--commit-report]
-          [--overwrite | --revision N] [--token-file F | --token-stdin] [--dry-run]
+          [--overwrite | --revision N] [--allow-outdir-in-target] [--token-file F | --token-stdin] [--dry-run]
   spdx EXPRESSION                         classify an SPDX licence expression
 
 Exit codes: 0 ok, 1 validation failed, 2 usage, 4 partial, 5 refused, 8 offline/unexpected.
@@ -1461,7 +1472,7 @@ export function parseArgv(argv) {
 const need = (o, ...keys) => { for (const k of keys) if (o[k] === undefined) throw new OrcError('ORC_USAGE', '--' + k + ' is required for this command.'); };
 const readJsonFile = (f, what) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new OrcError('ORC_INPUT_UNREADABLE', 'could not read ' + what + ' from ' + f + ' (' + (e.code ?? 'invalid JSON') + ').'); } };
 function readReport(f) { try { return fs.readFileSync(f, 'utf8'); } catch { throw new OrcError('ORC_INPUT_UNREADABLE', 'Cannot read the report file.'); } }
-const readWorkers = (f) => { const j = readJsonFile(f, 'workers'); const ws = Array.isArray(j) ? j : j.workers; if (!Array.isArray(ws)) throw new OrcError('ORC_INPUT_UNREADABLE', f + ' is not a list of workers.'); return ws; };
+const readWorkers = (f, mode = 'weekly') => { const j = readJsonFile(f, 'workers'); if (Array.isArray(j)) return j; if (Array.isArray(j?.workers)) return j.workers; if (mode === 'single-repo' && isPlainObject(j) && typeof j.repo === 'string') return [j]; throw new OrcError('ORC_INPUT_UNREADABLE', f + ' is not a list of workers.'); };
 function readFactsDir(dir) {
   const m = new Map();
   let names;
@@ -1515,7 +1526,7 @@ export async function runCli(argv, io = {}) {
           const prior = readJsonFile(o.compare, 'prior baseline');
           if (prior.baseline_fingerprint !== b.baseline_fingerprint) throw new OrcError('ORC_BASELINE_DRIFT', 'the target changed during the run (fingerprint ' + prior.baseline_fingerprint.slice(0, 12) + ' -> ' + b.baseline_fingerprint.slice(0, 12) + ').', { fix: 'Re-capture the baseline and re-check gap verdicts against the new working tree.' });
         }
-        writeOut(o, b);
+        if (o.out) atomicWrite(path.resolve(o.out), JSON.stringify(b, null, 2) + '\n', 0o600);
         emit(stdio, o, o.out ? { out: path.resolve(o.out), baseline_fingerprint: b.baseline_fingerprint, dirty: b.dirty, freshness_status: b.freshness_status } : b);
         break;
       }
@@ -1608,7 +1619,8 @@ export async function runCli(argv, io = {}) {
       }
       case 'render': {
         need(o, 'workers', 'target', 'date');
-        const md = renderReport({ workers: readWorkers(o.workers), mode: o.mode ?? 'weekly', target: o.target, date: o.date, timezone: o.timezone ?? 'UTC', plan: o.queue ? readJsonFile(o.queue, 'plan') : null, narrative: o.narrative ?? null });
+        const renderMode = o.mode ?? 'weekly';
+        const md = renderReport({ workers: readWorkers(o.workers, renderMode), mode: renderMode, target: o.target, date: o.date, timezone: o.timezone ?? 'UTC', plan: o.queue ? readJsonFile(o.queue, 'plan') : null, narrative: o.narrative ?? null });
         if (o.out) { atomicWrite(path.resolve(o.out), md, 0o644); emit(stdio, o, { out: path.resolve(o.out), bytes: Buffer.byteLength(md) }); }
         else stdio.out(md);
         break;
@@ -1618,7 +1630,7 @@ export async function runCli(argv, io = {}) {
         const mode = o.mode ?? 'weekly';
         if (!['weekly', 'single-repo'].includes(mode)) throw new OrcError('ORC_USAGE', '--mode must be weekly or single-repo.');
         const ledgerRows = o['state-dir'] && o.target ? readJsonl(statePaths(path.resolve(o['state-dir']), checkTarget(o.target)).ledger, warn) : [];
-        const res = validateReport({ report: readReport(o.report), workers: readWorkers(o.workers), factsByRepo: readFactsDir(o['facts-dir']), plan: o.queue ? readJsonFile(o.queue, 'plan') : null, mode, ledgerRows, maxP0: intOpt(o['max-p0'], 3, 'max-p0'), baseline: o.baseline ? readJsonFile(o.baseline, 'baseline') : null });
+        const res = validateReport({ report: readReport(o.report), workers: readWorkers(o.workers, mode), factsByRepo: readFactsDir(o['facts-dir']), plan: o.queue ? readJsonFile(o.queue, 'plan') : null, mode, ledgerRows, maxP0: intOpt(o['max-p0'], 3, 'max-p0'), baseline: o.baseline ? readJsonFile(o.baseline, 'baseline') : null });
         if (res.violations.length) throw new OrcError(res.violations.length === 1 && res.violations[0].code === 'ORC_P0_CAP_EXCEEDED' ? 'ORC_P0_CAP_EXCEEDED' : 'ORC_VALIDATION_FAILED', 'the report broke ' + res.violations.length + ' rule' + (res.violations.length === 1 ? '' : 's') + '.', { fix: 'Fix each violation (re-render from validated workers) and validate again.', violations: res.violations });
         emit(stdio, o, { valid: true, p0_slugs: res.p0_slugs, iso_week: res.meta.iso_week });
         break;
@@ -1629,7 +1641,7 @@ export async function runCli(argv, io = {}) {
         if (!['weekly', 'single-repo'].includes(mode)) throw new OrcError('ORC_USAGE', '--mode must be weekly or single-repo.');
         if (o.overwrite && o.revision) throw new OrcError('ORC_USAGE', 'pass --overwrite or --revision, not both.');
         const token = readToken({ tokenFile: o['token-file'], tokenStdin: o['token-stdin'], stdin: stdio.stdin });
-        const r = deliver({ report: readReport(o.report), workers: readWorkers(o.workers), factsByRepo: readFactsDir(o['facts-dir']), plan: o.queue ? readJsonFile(o.queue, 'plan') : null, mode, target: o.target, date: o.date, stateDir: o['state-dir'], outDir: o['out-dir'], adapter: o.adapter ?? 'local-markdown', recipient: o.recipient ?? null, commitReport: Boolean(o['commit-report']), overwrite: Boolean(o.overwrite), revision: o.revision ? intOpt(o.revision, null, 'revision') : null, dryRun: Boolean(o['dry-run']), baseline: o.baseline ? readJsonFile(o.baseline, 'baseline') : null, profileHash: o['profile-hash'] ?? null, maxP0: intOpt(o['max-p0'], 3, 'max-p0'), token, allowOutdirInTarget: Boolean(o['allow-outdir-in-target']), warn });
+        const r = deliver({ report: readReport(o.report), workers: readWorkers(o.workers, mode), factsByRepo: readFactsDir(o['facts-dir']), plan: o.queue ? readJsonFile(o.queue, 'plan') : null, mode, target: o.target, date: o.date, stateDir: o['state-dir'], outDir: o['out-dir'], adapter: o.adapter ?? 'local-markdown', recipient: o.recipient ?? null, commitReport: Boolean(o['commit-report']), overwrite: Boolean(o.overwrite), revision: o.revision ? intOpt(o.revision, null, 'revision') : null, dryRun: Boolean(o['dry-run']), baseline: o.baseline ? readJsonFile(o.baseline, 'baseline') : null, profileHash: o['profile-hash'] ?? null, maxP0: intOpt(o['max-p0'], 3, 'max-p0'), token, allowOutdirInTarget: Boolean(o['allow-outdir-in-target']), warn });
         emit(stdio, o, r);
         break;
       }

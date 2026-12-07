@@ -3,17 +3,19 @@ name: fail-improve-loop
 version: 1.0.0
 description: |
   Shrink the work a model does in place of code. When deterministic code (a
-  parser, a regex, a matcher) fails and a model fills in, log the input and
-  the model's answer; then regularly turn the most common logged cases into
-  new code plus tests, checked by a person, so the model is needed less each
-  round. Includes the logger and a weekly report of how much code handles.
+  parser, a regex, a matcher) fails and a model fills in, log the redacted
+  input and the model's answer; then regularly turn the most common logged
+  cases into new code plus tests, checked by a person, so the model is needed
+  less each round. Includes the logger, weekly report, and retention pruning.
+  Not for model provider failover, scheduled job precheck gates
+  (cron-script-first), or prompt-only output tuning (cron-feedback-loop).
 triggers:
   - "fail improve loop"
   - "the model keeps handling what the regex misses"
   - "log the fallback cases"
   - "make the parser learn from failures"
   - "replace the model fallback with code"
-  - "how often does the fallback fire"
+  - "how often does the code-to-model fallback fire"
 tools:
   - exec
   - read
@@ -27,25 +29,33 @@ env:
 
 # Fail-improve loop: the model teaches the code that replaces it
 
-Many pipelines have the same shape: code handles the common cases (a regex
-pulls an amount out of an email, a parser reads a date, a pattern sorts
-senders), and a model handles whatever the code can't. Left alone, the model
-stays in that seat forever, slower and costlier than the code, and a little
-different every time.
+**Prerequisites:** Standalone (no GBrain required; works across any Agent Skills
+harness). Requires Node.js 20.11+ for `fallback-log.mjs` (non-Node pipelines
+can append the same JSONL schema directly).
 
-The loop: every time the model stands in for code, log the input and its
-answer. Every week or so, read the common cases, extend the code to handle
-them, and turn each case into a test. The fallback fires less each round.
-The model's main job becomes producing the examples the code learns from.
+When deterministic code handles common cases and a model fills in the misses,
+log redacted fallback cases and periodically graduate the highest-frequency
+shapes into tested code so model share shrinks every round.
 
-## 1. Log every fallback
+## 1. Log every fallback (fail-open I/O, fail-closed redaction)
 
-Copy [scripts/fallback-log.mjs](scripts/fallback-log.mjs) into a
-`scripts/` folder beside your pipeline (no dependencies), and wrap the
-function:
+Copy [scripts/fallback-log.mjs](scripts/fallback-log.mjs) from this skill's
+installed directory into `./scripts/fallback-log.mjs` beside your pipeline (zero
+dependencies). Logging **fails open** on disk/permission errors (warns once on
+stderr and never crashes your production pipeline), handles circular objects
+and `BigInt` safely, and **fails closed** on redaction: built-in
+`defaultRedact` scrubs URL credentials, emails, and bearer/API tokens by
+default, and custom `redact` functions **compose** with `defaultRedact`
+automatically (so adding domain-specific phone/name/account-ID rules never
+disables built-in token or URL-credential scrubbing; if either stage throws,
+`"[redaction failed]"` is stored instead of raw text):
 
 ```js
 import { logCodeHit, logFallback } from "./scripts/fallback-log.mjs";
+
+const redactPii = (s) => s
+  .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]")
+  .replace(/\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g, "[phone]");
 
 async function extractAmount(text) {
   const byCode = parseAmount(text);
@@ -54,71 +64,65 @@ async function extractAmount(text) {
     return byCode;
   }
   const byModel = await askModelForAmount(text);
-  logFallback({ skill: "receipts", fn: "extractAmount", input: text, codeResult: null, modelResult: byModel, reason: "no amount pattern matched" });
+  logFallback(
+    { skill: "receipts", fn: "extractAmount", input: text, codeResult: null, modelResult: byModel, reason: "no amount pattern matched" },
+    { redact: redactPii }
+  );
   return byModel;
 }
 ```
 
-Logs go to `GSKILLS_FALLBACK_LOG_DIR` (default
-`~/.local/state/gskills/fallbacks`), one folder per skill, created readable
-by you only. Every logged field (input, both results, reason) is cut at 500
-characters. If inputs can hold personal details, pass a `redact` function in
-the options (`logFallback(entry, { redact })`): it runs on every field before
-anything is written. Never copy a logged case into a test, commit or review
-without checking it holds nothing private; rewrite it as a synthetic example
-with the same shape.
+For high-volume code paths, pass `sample: 10` (logs ~1 in 10 with weight 10)
+or `every: 10` (if the caller already samples). Logs go to
+`$GSKILLS_FALLBACK_LOG_DIR/<skill>/calls.jsonl` (default
+`~/.local/state/gskills/fallbacks`, owner-only `0700`/`0600`). Strings are
+clipped at 500 chars and marked `"truncated": true` when cut.
 
-Logging code hits too is what makes the rate measurable. For a very hot
-path, call `logCodeHit({ skill, fn, sample: 10 })` on every hit: it keeps
-about one in ten at random, and the report weights those and says they were
-sampled. If your code already logs only one hit in ten itself, pass
-`every: 10` instead: it weights each row by ten and samples nothing more.
+**Non-Node JSONL schema** (append to `calls.jsonl` with UTC ISO-8601 `Z` timestamps; `cases`, `stats`, and `prune` parse timestamps with `Date.parse` and skip unparseable rows):
+- Code hit: `{"t":"<UTC-ISO-Z>","fn":"<fn>","by":"code","w":1}`
+- Model fallback: `{"t":"<UTC-ISO-Z>","fn":"<fn>","by":"model","input":"<redacted>","codeResult":null,"modelResult":...,"reason":"...","truncated":false}`
 
-## 2. Watch the rate
+## 2. Check weekly code share
 
 ```bash
-L=skills/fail-improve-loop/scripts/fallback-log.mjs
-node $L stats --skill receipts       # per function and week: calls, share handled by code, fallbacks
+L="./scripts/fallback-log.mjs"   # or "<this-skill-dir>/scripts/fallback-log.mjs"
+node "$L" stats --skill receipts
 ```
 
 ## 3. Improve, on a schedule
 
-Weekly, or when a function passes about 20 new fallbacks:
+Weekly, or once a function passes ~20 new fallbacks:
 
-1. **Pull the cases:** `node $L cases --skill receipts --fn extractAmount`
-   gives the distinct inputs with the model's answers.
-2. **Group them by shape.** "Totals written as words", "amounts after
-   'reached'", "European decimal commas". Ignore one-off oddities.
-3. **Check the answers.** The model's answer is a draft, not ground truth.
-   Read each case you will turn into a test and confirm the expected value
-   from the input itself; drop cases you can't confirm.
-4. **Extend the code** for the biggest groups. Add patterns or branches;
-   don't remove working ones.
-5. **Turn every confirmed case into a test**, and run the whole suite, old
-   cases and new. Never ship a change that breaks an existing test.
-6. **Ship it as a normal change** (a commit or pull request the user can
-   review) with the before and after code share.
-7. **Mark the cases handled:** `node $L handled --skill receipts --fn extractAmount --through <time of the newest case you used>`
-   records a marker, so `cases` lists only newer ones and says how many older
-   ones it left out; `cases --all` lists those too. The log itself is never
-   rewritten, so the weekly numbers keep every call.
+1. **Pull cases sorted by frequency (or time):** `node "$L" cases --skill receipts --fn extractAmount` (or `--sort time` to inspect the chronological prefix before advancing `handled --through`)
+   returns distinct redacted inputs sorted by `count` descending, with `firstAt`,
+   latest `at`, `conflictingAnswers`, and `truncated`. *(Note: `cases` prints
+   logged inputs into the transcript—ensure `redact` ran at capture time.)*
+2. **Group by shape** (e.g. written numbers, European decimal commas). Ignore
+   one-off oddities and inspect any case marked `truncated: true` or
+   `conflictingAnswers > 0` carefully.
+3. **Confirm expected answers independently.** The model's answer is a draft,
+   not ground truth; drop cases you cannot verify from the input.
+4. **Extend code additively** for the biggest confirmed groups without breaking
+   existing paths.
+5. **Add unit tests for every confirmed case** and run the full test suite.
+6. **Ship as a reviewable change / PR** showing before/after code share.
+7. **Advance watermark carefully:** `node "$L" handled --skill receipts --fn extractAmount --through <ISO>`
+   hides every occurrence of that function with `Date.parse(t) <= Date.parse(through)`
+   (pass the latest `at` of the last case you handled; occurrences logged after
+   it still appear). Advance `--through` only across a contiguous prefix whose
+   cases have an explicit disposition (fixed or consciously deferred); use
+   `cases --all` to revisit deferred groups.
 
-When a group needs real judgment (tone, intent, a summary), it stays with
-the model. The goal is code for everything that has a rule, not zero model
-calls.
+## 4. Retention & safety
 
-## 4. Where it fits
-
-Use this loop when there is a deterministic step with a model fallback and
-the same kinds of inputs keep coming back: extracting amounts, dates and
-names; classifying senders; parsing semi-structured messages or feeds;
-cleaning up titles. It pairs with `regex-discipline`, for when a pattern is
-the wrong tool to begin with.
-
-## Safety
-
-- Every improvement is a reviewable change with tests; nothing rewrites
+- Every code upgrade is a tested, human-reviewed change—never rewrite
   production code unattended.
-- Additive changes only; a regression gets reverted, not patched over.
-- The log holds real inputs: keep it private, redact what you can, and
-  delete the log when you no longer need it.
+- Prune old logs only after previewing the exact cutoff and affected row count
+  with `--dry-run` and getting user confirmation (Node callers and `fallback-log.mjs append --skill <S> --record '<json>'`
+  share the lockfile with `prune`; if a non-Node producer appends directly to
+  `calls.jsonl`, pause it during `prune` so concurrent lines are not lost):
+  ```bash
+  node "$L" prune --skill receipts --before 2026-01-01T00:00:00Z --dry-run
+  node "$L" prune --skill receipts --before 2026-01-01T00:00:00Z
+  ```
+- Pairs with `regex-discipline` when a regex is the wrong tool to begin with.

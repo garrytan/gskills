@@ -6,19 +6,21 @@ description: |
   design mock-up, a card, a widget. Measure real boxes instead of guessing,
   fix the structure before the spacing, then compare overlays and fix one
   region at a time, top left to bottom right, until every region is within a
-  per cent. Uses only Node and a local Chrome; no packages to install.
+  per cent. Uses only Node and a local Chrome; no npm packages to install. Not
+  for capturing web pages (web-screenshot), judging visual design quality
+  (visual-design-eval, screenshot-eval), or prose document diffs (redline-diff).
 triggers:
   - "pixel match"
   - "match this screenshot"
   - "make it look exactly like the mockup"
   - "recreate this component from the screenshot"
-  - "overlay and compare"
-  - "pixel perfect"
+  - "overlay and compare against screenshot"
+  - "pixel perfect HTML component"
 tools:
   - exec
   - read
   - write
-mutating: false
+mutating: true
 proactive: on-request
 env:
   - GSKILLS_BROWSER
@@ -30,10 +32,16 @@ Guessing CSS values and eyeballing the result never converges. This loop
 does: measure, fix the structure, then compare and change one thing at a time
 in reading order.
 
-You need the reference as a PNG, your component as a local HTML file, and
-Chrome or Chromium. Use a reference the user made or has the right to copy,
-and only system fonts or fonts the user provides; don't download a site's own
-web fonts.
+**Prerequisites:** Standalone (no GBrain required; macOS/Linux with Node.js
+20.11+ and local Chrome, Chromium, or Edge — set `GSKILLS_BROWSER` if not on
+PATH; pass `--no-sandbox` inside root Linux containers). `render.mjs` and
+`measure.mjs` import `lib/browser.mjs` from a full gskills checkout or
+symlinked install; `compare.mjs` runs standalone anywhere. Optional: ImageMagick
+(`magick`) when downscaling a 2x reference screenshot. **`compare.mjs` exit
+codes:** `0` converged, `3` not yet converged (check `dim_match` first), `2`
+usage error, `1` unreadable/unsupported PNG. Use a reference the user made or has the right to copy,
+and keep the local HTML self-contained (system or user-provided local fonts, no
+remote CDN/tracking URLs so rendering stays offline).
 
 ## 1. Get the reference right
 
@@ -42,22 +50,30 @@ web fonts.
   must come out the same size, or nothing else can be compared.
 - **One reference per variant.** A dark and a light version, or a phone and a
   desktop layout, are different targets. Never tune one against the other.
-- **Measure, don't guess.** If the reference came from a web page you can
-  open, read its computed styles in the browser's developer tools: box sizes,
-  padding, margins, font size, weight and line height. Those numbers are your
-  starting values.
+  `compare.mjs` detects light vs. dark background luminance automatically so
+  red = reference-only ink and cyan = render-only ink on both light and dark
+  components.
+- **Measure, don't guess.** If you have a local HTML copy of the reference, run
+  `measure.mjs` on it for exact box sizes, padding, margins, font sizes, and
+  radii (or ask the user for those values if you only have the PNG).
 
 ## 2. Measure your own page
 
+Resolve all scripts from this skill's installed directory (never assume the
+repository root is your CWD; note `measure.mjs` writes and deletes a temporary
+`.pixel-match-*.html` probe beside your HTML file, so that folder must be
+writable):
+
 ```bash
-node skills/pixel-match/scripts/measure.mjs card.html > boxes.json
+P="<this-skill-dir>/scripts"
+node "$P/measure.mjs" card.html > boxes.json     # add --no-sandbox in root containers
 ```
 
-It opens a copy of the page in headless Chrome (at its default window,
-about 780 pixels wide, so give the component a fixed width) and lists every
-visible element with its position, size, font, colours, padding, margin,
-border and corner radius. Compare those against the reference's numbers
-before you look at any pixels.
+It opens a copy of the page in headless Chrome (at its default ~780px viewport,
+so give the component a fixed width/height matching `render.mjs`) and lists
+`document.body` plus every visible element with its position, size, font,
+colours, padding, margin, border and corner radius. Compare those against the
+reference's numbers before you look at any pixels.
 
 ## 3. Structure before pixels
 
@@ -72,14 +88,16 @@ colours, font family), because one global fix moves every region a little.
 
 ## 4. Compare and fix, in reading order
 
-Render your page at the reference's size, then compare. If the reference was
-taken on a 2x screen, scale it to half size first (for example
-`magick reference.png -resize 50% reference-1x.png`), because the render is
-taken at 1x.
+Render your page at the reference's size, then compare. If the reference is a
+2x capture while Chrome renders at 1x (check `dims` from `compare.mjs`), scale
+the reference to 1x as 8-bit RGBA with optional ImageMagick:
+`magick reference.png -resize 50% PNG32:reference-1x.png` (on Retina macOS
+hosts where headless Chrome outputs 2x pixels, match dimensions directly or
+adjust `--width`/`--height` accordingly).
 
 ```bash
-node skills/pixel-match/scripts/render.mjs card.html render.png --width 400 --height 200
-node skills/pixel-match/scripts/compare.mjs reference.png render.png --grid 3x3 --threshold 1 --out pm-out
+node "$P/render.mjs" card.html render.png --width 400 --height 200   # add --no-sandbox in root containers
+node "$P/compare.mjs" reference.png render.png --grid 3x3 --threshold 1 --out pm-out
 ```
 
 `compare.mjs` writes `pm-out/report.json`, `overlay.png` and `diff.png`:

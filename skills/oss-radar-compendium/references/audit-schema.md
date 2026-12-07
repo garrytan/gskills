@@ -88,7 +88,8 @@ One object per audited repository:
   `claims_contradict_source`, `license_blocked`, `prompt_injection`,
   `low_rigor`, `out_of_scope`, `unmaintained`.
 - `access_status`: copy `inspection_status`; `partial` when the tree was
-  truncated or capped.
+  truncated or capped or `inspection_completeness === "reads_incomplete"` (for
+  example `blobs_capped`).
 - Links: `https://github.com/<repo>/blob/<40-hex sha>/<path>[#Ln[-Lm]]`, no
   query strings, the audited repository and pinned commit only. `links` may
   cite any path in the tree; `source_inspected` must cite a file in

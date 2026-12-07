@@ -83,4 +83,33 @@ describe("fail-improve-loop: sampled code hits", () => {
     expect(calls.length).toBe(1);
     expect(stats(calls)[0]).toMatchObject({ calls: 10, code: 10, sampled: true });
   });
+
+  test("aggregates latest timestamp and count per case, handles circular objects and unwritable dirs fail-open, and supports prune", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fil-enh-"));
+    const cyc = { a: 1 }; cyc.self = cyc;
+    expect(() => logFallback({ skill: "s", fn: "f", input: cyc, modelResult: 1 }, { dir, now: new Date("2026-03-01T00:00:00Z") })).not.toThrow();
+    expect(() => logCodeHit({ skill: "s", fn: "f" }, { dir: "/dev/null/no-dir" })).not.toThrow();
+    const calls = [
+      { t: "2026-03-01T00:00:00Z", fn: "f", by: "model", input: "rare", modelResult: "r1" },
+      { t: "2026-03-01T01:00:00Z", fn: "f", by: "model", input: "common", modelResult: "a" },
+      { t: "2026-03-02T01:00:00Z", fn: "f", by: "model", input: "common", modelResult: "b" },
+      { t: "2026-03-03T01:00:00Z", fn: "f", by: "model", input: "common", modelResult: "a" },
+    ];
+    const grouped = cases(calls, "f");
+    expect(grouped[0]).toMatchObject({ input: "common", count: 3, at: "2026-03-03T01:00:00Z", conflictingAnswers: 2 });
+    expect(cases(calls, "f", grouped[0].at)).toEqual([]);
+    logFallback({ skill: "s2", fn: "f", input: "contact bob@example.com with token Bearer supersecretvalue12345" }, { dir, now: new Date("2026-03-01T00:00:00Z") });
+    logFallback({ skill: "s2", fn: "f", input: "raw secret payload" }, { dir, now: new Date("2026-03-02T00:00:00Z"), redact: () => { throw new Error("boom"); } });
+    const s2 = readCalls(dir, "s2");
+    expect(s2[0].input).not.toContain("bob@example.com");
+    expect(s2[0].input).not.toContain("supersecretvalue12345");
+    expect(s2[1].input).toBe("[redaction failed]");
+    const tzCalls = [{ t: "2026-01-01T10:00:00+02:00", fn: "f", by: "model", input: "tz", modelResult: 1 }];
+    expect(cases(tzCalls, "f", "2026-01-01T09:00:00.000Z")).toEqual([]);
+    const CLI = join(import.meta.dir, "../../../skills/fail-improve-loop/scripts/fallback-log.mjs");
+    const dryPrune = spawnSync("node", [CLI, "prune", "--skill", "s2", "--before", "2026-03-01T12:00:00Z", "--dry-run", "--dir", dir], { encoding: "utf8" });
+    expect(dryPrune.status).toBe(0);
+    expect(JSON.parse(dryPrune.stdout)).toMatchObject({ dryRun: true, removed: 1, kept: 1 });
+    expect(readCalls(dir, "s2").length).toBe(2);
+  });
 });

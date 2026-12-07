@@ -67,13 +67,17 @@ const VALID_HARNESSES = new Set([
   'claude-code',
   'codex',
   'openclaw',
+  'grok',
+  'muse',
+  'qm',
+  'generic',
   'os-cron',
   'claude-cloud',
   'codex-cloud',
   'headless',
 ]);
 const INTERACTIVE_GUARD_HARNESSES = new Set(['claude-code', 'codex']);
-const NON_INTERACTIVE_APPROVAL_HARNESSES = new Set(['os-cron', 'headless']);
+const NON_INTERACTIVE_APPROVAL_HARNESSES = new Set(['os-cron', 'headless', 'generic']);
 const VALID_PAYLOAD_TRUST = new Set(['trusted', 'untrusted']);
 const VALID_EXAMPLE_KINDS = new Set(['normal', 'failure_or_edge']);
 const TIMESTAMP_ONLY_TOKENS = new Set([
@@ -2368,6 +2372,7 @@ export async function validateSkill(skillDir, options = {}) {
   const checkedPrechecks = new Set();
   const defaultPrecheckRel = ['scripts', 'precheck.mjs'].join('/');
 
+  let effectiveTier;
   if (!hasExplicitSpec && !bundledBuf && !options.specPath) {
     mode = 'structural-only';
     warn('AW_WARN_STRUCTURAL_ONLY', absDir, 'No automation-spec.json found and no --spec supplied; ran structural/lint checks only.', 'Bundle automation-spec.json inside the skill folder or pass --spec <path> for full cross-checks.');
@@ -2379,6 +2384,7 @@ export async function validateSkill(skillDir, options = {}) {
   } else if (hasExplicitSpec || hasBundledParsed) {
     const activeSpec = hasExplicitSpec ? explicitSpec : bundledSpec;
     const sv = await validateSpec(activeSpec, { ...options, libs });
+    effectiveTier = sv.effective_tier;
     if (!sv.ok) for (const e of sv.errors) errors.push(e);
     for (const w of sv.warnings) warnings.push(w);
 
@@ -2452,7 +2458,7 @@ export async function validateSkill(skillDir, options = {}) {
   const ok = errors.length === 0 && !strictFail;
   return {
     ok, command: 'validate-skill', code: ok ? undefined : errors[0]?.code ?? 'AW_STRICT_WARNINGS',
-    mode, canonical_lint: lintRun.canonical_lint, lines: lineCount,
+    mode, ...(effectiveTier ? { effective_tier: effectiveTier } : {}), canonical_lint: lintRun.canonical_lint, lines: lineCount,
     errors, warnings, side_effects: 'none', retries_safe: true,
     next_step: ok ? 'Run dry-run proof, then save with gskills mine save.' : undefined,
   };
@@ -2686,6 +2692,15 @@ export async function scaffoldSkill(specPath, options = {}) {
       }
     }
 
+    const claimRel = ['scripts', 'claim.mjs'].join('/');
+    if (spec.idempotency?.strategy === 'claim_before_act' && !retained.has(claimRel)) {
+      const claimAbs = path.join(stagedSlugDir, ...claimRel.split('/'));
+      fs.mkdirSync(path.dirname(claimAbs), { recursive: true, mode: dirMode });
+      try { fs.chmodSync(path.dirname(claimAbs), dirMode); } catch {}
+      fs.writeFileSync(claimAbs, renderClaimHelper(slug), { mode: execMode });
+      try { fs.chmodSync(claimAbs, execMode); } catch {}
+    }
+
     for (const [rel, buf] of retained) {
       const dest = path.join(stagedSlugDir, rel);
       fs.mkdirSync(path.dirname(dest), { recursive: true, mode: dirMode });
@@ -2891,6 +2906,263 @@ export function writeSanitizedTrace(err, libs = null, options = {}) {
   }
 }
 
+function renderClaimHelper(slug) {
+  return [
+    '#!/usr/bin/env node',
+    '// Zero-dependency atomic wx claim-before-act helper generated for ' + slug + '.',
+    'import crypto from "node:crypto";',
+    'import fs from "node:fs";',
+    'import path from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    '',
+    'function claimFile(stateDir, key) {',
+    '  const hash = crypto.createHash("sha256").update(String(key)).digest("hex");',
+    '  return { hash, file: path.join(stateDir, hash + ".claim.json") };',
+    '}',
+    '',
+    'export function claimAction(stateDir, key, meta = {}) {',
+    '  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });',
+    '  const { hash, file } = claimFile(stateDir, key);',
+    '  const record = { key_hash: hash, state: "pending", claimed_at: new Date().toISOString(), ...meta };',
+    '  try {',
+    '    fs.writeFileSync(file, JSON.stringify(record, null, 2) + "\\n", { flag: "wx", mode: 0o600 });',
+    '    try { fs.chmodSync(file, 0o600); } catch {}',
+    '    return { ok: true, claimed: true, duplicate: false, claim_path: file, record };',
+    '  } catch (e) {',
+    '    if (e?.code === "EEXIST") {',
+    '      let existing = null;',
+    '      try { existing = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}',
+    '      return { ok: true, claimed: false, duplicate: true, claim_path: file, existing };',
+    '    }',
+    '    throw e;',
+    '  }',
+    '}',
+    '',
+    'export function updateClaim(stateDir, key, status, extra = {}) {',
+    '  const { hash, file } = claimFile(stateDir, key);',
+    '  const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { key_hash: hash };',
+    '  const next = { ...prev, state: status, updated_at: new Date().toISOString(), ...extra };',
+    '  const tmp = file + "." + process.pid + "." + crypto.randomBytes(4).toString("hex") + ".tmp";',
+    '  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\\n", { flag: "wx", mode: 0o600 });',
+    '  try { fs.chmodSync(tmp, 0o600); } catch {}',
+    '  fs.renameSync(tmp, file);',
+    '  return { ok: true, claim_path: file, record: next };',
+    '}',
+    '',
+    'function realOrAbs(p) { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }',
+    'const isMain = Boolean(process.argv[1]) && realOrAbs(process.argv[1]) === realOrAbs(fileURLToPath(import.meta.url));',
+    'if (isMain) {',
+    '  const [cmd, stateDir, key, status] = process.argv.slice(2);',
+    '  if (cmd === "claim" && stateDir && key) { console.log(JSON.stringify(claimAction(stateDir, key), null, 2)); }',
+    '  else if (cmd === "update" && stateDir && key && status) { console.log(JSON.stringify(updateClaim(stateDir, key, status), null, 2)); }',
+    '  else { console.error("usage: claim.mjs claim <state-dir> <key> | update <state-dir> <key> <status>"); process.exit(2); }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+export async function dryRunSkill(skillDir, options = {}) {
+  const libs = options.libs ?? (await loadCanonicalLibs(options));
+  const val = await validateSkill(skillDir, { ...options, libs });
+  if (!val.ok) {
+    return {
+      ok: false,
+      command: 'dry-run',
+      code: val.code || 'AW_DRY_RUN_FAILED',
+      skill_dir: val.skill_dir,
+      errors: val.errors,
+      warnings: val.warnings,
+      side_effects: 'none',
+      retries_safe: true,
+    };
+  }
+  const absSkill = val.skill_dir || val.dir || path.resolve(skillDir);
+  const specFile = options.specPath ? path.resolve(options.specPath) : path.join(absSkill, 'automation-spec.json');
+  if (!fs.existsSync(specFile)) {
+    return {
+      ok: false,
+      command: 'dry-run',
+      code: 'AW_MISSING_SPEC',
+      skill_dir: absSkill,
+      errors: [makeIssue('AW_MISSING_SPEC', 'spec', 'Missing automation-spec.json for dry-run at ' + specFile + '.', 'Pass --spec <spec-path> or scaffold the skill with its spec.', libs)],
+      warnings: val.warnings,
+      side_effects: 'none',
+      retries_safe: true,
+    };
+  }
+  let spec;
+  try {
+    spec = JSON.parse(fs.readFileSync(specFile, 'utf8'));
+  } catch (e) {
+    return {
+      ok: false,
+      command: 'dry-run',
+      code: 'AW_INVALID_SPEC',
+      skill_dir: absSkill,
+      errors: [makeIssue('AW_INVALID_SPEC', 'spec', 'Could not parse spec JSON: ' + (e?.message || String(e)), 'Fix JSON syntax in ' + specFile + '.', libs)],
+      warnings: val.warnings,
+      side_effects: 'none',
+      retries_safe: true,
+    };
+  }
+  let evidence = null;
+  if (options.evidencePath) {
+    try {
+      evidence = JSON.parse(fs.readFileSync(path.resolve(options.evidencePath), 'utf8'));
+      if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) throw new Error('evidence must be a JSON object');
+    } catch (e) {
+      return {
+        ok: false,
+        command: 'dry-run',
+        code: 'AW_INVALID_EVIDENCE',
+        skill_dir: absSkill,
+        errors: [makeIssue('AW_INVALID_EVIDENCE', 'evidence', 'Could not read --evidence JSON: ' + (e?.message || String(e)), 'Pass a JSON object with { cases_tested, destination_readback_verified, passed }.', libs)],
+        warnings: val.warnings,
+        side_effects: 'none',
+        retries_safe: true,
+      };
+    }
+  }
+  const tier = val.effective_tier || spec.risk_tier || 'light';
+  const usesClaim = spec.idempotency?.strategy === 'claim_before_act';
+  const examples = Array.isArray(spec.examples) ? spec.examples : [];
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-dry-run-'));
+  let duplicateSuppressed = false;
+  let claimHelperVerified = false;
+  let observationErrorChecked = false;
+  try {
+    if (usesClaim) {
+      const claimDir = path.join(tmpBase, 'claims');
+      const k1 = (spec.name || 'skill') + ':dry-run-1';
+      const k2 = (spec.name || 'skill') + ':dry-run-2';
+      const helperPath = path.join(absSkill, 'scripts', 'claim.mjs');
+      if (fs.existsSync(helperPath)) {
+        try {
+          const helperUrl = pathToFileURL(fs.realpathSync(helperPath)).href + '?t=' + Date.now();
+          const helperMod = await import(helperUrl);
+          if (typeof helperMod.claimAction !== 'function' || typeof helperMod.updateClaim !== 'function') {
+            throw new Error('claim.mjs must export claimAction and updateClaim');
+          }
+          const h1 = helperMod.claimAction(claimDir, k1, { dry_run: true });
+          const hDup = helperMod.claimAction(claimDir, k1, { dry_run: true });
+          const h2 = helperMod.claimAction(claimDir, k2, { dry_run: true });
+          const hUpd = helperMod.updateClaim(claimDir, k1, 'verified_done', { dry_run: true });
+          claimHelperVerified = Boolean(h1.claimed && hDup.duplicate && !hDup.claimed && h2.claimed && hUpd.record?.state === 'verified_done');
+          duplicateSuppressed = claimHelperVerified;
+        } catch (e) {
+          return {
+            ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+            errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Generated claim.mjs helper failed to load or execute: ' + (e?.message || String(e)), 'Re-scaffold or repair the generated claim.mjs helper before dry-run.', libs)],
+            warnings: val.warnings, side_effects: 'none', retries_safe: true,
+          };
+        }
+      } else {
+        const c1 = claimActionAtomic(claimDir, k1, { dry_run: true });
+        const dup = claimActionAtomic(claimDir, k1, { dry_run: true });
+        const c2 = claimActionAtomic(claimDir, k2, { dry_run: true });
+        const upd = updateClaimStateAtomic(c1.claim_path, 'verified_done', { dry_run: true });
+        duplicateSuppressed = Boolean(c1.claimed && dup.duplicate && !dup.claimed && c2.claimed && upd.state === 'verified_done');
+      }
+      if (!duplicateSuppressed) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Atomic wx claim duplicate-suppression check failed.', 'Verify claim state directory permissions and idempotency configuration.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
+      }
+    }
+    if (spec.trigger?.kind === 'condition_watcher' || spec.trigger?.precheck_script) {
+      const w = await runConditionWatcher(() => { throw new Error('simulated observation failure'); });
+      observationErrorChecked = w.ok === false && w.exitCode === 1 && w.on_observation_error === 'alert' && w.fire !== true;
+      if (!observationErrorChecked) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'trigger', 'Condition watcher failed to alert and fail closed on simulated observation error.', 'Ensure observation errors exit 1 with fire: false.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
+      }
+    }
+    const specRunLog = spec.data_and_feedback?.run_log;
+    const rawLog = options.runLog || (typeof specRunLog === 'string' ? specRunLog : specRunLog?.path) || path.join(tmpBase, 'runs.jsonl');
+    const resolvedLog = rawLog.startsWith('~/') ? path.join(os.homedir(), rawLog.slice(2)) : path.resolve(rawLog);
+    const isPrivate = spec.data_sensitivity === 'private_owner';
+    fs.mkdirSync(path.dirname(resolvedLog), { recursive: true, mode: isPrivate ? 0o700 : 0o755 });
+    const minCases = tier === 'full' ? 2 : 1;
+    const structuralOnly = Boolean(options.structuralOnly);
+    const rolloutVerified = Boolean(evidence && evidence.passed === true && evidence.destination_readback_verified === true && Number(evidence.cases_tested) >= minCases);
+    const record = {
+      ts: new Date().toISOString(),
+      event: 'first_dry_run',
+      mode: evidence ? 'rollout_proof' : 'structural_self_check',
+      skill: spec.name,
+      risk_tier: tier,
+      stage: spec.graduation?.current_stage ?? 1,
+      examples_declared: examples.length,
+      cases_tested: evidence ? Number(evidence.cases_tested) || 0 : 0,
+      destination_readback_verified: evidence ? Boolean(evidence.destination_readback_verified) : false,
+      duplicate_suppressed: usesClaim ? duplicateSuppressed : null,
+      claim_helper_verified: usesClaim ? claimHelperVerified : null,
+      observation_error_checked: observationErrorChecked,
+      structural_passed: true,
+      passed: rolloutVerified,
+    };
+    fs.appendFileSync(resolvedLog, JSON.stringify(record) + '\n', { mode: isPrivate ? 0o600 : 0o644 });
+    if (!evidence && !structuralOnly) {
+      return {
+        ok: false,
+        command: 'dry-run',
+        code: 'AW_DRY_RUN_EVIDENCE_REQUIRED',
+        skill_dir: absSkill,
+        run_log: resolvedLog,
+        record,
+        errors: [makeIssue(
+          'AW_DRY_RUN_EVIDENCE_REQUIRED',
+          'dry-run',
+          'Structural self-check passed, but rollout proof requires --evidence <json> with { "cases_tested": ' + minCases + ', "destination_readback_verified": true, "passed": true }.',
+          'Run the workflow against a local or fake sink, write the proof JSON, and re-run with --evidence <json> (or pass --structural-only to record a structural precheck without clearing rollout proof).',
+          libs,
+        )],
+        warnings: val.warnings,
+        side_effects: 'local_write',
+        retries_safe: true,
+      };
+    }
+    if (evidence && !rolloutVerified) {
+      return {
+        ok: false,
+        command: 'dry-run',
+        code: 'AW_DRY_RUN_FAILED',
+        skill_dir: absSkill,
+        run_log: resolvedLog,
+        record,
+        errors: [makeIssue(
+          'AW_DRY_RUN_FAILED',
+          'dry-run',
+          'Rollout proof evidence did not satisfy gate requirements (need cases_tested >= ' + minCases + ', destination_readback_verified: true, passed: true).',
+          'Verify at least ' + minCases + ' synthetic case(s) with destination read-back before re-running dry-run --evidence.',
+          libs,
+        )],
+        warnings: val.warnings,
+        side_effects: 'local_write',
+        retries_safe: true,
+      };
+    }
+    return {
+      ok: true,
+      command: 'dry-run',
+      skill_dir: absSkill,
+      run_log: resolvedLog,
+      record,
+      errors: [],
+      warnings: val.warnings,
+      side_effects: 'local_write',
+      retries_safe: true,
+    };
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+}
+
 const USAGE = [
   'Usage: node automate.mjs <command> [options]',
   '',
@@ -2899,6 +3171,7 @@ const USAGE = [
   '  validate-spec <spec-path> [--json]',
   '  scaffold-skill <spec-path> --out <parent-dir> [--force] [--json]',
   '  validate-skill <skill-dir> [--spec <spec-path>] [--strict] [--json]',
+  '  dry-run <skill-dir> [--spec <spec-path>] [--run-log <jsonl>] [--evidence <json> | --structural-only] [--json]',
 ].join('\n');
 
 function parseCliArgs(argv) {
@@ -2910,7 +3183,8 @@ function parseCliArgs(argv) {
     else if (a === '--json') flags.json = true;
     else if (a === '--force') flags.force = true;
     else if (a === '--strict') flags.strict = true;
-    else if (a === '--name' || a === '--tier' || a === '--out' || a === '--spec') {
+    else if (a === '--structural-only') flags['structural-only'] = true;
+    else if (a === '--name' || a === '--tier' || a === '--out' || a === '--spec' || a === '--run-log' || a === '--evidence') {
       const val = argv[++i];
       if (!val || val.startsWith('--')) return { error: 'Missing value for ' + a };
       flags[a.slice(2)] = val;
@@ -2989,6 +3263,9 @@ export async function runCli(argv, io = {}) {
     } else if (parsed.command === 'validate-skill') {
       if (parsed.args.length !== 1) return usageFail('validate-skill', 'validate-skill expects <skill-dir>.');
       res = await validateSkill(parsed.args[0], { ...(io.libOptions ?? {}), libs, specPath: parsed.flags.spec, strict: Boolean(parsed.flags.strict) });
+    } else if (parsed.command === 'dry-run') {
+      if (parsed.args.length !== 1) return usageFail('dry-run', 'dry-run expects <skill-dir>.');
+      res = await dryRunSkill(parsed.args[0], { ...(io.libOptions ?? {}), libs, specPath: parsed.flags.spec, runLog: parsed.flags['run-log'], evidencePath: parsed.flags.evidence, structuralOnly: Boolean(parsed.flags['structural-only']) });
     } else {
       return usageFail(parsed.command, 'Unknown command: ' + parsed.command);
     }

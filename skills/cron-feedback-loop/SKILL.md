@@ -6,49 +6,52 @@ description: |
   (a weekly email or roundup, a morning briefing, a monthly summary, an alert
   or ping, a digest), turn that complaint into one small fix: find the exact
   rule, filter, threshold or template line that causes it (duplicates, wrong
-  items included, the important item buried, wrong counts), change only that,
-  replay it on the inputs that showed the problem, and log the before and
-  after so the next round starts from there. No rewrites.
+  items included, the important item buried, wrong counts), stage and replay
+  only that change in isolation, confirm with the user before applying live,
+  and log the before and after so the next round starts from there. Not for
+  one-off linter/classifier complaints, broken or silent jobs (cron-doctor),
+  or cutting idle token spend (cron-script-first).
 triggers:
-  - "this digest is useless"
-  - "too many false positives"
-  - "the briefing missed"
+  - "this recurring digest is useless"
+  - "this recurring digest has too many false positives"
+  - "the scheduled briefing missed"
   - "the weekly email keeps listing"
   - "the alert keeps pinging me about"
   - "fix the cron output"
   - "tune this recurring report"
-  - "stop flagging this"
+  - "stop flagging this in the recurring alert"
 tools:
   - exec
   - read
   - edit
   - write
 mutating: true
-proactive: event
+proactive: on-request
 ---
 
 # Cron feedback loop: one complaint, one targeted fix
 
+**Prerequisites:** Standalone (no GBrain required; works across any Agent Skills
+harness).
+
 Recurring output gets tuned by feedback: "too long", "why is this here", "you
-missed the important one". The usual failure is overcorrection: the prompt
-gets rewritten from scratch, months of tuning vanish, and the next complaint
-is about something that used to work. Or the fix lands in the wrong layer: a
-prompt line asking the model to "only mention posts that still exist" when
-the real fix is a check in the data pipeline.
+missed the important one". Avoid rewriting prompts from scratch or patching
+data bugs in prose. Always **diagnose -> draft on a copy -> replay in
+isolation -> confirm with the user -> apply live**.
 
-Use this whenever the user gives feedback on a scheduled job's output, when
-you notice an output is plainly wrong, and for the first few runs of a new
-job.
+Use this on explicit user feedback about a scheduled job's recurring output
+(or during a user-opted burn-in window on a newly created job; always stop for
+user approval before touching any live file or schedule).
 
-## 1. Capture the feedback word for word
+## 1. Capture the complaint word for word
 
 ```
-Feedback: "<the user's exact words>"
+Feedback: "<user's exact words, or [self-noticed] + concrete defect observed>"
 Job: <name>
-Output it was about: <link, file or the run's summary>
+Output it was about: <link, file or run summary>
 ```
 
-Don't paraphrase: the exact words carry the signal.
+Don't paraphrase user feedback—exact words carry the signal.
 
 ## 2. Name one kind of failure
 
@@ -60,93 +63,108 @@ Don't paraphrase: the exact words carry the signal.
 | **Threshold** | too sensitive or not sensitive enough | "too many alerts", "this should have been flagged" |
 | **Format** | structure or voice wrong | "too long", "put the important part first", "less formal" |
 
-When several apply, fix the most upstream first: scope, then data, then
-classification, then threshold, then format.
+When several apply, fix the most upstream first: scope -> data ->
+classification -> threshold -> format.
 
-## 3. Find the layer that causes it
+## 3. Read prior change logs and locate the owning layer
+
+First read the newest 2–3 prior change logs for this job (partitioned by
+lower-case job key `^[a-z0-9][a-z0-9._-]{0,79}$` matching `cron-doctor` and
+`cron-retrofit`, never `.`, `..`, or leading `-`) so you never undo an
+earlier fix by accident:
+
+```bash
+ls -1t ~/.local/state/gskills/job-changes/<job>/*.md 2>/dev/null | head -n 3 | xargs -r head -n 80
+```
+
+Then find the layer that owns the failure:
 
 | Kind | Where the fix goes | What changes |
 |---|---|---|
-| Scope | the queries, sources and watch lists | add or drop a source, change search terms |
-| Data | the pipeline that fetches the data | request parameters, a freshness filter, an existence check |
-| Classification | the rules or examples the job judges by | one rule, or one right and one wrong example |
-| Threshold | the numbers the job filters on | a score cutoff, a minimum count |
-| Format | the output template or voice line | the structure or one instruction |
+| Scope | queries, sources, watch lists | add or drop a source, adjust search terms |
+| Data | collection or enrichment script | add validation, freshness check, or source fix (never patch bad data in prompt prose) |
+| Classification | filter rules, classifier, or prompt rubric | add one specific rule or example |
+| Threshold | config constant or score cutoff | adjust one number |
+| Format | output template or voice line | edit one section or style line |
 
-Read the job's definition in the scheduler, its prompt or skill, and the
-scripts it runs. Point at the **exact line or setting** that produces the
-complaint. If you can't, you don't understand the failure yet: go back to
-step 2.
+## 4. Stage one minimal fix (never edit the live job yet)
 
-## 4. Make the smallest fix
+Draft the smallest change that addresses the diagnosed line as a diff or in a
+private staged copy created with `STAGE="$(mktemp -d)"` **outside** the live
+job path so a scheduled tick cannot fire an untested edit (remove `"$STAGE"`
+after Step 6):
 
-- Classification: add one rule or one example; don't rewrite the prompt.
-- Threshold: change the number; don't redesign the scoring.
-- Missing source: add the source; don't rebuild the pipeline.
-- Tone: adjust the one voice line; don't restructure the output.
-- Data: fix it in the data. A prompt can't fix data.
+- If the proposed diff touches more than ~20% of the file, stop and recheck
+  the diagnosis.
+- Handle multiple complaints one at a time so each change is verified
+  independently.
 
-If the change touches more than about a fifth of the file, stop and recheck
-the diagnosis. Several complaints at once: fix and check them one at a time,
-or you won't know which change did what.
+## 5. Replay on recent inputs with every side effect off
 
-## 5. Test on recent real data
+Run the **staged copy** against the last 2–3 periods with **every side effect
+disabled**: nothing sent, nothing archived/deleted/marked read, no live cursor
+or progress state advanced. Use the job's dry-run mode or copied inputs plus
+disposable scratch state (redirecting output alone is NOT enough if the job
+still mutates upstream state). Many schedulers' "run now" button delivers for
+real—never use it for testing. If isolated replay is impossible, stop and ask
+the user how to test safely before touching live files.
 
-Run the job's work on the last two or three periods with **every side
-effect off**: nothing sent, nothing archived, deleted or marked as read, no
-saved progress moved forward. Use the job's dry-run mode, or a copy of the job
-reading a saved copy of the input and writing to a scratch folder with a
-throwaway copy of its state. Changing only where the output goes is not
-enough: a run can still mark items done, so the real run finds nothing. If
-neither is possible, say so and ask the user how to test before changing
-anything live. Many schedulers' "run now" button delivers for real.
+- Does the replay fix the exact complaint?
+- Did everything that previously worked stay intact?
 
-- Does the new output fix the exact complaint?
-- Did anything that worked before break?
+## 6. Confirm with the user, then apply live
 
-## 6. Log the change
+Show the user: (1) the 1-line diagnosis, (2) the exact diff, and (3) the
+before/after replay summary. **Wait for explicit user confirmation** before
+applying the edit to live job scripts/prompts or changing scheduler settings
+(save a rollback copy first, e.g. `cp -p <live-file> <live-file>.bak-$(date -u +%Y%m%d-%H%M%SZ)`, or commit in git). When
+GBrain is installed, schedule/model/delivery changes go through GBrain's
+`cron-scheduler` skill; otherwise update the local scheduler directly. Once
+applied, state in one line what changed and when the next run will show it.
 
-One file per change, kept privately where the user keeps notes about their
-jobs (a `job-changes/` folder, or a page in their GBrain notes). Quote only
-the feedback itself, not the private content of the output it was about:
-`job-changes/<job>-<YYYY-MM-DD>.md`
+## 7. Log the change (collision-safe, owner-only)
+
+Create one new file per change under the job's private subfolder with UTC
+timestamp, random suffix, owner-only permissions (`0700`/`0600`), and
+no-clobber creation. Keep the user's complaint verbatim in the current
+conversation, but replace any embedded credentials, emails, or private output
+snippets with `[REDACTED]` before writing the file:
+
+```bash
+JOB_DIR="$HOME/.local/state/gskills/job-changes/<job>"
+(umask 077; mkdir -p "$JOB_DIR")
+f="$JOB_DIR/$(date -u +%Y-%m-%d-%H%M%S)-$(head -c4 /dev/urandom | od -An -tx1 | tr -d ' ')-<kind>.md"
+(umask 077; set -o noclobber; cat > "$f") <<'EOF'
+# <job> change, <YYYY-MM-DDTHH:MM:SSZ>
+...
+EOF
+```
 
 ```markdown
-# inbox-digest change (example), <YYYY-MM-DD>
+# inbox-digest change, 2026-04-02T14:30:00Z
 
 ## Feedback
 > "too many newsletters, I only want people"
 
 ## Diagnosis
 - Kind: classification
-- Cause: the rule list has no newsletter rule; bulk senders score like people
-- Where: jobs/inbox-digest.mjs line 48, the sender rules
+- Cause: sender rules lack a bulk-header check; newsletters score like people
+- Where: jobs/inbox-digest.mjs line 48
 
 ## Change
-- Before: (rule list without a bulk-sender rule)
-- After: skip senders with a List-Unsubscribe header unless they are in the contacts list
+- Before: sender rules without bulk-sender check
+- After: skip senders with a List-Unsubscribe header unless in contacts
 
-## Test
-- Last 3 days rerun: 41 items → 9, all from people; the two invoices still there
-- Fixes the complaint: yes. Anything broken: no
+## Replay test
+- Last 3 days isolated replay: 41 items -> 9 from people; both invoices kept
+- Fixes complaint: yes. Regressions: none
 
 ## Watch
-- Mailing lists the user actually reads; add them to an allow list if they vanish
+- Legitimate mailing lists the user reads; allowlist any that drop
 ```
-
-Read the earlier logs for the same job before each new change, so you never
-undo an earlier fix by accident.
-
-## 7. Deploy
-
-A script or prompt file edit is live at the next run. A change to the job's
-own settings (schedule, model, delivery) goes through the scheduler, and
-through GBrain's `cron-scheduler` skill when GBrain is installed. Tell the
-user what changed in one line and when the next run will show it.
 
 ## When it isn't converging
 
-Most jobs settle in two to four rounds when each fix hits the right layer.
-Still getting complaints after five usually means a scope problem: the job is
-watching the wrong thing, not watching it badly. Say so, and propose
-changing what the job is for.
+Most jobs settle in 2–4 rounds. Still getting complaints after 5 usually signals
+a scope mismatch (watching the wrong source or goal); say so and propose
+redefining or retiring the job.

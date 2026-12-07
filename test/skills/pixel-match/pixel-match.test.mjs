@@ -68,5 +68,24 @@ describe("pixel-match", () => {
     expect(parseArgs(["card.html", "r.png", "--width", "400", "--height", "200"])).toMatchObject({ page: "card.html", out: "r.png", width: 400, height: 200 });
     expect(() => parseArgs(["https://example.com/", "r.png", "--width", "400", "--height", "200"])).toThrow(/local HTML file/);
     expect(() => parseArgs(["card.html", "r.png", "--width", "400"])).toThrow(/--height/);
+    expect(parseArgs(["card.html", "r.png", "--width", "400", "--height", "200", "--no-sandbox"]).noSandbox).toBe(true);
+  });
+
+  test("aligns pixel assignment with region rects on non-divisible sizes and handles dark-theme ink direction", () => {
+    const mk = (w, h, fn) => { const data = Buffer.alloc(w * h * 4, 255); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) data.set(fn(x, y), (y * w + x) * 4); return { width: w, height: h, data }; };
+    // 4px wide with 3 cols -> edges [0, 1, 2, 4]; x=1 must belong to col 1 whose rect starts at x=1
+    const ref4 = mk(4, 3, (x) => (x === 1 ? [0, 0, 0, 255] : [255, 255, 255, 255]));
+    const our4 = mk(4, 3, () => [255, 255, 255, 255]);
+    const r4 = compare(ref4, our4, { grid: [3, 1], threshold: 1 });
+    expect(r4.regions[0].mismatch_pct).toBe(0);
+    expect(r4.regions[1].rect.x).toBe(1);
+    expect(r4.regions[1].mismatch_pct).toBe(100);
+    // Dark background (#141414) with white ink only in reference -> painted red (220,40,40), not cyan
+    const darkRef = mk(10, 10, (x, y) => (x === 5 && y === 5 ? [255, 255, 255, 255] : [20, 20, 20, 255]));
+    const darkOurs = mk(10, 10, () => [20, 20, 20, 255]);
+    const dr = compare(darkRef, darkOurs, { grid: [1, 1], threshold: 0 });
+    expect(dr.theme).toBe("dark");
+    const px = (5 * 10 + 5) * 4;
+    expect([...dr.images.overlay.data.subarray(px, px + 3)]).toEqual([220, 40, 40]);
   });
 });

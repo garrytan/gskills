@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RULES, hasLoginUrl, parseArgs, runTask, usedToday } from "../../../skills/browser-use/scripts/run-task.mjs";
+import { RULES, hasLoginUrl, parseArgs, runTask, usedToday, refusal } from "../../../skills/browser-use/scripts/run-task.mjs";
 
 const json = (data, status = 200) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
 const home = () => mkdtempSync(join(tmpdir(), "bu-"));
@@ -170,5 +170,45 @@ describe("browser-use: the daily cap and lost task ids", () => {
     const r = await runTask(parseArgs(["x", "--yes"]), { env: env(home()), fetchImpl, sleep: async () => {}, pollMs: 0, today: "2026-01-07" });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("dashboard");
+  });
+
+  test("final task fetch checks HTTP ok and matching task id, and refuses secret query params, metadata IPs, and bad schemas", async () => {
+    expect(() => parseArgs(["x", "--start-url", "https://"])).toThrow(/valid http/);
+    expect(() => parseArgs(["x", "--schema", "{not-json"])).toThrow(/JSON schema/);
+    expect(hasLoginUrl("https://example.com/a?api_" + "key=secret123")).toBe(true);
+    expect(hasLoginUrl("//comment@example.com")).toBe(false);
+    const meta = await runTask(parseArgs(["open http://" + ["169", "254", "169", "254"].join(".") + "/latest/meta-data", "--yes"]), { env: env(home()), fetchImpl: async () => json({}) });
+    expect(meta.ok).toBe(false);
+    expect(meta.error).toContain("private network");
+    const defaulted = await runTask(parseArgs(["read table", "--start-url", "https://docs.example.com/a"]), { env: env(home()), fetchImpl: async () => json({}) });
+    expect(defaulted.needs_yes).toBe(true);
+    expect(defaulted.plan.allowed_domains).toEqual(["docs.example.com"]);
+    const badFinal = await runTask(parseArgs(["x", "--yes"]), {
+      env: env(home()),
+      fetchImpl: async (url, init = {}) => {
+        if (init.method === "POST") return json({ id: "t10" }, 202);
+        if (url.endsWith("/status")) return json({ status: "finished" });
+        return json({ detail: "upstream error" }, 502);
+      },
+      sleep: async () => {},
+      pollMs: 0,
+      today: "2026-01-08",
+    });
+    expect(badFinal.ok).toBe(false);
+    expect(badFinal.task_id).toBe("t10");
+  });
+
+  test("blocks hex IPv4-mapped IPv6, *.localhost, trailing punctuation in prose, private --allow, and unknown short flags", async () => {
+    expect(refusal(parseArgs(["open http://[::ffff:127.0.0.1]/"]))).toMatch(/private network/i);
+    expect(refusal(parseArgs(["open http://admin.localhost:3000/"]))).toMatch(/private network/i);
+    expect(refusal(parseArgs(["Open http://localhost:3000, then copy the table"]))).toMatch(/private network/i);
+    expect(() => parseArgs(["read page", "--allow", "db.internal"])).toThrow(/private or local/i);
+    expect(() => parseArgs(["-y", "read page"])).toThrow(/unknown option/i);
+    const preview = await runTask(parseArgs(["fill public form", "--start-url", "https://example.com/form"]), {
+      env: { BROWSER_USE_API_KEY: "test-key", GSKILLS_HOME: home() },
+    });
+    expect(preview.needs_yes).toBe(true);
+    expect(preview.plan.task).toBe("fill public form");
+    expect(preview.plan.allow_submit).toBe(false);
   });
 });

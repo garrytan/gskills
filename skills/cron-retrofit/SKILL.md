@@ -7,7 +7,8 @@ description: |
   logger at the job's entry point, log calls at its decision points, a
   one-line summary per run and a closing record even on failure, then runs
   the job once to prove the log lands. Works for any language through a
-  wrapper command.
+  wrapper command. Not for checking health across existing logs (cron-doctor)
+  or gating idle runs (cron-script-first).
 triggers:
   - "add logging to this cron job"
   - "retrofit logging"
@@ -28,145 +29,141 @@ env:
 
 # Cron retrofit: structured run logs for a job script
 
-A scheduled job that only prints to a log nobody reads is a black box. When
-it goes quiet or starts doing the wrong thing, there is no record of what it
-decided or when it last worked. This skill adds a run log: one JSON line per
-event, one file per run, and an index of every run's start, finish, outcome
-and summary that `cron-doctor` reads.
+**Prerequisites:** Standalone (no GBrain required; works across any Agent Skills
+harness). Requires Node.js 20.11+ for `run-log.mjs`.
 
-Use it when `cron-doctor` reports a job with no run log, when a new job's
-script has no logging yet, or when a rewrite stripped the old logging. Don't
-use it for a job that is only a model prompt with no script, or inside a
-shared library many jobs call: logging belongs to the job that calls it.
+This skill adds structured JSONL run logs (`runs.jsonl` index + per-run event
+file) that `cron-doctor` reads. By default `run-log.mjs` **fails open** on log
+I/O errors (warns once on stderr and lets the job run unchanged; pass
+`--strict-log` / `{ strictLog: true }` only if missing logs must abort the
+job).
+
+Use it when `cron-doctor` reports **NO LOG**, when a new script lacks logging,
+or when a rewrite stripped logging. Skip prompt-only jobs and shared libraries.
 
 ## The logger
 
-[scripts/run-log.mjs](scripts/run-log.mjs) has no dependencies. Copy it next
-to the job's scripts so the job does not depend on where skills are installed:
+[scripts/run-log.mjs](scripts/run-log.mjs) has zero dependencies. Stage it into
+`<job-dir>/scripts/run-log.mjs` only as part of the Step 3 diff/confirmation below (if
+a `run-log.mjs` already exists there, compare it first and include any
+replacement in the same approved diff and rollback backup—never overwrite live
+helper code silently before confirmation).
 
-```bash
-cp skills/cron-retrofit/scripts/run-log.mjs ~/agent/jobs/scripts/run-log.mjs
-```
-
-Logs go to `GSKILLS_RUN_LOG_DIR` (default `~/.local/state/gskills/run-logs`):
+Logs land in `GSKILLS_RUN_LOG_DIR` (leading `~/` expanded identically to
+`cron-doctor`; default `~/.local/state/gskills/run-logs`), created owner-only
+(`0700`/`0600`):
 
 ```
 run-logs/<job-name>/runs.jsonl                    one start and one finish line per run
 run-logs/<job-name>/<YYYY-MM-DD>/<run-id>.jsonl   every event of one run
 ```
 
-The key is the **job's name**, not the script's file name, so the doctor can
-match them: lower-case letters, digits, dots, dashes and underscores (write
-`Inbox Sweep` as `inbox-sweep`, and use the same name in the doctor's job
-list). The log folder and files are created readable by you only.
+Key by the **job's lower-case name** (`[a-z0-9._-]`, e.g. `inbox-sweep`), matching
+`jobs.json` in `cron-doctor`.
 
 ## Steps
 
 ### 1. Find and read the script
 
-Look up the job in the scheduler and read every script it runs.
+Locate the job in the scheduler and read every script it runs.
 
-### 2. Map the decision points
+### 2. Map decision points
 
 | Where in the code | Call | Why |
 |---|---|---|
-| start of the entry function | `log.info("Starting")` | marks the run |
-| before an outside API or service call | `log.debug("Calling the calendar API", { since })` | traces outside calls |
-| a classification, score or other judgment | `log.reasoning("Marked urgent: sender is on the watch list")` | an audit trail for decisions, without quoting the item |
-| after a fetch or a batch | `log.info("Found 12 new items", { counts })` | milestones with numbers |
-| a rate limit, a fallback, a missing optional input | `log.warn("Rate limited, retrying", { retryAfter })` | trouble that didn't stop the run |
-| every `catch` | `log.error("Run failed", { code: e.code ?? e.name })` | failures, by error code or class; never the raw message, which can carry a token |
-| the end | `log.summary(...)` then `log.finish()` | the closing pair, always |
+| start of entry function | `log.info("Starting")` | marks the run |
+| before an outside API call | `log.debug("Calling calendar API", { since })` | traces calls (`Date`, `URL`, `Error`, and cycles serialize safely) |
+| each branch/skip/rule | `log.reasoning("Skipped newsletter", { rule })` | explains decisions |
+| non-fatal retry/warning | `log.warn("Rate limited", { retryAfter })` | flags degradation |
+| failure (`catch`) | `log.error("Sync failed", { code: e.code ?? e.name })` | error code/class only, never raw message |
 
-Log at decisions, not on every line.
+### 3. Wire the logger (show diff and confirm before changing live jobs)
 
-### 3. Edit the script (edit, don't rewrite)
+**Node.js (ESM):** wrap top-level work in `main()` and add an idempotent
+`process.once("exit", ...)` guard so an early `process.exit()` inside legacy
+code still writes a finish record. (For CommonJS `.js` files, load via
+`const { createRunLog } = await import("./scripts/run-log.mjs")` inside an
+`async` IIFE, or use the CLI wrapper below.)
 
 ```js
 import { createRunLog } from "./scripts/run-log.mjs";
 
 async function main() {
   const log = createRunLog("inbox-sweep");
+  process.once("exit", (code) => log.finish({ ok: code === 0 }));
   log.info("Starting");
   try {
-    const items = await fetchNew();
-    log.info("Fetched", { count: items.length });
-    for (const it of items) {
-      const verdict = classify(it);
-      log.reasoning(verdict.label + " because " + verdict.rule);
-    }
-    const urgent = items.filter((it) => it.urgent).length;
-    log.summary(items.length + " new, " + urgent + " urgent, 0 errors");
-    log.finish();
+    const result = await runSweep(log);
+    log.summary(`${result.scanned} scanned, ${result.kept} kept`);
+    if (!process.exitCode) log.finish();   // leaves ok: false if log.error() was recorded
   } catch (e) {
-    log.error("Run failed", { err: e.code || e.name });
+    const errCode = e?.code ?? e?.name ?? "Error";
+    log.error("Run failed", { code: errCode });
+    log.summary("inbox-sweep: failed (" + errCode + ")");
     log.finish({ ok: false });
     throw e;
   }
 }
 
-main().catch((e) => { console.error("inbox-sweep failed: " + (e.code || e.name)); process.exit(1); });
+main().catch((e) => { console.error("inbox-sweep failed: " + (e?.code ?? e?.name ?? "Error")); process.exit(1); });
 ```
 
-A script with no entry function gets one: wrap its top-level work in
-`main()` and keep its exit code on failure. `finish()` runs once; later
-calls do nothing. Without `{ ok }` it reports success when no error was
-logged.
-
-**Shell, Python or anything else:** wrap the command instead of editing it.
-The wrapper logs the start (the program's name only, never its arguments,
-which can hold tokens), the exit code and an `ok` or `failed` summary. Add
-`--summary-from-output` to use the command's last line of output as the
-summary, only when you know that line is a safe one-line count. The wrapper
-holds the command's output until it exits and stops a command that prints
-more than 64 MiB, logging it as failed; send a very chatty job's output to a
-file instead:
+**Shell, Python, or any executable:** wrap the command instead of editing it
+(use absolute paths for both `node` and `run-log.mjs` in crontab entries). By
+default the wrapper inherits stdout/stderr directly (streaming live with no
+buffer cap), logs only the command basename (never args or raw spawn messages),
+and emits `<job>: ok` or `<job>: failed (...)`. Add `--summary-from-output`
+only for short-output commands whose last stdout line is a safe one-line count
+(that opt-in mode buffers up to 64 MiB and stops the command if exceeded; empty
+stdout still records `<job>: ok`, so wrapped commands are not covered by
+`cron-doctor`'s empty-summary ghost check):
 
 ```bash
-node ~/agent/jobs/scripts/run-log.mjs wrap --name backup-photos -- ~/agent/jobs/backup-photos.sh
+/usr/bin/env node /abs/path/scripts/run-log.mjs wrap --name backup-photos -- /abs/path/backup-photos.sh
 ```
 
-Point the scheduler at the wrapped command.
+**Confirmation & rollback:** Before editing a live script or updating a
+scheduler entry, show the script diff and old vs. new scheduler command, get
+the user's yes, and keep the old scheduler command for rollback.
 
 ### 4. Write the summary line
 
-At most 200 characters (longer ones are cut), answering "what did this run
-do?" with counts and topics, never quoted messages or personal details,
-because summaries end up in digests and chats:
+Keep summaries under 200 characters using counts and topics only—never quoted
+messages, tokens, or personal details.
 
-- `5 new mentions (1 urgent, 2 worth a reply, 2 noise). Top: a launch thread`
-- `Scanned 42 messages, archived 38, kept 4 (2 invoices, 1 meeting request)`
-- `0 new items to backfill; 3 still waiting for media`
+### 5. Prove it once in isolation
 
-If the script already prints a result object, build the summary from it.
-
-### 5. Run it once
-
-Run it where it can't send, archive or change anything: its dry-run mode, a
-copy pointed at test data, or a job whose only effect is reading.
+Test against a dry-run mode or test data, pointing `GSKILLS_RUN_LOG_DIR` at a
+scratch folder so test runs do not pollute live `cron-doctor` history (if the
+job has no dry-run mode and mutates state, ask the user before running it):
 
 ```bash
-node ~/agent/jobs/inbox-sweep.mjs --dry-run
-tail -3 ~/.local/state/gskills/run-logs/inbox-sweep/runs.jsonl
+TMP_LOG="$(mktemp -d)"
+GSKILLS_RUN_LOG_DIR="$TMP_LOG" node ~/agent/jobs/inbox-sweep.mjs --dry-run
+tail -3 "$TMP_LOG/inbox-sweep/runs.jsonl"
+rm -rf "$TMP_LOG"
 ```
 
-The index must show a start and a finish line for the run. If the job fails
-for an unrelated reason (a missing key, no network), the finish line must
-still be there with `"ok": false`: that proves the `catch` path works.
+Confirm both a `start` and `finish` record appear (exit code `2` on `wrap`
+can indicate a bad `--name`/CLI usage error or the wrapped command's own exit `2`;
+exit `127` can indicate the command was not found or its own exit `127`).
 
 ### 6. Check with the doctor
 
-Run `cron-doctor` for this job; it should no longer report missing logging.
+After the first real scheduled run, run `cron-doctor` to confirm the job moves
+out of **NO LOG**.
 
 ## Rules
 
-- **Always finish**, on success and on failure.
-- **The job's name is the key**, not the file name.
-- **No personal data or secrets in summaries or log data.** Counts, labels
-  and error codes only: no message text, item ids, raw exceptions or API
-  responses, which can carry tokens. Strings in log data are cut at 500
-  characters, but don't rely on that.
-- **The logger lives at the entry point**, never inside helper functions or
-  shared libraries.
-- **Status goes through the logger**, not `console.log`: the log is what
-  can be replayed later.
+- **Always finish** on success, failure, and early `process.exit()`.
+- **Fail open on log errors:** logging must never stop the scheduled work.
+- **No PII or secrets in log data:** counts, labels, and error codes (`code`)
+  only—never raw messages, item IDs, or API bodies (`--summary-from-output`
+  records stdout only on exit `0`, falling back to `<job>: failed (exit N)` on
+  non-zero exits).
+- **Retention:** Periodically preview per-run day folders older than 90 days
+  (`find "${GSKILLS_RUN_LOG_DIR:-$HOME/.local/state/gskills/run-logs}" -mindepth 2 -maxdepth 2 -type d -mtime +90`)
+  and delete only after explicit user confirmation.
+- **Entry-point logging only:** keep the logger out of shared libraries.
+- **In edited Node jobs**, route status through `log.*` rather than
+  `console.log`.

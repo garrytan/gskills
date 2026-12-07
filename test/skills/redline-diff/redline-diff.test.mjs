@@ -66,5 +66,11 @@ describe("redline-diff", () => {
     expect(existsSync(join(dir, "out2", "diff.tmp.pdf"))).toBe(false);
     expect((await buildDiff({ oldPath: join(dir, "a.md"), newPath: join(dir, "b.md"), out: join(dir, "out") })).error).toContain("already has files");
     expect((await buildDiff({ oldPath: join(dir, "x.md"), newPath: join(dir, "b.md"), out: join(dir, "o3") })).error).toContain("not found");
+    // Require exact closing --- line for frontmatter, split list items, and allow --pdf-only recovery
+    expect(blocks("---\nTitle: Roadmap\n--- next section\nBudget is final\n")).toEqual(["---\nTitle: Roadmap\n--- next section\nBudget is final"]);
+    expect(blocks("- item one\n- item two\n- item three\n")).toEqual(["- item one", "- item two", "- item three"]);
+    const retry = await buildDiff({ out: join(dir, "out2"), pdfOnly: true, noSandbox: true, print: async (_h, p, opts) => { expect(opts.noSandbox).toBe(true); writeFileSync(p, "%PDF"); return { ok: true }; } });
+    expect(retry.ok).toBe(true);
+    expect(existsSync(join(dir, "out2", "diff.pdf"))).toBe(true);
   });
 });

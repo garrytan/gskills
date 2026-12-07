@@ -6,10 +6,11 @@ description: |
   you meant to ship, and the changed behaviour works there. Compares the
   intended commit, version or image with the one the live service reports,
   probes the changed path through its real entry point, reads fresh logs,
-  and ends with one verdict: VERIFIED, FAILED or INCOMPLETE.
+  and ends with one verdict: VERIFIED, FAILED or INCOMPLETE. Not for executing
+  deployments or checking general background-job/server health.
 triggers:
   - "verify the deploy"
-  - "is it live yet"
+  - "is the deploy live yet"
   - "did the deploy work"
   - "is the new version running"
   - "check the release is serving"
@@ -22,6 +23,10 @@ proactive: on-request
 ---
 
 # Verify release
+
+**Prerequisites:** Standalone (no GBrain required; uses `curl`, `git`, `jq`,
+and whichever platform CLI applies—optional `gh` for PR SHA mapping; browser
+probes need a browser tool).
 
 "Pushed and restarted" is not verified, and neither is a green CI job or a
 "deploy succeeded" label. A release is verified when the running service
@@ -47,33 +52,48 @@ THIRD_PARTY_NOTICES.md.
 2. **Name the intended build.** An identity that can't move: the commit
    sha, the package version, the image digest, the build id. A merge commit
    is not the same sha as the PR's last commit, so map one to the other
-   instead of assuming.
+   instead of assuming (for example `gh pr view <pr> --json mergeCommit,headRefOid`
+   or `git rev-list --parents -n 1 <merge-sha>`).
 3. **Read the running build from the live thing.** Best is the serving
-   path itself: a version endpoint or a build id in a response header, read
-   through the production address users hit. Next best is what each serving
-   instance was started from: the image digest of every running pod or
-   machine (`kubectl get pods -o jsonpath=...imageID`, `fly machines
-   list`), which domain the production alias points at (`vercel inspect
-   <production domain>`), or a startup log line from this boot. A release
-   history or a deployment spec only says what should be running; during a
-   rollout old instances still serve, so it is a candidate, not proof. If
-   nothing you trust names the build on every serving instance, the verdict
-   is INCOMPLETE and you say which proof is missing.
-4. **Check it is ready.** Health and readiness, the config it actually
-   loaded, routing, migrations, queue targets. A process that says "ready"
-   hasn't proven it loaded the changed code.
+   path itself: a version endpoint or build header read via `GET` through the
+   live address users hit (e.g. `curl -sSD - -o /dev/null https://<host>/healthz | grep -iE '^(http/|x-build|x-version|x-commit)'`
+   or `curl -sf https://<host>/version | jq '{version,commit,build}'` so only
+   build metadata enters the transcript; a single response behind a load
+   balancer proves one replica unless paired with fleet checks). Next best is
+   what each serving instance was started from:
+   - Kubernetes: check rollout status (`kubectl --context <ctx> -n <namespace> rollout status deploy/<name>`) and inspect all pods + container readiness (do not filter only `Running`, which hides stuck rollout pods): `kubectl --context <ctx> -n <namespace> get pods -l <selector> -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.phase}{"\t"}{range .status.containerStatuses[*]}{.name}=ready:{.ready}({.imageID}){" "}{end}{"\n"}{end}'`
+   - Fly.io: `fly machines list --app <app>`
+   - Vercel: `vercel inspect <production-domain>` (then map the returned deployment URL/ID to its Git commit SHA in the deployment metadata)
+   - Or a startup log line from this boot. A release history or deployment
+   spec only says what *should* be running; during a rollout old instances
+   still serve.
+
+   If nothing you trust names the build on every serving instance, the verdict
+   is **INCOMPLETE** (unless the user explicitly scoped verification to a
+   public-edge check, in which case label the verdict as edge-scoped).
+4. **Check it is ready.** Health and readiness, plus config, routing,
+   migrations, and queue targets when cluster/platform access is available.
+   Without cluster access, mark internal checks `NOT RUN (no cluster access)`
+   and follow the edge-scoped rule from step 3.
+   Filter any config or log command with `jq`/`grep` *before* printing to
+   stdout so raw secrets, headers, or customer payloads never enter the
+   transcript.
 5. **Probe the change.** Run the smallest real request through the real
    entry point: the API call, the CLI command, the page in a browser. Prefer
-   a read, or a write to a test account or sandbox tenant that touches no
-   real user. A probe that writes production data, sends a webhook, email or
-   notification to a real recipient, or costs money needs the user's yes,
-   with the exact request and its clean-up named first. For background work,
-   wait for the end state or the side effect; a 200 on "queued" proves
-   nothing. Before retrying a request that changes data and errored, find
-   out whether the first one went through.
+   a read-only probe. Any mutating probe — including a write to a test account
+   or sandbox tenant (which can still trigger downstream webhooks/emails),
+   production data writes, outbound notifications, or paid calls — requires
+   explicit user approval first with the exact request, isolation check, and
+   clean-up step named up front. For background work, wait for the end state
+   or side effect; a 200 on "queued" proves nothing. Before retrying an
+   errored write, check whether the first one already went through.
 6. **Read fresh signals.** Logs and error reports from this environment,
-   from after the rollout began. Old events, another environment's traffic
-   or no traffic at all don't show success.
+   bounded to after the rollout began and scrubbed before stdout so tokens,
+   cookies, and PII never enter the transcript (pass `--tail=-1 --prefix` with
+   Kubernetes label selectors so kubectl does not cap output at 10 lines/pod):
+   - Kubernetes: `kubectl --context <ctx> -n <ns> logs -l <selector> --since=15m --tail=-1 --prefix | grep -iE 'error|warn|boot|started' | sed -E 's/(Bearer |token=|cookie:|password=|secret=)[^[:space:];"]+/[REDACTED]/gi' | tail -n 30`
+   - Fly.io: `fly logs --app <app> --no-tail | grep -iE 'error|warn|boot|started' | sed -E 's/(Bearer |token=|cookie:|password=|secret=)[^[:space:];"]+/[REDACTED]/gi' | tail -n 30`
+   Old events, another environment's traffic, or no traffic at all don't show success.
 7. **Clean up** anything the probe created, as agreed in step 5, and
    confirm it's gone.
 

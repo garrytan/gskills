@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokenAnchors, buildDocument, carriesLogin, exportCompendium, slugify, stripFrontmatter } from "../../../skills/compendium-export/scripts/export.mjs";
@@ -233,5 +233,64 @@ describe("compendium-export: links to sections that don't exist", () => {
     const d = buildDocument(dir);
     expect(d.broken).toEqual(["summaries/02-guide#%E0%A4%A"]);
     expect(d.markdown).not.toContain("01-survey.md#");
+  });
+
+  test("preserves # comments inside code fences, rewrites links back to compendium.md, screens titles for logins, and rolls back on partial publish failure", async () => {
+    const dir = folder();
+    writeFileSync(join(dir, "summaries", "02-guide.md"), "# Lending guide\n\nBack to [synthesis](../compendium.md#findings).\n\n```python\n# python comment\nx = 1\n```\n");
+    const d = buildDocument(dir);
+    expect(d.ok).toBe(true);
+    expect(d.broken).toEqual([]);
+    expect(d.markdown).toContain("[synthesis](#findings)");
+    expect(d.markdown).toContain("# python comment");
+    expect(d.markdown).not.toContain("## python comment");
+    const badTitle = buildDocument(dir, { title: "Notes https://example.com/?to" + "ken=abc" });
+    expect(badTitle.ok).toBe(false);
+    expect(badTitle.login).toEqual(["--title"]);
+    const toPdf = async (_i, output) => { writeFileSync(output, "%PDF-v1"); return { ok: true }; };
+    const run = async (file, args) => { if (file === "git") return { code: 0, stdout: "https://github.com/example/notes.git\n" }; writeFileSync(args[args.indexOf("-o") + 1], "docx-v1"); return { code: 0 }; };
+    expect((await exportCompendium(dir, { toPdf, run })).ok).toBe(true);
+    let moves = 0;
+    const failSecond = (src, dest) => {
+      moves++;
+      if (moves === 2) throw new Error("simulated disk error");
+      return renameSync(src, dest);
+    };
+    const toPdf2 = async (_i, output) => { writeFileSync(output, "%PDF-v2"); return { ok: true }; };
+    const failed = await exportCompendium(dir, { toPdf: toPdf2, run, overwrite: true, rename: failSecond });
+    expect(failed.ok).toBe(false);
+    expect(readFileSync(join(dir, "export", "tool-sheds-compendium.pdf"), "utf8")).toBe("%PDF-v1");
+  });
+
+  test("preserves fenced code expressions, sanitizes summary titles, handles reference links, and preserves backups on restore failure", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ce-l2-"));
+    mkdirSync(join(dir, "summaries"), { recursive: true });
+    writeFileSync(join(dir, "compendium.md"), "---\ntitle: |\n  Block Scalar Title\n---\n# Block Scalar Title\n\nSee [ref][s1].\n\n[s1]: summaries/01-note.md\n\n```sql\nSELECT '![keep](x.png)', handlers[key](req) FROM t;\n```\n");
+    writeFileSync(join(dir, "summaries", "01-note.md"), "# Note https://github.com/org/private-notes/blob/main/a.md\n\nBody text.\n");
+    const doc = buildDocument(dir, { notesBase: "https://github.com/org/private-notes" });
+    expect(doc.ok).toBe(true);
+    expect(doc.title).toBe("Block Scalar Title");
+    expect(doc.markdown).toContain("SELECT '![keep](x.png)', handlers[key](req) FROM t;");
+    expect(doc.markdown).not.toContain("private-notes");
+    expect(doc.broken).toEqual([]);
+    expect(doc.markdown).toContain("[s1]: #source-01-note");
+
+    const outBase = join(dir, "out", "pack");
+    mkdirSync(join(dir, "out"), { recursive: true });
+    writeFileSync(outBase + ".md", "old md");
+    writeFileSync(outBase + ".pdf", "old pdf");
+    let calls = 0;
+    const res = await exportCompendium(dir, {
+      out: outBase,
+      formats: ["pdf"],
+      overwrite: true,
+      noNotesRepo: true,
+      toPdf: async (_i, o) => { writeFileSync(o, "new pdf"); return { ok: true, path: o }; },
+      rename: (a, b) => { calls++; if (calls === 2) throw new Error("disk full"); renameSync(a, b); },
+      restoreRename: () => { throw new Error("restore denied"); },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.rolledBack).toBe(false);
+    expect(existsSync(res.recoveryDir)).toBe(true);
   });
 });

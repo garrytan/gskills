@@ -6,7 +6,9 @@ description: |
   the scripts it says it runs, the files and folders it says it writes, the
   documents it says to read, and whether it claims a schedule no job runs.
   Each claim and each skill gets a verdict: kept, stale-doc, unimplemented
-  or unverifiable, written to a dated ledger. Read-only apart from the ledger.
+  or unverifiable — printed by default, and written to a dated ledger or JSON
+  file only when asked.
+  Not for checking cron run-log health or failure streaks (cron-doctor).
 triggers:
   - "skill promise audit"
   - "does this skill do what it says"
@@ -17,7 +19,8 @@ triggers:
 tools:
   - exec
   - read
-mutating: false
+  - write
+mutating: true
 proactive: on-request
 ---
 
@@ -32,12 +35,16 @@ output.
 
 ## Run it
 
+**Prerequisites:** Standalone (no GBrain required; Node.js 20.11+; optional `git` for commit-time history). Read-only by default; writes files only when `--ledger` or `--json` is explicitly passed (refusing to overwrite audited `SKILL.md` or `--jobs` inputs).
+
+Resolve the helper from this skill's installed directory:
+
 ```bash
-P=skills/skill-promise-audit/scripts/audit.mjs
-node $P --root ~/agent                                   # every skill in ~/agent/skills, resolved against ~/agent
-node $P --root ~/agent --skill inbox-sweep --skill digest
-node $P --root ~/agent --jobs jobs.txt --from-jobs       # only skills a scheduled job runs
-node $P --root ~/agent --jobs jobs.txt --ledger ~/agent/skill-promise-audit.md --json audit.json
+P="<this-skill-dir>/scripts/audit.mjs"
+node "$P" --root ~/agent                                   # every skill in ~/agent/skills, resolved against ~/agent
+node "$P" --root ~/agent --skill inbox-sweep --skill digest
+node "$P" --root ~/agent --jobs jobs.txt --from-jobs       # only skills a scheduled job runs (missing skill folders flag unimplemented)
+node "$P" --root ~/agent --jobs jobs.txt --ledger ~/agent/skill-promise-audit.md --json audit.json
 ```
 
 `--root` is the agent's workspace (default: the current folder); `--skills`
@@ -70,9 +77,11 @@ Inside code blocks, only paths on lines that run something (`node`, `bash`,
 | **schedule** | "runs daily", "on a schedule" and the like | with a job list: a job runs it, **kept**; none does, **stale-doc**. Without one: **unverifiable** |
 
 A path with a placeholder (`<date>`, `{name}`, `$DIR`) is checked by the
-folder before the placeholder. "Changed" means the last git commit touching
-the path when the root is a git repository, otherwise the newest file time
-two levels down.
+concrete parent folder before the placeholder (paths that start directly with a
+placeholder such as `$DIR/out.json` stay **unverifiable**). "Changed" takes the
+newer of the last git commit touching the path and the newest on-disk file
+modification time two levels down, so freshly written git-ignored outputs are
+recognized.
 
 **A skill's verdict is its worst claim:** unimplemented, then stale-doc,
 then kept, then unverifiable (a skill with no checkable claims).
@@ -94,5 +103,6 @@ nothing for weeks. Change nothing without the user's go-ahead.
   the write-path claim catches it when the output goes stale.
 - Paths are resolved from the skill folder and the root only.
 
-If the user wants it weekly, register it as a plain script job (no model)
-through `cronify` and GBrain's `cron-scheduler`, writing the ledger.
+If the user wants it weekly, schedule it as a plain script job (no model) in
+your OS scheduler (`crontab`/`systemd`) or via `cronify` if installed. Exit
+codes: `0` audit completed, `2` invalid flags, missing folder, or unsafe output path.

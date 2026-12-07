@@ -127,4 +127,23 @@ describe("code-pr: logins the history scan used to miss", () => {
     git("add", "."); git("commit", "-qm", "tidy");
     expect(scrubRepo({ base, cwd: dir }).ok).toBe(false);
   });
+
+  test("ignores plain // comments with @ and blocks secret query tokens while failing with exitCode 2 on bad base refs", () => {
+    expect(scrub({ diff: diffOf("src/a.js", ["//me@example.com fix later"]) }).ok).toBe(true);
+    expect(scrub({ diff: diffOf("src/a.js", ["const u = 'https://example.com/dl?to" + "ken=abc123';"]) }).ok).toBe(false);
+    const { dir } = repo();
+    let caught;
+    try { scrubRepo({ base: "origin/does-not-exist", cwd: dir }); } catch (e) { caught = e; }
+    expect(caught?.exitCode).toBe(2);
+  });
+
+  test("exempts template placeholders and benign ?key= params while blocking default branch unless scanOnly", () => {
+    expect(scrub({ diff: diffOf("src/a.js", ["const u = `https://api.example.com/v1?api_key=${process.env.API_KEY}`;", "const j = 'https://jira.example.com/browse?key=PROJ-123';"]) }).ok).toBe(true);
+    const secretHit = scrub({ diff: diffOf("src/a.js", ["const u = 'https://api.example.com/v1?api_key=sk-real-secret-value';"]) });
+    expect(secretHit.ok).toBe(false);
+    expect(secretHit.blocking[0]).toContain("secret query or fragment parameter");
+    const { dir } = repo();
+    expect(scrubRepo({ base: "main", cwd: dir }).ok).toBe(false);
+    expect(scrubRepo({ base: "main", cwd: dir, scanOnly: true }).ok).toBe(true);
+  });
 });
