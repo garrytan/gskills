@@ -1,8 +1,10 @@
-// Routing eval fixtures for skills/eli5-compendium. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"eli5 this paper","expected_skill":"eli5-compendium"}
-{"intent":"prerequisite ladder","expected_skill":"eli5-compendium"}
-{"intent":"what do I need to know before reading this paper","expected_skill":"eli5-compendium"}
-{"intent":"build me up from the basics on this paper","expected_skill":"eli5-compendium"}
-{"intent":"teach me this paper step by step","expected_skill":"eli5-compendium"}
-{"intent":"eli5 compendium","expected_skill":"eli5-compendium"}
-{"intent":"translate good morning into Spanish","expected_skill":null}
+{"intent":"build a prerequisite ladder so I can read this cryptography paper","expected_skill":"eli5-compendium"}
+{"intent":"what do I need to know before reading this paper on transformer attention?","expected_skill":"eli5-compendium"}
+{"intent":"teach me this paper step by step with analogies and worked check questions","expected_skill":"eli5-compendium"}
+{"intent":"build me up from the basics to read this distributed systems lecture","expected_skill":"eli5-compendium"}
+{"intent":"make a guided study sequence and progressive tutorial with worked exercises for this post","expected_skill":"eli5-compendium"}
+{"intent":"compile a multi-source research compendium on solid-state batteries from 20 papers","expected_skill":null}
+{"intent":"in two sentences, ELI5 what a DNS resolver does","expected_skill":null}
+{"intent":"verify whether this cited academic paper and DOI actually exist","expected_skill":null}
+{"intent":"mirror and synthesize all twelve chapters of this book into GBrain","expected_skill":null}
+{"intent":"state the findings first in this analytical report","expected_skill":null}

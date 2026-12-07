@@ -90,3 +90,74 @@ describe("quote-card: a re-render never loses a card or someone else's page", ()
     expect(readFileSync(join(dir, "talk.html"), "utf8")).toBe("<html><body>my slides</body></html>");
   });
 });
+
+describe("quote-card: output safety, parent dir creation and --no-sandbox", () => {
+  const measure = async (html) => ({ ok: true, html: readFileSync(html, "utf8").replace("<html>", '<html data-fit="ok">') });
+
+  test("rejects non-.png outputs without touching existing HTML files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qc-ext-"));
+    const existing = join(dir, "talk.html");
+    writeFileSync(existing, "<html><body>keep me</body></html>");
+    const r = await render(SPEC, existing, { measure, shoot: async () => { throw new Error("should not shoot"); } });
+    expect(r).toEqual({ ok: false, error: "output path must end with .png" });
+    expect(readFileSync(existing, "utf8")).toBe("<html><body>keep me</body></html>");
+  });
+
+  test("creates missing output parent directory and forwards noSandbox when enabled", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qc-nested-"));
+    const out = join(dir, "nested", "sub", "card.png");
+    let seenMeasure;
+    let seenShoot;
+    const r = await render(SPEC, out, {
+      noSandbox: true,
+      measure: async (html, opts) => { seenMeasure = opts; return measure(html); },
+      shoot: async (html, o, opts) => { seenShoot = opts; writeFileSync(o, "png"); return { ok: true, path: o }; },
+    });
+    expect(r.ok).toBe(true);
+    expect(seenMeasure).toEqual({ noSandbox: true });
+    expect(seenShoot).toEqual({ width: 1200, height: 675, noSandbox: true });
+    const { parseCliArgs } = await import("../../../skills/quote-card/scripts/card.mjs");
+    expect(parseCliArgs(["a.json", "b.png", "--no-sandbox"]).opts).toEqual({ specPath: "a.json", outPng: "b.png", noSandbox: true });
+    expect(parseCliArgs(["a.json", "b.png", "--bad"]).error).toContain("unknown option");
+  });
+});
+
+describe("quote-card: loop-2 hardening (foreign PNG guard, overlapping highlights, URL parsing, lyrics cap)", () => {
+  const measure = async (html) => ({ ok: true, html: readFileSync(html, "utf8").replace("<html>", '<html data-fit="ok">') });
+
+  test("merges overlapping and prefix-sharing highlight spans and validates URLs + lyrics cap", () => {
+    expect(marked("The statute draws no line by size", ["draws no line", "line by size"])).toBe('The statute <span class="hl">draws no line by size</span>');
+    expect(marked("The statute draws no line", ["The statute", "The statute draws no line"])).toBe('<span class="hl">The statute draws no line</span>');
+    expect(validate({ ...SPEC, url: "https://" })).toContain("url is not a valid address");
+    expect(validate({ quote: "Short line here", attribution: "Artist", kind: "lyrics" })).toEqual([]);
+    expect(validate({ quote: "One two three four five six seven eight nine ten eleven", attribution: "Artist", kind: "lyrics" })[0]).toContain("10 words");
+  });
+
+  test("refuses overwriting an unrelated existing PNG or generic HTML unless --overwrite is passed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "qc-foreign-"));
+    const pngPath = join(dir, "photo.png");
+    writeFileSync(pngPath, "foreign-image-bytes");
+    const blocked = await render(SPEC, pngPath, { measure, shoot: async () => { throw new Error("should not shoot"); } });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("without a companion card page");
+    expect(readFileSync(pngPath, "utf8")).toBe("foreign-image-bytes");
+    const allowed = await render(SPEC, pngPath, { overwrite: true, measure, shoot: async (_h, o) => { writeFileSync(o, "new-card"); return { ok: true, path: o }; } });
+    expect(allowed.ok).toBe(true);
+    const genericHtml = join(dir, "other.html");
+    writeFileSync(genericHtml, '<html><body><div class="card" id="card">foreign</div></body></html>');
+    const blockedHtml = await render(SPEC, join(dir, "other.png"), { measure, shoot: async () => { throw new Error("should not shoot"); } });
+    expect(blockedHtml.ok).toBe(false);
+    expect(blockedHtml.error).toContain("not a card page");
+
+    // Loop-3 hardening: replacing a previously rendered PNG behind a stamped companion HTML fails closed without --overwrite
+    const ownedPng = join(dir, "owned.png");
+    const first = await render(SPEC, ownedPng, { measure, shoot: async (_h, o) => { writeFileSync(o, "card-bytes-v1"); return { ok: true, path: o }; } });
+    expect(first.ok).toBe(true);
+    const sameRerender = await render(SPEC, ownedPng, { measure, shoot: async (_h, o) => { writeFileSync(o, "card-bytes-v2"); return { ok: true, path: o }; } });
+    expect(sameRerender.ok).toBe(true);
+    writeFileSync(ownedPng, "swapped-foreign-png-bytes");
+    const swappedBlocked = await render(SPEC, ownedPng, { measure, shoot: async () => { throw new Error("should not shoot"); } });
+    expect(swappedBlocked.ok).toBe(false);
+    expect(swappedBlocked.error).toContain("bytes do not match");
+  });
+});

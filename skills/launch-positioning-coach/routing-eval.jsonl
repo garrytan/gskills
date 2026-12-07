@@ -1,8 +1,10 @@
-// Routing eval fixtures for skills/launch-positioning-coach. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"positioning coach","expected_skill":"launch-positioning-coach"}
-{"intent":"fix my launch positioning","expected_skill":"launch-positioning-coach"}
-{"intent":"tear down my product pitch","expected_skill":"launch-positioning-coach"}
-{"intent":"my launch copy is vague","expected_skill":"launch-positioning-coach"}
-{"intent":"positioning statement for my startup","expected_skill":"launch-positioning-coach"}
-{"intent":"rewrite my product launch pitch","expected_skill":"launch-positioning-coach"}
-{"intent":"who wrote Pride and Prejudice","expected_skill":null}
+{"intent":"be my positioning coach and tear down my launch pitch before Product Hunt","expected_skill":"launch-positioning-coach"}
+{"intent":"fix my launch positioning — our homepage copy sounds vague and buzzwordy","expected_skill":"launch-positioning-coach"}
+{"intent":"rewrite my product launch copy into nouns and verbs with technical and business versions","expected_skill":"launch-positioning-coach"}
+{"intent":"draft a sharper positioning statement for my startup and score its credibility","expected_skill":"launch-positioning-coach"}
+{"intent":"turn our customer discovery notes into sharper homepage launch copy","expected_skill":"launch-positioning-coach"}
+{"intent":"rewrite this quarterly launch memo in plain English following GOV.UK style","expected_skill":null}
+{"intent":"turn my 1:1 mentoring advice into anonymized LinkedIn teaching posts","expected_skill":null}
+{"intent":"review my long-form personal essay for weak arguments and prose flow","expected_skill":null}
+{"intent":"write a 90-second launch video shot list and voiceover script","expected_skill":null}
+{"intent":"check if this launch announcement contradicts what I wrote in earlier blog posts","expected_skill":null}

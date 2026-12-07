@@ -1,7 +1,9 @@
-// Routing eval fixtures for skills/leadership-confidence-update. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"reassure leadership","expected_skill":"leadership-confidence-update"}
-{"intent":"leaders are worried about","expected_skill":"leadership-confidence-update"}
-{"intent":"update after a one-on-one","expected_skill":"leadership-confidence-update"}
-{"intent":"put the execs at ease","expected_skill":"leadership-confidence-update"}
-{"intent":"calm the leadership team down","expected_skill":"leadership-confidence-update"}
-{"intent":"how long should I boil an egg","expected_skill":null}
+{"intent":"draft a leadership confidence update for my CEO after checking in with Sam","expected_skill":"leadership-confidence-update"}
+{"intent":"reassure leadership about the Q3 migration delay with owners and a checkpoint date","expected_skill":"leadership-confidence-update"}
+{"intent":"write a short note to a worried board member after our security audit review","expected_skill":"leadership-confidence-update"}
+{"intent":"my boss is worried about a project — help me write a holding reply before tomorrow's review","expected_skill":"leadership-confidence-update"}
+{"intent":"update worried execs on the vendor slip without making excuses or promising outcomes","expected_skill":"leadership-confidence-update"}
+{"intent":"capture action items and follow-ups from my routine 1:1 with Sam","expected_skill":null}
+{"intent":"format this vendor migration proposal with a recommendation, action list, and errata","expected_skill":null}
+{"intent":"turn advice from my coaching 1:1s into anonymized public posts","expected_skill":null}
+{"intent":"rewrite my weekly engineering status update in plain English","expected_skill":null}

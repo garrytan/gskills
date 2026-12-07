@@ -71,3 +71,59 @@ describe("screenshot-eval: a reject never reads as ship it", () => {
     expect(r.verdict).toMatch(/^rejected/);
   });
 });
+
+describe("screenshot-eval edge cases", () => {
+  test("parses JPEG with 0xFF fill bytes and standalone RST markers", () => {
+    // SOI + fill 0xFFs + RST0 (0xD0) + fill 0xFFs + SOF0 (1200x675)
+    const buf = Buffer.from([
+      0xff, 0xd8,
+      0xff, 0xff, 0xd0,
+      0xff, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xa3, 0x04, 0xb0, 0x01, 0x01, 0x11, 0x00,
+    ]);
+    expect(imageInfo(buf)).toEqual({ format: "jpeg", width: 1200, height: 675 });
+  });
+
+  test("rejects non-numeric scores and extracts first balanced JSON object", () => {
+    expect(score({ ...all(8), readability: [10] }, fine()).ok).toBe(false);
+    expect(score({ ...all(8), readability: "9" }, fine()).ok).toBe(false);
+    expect(score({ ...all(8), readability: true }, fine()).ok).toBe(false);
+    expect(fileGates({ width: 1200, height: 675 }, 21 * 1048576).gates[0]).toStartWith("SIZE_LIMIT");
+  });
+
+  test("CLI arg parser rejects valueless --scores and unknown flags", async () => {
+    const mod = await import("../../../skills/screenshot-eval/scripts/score.mjs");
+    expect(mod.parseCliArgs(["chart.png", "--scores"]).error).toContain("--scores");
+    expect(mod.parseCliArgs(["chart.png", "--bogus"]).error).toContain("--bogus");
+    expect(mod.parseCliArgs(["chart.png", "--scores", "mine.json"])).toMatchObject({ image: "chart.png", scoresFile: "mine.json" });
+    expect(mod.extractJsonObject('Here is the result: {"a":1} and trailing {not json}')).toEqual({ a: 1 });
+  });
+});
+
+describe("screenshot-eval loop-2 hardening", () => {
+  test("rejects blank --scores without uploading, guards non-object scores, rejects truncated PNG and bad fixes, parses brace prefaces", async () => {
+    const mod = await import("../../../skills/screenshot-eval/scripts/score.mjs");
+    const dir = mkdtempSync(join(tmpdir(), "se-l2-"));
+    writeFileSync(join(dir, "a.png"), png(1200, 675));
+    let called = false;
+    const blank = await evaluateImage(join(dir, "a.png"), { scoresFile: "", ask: async () => { called = true; return { ok: true, text: "{}" }; } });
+    expect(called).toBe(false);
+    expect(blank.ok).toBe(false);
+    writeFileSync(join(dir, "null.json"), "null");
+    expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "null.json") })).ok).toBe(false);
+    writeFileSync(join(dir, "badfix.json"), JSON.stringify({ scores: all(8), checks: fine(), fixes: [1, ""] }));
+    expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "badfix.json") })).ok).toBe(false);
+    // Truncated 24-byte buffer rejected
+    const tiny = Buffer.alloc(24); tiny.writeUInt32BE(0x89504e47, 0); tiny.writeUInt32BE(1200, 16); tiny.writeUInt32BE(675, 20);
+    expect(imageInfo(tiny)).toBeNull();
+    // Brace preface before valid JSON
+    expect(mod.extractJsonObject('Note {axis}: {"scores":{"a":1}}')).toEqual({ scores: { a: 1 } });
+    expect(mod.parseCliArgs(["a.png", "--goal=--50% churn", "--model", "o-1"])).toMatchObject({ goal: "--50% churn", model: "o-1" });
+    expect(mod.parseCliArgs(["a.png", "--scores", ""]).error).toContain("blank");
+    // Loop-3: option-token guard and required fixes when overall < 9 without reject gate
+    expect(mod.parseCliArgs(["a.png", "--goal", "--scores", "mine.json"]).error).toContain("option-like");
+    writeFileSync(join(dir, "nofix.json"), JSON.stringify({ scores: all(8), checks: fine() }));
+    expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "nofix.json") })).ok).toBe(false);
+    writeFileSync(join(dir, "ship.json"), JSON.stringify({ scores: all(9), checks: fine() }));
+    expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "ship.json") })).ok).toBe(true);
+  });
+});

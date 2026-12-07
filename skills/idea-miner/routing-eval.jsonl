@@ -1,5 +1,11 @@
-// Routing eval fixtures for skills/idea-miner. Each positive intent contains at least one trigger phrase.
-{"intent":"Idea miner: what could I build from this week's meetings?","expected_skill":"idea-miner"}
-{"intent":"What should I build this week, given the last two days of notes?","expected_skill":"idea-miner"}
-{"intent":"Find automation opportunities and buildable ideas in yesterday's journal.","expected_skill":"idea-miner"}
-{"intent":"thanks, that's all for today","expected_skill":null}
+{"intent":"run idea miner over my last 48 hours of meetings and journal entries","expected_skill":"idea-miner"}
+{"intent":"mine my meetings for buildable ideas for skills or scripts","expected_skill":"idea-miner"}
+{"intent":"give me buildable ideas from my notes over the past two days","expected_skill":"idea-miner"}
+{"intent":"what could I build from this week's meetings and automation opportunities in my journal?","expected_skill":"idea-miner"}
+{"intent":"surface ranked build ideas from yesterday's calls and deduplicate against installed skills","expected_skill":"idea-miner"}
+{"intent":"collide two saved concepts with my lived experience into a novel insight","expected_skill":null}
+{"intent":"add this feature proposal to our project's idea registry","expected_skill":null}
+{"intent":"turn this repeated release checklist workflow into a reusable skill","expected_skill":null}
+{"intent":"extract anonymized coaching lessons from my 1:1 meeting notes","expected_skill":null}
+{"intent":"run a meeting signal pass to extract action items and follow-ups from Tuesday's standup","expected_skill":null}
+{"intent":"brainstorm ten names for a coffee shop","expected_skill":null}

@@ -1,56 +1,98 @@
 [
   {
-    "id": "B:SKILL:0075",
+    "id": "B:SKILL:0048",
     "file": "SKILL.md",
-    "text": "flags (any one means delete): platitude (true but says nothing), fragment (needs context the page lacks), garbled (bad transcription, truncated, a heading posing as an atom), thin-source (no real source quote and too thin to stand alone), off-topic (unconnected to anything the user does or believes), unsupported (a factual claim that is wrong or unsourced).",
-    "text_sha256": "5397b629b3aec72f40728211a024035eea6a69cc6aa3404e51a60acbad2ffcfd"
+    "text": "Prerequisites: Linked GBrain (brain_mode: required, GBrain 0.60.781.0+) and Node.js 20.11+ (or Bun). If GBrain is temporarily unavailable, you can still audit exported atom Markdown files read-only (reporting that brain edits/deletions were skipped); if neither GBrain nor exported atom files are available, stop and say so.",
+    "text_sha256": "68061e34d9183b7ba636e886ec1c361a4403129c2f7a70275aff3747ec8656e7"
   },
   {
-    "id": "B:SKILL:0087",
+    "id": "B:SKILL:0056",
     "file": "SKILL.md",
-    "text": "risk: true when the atom could misrepresent the user (make them sound cruel or hold a view they don't). It goes to rewrite however well it scores.",
-    "text_sha256": "a493a7c87ebce37ca9474aeaec5b1b19b22d88965233222d0889c9074ce969c8"
+    "text": "Audit one batch at a time: one extraction run (atoms/<YYYY-MM-DD>/_extraction-<source>), one source, or one topic. Enumerate dated folders with list_pages (CLI: gbrain list) or search using keyword-only mode by default — MCP search with match: \"keyword\" or CLI gbrain search \"<topic>\" --match keyword — so query terms are never sent to a hosted embedding provider before consent (use hybrid/semantic search only after confirming local embeddings via gbrain doctor --json or getting explicit user consent). Read each atom page with get_page, set its batch source field to source_slug (else source_url), and assign a shared cluster slug to atoms expressing the same core idea. Only include dated atom cards (atoms/<YYYY-MM-DD>/<slug>, never _extraction-* summaries or non-atom pages).",
+    "text_sha256": "57854c32037aa6d772d1f7204fcd0c06e90e8d08488987273a61e0208160735a"
   },
   {
-    "id": "B:SKILL:0090",
+    "id": "B:SKILL:0070",
     "file": "SKILL.md",
-    "text": "voice (only this user would say it), project (feeds an active project), provenance (a real moment that cannot be recreated, with real content).",
-    "text_sha256": "11535ddfff40a94a8048650d2fb065a5757bbeadd27d28054108a1049b5a8d39"
+    "text": "Three substance axes count double; three packaging axes count once (weighted total out of 45). The initial 0-100 triage score written by content-atom-extractor is separate from this audit; leave it unchanged unless the user asks to update it.",
+    "text_sha256": "e997f8c391a2f50edde3a1374ac14d1d32b31c1258eb5b8d01293eca913160e0"
   },
   {
-    "id": "B:SKILL:0117",
+    "id": "B:SKILL:0094",
+    "file": "SKILL.md",
+    "text": "flags (any one forces delete): platitude (true but says nothing), fragment (needs missing context), garbled (bad transcript, truncated, or heading posing as an atom), thin-source (no real quote and too thin to stand alone), off-topic (unrelated to the user's interests), unsupported (demonstrably false or unrecoverable claim not worth rewording).",
+    "text_sha256": "f1fa53ee50899b20530475aa3d6f5f8738e35a22e65487ee3cb91507f2903095"
+  },
+  {
+    "id": "B:SKILL:0115",
+    "file": "SKILL.md",
+    "text": "Create an owner-only scratch folder outside the repository and chain commands in one shell call (or substitute the printed literal path in later shell calls, since shell variables do not persist across calls):",
+    "text_sha256": "e505e2ada4716afec3c335fcfdbec3e867dfe365aae14690b890a208eca275b3"
+  },
+  {
+    "id": "B:SKILL:0153",
     "file": "SKILL.md",
     "text": "| Score | Verdict | Also required |",
     "text_sha256": "e7c75299f80a4b3afad5f475febd7dabf481899690a0e60e9e44431f26cc90e1"
   },
   {
-    "id": "B:SKILL:0124",
+    "id": "B:SKILL:0160",
     "file": "SKILL.md",
-    "text": "An atom with insight or originality below 3 is never keep or elite, whatever its total. Atoms going to rewrite or delete (flags, unsafe or unsourced claims, reputational risk) take no part in clustering. Among the rest, clusters are split by audience: public, needs-review and private atoms each merge only with atoms of the same audience. In each cluster the best-scoring atom is the canonical one; up to two others stay only if their adds field names something new (a different mechanism, example, audience or register), more only when an override says project; every other atom becomes merge into the canonical atom. Nothing merges into a mid-band atom: when the best atom in a cluster is itself mid-band, every atom in that cluster goes to rewrite, so you strengthen the best one and score the cluster again. A mid-band atom with no stronger atom to merge into also goes to rewrite. Every merge row names its target. The plan lists each atom with its score, verdict, reasons and merge target, plus two approval lists: delete_needs_approval and delete_after_merge_needs_approval.",
-    "text_sha256": "bf167fb750a5bb6dd8fd6b3862cf6556f1371019f68068d9781029bd1fbe4f2a"
+    "text": "Atoms going to rewrite or delete take no part in clustering. Among the rest, clusters split strictly by audience (public, needs-review, private, and unlabelled never cross-merge). Within each cluster, the highest-scoring strong keeper (elite or keep, falling back to weak-keep when no strong keeper exists) becomes the canonical atom (an override-rescued weak-keep never absorbs a higher-scoring eligible atom — stronger mid-band members go to rewrite instead); up to two additional non-override keepers stay only if their adds field names a distinct angle not already covered by the canonical atom or an earlier keeper (members carrying a project override with a distinct angle stay without consuming those two slots; verify semantic distinctness yourself);",
+    "text_sha256": "923e8892fd08e8aafcadf00a87761d0ed00ec4b9c489ce9d5ee26f853341059a"
   },
   {
-    "id": "B:SKILL:0144",
+    "id": "B:SKILL:0179",
     "file": "SKILL.md",
-    "text": "when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
-    "text_sha256": "77b8db20092978fa0724cfb35c82fecfc68866418944e6df1b603404aa31bdc2"
+    "text": "Approve edits and brain-save cost first, then stop your turn: Show the plan table naming every planned merge and rewrite. Before the first brain write (append_page or edit_page) in a session, disclose that GBrain's fact extraction is on by default and can trigger a paid chat-model call on each write (gbrain config set facts.extraction_enabled false disables it), ask once for approval of the merge/rewrite plan and save cost, and stop your turn to wait for a clear yes. A first-turn request does not count as prior approval; a standing yes applies only if given after this disclosure in an earlier turn or scheduled-job setup. When nobody can answer, write nothing and report the proposed plan.",
+    "text_sha256": "69b065e1e7d8b42d3f260e6e26c2b232ba19a99e0a1b29dadcb633d783924680"
   },
   {
-    "id": "B:SKILL:0152",
+    "id": "B:SKILL:0189",
     "file": "SKILL.md",
-    "text": "Merge: on the canonical atom, add a line under ## Facets for each absorbed atom (\"as seen in <source>: <its angle>\", with its short source quote) using append_page or edit_page, and add the absorbed atom's source to related_atoms. Never replace the canonical page wholesale, and never copy text from a private atom onto a page with a wider audience (the scorer already keeps them apart; check again before writing). Read the canonical page back to confirm the facet is there before the absorbed page becomes a deletion candidate. An idea that keeps coming back from many different sources is a sign it matters:",
-    "text_sha256": "ea048e88d6f1f8cb2313c29c376932633491eac6b51eef05b6de75118c22ec76"
+    "text": "Merge (after approval): Re-read the canonical page with get_page to confirm its type: atom and visibility (never copy private atom text onto a page with wider visibility). Add the facet line (\"as seen in <source>:",
+    "text_sha256": "64190a4f292553df5096f8016ac31afa423c7fc953969c5d1e5c47b7327f0410"
   },
   {
-    "id": "B:SKILL:0165",
+    "id": "B:SKILL:0192",
     "file": "SKILL.md",
-    "text": "Delete: never delete without asking. Show the user both approval lists, with one line of reason each, and delete only the ones they approve, with their brain's own delete command. If no delete command is available to you, give them the list and stop. An override never counts as permission to delete or publish anything. Keep atoms marked private out of anything shown outside the user's own conversation.",
-    "text_sha256": "f581fbd50718709dee60328e95c37e797088bf8f8a289a5b0dd3f631774bb3a7"
+    "text": "<its angle>\", with its short quote) under ## Facets: if the canonical page has no ## Facets heading yet, append ## Facets and the line together with append_page (or edit_page / CLI gbrain append if append_page is unavailable on a remote MCP server); if ## Facets is not the last section, insert with edit_page.",
+    "text_sha256": "7e0201f6e27d936593beb478568d4300641428610a2cbd86110114c733976a6a"
   },
   {
-    "id": "B:SKILL:0174",
+    "id": "B:SKILL:0197",
     "file": "SKILL.md",
-    "text": "Counts per verdict, the elite atoms with their lessons, the merges you wrote, and the pending delete list awaiting approval.",
-    "text_sha256": "633ca10b8bae338aee253a86f6de12aee4b95a31ab8d66e065183013877a8f86"
+    "text": "Keep absorbed source slugs inside ## Facets; reserve related_atoms for surviving atom slugs only. Never replace the canonical page wholesale.",
+    "text_sha256": "acf11d23650167e34c3517792b15ad17bbbe9ae2eeda560bb32686016bf7e952"
+  },
+  {
+    "id": "B:SKILL:0199",
+    "file": "SKILL.md",
+    "text": "Re-read the canonical page to confirm the facet landed before listing the absorbed page for deletion. Report concept_page_candidates for the user to promote if desired.",
+    "text_sha256": "efe0f6cc9fd7b096eeb11ef9ba817ea51c6f45d6f596698c49f20ff95e2af555"
+  },
+  {
+    "id": "B:SKILL:0202",
+    "file": "SKILL.md",
+    "text": "Rewrite (after approval): Fix approved rewrite atoms in place with edit_page (complete the thought, add the citation, or soften an unsourced claim into a view).",
+    "text_sha256": "eab5f322936b018a387d49b2f774733d7430ee4e0ea06db216676e8f43045baa"
+  },
+  {
+    "id": "B:SKILL:0205",
+    "file": "SKILL.md",
+    "text": "Delete (separate explicit approval): Never delete without asking. Present delete_needs_approval and delete_after_merge_needs_approval with a one-line reason per atom, noting that delete_page on GBrain 0.60.781.0+ is a soft delete with a 72-hour restore window, and wait for a separate yes.",
+    "text_sha256": "ceb5b4132dd453880428f1bce0ee4d96205b2523396069440d88bc7f4390600c"
+  },
+  {
+    "id": "B:SKILL:0209",
+    "file": "SKILL.md",
+    "text": "Before deleting each approved slug, verify via get_page that it is an atoms/<YYYY-MM-DD>/<slug> page (type: atom, not subtype: extraction-summary), then delete via delete_page (MCP) or gbrain delete <slug> (CLI). If neither delete tool is available, hand the user the list and stop. An override never authorizes deletion or publication. Keep private atoms out of anything shown outside the user's own conversation.",
+    "text_sha256": "11d8257ab8c3c229e81dd9705141e92a7e355c1fbc328f2cae17a9604789fd30"
+  },
+  {
+    "id": "B:SKILL:0218",
+    "file": "SKILL.md",
+    "text": "Summarize counts per verdict, elite atoms with lessons, applied merges/rewrites, any concept_page_candidates, and pending deletions awaiting approval. Delete the temporary scratch folder once finished unless the user asked to keep it, and report if anything remains on disk.",
+    "text_sha256": "e22022399c4d93d903cea381ec75b0d626ab3c81a82fa451bcce32a10c96e9d8"
   }
 ]

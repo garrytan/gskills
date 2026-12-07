@@ -100,3 +100,61 @@ describe("comedy-punch-up: reply room", () => {
     expect(LIMITS.outputTokens).toBeGreaterThanOrEqual(4000);
   });
 });
+
+describe("comedy-punch-up: validation and heading edge cases", () => {
+  test("planPanel rejects duplicate joke IDs before preview or dispatch", () => {
+    const dup = parseJokes("[J1] First joke.\n[J1] Second joke.");
+    const res = planPanel(dup, { roster: ROSTER, env: ENV });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain("duplicate joke id");
+    expect(res.error).toContain("J1");
+  });
+
+  test("parseReactions accepts ## Audience heading for the target persona", () => {
+    const r = parseReactions("## Overthinker\nJ1: SMILE - ok\n## Audience\nJ1: LAUGH - share", PAIRS[1]);
+    expect(r.overthinker.J1).toBe("SMILE");
+    expect(r.target.J1).toBe("LAUGH");
+  });
+
+  test("parseCliArgs rejects unknown flags and missing flag values", async () => {
+    const { parseCliArgs } = await import("../../../skills/comedy-punch-up/scripts/panel.mjs");
+    expect(parseCliArgs(["jokes.md", "--model", "o-1"]).error).toContain("unknown option");
+    expect(parseCliArgs(["jokes.md", "--audience", "--dry-run"]).error).toContain("requires a value");
+    expect(parseCliArgs(["jokes.md", "--out", "r1", "--allow-unconfirmed"]).opts).toMatchObject({ file: "jokes.md", out: "r1", allowUnconfirmed: true });
+  });
+});
+
+describe("comedy-punch-up loop-2 hardening", () => {
+  test("parses frontmatter-prefixed jokes and bulleted/bracketed reactions", () => {
+    const withFm = "---\ntitle: round 1\n---\n[J1] First joke.\n---NOTES---\nignore";
+    expect(parseJokes(withFm)).toEqual([{ id: "J1", text: "First joke." }]);
+    const r = parseReactions("## Enthusiast\n- [J1]: LAUGH - great\n## Skeptic\n1. **[J1]** - SMILE - ok", PAIRS[0]);
+    expect(r.enthusiast.J1).toBe("LAUGH");
+    expect(r.skeptic.J1).toBe("SMILE");
+  });
+
+  test("rejects whitespace-only API keys, preserves safe HTTP error text, and flags unscored prose replies", async () => {
+    expect(planPanel(parseJokes(JOKES), { roster: ROSTER, env: { OPENAI_API_KEY: "   ", ANTHROPIC_API_KEY: "y" } }).confirmable).toBe(false);
+    const errRes = await runPanel(parseJokes(JOKES), { roster: ROSTER, env: ENV, ask: async () => ({ ok: false, error: "HTTP 429" }) });
+    expect(errRes.replies[0].error).toBe("HTTP 429");
+    const proseRes = await runPanel(parseJokes(JOKES), { roster: ROSTER, env: ENV, ask: async () => ({ ok: true, text: "Nice jokes overall, keep working on them!" }) });
+    expect(proseRes.ok).toBe(false);
+    expect(proseRes.unscored).toBe(true);
+    expect(proseRes.unconfirmed).toBe(true);
+  });
+
+  test("loop-3 hardening: stops jokes at blank/metadata lines, rejects echoed templates, matches Target Audience (overthinkers) and bold headers", () => {
+    expect(parseJokes("[J1] One.\n[J2] Two.\nFACTS: private 42\nNEVER: mention layoffs")).toEqual([
+      { id: "J1", text: "One." },
+      { id: "J2", text: "Two." },
+    ]);
+    expect(parseJokes("[J1] One.\n\nTrailing note not part of J1")).toEqual([{ id: "J1", text: "One." }]);
+    const t = parseReactions("## Target Audience (engineering overthinkers)\nJ1: LAUGH - sharp\n**Overthinker**\nJ1: SMILE - clear", PAIRS[1]);
+    expect(t.target.J1).toBe("LAUGH");
+    expect(t.overthinker.J1).toBe("SMILE");
+    const echoed = parseReactions("## Enthusiast\nJ1: LAUGH | SMILE | FLAT | CONFUSED - reason\n## Skeptic\nJ1: LAUGH - a\nJ1: FLAT - b", PAIRS[0]);
+    expect(echoed.enthusiast.J1).toBeUndefined();
+    expect(echoed.skeptic.J1).toBeUndefined();
+    expect(planPanel(parseJokes(JOKES), { roster: ROSTER, env: ENV, models: [] }).ok).toBe(false);
+  });
+});

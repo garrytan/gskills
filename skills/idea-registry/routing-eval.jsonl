@@ -1,5 +1,10 @@
-// Routing eval fixtures for skills/idea-registry. Each positive intent contains at least one trigger phrase.
-{"intent":"Log a feature idea in the idea registry: a weekly digest email.","expected_skill":"idea-registry"}
-{"intent":"Which ideas shipped from the feature idea list this quarter?","expected_skill":"idea-registry"}
-{"intent":"Update the IDEA_REGISTRY for the CLI project against the last release.","expected_skill":"idea-registry"}
-{"intent":"I have a dentist appointment at 3","expected_skill":null}
+{"intent":"add this offline sync proposal to our project's idea registry","expected_skill":"idea-registry"}
+{"intent":"log a feature idea in IDEA_REGISTRY for one-click PDF export","expected_skill":"idea-registry"}
+{"intent":"show our project feature backlog and move item #14 to deferred","expected_skill":"idea-registry"}
+{"intent":"reconcile the idea registry against what shipped in our v1.4 release","expected_skill":"idea-registry"}
+{"intent":"which ideas shipped since our last tag? update the feature idea list","expected_skill":"idea-registry"}
+{"intent":"mine my last 48 hours of meetings and journal notes for new software ideas to build","expected_skill":null}
+{"intent":"clean up my daily task list and archive completed todos in task hygiene","expected_skill":null}
+{"intent":"push our container image to the Docker registry and tag it latest","expected_skill":null}
+{"intent":"publish this scoped package to our private npm registry","expected_skill":null}
+{"intent":"write a full implementation plan and acceptance tests for feature #12","expected_skill":null}

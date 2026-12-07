@@ -2,100 +2,155 @@
 name: compendium-format
 version: 1.0.0
 description: |
-  The shape for a plan, proposal, memo, brief, research write-up or dossier,
-  whether you are writing it fresh or reordering one that buries the point:
-  the decision or ask first, so a busy reader who stops after the top still
-  knows what to do; then an action list that works on its own; then the
-  options and the one tradeoff that matters. Notes, sources, method,
-  corrections and a kit to redo the work all move below a rule into an Errata
-  section at the end, never in the body.
+  Format a decision proposal, vendor brief, operational plan, or logistics
+  packet handed to someone who must execute: put the concrete recommendation
+  and standalone action list on the first screen (~25 lines), keep real options
+  and the single key tradeoff visible, and move provenance, corrections, and a
+  secret-redacted reproduction kit below a rule into a six-part Errata section.
+  Not for analytical findings reports (declarative-document-voice), multi-source
+  research folders (research-compendium), pasteable brain action plans
+  (brain-plan), factual corrections or standalone published-article correction
+  notices (fact-check), or short status updates.
 triggers:
-  - "write this up as a plan"
-  - "recommendation first"
-  - "lead with the decision"
-  - "reorder this memo for a busy reader"
-  - "move the research notes to the end"
-  - "turn the research into a briefing"
-  - "add an errata section"
+  - "compendium format"
+  - "write this up as a plan, recommendation first"
+  - "write this up as a decision plan"
+  - "decision packet with action list"
+  - "decision brief with reproduction kit"
+  - "vendor proposal recommendation first"
+  - "logistics packet someone else can execute"
+  - "move research notes under a closing methodology and source appendix"
 tools:
   - read
   - write
 mutating: false
-proactive: event
+proactive: on-request
 ---
 
 # Compendium format
 
-Use this shape for every plan, proposal, memo, research write-up, briefing and
-dossier on a topic (a trip, a purchase, a vendor choice, a technical decision).
-When someone hands you an existing document that buries the point, reorder it
-into this shape without dropping anything: what does not belong in the body
-moves to Errata.
+Use this shape for **decision and action packets** handed to a reader who must
+act: operational plans, vendor/purchasing proposals, and trip or logistics
+packets. When reordering an existing draft that buries the call, preserve its
+facts and move process material into **Errata**.
 
-The reader should know what to do after the first screen, and a stranger should
-be able to rebuild the work from the bottom of the page.
+**Output safety (`mutating: false`):** Return the formatted Markdown **in chat
+by default**. Ask before creating any new file (e.g. `<name>-compendium.md`) or
+companion research page, previewing the exact path(s), and obtain separate
+explicit consent before overwriting any existing file.
 
-Process notes are not worthless; they are misplaced. Keep them out of the body
-and keep all of them at the end.
+**Not for:** analytical or data findings reports using `## Bottom line` and
+`## Methodology` (`declarative-document-voice`), multi-source research folders
+(`research-compendium`), pasteable GBrain execution plans (`brain-plan`),
+factual verification/corrections (`fact-check`), archive consistency audits
+(`back-catalog-check`), or short one-paragraph updates.
+
+**Prerequisites:** Standalone (`brain_mode: none`, no GBrain required); works
+in plain Markdown with no external tools.
 
 ## The body, in this order
 
-1. **The recommendation.** What to do, concretely: times, places, numbers,
-   names of products or options. First thing on the page.
-2. **What someone else needs to act.** The list a third party could book, buy or
-   execute without reading anything else.
-3. **The options.** The real alternatives, so the choice stays open.
-4. **The tradeoff,** if exactly one matters: name it, decide it, one sentence on
-   why.
-5. **Open questions,** only those that block progress.
-6. A horizontal rule, then **Errata**.
+Keep the **first screen (~25 lines)** focused on items 1–2 (Recommendation and
+standalone Action list); items 3–5 (Options, Tradeoff, Open questions) follow
+immediately above the rule:
 
-Deeper research lives in a linked page, never inlined above Errata.
+1. **Recommendation.** Concrete call: dates, places, numbers, exact product or
+   vendor names, every hard constraint visibly honoured (name any collision
+   explicitly: "do not book X because Y"). Plain words ("book these", not
+   "the recommended allocation").
+2. **Action list.** Everything a third party needs to book, buy, or execute
+   without reading the rest of the document.
+3. **Options.** Real alternatives kept visible so the decision stays inspectable.
+4. **Tradeoff** (if one dominates): name it, make the call, one sentence why.
+5. **Open questions.** Only items that block execution.
+6. Horizontal rule (`---`), then **Errata**.
+
+Raw research notes longer than one screen belong on a linked companion page
+(e.g. `<slug>-research-notes`, created only with user approval) referenced from
+Errata part 2, never inlined above the rule. Any companion page MUST inherit at
+least the plan's `visibility: private` restriction, and a public plan must NEVER
+link to a private companion page.
 
 ## Kept out of the body
 
-- Counts of what was gathered ("reviewed 140 listings").
-- How the research ran: tools, queries, passes.
-- Organising the page by confidence tiers. Mark a single item UNCONFIRMED inline
-  where it matters, and keep the full table for Errata.
-- Revision narration ("an earlier version said...", "this changes the picture").
+**Move to Errata (below `---`):**
+- Research counts ("reviewed 140 listings") and how searches ran (tools, queries, passes).
+- Full confidence-tier tables (mark an unverified item `UNCONFIRMED` inline
+  where it matters, and put the full table in Errata part 1 only).
+- Revision history ("an earlier draft said...").
+
+**Delete outright (neither in body nor in Errata):**
 - Self-reference ("this document", "as noted above").
 - Score columns invented to look rigorous.
-- Hedges that defer the call. Make the call and note the risk in one line.
+- Hedges that defer the call (make the call and state the risk in one line).
 
-Every item on that list is required in Errata.
-
-## Required in the body
-
-- The answer on the first screen.
-- Plain words: "book these", not "the recommended allocation".
-- Every hard constraint the user gave, visibly honoured; when something collides
-  with a fixed commitment, say what not to book.
-- Facts checked against a source, not remembered.
+Verify every factual claim against a source rather than recalling from memory.
 
 ## Errata, in six parts
 
-1. **What we know and how sure.** For each load-bearing claim: verified,
-   single source, inferred or unverified, and what would upgrade it.
-2. **Source order.** Numbered in the order found, because order shaped the
-   conclusions: what it was, what it added, what it contradicted.
-3. **Corrections.** Each wrong call along the way, its cause and its fix. Never
-   fix a mistake quietly; if the user caught it, say so.
-4. **Notes on method.** Framing, revision history, counts, tiers: everything
-   exiled from the body, written plainly.
-5. **Reproduction kit.** Enough for another agent with no access to this
-   conversation: every input with exact identifiers (URLs, file paths, page
-   names), literal commands, tools and versions, environment variable names
-   (never values), every user constraint word for word with its date, any
-   ranking criteria and weights, and what could not be retrieved and why.
-   Exact never means secret: drop any login or token from a URL, leave out
-   signed or private share links, and describe a private identifier (an account
-   number, someone's address) by what it is. If the user needs the exact value
-   to redo the work, it stays in their private notes, not in a page they share.
-6. **Open threads.** Unverified claims and things that will change, with when to
-   check again.
+For reorders of existing prose where parts of the audit trail were not
+captured, write `none` or `not recorded in source draft` — **never invent
+commands, source order, or history**.
 
-## Frontmatter for a brain page
+1. **What we know and how sure.** Per load-bearing claim: verified, single
+   source, inferred, or unverified (full confidence-tier table lives here),
+   plus what would upgrade it.
+2. **Source order.** Numbered in discovery order (linking any approved companion
+   research page): what it was, what it added, what it contradicted.
+3. **Corrections.** Wrong calls along the way, cause, and fix (note when the
+   user caught it).
+4. **Notes on method.** Framing, revision history, and search counts moved out
+   of the body.
+5. **Reproduction kit.** Exact inputs (URLs, file paths, page names), command
+   templates, tool versions, environment variable *names* (never values), dated
+   verbatim user constraints, ranking criteria/weights, and retrieval gaps.
+   **Strict secret redaction (private AND shared artifacts):** strip API keys,
+   tokens, passwords, private keys, signed share URLs, and sensitive account
+   identifiers before writing ANY copy — private notes and companion pages
+   included. Reference an environment-variable name or secret-store entry
+   instead of preserving raw credentials.
+6. **Open threads.** Unverified claims and time-sensitive items, with recheck dates.
+
+## Canonical Markdown skeleton
+
+```markdown
+# <Decision or Action Packet Title>
+
+## Recommendation
+<Concrete call in plain words with dates, numbers, and hard constraints honoured.>
+
+## Action list
+1. <Step a third party can execute without reading further>
+
+## Options
+- **Option A (recommended):** <facts>
+- **Option B:** <facts>
+
+## Tradeoff
+<Single dominating tradeoff and one-sentence reason for the call.>
+
+## Open questions
+- <Blocking question only, or "None.">
+
+---
+
+## Errata
+
+### 1. What we know and how sure
+### 2. Source order
+### 3. Corrections
+### 4. Notes on method
+### 5. Reproduction kit
+### 6. Open threads
+```
+
+## Optional frontmatter (only when saving to GBrain)
+
+Skip for standalone Markdown. When saving to GBrain (separate user-approved
+save step; check for target slug collisions first — e.g.
+`projects/<slug>` or `analyses/<slug>` — and disclose GBrain's default paid
+fact extraction before the first save), include `visibility: private` on
+non-public plans:
 
 ```yaml
 ---
@@ -103,21 +158,11 @@ title: "<Subject>: <what this is> (<dates or scope>)"
 type: project
 subtype: plan
 status: active
-audience: [who reads and acts on this]
+visibility: private
+audience: ["<who reads and acts on this>"]
 ---
 ```
 
-Use canonical `type: project` (with `subtype: plan`) for plans, or
-`type: analysis` (with `subtype: compendium` or `subtype: brief` for topic
-files; never a file on a private person). Keep any privacy label the source material
-or the folder already carries; a page with no label is private, and nothing is
-cleared for publishing by leaving a label out.
-
-## Before handing it over
-
-- The first screen holds the recommendation.
-- No sentence above the rule describes the research process.
-- The action list works on its own.
-- Every hard constraint is visible, with collisions named.
-- Errata has all six parts, and the reproduction kit uses literal paths and
-  commands, not descriptions of them.
+Use canonical `type: project` (`subtype: plan`) for plans or `type: analysis`
+(`subtype: compendium` or `subtype: brief`) for topic briefs; never create a
+compendium page about a private person.

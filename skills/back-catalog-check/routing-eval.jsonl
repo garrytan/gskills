@@ -1,7 +1,11 @@
-// Routing eval fixtures for skills/back-catalog-check. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"check my draft against what I've said before","expected_skill":"back-catalog-check"}
-{"intent":"have I said the opposite before","expected_skill":"back-catalog-check"}
-{"intent":"does this draft contradict my earlier writing","expected_skill":"back-catalog-check"}
-{"intent":"self-consistency check on my draft","expected_skill":"back-catalog-check"}
-{"intent":"check my archive before I publish this","expected_skill":"back-catalog-check"}
-{"intent":"what's the capital of Australia","expected_skill":null}
+{"intent":"check my draft against what I've said before on remote work","expected_skill":"back-catalog-check"}
+{"intent":"make sure my keynote draft does not flip-flop on positions I took in old essays","expected_skill":"back-catalog-check"}
+{"intent":"did I already reuse this opening anecdote in an older newsletter or talk?","expected_skill":"back-catalog-check"}
+{"intent":"run a self-consistency check against my earlier writing before I publish","expected_skill":"back-catalog-check"}
+{"intent":"check my archive before I publish this announcement so I don't undercut past advice","expected_skill":"back-catalog-check"}
+{"intent":"what have I written about remote work before? just pull up my old posts","expected_skill":null}
+{"intent":"fact-check the external GDP statistics in this article against public sources","expected_skill":null}
+{"intent":"compare version 1 and version 2 of this same draft and show me the redline diff","expected_skill":null}
+{"intent":"check whether section 2 contradicts section 4 inside this single draft","expected_skill":null}
+{"intent":"reorder this vendor proposal into a recommendation-first decision packet with errata","expected_skill":null}
+{"intent":"critique the prose flow and argument structure of my essay","expected_skill":null}

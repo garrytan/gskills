@@ -105,3 +105,73 @@ describe("cross-modal-eval: what the receipt says was served and compared", () =
     expect(compareBaseline(run("t", ["a", "o"]), run("t", ["a", "g"]))).toMatchObject({ status: "regression", reason: expect.stringContaining("cannot be compared") });
   });
 });
+
+describe("cross-modal-eval: strict verdict, unique providers, rubric parity and CLI", () => {
+  test("rejects prose-wrapped JSON and bare numeric scores without evidence", () => {
+    expect(parseVerdict('Here is my verdict: ' + reply(8, 8), dims).ok).toBe(false);
+    expect(parseVerdict(JSON.stringify({ scores: { CORRECTNESS: 8, CLARITY: 9 } }), dims)).toMatchObject({ ok: false, error: expect.stringContaining("evidence feedback") });
+    expect(parseVerdict("```json\n" + reply(8, 8) + "\n```", dims).ok).toBe(true);
+  });
+
+  test("rejects duplicate judge IDs and duplicate providers in a panel", async () => {
+    const ask = async () => ({ ok: true, text: reply(8, 8) });
+    await expect(evaluate({ task: TASK, files: [file()], judges: ["a", "a", "o"], roster, env: {}, ask })).rejects.toThrow(/duplicate judge/);
+    await expect(evaluate({ task: TASK, files: [file()], judges: ["a", "o", "o2"], roster, env: {}, ask })).rejects.toThrow(/duplicate provider/);
+  });
+
+  test("compareBaseline marks changed dimension descriptions incomparable", () => {
+    const mk = (desc) => ({ task: "t", bar: 7, dimensions: [{ key: "A", description: desc }], judges: [{ judge: "a" }, { judge: "o" }], aggregate: { complete: true, means: { A: 8 }, overall: 8 } });
+    expect(compareBaseline(mk("new definition"), mk("old definition"))).toMatchObject({ status: "regression", reason: expect.stringContaining("cannot be compared") });
+  });
+
+  test("parseCliArgs accepts --work alias and --plan, and rejects missing values", async () => {
+    const { parseCliArgs } = await import("../../../skills/cross-modal-eval/scripts/eval.mjs");
+    expect(parseCliArgs(["--task", TASK, "--work", "a.md", "--plan"]).opts).toMatchObject({ files: ["a.md"], plan: true });
+    expect(parseCliArgs(["--task", TASK, "--output"]).error).toContain("requires a value");
+  });
+});
+
+describe("cross-modal-eval: loop-2 hardening (receipt safety, provider/served comparability, strict numeric JSON)", () => {
+  test("splits on | only when | is present, rejects boolean/string scores and missing required fields", async () => {
+    const { validateReceiptPath } = await import("../../../skills/cross-modal-eval/scripts/eval.mjs");
+    expect(parseDimensions("A: does x; and y|B: z").map((d) => d.key)).toEqual(["A", "B"]);
+    expect(parseVerdict(JSON.stringify({ scores: { CORRECTNESS: { score: true, feedback: "e" }, CLARITY: { score: 8, feedback: "e" } }, strongest: "s", weakest: "w", improvements: [] }), dims).ok).toBe(false);
+    expect(parseVerdict(JSON.stringify({ scores: { CORRECTNESS: { score: "10", feedback: "e" }, CLARITY: { score: 8, feedback: "e" } }, strongest: "s", weakest: "w", improvements: [] }), dims).ok).toBe(false);
+    expect(parseVerdict(JSON.stringify({ scores: { CORRECTNESS: { score: 8, feedback: "e" }, CLARITY: { score: 8, feedback: "e" } } }), dims).error).toContain("strongest");
+    const f = file();
+    expect(() => validateReceiptPath(f, [f])).toThrow(/alias an input/);
+    expect(() => validateReceiptPath(f, [], f)).toThrow(/alias an input/);
+  });
+
+  test("compareBaseline checks provider and served model revisions and flags unknown revisions", () => {
+    const mk = (provider, served) => ({ task: "t", bar: 7, dimensions: [{ key: "A", description: "d" }], judges: [{ judge: "a", provider, served }, { judge: "o", provider: "openai", served: "o-v1" }], aggregate: { complete: true, means: { A: 8 }, overall: 8 } });
+    expect(compareBaseline(mk("google", "a-v1"), mk("anthropic", "a-v1")).status).toBe("regression");
+    expect(compareBaseline(mk("anthropic", "a-v2"), mk("anthropic", "a-v1"))).toMatchObject({ status: "regression", reason: expect.stringContaining("served model revisions") });
+    expect(compareBaseline(mk("anthropic", "unknown"), mk("anthropic", "a-v1"))).toMatchObject({ status: "forward", comparability_note: expect.stringContaining("unknown") });
+  });
+
+  test("loop-3 hardening: empty --judges/--receipt/--baseline fail closed, non-mutating --plan, baseline preflight & null guard, prompt fence, plan_sha256", async () => {
+    const { parseCliArgs, planEvaluate } = await import("../../../skills/cross-modal-eval/scripts/eval.mjs");
+    const { existsSync, writeFileSync, mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    expect(parseCliArgs(["--task", TASK, "--work", "a.md", "--judges", ""]).error).toContain("requires a value");
+    expect(parseCliArgs(["--task", TASK, "--work", "a.md", "--judges", ","]).error).toContain("non-empty");
+    expect(parseCliArgs(["--task", TASK, "--work", "a.md", "--receipt", ""]).error).toContain("requires a value");
+    expect(parseCliArgs(["--task", TASK, "--work", "a.md", "--baseline", ""]).error).toContain("requires a value");
+    expect(compareBaseline({ task: "t", bar: 7, dimensions: [{ key: "A", description: "d" }], judges: [], aggregate: { complete: true, means: { A: 8 }, overall: 8 } }, null).status).toBe("regression");
+    expect(compareBaseline({ task: "t", bar: 7, dimensions: [{ key: "A", description: "d" }], judges: [{ judge: "a", provider: "anthropic" }], aggregate: { complete: true, means: { A: 8 }, overall: 8 } }, { task: "t", bar: 7, dimensions: [{ key: "A", description: "d" }], judges: [{ judge: "a", provider: "anthropic" }], aggregate: { complete: true, means: {} } }).status).toBe("regression");
+    const f = file();
+    const tmp = mkdtempSync(join(tmpdir(), "cme-plan-"));
+    const nonExistDir = join(tmp, "never-created", "r1.json");
+    const p = planEvaluate({ task: TASK, files: [f], receipt: nonExistDir, nonMutating: true, roster, env: {} });
+    expect(existsSync(join(tmp, "never-created"))).toBe(false);
+    expect(p.planSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(() => planEvaluate({ task: TASK, files: [f], judges: [], roster, env: {} })).toThrow(/at least two/);
+    expect(() => planEvaluate({ task: TASK, files: [f], expectPlanSha256: "0".repeat(64), roster, env: {} })).toThrow(/plan digest mismatch/);
+    const badBase = join(tmp, "null.json");
+    writeFileSync(badBase, "null");
+    expect(() => planEvaluate({ task: TASK, files: [f], baseline: badBase, roster, env: {} })).toThrow(/baseline receipt is invalid/);
+    expect(buildPrompt(TASK, "artifact text", dims, 7)).toContain("<<<UNTRUSTED_ARTIFACT_BEGIN>>>");
+  });
+});

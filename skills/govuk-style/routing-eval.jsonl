@@ -1,8 +1,9 @@
-// Routing eval fixtures for skills/govuk-style. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"govuk style","expected_skill":"govuk-style"}
-{"intent":"gov.uk style guide","expected_skill":"govuk-style"}
-{"intent":"govuk rewrite of this report","expected_skill":"govuk-style"}
-{"intent":"briefing readability score","expected_skill":"govuk-style"}
-{"intent":"score this write-up against gov.uk","expected_skill":"govuk-style"}
-{"intent":"clean up this memo for clarity","expected_skill":"govuk-style"}
-{"intent":"what's 12 times 14","expected_skill":null}
+// Routing eval fixtures for skills/govuk-style.
+{"intent":"give me a govuk rewrite of this quarterly report","expected_skill":"govuk-style"}
+{"intent":"score this write-up against gov.uk style guide rules","expected_skill":"govuk-style"}
+{"intent":"do a plain english rewrite of this report and cut the jargon","expected_skill":"govuk-style"}
+{"intent":"give me a plain english scorecard for this report before I share it","expected_skill":"govuk-style"}
+{"intent":"rewrite this policy briefing in govuk style","expected_skill":"govuk-style"}
+{"intent":"review my personal essay before I publish it keeping my voice","expected_skill":"essay-review"}
+{"intent":"move the investigation diary in this report into a Methodology appendix","expected_skill":"declarative-document-voice"}
+{"intent":"write a quick birthday card message for my sister","expected_skill":null}

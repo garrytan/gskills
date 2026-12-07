@@ -1,6 +1,10 @@
-// Routing eval fixtures for skills/atom-keep-delete. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"audit my atoms from last week's extraction","expected_skill":"atom-keep-delete"}
-{"intent":"cull my atoms on the pricing topic","expected_skill":"atom-keep-delete"}
-{"intent":"which atoms should I keep from that podcast","expected_skill":"atom-keep-delete"}
-{"intent":"should I delete this atom or merge it","expected_skill":"atom-keep-delete"}
-{"intent":"rename this file to notes.txt","expected_skill":null}
+{"intent":"audit my atoms from last week and tell me which ones to keep or delete","expected_skill":"atom-keep-delete"}
+{"intent":"cull my atoms in the writing cluster and merge the duplicates","expected_skill":"atom-keep-delete"}
+{"intent":"score yesterday's extracted quote cards and merge the overlapping ones","expected_skill":"atom-keep-delete"}
+{"intent":"clean up my content atoms and deduplicate my stored atom cards","expected_skill":"atom-keep-delete"}
+{"intent":"which saved note cards in atoms/ should survive versus get rewritten or dropped?","expected_skill":"atom-keep-delete"}
+{"intent":"should I delete this atom or rewrite it?","expected_skill":"atom-keep-delete"}
+{"intent":"extract content atoms and draft posts from this new podcast transcript","expected_skill":null}
+{"intent":"collide two of my saved concepts with my own experience into a fresh insight","expected_skill":null}
+{"intent":"deduplicate my overlapping project and concept pages in GBrain","expected_skill":null}
+{"intent":"summarize my meeting notes from Tuesday","expected_skill":null}

@@ -1,7 +1,8 @@
-// Routing eval fixtures for skills/lesson-extractor. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"turn my advice into posts","expected_skill":"lesson-extractor"}
-{"intent":"lessons from my mentoring sessions","expected_skill":"lesson-extractor"}
-{"intent":"anonymised lesson posts","expected_skill":"lesson-extractor"}
-{"intent":"what lessons from my meetings could I share","expected_skill":"lesson-extractor"}
-{"intent":"lesson posts from my coaching notes","expected_skill":"lesson-extractor"}
-{"intent":"is a tomato a fruit","expected_skill":null}
+{"intent":"turn my advice from mentoring sessions into anonymized lesson posts","expected_skill":"lesson-extractor"}
+{"intent":"what lessons from my coaching notes could I share publicly after anonymizing","expected_skill":"lesson-extractor"}
+{"intent":"draft anonymised lesson posts from advice I gave founders last month","expected_skill":"lesson-extractor"}
+{"intent":"extract repeatable teaching posts from my old mentoring transcripts","expected_skill":"lesson-extractor"}
+{"intent":"which advice did I keep repeating internally across my meetings this week","expected_skill":"meeting-feedback-loop"}
+{"intent":"extract verbatim quote atoms from this public podcast transcript","expected_skill":"content-atom-extractor"}
+{"intent":"capture action items and follow-ups from my meeting today","expected_skill":"meeting-signal-pass"}
+{"intent":"rewrite my startup's product launch copy before release","expected_skill":"launch-positioning-coach"}

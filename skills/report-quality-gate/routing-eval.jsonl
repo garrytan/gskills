@@ -1,6 +1,8 @@
-// Routing eval fixtures for skills/report-quality-gate. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"check the links in this report before I send it","expected_skill":"report-quality-gate"}
-{"intent":"run a link quality check on the weekly digest","expected_skill":"report-quality-gate"}
-{"intent":"are these links direct or do they go to homepages?","expected_skill":"report-quality-gate"}
-{"intent":"check every link before sending the newsletter","expected_skill":"report-quality-gate"}
-{"intent":"check my report for grammar mistakes","expected_skill":null}
+{"intent":"audit report links in this weekly briefing before I send it","expected_skill":"report-quality-gate"}
+{"intent":"run an outbound link check to catch broken or indirect links in this memo","expected_skill":"report-quality-gate"}
+{"intent":"check links for 404s and shorteners before sending this report","expected_skill":"report-quality-gate"}
+{"intent":"verify report links and confirm are these links direct to the exact posts","expected_skill":"report-quality-gate"}
+{"intent":"check outbound links in this digest for indirect profiles or shorteners before publishing","expected_skill":"report-quality-gate"}
+{"intent":"format these bare urls as Slack labelled links on the article titles","expected_skill":"reference-links"}
+{"intent":"fact-check the revenue growth claims in this report against primary filings","expected_skill":"fact-check"}
+{"intent":"design review this pdf and grade the typography","expected_skill":"visual-design-eval"}

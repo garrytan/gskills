@@ -222,4 +222,58 @@ describe("content-atom-extractor validator", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("reads bulleted and numbered draft angles and handles CRLF line endings", () => {
+    const bulleted = angles("- **Post:** one\n- **Thread opener:** two\n- **Essay hook:** three\n- **Video cold open:** four");
+    expect(bulleted).toEqual({ Post: "one", "Thread opener": "two", "Essay hook": "three", "Video cold open": "four" });
+    const crlf = atom().replace(/\n/g, "\r\n");
+    expect(validateAtom(crlf)).toEqual({ ok: true, problems: [], score: 74 });
+  });
+
+  test("warns on an empty folder or a folder missing an extraction summary", () => {
+    const emptyDir = mkdtempSync(join(tmpdir(), "atoms-empty-"));
+    const noSumDir = mkdtempSync(join(tmpdir(), "atoms-nosum-"));
+    try {
+      const rEmpty = validateFolder(emptyDir);
+      expect(rEmpty.atoms).toBe(0);
+      expect(rEmpty.warnings.some((w) => w.includes("no atom or summary"))).toBe(true);
+      writeFileSync(join(noSumDir, "a1.md"), atom());
+      const rNoSum = validateFolder(noSumDir);
+      expect(rNoSum.ok).toBe(true);
+      expect(rNoSum.warnings.some((w) => w.includes("no extraction summary"))).toBe(true);
+    } finally {
+      rmSync(emptyDir, { recursive: true, force: true });
+      rmSync(noSumDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("content-atom-extractor loop-2 hardening", () => {
+  test("accepts curly apostrophe heading, colon-outside-bold angles, multi-line YAML, and flags YAML null + CJK overlap + empty folder", () => {
+    const curly = atom()
+      .replace("## Why It's Notable", "## Why It\u2019s Notable")
+      .replace("**Post:**", "**Post**:")
+      .replace('lesson: "Regulated industries hide large manual workloads"', "lesson: >\n  Regulated industries hide\n  large manual workloads");
+    expect(validateAtom(curly).ok).toBe(true);
+    const nullSrc = atom().replace("source_url: https://example.com/article", "source_url: null");
+    expect(validateAtom(nullSrc).problems).toContain("frontmatter needs source_url or source_slug");
+    expect(overlap("监管行业隐藏大量人工流程", "监管行业隐藏大量人工流程")).toBe(1);
+    const empty = mkdtempSync(join(tmpdir(), "atoms-empty-fail-"));
+    try {
+      const r = validateFolder(empty);
+      expect(r.ok).toBe(false);
+      expect(r.failed).toHaveLength(1);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  test("flags private atoms with lowercase ## Draft angles or stray draft labels", () => {
+    const priv = atom()
+      .replace("sensitivity: public", "sensitivity: private\nvisibility: private")
+      .replace("## Draft Angles", "## Draft angles");
+    const r = validateAtom(priv);
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain("a private atom must have no draft angles");
+  });
 });

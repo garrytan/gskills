@@ -65,3 +65,49 @@ describe("essay-review", () => {
     expect((await runReview("draft", { env: ENV, roster: ROSTER, ask, models: ["a-1", "o-1", "g-1"] })).error).toContain("at most two models");
   });
 });
+
+describe("essay-review: cross-lab enforcement, planning and CLI safety", () => {
+  test("rejects duplicate or same-lab explicit --models pairs and preserves served model", async () => {
+    const { planReview, parseCliArgs } = await import("../../../skills/essay-review/scripts/review.mjs");
+    expect(planReview("draft", { env: ENV, roster: ROSTER, models: ["o-1", "o-1"] }).error).toContain("duplicate model id");
+    expect(planReview("draft", { env: ENV, roster: ROSTER, models: ["o-1", "o-2"] }).error).toContain("different labs");
+    expect(planReview("x".repeat(300000), { env: ENV, roster: ROSTER }).error).toContain("character cap");
+    const plan = planReview("draft", { env: ENV, roster: ROSTER });
+    expect(plan.ok).toBe(true);
+    expect(plan.reviewers.map((r) => r.provider)).toEqual(["openai", "anthropic"]);
+    const r = await runReview("draft", { env: ENV, roster: ROSTER, ask: async (id) => ({ ok: true, served: id + "-v1", text: "ok" }) });
+    expect(r.reviews.map((x) => x.served)).toEqual(["o-1-v1", "a-1-v1"]);
+    expect(parseCliArgs(["--out", "dir", "draft.md", "--plan"]).opts).toMatchObject({ file: "draft.md", out: "dir", plan: true });
+    expect(parseCliArgs(["--models"]).error).toContain("requires a value");
+  });
+});
+
+describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out preflight)", () => {
+  test("rejects empty drafts, requires two labs on default auto-pick, and validates --out preflight", async () => {
+    const { planReview, prepareOutDir } = await import("../../../skills/essay-review/scripts/review.mjs");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    expect(planReview("   \n\t ", { env: ENV, roster: ROSTER }).error).toContain("empty");
+    expect(planReview("draft", { env: { OPENAI_API_KEY: "x" }, roster: ROSTER }).error).toContain("only one lab");
+    expect(planReview("draft", { env: { OPENAI_API_KEY: "x" }, roster: ROSTER, models: ["o-1"] }).ok).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "er-out-"));
+    const regularFile = join(dir, "not-a-dir");
+    writeFileSync(regularFile, "x");
+    expect(prepareOutDir(regularFile)).toMatchObject({ ok: false, code: 2 });
+    const fresh = join(dir, "fresh-out");
+    expect(prepareOutDir(fresh)).toMatchObject({ ok: true, created: true });
+    expect(prepareOutDir(fresh)).toMatchObject({ ok: false, code: 2 });
+  });
+
+  test("loop-3 hardening: empty --models fails closed, blocks credential-bearing URLs before dispatch", async () => {
+    const { parseCliArgs, planReview, findCredentialUrls } = await import("../../../skills/essay-review/scripts/review.mjs");
+    expect(parseCliArgs(["draft.md", "--models", ""]).error).toContain("non-empty");
+    expect(parseCliArgs(["draft.md", "--models", " , "]).error).toContain("non-empty");
+    expect(planReview("draft", { env: ENV, roster: ROSTER, models: [] }).ok).toBe(false);
+    expect(findCredentialUrls("See https://example.org/doc?assessment=4")).toEqual([]);
+    const cred = planReview("See https://example.org/doc?api_key=secret123", { env: ENV, roster: ROSTER });
+    expect(cred.ok).toBe(false);
+    expect(cred.error).toContain("credential-bearing URL");
+  });
+});

@@ -1,6 +1,9 @@
-// Routing eval fixtures for skills/compendium-format. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"write this up as a plan for the offsite, recommendation first, venues and dates","expected_skill":"compendium-format"}
 {"intent":"turn the research into a briefing on which standing desk to buy","expected_skill":"compendium-format"}
 {"intent":"format this research write-up on moving providers so the answer is at the top and the sources go at the bottom","expected_skill":"compendium-format"}
 {"intent":"add an errata section with sources and a reproduction kit to my vendor comparison page","expected_skill":"compendium-format"}
-{"intent":"what's a good synonym for recommendation","expected_skill":null}
+{"intent":"turn this travel research into a logistics packet someone else can execute","expected_skill":"compendium-format"}
+{"intent":"rewrite this chronological data analysis report with a Bottom line and Methodology appendix","expected_skill":null}
+{"intent":"research everything about solid-state batteries, archive all sources, and build a research compendium","expected_skill":null}
+{"intent":"add an errata correction note to this published article where we got the date wrong","expected_skill":null}
+{"intent":"tighten this two-sentence Slack status update for my team","expected_skill":null}
