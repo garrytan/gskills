@@ -21,6 +21,15 @@ mutating: false
 proactive: event
 env:
   - X_BEARER_TOKEN
+credentials:
+  - provider: x
+    kind: bearer
+    scopes:
+      - tweets:read
+    mutating: false
+    offline_capable: true
+    via: direct
+    env_fallback: X_BEARER_TOKEN
 ---
 
 # Look at a post's media first

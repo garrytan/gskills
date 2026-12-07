@@ -23,6 +23,26 @@ tools:
   - get_page
   - put_page
 audience: owner
+mutating: true
+credentials:
+  - provider: exa
+    kind: api_key
+    scopes:
+      - search:read
+    mutating: false
+    offline_capable: true
+    optional: true
+    via: direct
+    env_fallback: EXA_API_KEY
+  - provider: perplexity
+    kind: api_key
+    scopes:
+      - research:read
+    mutating: false
+    offline_capable: true
+    optional: true
+    via: direct
+    env_fallback: PERPLEXITY_API_KEY
 ---
 
 # Stage interview prep

@@ -23,6 +23,33 @@ proactive: on-request
 env:
   - GSKILLS_HOME
   - GSKILLS_ARCHIVE_MANIFEST
+credentials:
+  - provider: restic
+    kind: api_key
+    scopes:
+      - backup:read
+    mutating: false
+    offline_capable: false
+    via: direct
+    env_fallback:
+      - RESTIC_PASSWORD_FILE
+      - RESTIC_PASSWORD
+      - RESTIC_PASSWORD_COMMAND
+  - provider: s3_storage
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback:
+      - AWS_SHARED_CREDENTIALS_FILE
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - GOOGLE_APPLICATION_CREDENTIALS
+      - B2_ACCOUNT_ID
+      - B2_ACCOUNT_KEY
 ---
 
 # Restore data

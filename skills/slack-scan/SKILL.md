@@ -26,6 +26,15 @@ proactive: session-start
 pin-line: Digest what in the user's Slack channels needs them since the last scan; never post.
 level: 3
 audience: owner
+credentials:
+  - provider: slack
+    kind: bearer
+    scopes:
+      - channels:history
+    mutating: false
+    offline_capable: false
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Slack scan

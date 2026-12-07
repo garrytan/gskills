@@ -23,6 +23,15 @@ mutating: false
 proactive: on-request
 env:
   - OPENAI_API_KEY
+credentials:
+  - provider: openai
+    kind: api_key
+    scopes:
+      - audio:transcribe
+    mutating: false
+    offline_capable: false
+    via: direct
+    env_fallback: OPENAI_API_KEY
 ---
 
 # Video clip

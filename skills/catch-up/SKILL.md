@@ -25,6 +25,16 @@ env:
 proactive: session-start
 pin-line: At the start of a session, brief the user on who is waiting, today's calendar and what changed.
 audience: owner
+credentials:
+  - provider: google
+    kind: oauth2
+    scopes:
+      - gmail:readonly
+      - calendar:readonly
+    mutating: false
+    offline_capable: false
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Catch-up: since you were last here

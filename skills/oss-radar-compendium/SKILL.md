@@ -25,6 +25,18 @@ tools:
   - edit
 mutating: true
 proactive: on-request
+credentials:
+  - provider: github
+    kind: bearer
+    scopes:
+      - repo:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: cli_auth
+    env_fallback:
+      - GH_TOKEN
+      - GITHUB_TOKEN
 ---
 
 # OSS radar: find code worth stealing, prove it, cap it
