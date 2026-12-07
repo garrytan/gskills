@@ -342,3 +342,126 @@ test("a compressed body cut short is an error, not a complete page", async () =>
     expect(r.ok).toBe(false);
   } finally { await local.close(); }
 });
+
+test("allowCrossSite follows cross-site redirects while DNS-pinning and SSRF-checking every hop", async () => {
+  const seenHeaders = [];
+  const hops = {
+    "https://origin-a.example/start": [302, "https://origin-b.example/final"],
+    "https://origin-b.example/final": [200, null],
+  };
+  const lookups = [];
+  const lookup = async (host) => {
+    lookups.push(host);
+    return [{ address: host === "origin-a.example" ? "203.0.113.10" : "198.51.100.20", family: 4 }];
+  };
+  const impl = async (u, init) => {
+    seenHeaders.push({ url: u, headers: { ...init.headers } });
+    const [status, location] = hops[u];
+    return new Response(status === 200 ? ARTICLE : "", { status, headers: location ? { location, "content-type": "text/html" } : { "content-type": "text/html" } });
+  };
+
+  // Default (allowCrossSite: false) still refuses cross-site redirects identically.
+  const denied = await fetchPage("https://origin-a.example/start", { fetchImpl: impl, lookup });
+  expect(denied).toMatchObject({ ok: false, blocked: false, redirectTo: "https://origin-b.example/final" });
+
+  // With allowCrossSite: true, follows across origins, checks DNS on every hop, and strips auth/cookie across origins.
+  seenHeaders.length = 0;
+  lookups.length = 0;
+  const ok = await fetchPage("https://origin-a.example/start", {
+    fetchImpl: impl,
+    lookup,
+    allowCrossSite: true,
+    accept: "application/rss+xml, application/xml;q=0.9",
+    headers: { Authorization: "Bearer secret-hop-token", Cookie: "sid=abc", "X-Trace": "1" },
+  });
+  expect(ok).toMatchObject({ ok: true, url: "https://origin-b.example/final", status: 200 });
+  expect(lookups).toEqual(["origin-a.example", "origin-b.example"]);
+  expect(seenHeaders[0].headers.accept).toBe("application/rss+xml, application/xml;q=0.9");
+  expect(seenHeaders[0].headers.authorization).toBe("Bearer secret-hop-token");
+  expect(seenHeaders[0].headers.cookie).toBe("sid=abc");
+  expect(seenHeaders[1].headers.authorization).toBeUndefined();
+  expect(seenHeaders[1].headers.cookie).toBeUndefined();
+  expect(seenHeaders[1].headers["x-trace"]).toBe("1");
+});
+
+test("allowCrossSite blocks SSRF redirects (literal and DNS-resolved), non-http protocols, and https-to-http downgrades", async () => {
+  const calls = [];
+  const makeRedirect = (location) => async (u) => {
+    calls.push(u);
+    return new Response("", { status: 302, headers: { location } });
+  };
+
+  // 1. Cross-site redirect to cloud metadata IP is blocked BEFORE hop 2.
+  const metaUrl = "http://" + ip(169, 254, 169, 254) + "/latest/meta-data/";
+  const rMeta = await fetchPage("http://pub.example/go", {
+    allowCrossSite: true,
+    fetchImpl: makeRedirect(metaUrl),
+    lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  expect(rMeta).toMatchObject({ ok: false, blocked: true, reason: "internal-address", url: metaUrl });
+  expect(calls).toEqual(["http://pub.example/go"]);
+
+  // 2. Cross-site redirect to external hostname resolving to RFC1918 is blocked BEFORE hop 2.
+  calls.length = 0;
+  const rDns = await fetchPage("https://pub.example/go", {
+    allowCrossSite: true,
+    fetchImpl: makeRedirect("https://rebind.example/internal"),
+    lookup: async (host) => [{ address: host === "pub.example" ? "203.0.113.10" : ip(10, 20, 30, 40), family: 4 }],
+  });
+  expect(rDns).toMatchObject({ ok: false, blocked: true, reason: "internal-address", url: "https://rebind.example/internal" });
+  expect(calls).toEqual(["https://pub.example/go"]);
+
+  // 3. Cross-site redirect to file:// is rejected.
+  const rProto = await fetchPage("https://pub.example/go", {
+    allowCrossSite: true,
+    fetchImpl: makeRedirect("file:///etc/hosts"),
+    lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  expect(rProto).toMatchObject({ ok: false, blocked: false, error: "redirect uses an unsupported protocol" });
+
+  // 4. Cross-site HTTPS -> HTTP protocol downgrade is rejected.
+  const rDowngrade = await fetchPage("https://pub.example/go", {
+    allowCrossSite: true,
+    fetchImpl: makeRedirect("http://other.example/plain"),
+    lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  expect(rDowngrade).toMatchObject({ ok: false, blocked: false, error: "refusing redirect from https to http" });
+});
+
+test("pinnedFetch supports accept and maxBytes options over plain and gzip responses", async () => {
+  const { gzipSync } = await import("node:zlib");
+  const seenAccept = [];
+  const local = await localServer((req, res) => {
+    seenAccept.push(req.headers.accept);
+    if (req.url === "/gzip-big") {
+      res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+      res.end(gzipSync("Z".repeat(5000)));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("x".repeat(500));
+  });
+  try {
+    const get = pinnedFetch([{ address: "127.0.0.1", family: 4 }], { accept: "application/json", maxBytes: 1000 });
+    const base = "http://opts.invalid:" + local.port;
+    const okRes = await get(base + "/small");
+    expect((await okRes.text()).length).toBe(500);
+    expect(seenAccept[0]).toBe("application/json");
+
+    // Per-call maxBytes cap rejects oversized plain body with MAX_BYTES_EXCEEDED.
+    const smallCapRes = await get(base + "/small", { maxBytes: 100, accept: "text/xml" });
+    let plainErr;
+    try { await smallCapRes.text(); } catch (e) { plainErr = e; }
+    expect(plainErr?.code).toBe("MAX_BYTES_EXCEEDED");
+    expect(seenAccept[1]).toBe("text/xml");
+
+    // Factory maxBytes cap rejects oversized decoded gzip body with MAX_BYTES_EXCEEDED.
+    const gzRes = await get(base + "/gzip-big");
+    let gzErr;
+    try { await gzRes.text(); } catch (e) { gzErr = e; }
+    expect(gzErr?.code).toBe("MAX_BYTES_EXCEEDED");
+  } finally {
+    await local.close();
+  }
+});
+
