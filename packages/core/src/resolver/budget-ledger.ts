@@ -66,6 +66,9 @@ export function __setBudgetLedgerStageHookForTests(fn: ((stage: BudgetLedgerWrit
 }
 
 const MAX_LEDGER_BYTES = 1024 * 1024;
+const LOCK_WAIT_BUDGET_MS = 450;
+const LOCK_BACKOFF_BASE_MS = 2;
+const LOCK_BACKOFF_CAP_MS = 32;
 const DAY_RE = /^\d{4}-\d\d-\d\d$/;
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -277,11 +280,16 @@ export function createBudgetLedger(home: string): BudgetLedgerAdapter {
     signal?.throwIfAborted();
     ensureDir(dir);
     let lease;
-    for (let i = 0; i < 6; i++) {
+    const waitDeadline = performance.now() + LOCK_WAIT_BUDGET_MS;
+    for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       lease = await tryAcquireLeaseAsync(path + '.lock', { purpose: 'router-spend', leaseMs: 2000 });
       if (lease) break;
-      if (i < 5) await sleep(2 * 2 ** i, undefined, { signal });
+      const remaining = waitDeadline - performance.now();
+      if (remaining <= 0) break;
+      const base = Math.min(LOCK_BACKOFF_CAP_MS, LOCK_BACKOFF_BASE_MS * 2 ** Math.min(attempt, 4));
+      const delay = Math.min(Math.ceil(base * (0.75 + Math.random() * 0.5)), Math.ceil(remaining));
+      await sleep(delay, undefined, { signal });
     }
     if (!lease) throw new Error('Spend ledger is busy.');
     try {
