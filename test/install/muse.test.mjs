@@ -262,6 +262,16 @@ describe('Muse Code plugin-host lifecycle', () => {
     expect(JSON.parse(docCold.stdout).doctor.plugin_hosts.muse.status).toBe('cli_cold');
     expect(fs.existsSync(marker)).toBe(false);
 
+    // A tampered cache is a mismatch even while the launcher is cold.
+    const cachedSkill = path.join(readJson(paths.state).harnesses.muse.installed_path, 'skills', 'fixture-plain-helper', 'SKILL.md');
+    const cachedText = fs.readFileSync(cachedSkill, 'utf8');
+    fs.appendFileSync(cachedSkill, '\ntampered\n');
+    const docColdTampered = gskills(['doctor', '--json'], envCold);
+    expect(docColdTampered.status).toBe(1);
+    expect(JSON.parse(docColdTampered.stdout).doctor.plugin_hosts.muse.status).toBe('mismatch');
+    expect(fs.existsSync(marker)).toBe(false);
+    fs.writeFileSync(cachedSkill, cachedText);
+
     // Doctor warns on untested Muse 2.1.0.
     const docFuture = gskills(['doctor', '--json'], { ...env, FAKE_MUSE_VERSION: '2.1.0' });
     expect(docFuture.status).toBe(0);

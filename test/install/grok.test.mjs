@@ -487,6 +487,46 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(stAfter.pending_detach?.grok).toBeTruthy();
   });
 
+  test('doctor flags a Grok bundle that is stale, unrecorded, or behind the installed skills', () => {
+    const root = testDir('grok-doctor-drift');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+    expect(install(src, ['--harness', 'grok', '--yes'], env).status).toBe(0);
+    expect(gskills(['doctor', '--json'], env).status).toBe(0);
+    const st = readJson(paths.state);
+    const host = (doc) => JSON.parse(doc.stdout).doctor.plugin_hosts.grok;
+
+    fs.writeFileSync(paths.state, JSON.stringify({ ...st, harnesses: { ...st.harnesses, grok: { ...st.harnesses.grok, stale: true, stale_reason: 'refresh failed' } } }));
+    const stale = gskills(['doctor', '--json'], env);
+    expect(stale.status).toBe(1);
+    expect(host(stale).status).toBe('mismatch');
+
+    fs.writeFileSync(paths.state, JSON.stringify({ ...st, harnesses: { ...st.harnesses, grok: { ...st.harnesses.grok, package_digest: null } } }));
+    expect(host(gskills(['doctor', '--json'], env)).status).toBe('mismatch');
+
+    fs.writeFileSync(paths.state, JSON.stringify(st));
+    fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), '\nchanged without a refresh\n');
+    const behind = gskills(['doctor', '--json'], env);
+    expect(host(behind).status).toBe('mismatch');
+    expect(host(behind).message).toContain('changed after the plugin was built');
+  });
+
+  test('a soft-failed auto-detected grok does not turn a Claude Code personal skill into an install-twice abort', () => {
+    const root = testDir('grok-softfail-clash');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeClaudeAndGrokShim(root);
+    const env = grokEnv(root, bin);
+    const paths = gskillsPaths(env);
+    const personal = path.join(paths.claude, 'skills', 'fixture-plain-helper');
+    fs.mkdirSync(personal, { recursive: true });
+    fs.writeFileSync(path.join(personal, 'SKILL.md'), '---\nname: fixture-plain-helper\ndescription: user claude skill\n---\n');
+    const r = install(src, ['--yes'], { ...env, FAKE_GROK_FAIL: 'install' });
+    expect(r.status, r.out).toBe(0);
+    expect(readJson(paths.state).harnesses.grok.status).toBe('failed');
+  });
+
   test('doctor fails closed when grok inspect fails', () => {
     const root = testDir('grok-doctor-unverified');
     const src = makeStandaloneSource(root, 'skills-v1');
