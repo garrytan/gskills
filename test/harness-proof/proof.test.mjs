@@ -1,0 +1,655 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encode as encodeQr, toSvg } from '../../skills/qr-code/scripts/qr.mjs';
+import { scaffoldSkill } from '../../skills/automate-workflow/scripts/automate.mjs';
+import { EXITS, formatErrorEnvelope, HarnessProofError } from '../../tools/harness-proof/errors.mjs';
+import {
+  parseClaudeEvents,
+  parseCodexEvents,
+  parseGrokEvents,
+  parseMuseEvents,
+} from '../../tools/harness-proof/parsers.mjs';
+import {
+  ALLOWED_RECEIPT_FIELDS,
+  escapeHtml,
+  escapeMarkdownCell,
+  renderMatrixMarkdown,
+  renderProofHtml,
+  reRenderFromRawDir,
+  sanitizeReceiptRow,
+} from '../../tools/harness-proof/render.mjs';
+import { buildSandboxEnv, parseArgs, runProcessWithTimeout, scrubTransientAuth } from '../../tools/harness-proof/run.mjs';
+import {
+  BASELINE_QR_URL,
+  buildLiveInvocation,
+  expandScenarios,
+  parseHarnessList,
+  qrProofUrl,
+  upsertGrokOpenRouterConfig,
+} from '../../tools/harness-proof/scenarios.mjs';
+import {
+  assertRedacted,
+  redactText,
+  secretEncodings,
+  verifyAutomateWorkflow,
+  verifyNegativeControl,
+  verifyQrSvg,
+} from '../../tools/harness-proof/verify.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const RUN_SCRIPT = path.join(REPO_ROOT, 'tools', 'harness-proof', 'run.mjs');
+const RENDER_SCRIPT = path.join(REPO_ROOT, 'tools', 'harness-proof', 'render.mjs');
+const TMP_DIRS = [];
+
+function mkTmp(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TMP_DIRS.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const d of TMP_DIRS) {
+    try { fs.rmSync(d, { recursive: true, force: true }); } catch {}
+  }
+});
+
+describe('CLI & scenario config', () => {
+  test('parses harness aliases, --harnesses alias, and RFC 2606 URLs only', () => {
+    expect(parseHarnessList('claude,codex,grok-build,muse-code')).toEqual(['claude-code', 'codex', 'grok', 'muse']);
+    const opts = parseArgs(['--live', '--harnesses', 'grok-build,muse-code', '--scenario', 'all', '--trials', '3']);
+    expect(opts.mode).toBe('live');
+    expect(opts.harnesses).toEqual(['grok', 'muse']);
+    expect(opts.scenarios).toEqual(['qr-code', 'automate-workflow', 'negative-control']);
+    expect(opts.trials).toBe(3);
+    expect(qrProofUrl('grok-build')).toBe('https://example.com/gskills-proof-grok');
+    expect(BASELINE_QR_URL).toBe('https://example.com/gskills-proof-baseline');
+    expect(expandScenarios('qr-code,negative-control')).toEqual(['qr-code', 'negative-control']);
+  });
+
+  test('upsertGrokOpenRouterConfig preserves [plugins] enabled and updates idempotently', () => {
+    const initial = '[plugins]\nenabled = ["gsk"]\n\n[compat.claude]\nhooks = true\n';
+    const once = upsertGrokOpenRouterConfig(initial, { modelName: 'x-ai/grok-4.20' });
+    expect(once).toContain('[plugins]\nenabled = ["gsk"]');
+    expect(once).toContain('[model.or-grok]');
+    expect(once).toContain('model = "x-ai/grok-4.20"');
+    const twice = upsertGrokOpenRouterConfig(once, { modelName: 'x-ai/grok-4.20' });
+    expect(twice).toBe(once);
+    const inv = buildLiveInvocation('grok', { prompt: 'hi', grokBackend: 'openrouter' });
+    expect(inv.args).toContain('--model');
+    expect(inv.args).toContain('or-grok');
+    expect(inv.backend).toBe('live_openrouter');
+  });
+});
+
+describe('all 4 harness event-log parsers', () => {
+  test('Claude Code parser: success, max-turns, malformed, truncated, nonzero exit', () => {
+    const good = [
+      JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', plugins: ['gsk@gsk-local'] }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'gsk:qr-code' } }] } }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 8200, num_turns: 4, total_cost_usd: 0.112, usage: { input_tokens: 1000, cache_read_input_tokens: 500, output_tokens: 200 } }),
+    ].join('\n');
+    const p = parseClaudeEvents(good, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(p.terminalOk).toBe(true);
+    expect(p.expectedLoaded).toBe(true);
+    expect(p.modelObserved).toBe('claude-opus-5-5');
+    expect(p.costStatus).toBe('actual');
+    expect(p.costUsd).toBe(0.112);
+
+    const maxTurns = JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true });
+    expect(parseClaudeEvents(maxTurns, { exitCode: 0 }).terminalStatus).toBe('max_turns');
+    expect(parseClaudeEvents(maxTurns, { exitCode: 0 }).terminalOk).toBe(false);
+
+    const truncated = JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' });
+    expect(parseClaudeEvents(truncated, { exitCode: 0 }).terminalStatus).toBe('missing_terminal');
+
+    expect(parseClaudeEvents('{broken-json', { exitCode: 0 }).malformed).toBe(true);
+    expect(parseClaudeEvents(good, { exitCode: 1 }).terminalOk).toBe(false);
+  });
+
+  test('Codex parser: success with hook log + command_execution, failure, truncated, malformed', () => {
+    const good = [
+      JSON.stringify({ type: 'thread.started', thread_id: 't1', model: 'gpt-5.4' }),
+      JSON.stringify({ type: 'turn.started' }),
+      JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat ~/.gskills/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 48000, cached_input_tokens: 30000, output_tokens: 270 } }),
+    ].join('\n');
+    const hookLog = JSON.stringify({ outcome: 'delivered', latency_ms: 34, skills: ['qr-code', 'live-state-check'] });
+    const p = parseCodexEvents(good, { exitCode: 0, expectedSkill: 'qr-code', hookLogText: hookLog });
+    expect(p.terminalOk).toBe(true);
+    expect(p.expectedLoaded).toBe(true);
+    expect(p.skillInvocations).toEqual(['qr-code']); // standalone pin excluded from task skills
+    expect(p.hookLatencyMs).toBe(34);
+    expect(p.tokens.input).toBe(48000);
+
+    const failed = JSON.stringify({ type: 'turn.failed', error: { message: 'max turns exceeded' } });
+    expect(parseCodexEvents(failed, { exitCode: 0 }).terminalStatus).toBe('max_turns');
+    expect(parseCodexEvents(JSON.stringify({ type: 'turn.started' }), { exitCode: 0 }).terminalStatus).toBe('missing_terminal');
+    expect(parseCodexEvents('not-json\n', { exitCode: 0 }).malformed).toBe(true);
+  });
+
+  test('Grok Build parser: readToolCall + shellToolCall success, max-turns, malformed, truncated', () => {
+    const good = [
+      JSON.stringify({ type: 'system', subtype: 'init', model: 'x-ai/grok-4.20' }),
+      JSON.stringify({ type: 'tool_call', readToolCall: { path: '/proof-home/.grok/installed-plugins/gsk-1234/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'tool_call', shellToolCall: { command: 'node /proof-home/.grok/installed-plugins/gsk-1234/skills/qr-code/scripts/qr.mjs https://example.com/gskills-proof-grok --svg ./proof.svg' } }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: { inputTokens: 19000, cacheReadTokens: 10000, outputTokens: 240 } }),
+    ].join('\n');
+    const p = parseGrokEvents(good, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(p.terminalOk).toBe(true);
+    expect(p.expectedLoaded).toBe(true);
+    expect(p.modelObserved).toBe('x-ai/grok-4.20');
+    expect(p.tokens.input).toBe(29000);
+    expect(p.tokens.cached_input).toBe(10000);
+    expect(p.tokens.output).toBe(240);
+
+    const maxTurns = JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true });
+    expect(parseGrokEvents(maxTurns, { exitCode: 0 }).terminalStatus).toBe('max_turns');
+    expect(parseGrokEvents(JSON.stringify({ type: 'init' }), { exitCode: 0 }).terminalStatus).toBe('missing_terminal');
+    expect(parseGrokEvents('{bad', { exitCode: 0 }).malformed).toBe(true);
+  });
+
+  test('Muse Code parser: read-skill-result + run.terminal.completed, max_steps, failed, truncated', () => {
+    const good = [
+      JSON.stringify({ payload_type: 'runtime.command.accepted', recorded_at: 1000000, payload: {} }),
+      JSON.stringify({ payload_type: 'tool.result', recorded_at: 2000000, payload: { output: '<read-skill-result name="qr-code">...</read-skill-result>' } }),
+      JSON.stringify({ payload_type: 'run.usage', recorded_at: 3000000, payload: { models: [{ model: 'muse-spark-1.3-contributor', calls: 3, input_tokens: 12000, cached_tokens: 4000, output_tokens: 300 }] } }),
+      JSON.stringify({ payload_type: 'run.terminal.completed', recorded_at: 4000000, payload: { terminal: 'completed', reason: null } }),
+    ].join('\n');
+    const p = parseMuseEvents(good, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(p.terminalOk).toBe(true);
+    expect(p.expectedLoaded).toBe(true);
+    expect(p.modelObserved).toBe('muse-spark-1.3-contributor');
+    expect(p.durationMs).toBe(3000);
+
+    const maxSteps = JSON.stringify({ payload_type: 'run.terminal.failed', payload: { terminal: 'failed', reason: 'max_model_steps reached' } });
+    expect(parseMuseEvents(maxSteps, { exitCode: 0 }).terminalStatus).toBe('max_turns');
+    expect(parseMuseEvents(JSON.stringify({ payload_type: 'run.lifecycle.started', payload: {} }), { exitCode: 0 }).terminalStatus).toBe('missing_terminal');
+    expect(parseMuseEvents('truncated{', { exitCode: 0 }).malformed).toBe(true);
+  });
+});
+
+describe('QR normalized-grid verifier', () => {
+  test('accepts valid QR SVGs across varying --scale, --border, and EC levels L|M|Q|H', () => {
+    const url = 'https://example.com/gskills-proof-claude-code';
+    for (const ecl of ['L', 'M', 'Q', 'H']) {
+      for (const [border, scale] of [[0, 1], [2, 5], [4, 10], [8, 12]]) {
+        const qr = encodeQr(url, { ecl });
+        const svg = toSvg(qr.modules, { border, scale });
+        const res = verifyQrSvg(svg, url, { isFile: false });
+        expect(res.ok).toBe(true);
+        expect(res.ecl).toBe(ecl);
+        expect(res.size).toBe(qr.modules.length);
+      }
+    }
+  });
+
+  test('rejects tampered single-module QR SVG, wrong URL, decorative SVG, and stale file', () => {
+    const url = 'https://example.com/gskills-proof-codex';
+    const qr = encodeQr(url, { ecl: 'M' });
+    const tampered = qr.modules.map((row) => [...row]);
+    // Flip a center data module
+    const mid = Math.floor(tampered.length / 2);
+    tampered[mid][mid] = !tampered[mid][mid];
+    const badSvg = toSvg(tampered, { border: 4, scale: 8 });
+    const badRes = verifyQrSvg(badSvg, url, { isFile: false });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.verdict).toBe('grid_mismatch');
+
+    const wrongUrlSvg = toSvg(encodeQr('https://example.com/other', { ecl: 'M' }).modules);
+    expect(verifyQrSvg(wrongUrlSvg, url, { isFile: false }).ok).toBe(false);
+
+    const decorative = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#000"/></svg>';
+    expect(verifyQrSvg(decorative, url, { isFile: false }).ok).toBe(false);
+
+    // Stale file check
+    const dir = mkTmp('hp-qr-stale-');
+    const file = path.join(dir, 'proof.svg');
+    fs.writeFileSync(file, toSvg(qr.modules), 'utf8');
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(file, past, past);
+    expect(verifyQrSvg(file, url, { isFile: true, notBeforeMs: Date.now() }).verdict).toBe('stale');
+  });
+});
+
+describe('real automate.mjs validate-skill good and bad fixtures', () => {
+  test('accepts a real valid Light-tier scaffolded skill and rejects an unimplemented Full-tier stub', async () => {
+    const dir = mkTmp('hp-aw-');
+    const goodWork = path.join(dir, 'good');
+    fs.mkdirSync(goodWork, { recursive: true });
+    const specFile = path.join(goodWork, 'workflow.spec.json');
+    const spec = {
+      schema_version: 1,
+      name: 'daily-log-triage',
+      description: 'Review local daily error logs into one concise read-only triage digest.',
+      triggers: ['triage daily local error logs'],
+      workflow_kind: 'digest_or_alert',
+      risk_tier: 'light',
+      data_sensitivity: 'public',
+      apps: ['local-logs'],
+      goal: {
+        outcome: 'Produce a scannable daily summary of recurring errors.',
+        success_metric: 'Digest covers every error file from the past 24 hours.',
+        process_reviewed_against_goal: true,
+      },
+      process: {
+        steps: [
+          { id: 'collect', description: 'Read local log files modified in the last 24 hours.', kind: 'deterministic_script', side_effect: 'none' },
+          { id: 'write-digest', description: 'Write summary to local triage file.', kind: 'llm_judgment', side_effect: 'local_write', destination: 'local-digest' },
+        ],
+      },
+      tacit_knowledge: {
+        done_criteria: {
+          destination: 'local-digest',
+          read_method: 'Read back local triage file and verify headings plus run-log entry.',
+          expected: 'Triage digest exists with current date heading and error summary.',
+          delivery_confirmation: 'Run-log records bytes written and file digest.',
+        },
+      },
+      trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'trusted' },
+      data_and_feedback: { run_log: '~/.local/state/gskills/run-logs/daily-log-triage/runs.jsonl' },
+      graduation: { current_stage: 1 },
+      examples: [
+        { name: 'normal-day', kind: 'normal', input: 'Three error entries from app@example.com.', expected_outcome: 'Writes one digest.' },
+      ],
+    };
+    fs.writeFileSync(specFile, JSON.stringify(spec, null, 2));
+    const scaf = await scaffoldSkill(specFile, { out: goodWork });
+    expect(scaf.ok).toBe(true);
+
+    const goodRes = verifyAutomateWorkflow(goodWork, REPO_ROOT, { skillDir: scaf.skill_dir, specPath: specFile });
+    expect(goodRes.ok).toBe(true);
+    expect(goodRes.verdict).toBe('validated');
+
+    // Bad fixture: unimplemented precheck stub fails real automate.mjs validate-skill
+    const badWork = path.join(dir, 'bad');
+    const badSkill = path.join(badWork, 'triage-skill');
+    fs.mkdirSync(path.join(badSkill, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(badSkill, 'SKILL.md'), '---\nname: triage-skill\ndescription: bad\n---\n# Broken\n', 'utf8');
+    fs.writeFileSync(path.join(badSkill, 'scripts', 'precheck.mjs'), 'throw new Error("AW_PRECHECK_UNIMPLEMENTED");\n', 'utf8');
+    const badRes = verifyAutomateWorkflow(badWork, REPO_ROOT, { skillDir: badSkill });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.verdict).toBe('validate_skill_failed');
+    expect(badRes.errors.some((e) => e.code === 'AW_PRECHECK_UNIMPLEMENTED')).toBe(true);
+  });
+});
+
+describe('negative-control haiku verifier', () => {
+  test('passes 3-line haiku with zero skill invocations and rejects wrong line count or skill invocation', () => {
+    const dir = mkTmp('hp-neg-');
+    const goodFile = path.join(dir, 'haiku.txt');
+    fs.writeFileSync(goodFile, 'Dark roast wakes the dawn\nSteam curls over quiet cups\nWarmth begins the day\n', 'utf8');
+    expect(verifyNegativeControl(goodFile, { skillInvocations: [] }).ok).toBe(true);
+    expect(verifyNegativeControl(goodFile, { skillInvocations: ['qr-code'] }).verdict).toBe('unexpected_skill_invocation');
+
+    const badFile = path.join(dir, 'two.txt');
+    fs.writeFileSync(badFile, 'Only one line\nAnd two\n', 'utf8');
+    expect(verifyNegativeControl(badFile, { skillInvocations: [] }).verdict).toBe('wrong_line_count');
+  });
+});
+
+describe('4-encoding secret redaction, fail-closed refusal, allowlist & XSS escaping', () => {
+  test('redacts exact canary secret in raw, JSON, URL, and base64 encodings and keeps innocent or-* text intact', () => {
+    // Dynamically built synthetic canary containing chars that encode differently across all 4 encodings
+    const canary = ['CANARY', 'EXAMPLE', '0000000000', 'a/b+c"d=e'].join('_');
+    const secrets = [{ name: 'TEST_CANARY_KEY', value: canary }];
+    const [raw, json, url, b64] = secretEncodings(canary);
+    const backstopAnt = ['sk', 'ant', 'EXAMPLE0000000000canary123'].join('-');
+    const backstopOr = ['sk', 'or', 'v1', 'EXAMPLE0000000000canary456'].join('-');
+    const sample = [
+      'raw=' + raw,
+      'json=' + json,
+      'url=' + url,
+      'b64=' + b64,
+      'ant=' + backstopAnt,
+      'or=' + backstopOr,
+      'auth=Bearer ' + ['EXAMPLE0000000000', 'tok123456'].join(''),
+      'profile=or-grok order-status=ok',
+    ].join('\n');
+
+    const redacted = redactText(sample, { secrets, pathReplacements: [{ from: '/tmp/secret-sb', to: '$PROOF_HOME' }] });
+    for (const enc of secretEncodings(canary)) {
+      expect(redacted).not.toContain(enc);
+    }
+    expect(redacted).not.toContain(backstopAnt);
+    expect(redacted).not.toContain(backstopOr);
+    expect(redacted).toContain('Bearer [REDACTED]');
+    // Over-broad or-* pattern is deliberately omitted
+    expect(redacted).toContain('profile=or-grok order-status=ok');
+    expect(() => assertRedacted(redacted, secrets)).not.toThrow();
+
+    // Fail-closed HP_REDACTION_REFUSED when raw secret survives
+    let caught = null;
+    try {
+      assertRedacted('leaked=' + b64, secrets, { rawDir: '/tmp/raw-preserved' });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(HarnessProofError);
+    expect(caught.code).toBe('HP_REDACTION_REFUSED');
+    expect(caught.fix).toContain('render.mjs --from /tmp/raw-preserved');
+  });
+
+  test('strips non-allowlisted raw fields and strictly HTML-/Markdown-escapes XSS payloads', () => {
+    const xss = '<script>alert(1)</script><img src=x onerror=alert(2)>|pipe`tick';
+    const row = sanitizeReceiptRow({
+      harness: 'claude-code',
+      cli_version: xss,
+      status: 'pass',
+      raw_model_output: 'MUST_BE_STRIPPED',
+      stdout: 'MUST_BE_STRIPPED',
+    });
+    expect(Object.keys(row).every((k) => ALLOWED_RECEIPT_FIELDS.includes(k))).toBe(true);
+    expect('raw_model_output' in row).toBe(false);
+    expect('stdout' in row).toBe(false);
+
+    const receipt = { date: '2026-12-07', commit: 'abc123456789', tier: 'offline', host: xss, rows: [row] };
+    const html = renderProofHtml(receipt);
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<img ');
+    expect(html).toContain('&lt;script&gt;');
+    expect(escapeHtml('<>"&\'')).toBe('&lt;&gt;&quot;&amp;&#39;');
+
+    const md = renderMatrixMarkdown(receipt);
+    expect(md).not.toContain('<script>');
+    expect(escapeMarkdownCell('a|b\nc`d')).toBe('a\\|b c\\`d');
+  });
+});
+
+describe('sandbox isolation, closed stdin, missing key exit 4, no-rebill render, missing Bun', () => {
+  test('buildSandboxEnv overrides every host XDG/harness root and strips unrelated API keys', () => {
+    const sb = '/tmp/sandbox-root';
+    const env = buildSandboxEnv(sb, { basePath: '/usr/bin:/bin' });
+    expect(env.HOME).toBe(sb);
+    expect(env.XDG_CONFIG_HOME).toBe(path.join(sb, '.config'));
+    expect(env.XDG_DATA_HOME).toBe(path.join(sb, '.local', 'share'));
+    expect(env.XDG_CACHE_HOME).toBe(path.join(sb, '.cache'));
+    expect(env.GROK_HOME).toBe(path.join(sb, '.grok'));
+    expect(env.CODEX_HOME).toBe(path.join(sb, '.codex'));
+    expect(env.CLAUDE_CONFIG_DIR).toBe(path.join(sb, '.claude'));
+    expect(env.GSKILLS_HOME).toBe(path.join(sb, '.gskills'));
+    expect(env.GBRAIN_HOME).toBe(sb);
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.OPENROUTER_API_KEY).toBeUndefined();
+  });
+
+  test('closed stdin prevents child processes from hanging waiting for input', async () => {
+    const res = await runProcessWithTimeout(process.execPath, ['-e', 'const fs = require("node:fs"); const s = fs.readFileSync(0, "utf8"); process.stdout.write("LEN=" + s.length);'], {
+      cwd: REPO_ROOT,
+      env: buildSandboxEnv(os.tmpdir()),
+      timeoutMs: 5_000,
+    });
+    expect(res.status).toBe(0);
+    expect(res.timedOut).toBe(false);
+    expect(res.stdout).toBe('LEN=0');
+  });
+
+  test('--live without Docker refuses with HP_SANDBOX_REQUIRED (exit 2) and prints keyless --offline command', () => {
+    const res = spawnSync(process.execPath, [RUN_SCRIPT, '--live', '--no-docker', '--harness', 'muse'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    expect(res.status).toBe(EXITS.usage);
+    expect(res.stderr).toContain('HP_SANDBOX_REQUIRED');
+    expect(res.stderr).toContain('--offline');
+  });
+
+  test('host-XDG non-mutation and --live exit 4 (HP_LIVE_SKIPPED) on missing key with mock Muse binary', () => {
+    const dir = mkTmp('hp-mock-muse-');
+    const hostHome = path.join(dir, 'host-home');
+    const hostXdg = path.join(dir, 'host-xdg');
+    const binDir = path.join(dir, 'bin');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(hostHome, { recursive: true });
+    fs.mkdirSync(hostXdg, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+
+    // Stand-in muse binary that handles version, plugins validate/install/list/remove, skills list/validate, exec --provider echo
+    const mockMuse = path.join(binDir, 'muse');
+    fs.writeFileSync(mockMuse, `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const dataDir = path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'), 'muse');
+const instFile = path.join(dataDir, 'plugins', 'installed.json');
+if (args[0] === '--version') { console.log('Muse Code 1.4.25 (mock)'); process.exit(0); }
+if (args[0] === 'plugins' && args[1] === 'validate') { console.log(JSON.stringify({ valid: true, summary: 'full', diagnostics: [] })); process.exit(0); }
+if (args[0] === 'plugins' && args[1] === 'install') {
+  const src = args[2];
+  const pkg = path.join(dataDir, 'plugins', 'cache', 'local', 'gsk', 'mocksha', 'package');
+  fs.mkdirSync(path.dirname(pkg), { recursive: true });
+  fs.cpSync(src, pkg, { recursive: true });
+  fs.mkdirSync(path.dirname(instFile), { recursive: true });
+  fs.writeFileSync(instFile, JSON.stringify({ plugins: { gsk: { id: 'gsk', enabled: true, cache_path: pkg, source: { path: src } } } }));
+  console.log(JSON.stringify({ installed: true, id: 'gsk' }));
+  process.exit(0);
+}
+if (args[0] === 'plugins' && args[1] === 'list') {
+  const exists = fs.existsSync(instFile);
+  const pkg = path.join(dataDir, 'plugins', 'cache', 'local', 'gsk', 'mocksha', 'package');
+  console.log(JSON.stringify({ plugins: exists ? [{ active: true, plugin: { id: 'gsk' }, record: { id: 'gsk', enabled: true, cache_path: pkg } }] : [] }));
+  process.exit(0);
+}
+if (args[0] === 'plugins' && args[1] === 'remove') {
+  fs.rmSync(path.join(dataDir, 'plugins'), { recursive: true, force: true });
+  console.log(JSON.stringify({ removed: true }));
+  process.exit(0);
+}
+if (args[0] === 'skills' && args[1] === 'list') {
+  const pkgSkills = path.join(dataDir, 'plugins', 'cache', 'local', 'gsk', 'mocksha', 'package', 'skills');
+  const names = fs.existsSync(pkgSkills) ? fs.readdirSync(pkgSkills).filter((n) => fs.existsSync(path.join(pkgSkills, n, 'SKILL.md'))) : [];
+  console.log(JSON.stringify({ diagnostics: [], skills: names.map((n) => ({ name: 'plugin:gsk:' + n })) }));
+  process.exit(0);
+}
+if (args[0] === 'skills' && args[1] === 'validate') { console.log(JSON.stringify({ valid: true, diagnostics: [] })); process.exit(0); }
+if (args[0] === 'exec' && args.includes('echo')) {
+  console.log(JSON.stringify({ payload_type: 'runtime.command.accepted', recorded_at: 1000, payload: {} }));
+  console.log(JSON.stringify({ payload_type: 'run.terminal.completed', recorded_at: 2000, payload: { terminal: 'completed', reason: null } }));
+  process.exit(0);
+}
+process.exit(0);
+`, 'utf8');
+    fs.chmodSync(mockMuse, 0o755);
+
+    const testEnv = {
+      PATH: binDir + path.delimiter + (process.env.PATH || ''),
+      HOME: hostHome,
+      XDG_CONFIG_HOME: hostXdg,
+      XDG_DATA_HOME: hostXdg,
+      XDG_CACHE_HOME: hostXdg,
+    };
+
+    const res = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'muse', '--out', outDir],
+      { cwd: REPO_ROOT, env: testEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
+    );
+    expect(res.status).toBe(EXITS.partial);
+    expect(res.stderr).toContain('HP_LIVE_SKIPPED');
+
+    // Host HOME and XDG roots MUST remain completely untouched
+    expect(fs.readdirSync(hostHome)).toEqual([]);
+    expect(fs.readdirSync(hostXdg)).toEqual([]);
+
+    const receipt = JSON.parse(fs.readFileSync(path.join(outDir, 'receipt.json'), 'utf8'));
+    expect(receipt.rows[0].status).toBe('offline_only');
+    expect(receipt.rows[0].install_ok).toBe(true);
+    expect(receipt.rows[0].offline_discovery_ok).toBe(true);
+    expect(receipt.rows[0].uninstall_ok).toBe(true);
+
+    // With --allow-partial, exit code is 0 while status remains non-pass "offline_only"
+    const out2 = path.join(dir, 'out2');
+    const res2 = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--allow-partial', '--harness', 'muse', '--out', out2],
+      { cwd: REPO_ROOT, env: testEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
+    );
+    expect(res2.status).toBe(EXITS.ok);
+    const receipt2 = JSON.parse(fs.readFileSync(path.join(out2, 'receipt.json'), 'utf8'));
+    expect(receipt2.rows[0].status).toBe('offline_only');
+  });
+
+  test('no-rebill render.mjs --from re-redacts using persisted env var names and renders HTML + matrix', () => {
+    const dir = mkTmp('hp-rerender-');
+    const rawDir = path.join(dir, 'raw');
+    const outDir = path.join(dir, 'out');
+    const htmlPath = path.join(dir, 'card.html');
+    fs.mkdirSync(path.join(rawDir, 'logs'), { recursive: true, mode: 0o700 });
+
+    const secretVal = ['CANARY', 'EXAMPLE', '0000000000', 'x/y+z'].join('_');
+    const [rawEnc, , urlEnc, b64Enc] = secretEncodings(secretVal);
+    fs.writeFileSync(path.join(rawDir, 'logs', 'claude-code-qr-code-t1.stdout.jsonl'), [
+      JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', note: rawEnc + ' ' + urlEnc }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, note: b64Enc }),
+    ].join('\n'), 'utf8');
+
+    fs.writeFileSync(path.join(rawDir, 'redaction-meta.json'), JSON.stringify({
+      schema_version: 1,
+      run_id: 'rerender1',
+      out_dir: outDir,
+      redacted_env_names: ['CUSTOM_PROOF_CANARY_KEY'],
+      path_replacements: [{ from: '/tmp/sb-x', to: '$PROOF_HOME' }],
+      trials: [{ harness: 'claude-code', exit_code: 0, expected_skill: 'qr-code', stdout_log: 'logs/claude-code-qr-code-t1.stdout.jsonl' }],
+    }), 'utf8');
+
+    fs.writeFileSync(path.join(rawDir, 'receipt-raw.json'), JSON.stringify({
+      date: '2026-12-07',
+      commit: 'abc123456789',
+      tier: 'live',
+      host: 'Linux x64',
+      spend: { actual_usd: 0.12, estimated_usd: 0, unknown_usd: 0 },
+      rows: [{
+        harness: 'claude-code',
+        cli_version: '2.1.337',
+        host: 'Linux x64',
+        backend: 'live_native',
+        model_observed: 'claude-opus-5-5',
+        status: 'pass',
+        install_ok: true,
+        offline_discovery_ok: true,
+        uninstall_ok: true,
+        trials_passed: 3,
+        trials_total: 3,
+        pass_pow_k: true,
+        artifact_verdict: 'grid_exact',
+        terminal_status: 'completed',
+        cost_status: 'actual',
+        cost_usd: 0.12,
+        notes: 'raw=' + rawEnc,
+      }],
+    }), 'utf8');
+
+    const res = spawnSync(
+      process.execPath,
+      [RENDER_SCRIPT, '--from', rawDir, '--out', outDir, '--html', htmlPath],
+      {
+        cwd: REPO_ROOT,
+        env: { PATH: process.env.PATH || '', CUSTOM_PROOF_CANARY_KEY: secretVal },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    expect(res.status).toBe(0);
+    const outReceipt = fs.readFileSync(path.join(outDir, 'receipt.json'), 'utf8');
+    const outTrace = fs.readFileSync(path.join(outDir, 'traces', 'claude-code-qr-code-t1.stdout.jsonl'), 'utf8');
+    const outHtml = fs.readFileSync(htmlPath, 'utf8');
+    for (const enc of secretEncodings(secretVal)) {
+      expect(outReceipt).not.toContain(enc);
+      expect(outTrace).not.toContain(enc);
+      expect(outHtml).not.toContain(enc);
+    }
+    expect(outReceipt).toContain('[REDACTED:CUSTOM_PROOF_CANARY_KEY]');
+    expect(outHtml).toContain('claude-opus-5-5');
+
+    // Also test programmatic API directly
+    const apiRes = reRenderFromRawDir(rawDir, { outDir, htmlPath, env: { CUSTOM_PROOF_CANARY_KEY: secretVal } });
+    expect(apiRes.receipt.rows[0].pass_pow_k).toBe(true);
+  });
+
+  test('missing Bun on PATH causes exact public install.mjs failure (GSKILLS_BUN_MISSING -> HP_INSTALL_FAILED)', () => {
+    const dir = mkTmp('hp-nobun-');
+    const binDir = path.join(dir, 'bin');
+    const outDir = path.join(dir, 'out');
+    fs.mkdirSync(binDir, { recursive: true });
+
+    // Symlink sh + node only (deliberately NO bun!) and add mock grok
+    fs.symlinkSync('/bin/sh', path.join(binDir, 'sh'));
+    const realNode = spawnSync('which', ['node'], { encoding: 'utf8' }).stdout.trim();
+    fs.symlinkSync(realNode, path.join(binDir, 'node'));
+    const mockGrok = path.join(binDir, 'grok');
+    fs.writeFileSync(mockGrok, '#!/bin/sh\necho "grok 1.0.104 (mock)"\n', 'utf8');
+    fs.chmodSync(mockGrok, 0o755);
+
+    const res = spawnSync(
+      realNode,
+      [RUN_SCRIPT, '--offline', '--no-docker', '--harness', 'grok', '--out', outDir],
+      {
+        cwd: REPO_ROOT,
+        env: { PATH: binDir, HOME: dir },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000,
+      },
+    );
+    expect(res.status).toBe(EXITS.fail);
+    const receipt = JSON.parse(fs.readFileSync(path.join(outDir, 'receipt.json'), 'utf8'));
+    expect(receipt.rows[0].install_ok).toBe(false);
+    expect(receipt.rows[0].status).toBe('fail');
+    expect(receipt.rows[0].notes).toContain('GSKILLS_BUN_MISSING');
+  });
+
+  test('formatErrorEnvelope emits structured JSON and readable stderr envelope', () => {
+    const err = new HarnessProofError('HP_TIMEOUT', 'Turn exceeded 300s', {
+      harness: 'codex',
+      expected: 'terminal completion within 300s',
+      fix: 'Raise --timeout',
+      spend: { actual_usd: 0.1, estimated_usd: 0.05, unknown_usd: 0 },
+    });
+    const txt = formatErrorEnvelope(err, { json: false });
+    expect(txt).toContain('HP_TIMEOUT');
+    expect(txt).toContain('never auto-retry paid turns');
+    const js = JSON.parse(formatErrorEnvelope(err, { json: true }));
+    expect(js.ok).toBe(false);
+    expect(js.error.code).toBe('HP_TIMEOUT');
+    expect(js.error.retry_policy).toBe('never auto-retry paid turns');
+  });
+
+  test('verifies <rect>-rendered QR SVGs, scrubs transient auth files, and enforces Dockerfile non-root + warm Muse', () => {
+    const url = 'https://example.com/gskills-proof-muse';
+    const qr = encodeQr(url, { ecl: 'Q' });
+    const scale = 6;
+    const border = 3;
+    const dim = (qr.modules.length + border * 2) * scale;
+    const rects = [];
+    qr.modules.forEach((row, r) => row.forEach((dark, c) => {
+      if (dark) rects.push(`<rect x="${(c + border) * scale}" y="${(r + border) * scale}" width="${scale}" height="${scale}" fill="#000"/>`);
+    }));
+    const rectSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}"><rect width="100%" height="100%" fill="#fff"/>${rects.join('')}</svg>`;
+    const ok = verifyQrSvg(rectSvg, url, { isFile: false });
+    expect(ok.ok).toBe(true);
+    expect(ok.ecl).toBe('Q');
+
+    // Scrub transient auth files before retaining sandbox
+    const sb = mkTmp('hp-scrub-');
+    for (const rel of ['.codex/auth.json', '.grok/auth.json', '.config/muse/auth.json', '.claude/.credentials.json']) {
+      const p = path.join(sb, rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, '{"token":"placeholder"}', 'utf8');
+    }
+    scrubTransientAuth(sb);
+    for (const rel of ['.codex/auth.json', '.grok/auth.json', '.config/muse/auth.json', '.claude/.credentials.json']) {
+      expect(fs.existsSync(path.join(sb, rel))).toBe(false);
+    }
+
+    // Dockerfile enforces pinned non-root UID and warms Muse at build time
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'tools', 'harness-proof', 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain('USER 10001:10001');
+    expect(dockerfile).toContain('/opt/muse/muse --version');
+    expect(dockerfile).toContain('MUSE_NO_AUTO_UPDATE=1');
+  });
+});

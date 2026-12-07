@@ -1,6 +1,6 @@
 # gskills
 
-gskills is a curated **catalog** (library) of 129 skills for Claude Code and Codex (each AI coding app is a **harness**). **65 skills work standalone** with no database or extra backend; **64 more** unlock if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
+gskills is a curated **catalog** (library) of 129 skills for **Claude Code**, **Codex**, **Grok Build**, and **Muse Code** (each AI coding app is a **harness**). **65 skills work standalone** with no database or extra backend; **64 more** unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain). Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops.
 
 Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
 
@@ -8,53 +8,70 @@ Most skills come from Garry Tan's personal AI agent, rewritten to work for anyon
 
 **What you need:**
 
-- Claude Code (`claude`) or Codex (`codex`), or both, on your `PATH` (for the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+**; older versions stay reminder-only).
+- One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
 - [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
-- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 64 brain-backed skills.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 64 brain-backed skills on Claude Code or Codex.
 
-For Claude Code:
+Install into every supported harness found on your `PATH` (or pick specific harnesses with `--harness`):
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --harness claude-code
+git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes
 ```
 
-For Codex:
+Or target one or more harnesses explicitly:
 
 ```bash
-git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install.mjs --yes --harness codex
+~/gskills/install.mjs --yes --harness claude-code
+~/gskills/install.mjs --yes --harness codex
+~/gskills/install.mjs --yes --harness grok
+~/gskills/install.mjs --yes --harness muse
+~/gskills/install.mjs --yes --harness claude-code,codex,grok,muse
 ```
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **65 standalone skills** across every set and builds a local offline skill index (no database, no API calls). Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 65. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **65 standalone skills** across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 65—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 64 brain-backed skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
+## Supported harnesses (verified status)
+
+| Harness | Level & Integration | Linux x64 Container Proof (`d5365a3127c7`) | Dated `macOS arm64 (native OAuth)` Proof (`c4b8e02d789a`) |
+|---|---|---|---|
+| **Claude Code** (`claude-code`) | Level 0–3; local plugin + hooks + MCP guard | Offline PASS; Live `3/3` (`pass^3`, native `claude-opus-5-5`, `grid_exact`) | Live `1/1` native OAuth (`6,248 B`, exact) |
+| **Codex** (`codex`) | Level 0–3; `UserPromptSubmit` hook resolver + MCP guard | Offline PASS; Live `3/3` (`pass^3`, native, hooks approved, `grid_exact`) | Live `1/1` native OAuth (`5,932 B`, exact) |
+| **Grok Build** (`grok`) | Level 0; native local `gsk` plugin (`0` collisions with Claude) | Offline PASS (`129/129` catalog); Live `3/3` (`pass^3`, OpenRouter `x-ai/grok-4.20`, `grid_exact`) | Live `1/1` native SpaceXAI OAuth (`6,277 B`, exact) |
+| **Muse Code** (`muse`) | Level 0; native local `gsk` plugin (warns past 32 KB cap) | Offline PASS (`129/129` catalog, `0` diags, `--provider echo`); Live `offline_only` (`META_API_KEY` unset) | Live `1/1` native Meta OAuth (`6,029 B`, exact, uncompacted) |
+
+See [Supported harnesses and reproducible proof matrix](docs/harnesses.md) for full receipts, Codex `/hooks` before/after data, Muse's 32 KB compaction details, and 1-command local reproduction (`node tools/harness-proof/run.mjs --offline --harness auto`).
+
 ## Your first 5 minutes (standalone walkthrough)
 
-Start a new Claude Code or Codex session (skills load at session start), then test three things:
+Start a new session in your harness (skills load at session start), then verify what installed:
 
-1. **Try a real standalone request:**
-   > "Is the Example Museum open on Monday afternoon?" *(or: "Make a QR code for https://example.com using qr-code.")*
-   >
-   > **What you should see:** gskills' local matcher suggests `business-hours-lookup` (or `qr-code`) in the agent's context, alongside the two short standalone pins (`live-state-check` and `tool-loop-breaker`) at the default level 2.
-2. **Try a small-talk counterexample:**
-   > "Thanks!" *(or: "hey")*
-   >
-   > **What you should see:** no task skill is suggested—only the two short pinned habit reminders at levels 1–3.
-3. **Check what is installed:**
+1. **On Level-2 hook-routed harnesses (Claude Code and Codex):**
+   - Ask a real standalone request: *"Is the Example Museum open on Monday afternoon?"* *(or: "Make a QR code for https://example.com using qr-code.")* — gskills' local matcher suggests `business-hours-lookup` (or `qr-code`), alongside the two standalone pins (`live-state-check` and `tool-loop-breaker`) at default level 2.
+   - Try a small-talk counterexample (*"Thanks!"* or *"hey"*) — no task skill is suggested, only the two short pinned habit reminders at levels 1–3.
+2. **On Level-0 static plugin harnesses (Grok Build and Muse Code):**
+   - Ask a real standalone request: *"Create a scannable QR code SVG file at ./proof.svg for https://example.com without installing any external packages."* — the harness discovers `qr-code` from its installed `gsk` plugin and runs `qr.mjs`.
+   - Confirm plugin discovery directly from the CLI:
+     ```bash
+     grok inspect --json                       # shows gsk plugin enabled, 0 collisions
+     muse skills list --source plugin --json   # lists plugin:gsk:* skills (narrow with --set to stay under 32 KB)
+     ```
+3. **Check integrity across all installed harnesses:**
    ```bash
-   gskills doctor               # confirms installed files match the sealed receipt
+   gskills doctor               # confirms installed files and plugin bundles match the sealed receipt
    gskills sets                 # shows installed vs. catalog and available-after-link counts
-   gskills check --installed    # verifies all 65 bundled skills against the receipt
+   gskills check --installed    # verifies all 65 bundled skills across installed harness roots
    ```
 4. **Stop or uninstall:**
    ```bash
-   gskills level 0              # turn off pins and automatic guard lock
-   gskills uninstall --yes      # remove gskills while keeping your own settings and edits
+   gskills level 0              # turn off pins and automatic guard lock (Claude Code / Codex)
+   gskills uninstall --yes      # remove gskills across all harnesses while keeping your own settings and edits
    ```
 
-[Jobs gskills does today](docs/jobs.md) lists example requests marked **standalone** vs. **requires linked GBrain**. [Install and upgrade](docs/install.md) says what the installer changes and how to upgrade; [Roll back or uninstall](docs/uninstall.md) says how to undo it.
+[Jobs gskills does today](docs/jobs.md) lists example requests marked **standalone** vs. **requires linked GBrain**. [Supported harnesses](docs/harnesses.md) covers proof receipts and per-harness caveats; [Install and upgrade](docs/install.md) says what the installer changes and how to upgrade; [Roll back or uninstall](docs/uninstall.md) says how to undo it.
 
 ## The creed
 

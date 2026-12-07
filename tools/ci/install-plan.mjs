@@ -57,6 +57,7 @@ export const NON_INSTALL = [
   "tools/custody/**", "test/custody/**", "test/custody-docker/**",
   "runner/**", "test/runner/**",
   "tools/safety-gate/**", "test/gate/**",
+  "tools/harness-proof/**", "test/harness-proof/**",
   "test/lib/**", "test/check/**", "test/guard/**", "test/gbrain/**", "test/standalone/**",
   "tools/jobs/**",
 ];

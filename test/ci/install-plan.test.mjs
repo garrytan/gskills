@@ -50,6 +50,7 @@ describe("which GBrain versions a pull request runs", () => {
       "tools/custody/run.mjs", "test/custody/run.test.mjs", "test/custody-docker/run.test.mjs",
       "runner/pin.json", "test/runner/fetch.test.mjs",
       "tools/safety-gate/run.mjs", "test/gate/run.test.mjs",
+      "tools/harness-proof/run.mjs", "test/harness-proof/proof.test.mjs",
       "test/lib/util.test.mjs", "test/check/catalog.test.mjs", "test/standalone/profile.test.mjs",
       "tools/jobs/list.mjs",
       ".github/workflows/check.yml", ".github/workflows/core.yml",
