@@ -152,9 +152,9 @@ export function plan(atoms) {
   for (const r of results) {
     if (r.verdict === "merge" && !r.merge_into) { r.verdict = "rewrite"; r.reasons.push("no stronger atom to merge into: strengthen it instead"); }
     if (r.cluster && ELIGIBLE.has(r.verdict) && r.source && r.source.trim()) {
-      const key = r.cluster + "\u0000" + r.group;
+      const key = r.cluster + "\u0000" + r.group + "\u0000" + r.visibility;
       let entry = clusterSources.get(key);
-      if (!entry) { entry = { cluster: r.cluster, sensitivity: r.sensitivity, group: r.group, sources: new Set() }; clusterSources.set(key, entry); }
+      if (!entry) { entry = { cluster: r.cluster, sensitivity: r.sensitivity, visibility: r.visibility, group: r.group, sources: new Set() }; clusterSources.set(key, entry); }
       entry.sources.add(r.source.trim());
     }
     delete r.adds; delete r.overrides; delete r.group;
@@ -164,11 +164,12 @@ export function plan(atoms) {
     .map((c) => ({
       cluster: c.cluster,
       sensitivity: c.sensitivity,
+      ...(c.visibility !== "unspecified" ? { visibility: c.visibility } : {}),
       ...(c.group === "unlabelled" ? { unlabelled: true } : {}),
       distinct_sources: c.sources.size,
       sources: [...c.sources].sort(),
     }))
-    .sort((a, b) => b.distinct_sources - a.distinct_sources || a.cluster.localeCompare(b.cluster) || a.sensitivity.localeCompare(b.sensitivity) || Number(Boolean(a.unlabelled)) - Number(Boolean(b.unlabelled)));
+    .sort((a, b) => b.distinct_sources - a.distinct_sources || a.cluster.localeCompare(b.cluster) || a.sensitivity.localeCompare(b.sensitivity) || String(a.visibility || "").localeCompare(String(b.visibility || "")) || Number(Boolean(a.unlabelled)) - Number(Boolean(b.unlabelled)));
   const counts = {};
   for (const r of results) counts[r.verdict] = (counts[r.verdict] || 0) + 1;
   return {

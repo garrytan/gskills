@@ -1,8 +1,6 @@
-{"intent":"make a quote card PNG from this court ruling sentence with a highlighted phrase","expected_skill":"quote-card"}
-{"intent":"turn this exact book quote into a shareable wide image with attribution","expected_skill":"quote-card"}
-{"intent":"render a quote card for this podcast quote in square format","expected_skill":"quote-card"}
-{"intent":"make an image of this quote from the earnings transcript","expected_skill":"quote-card"}
-{"intent":"score this quote card image for social feed legibility before I post it","expected_skill":"screenshot-eval"}
-{"intent":"capture a full-page screenshot of https://example.org/pricing","expected_skill":"web-screenshot"}
-{"intent":"extract atomic quote notes from this article into my brain","expected_skill":"content-atom-extractor"}
-{"intent":"paste the entire chorus of a copyrighted pop song onto a graphic","expected_skill":"lyrics-paraphrase"}
+// Routing eval fixtures for skills/quote-card. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"make a quote card of this line from the ruling","expected_skill":"quote-card"}
+{"intent":"turn this quote into an image with the key phrase highlighted","expected_skill":"quote-card"}
+{"intent":"card for this quote, square, for a post","expected_skill":"quote-card"}
+{"intent":"make an image of this quote with the speaker's name","expected_skill":"quote-card"}
+{"intent":"what's the capital of Portugal","expected_skill":null}

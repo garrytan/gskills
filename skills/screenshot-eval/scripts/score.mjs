@@ -8,14 +8,17 @@ const DIMS = Object.keys(WEIGHTS);
 const CHECKS = ["has_data_claim", "source_visible", "key_content_survives_crop", "smallest_label_readable_at_preview", "content_cut_off"];
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
-export function imageInfo(buf) {
+export function imageInfo(buf, { strict = false } = {}) {
   if (!buf || buf.length < 12) return null;
   // PNG: minimum 8-byte signature + 25-byte IHDR = 33 bytes
   if (buf.length >= 33 && buf.readUInt32BE(0) === 0x89504e47) {
     const sigTail = buf.readUInt32BE(4);
-    if (sigTail !== 0 && sigTail !== 0x0d0a1a0a) return null;
+    const sigOk = sigTail === 0x0d0a1a0a || (!strict && sigTail === 0);
+    if (!sigOk) return null;
     const chunkType = buf.readUInt32BE(12);
-    if (chunkType !== 0 && buf.toString("ascii", 12, 16) !== "IHDR") return null;
+    const ihdrOk = buf.toString("ascii", 12, 16) === "IHDR" || (!strict && chunkType === 0);
+    if (!ihdrOk) return null;
+    if (strict && buf.readUInt32BE(8) !== 13) return null;
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
     if (width > 0 && height > 0 && width <= 65535 && height <= 65535) return { format: "png", width, height };
@@ -191,7 +194,7 @@ export async function evaluateImage(path, { goal, caption, scoresFile, model: mo
   } catch (e) {
     return { ok: false, path, error: "could not read image: " + e.message };
   }
-  const info = imageInfo(buf);
+  const info = imageInfo(buf, { strict: !ask });
   const file = fileGates(info, size);
   if (!info) return { ok: false, path, error: file.gates[0] };
   if (file.gates.length) return { ok: true, path, model: null, image: info, verdict: "fix the file first, then score again", gates: file.gates, reject: true, notes: file.notes, fixes: [] };
@@ -211,9 +214,6 @@ export async function evaluateImage(path, { goal, caption, scoresFile, model: mo
   } else {
     let askFn = ask;
     if (!askFn) {
-      if (info.format === "png" && (buf.readUInt32BE(4) !== 0x0d0a1a0a || buf.toString("ascii", 12, 16) !== "IHDR")) {
-        return { ok: false, path, error: "PNG file has an invalid signature or missing IHDR header; refusing to upload" };
-      }
       try {
         ({ askModel: askFn } = await import("../../../lib/models.mjs"));
       } catch (e) {

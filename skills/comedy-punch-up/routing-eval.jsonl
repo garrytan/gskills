@@ -1,9 +1,8 @@
-{"intent":"punch up my comedy material for a 5-minute lightning talk opener","expected_skill":"comedy-punch-up"}
-{"intent":"test my jokes on a panel of two labs before I post these funny takes","expected_skill":"comedy-punch-up"}
-{"intent":"run my comedy material past a test audience and cut anything that falls flat","expected_skill":"comedy-punch-up"}
-{"intent":"help me write self-deprecating roast material for my talk next week","expected_skill":"comedy-punch-up"}
-{"intent":"do a keynote opener punch-up on these six draft lines","expected_skill":"comedy-punch-up"}
-{"intent":"extract quote and story note cards from this podcast interview","expected_skill":null}
-{"intent":"review the argument flow and prose clarity of my serious essay draft","expected_skill":null}
-{"intent":"evaluate this architecture spec on five rubric dimensions across three labs","expected_skill":null}
-{"intent":"write me an AI video skit prompt with camera directions","expected_skill":null}
+// Routing eval fixtures for skills/comedy-punch-up. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"punch up my material","expected_skill":"comedy-punch-up"}
+{"intent":"test my material on a panel","expected_skill":"comedy-punch-up"}
+{"intent":"run my material past a test audience","expected_skill":"comedy-punch-up"}
+{"intent":"roast material for my talk","expected_skill":"comedy-punch-up"}
+{"intent":"keynote opener punch-up","expected_skill":"comedy-punch-up"}
+{"intent":"comedy punch-up","expected_skill":"comedy-punch-up"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

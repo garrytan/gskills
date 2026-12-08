@@ -104,29 +104,33 @@ export async function verifiedFileLinks({ repo, files, webUrl, remote: remoteNam
     if (!clean.ok) return clean;
     baseUrl = normalizeWebBase(webUrl);
     if (!baseUrl) return { ok: false, error: "--web-url is not a valid repository address" };
-    // Prefer a configured remote whose URL matches --web-url; otherwise verify against --remote or origin (supports SSH host aliases and local test remotes)
+    // Match strictly against remote fetch URLs (tracking branches come from fetch, never push-only URLs)
     const remotesOut = await git(["remote", "-v"]);
     let matchedRemote = null;
-    const allRemotes = new Set();
+    const fetchUrlByRemote = new Map();
     if (remotesOut.code === 0) {
       for (const line of remotesOut.stdout.split("\n")) {
-        const m = /^(\S+)\s+(\S+)\s+\((?:fetch|push)\)/.exec(line.trim());
+        const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
         if (!m) continue;
-        allRemotes.add(m[1]);
+        fetchUrlByRemote.set(m[1], m[2]);
         const norm = normalizeWebBase(m[2], { allowArbitraryScpHost: true });
-        if (norm && norm.toLowerCase() === baseUrl.toLowerCase()) {
+        if (!matchedRemote && norm && norm.toLowerCase() === baseUrl.toLowerCase()) {
           matchedRemote = m[1];
-          break;
         }
       }
     }
     if (remoteName) {
-      if (!allRemotes.has(remoteName)) return { ok: false, unpushed: true, error: "remote " + remoteName + " is not configured" };
+      if (!fetchUrlByRemote.has(remoteName)) return { ok: false, unpushed: true, error: "remote " + remoteName + " is not configured" };
+      const fetchUrl = fetchUrlByRemote.get(remoteName);
+      const normFetch = normalizeWebBase(fetchUrl, { allowArbitraryScpHost: false });
+      if (normFetch && normFetch.toLowerCase() !== baseUrl.toLowerCase()) {
+        return { ok: false, unpushed: true, error: "remote " + remoteName + " fetch URL (" + normFetch + ") does not match --web-url (" + baseUrl + ")" };
+      }
       targetRemote = remoteName;
     } else if (matchedRemote) {
       targetRemote = matchedRemote;
     } else {
-      return { ok: false, unpushed: true, error: "no configured git remote matches --web-url; pass --remote <name> explicitly to verify remote-tracking containment" };
+      return { ok: false, unpushed: true, error: "no configured git remote fetch URL matches --web-url; pass --remote <name> explicitly for SSH host aliases or local remotes" };
     }
   } else {
     const remote = await git(["config", "--get", "remote." + targetRemote + ".url"]);

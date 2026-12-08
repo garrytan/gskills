@@ -276,4 +276,23 @@ describe("content-atom-extractor loop-2 hardening", () => {
     expect(r.ok).toBe(false);
     expect(r.problems).toContain("a private atom must have no draft angles");
   });
+
+  test("blocks credentials and private keys in atoms and extraction summaries without echoing secret values", () => {
+    const fakePem = ["-----BEGIN ", "PRIVATE KEY-----\nMIIFakeBody\n-----END ", "PRIVATE KEY-----"].join("");
+    const badAtom = validateAtom(atom({ quote: "> " + fakePem }));
+    expect(badAtom.ok).toBe(false);
+    expect(badAtom.problems.some((p) => p.includes("private key"))).toBe(true);
+    expect(JSON.stringify(badAtom)).not.toContain("MIIFakeBody");
+    const dir = mkdtempSync(join(tmpdir(), "atoms-sec-"));
+    try {
+      const fakeTok = ["ghp_", "AbCdEfGhIjKlMnOpQrStUvWxYz123456"].join("");
+      writeFileSync(join(dir, "_extraction-run.md"), "---\ntitle: Run\ntype: atom-extraction\n---\n\nToken: " + fakeTok + "\n");
+      const r = validateFolder(dir);
+      expect(r.ok).toBe(false);
+      expect(r.failed[0].file).toBe("_extraction-run.md");
+      expect(JSON.stringify(r)).not.toContain(fakeTok);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

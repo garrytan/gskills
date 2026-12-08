@@ -148,6 +148,10 @@ describe("comedy-punch-up loop-2 hardening", () => {
       { id: "J1", text: "One." },
       { id: "J2", text: "Two." },
     ]);
+    expect(parseJokes("[J1] First.\n## Round 2\n[J2] Second.")).toEqual([
+      { id: "J1", text: "First." },
+      { id: "J2", text: "Second." },
+    ]);
     expect(parseJokes("[J1] One.\n\nTrailing note not part of J1")).toEqual([{ id: "J1", text: "One." }]);
     const t = parseReactions("## Target Audience (engineering overthinkers)\nJ1: LAUGH - sharp\n**Overthinker**\nJ1: SMILE - clear", PAIRS[1]);
     expect(t.target.J1).toBe("LAUGH");

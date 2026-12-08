@@ -6,7 +6,7 @@ const URL_RE = /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[^\s<>\[\]"'\x60|])+/g;
 const SLACK_LINK_RE = /<(https?:\/\/[^|>\s]+)\|[^>\n]+>/g;
 const PRIVATE_HOST = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1?\]?$|\[?::ffff:|\[?f[cd][0-9a-f]{2}:|\[?fe80:)|\.(?:local|internal|lan|corp)$/i;
 const RESERVED_HOSTS = /^(?:(?:[a-z0-9-]+\.)*example\.(?:com|org|net)|localhost|127\.(?:\d{1,3}\.){2}\d{1,3}|0\.0\.0\.0|(?:[a-z0-9-]+\.)+(?:test|invalid|example|localhost))$/i;
-const PLACEHOLDER_PATH = /(?:^|\/)(?:todo|tbd|xxx+|placeholder|insert[-_]?link|link[-_]?here)(?:$|\/|[-_](?:find|add|link|url|here))/i;
+const PLACEHOLDER_PATH = /(?:^|\/)(?:(?:todo|tbd)[-_](?:find|add|link|url|here)|xxx+|placeholder(?:$|\/|[-_](?:find|add|link|url|here))|insert[-_]?link|link[-_]?here)(?:$|\/|[-_])/i;
 const SOCIAL = /^(?:x\.com|twitter\.com|instagram\.com|threads\.net|tiktok\.com|bsky\.app|linkedin\.com|facebook\.com|mastodon\.social|medium\.com|reddit\.com)$/i;
 const SHORTENERS = /^(?:bit\.ly|tinyurl\.com|t\.co|ow\.ly|buff\.ly|goo\.gl|is\.gd|lnkd\.in|amzn\.to|rb\.gy|cutt\.ly|shorturl\.at|dub\.sh)$/i;
 const PLACEHOLDER_ONLY = /^(?:todo|tbd|xxx+|placeholder|link|url|#)?$/i;
@@ -327,6 +327,17 @@ export function missingLinks(text) {
     const rf = /^\s{0,3}\[([^\]^][^\]]*)\]:\s*<?https?:\/\//i.exec(line);
     if (rf) refDefs.add(rf[1].toLowerCase());
   }
+  const scrubWarningText = (s) => {
+    let out = String(s);
+    out = out.replace(/\b(?:https?:\/\/|\/\/|www\.)[^\s<>\[\]"'`)|]+/gi, (tok) => redactRawUrl(tok, { forceDiscardQuery: true }));
+    out = out.replace(/\b[^\s:/?#]+:[^\s/@?#]+@[^\s<>\[\]"'`)|]+/g, "REDACTED@host");
+    out = out.replace(/([?&#;])([^=?&#;\s]+)=([^&#;\s]*)/g, (m, sep, key) => {
+      let decoded = key;
+      try { decoded = decodeURIComponent(key); } catch {}
+      return SECRET_PARAM.test(decoded.trim()) ? sep + key + "=REDACTED" : m;
+    });
+    return out;
+  };
   return lines.map((line, i) => ({ line: i + 1, text: line.trim() }))
     .filter((l) => {
       if (!/^(?:[-*•]|\d+\.)\s/.test(l.text)) return false;
@@ -337,7 +348,7 @@ export function missingLinks(text) {
       for (const m of l.text.matchAll(/\[[^\]]+\]\[([^\]]+)\]/g)) if (refDefs.has(m[1].toLowerCase())) return false;
       return true;
     })
-    .map((l) => ({ ...l, status: "missing", why: "mentions a source but has no link" }));
+    .map((l) => ({ line: l.line, text: scrubWarningText(l.text), status: "missing", why: "mentions a source but has no link" }));
 }
 
 function sameSiteHost(a, b) {
@@ -369,6 +380,7 @@ async function guardedLiveCheck(startUrl, { allowProfiles, allowHomes, allowUrls
       return { kind: "unconfirmed", why: String(err?.message || err || "request failed") };
     }
     if ([301, 302, 303, 307, 308].includes(resp.status)) {
+      try { await resp.body?.cancel(); } catch {}
       const loc = resp.headers?.get?.("location");
       let next = null;
       try { next = loc ? new URL(loc, current) : null; } catch {}
@@ -389,11 +401,42 @@ async function guardedLiveCheck(startUrl, { allowProfiles, allowHomes, allowUrls
       continue;
     }
     if (resp.status === 404 || resp.status === 410) {
+      try { await resp.body?.cancel(); } catch {}
       return { kind: "dead", status: resp.status, why: "the page answers HTTP " + resp.status };
     }
     let body = "";
-    try { body = (await resp.text()).slice(0, 65536); } catch {}
-    const block = detectBlock({ status: resp.status, body, minTextChars: 0 });
+    const MAX_BODY_BYTES = 65536;
+    try {
+      if (resp.body && typeof resp.body.getReader === "function") {
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || !value.byteLength) continue;
+            const remaining = MAX_BODY_BYTES - total;
+            if (value.byteLength >= remaining) {
+              chunks.push(value.subarray(0, remaining));
+              total = MAX_BODY_BYTES;
+              try { await reader.cancel(); } catch {}
+              break;
+            }
+            chunks.push(value);
+            total += value.byteLength;
+          }
+        } finally {
+          try { reader.releaseLock(); } catch {}
+        }
+        body = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
+      } else {
+        body = (await resp.text()).slice(0, MAX_BODY_BYTES);
+      }
+    } catch (err) {
+      return { kind: "unconfirmed", why: signal.aborted || err?.name === "TimeoutError" || err?.name === "AbortError" ? "timed out reading response body" : "could not read response body: " + String(err?.message || err) };
+    }
+    const block = detectBlock({ status: resp.status, body });
     if (block) return { kind: "unconfirmed", why: block.detail };
     if (!resp.ok) return { kind: "unconfirmed", why: "HTTP " + resp.status };
     return { kind: "ok", url: current.href };

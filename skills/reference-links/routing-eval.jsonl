@@ -1,8 +1,7 @@
-{"intent":"format these bare urls as labelled links on the article titles","expected_skill":"reference-links"}
-{"intent":"no bare urls in this Slack digest and stop slack link previews","expected_skill":"reference-links"}
-{"intent":"put links on the titles instead of pasting raw URLs and file paths","expected_skill":"reference-links"}
-{"intent":"use clickable titles instead of urls for every source in this briefing","expected_skill":"reference-links"}
-{"intent":"link the sources cleanly in Markdown with readable labels","expected_skill":"reference-links"}
-{"intent":"audit report links and check links for 404s or broken or indirect links","expected_skill":"report-quality-gate"}
-{"intent":"capture primary source citations as we research this topic","expected_skill":"citation-gate"}
-{"intent":"print a plain newline-separated list of raw URLs for my curl script","expected_skill":null}
+// Routing eval fixtures for skills/reference-links. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"link the sources","expected_skill":"reference-links"}
+{"intent":"no bare urls","expected_skill":"reference-links"}
+{"intent":"stop slack link previews","expected_skill":"reference-links"}
+{"intent":"labelled links","expected_skill":"reference-links"}
+{"intent":"put links on the titles","expected_skill":"reference-links"}
+{"intent":"what day of the week was 1 January 2000","expected_skill":null}

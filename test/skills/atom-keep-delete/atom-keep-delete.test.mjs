@@ -250,5 +250,14 @@ describe("atom-keep-delete loop-2 hardening", () => {
       scores: S(4, 4, 4, 4, 4, 4),
     })));
     expect(p3.concept_page_candidates).toEqual([]);
+    // Review-fix: concept-page promotion segregates visibility boundaries
+    const visMix = plan([
+      { slug: "r1", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s1", scores: S(5, 5, 4, 4, 4, 4) },
+      { slug: "r2", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s2", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "r3", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s3", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "p1", cluster: "pricing", sensitivity: "public", visibility: "public", source: "s4", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "p2", cluster: "pricing", sensitivity: "public", visibility: "public", source: "s5", scores: S(4, 4, 4, 4, 4, 4) },
+    ]);
+    expect(visMix.concept_page_candidates).toEqual([]);
   });
 });

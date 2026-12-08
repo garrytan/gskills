@@ -109,5 +109,9 @@ describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out pr
     const cred = planReview("See https://example.org/doc?api_key=secret123", { env: ENV, roster: ROSTER });
     expect(cred.ok).toBe(false);
     expect(cred.error).toContain("credential-bearing URL");
+    // Review-fix: HTML entity &amp; before secret query param is decoded and blocked
+    const htmlCred = planReview('<a href="https://example.org/doc?a=1&amp;access_token=tok_html_99">link</a>', { env: ENV, roster: ROSTER });
+    expect(htmlCred.ok).toBe(false);
+    expect(htmlCred.error).toContain("credential-bearing URL");
   });
 });

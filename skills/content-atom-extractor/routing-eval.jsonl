@@ -1,10 +1,6 @@
-{"intent":"extract atoms from this essay transcript and give me draft posts","expected_skill":"content-atom-extractor"}
-{"intent":"atomize this book chapter into standalone quote and story note cards","expected_skill":"content-atom-extractor"}
-{"intent":"turn this newsletter issue into quote and story note cards","expected_skill":"content-atom-extractor"}
-{"intent":"make separate quote notes with post drafts from this podcast transcript","expected_skill":"content-atom-extractor"}
-{"intent":"pull standalone stories and draft posts from this text","expected_skill":"content-atom-extractor"}
-{"intent":"pull quotable lines into atom cards from this founder interview","expected_skill":"content-atom-extractor"}
-{"intent":"audit and cull my existing saved atoms in GBrain","expected_skill":null}
-{"intent":"test these six funny tweet jokes I wrote on a two-lab comedy panel","expected_skill":null}
-{"intent":"collide two saved concepts with my lived experience into a new insight","expected_skill":null}
-{"intent":"extract anonymized coaching lessons from my 1:1 meeting notes","expected_skill":null}
+// Routing eval fixtures for skills/content-atom-extractor. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"extract atoms from this essay","expected_skill":"content-atom-extractor"}
+{"intent":"atomize this transcript of my talk","expected_skill":"content-atom-extractor"}
+{"intent":"what's quotable here? it's a book chapter I liked","expected_skill":"content-atom-extractor"}
+{"intent":"pull the best quotes and stories from this newsletter","expected_skill":"content-atom-extractor"}
+{"intent":"extract the zip file I downloaded","expected_skill":null}

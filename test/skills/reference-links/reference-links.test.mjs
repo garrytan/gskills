@@ -120,5 +120,29 @@ describe("reference-links file-links", () => {
     // Post-L3: opening fence header credential scan
     const fenceHdr = checkFormat("```bash https://realsite.org/api?api_key=sk_live_fence\necho hi\n```\n");
     expect(fenceHdr.credential_lines).toEqual([1]);
+
+    // Review-fix: push-only URL does not satisfy --web-url containment, and --remote fetch URL mismatch is rejected
+    const d2 = mkdtempSync(join(tmpdir(), "rl-push-"));
+    try {
+      const bare = join(d2, "up.git");
+      const r2 = join(d2, "repo");
+      execFileSync("git", ["init", "--bare", bare]);
+      execFileSync("git", ["init", r2]);
+      execFileSync("git", ["-C", r2, "config", "user.name", "Test"]);
+      execFileSync("git", ["-C", r2, "config", "user.email", "test@example.org"]);
+      execFileSync("git", ["-C", r2, "remote", "add", "origin", bare]);
+      writeFileSync(join(r2, "a.md"), "# A\n");
+      execFileSync("git", ["-C", r2, "add", "a.md"]);
+      execFileSync("git", ["-C", r2, "commit", "-m", "init"]);
+      execFileSync("git", ["-C", r2, "push", "origin", "HEAD:refs/heads/main"]);
+      execFileSync("git", ["-C", r2, "remote", "set-url", "origin", "https://github.com/upstream/notes.git"]);
+      execFileSync("git", ["-C", r2, "remote", "set-url", "--push", "origin", "https://github.com/myfork/notes.git"]);
+      const pushOnly = await verifiedFileLinks({ repo: r2, files: ["a.md"], webUrl: "https://github.com/myfork/notes" });
+      expect(pushOnly.ok).toBe(false);
+      const mismatchExplicit = await verifiedFileLinks({ repo: r2, files: ["a.md"], remote: "origin", webUrl: "https://github.com/myfork/notes" });
+      expect(mismatchExplicit.ok).toBe(false);
+    } finally {
+      rmSync(d2, { recursive: true, force: true });
+    }
   });
 });

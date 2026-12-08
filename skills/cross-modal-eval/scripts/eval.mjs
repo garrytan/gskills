@@ -44,14 +44,48 @@ export function buildPrompt(task, artifact, dims, bar) {
   ].join("\n");
 }
 
+function extractJsonObject(text) {
+  let s = String(text ?? "").trim();
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+  if (fence) s = fence[1].trim();
+  let searchFrom = 0;
+  let sawBrace = false;
+  while (searchFrom < s.length) {
+    const start = s.indexOf("{", searchFrom);
+    if (start < 0) return { found: null, sawBrace };
+    sawBrace = true;
+    let depth = 0, inStr = false, esc = false, matched = false;
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          matched = true;
+          try {
+            const parsed = JSON.parse(s.slice(start, i + 1));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { found: parsed, sawBrace };
+          } catch {}
+          searchFrom = start + 1;
+          break;
+        }
+      }
+    }
+    if (!matched) return { found: null, sawBrace };
+  }
+  return { found: null, sawBrace };
+}
+
 export function parseVerdict(text, dims) {
-  let rawText = String(text ?? "").trim();
-  const fenced = rawText.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/);
-  if (fenced) rawText = fenced[1].trim();
-  if (!rawText.startsWith("{") || !rawText.endsWith("}")) return { ok: false, error: "no JSON in the reply" };
-  let v;
-  try { v = JSON.parse(rawText); } catch { return { ok: false, error: "malformed JSON in the reply" }; }
-  if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "malformed JSON in the reply" };
+  const { found: v, sawBrace } = extractJsonObject(text);
+  if (!v) return { ok: false, error: sawBrace ? "malformed JSON in the reply" : "no JSON in the reply" };
   const scores = {};
   for (const d of dims) {
     const raw = v.scores?.[d.key];
@@ -93,7 +127,7 @@ export function aggregate(judges, dims, bar) {
   return { complete, means, overall, pass: complete && failing.length === 0, failing };
 }
 
-function validatePriorAggregates(prior, dims) {
+function validatePriorAggregates(prior, dims, { requireAllDims = false } = {}) {
   if (!prior || typeof prior !== "object" || Array.isArray(prior)) return "baseline receipt must be a JSON object";
   if (!prior.aggregate || typeof prior.aggregate !== "object" || prior.aggregate.complete !== true) {
     return "baseline panel was incomplete, so the runs cannot be compared";
@@ -113,6 +147,13 @@ function validatePriorAggregates(prior, dims) {
     }
     if (typeof v !== "number" || !Number.isFinite(v) || v < 1 || v > 10) {
       return "baseline receipt has missing or invalid 1..10 score in aggregate.means for dimension " + k;
+    }
+  }
+  if (requireAllDims) {
+    for (const k of expectedSet) {
+      if (!Object.hasOwn(prior.aggregate.means, k)) {
+        return "baseline receipt is missing aggregate.means score for dimension: " + k;
+      }
     }
   }
   return null;
@@ -208,7 +249,7 @@ export function validateBaselineForPlan(baselinePath, { task, dims, bar, members
   } catch (e) {
     throw new Error("baseline receipt is not valid JSON (" + baselinePath + "): " + (e?.message || String(e)));
   }
-  const aggErr = validatePriorAggregates(prior, dims);
+  const aggErr = validatePriorAggregates(prior, dims, { requireAllDims: true });
   if (aggErr) throw new Error("baseline receipt is invalid: " + aggErr);
   const dimSig = (list) => (list || []).map((d) => d.key + ":" + String(d.description ?? "").trim()).sort().join("|");
   const panelOf = (list) => (list || []).map((j) => [j.judge || j.id, j.provider || ""].join("@")).sort().join(",");

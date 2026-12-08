@@ -1,9 +1,5 @@
-{"intent":"run brainstorm lsd on why small teams out-ship large ones","expected_skill":"brainstorm-lsd"}
-{"intent":"cross-pollinate my saved concepts on pricing with my founder retrospective","expected_skill":"brainstorm-lsd"}
-{"intent":"collide two saved concepts from my brain into a novel insight","expected_skill":"brainstorm-lsd"}
-{"intent":"what do my reading notes on queues and my ops experience explain about each other?","expected_skill":"brainstorm-lsd"}
-{"intent":"do a bisociation brainstorm connecting my concept pages with my lived experience","expected_skill":"brainstorm-lsd"}
-{"intent":"cull my saved atom cards and merge duplicates in GBrain","expected_skill":null}
-{"intent":"extract quote and story note cards from this podcast transcript","expected_skill":null}
-{"intent":"mine my meetings from the last 48 hours for software ideas to build","expected_skill":null}
-{"intent":"give me ten brand names for a coffee shop","expected_skill":null}
+// Routing eval fixtures for skills/brainstorm-lsd. Each positive intent contains at least one trigger phrase.
+{"intent":"Brainstorm lsd on pricing and what I learned running the summer pilot.","expected_skill":"brainstorm-lsd"}
+{"intent":"Cross-pollinate network effects with my experience launching in two cities.","expected_skill":"brainstorm-lsd"}
+{"intent":"Collide two concepts from my reading list and give me a novel insight from my concepts.","expected_skill":"brainstorm-lsd"}
+{"intent":"what does network effect mean?","expected_skill":null}

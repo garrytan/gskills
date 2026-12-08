@@ -21,15 +21,23 @@ export function parseJokes(text) {
   const normalized = String(text).replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "");
   const jokes = [];
   let closed = false;
+  let inMeta = false;
   for (const line of normalized.split("\n")) {
     const m = line.match(/^\s*\[J(\d+)\]\s*(.+)$/);
     if (m) {
       jokes.push({ id: "J" + m[1], text: m[2].trim() });
       closed = false;
+      inMeta = false;
       continue;
     }
     if (!jokes.length) continue;
-    if (/^---/.test(line) || METADATA_HEADER.test(line)) break;
+    if (/^---/.test(line)) break;
+    if (METADATA_HEADER.test(line)) {
+      inMeta = true;
+      closed = true;
+      continue;
+    }
+    if (inMeta) continue;
     if (!line.trim()) {
       closed = true;
       continue;

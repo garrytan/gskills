@@ -107,8 +107,9 @@ describe("cross-modal-eval: what the receipt says was served and compared", () =
 });
 
 describe("cross-modal-eval: strict verdict, unique providers, rubric parity and CLI", () => {
-  test("rejects prose-wrapped JSON and bare numeric scores without evidence", () => {
-    expect(parseVerdict('Here is my verdict: ' + reply(8, 8), dims).ok).toBe(false);
+  test("accepts preamble-prefixed JSON while rejecting malformed JSON and bare numeric scores without evidence", () => {
+    expect(parseVerdict("Here is my verdict:\n" + reply(8, 8), dims).ok).toBe(true);
+    expect(parseVerdict("{broken", dims)).toMatchObject({ ok: false, error: "malformed JSON in the reply" });
     expect(parseVerdict(JSON.stringify({ scores: { CORRECTNESS: 8, CLARITY: 9 } }), dims)).toMatchObject({ ok: false, error: expect.stringContaining("evidence feedback") });
     expect(parseVerdict("```json\n" + reply(8, 8) + "\n```", dims).ok).toBe(true);
   });
@@ -173,5 +174,15 @@ describe("cross-modal-eval: loop-2 hardening (receipt safety, provider/served co
     writeFileSync(badBase, "null");
     expect(() => planEvaluate({ task: TASK, files: [f], baseline: badBase, roster, env: {} })).toThrow(/baseline receipt is invalid/);
     expect(buildPrompt(TASK, "artifact text", dims, 7)).toContain("<<<UNTRUSTED_ARTIFACT_BEGIN>>>");
+    // Review-fix: baseline preflight rejects missing expected dimension means before paid dispatch
+    const partialBase = join(tmp, "partial-base.json");
+    writeFileSync(partialBase, JSON.stringify({
+      task: TASK,
+      bar: 7,
+      dimensions: dims,
+      judges: [{ judge: "a", provider: "anthropic" }, { judge: "o", provider: "openai" }, { judge: "g", provider: "google" }],
+      aggregate: { complete: true, means: { CORRECTNESS: 8 }, overall: 8 },
+    }));
+    expect(() => planEvaluate({ task: TASK, files: [f], dimensions: "CORRECTNESS: right|CLARITY: clear", baseline: partialBase, roster, env: {} })).toThrow(/missing aggregate\.means score for dimension: CLARITY/);
   });
 });

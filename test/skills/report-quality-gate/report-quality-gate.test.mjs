@@ -183,5 +183,35 @@ describe("report-quality-gate loop-2 hardening", () => {
       fetchImpl: async () => new Response("", { status: 302, headers: { location: "http://realsite.org/secure" } }),
     });
     expect(downgrade.unconfirmed.length).toBe(1);
+
+    // Review-fix: redacts www. token in warnings[].text, detects HTTP 200 login walls, reads bounded prefix, flags body-read errors, allows real /todo repo URLs
+    const wwwTok = await gate("- Read the article at www.realsite.org/doc?access_token=SECRET_WWW_999");
+    expect(wwwTok.pass).toBe(false);
+    expect(JSON.stringify(wwwTok)).not.toContain("SECRET_WWW_999");
+    const loginWall = await gate("See https://realsite.org/story", {
+      live: true,
+      lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+      fetchImpl: async () => new Response("<html><body>Please sign in to continue reading this page.</body></html>", { status: 200 }),
+    });
+    expect(loginWall.unconfirmed.length).toBe(1);
+    let bodyCancelled = false;
+    const bigStream = new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(32768).fill(65)); },
+      cancel() { bodyCancelled = true; },
+    });
+    const bigResp = await gate("See https://realsite.org/big", {
+      live: true,
+      lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+      fetchImpl: async () => new Response(bigStream, { status: 200 }),
+    });
+    expect(bodyCancelled).toBe(true);
+    expect(bigResp.pass).toBe(true);
+    const brokenBody = await gate("See https://realsite.org/timeout", {
+      live: true,
+      lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+      fetchImpl: async () => ({ status: 200, ok: true, headers: new Headers(), text: async () => { throw new Error("read aborted"); } }),
+    });
+    expect(brokenBody.unconfirmed.length).toBe(1);
+    expect(status("https://github.com/acme/todo")).toBe("ok");
   });
 });

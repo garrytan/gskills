@@ -17,17 +17,35 @@ export function findCredentialUrls(text) {
     urlRe.lastIndex = 0;
     let m;
     while ((m = urlRe.exec(line))) {
-      const raw = m[0].replace(/[.,;:!?]+$/, "");
+      const raw = m[0].replace(/[.,;:!?]+$/, "").replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
+      const checkRawSecretParam = (s) => {
+        const re = /(?:^|[?&#;])([^=?&#;\s]+)=/g;
+        let hit;
+        while ((hit = re.exec(s))) {
+          let key = hit[1];
+          try { key = decodeURIComponent(key); } catch {}
+          if (SECRET_PARAM_NAME.test(key.trim())) return true;
+        }
+        return false;
+      };
       let u;
       try {
         u = new URL(raw.startsWith("//") ? "https:" + raw : raw);
-      } catch { continue; }
+      } catch {
+        if (/(?:^|\/\/)[^\s/@?#]+:[^\s/@?#]*@/i.test(raw)) {
+          findings.push({ line: idx + 1, reason: "URL contains embedded credentials (userinfo)" });
+        } else if (checkRawSecretParam(raw)) {
+          findings.push({ line: idx + 1, reason: "URL carries a credential or token parameter" });
+        }
+        continue;
+      }
       if (u.username || u.password) {
         findings.push({ line: idx + 1, reason: "URL contains embedded credentials (userinfo)" });
         continue;
       }
       const checkParams = (paramsStr) => {
         if (!paramsStr) return false;
+        if (checkRawSecretParam("?" + paramsStr)) return true;
         const sp = new URLSearchParams(paramsStr);
         for (const k of sp.keys()) {
           if (SECRET_PARAM_NAME.test(k.trim())) return true;

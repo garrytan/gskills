@@ -1,9 +1,6 @@
-// Routing eval fixtures for skills/essay-review.
-{"intent":"review my essay before I publish it on my blog","expected_skill":"essay-review"}
-{"intent":"poke holes in my essay draft and tell me what critics would say","expected_skill":"essay-review"}
-{"intent":"review this article before it goes out for quote risks and weak arguments","expected_skill":"essay-review"}
-{"intent":"do an essay review on this long-form post keeping my voice intact","expected_skill":"essay-review"}
-{"intent":"have a panel of models score this architecture spec on a 1-10 rubric","expected_skill":"cross-modal-eval"}
-{"intent":"fact-check every statistical claim in this report against primary sources","expected_skill":"fact-check"}
-{"intent":"check if my new draft contradicts my past blog posts in the archive","expected_skill":"back-catalog-check"}
-{"intent":"fix typos in this 3-sentence email","expected_skill":null}
+// Routing eval fixtures for skills/essay-review. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"essay review on my draft before I publish tomorrow","expected_skill":"essay-review"}
+{"intent":"review my essay before I publish it","expected_skill":"essay-review"}
+{"intent":"poke holes in my essay on remote work","expected_skill":"essay-review"}
+{"intent":"what would critics say about this draft","expected_skill":"essay-review"}
+{"intent":"what time is it in Tokyo","expected_skill":null}

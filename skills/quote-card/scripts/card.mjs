@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderedHtml, screenshot } from "../../../lib/browser.mjs";
@@ -113,15 +113,19 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
   const problems = validate(spec);
   if (problems.length) return { ok: false, problems };
   const html = outPng.replace(/\.png$/i, "") + ".html";
-  const htmlExists = existsSync(html);
-  const htmlContent = htmlExists ? readFileSync(html, "utf8") : "";
-  const htmlOwned = htmlExists && isOurCardHtml(htmlContent);
-  if (htmlExists && !htmlOwned) {
+  const htmlExistsAtStart = existsSync(html);
+  const htmlContent = htmlExistsAtStart ? readFileSync(html, "utf8") : "";
+  const htmlOwned = htmlExistsAtStart && isOurCardHtml(htmlContent);
+  if (htmlExistsAtStart && !htmlOwned) {
     return { ok: false, error: html + " already exists and is not a card page this skill wrote; pick another output name" };
   }
-  if (existsSync(outPng)) {
+  const pngExistsAtStart = existsSync(outPng);
+  let startPngDigest = null;
+  let startHtmlDigest = htmlExistsAtStart ? sha256File(html) : null;
+  if (pngExistsAtStart) {
     const st = lstatSync(outPng);
     if (!st.isFile()) return { ok: false, error: outPng + " exists and is not a regular file; pick another output name" };
+    startPngDigest = sha256File(outPng);
     if (!overwrite) {
       if (!htmlOwned) {
         return { ok: false, error: outPng + " already exists without a companion card page from this skill; pick another output name or pass --overwrite" };
@@ -151,15 +155,59 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
     const pngDigest = sha256File(png);
     const stampedHtml = readFileSync(stagedHtml, "utf8").replace(CARD_MARKER, CARD_MARKER + "<!-- gskills:quote-card png-sha256=" + pngDigest + " -->");
     writeFileSync(stagedHtml, stampedHtml);
-    const hadPng = existsSync(outPng);
-    if (hadPng) renameSync(outPng, oldPng);
-    try {
-      renameSync(png, outPng);
-      renameSync(stagedHtml, html);
-    } catch (e) {
-      rmSync(outPng, { force: true });
-      if (hadPng) renameSync(oldPng, outPng);
-      return { ok: false, error: "could not replace the saved card, so the earlier one is kept: " + e.message };
+
+    if (!overwrite) {
+      if (htmlExistsAtStart) {
+        if (!existsSync(html) || !lstatSync(html).isFile() || sha256File(html) !== startHtmlDigest) {
+          return { ok: false, error: html + " changed while rendering; refusing to overwrite without --overwrite" };
+        }
+      }
+      if (pngExistsAtStart) {
+        if (!existsSync(outPng) || !lstatSync(outPng).isFile() || sha256File(outPng) !== startPngDigest) {
+          return { ok: false, error: outPng + " changed while rendering; refusing to overwrite without --overwrite" };
+        }
+      }
+    }
+
+    if (!pngExistsAtStart && !overwrite) {
+      let linkedPng = false;
+      try {
+        linkSync(png, outPng);
+        linkedPng = true;
+        if (!htmlExistsAtStart) {
+          linkSync(stagedHtml, html);
+        } else {
+          renameSync(stagedHtml, html);
+        }
+      } catch (e) {
+        if (linkedPng) rmSync(outPng, { force: true });
+        if (e?.code === "EEXIST") {
+          return { ok: false, error: "destination file appeared while rendering; refusing to clobber without --overwrite" };
+        }
+        return { ok: false, error: "could not save the rendered card: " + e.message };
+      }
+      return { ok: true, png: outPng, html };
+    }
+
+    if (pngExistsAtStart || overwrite) {
+      const hadPng = existsSync(outPng);
+      if (hadPng) renameSync(outPng, oldPng);
+      try {
+        renameSync(png, outPng);
+        if (!htmlExistsAtStart && !overwrite) {
+          linkSync(stagedHtml, html);
+        } else {
+          renameSync(stagedHtml, html);
+        }
+      } catch (e) {
+        rmSync(outPng, { force: true });
+        if (hadPng) renameSync(oldPng, outPng);
+        if (e?.code === "EEXIST") {
+          return { ok: false, error: html + " appeared while rendering; refusing to clobber without --overwrite" };
+        }
+        return { ok: false, error: "could not replace the saved card, so the earlier one is kept: " + e.message };
+      }
+      return { ok: true, png: outPng, html };
     }
     return { ok: true, png: outPng, html };
   } finally {

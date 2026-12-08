@@ -159,5 +159,17 @@ describe("quote-card: loop-2 hardening (foreign PNG guard, overlapping highlight
     const swappedBlocked = await render(SPEC, ownedPng, { measure, shoot: async () => { throw new Error("should not shoot"); } });
     expect(swappedBlocked.ok).toBe(false);
     expect(swappedBlocked.error).toContain("bytes do not match");
+    // Review-fix: concurrent file created while rendering is never clobbered or deleted without --overwrite
+    const racePng = join(dir, "race.png");
+    const raceRes = await render(SPEC, racePng, {
+      measure,
+      shoot: async (_h, o) => {
+        writeFileSync(racePng, "concurrent-foreign-png");
+        writeFileSync(o, "rendered-card");
+        return { ok: true, path: o };
+      },
+    });
+    expect(raceRes.ok).toBe(false);
+    expect(readFileSync(racePng, "utf8")).toBe("concurrent-foreign-png");
   });
 });

@@ -13,6 +13,30 @@ const SENSITIVITY = new Set(["public", "needs-review", "private"]);
 const SUMMARY_FILE = /^_extraction(?:[-_.].*)?\.md$/i;
 const normEol = (text) => String(text).replace(/\r\n?/g, "\n");
 
+const SECRET_RULES = [
+  { kind: "private key block", re: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/ },
+  { kind: "API token", re: /\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/ },
+  { kind: "JWT or bearer token", re: /(?:\bBearer\s+[A-Za-z0-9._~+/-]{16,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)/ },
+  { kind: "URL with embedded credentials", re: /https?:\/\/[^\s/@?#]+:[^\s/@?#]+@[^\s<>\[\]"'`)]+/i },
+  { kind: "URL with secret query parameter", re: /https?:\/\/[^\s<>\[\]"'`)]*[?&#;](?:(?:access|id|refresh|auth|share|session|csrf|oauth|client|api|private|signing|verify|reset|magic)[_-]?)?(?:token|apikey|key|secret|sig|signature|password|passwd|pwd|jwt|bearer|x-amz-signature|x-amz-security-token|x-amz-credential)=[^&#;\s]+/i },
+  { kind: "inline credential assignment", re: /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|password|passwd)\s*[:=]\s*["']?[A-Za-z0-9_/+=-]{12,}["']?/i },
+];
+
+export function findSecretIssues(text) {
+  const issues = [];
+  const lines = normEol(text).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
+    for (const rule of SECRET_RULES) {
+      if (rule.re.test(line)) {
+        issues.push("line " + (i + 1) + " contains a possible credential or secret (" + rule.kind + "); remove or redact it before storing");
+        break;
+      }
+    }
+  }
+  return issues;
+}
+
 function parseYamlScalar(raw) {
   const trimmed = (raw ?? "").trim();
   if (!trimmed || trimmed.startsWith("#") || /^(?:null|~)$/i.test(trimmed)) return "";
@@ -106,6 +130,7 @@ export function validateAtom(text) {
   if (fm.atom_type && !TYPES.has(fm.atom_type)) problems.push("unknown atom_type " + fm.atom_type);
   if (fm.source_type && !SOURCE_TYPES.has(fm.source_type)) problems.push("unknown source_type " + fm.source_type);
   if (fm.sensitivity && !SENSITIVITY.has(fm.sensitivity)) problems.push("sensitivity must be public, needs-review or private");
+  for (const s of findSecretIssues(normalized)) problems.push(s);
   const score = Number(fm.score);
   if (fm.score && !(score >= 0 && score <= 100)) problems.push("score must be 0 to 100");
   const isPrivate = fm.sensitivity === "private";
@@ -148,17 +173,20 @@ export function validateFolder(dir) {
       isExtractionSummary || fm?.type === "atom-extraction" || (SUMMARY_FILE.test(f) && !fm?.type)
     );
     if (isSummary) {
-      summaries.push({ file: f, fm });
+      summaries.push({ file: f, fm, text });
       continue;
     }
     atomResults.push({ file: f, ...validateAtom(text) });
   }
   const summaryFailures = [];
-  if (hasPrivate) {
-    for (const s of summaries) {
-      if (s.fm?.visibility !== "private") {
-        summaryFailures.push({ file: s.file, ok: false, problems: ["a run summary in a folder with private atoms needs visibility: private"], score: null });
-      }
+  for (const s of summaries) {
+    const probs = [];
+    if (hasPrivate && s.fm?.visibility !== "private") {
+      probs.push("a run summary in a folder with private atoms needs visibility: private");
+    }
+    for (const sec of findSecretIssues(s.text)) probs.push(sec);
+    if (probs.length) {
+      summaryFailures.push({ file: s.file, ok: false, problems: probs, score: null });
     }
   }
   const scores = atomResults.map((r) => r.score).filter((s) => s != null);

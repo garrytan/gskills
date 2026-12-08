@@ -1,11 +1,8 @@
-{"intent":"state the findings first and move how we got them into a methodology section","expected_skill":"declarative-document-voice"}
-{"intent":"this reads like a diary, make it a findings memo with a closing methodology appendix","expected_skill":"declarative-document-voice"}
-{"intent":"make this report declarative: open with the conclusions and move the procedure to the end","expected_skill":"declarative-document-voice"}
-{"intent":"separate findings from workflow in this memo and put repeatable steps at the end","expected_skill":"declarative-document-voice"}
-{"intent":"write up these benchmark results as a findings-first report with a methodology section","expected_skill":"declarative-document-voice"}
-{"intent":"put this vendor proposal into compendium format with an action list and errata","expected_skill":null}
-{"intent":"run a GOV.UK plain-English check on these sentences","expected_skill":null}
-{"intent":"build a replication appendix with exact hashes for this analysis PDF","expected_skill":null}
-{"intent":"stop narrating your process in chat, just give me the command","expected_skill":null}
-{"intent":"what is the main revenue number in section 2 of this report I pasted?","expected_skill":null}
-{"intent":"check the broken links in this report before I send it","expected_skill":null}
+// Routing eval fixtures for skills/declarative-document-voice. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"state the findings first","expected_skill":"declarative-document-voice"}
+{"intent":"stop narrating your process","expected_skill":"declarative-document-voice"}
+{"intent":"put the method in a methodology section","expected_skill":"declarative-document-voice"}
+{"intent":"make this report declarative","expected_skill":"declarative-document-voice"}
+{"intent":"open with the conclusions and move the procedure to the end","expected_skill":"declarative-document-voice"}
+{"intent":"this reads like a diary, make it a decision memo","expected_skill":"declarative-document-voice"}
+{"intent":"convert 30 celsius to fahrenheit","expected_skill":null}

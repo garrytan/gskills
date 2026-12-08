@@ -103,7 +103,18 @@ describe("screenshot-eval loop-2 hardening", () => {
   test("rejects blank --scores without uploading, guards non-object scores, rejects truncated PNG and bad fixes, parses brace prefaces", async () => {
     const mod = await import("../../../skills/screenshot-eval/scripts/score.mjs");
     const dir = mkdtempSync(join(tmpdir(), "se-l2-"));
-    writeFileSync(join(dir, "a.png"), png(1200, 675));
+    const validPng = (w, h) => {
+      const b = Buffer.alloc(40);
+      b.writeUInt32BE(0x89504e47, 0);
+      b.writeUInt32BE(0x0d0a1a0a, 4);
+      b.writeUInt32BE(13, 8);
+      b.write("IHDR", 12, "ascii");
+      b.writeUInt32BE(w, 16);
+      b.writeUInt32BE(h, 20);
+      return b;
+    };
+    writeFileSync(join(dir, "a.png"), validPng(1200, 675));
+    writeFileSync(join(dir, "malformed.png"), png(1200, 675));
     let called = false;
     const blank = await evaluateImage(join(dir, "a.png"), { scoresFile: "", ask: async () => { called = true; return { ok: true, text: "{}" }; } });
     expect(called).toBe(false);
@@ -125,5 +136,7 @@ describe("screenshot-eval loop-2 hardening", () => {
     expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "nofix.json") })).ok).toBe(false);
     writeFileSync(join(dir, "ship.json"), JSON.stringify({ scores: all(9), checks: fine() }));
     expect((await evaluateImage(join(dir, "a.png"), { scoresFile: join(dir, "ship.json") })).ok).toBe(true);
+    // Review-fix: malformed PNG with zeroed tail/IHDR fails closed in local --scores mode too
+    expect((await evaluateImage(join(dir, "malformed.png"), { scoresFile: join(dir, "ship.json") })).ok).toBe(false);
   });
 });

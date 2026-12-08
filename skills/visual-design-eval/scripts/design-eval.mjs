@@ -217,6 +217,14 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
   if (isUrl && /\.pdf$/i.test(new URL(input).pathname)) {
     throw new Error("download the PDF and pass the file, so its pages are read rather than a browser's viewer");
   }
+  const materialize = (paths) => {
+    if (!keepImageCopy) return paths;
+    return paths.map((src, idx) => {
+      const dest = join(dir, String(idx + 1).padStart(3, "0") + "-" + basename(src));
+      copyFileSync(src, dest);
+      return dest;
+    });
+  };
   const loadValidatedManifest = (manifestPath) => {
     let m;
     try { m = JSON.parse(readFileSync(manifestPath, "utf8")); } catch (e) { throw new Error("invalid manifest JSON: " + e.message); }
@@ -238,7 +246,7 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
       resolvedImages.push(real);
     }
     return {
-      images: resolvedImages,
+      images: materialize(resolvedImages),
       pageNumbers: Array.isArray(m.pages_selected_numbers) && m.pages_selected_numbers.length === resolvedImages.length ? m.pages_selected_numbers : resolvedImages.map((_, i) => i + 1),
       sourcePagesTotal: Number.isInteger(m.source_pages_total) && m.source_pages_total > 0 ? m.source_pages_total : resolvedImages.length,
       offenders: Array.isArray(m.offenders) ? m.offenders : [],
@@ -259,19 +267,26 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
       return real;
     };
     const pngs = [];
+    const visitedDirs = new Set();
+    const seenFiles = new Set();
     const walk = (d) => {
+      if (visitedDirs.has(d)) return;
+      visitedDirs.add(d);
       for (const entry of readdirSync(d, { withFileTypes: true }).sort((a, b) => pageNumFromFile(a.name, 0) - pageNumFromFile(b.name, 0) || a.name.localeCompare(b.name))) {
         const full = join(d, entry.name);
         const real = assertInside(full);
         const st = statSync(real);
         if (st.isDirectory()) walk(real);
-        else if (st.isFile() && Object.hasOwn(BY_EXT, extname(entry.name).toLowerCase())) pngs.push(real);
+        else if (st.isFile() && Object.hasOwn(BY_EXT, extname(entry.name).toLowerCase()) && !seenFiles.has(real)) {
+          seenFiles.add(real);
+          pngs.push(real);
+        }
       }
     };
     walk(rootReal);
     if (!pngs.length) throw new Error("directory contains no rendered page images or manifest.json: " + input);
     pngs.sort((a, b) => pageNumFromFile(basename(a), 0) - pageNumFromFile(basename(b), 0) || a.localeCompare(b));
-    return { images: pngs, pageNumbers: pngs.map((f, idx) => pageNumFromFile(basename(f), idx + 1)), sourcePagesTotal: pngs.length, offenders: [], fromManifest: false };
+    return { images: materialize(pngs), pageNumbers: pngs.map((f, idx) => pageNumFromFile(basename(f), idx + 1)), sourcePagesTotal: pngs.length, offenders: [], fromManifest: false };
   }
   const ext = extname(input).toLowerCase();
   if (!isUrl && ext === ".json" && basename(input) === "manifest.json") {
@@ -301,6 +316,13 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
     return { images: files, pageNumbers, sourcePagesTotal: total || files.length, offenders: text.code === 0 ? textOffenders(String(text.stdout)) : [] };
   }
   if (ext === ".html" || ext === ".htm" || isUrl) {
+    if (noSandbox && !isUrl) {
+      const htmlSrc = readFileSync(input, "utf8");
+      const activeRemote = /<script\b[^>]*\bsrc\s*=|<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b|(?:\b(?:src|srcset|data|poster|codebase|background)\s*=\s*["']?|url\(\s*["']?|@import\s+(?:url\()?\s*["']?)(?:https?:|wss?:|ftp:)?\/\/|\bhttps?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|\[)|<script\b[^>]*>[\s\S]*?(?:https?:\/\/|location\b|fetch\s*\(|XMLHttpRequest|WebSocket|EventSource|import\s*\()/i;
+      if (activeRemote.test(htmlSrc)) {
+        throw new Error("--no-sandbox refuses local HTML with external scripts, remote asset URLs, or navigation; run with the browser sandbox enabled or remove remote references");
+      }
+    }
     let shootFn = shoot;
     if (!shootFn) {
       try {
@@ -313,12 +335,13 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
     const images = [];
     const labels = [];
     const safeInput = isUrl ? scrubUrlForError(input) : input;
+    const offlineLookup = async () => { throw new Error("external network disabled under --no-sandbox"); };
     for (const [width, height, name, label] of shots) {
       const out = join(dir, name + ".png");
-      const r = await shootFn(input, out, { width, height, ...(noSandbox ? { noSandbox: true } : {}) });
+      const r = await shootFn(input, out, { width, height, ...(noSandbox ? { noSandbox: true, lookup: offlineLookup } : {}) });
       if (!r.ok) throw new Error("could not capture the page: " + scrubUrlForError(r.error));
-      if (isUrl && Array.isArray(r.blockedRequests) && r.blockedRequests.length > 0) {
-        throw new Error("could not capture the page: request redirected to or triggered a blocked internal host");
+      if ((isUrl || noSandbox) && Array.isArray(r.blockedRequests) && r.blockedRequests.length > 0) {
+        throw new Error("could not capture the page: request redirected to or triggered a blocked host");
       }
       if (!existsSync(out) || statSync(out).size === 0) {
         throw new Error("could not capture the page: " + safeInput + " did not load or is not allowed");
@@ -334,16 +357,15 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
   if (!detected) {
     return { invalidImage: input };
   }
-  let targetPath = input;
-  if (keepImageCopy) {
-    targetPath = join(dir, basename(input));
-    copyFileSync(input, targetPath);
-  }
+  const [targetPath] = materialize([input]);
   return { images: [targetPath], pageNumbers: [1], sourcePagesTotal: 1, offenders: [] };
 }
 
 export async function designEval(inputs, { goal, gradesFile, keep, mobile = false, renderOnly = false, noSandbox = false, model: modelRoleOrId = "vision", ask, run, shoot } = {}) {
   const hasGrades = gradesFile !== undefined;
+  if (renderOnly && hasGrades) {
+    return { ok: false, error: "--render-only cannot be combined with --grades; run --render-only --keep <dir> first, then grade the kept folder with --grades <file>" };
+  }
   if (hasGrades && (typeof gradesFile !== "string" || !gradesFile.trim())) {
     return { ok: false, model: "self", error: "--grades path must not be blank (no vision call was made)" };
   }
@@ -362,7 +384,7 @@ export async function designEval(inputs, { goal, gradesFile, keep, mobile = fals
       if (!/^https?:\/\//i.test(input) && !existsSync(input)) throw new Error("not found: " + input);
       const sub = join(dir, String(i + 1));
       mkdirSync(sub, { recursive: true });
-      const r = await rasterize(input, sub, { run, shoot, mobile, noSandbox, keepImageCopy: Boolean(keep) });
+      const r = await rasterize(input, sub, { run, shoot, mobile, noSandbox, keepImageCopy: keepDir });
       if (r.invalidImage) {
         return { ok: false, error: "unsupported image type: " + r.invalidImage + " (export .pptx/.key/.docx to PDF first, or pass PNG, JPEG, GIF or WebP)" };
       }
@@ -440,7 +462,7 @@ export async function designEval(inputs, { goal, gradesFile, keep, mobile = fals
         try {
           ({ askModel: askFn } = await import("../../../lib/models.mjs"));
         } catch (e) {
-          return { ok: false, error: "shared model client unavailable (" + e.message + "); pass --render-only + --grades for local grading or run from a full gskills install" };
+          return { ok: false, error: "shared model client unavailable (" + e.message + "); run --render-only --keep <dir> first, then pass the kept folder with --grades <mine.json>" };
         }
       }
       const results = [];
@@ -463,7 +485,7 @@ export async function designEval(inputs, { goal, gradesFile, keep, mobile = fals
           return {
             ok: false,
             error: e?.message || String(e),
-            next: "set the provider API key, pass --model <id>, override GSKILLS_MODELS_FILE (keeping a non-empty panel array), or grade locally with --render-only --keep <dir> and --grades <mine.json>",
+            next: "set the provider API key, pass --model <id>, override GSKILLS_MODELS_FILE (keeping a non-empty panel array), or run --render-only --keep <dir> first and then grade that folder with --grades <mine.json>",
           };
         }
         if (!r.ok) return { ok: false, model: r.model, error: r.refused ? "the model declined: " + r.reason : r.error };
@@ -545,6 +567,9 @@ export function parseCliArgs(argv) {
     inputs.push(a);
   }
   if (!inputs.length) return { error: "missing input file or URL" };
+  if (renderOnly && gradesFile !== undefined) {
+    return { error: "--render-only cannot be combined with --grades; run --render-only --keep <dir> first, then grade the kept folder with --grades <file>" };
+  }
   return { inputs, goal, gradesFile, keep, mobile, renderOnly, noSandbox, ...(model ? { model } : {}) };
 }
 

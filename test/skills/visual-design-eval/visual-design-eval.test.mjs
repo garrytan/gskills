@@ -243,5 +243,34 @@ describe("visual-design-eval loop-2 hardening", () => {
     const capped = await designEval([bigDir], { gradesFile: join(dir, "good.json") });
     expect(capped.ok).toBe(true);
     expect(capped.pages_judged.length).toBeLessThanOrEqual(10);
+
+    // Review-fix: self-contained render-only manifest without --keep, symlink loop guard, --no-sandbox remote HTML refusal, --render-only + --grades rejection
+    const { symlinkSync, rmSync, mkdirSync } = await import("node:fs");
+    const mod = await import("../../../skills/visual-design-eval/scripts/design-eval.mjs");
+    expect(mod.parseCliArgs(["a.png", "--render-only", "--grades", "g.json"]).error).toContain("--render-only");
+    const standalone = join(dir, "solo.png");
+    writeFileSync(standalone, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const roSolo = await designEval([standalone], { renderOnly: true });
+    expect(roSolo.ok).toBe(true);
+    try {
+      const gFile = join(dir, "solo-grades.json");
+      writeFileSync(gFile, JSON.stringify({ grades: all("A"), fixes: [] }));
+      const regraded = await designEval([roSolo.images_kept], { gradesFile: gFile });
+      expect(regraded.ok).toBe(true);
+      expect(regraded.verdict).toBe("SHIP");
+    } finally {
+      rmSync(roSolo.images_kept, { recursive: true, force: true });
+    }
+    const loopDir = join(dir, "loop-dir");
+    mkdirSync(loopDir, { recursive: true });
+    writeFileSync(join(loopDir, "p1.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    symlinkSync(".", join(loopDir, "self-loop"));
+    const loopRo = await designEval([loopDir], { renderOnly: true });
+    expect(loopRo.ok).toBe(true);
+    expect(loopRo.pages_total).toBe(1);
+    rmSync(loopRo.images_kept, { recursive: true, force: true });
+    const remoteHtml = join(dir, "remote-script.html");
+    writeFileSync(remoteHtml, '<html><script src="https://evil.example/a.js"></script></html>');
+    await expect(designEval([remoteHtml], { noSandbox: true, renderOnly: true, shoot: async () => { throw new Error("must not shoot"); } })).rejects.toThrow(/--no-sandbox/);
   });
 });
