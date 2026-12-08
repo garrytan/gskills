@@ -1075,6 +1075,22 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const idleAfterDecline = gskillsJson(['sync'], env);
     expect(idleAfterDecline.status, idleAfterDecline.out).toBe(0);
     expect(readSyncState(paths, env).pending_queue.some((q) => q.skill === skillName && q.kind === 'merge_clash')).toBe(false);
+    // Converted max_attempts_exceeded merge items (with original_kind) also reconcile cleanly once no longer pending in mine.
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue.push({
+        item_id: 'merge_clash:' + skillName,
+        skill: skillName,
+        kind: 'max_attempts_exceeded',
+        original_kind: 'merge_clash',
+        human_only: true,
+        sync_id: clashSyncId,
+        attempts: 2,
+      });
+      return s;
+    });
+    const idleAfterMaxAttempts = gskillsJson(['sync'], env);
+    expect(idleAfterMaxAttempts.status, idleAfterMaxAttempts.out).toBe(0);
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.skill === skillName && q.kind === 'max_attempts_exceeded')).toBe(false);
 
     // 6. Standalone OpenClaw workspace_skill_digests updates when sync apply replaces a skill copy.
     publishRelease(root, 'v1.4.0', 'skills-v2', {
