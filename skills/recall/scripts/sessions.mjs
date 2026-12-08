@@ -16,9 +16,9 @@ const CLI_SHORT_PASS = /((?:^|\s)-p)([^\s"';|&]{4,})/g;
 const CLI_CONFIG_SECRET = /(\bconfigure\s+set\s+(?:aws_secret_access_key|aws_session_token|secret|token|password)\s+)([^\s"';|&]{4,})/gi;
 const CLI_HEADER_SECRET = /((?:^|\s)(?:-H|--header)\s+["'](?:authorization|x-api-key|api-key|x-auth-token|cookie)\s*:\s*)([^"'\n]+)(["'])/gi;
 const BENIGN_KEY = /^(?:author|authority|max[_-]?tokens|min[_-]?tokens|total[_-]?tokens|prompt[_-]?tokens|completion[_-]?tokens|input[_-]?tokens|output[_-]?tokens|token[_-]?count|token[_-]?limit|tokenizer|cache[_-]?key|primary[_-]?key|foreign[_-]?key|sort[_-]?key|partition[_-]?key|sharding[_-]?key|hot[_-]?key|row[_-]?key|s3[_-]?key|object[_-]?key|routing[_-]?key|lookup[_-]?key|idempotency[_-]?key|keyboard|monkey|turkey|donkey|jockey|pwd|cwd|keyframe|keynote|keyword|keywords|keystone)$/i;
-const SENSITIVE_KEY = /(?:key|token|secret|passw(?:or)?d|passwd|passphrase|credential|auth|cookie|session[_-]?id|(?:^|[_.-])(?:sid|pat|pass)(?:$|[_.-]))/i;
+const SENSITIVE_KEY = /(?:key|token|secret|passw(?:or)?d|passwd|passphrase|credential|auth|cookie|session[_-]?id|(?:^|[_.-])(?:sid|pat|pass|pwd)(?:$|[_.-]))/i;
 const ASSIGNED_KEY = /\b([A-Za-z_][A-Za-z0-9_.-]*)((?:\\?['"])?\s*[:=]\s*)/g;
-const ASSIGNED_VAL = /\\"(?:\\\\\\"|\\\\|\\[^"\\\n]|[^"\\\n])*\\"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s"',;}]{4,}/y;
+const ASSIGNED_VAL = /\\"(?:\\\\\\"|\\\\|\\[^"\\\n]|[^"\\\n])*\\"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\\"[^\n]+|"[^\n]+|'[^\n]+|[^\s"',;}]{4,}/y;
 const SYSTEM_TAG = /^<(?:system-reminder|local-command|command-name|command-message|task-notification|teammate-message|environment_context|permissions|INSTRUCTIONS)\b/i;
 const VALID_ROLES = new Set(["user", "assistant", "tool"]);
 
@@ -41,9 +41,9 @@ function maskAssigned(text) {
     if (!vm) continue;
     const value = vm[0];
     const replacement = value.startsWith('\\"')
-      ? '\\"[hidden]\\"'
+      ? (value.length >= 4 && value.endsWith('\\"') ? '\\"[hidden]\\"' : '\\"[hidden]')
       : /^["']/.test(value)
-        ? value[0] + "[hidden]" + value[0]
+        ? (value.length >= 2 && value.endsWith(value[0]) ? value[0] + "[hidden]" + value[0] : value[0] + "[hidden]")
         : "[hidden]";
     out += text.slice(cursor, valStart) + replacement;
     cursor = valStart + value.length;

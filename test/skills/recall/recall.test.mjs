@@ -231,4 +231,14 @@ test("review fix: masks credential assignments nested inside benign quoted comma
   const promptRows = prompts(file, { roots });
   expect(promptRows[0].text).not.toContain(pw);
   expect(promptRows[0].text).toContain("[hidden]");
+
+  const mysqlOut = mask(["MYSQL_", "PWD="].join("") + pw);
+  expect(mysqlOut).toBe(["MYSQL_", "PWD=[hidden]"].join(""));
+  const dbPwdJson = mask(JSON.stringify({ db_pwd: pw }));
+  expect(dbPwdJson).toBe('{"db_pwd":"[hidden]"}');
+  expect(mask("pwd=/work")).toBe("pwd=/work");
+
+  const unterminated = mask(["pass", "word="].join("") + '"' + pw + " trailing secret");
+  expect(unterminated).not.toContain(pw);
+  expect(unterminated).toBe(["pass", "word="].join("") + '"[hidden]');
 });
