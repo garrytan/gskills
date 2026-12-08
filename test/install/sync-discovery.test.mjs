@@ -46,7 +46,8 @@ function makeOpenclawTestEnv(root, { linked = false } = {}) {
       'fs.appendFileSync(' + JSON.stringify(gatewayLog) + ', args.join(" ") + "\\n");',
       'if (args[0] === "--version") { console.log("2026.11.4"); process.exit(0); }',
       'const cfgPath = process.env.OPENCLAW_CONFIG_PATH;',
-      'const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));',
+      "const rawCfg = fs.readFileSync(cfgPath, \"utf8\").split(/\\r?\\n/).filter((l) => !l.trim().startsWith(\"//\")).join(\"\\n\");",
+      "const cfg = JSON.parse(rawCfg.replace(/,\\s*([}\\]])/g, \"$1\"));",
       'if (args[0] === "config" && args[1] === "get") {',
       '  if (args[2] === "skills.load.extraDirs") { console.log(JSON.stringify(cfg.skills?.load?.extraDirs ?? [])); process.exit(0); }',
       '  if (args[2] === "agents") { console.log(JSON.stringify(cfg.agents ?? { list: [] })); process.exit(0); }',
@@ -371,6 +372,34 @@ describe('OpenClaw stale host-roots auto-healing and mine host refresh --rebind'
     const refusedDeleted = autoHealHostRoots(paths, otherEnv, stWithDeletedOld);
     expect(refusedDeleted.healed).toBe(false);
     expect(refusedDeleted.setup_mismatch).toBe(true);
+
+    // 2c. Migrated JSON5 config (with comments + trailing commas) listing exact paths.skills in extraDirs heals cleanly!
+    const migratedState = path.join(root, 'migrated-json5-state');
+    const migratedWs = path.join(root, 'migrated-json5-ws');
+    fs.mkdirSync(path.join(migratedState, 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(migratedWs, 'skills'), { recursive: true });
+    const migratedCfg = path.join(migratedState, 'openclaw.json');
+    fs.writeFileSync(migratedCfg, [
+      '// OpenClaw JSON5 config with comments and trailing comma',
+      '{',
+      '  "skills": {',
+      '    "load": {',
+      '      "extraDirs": [',
+      '        ' + JSON.stringify(paths.skills) + ',',
+      '      ],',
+      '    },',
+      '  },',
+      '  "agents": { "list": [{ "id": "main", "workspace": ' + JSON.stringify(migratedWs) + ', }], },',
+      '}',
+    ].join('\n') + '\n');
+    const migratedEnv = {
+      ...env,
+      OPENCLAW_STATE_DIR: migratedState,
+      OPENCLAW_CONFIG_PATH: migratedCfg,
+      OPENCLAW_WORKSPACE_DIR: migratedWs,
+    };
+    const healedJson5 = autoHealHostRoots(paths, migratedEnv, stWithDeletedOld);
+    expect(healedJson5.healed, JSON.stringify(healedJson5)).toBe(true);
 
     // 3. Explicit gskills mine host refresh --rebind updates state.harnesses.openclaw cleanly!
     const rebindRes = gskillsJson(['mine', 'host', 'refresh', '--rebind'], otherEnv);

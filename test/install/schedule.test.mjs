@@ -460,6 +460,29 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     expect(crontabBody).not.toContain('gskills-sync:');
     expect(readSyncState(paths, stubEnv).schedule.residual_backends).toBeUndefined();
 
+    // 4b. Forced removal of a failing primary trigger preserves it in residual_backends for a later switch!
+    const cRes2 = installSchedule(paths, stubEnv, { backend: 'cron', platform: 'linux', runner: fakeRunner, force: true });
+    expect(cRes2.ok).toBe(true);
+    failCronWrite = true;
+    const forcedRm = removeSchedule(paths, null, stubEnv, { platform: 'linux', runner: fakeRunner, force: true });
+    expect(forcedRm.forced).toBe(true);
+    expect(readSyncState(paths, stubEnv).schedule.residual_backends?.some((r) => r.backend === 'cron')).toBe(true);
+    failCronWrite = false;
+    const nextSys = installSchedule(paths, stubEnv, { backend: 'systemd', platform: 'linux', runner: fakeRunner, force: true });
+    expect(nextSys.ok).toBe(true);
+    expect(readSyncState(paths, stubEnv).schedule.residual_backends).toBeUndefined();
+    expect(crontabBody).not.toContain('gskills-sync:');
+
+    // 4c. When $GSKILLS_HOME/bin is a regular file, syncLauncherKind returns missing and removeSchedule preserves it
+    const binFileHome = path.join(root, 'bin-file-home');
+    fs.mkdirSync(binFileHome, { recursive: true });
+    const binFileEnv = { ...stubEnv, GSKILLS_HOME: binFileHome };
+    const binFilePaths = gskillsPaths(binFileEnv);
+    fs.writeFileSync(path.join(binFileHome, 'bin'), 'user file\n');
+    expect(syncLauncherKind(binFilePaths)).toBe('missing');
+    expect(removeSchedule(binFilePaths, null, binFileEnv, { platform: 'linux', runner: fakeRunner }).ok).toBe(true);
+    expect(fs.readFileSync(path.join(binFileHome, 'bin'), 'utf8')).toBe('user file\n');
+
     // 5. release-train.yml must publish lightweight manifest blob tags (never annotated -a)
     const wf = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'release-train.yml'), 'utf8');
     expect(wf).not.toContain('git tag -a "manifest/');
