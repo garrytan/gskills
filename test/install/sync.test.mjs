@@ -1071,6 +1071,10 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(applyDeclined.status, applyDeclined.out).toBe(7);
     expect(applyDeclined.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
     expect(fs.readFileSync(clashMd, 'utf8')).toContain('Local operator guidance delta.');
+    // Follow-up idle gskills sync reconciles and clears the declined merge_clash item cleanly (exits 0).
+    const idleAfterDecline = gskillsJson(['sync'], env);
+    expect(idleAfterDecline.status, idleAfterDecline.out).toBe(0);
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.skill === skillName && q.kind === 'merge_clash')).toBe(false);
 
     // 6. Standalone OpenClaw workspace_skill_digests updates when sync apply replaces a skill copy.
     publishRelease(root, 'v1.4.0', 'skills-v2', {
