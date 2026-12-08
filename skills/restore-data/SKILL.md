@@ -30,6 +30,67 @@ env:
   - RESTIC_PASSWORD_FILE
   - RESTIC_PASSWORD
   - RESTIC_PASSWORD_COMMAND
+credentials:
+  - provider: restic
+    kind: api_key
+    scopes:
+      - backup:read
+    mutating: false
+    offline_capable: false
+    via: direct
+    env_fallback:
+      - RESTIC_PASSWORD_FILE
+      - RESTIC_PASSWORD
+      - RESTIC_PASSWORD_COMMAND
+  - provider: aws_s3_access_key
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback:
+      - AWS_SHARED_CREDENTIALS_FILE
+      - AWS_ACCESS_KEY_ID
+  - provider: aws_s3_secret_key
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback:
+      - AWS_SHARED_CREDENTIALS_FILE
+      - AWS_SECRET_ACCESS_KEY
+  - provider: gcs
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: GOOGLE_APPLICATION_CREDENTIALS
+  - provider: backblaze_b2_id
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: B2_ACCOUNT_ID
+  - provider: backblaze_b2_key
+    kind: api_key
+    scopes:
+      - storage:read
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: B2_ACCOUNT_KEY
 ---
 
 # Restore data

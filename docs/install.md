@@ -2,7 +2,7 @@
 
 ## What you need
 
-- One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`).
+- One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Hermes Agent (`hermes`, tested `>=2026.8.3`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`).
 - [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
 - [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
 - Git, to download gskills.
@@ -15,9 +15,9 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 ~/gskills/install.mjs --yes
 ```
 
-On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,grok,muse` to pick specific harnesses. For OpenClaw see [OpenClaw](#openclaw) below; for [QM](../README.md#qm) Skill Pack import or [any other Agent Skills-compatible harness](../README.md#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the README quick-start. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 65 skills that don't call GBrain, across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
+On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse` to pick specific harnesses. For Hermes profile targeting, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](../README.md#qm) Skill Pack import or [any other Agent Skills-compatible harness](../README.md#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the README quick-start. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 82 standalone-eligible skills (67 with no GBrain dependency and 15 brain-optional) across all sets. To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
-**Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 64 brain-backed skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
+**Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 47 brain-required skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
 
 To see every file the installer would change before it changes anything:
 
@@ -55,7 +55,7 @@ When it finishes, the installer writes two files: `~/.gskills/install-receipt.js
 gskills status
 ```
 
-It prints the release it was installed from (or the checkout's commit when it wasn't installed from a release, or that neither is recorded), the gskills folder, the level, how many skills are installed, for each harness whether gskills' hooks are wired, and a line about your own skills: how many are saved by `gskills mine`, not saved yet or held back. A wired Codex hook is present; use Codex’s `/hooks` to check or grant approval.
+It prints the release it was installed from (or the checkout's commit when it wasn't installed from a release, or that neither is recorded), the gskills folder, the level, how many skills are installed, for each harness whether gskills' hooks are wired, a credential readiness summary for installed skills that declare `credentials:` (see [Credentials and skill frontmatter](credentials.md)), and a line about your own skills: how many are saved by `gskills mine`, not saved yet or held back. A wired Codex hook is present; use Codex’s `/hooks` to check or grant approval.
 
 ```bash
 gskills doctor

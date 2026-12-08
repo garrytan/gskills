@@ -68,7 +68,7 @@ import * as resolverIndexFormat from '@gskills/core/resolver/index-format';
 import * as resolverTokenize from '@gskills/core/resolver/tokenize';
 import * as resolverFsutil from '@gskills/core/resolver/fsutil';
 import * as resolverAll from '@gskills/core/resolver';
-import { __setPickerTransportForTests, __setEmbedTransportForTests, __setVectorFloorForTests, __setBudgetLedgerStageHookForTests, sessionGcSettled, PickerHttpError as TestingPickerHttpError } from '@gskills/core/testing';
+import { __setPickerTransportForTests, __setEmbedTransportForTests, __setVectorFloorForTests, __setBudgetLedgerStageHookForTests, sessionGcSettled, PickerHttpError as TestingPickerHttpError, runCredentialProviderContractTests } from '@gskills/core/testing';
 ` : '';
     const packedChecks = isPacked ? `
 assert.equal(typeof resolverConfig.routerSettings, 'function');
@@ -88,6 +88,17 @@ assert.equal(typeof __setEmbedTransportForTests, 'function');
 assert.equal(typeof __setVectorFloorForTests, 'function');
 assert.equal(typeof __setBudgetLedgerStageHookForTests, 'function');
 assert.equal(typeof sessionGcSettled, 'function');
+assert.equal(typeof runCredentialProviderContractTests, 'function');
+const contractRes = await runCredentialProviderContractTests((scenario) => {
+  const env = {};
+  for (const [p, v] of Object.entries(scenario.configured)) if (scenario.envVarByProvider[p]) env[scenario.envVarByProvider[p]] = v;
+  for (const [p, v] of Object.entries(scenario.blank ?? {})) if (scenario.envVarByProvider[p]) env[scenario.envVarByProvider[p]] = v;
+  const accountByEnvVar = Object.fromEntries(Object.entries(scenario.accountByProvider ?? {}).map(
+    ([provider, account]) => [scenario.envVarByProvider[provider], account],
+  ));
+  return new EnvCredentialProvider({ env, accountByEnvVar });
+});
+assert.equal(contractRes.providerName, 'env');
 assert.equal(typeof resolverAll.createBudgetLedger, 'function');
 assert.equal('__setBudgetLedgerStageHookForTests' in resolverAll, false);
 assert.equal(PickerHttpError, RouterPickerHttpError);
@@ -115,6 +126,8 @@ import { isSkillResolverCommand } from ${spec('hooks')};
 import { assessSkillSafetyDiff, serializeOptMemoryRecord } from ${spec('safety')};
 import { readJsonSource } from ${spec('packs')};
 import { readSurfaced } from ${spec('dormancy')};
+import { EnvCredentialProvider, GBrainCliCredentialProvider } from ${spec('credentials')};
+import { loadBoundedYaml, parseSkillDoc } from ${spec('yaml')};
 ${packedImports}
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
@@ -133,6 +146,14 @@ assert.ok(!serializeOptMemoryRecord({
 }).endsWith('\\n'));
 assert.ok(isSkillResolverCommand('GSKILLS_HOOK_LANE=skill-resolver gskills hook user-prompt'));
 assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length);
+const parsedDoc = parseSkillDoc(['---', 'name: cred-smoke', 'description: Standalone credential check.', 'mutating: false', 'env:', '  - EXA_API_KEY', 'credentials:', '  - provider: exa', '    kind: api_key', '    scopes: [search:read]', '    mutating: false', '    offline_capable: true', '    via: direct', '    env_fallback: EXA_API_KEY', '---', 'Body'].join(String.fromCharCode(10)));
+assert.equal(parsedDoc.credentials?.length, 1);
+assert.equal(loadBoundedYaml('ok: true').ok, true);
+const envCredReport = await new EnvCredentialProvider({ env: { EXA_API_KEY: 'smoke-val' } }).checkReadiness(parsedDoc.credentials);
+assert.equal(envCredReport.readiness, 'ready');
+assert.equal(JSON.stringify(envCredReport).includes('smoke-val'), false);
+const unavailableCli = await new GBrainCliCredentialProvider({ gbrainBin: 'nonexistent-gbrain-bin-smoke' }).checkReadiness(parsedDoc.credentials);
+assert.equal(unavailableCli.readiness, 'backend_unavailable');
 ${packedChecks}
 if (!compiled) {
   const receipt = await buildSkillIndexOffThread({ catalog: 'books', fromJson: JSON.stringify(skills), fromJsonStdin: true }, {runtime});

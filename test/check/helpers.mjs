@@ -18,7 +18,8 @@ export function tree(files) {
 export const CONTRACT = JSON.stringify({ name: "gskills", requires: { gbrain: { floor: "first stable release with the needed change", version: "0.60.761.0", tag: "v0.60.761.0", channel: "pre-release", includes: ["https://github.com/garrytan/gbrain/pull/10008"] } } });
 
 export function skill(name, extra = "", body = "# Demo\n\nSays hello.\n") {
-  return "---\nname: " + name + "\ndescription: Says hello to the user in a friendly way.\ntriggers:\n  - \"say hello\"\n" + extra + "---\n\n" + body;
+  const mut = /(?:^|\n)mutating\s*:/.test(extra) ? "" : "mutating: false\n";
+  return "---\nname: " + name + "\ndescription: Says hello to the user in a friendly way.\ntriggers: [\"say hello\"]\n" + mut + extra + "---\n\n" + body;
 }
 
 export function run(files, rule, options = {}) {

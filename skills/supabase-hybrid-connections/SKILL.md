@@ -21,6 +21,17 @@ tools:
   - read
 mutating: true
 proactive: on-request
+credentials:
+  - provider: supabase_postgres
+    kind: api_key
+    scopes:
+      - db:inspect
+    mutating: false
+    offline_capable: false
+    via: direct
+    env_fallback:
+      - DATABASE_URL
+      - GBRAIN_DIRECT_DATABASE_URL
 ---
 
 # Supabase hybrid connections

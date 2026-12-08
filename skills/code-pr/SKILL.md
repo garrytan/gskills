@@ -23,6 +23,18 @@ tools:
 mutating: true
 proactive: on-request
 env: []
+credentials:
+  - provider: github
+    kind: bearer
+    scopes:
+      - repo:write
+    mutating: true
+    offline_capable: false
+    optional: true
+    via: cli_auth
+    env_fallback:
+      - GH_TOKEN
+      - GITHUB_TOKEN
 ---
 
 # Pull requests that are easy to say yes to

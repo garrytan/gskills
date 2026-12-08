@@ -25,6 +25,8 @@ import { RANKER_ID, RANKER_VERSION } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
 
 export { startLaneWorker } from './lane-worker.js';
+export { shouldDeliverHermesPins, HERMES_PIN_EPOCH_MAX, type HermesPinEpochDecision } from './session.js';
+export { HOOK_FIELD_CAP, readHookFields } from './hook-input.js';
 
 export const LANE_DEADLINE_MS = WARM_DEADLINE_MS;
 /** Added to the picker's wait when the lane may call it: delivery, the commit and the exit after the reply. */
@@ -32,7 +34,39 @@ export const LANE_ROUTER_MARGIN_MS = 150;
 export const LANE_WORKER_START_MS = 250;
 export const LANE_STDIN_CAP_BYTES = 256 * 1024;
 /** The fields a Hermes pre_llm_call turn is read for, in one streaming pass over a history of any size. */
-export const HERMES_HOOK_FIELDS = { strings: ['session_id', 'cwd', 'extra.user_message', 'extra.sender_id'], counts: ['extra.conversation_history'], flags: ['extra.is_first_turn'] };
+export const HERMES_HOOK_FIELDS = {
+  strings: ['session_id', 'cwd', 'profile', 'extra.user_message', 'extra.sender_id', 'extra.parent_session_id', 'extra.platform', 'extra.kanban_task_id', 'extra.status'],
+  counts: ['extra.conversation_history'],
+  flags: ['extra.is_first_turn'],
+};
+
+export interface ParsedLaneEvent {
+  prompt: string;
+  sessionId?: unknown;
+  cwd?: unknown;
+  source?: unknown;
+  history?: number;
+  firstTurn?: boolean;
+  senderId?: string;
+  profile?: string;
+  parentSessionId?: string;
+  platform?: string;
+  kanbanTaskId?: string;
+  status?: string;
+}
+
+/** Decode the context payload emitted by a skill-resolver lane hook line for any supported harness. */
+export function decodeLaneOutput(harness: LaneHarness, line: string): string {
+  try {
+    const doc = JSON.parse(line) as Record<string, unknown>;
+    if (!doc || typeof doc !== 'object') return '';
+    if (harness === 'hermes') return typeof doc.context === 'string' ? doc.context : '';
+    const hs = doc.hookSpecificOutput as Record<string, unknown> | undefined;
+    return typeof hs?.additionalContext === 'string' ? hs.additionalContext : '';
+  } catch {
+    return '';
+  }
+}
 const SPAWN_INTERVAL_MS = 60_000;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
 const COMMIT_RESERVE_MS = 10;
@@ -98,7 +132,19 @@ const LANE_IO: Record<LaneHarness, HarnessIo> = {
     read: async (stdin) => {
       const source = stdin ?? process.stdin;
       const f = await readHookFields(source, HERMES_HOOK_FIELDS, HOOK_FIELD_CAP);
-      return f && { prompt: f.strings['extra.user_message'] ?? '', sessionId: f.strings.session_id, cwd: f.strings.cwd, history: f.counts['extra.conversation_history'], firstTurn: f.flags['extra.is_first_turn'], senderId: f.strings['extra.sender_id'] ?? '' };
+      return f && {
+        prompt: f.strings['extra.user_message'] ?? '',
+        sessionId: f.strings.session_id,
+        cwd: f.strings.cwd,
+        history: f.counts['extra.conversation_history'],
+        firstTurn: f.flags['extra.is_first_turn'],
+        senderId: f.strings['extra.sender_id'] ?? '',
+        profile: f.strings.profile,
+        parentSessionId: f.strings['extra.parent_session_id'],
+        platform: f.strings['extra.platform'],
+        kanbanTaskId: f.strings['extra.kanban_task_id'],
+        status: f.strings['extra.status'],
+      };
     },
     render: (block) => JSON.stringify({ context: block }),
   },
@@ -118,6 +164,8 @@ async function scheduleBuild(home: string, catalog: string, args: string[], spaw
 
 export interface LaneIo {
   stdin?: NodeJS.ReadableStream & { isTTY?: boolean };
+  /** Pre-parsed hook event for single-pass dispatchers (avoids re-reading or re-serializing stdin). */
+  event?: ParsedLaneEvent;
   /** Resolves once the text was handed to stdout. */
   write?: (s: string) => Promise<void>;
   exit?: (code: number) => void;
@@ -206,7 +254,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   let turnSettings: LaneTurnSettings;
   try { turnSettings = laneTurnSettings(settings.section, harness); } catch { return { outcome: 'error', code: 'skill_resolver_config_invalid' }; }
 
-  const hookEvent = await LANE_IO[harness].read(io.stdin);
+  const hookEvent = io.event ?? (await LANE_IO[harness].read(io.stdin));
   ctl.inputRead();
   if (!hookEvent) return { outcome: 'error', code: 'skill_resolve_no_input' };
   const cwd = io.cwd ?? env.GBRAIN_HOOK_CWD ?? (typeof hookEvent.cwd === 'string' ? hookEvent.cwd : process.cwd());
@@ -285,7 +333,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     const gc = { files: LANE_GC_FILES, until: performance.now() + turnLeft() - GC_RESERVE_MS };
     await commitSessionAsync(home, posted.pending.key, { ...posted.pending.delta, ...(hookEvent.history !== undefined ? { history: hookEvent.history } : {}) }, ctl.commit, gc);
   }
-  if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
+  if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness, undefined, harness === 'hermes' && io.runtime.hermesActivationObservable !== undefined ? { observable: io.runtime.hermesActivationObservable } : undefined).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
   return { outcome, catalogs, router: routerLog, vectors };
 }
 

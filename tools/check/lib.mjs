@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { execFileSync } from "node:child_process";
+import { extractFrontmatter } from "../../lib/core/yaml.js";
 
 export const SKIP_DIRS = new Set([".git", "node_modules"]);
 
@@ -44,48 +45,32 @@ export function lineOf(text, index) {
   return n;
 }
 
-// Minimal YAML frontmatter reader for SKILL.md files: scalars, quoted scalars,
-// block scalars (| and >) and lists of scalars. Anything else is reported as unsupported.
+// Bounded YAML frontmatter reader backed by @gskills/core's bounded YAML parser
+// (64 KiB cap, depth <= 8, aliases rejected). Supports scalars, block scalars,
+// lists, and nested mappings such as credentials[].
 export function parseFrontmatter(text) {
-  if (!text.startsWith("---\n") && !text.startsWith("---\r\n")) return { error: "the file does not start with a --- line", line: 1 };
   const lines = text.split(/\r?\n/);
+  if (!/^---[ \t]*$/.test(lines[0] || "")) return { error: "the file does not start with a --- line", line: 1 };
   let end = -1;
-  for (let i = 1; i < lines.length; i++) if (lines[i] === "---") { end = i; break; }
+  for (let i = 1; i < lines.length; i++) if (/^---[ \t]*$/.test(lines[i])) { end = i; break; }
   if (end < 0) return { error: "the frontmatter has no closing --- line", line: 1 };
-  const data = {}, lineOfKey = {};
-  let i = 1;
-  const unquote = (v) => {
-    v = v.trim();
-    if (v.startsWith('"')) { try { return JSON.parse(v); } catch { return { bad: true }; } }
-    if (v.startsWith("'")) { if (!v.endsWith("'") || v.length < 2) return { bad: true }; return v.slice(1, -1).replace(/''/g, "'"); }
-    return v.replace(/\s+#.*$/, "");
-  };
-  while (i < end) {
-    const line = lines[i];
-    if (!line.trim() || line.trimStart().startsWith("#")) { i++; continue; }
-    const m = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/.exec(line);
-    if (!m) return { error: "line is not a top-level key: value pair", line: i + 1 };
-    const key = m[1], rest = (m[2] ?? "").trim();
-    lineOfKey[key] = i + 1;
-    i++;
-    if (rest === "|" || rest === ">" || rest === "|-" || rest === ">-") {
-      const body = [];
-      while (i < end && (lines[i].startsWith(" ") || !lines[i].trim())) { body.push(lines[i].trim()); i++; }
-      data[key] = rest.startsWith("|") ? body.join("\n").trim() : body.join(" ").replace(/\s+/g, " ").trim();
-    } else if (rest === "") {
-      const items = [];
-      while (i < end && /^\s+-\s/.test(lines[i])) { const v = unquote(lines[i].replace(/^\s+-\s/, "")); if (typeof v === "object") return { error: "a list item has broken quoting", line: i + 1 }; items.push(v); i++; }
-      while (i < end && lines[i].startsWith(" ") && lines[i].trim()) i++;
-      data[key] = items.length ? items : null;
-    } else if (rest.startsWith("[")) {
-      if (!rest.endsWith("]")) return { error: "an inline list is not closed", line: i };
-      data[key] = rest.slice(1, -1).split(",").map((s) => unquote(s)).filter((s) => s !== "");
-    } else {
-      const v = unquote(rest);
-      if (typeof v === "object") return { error: "a value has broken quoting", line: i };
-      data[key] = v;
-    }
+
+  const lineOfKey = {};
+  for (let i = 1; i < end; i++) {
+    const m = /^([A-Za-z_][A-Za-z0-9_-]*):/.exec(lines[i]);
+    if (m) lineOfKey[m[1]] = i + 1;
   }
+
+  const extracted = extractFrontmatter(text);
+  if (extracted.error) {
+    const markLine = extracted.error.mark?.line;
+    const line = typeof markLine === "number" ? markLine + 2 : 1;
+    return { error: extracted.error.reason || extracted.error.message, line };
+  }
+  if (!extracted.data) return { error: "frontmatter must be a YAML mapping", line: 1 };
+
+  const data = { ...extracted.data };
+  if (typeof data.description === "string") data.description = data.description.trim();
   return { data, lineOfKey, endLine: end + 1 };
 }
 

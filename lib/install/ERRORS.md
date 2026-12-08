@@ -29,6 +29,21 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install journal, so their fixes never point at `install.mjs --resume` or `--rollback`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
 
+## Exit codes for skill scripts
+
+Skill CLI scripts built on [lib/skill-cli.mjs](../skill-cli.mjs) use one uniform exit-code contract, separate from runtime errors and findings, and emit structured error JSON strictly on `stderr` (with zero success payload on `stdout`):
+
+| Exit | Outcome | What it means |
+| --- | --- | --- |
+| 0 | clean | Command succeeded and all requested checks passed. |
+| 1 | runtime | Runtime, I/O, network, subprocess timeout/overflow, or unexpected internal error (writes a scrubbed trace under `~/.gskills/traces/`). |
+| 2 | usage | CLI usage error, input/spec schema validation error, or destination-exists no-clobber refusal (`GSKILLS_<PREFIX>_DEST_EXISTS` without `--force`). |
+| 3 | warnings | Completed with advisory warnings (findings below `--fail-on`, stale baseline `rules_version`, or downgraded unverified check). |
+| 4 | unavailable | Requested capability unavailable (missing or too-old host binary, unverified required tie-out, or insufficient source coverage). |
+| 5 | findings | Security or audit findings met or exceeded the active `--fail-on` threshold. |
+
+Surface-specific carve-outs kept for backward compatibility: installer commands use exit `3` for partial/conflict states such as `GSKILLS_GUARD_PARTIAL` (`lib/install/errors.mjs`), `gskills follow` uses exit `4` for partial and `5` for refused (table above), and `browser-use/scripts/run-task.mjs` uses exit `4` when `--yes` confirmation is required.
+
 Every install writes a journal to `~/.gskills/install-journal.json` before it changes anything. `install.mjs --resume` finishes an install that stopped, and `install.mjs --rollback` (or `gskills rollback`) restores every file the install changed.
 
 | Code | Exit | Changes made | Safe retries |
@@ -128,6 +143,14 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_PATH_TAKEN | 5 | none | 0 |
 | GSKILLS_FOLLOW_INCOMPLETE | 8 | partial | 0 |
 | GSKILLS_FOLLOW_NOW_REFUSED | 5 | complete | 0 |
+| GSKILLS_HERMES_CONFIG_REFUSED | 1 | none | 0 |
+| GSKILLS_HERMES_CONFIG_UNSUPPORTED | 1 | none | 0 |
+| GSKILLS_HERMES_CONFIG_MANAGED | 1 | none | 0 |
+| GSKILLS_HERMES_CONFIG_CONFLICT | 1 | none | 3 |
+| GSKILLS_HERMES_LOCK_BUSY | 1 | none | 3 |
+| GSKILLS_HERMES_ALLOWLIST_REFUSED | 1 | none | 0 |
+| GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT | 1 | partial | 0 |
+| GSKILLS_DOCTOR_HERMES | 1 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
@@ -194,6 +217,38 @@ Grok Build or Muse Code already has a `gsk` plugin installed from another source
 GBrain refused one of the level's pinned skills, usually because its catalog has not been built yet. Run `gskills level <n>` again after `gbrain setup <harness> --skill-loading resolve`.
 
 On OpenClaw the pins go into each agent's catalog with `gbrain skills pin add <skill> --catalog openclaw-<agent> --class owner` (with `--brief` for the session-start skills), after the install has refreshed GBrain's index, and a failure there can leave some agents pinned and others not. gskills records each pin as it lands, so `install.mjs --resume`, or the same `gskills level <n>` again, picks up where it stopped. A pin also stops at GBrain's limit of 64 per catalog: take out a pin you no longer need, then run it again.
+
+## gskills_hermes_config_refused
+
+gskills could not safely read or write Hermes Agent's `config.yaml` (for example, malformed YAML, symlinked config file, size over 1 MiB, or filesystem permission error). Fix the file permissions or YAML syntax, then re-run `install.mjs --harness hermes`.
+
+## gskills_hermes_config_unsupported
+
+Hermes Agent's `config.yaml` uses a YAML structure around `skills.external_dirs` or `hooks:` (such as inline flow collections or anchored aliases inside the mutated subtree) that gskills will not rewrite automatically to avoid losing formatting or semantics. Run `install.mjs --harness hermes --config-plan` to print the YAML snippet and apply it by hand.
+
+## gskills_hermes_config_managed
+
+Hermes Agent is declaratively managed (`HERMES_MANAGED` is set, `<hermesHome>/.managed` exists, or `HERMES_MANAGED_DIR` / `/etc/hermes/config.yaml` locks `skills.external_dirs` or `hooks`). Nothing was changed. Run `install.mjs --harness hermes --config-plan` to print the snippet for your declarative config.
+
+## gskills_hermes_config_conflict
+
+Hermes Agent's `config.yaml` changed concurrently while gskills was preparing its update, even after bounded compare-and-swap retries. Wait for other Hermes config writers to finish and retry the command.
+
+## gskills_hermes_lock_busy
+
+gskills could not acquire the POSIX lock on Hermes Agent's `shell-hooks-allowlist.json.lock` within its timeout window because another Hermes or installer process held the lock. Retry once the other command finishes.
+
+## gskills_hermes_allowlist_refused
+
+Hermes Agent's `shell-hooks-allowlist.json` is a symbolic link, exceeds 1 MiB, contains invalid JSON, or does not contain a JSON object with an `approvals` array. Inspect and repair the file, then retry.
+
+## gskills_hermes_gbrain_hook_conflict
+
+GBrain is linked to this Hermes profile, and `config.yaml` already contains a top-level `hooks:` section outside `# gbrain:turn-rule:begin` / `# gbrain:turn-rule:end` that gskills does not own. GBrain refuses to overwrite user-owned top-level `hooks:` blocks. Merge or remove the conflicting top-level `hooks:` entries (or install with `--no-hooks`), then retry.
+
+## gskills_doctor_hermes
+
+Passive `gskills doctor` checks found an issue in the installed Hermes Agent configuration (such as a missing `skills.external_dirs` entry, missing or unapproved gskills hook in standalone mode, unreadable config or allowlist, or pending deferred cleanup). `gskills doctor` changed nothing; follow the printed fix command.
 
 ## gskills_hooks_failed
 

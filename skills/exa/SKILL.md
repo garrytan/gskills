@@ -23,6 +23,15 @@ writes_pages: false
 env:
   - EXA_API_KEY
 proactive: on-request
+credentials:
+  - provider: exa
+    kind: api_key
+    scopes:
+      - search:read
+    mutating: false
+    offline_capable: true
+    via: direct
+    env_fallback: EXA_API_KEY
 ---
 
 # Exa: public web search and page text

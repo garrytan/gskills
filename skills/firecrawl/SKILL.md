@@ -24,6 +24,15 @@ writes_pages: false
 env:
   - FIRECRAWL_API_KEY
 proactive: on-request
+credentials:
+  - provider: firecrawl
+    kind: api_key
+    scopes:
+      - scrape:read
+    mutating: false
+    offline_capable: true
+    via: direct
+    env_fallback: FIRECRAWL_API_KEY
 ---
 
 # Firecrawl: rendered web scraping, site mapping, and extraction

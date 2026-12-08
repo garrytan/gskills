@@ -34,10 +34,13 @@ export interface SurfacedRecordV2 {
   harnesses: Record<string, Span & { activation_observable: boolean }>;
   skills: Record<string, SurfacedSkillEntryV2>;
 }
+export interface NoteSurfacedOptions {
+  observable?: boolean;
+}
 export interface DormancyRecorder {
   readSync(home: string): SurfacedRecordV2 | null;
   read(home: string): Promise<SurfacedRecordV2 | null>;
-  noteSurfaced(home: string, names: readonly string[], harness: string, now?: Date): Promise<boolean>;
+  noteSurfaced(home: string, names: readonly string[], harness: string, now?: Date, opts?: NoteSurfacedOptions): Promise<boolean>;
   noteActivated(home: string, id: string, harness: string, now?: Date): Promise<boolean>;
 }
 
@@ -47,7 +50,7 @@ const day = (s: unknown): s is string => {
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
 };
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const observable = (h: string) => h === 'claude-code' || h === 'openclaw';
+export const observable = (h: string) => h === 'claude-code' || h === 'openclaw' || h === 'hermes';
 const canonical = (s: string) => s.replace(/^gsk:/, '');
 const validId = (s: string) => !!s && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
 const empty = (since: string): SurfacedRecordV2 => ({
@@ -82,7 +85,7 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
     const v2 = !side && doc.skill_surfaced === 2;
     let skipped = false;
     const rawHarnesses = Object.entries(doc.harnesses);
-    const parsedHarnesses: Array<[string, { since: string; last: string }]> = [];
+    const parsedHarnesses: Array<[string, { since: string; last: string; obs?: boolean }]> = [];
     for (const [h, span] of rawHarnesses) {
       if (
         !validId(h) ||
@@ -95,7 +98,12 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
         skipped = true;
         continue;
       }
-      parsedHarnesses.push([h, { since: span.since, last: span.last }]);
+      const obs = v2
+        ? (span.activation_observable as boolean)
+        : typeof span.observable === 'boolean'
+          ? (span.observable as boolean)
+          : undefined;
+      parsedHarnesses.push([h, { since: span.since, last: span.last, obs }]);
     }
     if (rawHarnesses.length > 0 && parsedHarnesses.length === 0) throw new Error('Invalid dormancy harness entry');
     const rawSkills = Object.entries(doc.skills);
@@ -145,10 +153,20 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
     if (doc.since < rec.since) rec.since = doc.since;
     for (const [h, span] of parsedHarnesses) {
       const prev = rec.harnesses[h];
+      const isObs =
+        h === 'hermes'
+          ? side
+            ? true
+            : prev?.activation_observable === true
+              ? true
+              : span.obs !== undefined
+                ? span.obs
+                : observable(h)
+          : observable(h);
       rec.harnesses[h] = {
         since: prev && prev.since < span.since ? prev.since : span.since,
         last: prev && prev.last > span.last ? prev.last : span.last,
-        activation_observable: observable(h),
+        activation_observable: isObs,
       };
     }
     for (const [id, parsed] of parsedSkills) {
@@ -250,7 +268,11 @@ function projection(rec: SurfacedRecordV2, activation: boolean) {
   const harnesses = Object.fromEntries(
     Object.entries(rec.harnesses).map(([id, s]) => [
       id,
-      { since: s.since, last: s.last, ...(activation ? { observable: s.activation_observable } : {}) },
+      {
+        since: s.since,
+        last: s.last,
+        ...(activation ? { observable: s.activation_observable } : id === 'hermes' && s.activation_observable === false ? { observable: false } : {}),
+      },
     ]),
   );
   return { ...(activation ? { skill_activated: 1 } : { skill_surfaced: 1 }), since: rec.since, harnesses, skills };
@@ -263,7 +285,7 @@ export function readSurfaced(home: string): SurfacedRecord | null {
     return null;
   }
 }
-async function note(home: string, names: readonly string[], harness: string, now: Date, activation: boolean) {
+async function note(home: string, names: readonly string[], harness: string, now: Date, activation: boolean, obsOverride?: boolean) {
   if (!validId(harness) || (activation && !observable(harness))) return false;
   const today = utcDay(now),
     p = join(home, SURFACED_FILE),
@@ -311,11 +333,12 @@ async function note(home: string, names: readonly string[], harness: string, now
       return false;
     }
     const span = rec.harnesses[harness];
-    let changed = span?.last !== today;
+    const targetObs = activation ? observable(harness) : harness === 'hermes' && obsOverride !== undefined ? obsOverride : observable(harness);
+    let changed = span?.last !== today || (harness === 'hermes' && span?.activation_observable !== targetObs);
     rec.harnesses[harness] = {
       since: span?.since ?? today,
       last: span && span.last > today ? span.last : today,
-      activation_observable: observable(harness),
+      activation_observable: targetObs,
     };
     for (const raw of names) {
       const id = canonical(raw);
@@ -343,8 +366,8 @@ async function note(home: string, names: readonly string[], harness: string, now
     await unlink(lock).catch(() => {});
   }
 }
-export const noteSurfaced = (home: string, names: readonly string[], harness: string, now = new Date()) =>
-  note(home, names, harness, now, false);
+export const noteSurfaced = (home: string, names: readonly string[], harness: string, now = new Date(), opts?: NoteSurfacedOptions) =>
+  note(home, names, harness, now, false, opts?.observable);
 export const noteActivated = (home: string, id: string, harness: string, now = new Date()) =>
   note(home, [id], harness, now, true);
 export const dormancyRecorder: DormancyRecorder = { readSync, read, noteSurfaced, noteActivated };

@@ -24,6 +24,34 @@ env:
   - ASSEMBLYAI_API_KEY
   - DEEPGRAM_API_KEY
   - GROQ_API_KEY
+credentials:
+  - provider: assemblyai
+    kind: api_key
+    scopes:
+      - audio:transcribe
+    mutating: false
+    offline_capable: true
+    via: direct
+    any_of_group: transcription
+    env_fallback: ASSEMBLYAI_API_KEY
+  - provider: deepgram
+    kind: api_key
+    scopes:
+      - audio:transcribe
+    mutating: false
+    offline_capable: true
+    via: direct
+    any_of_group: transcription
+    env_fallback: DEEPGRAM_API_KEY
+  - provider: groq
+    kind: api_key
+    scopes:
+      - audio:transcribe
+    mutating: false
+    offline_capable: true
+    via: direct
+    any_of_group: transcription
+    env_fallback: GROQ_API_KEY
 ---
 
 # Transcribe a recording
