@@ -290,6 +290,21 @@ describe('OpenClaw gskills mine add --local-only unlock, zero symlinks, and disc
     expect(adoptUnsafe.status).toBe(6);
     expect(adoptUnsafe.body.data.blocked.length).toBe(1);
     expect(fs.existsSync(path.join(paths.skills, 'unsafe-synthetic-skill'))).toBe(false);
+
+    // Staging workshop-skills draft must NOT be adopted by bulk --all, only when explicitly named!
+    const workshopDir = path.join(ocWorkspace, 'workshop-skills', 'draft-workshop-helper');
+    fs.mkdirSync(workshopDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(workshopDir, 'SKILL.md'),
+      '---\nname: draft-workshop-helper\ndescription: Draft workshop helper.\n---\n\n# Draft Workshop Helper\n',
+    );
+    const bulkAdopt = gskillsJson(['sync', 'adopt-discovered', '--all'], env);
+    // Unsafe candidate may fail or be skipped, but draft-workshop-helper MUST NOT be adopted by --all
+    expect(fs.existsSync(path.join(paths.skills, 'draft-workshop-helper'))).toBe(false);
+    // Explicit named adoption DOES adopt it cleanly
+    const namedDraft = gskillsJson(['sync', 'adopt-discovered', 'draft-workshop-helper'], env);
+    expect(namedDraft.status, namedDraft.out).toBe(0);
+    expect(fs.existsSync(path.join(paths.skills, 'draft-workshop-helper', 'SKILL.md'))).toBe(true);
   });
 });
 
@@ -335,6 +350,27 @@ describe('OpenClaw stale host-roots auto-healing and mine host refresh --rebind'
     const refusedOther = autoHealHostRoots(paths, otherEnv, readJsonUtil(paths.state));
     expect(refusedOther.healed).toBe(false);
     expect(refusedOther.setup_mismatch).toBe(true);
+
+    // 2b. Even if old state_dir is deleted AND unrelated config mentions paths.skills in a non-extraDirs field, autoHealHostRoots still refuses!
+    fs.writeFileSync(otherCfg, JSON.stringify({
+      notes: 'unrelated mention of ' + paths.skills,
+      skills: { load: { extraDirs: [] } },
+      agents: { list: [{ id: 'other', workspace: otherWs }] },
+    }) + '\n');
+    const stWithDeletedOld = {
+      ...readJsonUtil(paths.state),
+      harnesses: {
+        ...readJsonUtil(paths.state).harnesses,
+        openclaw: {
+          ...readJsonUtil(paths.state).harnesses.openclaw,
+          state_dir: path.join(root, 'deleted-old-openclaw-state'),
+          config_path: path.join(root, 'deleted-old-openclaw-state', 'openclaw.json'),
+        },
+      },
+    };
+    const refusedDeleted = autoHealHostRoots(paths, otherEnv, stWithDeletedOld);
+    expect(refusedDeleted.healed).toBe(false);
+    expect(refusedDeleted.setup_mismatch).toBe(true);
 
     // 3. Explicit gskills mine host refresh --rebind updates state.harnesses.openclaw cleanly!
     const rebindRes = gskillsJson(['mine', 'host', 'refresh', '--rebind'], otherEnv);

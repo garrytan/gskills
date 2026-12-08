@@ -403,4 +403,67 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     // Unrelated user hook mtime untouched!
     expect(updated.approvals[1].script_mtime_at_approval).toBe(2.0);
   });
+
+  test('backend switching retains failed prior triggers in residual_backends and release-train uses lightweight manifest blob tags', () => {
+    const root = testDir('sched-residual');
+    const env = makeStandaloneHarnessEnv(root);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.gskills, { recursive: true });
+    let crontabBody = '';
+    let failCronWrite = false;
+    const fakeRunner = (cmd, args, opts) => {
+      if (cmd === 'crontab') {
+        if (args[0] === '-l') return crontabBody ? { status: 0, stdout: crontabBody, stderr: '', error: null } : { status: 1, stdout: '', stderr: 'no crontab', error: null };
+        if (args[0] === '-') {
+          if (failCronWrite) return { status: 1, stdout: '', stderr: 'crontab permission denied', error: null };
+          crontabBody = opts?.input ?? '';
+          return { status: 0, stdout: '', stderr: '', error: null };
+        }
+      }
+      if (cmd === 'systemctl') return { status: 0, stdout: 'enabled\n', stderr: '', error: null };
+      if (cmd === 'loginctl') return { status: 0, stdout: 'Linger=yes\n', stderr: '', error: null };
+      return { status: 1, stdout: '', stderr: 'not found', error: null };
+    };
+    const fakeEnv = { ...env, PATH: '/usr/bin:/bin' };
+    // Put stub executables on a temp binDir so hasBin succeeds
+    const binDir = path.join(root, 'fake-bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    for (const b of ['crontab', 'systemctl', 'loginctl']) {
+      const fp = path.join(binDir, b);
+      fs.writeFileSync(fp, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    }
+    const stubEnv = { ...fakeEnv, PATH: binDir + ':' + fakeEnv.PATH };
+
+    // 1. Install cron backend cleanly
+    const cRes = installSchedule(paths, stubEnv, { backend: 'cron', platform: 'linux', runner: fakeRunner, force: true });
+    expect(cRes.ok).toBe(true);
+    expect(cRes.backend).toBe('cron');
+    expect(crontabBody).toContain('gskills-sync:');
+
+    // 2. Switch cron -> systemd while crontab removal fails: must preserve residual_backends
+    failCronWrite = true;
+    const sRes = installSchedule(paths, stubEnv, { backend: 'systemd', platform: 'linux', runner: fakeRunner, force: true });
+    expect(sRes.ok).toBe(true);
+    expect(sRes.backend).toBe('systemd');
+    expect(sRes.warning).toContain('cron');
+    const stAfter = readSyncState(paths, stubEnv);
+    expect(stAfter.schedule.residual_backends?.length).toBe(1);
+    expect(stAfter.schedule.residual_backends[0].backend).toBe('cron');
+
+    // 3. removeSchedule must still fail while residual cron removal fails
+    expect(() => removeSchedule(paths, null, stubEnv, { platform: 'linux', runner: fakeRunner })).toThrow(/Could not remove cron/);
+
+    // 4. Once crontab removal succeeds, removeSchedule cleans residual_backends cleanly
+    failCronWrite = false;
+    const rmOk = removeSchedule(paths, null, stubEnv, { platform: 'linux', runner: fakeRunner });
+    expect(rmOk.ok).toBe(true);
+    expect(crontabBody).not.toContain('gskills-sync:');
+    expect(readSyncState(paths, stubEnv).schedule.residual_backends).toBeUndefined();
+
+    // 5. release-train.yml must publish lightweight manifest blob tags (never annotated -a)
+    const wf = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'release-train.yml'), 'utf8');
+    expect(wf).not.toContain('git tag -a "manifest/');
+    expect(wf).toContain('git tag "manifest/$NEXT_TAG" "$BLOB_SHA"');
+    expect(wf).toContain('cat-file", "blob"');
+  });
 });

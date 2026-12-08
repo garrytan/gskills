@@ -6,9 +6,10 @@ import {
   CONTEXT_MAX_BYTES,
   escapeUntrustedToken,
   redactText,
+  screenDirForSecrets,
   wrapUntrustedDiff,
 } from '../../lib/install/sync-context.mjs';
-import { runStage2Dispatch } from '../../lib/install/sync-dispatch.mjs';
+import { resolveDispatchAdapter, runStage2Dispatch } from '../../lib/install/sync-dispatch.mjs';
 import { readSyncState, syncPaths, updateSyncState } from '../../lib/install/sync-state.mjs';
 import { gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
@@ -329,5 +330,50 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     const rCap = gskillsJson(['sync', '--dispatch', '--dispatch-cmd', probeStub], env);
     expect(rCap.body.data.status).toBe('daily_cap_reached');
     expect(fs.existsSync(probeFile)).toBe(false);
+
+    // Privacy scan fails closed on over-budget files and symlinks (never treats unscanned files as clean)
+    const privDir = path.join(root, 'priv-fail-closed');
+    fs.mkdirSync(privDir, { recursive: true });
+    fs.writeFileSync(path.join(privDir, 'big.txt'), 'a'.repeat(512));
+    const overBudget = screenDirForSecrets(privDir, 128);
+    expect(overBudget.clean).toBe(false);
+    expect(overBudget.incomplete).toBe(true);
+    expect(overBudget.findings.some((f) => f.kind === 'privacy_scan_budget_exceeded')).toBe(true);
+
+    const symDir = path.join(root, 'priv-symlink');
+    fs.mkdirSync(symDir, { recursive: true });
+    fs.symlinkSync(path.join(privDir, 'big.txt'), path.join(symDir, 'link.txt'));
+    const symScan = screenDirForSecrets(symDir);
+    expect(symScan.clean).toBe(false);
+    expect(symScan.incomplete).toBe(true);
+
+    // Built-in Claude adapter includes --verbose beside stream-json and clamps perRunUsd to remaining daily allowance
+    const fakeClaudeBin = path.join(root, 'claude-bin');
+    fs.mkdirSync(fakeClaudeBin, { recursive: true });
+    fs.writeFileSync(path.join(fakeClaudeBin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const adapterRes = resolveDispatchAdapter({
+      requested: 'claude',
+      syncConfig: { daily_cap_usd: 0.6 },
+      remainingUsd: 0.2,
+      env: { ...env, PATH: fakeClaudeBin + ':' + env.PATH },
+    });
+    expect(adapterRes.ok).toBe(true);
+    expect(adapterRes.args).toContain('--verbose');
+    const bIdx = adapterRes.args.indexOf('--max-budget-usd');
+    expect(adapterRes.args[bIdx + 1]).toBe('0.20');
+
+    // Persisted sync config --adapter codex is honored by gskills sync --dispatch (not overridden by default 'auto')
+    updateSyncState(paths, env, (s) => {
+      s.config.daily_cap_attempts = 5;
+      s.config.daily_cap_usd = 1.5;
+      s.daily_dispatch = { date: today, attempts: 0, usd: 0 };
+      return s;
+    });
+    expect(gskillsJson(['sync', 'config', '--adapter', 'codex'], env).status).toBe(0);
+    const codexEnv = { ...env, PATH: fakeClaudeBin + ':' + env.PATH };
+    const rPersisted = gskillsJson(['sync', '--dispatch'], codexEnv);
+    // Codex refuses unmetered budget when daily_cap_usd > 0 instead of silently falling back to claude!
+    expect(rPersisted.status).not.toBe(0);
+    expect(rPersisted.out).toContain('Codex CLI does not support a native hard USD budget cap');
   });
 });

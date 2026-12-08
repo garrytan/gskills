@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-train
+  group: release-train-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'dry-run' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -83,7 +83,7 @@ jobs:
             if (!stableVersionTag) { process.stdout.write("true"); process.exit(0); }
             let prevRuntimeDigest = null;
             try {
-              const prevManifestText = execFileSync("git", ["cat-file", "-p", "refs/tags/manifest/" + stableVersionTag], { encoding: "utf8" });
+              const prevManifestText = execFileSync("git", ["cat-file", "blob", "refs/tags/manifest/" + stableVersionTag + "^{blob}"], { encoding: "utf8" });
               prevRuntimeDigest = JSON.parse(prevManifestText)?.runtime_digest ?? null;
             } catch {}
             const nextManifest = buildManifest(dirSource(process.cwd(), { tracked: true }), { commit: head, tag: null, checks: null });
@@ -175,6 +175,9 @@ jobs:
   publish-payload-release:
     name: publish payload-only release
     needs: plan-and-verify
+    concurrency:
+      group: release-train-publish
+      cancel-in-progress: false
     if: >-
       needs.plan-and-verify.outputs.needs_release == 'true' &&
       needs.plan-and-verify.outputs.runtime_changed == 'false' &&
@@ -212,7 +215,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
-          git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
+          git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           if [ "$PROMOTE_STABLE" = "true" ]; then
@@ -223,6 +226,9 @@ jobs:
   publish-runtime-release:
     name: publish runtime-changing release (approval gated)
     needs: plan-and-verify
+    concurrency:
+      group: release-train-publish
+      cancel-in-progress: false
     if: >-
       needs.plan-and-verify.outputs.needs_release == 'true' &&
       needs.plan-and-verify.outputs.runtime_changed == 'true' &&
@@ -261,7 +267,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
-          git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
+          git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           if [ "$PROMOTE_STABLE" = "true" ]; then
