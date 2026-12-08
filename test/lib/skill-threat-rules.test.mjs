@@ -500,4 +500,48 @@ describe("lib/skill-threat-rules.mjs", () => {
     expect(result.findings.length).toBeGreaterThan(0);
     expect(JSON.stringify(result)).not.toContain(value);
   });
+
+  test("an uninspected long line is not a clean scan, even after applying a baseline", () => {
+    const dir = makeDir(root, "wide-input", { "SKILL.md": CLEAN_SKILL_MD, "notes.txt": "a".repeat(1 << 19) });
+    const result = scanSkillDir(dir, { failOn: "critical" });
+    expect(result.partially_scanned_files).toBe(1);
+    expect(result.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+    expect(applyBaseline(result, createBaseline(result)).ok).toBe(false);
+  });
+
+  test("opaque archives and unrecognized media are marked incomplete; matching passive image headers are not", () => {
+    const dir = makeDir(root, "assets", {
+      "SKILL.md": CLEAN_SKILL_MD,
+      "picture.png": Buffer.from("89504e470d0a1a0a00", "hex"),
+      "unknown.png": Buffer.from([1, 0, 2]),
+      "container.zip": Buffer.from([1, 0, 2]),
+    });
+    const result = scanSkillDir(dir);
+    expect(result.partially_scanned_files).toBe(2);
+    expect(result.findings.map((f) => f.file).sort()).toEqual(["container.zip", "unknown.png"]);
+  });
+
+  test("leading BOM is not an embedded control; bidi in data and an internal BOM are flagged", () => {
+    const dir = makeDir(root, "unicode-data", {
+      "SKILL.md": CLEAN_SKILL_MD, "ok.ini": "\ufeffx=1", "direction.ini": "x=\u2067word", "middle.ini": "x=\ufeffword",
+    });
+    const result = scanSkillDir(dir);
+    expect(result.findings.filter((f) => f.rule_id.endsWith("/hidden-unicode")).map((f) => f.file).sort())
+      .toEqual(["direction.ini", "middle.ini"]);
+  });
+
+  test("every distinct credential on one line is masked in metadata even when its finding is disabled", () => {
+    const a = ["FixtureMarkerOne", "ForMaskingOnly"].join("");
+    const b = ["FixtureMarkerTwo", "ForMaskingOnly"].join("");
+    const dir = makeDir(root, "several-markers", {
+      "SKILL.md": CLEAN_SKILL_MD + `\n[A](docs/${a}.md)\n[B](docs/${b}.md)\n`,
+      [`${b}.json`]: JSON.stringify({ password: a, token: b }),
+    });
+    for (const disabledRules of [[], ["sec/env-harvest/hardcoded-secret"]]) {
+      const result = scanSkillDir(dir, { disabledRules });
+      expect(result.findings.filter((f) => f.rule_id.endsWith("/hardcoded-secret"))).toHaveLength(disabledRules.length ? 0 : 2);
+      expect(JSON.stringify(result)).not.toContain(a);
+      expect(JSON.stringify(result)).not.toContain(b);
+    }
+  });
 });

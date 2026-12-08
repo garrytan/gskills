@@ -526,6 +526,22 @@ describe("lib/skill-cli.mjs", () => {
     expect(scrubObject({ ordinary: marker }).ordinary).toBe(marker);
   });
 
+  test("successful JSON follows normal serialization and redacts only selected string values", async () => {
+    const marker = "private-test-value";
+    const shared = { url: "https://example.com/?key=chapter", text: marker };
+    const date = new Date(0);
+    const payload = { a: shared, b: shared, date, input_tokens: 7, password_protected: true };
+    const expected = { ...payload, date: date.toJSON(), a: { ...shared, text: "[REDACTED]" }, b: { ...shared, text: "[REDACTED]" } };
+    const out = makeBufferStream();
+    expect(await runCli({ skill: "demo", argv: ["--json"], stdout: out,
+      secretValues: new Set([marker]), main: () => ({ data: payload }) })).toBe(0);
+    expect(JSON.parse(out.text())).toEqual(expected);
+    expect(payload.a.text).toBe(marker);
+    const plain = makeBufferStream();
+    emitJson(payload, { stdout: plain, secretValues: new Set() });
+    expect(JSON.parse(plain.text())).toEqual(JSON.parse(JSON.stringify(payload)));
+  });
+
   test("human selftest output scrubs configured values from skip reasons", async () => {
     const marker = "private-test-marker";
     const out = makeBufferStream();

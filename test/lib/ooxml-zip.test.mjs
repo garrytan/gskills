@@ -392,4 +392,16 @@ describe("lib/ooxml-zip.mjs", () => {
       }), "OOXML_BROKEN_REL");
     }
   });
+
+  test("relationship paths decode individual URI segments but never encoded separators or dot segments", () => {
+    const check = (target, mode = "") => validateOoxmlPackage(new Map([
+      ["docs/_rels/main.xml.rels", Buffer.from(`<Relationships><Relationship Target="${target}" TargetMode="${mode}"/></Relationships>`)],
+      ["docs/café notes.xml", Buffer.from("<doc/>")],
+    ]), { requiredEntries: [] });
+    expect(check(" caf%C3%A9%20notes.xml#intro ").ok).toBe(true);
+    expectZipError(() => check("caf%C3%A9%20notes.xml", " External "), "OOXML_EXTERNAL_REL");
+    for (const target of ["%2e%2e/notes.xml", "docs%2Fnotes.xml", "%00", "%zz", "%5c"]) {
+      expectZipError(() => check(target), "OOXML_BROKEN_REL");
+    }
+  });
 });
