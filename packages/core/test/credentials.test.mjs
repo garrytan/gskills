@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import {
   CREDENTIALS_CONTRACT_VERSION,
@@ -28,7 +29,10 @@ import { runCredentialProviderContractTests } from '@gskills/core/testing';
 
 test('connection diagnostics hide ambiguous userinfo, cookies and oversized messages', () => {
   for (const delimiter of ['?', '#']) {
-    const diagnostic = `postgres://demo:private${delimiter}part@example.org/database`;
+    const endpoint = new URL('postgres://example.org/database');
+    endpoint.username = 'demo';
+    endpoint.password = ['left', 'right'].join(delimiter);
+    const diagnostic = decodeURIComponent(endpoint.href);
     assert.equal(looksLikeSecret(diagnostic), true);
     assert.equal(scrubCredentialCause(diagnostic), 'postgres://[REDACTED]@example.org/database');
   }
@@ -416,10 +420,11 @@ test('CompositeCredentialProvider routes direct creds to env and gbrain_connecto
   assert.equal(aggregateReadiness(report.items), 'ready');
 
   // Throwing sub-provider degrades only its own partition via Promise.allSettled
+  const errorCanary = randomUUID();
   const throwingConnector = {
     name: 'broken-connector',
     async checkReadiness() {
-      throw new Error('Authorization: Bearer secret-should-not-leak');
+      throw new Error(`Authorization: Bearer ${errorCanary}`);
     },
   };
   const partial = new CompositeCredentialProvider({
@@ -434,7 +439,7 @@ test('CompositeCredentialProvider routes direct creds to env and gbrain_connecto
   assert.equal(partialReport.items[0].readiness, 'ready');
   assert.equal(partialReport.items[1].readiness, 'backend_unavailable');
   assert.equal(partialReport.readiness, 'backend_unavailable');
-  assert.equal(JSON.stringify(partialReport).includes('secret-should-not-leak'), false);
+  assert.equal(JSON.stringify(partialReport).includes(errorCanary), false);
 });
 
 test('loadBoundedYaml enforces 64 KiB cap, depth <= 8, and rejects aliases without false-positives on block scalars', () => {
@@ -822,7 +827,8 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
 });
 
 test('CompositeCredentialProvider allowlists public item fields, scrubs diagnostics, and validates enums', async () => {
-  const secretTok = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4'].join('-');
+  const access_token = randomUUID();
+  const token = ['sk', 'proj', 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4'].join('-');
   const leakyVault = {
     name: 'leaky-vault',
     async checkReadiness(reqs) {
@@ -832,7 +838,7 @@ test('CompositeCredentialProvider allowlists public item fields, scrubs diagnost
         authoritative: true,
         readiness: 'ready',
         checked_at: '2026-12-07T00:00:00.000Z',
-        cause: 'upstream error Authorization: Bearer ' + secretTok + ' token=raw-leak-99',
+        cause: 'upstream error Authorization: Bearer ' + token + ' token=raw-leak-99',
         items: reqs.map((r) => ({
           grant_id: r.provider + ':default',
           provider: r.provider,
@@ -847,8 +853,8 @@ test('CompositeCredentialProvider allowlists public item fields, scrubs diagnost
           location: 'gateway',
           checked_at: '2026-12-07T00:00:00.000Z',
           // Extra private fields that a buggy vault adapter might attach:
-          token: secretTok,
-          access_token: 'raw-access-secret',
+          token,
+          access_token,
           fix: 'Use key=secret-val-123 instead',
           cause: 'token=nested-secret-456',
         })),
@@ -861,8 +867,8 @@ test('CompositeCredentialProvider allowlists public item fields, scrubs diagnost
   ]);
   assert.equal(rep.readiness, 'ready');
   const json = JSON.stringify(rep);
-  assert.equal(json.includes(secretTok), false);
-  assert.equal(json.includes('raw-access-secret'), false);
+  assert.equal(json.includes(token), false);
+  assert.equal(json.includes(access_token), false);
   assert.equal(json.includes('raw-leak-99'), false);
   assert.equal(json.includes('secret-val-123'), false);
   assert.equal(json.includes('nested-secret-456'), false);
@@ -912,10 +918,13 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
   assert.equal(quotedAuth.includes('my_secret_value_12345'), false);
   assert.equal(quotedAuth.includes('dXNlcjpwYXNzMTIz'), false);
 
-  const pgUrl = 'postgres://admin:SuperSecretPass99@db.example.com:5432/mydb';
+  const endpoint = new URL('postgres://db.example.com:5432/mydb');
+  endpoint.username = 'admin';
+  endpoint.password = randomUUID();
+  const pgUrl = endpoint.href;
   assert.equal(looksLikeSecret(pgUrl), true);
   const scrubbedPg = scrubCredentialCause('connect failed: ' + pgUrl);
-  assert.equal(scrubbedPg.includes('SuperSecretPass99'), false);
+  assert.equal(scrubbedPg.includes(endpoint.password), false);
   assert.ok(scrubbedPg.includes('postgres://[REDACTED]@db.example.com'));
 
   const escQuote = scrubCredentialCause('api_key="abc\\"def_secret123" failed');
