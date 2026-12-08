@@ -121,3 +121,8 @@ cleared for publishing by leaving a label out.
 - Every hard constraint is visible, with collisions named.
 - Errata has all six parts, and the reproduction kit uses literal paths and
   commands, not descriptions of them.
+
+## Hardening notes
+
+- **Output and secret hygiene:** Return formatted Markdown in chat by default; ask before creating or overwriting files. Strip API keys, tokens, passwords, private keys, and signed URLs from every Errata reproduction kit—even in private drafts—referencing environment variable names instead.
+- **Provenance integrity:** When reordering an existing draft, never invent missing search counts, tool commands, or source discovery order; write `not recorded in source draft` and mark unverified claims `UNCONFIRMED` inline.

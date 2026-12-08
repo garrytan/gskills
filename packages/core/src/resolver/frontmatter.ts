@@ -20,6 +20,17 @@ import {
   type CredentialRequirement,
 } from '../credentials.js';
 import { oneLineDescription } from '../util/skill-description.js';
+import {
+  SKILL_COMPOSES_MAX,
+  SKILL_COMPOSES_SECTIONS_MAX,
+  SKILL_COMPOSES_SECTION_CHARS_MAX,
+  SKILL_COMPOSES_ROLE_CHARS_MAX,
+  COMPOSE_SKILL_ID_RE,
+  parseComposes,
+  type ComposeMode,
+  type SkillCompose,
+  type ParseComposesResult,
+} from './composes-schema.js';
 
 export const SKILL_FILE_CAP_BYTES = 64 * 1024;
 export const BODY_CAP_BYTES = 4 * 1024;
@@ -54,11 +65,14 @@ export interface SkillDoc {
   /** The valid `gbrain_jobs` entries; a skill without the key declares none. */
   jobs?: SkillJob[];
   mutating?: boolean;
+  frontmatterInvalid?: true;
   pinLine?: string;
   proactive?: string;
   env?: string[];
   credentials?: CredentialRequirement[];
   credentialsProblems?: string[];
+  composes?: SkillCompose[];
+  composesProblems?: string[];
   body: string;
 }
 
@@ -120,6 +134,18 @@ export function parseSkillJobs(v: unknown): { jobs: SkillJob[]; problems: string
   });
   return { jobs, problems };
 }
+
+export {
+  SKILL_COMPOSES_MAX,
+  SKILL_COMPOSES_SECTIONS_MAX,
+  SKILL_COMPOSES_SECTION_CHARS_MAX,
+  SKILL_COMPOSES_ROLE_CHARS_MAX,
+  COMPOSE_SKILL_ID_RE,
+  parseComposes,
+  type ComposeMode,
+  type SkillCompose,
+  type ParseComposesResult,
+};
 
 export const cleanText = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -184,6 +210,7 @@ export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions =
 const DEPRECATED_LINE = /^deprecated:\s*["']?true["']?\s*(?:#.*)?$/im;
 const DISABLE_MODEL_INVOCATION_LINE = /^\s*["']?disable-model-invocation["']?\s*:\s*["']?true["']?\s*(?:#.*)?$/im;
 const INELIGIBLE_LINE = /^\s*["']?eligible["']?\s*:\s*["']?false["']?\s*(?:#.*)?$/im;
+const COMPOSES_LINE = /^\s*["']?composes["']?\s*:/im;
 
 /** `deprecated: true` (or the string "true"); fails closed on a `deprecated: true` line when the front matter does not parse. The trigger index reads it through this too. */
 export const isDeprecated = (fm: Record<string, unknown> | null, raw: string): boolean => fm ? fm.deprecated === true || fm.deprecated === 'true' : DEPRECATED_LINE.test(raw);
@@ -219,12 +246,18 @@ export function parseSkillDoc(input: string): SkillDoc {
   const raw = m ? (m[1] ?? '') : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
   let fm: Record<string, unknown> | null = null;
   let fmRejectedByLimit = unclosedFence;
+  let fmInvalid = unclosedFence;
   if (m) {
     try {
       const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false });
-      fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        fm = v as Record<string, unknown>;
+      } else if (v !== null && v !== undefined) {
+        fmInvalid = true;
+      }
     } catch (err) {
       fm = null;
+      fmInvalid = true;
       const reason =
         err && typeof err === 'object' && typeof (err as { reason?: unknown }).reason === 'string'
           ? (err as { reason: string }).reason
@@ -239,11 +272,13 @@ export function parseSkillDoc(input: string): SkillDoc {
   const replacedBy = fm && typeof fm.replaced_by === 'string' ? cleanText(fm.replaced_by) : '';
   const jobs = fm ? parseSkillJobs(fm.gbrain_jobs).jobs : [];
   const mutating =
-    fm && typeof fm.mutating === 'boolean'
-      ? fm.mutating
-      : fm && (fm.mutating === 'true' || fm.mutating === 'false')
-        ? fm.mutating === 'true'
-        : undefined;
+    fmInvalid
+      ? true
+      : fm && typeof fm.mutating === 'boolean'
+        ? fm.mutating
+        : fm && (fm.mutating === 'true' || fm.mutating === 'false')
+          ? fm.mutating === 'true'
+          : undefined;
   const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
   const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
   const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
@@ -253,6 +288,17 @@ export function parseSkillDoc(input: string): SkillDoc {
       : { credentials: [], problems: [] };
   const credentials = parsedCreds.problems.length === 0 ? parsedCreds.credentials : [];
   const credentialsProblems = parsedCreds.problems;
+  let composes: SkillCompose[] = [];
+  let composesProblems: string[] = [];
+  if (fm) {
+    if (Object.hasOwn(fm, 'composes')) {
+      const parsedComposes = parseComposes(fm.composes);
+      composes = parsedComposes.composes;
+      composesProblems = parsedComposes.problems;
+    }
+  } else if ((m || unclosedFence) && COMPOSES_LINE.test(raw)) {
+    composesProblems = ['composes frontmatter failed YAML parsing (malformed YAML, alias, or unclosed frontmatter fence); fix composes: syntax.'];
+  }
   const modelInvocable = fmRejectedByLimit
     ? false
     : fm
@@ -275,11 +321,14 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(ownerOnly(text, m ? raw : null, fm) ? { audience: 'owner' as const } : {}),
     ...(jobs.length ? { jobs } : {}),
     ...(mutating !== undefined ? { mutating } : {}),
+    ...(fmInvalid ? { frontmatterInvalid: true as const } : {}),
     ...(pinLine ? { pinLine } : {}),
     ...(proactive ? { proactive } : {}),
     ...(env.length ? { env } : {}),
     ...(credentials.length ? { credentials } : {}),
     ...(credentialsProblems.length ? { credentialsProblems } : {}),
+    ...(composes.length ? { composes } : {}),
+    ...(composesProblems.length ? { composesProblems } : {}),
     body: boundBody(text),
   };
 }

@@ -197,3 +197,8 @@ Scopes: <read | read write | ...>   Sources: read <ids>, write <id>   Expires: <
 Checks: whoami PASS | identity PASS | search PASS | write test PASS / not granted | agent job PASS / not granted
 Token stored: <env var name or file path>; never shown here
 ```
+
+## Hardening notes
+
+- **Scoped provisioning and safety:** Use `--yes` only after the owner confirms the exact grant scope, source, and TTL; keep `umask 077` when capturing `--show-token` output into `~/.gbrain/codex-<machine>.json` and transfer credentials via a scoped launcher rather than shell history or git.
+- **End-to-end verification:** Test both an allowed read or write call and a denied out-of-scope call before declaring the client ready, and document the exact revoke or narrow command in the final handoff.

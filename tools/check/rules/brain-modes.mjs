@@ -1,4 +1,5 @@
 import { finding } from "../lib.mjs";
+import { isNonDistributedSkillPath } from "../../../lib/install/util.mjs";
 
 export const id = "brain-modes";
 export const description = "each skill declares in brain-modes.json whether it requires GBrain, uses GBrain optionally, or needs none";
@@ -38,7 +39,7 @@ export function run(ctx) {
       out.push(finding(id, file, 0, name + " must declare brain_mode as none, optional, or required"));
       continue;
     }
-    const usesBrain = ctx.files.some((f) => f.startsWith("skills/" + name + "/") && brainMode(ctx.text(f) ?? "") === "required");
+    const usesBrain = ctx.files.some((f) => f.startsWith("skills/" + name + "/") && !isNonDistributedSkillPath(f) && brainMode(ctx.text(f) ?? "") === "required");
     if (!usesBrain && declared !== "none") {
       out.push(finding(id, file, 0, name + " does not use GBrain and must declare brain_mode: none"));
     } else if (usesBrain && declared === "none") {

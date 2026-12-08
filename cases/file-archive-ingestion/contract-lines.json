@@ -118,5 +118,11 @@
     "file": "SKILL.md",
     "text": "Update a page when it already exists; never make a second page for the same file. Commit every 10 to 20 pages, not per file. Set each file's manifest status to written with its page.",
     "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+  },
+  {
+    "id": "B:SKILL:0174",
+    "file": "SKILL.md",
+    "text": "Safety and bounds: Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.",
+    "text_sha256": "8f53f76c47b94f02d50b300144f98a280811b5c24617d57f91623422baf89fe7"
   }
 ]

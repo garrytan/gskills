@@ -1,0 +1,1741 @@
+// Managed host execution layer wiring PR 2 runtime features into gstack-evals' runOnHost:
+// 1. Arm-scoped LocalSkillIndex offering for --resolver-mode keyword (and fail-closed validation for vector/hybrid).
+// 2. Host-side co-located evals/precheck.mjs grade invocation over real trial replies and workspace outputs,
+//    preserving exit-2 errors as incomplete:precheck_error (E_VERIFIER).
+// 3. Durable cross-run public control-arm cache hydration & persistence (unconditionally disabled under --custody).
+// 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
+//    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import type { ArmBuild, ArmKind } from "./arms.ts";
+import { PRECHECK_PLACEHOLDER_CHECK, type StagedPublicEvalPack } from "./co-located.ts";
+import {
+  computeCatalogMinusTargetSha,
+  computeSharedInputsSha,
+  controlCacheDir,
+  controlSessionCacheKey,
+  gradingProvenanceKey,
+  readControlCache,
+  writeControlCache,
+  type ControlCacheMode,
+} from "./control-cache.ts";
+import { replaceFile } from "./custody.ts";
+import { evaluateEarlyStop, isTrialOutcomeState, type TrialOutcomeState } from "./escalation.ts";
+import { runPrecheck, runPrecheckSync } from "./precheck.ts";
+import { load, PIN, REPO } from "./runner.ts";
+
+type Env = Record<string, string | undefined>;
+const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+
+export const SUPPORTED_WRAPPER_RESOLVER_MODES = ["static", "none", "keyword"] as const;
+const CONTROL_ARM_KINDS = new Set<ArmKind>(["untouched", "target-absent"]);
+
+/** Stop codes after which --resume must refuse (matches pinned gstack-evals skill-eval.ts TERMINAL). */
+export const TERMINAL_RESUME_CODES: readonly string[] = [
+  "NOT_MEASURABLE",
+  "MARGIN_NOT_ATTEMPTED",
+  "VACUOUS_CHECK",
+  "LOCK_MISSING",
+  "LOCK_DRIFT",
+  "E_USER_TURNS_MISSING",
+  "E_INTERACTIVE_HOST",
+  "E_LOOSE_GSTACK",
+];
+const TERMINAL_RESUME_SET = new Set<string>(TERMINAL_RESUME_CODES);
+
+export function findTerminalResumeReasons(prior: { ended?: { reasons?: readonly string[] } } | null | undefined): string[] {
+  return (prior?.ended?.reasons ?? [])
+    .map((r) => String(r).split(" ")[0]!)
+    .filter((code) => TERMINAL_RESUME_SET.has(code));
+}
+
+/** Fails closed before arm builds when --resolver-mode requests vector/hybrid without an embedding provider. */
+export function validateResolverMode(
+  mode: string | null | undefined,
+): { ok: true; mode: "static" | "none" | "keyword" } | { ok: false; code: "E_USAGE"; message: string; fix: string } {
+  const m = (mode ?? "static").trim();
+  if (m === "static" || m === "none" || m === "keyword") return { ok: true, mode: m };
+  if (m === "vector" || m === "hybrid") {
+    return {
+      ok: false,
+      code: "E_USAGE",
+      message: "--resolver-mode " + m + " requires an embedding provider and indexed skill vectors, which gskills-eval does not configure",
+      fix: "Pass --resolver-mode static, --resolver-mode keyword, or --resolver-mode none.",
+    };
+  }
+  return {
+    ok: false,
+    code: "E_USAGE",
+    message: "unknown --resolver-mode " + JSON.stringify(m),
+    fix: "Pass --resolver-mode static, --resolver-mode keyword, or --resolver-mode none.",
+  };
+}
+
+export interface LocalSkillIndexEntry {
+  slug: string;
+  description: string;
+  keywords: string[];
+}
+
+export interface ArmOfferingConfig {
+  mode: "keyword";
+  arm: string;
+  targetSkill: string;
+  forbiddenSlugs: string[];
+  index: {
+    schema_version: 1;
+    arm: string;
+    skills: LocalSkillIndexEntry[];
+  };
+}
+
+function parseSkillFrontmatter(raw: string): { name: string | null; description: string; keywords: string[] } {
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return { name: null, description: "", keywords: [] };
+  const fm = m[1]!;
+  const lines = fm.split(/\r?\n/);
+  const nameLine = lines.find((l) => /^name\s*:/.test(l));
+  const descLine = lines.find((l) => /^description\s*:/.test(l));
+  const name = nameLine ? nameLine.replace(/^name\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : null;
+  const description = descLine ? descLine.replace(/^description\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : "";
+  const keywords: string[] = [];
+  const trigMatch = fm.match(/^triggers\s*:\s*\[(.*)\]/m);
+  if (trigMatch) {
+    for (const part of trigMatch[1]!.split(",")) {
+      const clean = part.trim().replace(/^["']|["']$/g, "").trim();
+      if (clean) keywords.push(clean);
+    }
+  } else {
+    const idx = lines.findIndex((l) => /^triggers\s*:\s*$/.test(l));
+    if (idx >= 0) {
+      for (let i = idx + 1; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (!line.trim()) continue;
+        const item = line.match(/^\s+-\s+(.+)$/);
+        if (!item) break;
+        const clean = item[1]!.trim().replace(/^["']|["']$/g, "").trim();
+        if (clean) keywords.push(clean);
+      }
+    }
+  }
+  return { name, description, keywords };
+}
+
+function scanArmSkillsIndex(homeDir: string, forbidden: ReadonlySet<string>): LocalSkillIndexEntry[] {
+  const bySlug = new Map<string, LocalSkillIndexEntry>();
+  if (!existsSync(homeDir)) return [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "evals") continue;
+        walk(abs, depth + 1);
+      } else if (entry.name === "SKILL.md") {
+        try {
+          const raw = readFileSync(abs, "utf8");
+          const parsed = parseSkillFrontmatter(raw);
+          const slug = (parsed.name ?? dirname(abs).split(sep).pop() ?? "").trim().toLowerCase();
+          if (!slug || forbidden.has(slug) || bySlug.has(slug)) continue;
+          bySlug.set(slug, {
+            slug,
+            description: parsed.description || slug,
+            keywords: parsed.keywords.length ? parsed.keywords : slug.split("-").filter(Boolean),
+          });
+        } catch {}
+      }
+    }
+  };
+  walk(homeDir, 0);
+  // GBrain installs bundled skills inside ~/.bun/install/global/node_modules/gbrain/skills (skipped by the generic node_modules prune).
+  for (const gbrainSkillsDir of [
+    join(homeDir, ".bun", "install", "global", "node_modules", "gbrain", "skills"),
+    join(homeDir, ".gbrain", "skills"),
+  ]) {
+    const st = lstatSync(gbrainSkillsDir, { throwIfNoEntry: false });
+    if (st && st.isDirectory() && !st.isSymbolicLink()) walk(gbrainSkillsDir, 0);
+  }
+  return [...bySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/**
+ * Builds arm-scoped HostRunInput.offering configs for --resolver-mode keyword.
+ * Absent control arms carry forbiddenSlugs: [skill] so gstack-evals fails closed if the target ever leaks.
+ */
+export function buildArmOfferingConfigs(
+  builds: Record<string, Pick<ArmBuild, "home" | "skill">>,
+  names: Record<string, ArmKind>,
+  skill: string,
+  resolverMode: "static" | "none" | "keyword",
+): Record<string, ArmOfferingConfig> | undefined {
+  if (resolverMode !== "keyword") return undefined;
+  const out: Record<string, ArmOfferingConfig> = {};
+  for (const [armName, kind] of Object.entries(names)) {
+    const b = builds[armName];
+    if (!b) continue;
+    const isAbsentControl = kind === "target-absent" || (kind === "untouched" && !b.skill);
+    const forbidden = isAbsentControl ? [skill] : [];
+    const skills = scanArmSkillsIndex(b.home, new Set(forbidden.map((s) => s.toLowerCase())));
+    out[armName] = {
+      mode: "keyword",
+      arm: armName,
+      targetSkill: skill,
+      forbiddenSlugs: forbidden,
+      index: {
+        schema_version: 1,
+        arm: armName,
+        skills,
+      },
+    };
+  }
+  return out;
+}
+
+const PRECHECK_SNAPSHOT_MAX_FILES = 500;
+const PRECHECK_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Copies <cellDir>/work/<taskId> into <cellDir>/precheck-work/<taskId> right after agent execution
+ * completes and before gstack-evals' runTrial finish() deletes the work tree.
+ */
+export function snapshotWorkForPrecheck(cellDir: string, taskId: string): string | null {
+  const srcRoot = join(cellDir, "work", taskId);
+  if (!existsSync(srcRoot)) return null;
+  const dstRoot = join(cellDir, "precheck-work", taskId);
+  rmSync(dstRoot, { recursive: true, force: true });
+  mkdirSync(dstRoot, { recursive: true });
+  let files = 0;
+  let bytes = 0;
+  const walk = (rel: string, depth: number) => {
+    if (depth > 12 || files >= PRECHECK_SNAPSHOT_MAX_FILES || bytes >= PRECHECK_SNAPSHOT_MAX_BYTES) return;
+    const cur = rel ? join(srcRoot, rel) : srcRoot;
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      const srcPath = join(srcRoot, nextRel);
+      const dstPath = join(dstRoot, nextRel);
+      if (entry.isDirectory()) {
+        mkdirSync(dstPath, { recursive: true });
+        walk(nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = statSync(srcPath);
+          if (files >= PRECHECK_SNAPSHOT_MAX_FILES || bytes + st.size > PRECHECK_SNAPSHOT_MAX_BYTES) continue;
+          mkdirSync(dirname(dstPath), { recursive: true });
+          copyFileSync(srcPath, dstPath);
+          files++;
+          bytes += st.size;
+        } catch {}
+      }
+    }
+  };
+  walk("", 0);
+  return dstRoot;
+}
+
+function collectTextRels(rootDir: string): string[] {
+  const rels: string[] = [];
+  const walk = (rel: string, depth: number) => {
+    if (depth > 10 || rels.length >= 200) return;
+    const cur = rel ? join(rootDir, rel) : rootDir;
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      if (entry.isDirectory()) walk(nextRel, depth + 1);
+      else if (entry.isFile()) rels.push(nextRel);
+    }
+  };
+  walk("", 0);
+  return rels;
+}
+
+function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
+  const candidates = [
+    join(cellDir, "work", taskId),
+    join(cellDir, "precheck-work", taskId),
+    join(cellDir, "work"),
+  ];
+  for (const dir of candidates) {
+    if (existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+export interface WorkspaceArchive {
+  files: Record<string, string>;
+  truncated: boolean;
+  dropped: number;
+}
+
+const ARCHIVE_MAX_FILES = 200;
+const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Archives a bounded control-arm workspace tree as base64 strings so a future control-cache hit
+ * under a changed precheck.mjs can re-grade against real workspace files at $0 LLM spend.
+ * Any cap hit or unreadable file marks truncated: true so re-grading fails closed to a cache miss.
+ */
+export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArchive {
+  const files: Record<string, string> = {};
+  let truncated = false;
+  let dropped = 0;
+  let fileCount = 0;
+  let byteCount = 0;
+  if (!existsSync(workDir)) return { files, truncated: false, dropped: 0 };
+  const walk = (rel: string, depth: number) => {
+    if (depth > 10) {
+      truncated = true;
+      dropped++;
+      return;
+    }
+    const cur = rel ? join(workDir, rel) : workDir;
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      truncated = true;
+      dropped++;
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      // Match readWorkspaceOutputFromDir's walk exclusions (trial.ts seeds .gstack-home into every grade dir);
+      // any agent-touched path under these dirs or any agent-created symlink is caught by the delta check below.
+      if (entry.isSymbolicLink() || entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") {
+        continue;
+      }
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      const abs = join(workDir, nextRel);
+      if (entry.isDirectory()) {
+        walk(nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = lstatSync(abs);
+          if (st.isSymbolicLink() || fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
+            truncated = true;
+            dropped++;
+            continue;
+          }
+          const buf = readFileSync(abs);
+          files[nextRel.split(sep).join("/")] = buf.toString("base64");
+          fileCount++;
+          byteCount += buf.length;
+        } catch {
+          truncated = true;
+          dropped++;
+        }
+      }
+    }
+  };
+  walk("", 0);
+  if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
+    for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
+      if (typeof r !== "string") continue;
+      const norm = r.replace(/^\/+/, "").split(sep).join("/");
+      if (!norm) continue;
+      const absDelta = resolve(workDir, norm);
+      if (absDelta !== resolve(workDir) && !absDelta.startsWith(resolve(workDir) + sep)) {
+        truncated = true;
+        dropped++;
+        continue;
+      }
+      const st = lstatSync(absDelta, { throwIfNoEntry: false });
+      // importDelta records newly created directories on delta.added; directories carry no file bytes.
+      if (st && st.isDirectory() && !st.isSymbolicLink()) continue;
+      if (!Object.prototype.hasOwnProperty.call(files, norm)) {
+        truncated = true;
+        dropped++;
+      }
+    }
+  }
+  return { files, truncated, dropped };
+}
+
+export interface HostEvidenceArchive {
+  files: Record<string, string>;
+  truncated: boolean;
+  dropped: number;
+}
+
+const HOST_EVIDENCE_MAX_FILES = 100;
+const HOST_EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Captures bounded harness evidence files under <cellDir>/host (calls.json, init.json, transcripts,
+ * codex-sessions) plus any sibling transcript.jsonl.zst so cross-run control-cache hits materialize
+ * complete leak-verification logs for record.ts.
+ */
+export function captureHostEvidence(cellDir: string): HostEvidenceArchive | null {
+  const hostDir = join(cellDir, "host");
+  const siblingZst = join(cellDir, "transcript.jsonl.zst");
+  if (!existsSync(hostDir) && !existsSync(siblingZst)) return null;
+  const files: Record<string, string> = {};
+  let truncated = false;
+  let dropped = 0;
+  let fileCount = 0;
+  let byteCount = 0;
+  const addFile = (rel: string, abs: string) => {
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      if (fileCount >= HOST_EVIDENCE_MAX_FILES || byteCount + st.size > HOST_EVIDENCE_MAX_BYTES) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      const buf = readFileSync(abs);
+      files[rel.split(sep).join("/")] = buf.toString("base64");
+      fileCount++;
+      byteCount += buf.length;
+    } catch {
+      truncated = true;
+      dropped++;
+    }
+  };
+  if (existsSync(hostDir)) {
+    const walk = (rel: string, depth: number) => {
+      if (depth > 8) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      const cur = rel ? join(hostDir, rel) : hostDir;
+      let entries;
+      try {
+        entries = readdirSync(cur, { withFileTypes: true });
+      } catch {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isSymbolicLink()) {
+          truncated = true;
+          dropped++;
+          continue;
+        }
+        const nextRel = rel ? join(rel, entry.name) : entry.name;
+        const abs = join(hostDir, nextRel);
+        if (entry.isDirectory()) {
+          if (entry.name === "codex-sessions" || rel.startsWith("codex-sessions")) walk(nextRel, depth + 1);
+        } else if (entry.isFile()) {
+          const keep =
+            nextRel === "calls.json" ||
+            nextRel === "init.json" ||
+            nextRel === "transcript.ndjson" ||
+            nextRel === "transcript.jsonl.zst" ||
+            (nextRel.startsWith("codex-sessions" + sep) && nextRel.endsWith(".jsonl"));
+          if (keep) addFile(join("host", nextRel), abs);
+        }
+      }
+    };
+    walk("", 0);
+  }
+  if (existsSync(siblingZst)) addFile("transcript.jsonl.zst", siblingZst);
+  return { files, truncated, dropped };
+}
+
+function hasRequiredHostLog(archive: HostEvidenceArchive | null | undefined, harness: string): boolean {
+  if (!archive || archive.truncated || !archive.files) return false;
+  const keys = Object.keys(archive.files);
+  if (harness === "codex") {
+    return keys.some((k) => k.startsWith("host/codex-sessions/") && k.endsWith(".jsonl"));
+  }
+  return (
+    Object.prototype.hasOwnProperty.call(archive.files, "host/transcript.ndjson") ||
+    Object.prototype.hasOwnProperty.call(archive.files, "host/transcript.jsonl.zst") ||
+    Object.prototype.hasOwnProperty.call(archive.files, "transcript.jsonl.zst")
+  );
+}
+
+function materializeCachedCellEvidence(cellDir: string, record: any, hostEvidence: HostEvidenceArchive | null): void {
+  const absCell = resolve(cellDir);
+  mkdirSync(absCell, { recursive: true });
+  replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
+  if (!hostEvidence?.files) return;
+  for (const [rel, b64] of Object.entries(hostEvidence.files)) {
+    const cleanRel = rel.replace(/^\/+/, "");
+    if (!cleanRel || cleanRel.includes("..")) continue;
+    const dst = resolve(absCell, cleanRel);
+    if (dst !== absCell && !dst.startsWith(absCell + sep)) continue;
+    mkdirSync(dirname(dst), { recursive: true });
+    replaceFile(dst, Buffer.from(b64, "base64"));
+  }
+}
+
+function readBoundedPrefix(absPath: string, maxBytes: number): Buffer {
+  const fd = openSync(absPath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
+  const chunks: string[] = [];
+  const absRoot = resolve(workDir);
+  let budget = 256 * 1024;
+  let rels: string[] = [];
+  if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
+    for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
+      if (typeof r === "string") rels.push(r);
+    }
+  } else {
+    rels = collectTextRels(absRoot);
+  }
+  for (const rel of rels.sort()) {
+    if (budget <= 0) break;
+    const abs = resolve(absRoot, rel);
+    if (abs !== absRoot && !abs.startsWith(absRoot + sep)) continue;
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
+      const toRead = Math.min(st.size, budget);
+      const buf = readBoundedPrefix(abs, toRead);
+      if (buf.includes(0)) continue;
+      const slice = buf.toString("utf8");
+      budget -= buf.length;
+      chunks.push(slice);
+    } catch {}
+  }
+  return chunks.join("\n\n");
+}
+
+function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
+  const workDir = resolveCellWorkDir(cellDir, taskId);
+  const deltaPath = join(cellDir, "delta.json");
+  let delta: any = null;
+  if (existsSync(deltaPath)) {
+    try {
+      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
+    } catch {}
+  }
+  if (!workDir) return { workDir: null, output: "", delta };
+  return { workDir, output: readWorkspaceOutputFromDir(workDir, delta), delta };
+}
+
+async function gradeSingleRecordWithPrecheck(options: {
+  rec: any;
+  rawTask: Record<string, unknown>;
+  precheckPath: string;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+  saveRecord?: (dir: string, rec: any) => void;
+}): Promise<"pass" | "fail" | "error"> {
+  const { rec, rawTask } = options;
+  const traceDir = join(options.out, "diagnostics", "precheck");
+  const cellDir = join(
+    options.out,
+    "runs",
+    String(rec.model).replaceAll("/", "_"),
+    String(rec.arm),
+    String(rec.task_id),
+    "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
+  );
+  const taskId = String(rawTask.id ?? rec.task_id);
+  const ws = readWorkspaceFilesOutput(cellDir, taskId);
+  const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
+  const output = [reply.trim(), ws.output.trim()].filter(Boolean).join("\n\n");
+  const res = await runPrecheck({
+    precheckPath: options.precheckPath,
+    skill: options.skill,
+    mode: "grade",
+    gradeInput: {
+      id: String(rawTask.id ?? rec.task_id),
+      path: ws.workDir,
+      output,
+      task: rawTask,
+      meta: { arm: rec.arm, model: rec.model, trial: rec.trial, delta: ws.delta },
+    },
+    traceDir,
+    parentEnv: options.parentEnv,
+  });
+  if (res.exitCode === 0) {
+    if (rec.check !== false) rec.check = true;
+    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+    return "pass";
+  }
+  if (res.exitCode === 1) {
+    rec.check = false;
+    rec.outcome_state = "fail";
+    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+    return "fail";
+  }
+  rec.check = null;
+  rec.termination = { kind: "missing", code: "E_VERIFIER" };
+  rec.outcome_state = "incomplete:precheck_error";
+  if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+  return "error";
+}
+
+/**
+ * Applies co-located evals/precheck.mjs grade to every completed trial record of a public co-located run:
+ * - Exit 0 -> preserves pass (record.check = record.check !== false)
+ * - Exit 1 -> fails the cell (record.check = false, outcome_state = "fail") even if substring must patterns passed
+ * - Exit 2 -> marks incomplete:precheck_error (termination = { kind: "missing", code: "E_VERIFIER" }), never fail
+ */
+export async function applyPublicPrecheckGrading(options: {
+  records: any[];
+  stagedPack: StagedPublicEvalPack;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+  saveRecord?: (dir: string, rec: any) => void;
+}): Promise<{ checked: number; passed: number; failed: number; errored: number }> {
+  const taskById = new Map(options.stagedPack.rawTasks.map((t) => [t.id, t]));
+  let checked = 0;
+  let passed = 0;
+  let failed = 0;
+  let errored = 0;
+
+  for (const rec of options.records) {
+    if (!rec || rec.termination?.kind !== "completed") continue;
+    if (rec.outcome_state === "skipped_math") continue;
+    const rawTask = taskById.get(rec.task_id);
+    if (!rawTask) continue;
+    checked++;
+    const verdict = await gradeSingleRecordWithPrecheck({
+      rec,
+      rawTask: rawTask as unknown as Record<string, unknown>,
+      precheckPath: options.stagedPack.precheckPath,
+      skill: options.skill,
+      out: options.out,
+      parentEnv: options.parentEnv,
+      saveRecord: options.saveRecord,
+    });
+    if (verdict === "pass") passed++;
+    else if (verdict === "fail") failed++;
+    else errored++;
+  }
+
+  return { checked, passed, failed, errored };
+}
+
+export interface ControlCacheContext {
+  cacheDir: string;
+  mode: ControlCacheMode;
+  names: Record<string, ArmKind>;
+  builds: Record<string, ArmBuild>;
+  skill: string;
+  policySha: string;
+  usersimModel: string;
+  harnessVersion: string;
+  resolverMode: string;
+  outputCaps: Readonly<Record<string, { max_output_tokens: number | null; session_output_cap: number | null }>>;
+  judgeModel: string;
+  precheckSha: string | null;
+  repoDir?: string;
+  fixtureTreeSha?: string | null;
+  timeoutS?: number | null;
+  entries?: Readonly<Record<string, any>>;
+  parentEnv?: Env;
+  armOfferingKeys?: ReadonlyMap<string, Record<string, unknown>>;
+  artifactsKeyPart?: Record<string, unknown> | null;
+  rawTasksById?: ReadonlyMap<string, Record<string, unknown>>;
+}
+
+export function buildControlCacheKeyForCell(
+  ctx: ControlCacheContext,
+  cell: { model: string; arm: string; task: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }; round: number; trial: number },
+  sharedShas: { catalogMinusTargetSha: string; sharedFilesSha: string; runnerPinSha: string },
+): { sessionKey: string; gradingKey: string } {
+  const b = ctx.builds[cell.arm]!;
+  const caps = ctx.outputCaps[cell.model] ?? { max_output_tokens: null, session_output_cap: null };
+  const rawEntry = ctx.entries?.[cell.task.id];
+  const { judge: _rubric, ...agentEntry } = rawEntry ?? {};
+  const declaredEnv = Array.isArray(rawEntry?.env) ? (rawEntry.env as string[]) : [];
+  const envSource = ctx.parentEnv ?? process.env;
+  const envValuesSha = declaredEnv.length
+    ? sha256Hex(JSON.stringify([...declaredEnv].sort().map((k) => [k, envSource[k] ?? null])))
+    : null;
+  const armOfferingKey = ctx.armOfferingKeys?.get(cell.arm) ?? null;
+  const sessionKey = controlSessionCacheKey({
+    task_sha: sha256Hex(
+      JSON.stringify({
+        ...cell.task,
+        round: cell.round,
+        trial: cell.trial,
+        fixture_tree_sha: ctx.fixtureTreeSha ?? null,
+        sidecar_entry: rawEntry ? agentEntry : null,
+        env_values_sha: envValuesSha,
+        timeout_s: ctx.timeoutS ?? null,
+        offering: armOfferingKey,
+        artifacts: ctx.artifactsKeyPart ?? null,
+      }),
+    ),
+    model_id: cell.model,
+    max_output_tokens: caps.max_output_tokens,
+    session_output_cap: caps.session_output_cap,
+    reasoning_effort: null,
+    harness_ver: ctx.harnessVersion,
+    gbrain_ver: b.gbrain_version,
+    arm: ctx.names[cell.arm] ?? cell.arm,
+    loadout_sets_sha: sha256Hex(
+      JSON.stringify({
+        sets: b.loadout.sets,
+        arm_key: b.key ?? null,
+        gskills_tree: b.inputs?.gskills_tree ?? null,
+        builder_sha256: b.inputs?.builder_sha256 ?? null,
+        host_image: b.inputs?.host_image ?? null,
+      }),
+    ),
+    catalog_minus_target_sha: b.inputs ? (b.inputs.gskills_tree ?? "none") : sharedShas.catalogMinusTargetSha,
+    shared_files_sha: sharedShas.sharedFilesSha,
+    policy_sha: ctx.policySha,
+    usersim_config_sha: sha256Hex(ctx.usersimModel),
+    seed: b.inputs?.seed_tree ?? b.loadout.seed ?? "default",
+    prompt_template_sha: sha256Hex(cell.task.prompt),
+    runner_pin_sha: sharedShas.runnerPinSha,
+    resolver_mode: ctx.resolverMode,
+  });
+  const rawTask = ctx.rawTasksById?.get(cell.task.id) ?? null;
+  const judgeRubric = rawEntry?.judge ?? null;
+  const gradingKey = gradingProvenanceKey({
+    judge_model: ctx.judgeModel,
+    judge_prompt_sha: sha256Hex(
+      JSON.stringify({
+        id: cell.task.id,
+        judge_model: ctx.judgeModel,
+        judge_rubric: judgeRubric,
+        raw_task: rawTask,
+      }),
+    ),
+    precheck_sha: ctx.precheckSha,
+  });
+  return { sessionKey, gradingKey };
+}
+
+function regradeArchivedControlRecord(options: {
+  rec: any;
+  delta: any;
+  archive: WorkspaceArchive;
+  rawTask: Record<string, unknown>;
+  stagedPack: StagedPublicEvalPack;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+}): "pass" | "fail" | "error" {
+  const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
+  try {
+    for (const [rel, b64] of Object.entries(options.archive.files)) {
+      const cleanRel = rel.replace(/^\/+/, "");
+      if (!cleanRel || cleanRel.includes("..")) continue;
+      const dst = join(scratch, cleanRel);
+      mkdirSync(dirname(dst), { recursive: true });
+      writeFileSync(dst, Buffer.from(b64, "base64"));
+    }
+    const wsOutput = readWorkspaceOutputFromDir(scratch, options.delta);
+    const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";
+    const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
+    const res = runPrecheckSync({
+      precheckPath: options.stagedPack.precheckPath,
+      skill: options.skill,
+      mode: "grade",
+      gradeInput: {
+        id: String(options.rawTask.id ?? options.rec.task_id),
+        path: scratch,
+        output,
+        task: options.rawTask,
+        meta: { arm: options.rec.arm, model: options.rec.model, trial: options.rec.trial, delta: options.delta, regraded_from_cache: true },
+      },
+      traceDir: join(options.out, "diagnostics", "precheck"),
+      parentEnv: options.parentEnv,
+    });
+    if (res.exitCode === 0) {
+      options.rec.termination = { kind: "completed" };
+      options.rec.check = true;
+      options.rec.outcome_state = "pass";
+      return "pass";
+    }
+    if (res.exitCode === 1) {
+      options.rec.termination = { kind: "completed" };
+      options.rec.check = false;
+      options.rec.outcome_state = "fail";
+      return "fail";
+    }
+    options.rec.check = null;
+    options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
+    options.rec.outcome_state = "incomplete:precheck_error";
+    return "error";
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read).
+ * Preserves the cached precheck verdict when grading_key is unchanged; when precheck or grader-visible task fields
+ * changed on a staged pack, regrades using the non-truncated workspace_archive at $0 LLM spend, failing closed
+ * to a clean cache miss on truncated archives, missing host evidence (when required), or exit-2 precheck errors.
+ */
+export function hydrateControlCacheReuse(options: {
+  ctx: ControlCacheContext;
+  models: readonly string[];
+  tasks: readonly { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }[];
+  trials: number;
+  existingReuse: Map<string, any>;
+  keyForCell: (model: string, armName: string, task: any) => any;
+  cellIdOf: (cell: { model: string; arm: string; task: string; round: 1 | 2; trial: number }) => string;
+  stagedPack?: StagedPublicEvalPack | null;
+  out?: string;
+  parentEnv?: Env;
+  harness?: string;
+  requireHostEvidence?: boolean;
+}): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean; regraded: number } {
+  const reuse = new Map(options.existingReuse);
+  if (!options.ctx.mode.read) {
+    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0 };
+  }
+  const repoDir = options.ctx.repoDir ?? REPO;
+  const sharedShas = {
+    catalogMinusTargetSha: computeCatalogMinusTargetSha(repoDir, options.ctx.skill),
+    sharedFilesSha: computeSharedInputsSha(repoDir),
+    runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
+  };
+  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+  const effectiveCtx = options.ctx;
+  let hits = 0;
+  let misses = 0;
+  let regraded = 0;
+  for (const [armName, kind] of Object.entries(effectiveCtx.names)) {
+    if (!CONTROL_ARM_KINDS.has(kind)) continue;
+    for (const model of options.models) {
+      for (const task of options.tasks) {
+        for (let trial = 0; trial < options.trials; trial++) {
+          const cell = { model, arm: armName, task: task.id, round: 1 as const, trial };
+          const id = options.cellIdOf(cell);
+          if (reuse.has(id)) continue;
+          const { sessionKey, gradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round: 1, trial }, sharedShas);
+          const read = readControlCache<{
+            record: any;
+            delta: any;
+            judge_key: string | null;
+            upstream_key?: unknown;
+            workspace_archive?: WorkspaceArchive | null;
+            host_evidence?: HostEvidenceArchive | null;
+          }>(effectiveCtx.cacheDir, sessionKey, effectiveCtx.mode);
+          if (read.status === "hit" && read.entry?.payload?.record) {
+            const currentUpstreamKey = options.keyForCell(model, armName, task);
+            const storedUpstreamKey = read.entry.payload.upstream_key;
+            if (
+              (options.requireHostEvidence && (storedUpstreamKey === undefined || storedUpstreamKey === null)) ||
+              (storedUpstreamKey !== undefined && storedUpstreamKey !== null && JSON.stringify(storedUpstreamKey) !== JSON.stringify(currentUpstreamKey))
+            ) {
+              misses++;
+              continue;
+            }
+            if (options.requireHostEvidence && !hasRequiredHostLog(read.entry.payload.host_evidence, options.harness ?? "claude")) {
+              misses++;
+              continue;
+            }
+            const clonedRecord = structuredClone(read.entry.payload.record);
+            if (options.stagedPack && read.entry.grading_key !== gradingKey) {
+              const archive = read.entry.payload.workspace_archive;
+              const rawTask = rawTaskById.get(task.id);
+              if (!archive || archive.truncated || !rawTask) {
+                misses++;
+                continue;
+              }
+              const verdict = regradeArchivedControlRecord({
+                rec: clonedRecord,
+                delta: read.entry.payload.delta ?? null,
+                archive,
+                rawTask,
+                stagedPack: options.stagedPack,
+                skill: effectiveCtx.skill,
+                out: options.out ?? tmpdir(),
+                parentEnv: options.parentEnv ?? process.env,
+              });
+              if (verdict === "error") {
+                misses++;
+                continue;
+              }
+              regraded++;
+            }
+            if (options.out) {
+              const cellDir = join(
+                options.out,
+                "runs",
+                String(model).replaceAll("/", "_"),
+                String(armName),
+                String(task.id),
+                "r1-t" + trial,
+              );
+              materializeCachedCellEvidence(cellDir, clonedRecord, read.entry.payload.host_evidence ?? null);
+            }
+            hits++;
+            reuse.set(id, {
+              cell,
+              key: currentUpstreamKey,
+              record: clonedRecord,
+              delta: read.entry.payload.delta ?? null,
+              judge_key: read.entry.payload.judge_key ?? null,
+            });
+          } else {
+            misses++;
+          }
+        }
+      }
+    }
+  }
+  return { reuse, hits, misses, bypassed: false, regraded };
+}
+
+/** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
+export function persistControlCacheEntries(options: {
+  ctx: ControlCacheContext;
+  journalEntries: readonly any[];
+  taskById: ReadonlyMap<string, any>;
+  archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
+  out?: string;
+}): { writes: number; bypassed: boolean } {
+  if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
+  const repoDir = options.ctx.repoDir ?? REPO;
+  const sharedShas = {
+    catalogMinusTargetSha: computeCatalogMinusTargetSha(repoDir, options.ctx.skill),
+    sharedFilesSha: computeSharedInputsSha(repoDir),
+    runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
+  };
+  let writes = 0;
+  for (const entry of options.journalEntries) {
+    const cell = entry?.cell;
+    const rec = entry?.record;
+    if (!cell || !rec) continue;
+    const kind = options.ctx.names[cell.arm];
+    if (!kind || !CONTROL_ARM_KINDS.has(kind)) continue;
+    if (rec.termination?.kind !== "completed") continue;
+    if (rec.outcome_state !== "pass" && rec.outcome_state !== "fail") continue;
+    const task = options.taskById.get(cell.task);
+    if (!task) continue;
+    const { sessionKey, gradingKey } = buildControlCacheKeyForCell(
+      options.ctx,
+      { model: cell.model, arm: cell.arm, task, round: cell.round ?? 1, trial: cell.trial ?? 0 },
+      sharedShas,
+    );
+    const cellDir = options.out
+      ? join(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
+      : null;
+    let workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
+    if (!workspaceArchive && cellDir && existsSync(join(cellDir, "grade"))) {
+      workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null);
+    }
+    let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
+    // Carry forward existing workspace_archive / host_evidence when re-judging or resuming so a
+    // judge/resume write never wipes the archived workspace or harness logs needed for $0 replay.
+    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence)) {
+      const existing = readControlCache<{
+        workspace_archive?: WorkspaceArchive | null;
+        host_evidence?: HostEvidenceArchive | null;
+      }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
+      if (existing.status === "hit" && existing.entry?.payload) {
+        if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+          workspaceArchive = existing.entry.payload.workspace_archive;
+        }
+        if (!hostEvidence && existing.entry.payload.host_evidence) {
+          hostEvidence = existing.entry.payload.host_evidence;
+        }
+      }
+    }
+    const written = writeControlCache(
+      options.ctx.cacheDir,
+      {
+        session_key: sessionKey,
+        grading_key: gradingKey,
+        payload: {
+          record: rec,
+          delta: entry.delta ?? null,
+          judge_key: entry.judge_key ?? null,
+          upstream_key: entry.key ?? null,
+          ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
+          ...(hostEvidence ? { host_evidence: hostEvidence } : {}),
+        },
+      },
+      options.ctx.mode,
+    );
+    if (written.written) writes++;
+  }
+  return { writes, bypassed: false };
+}
+
+export interface SkippedCellKey {
+  model: string;
+  arm: string;
+  task: string;
+  round: number;
+  trial: number;
+}
+
+function readObservedEntries(out: string, model: string, arm: string, task: string, round: number, beforeTrial: number): Array<{ trial: number; record: any }> {
+  const journalFile = join(out, "cells.ndjson");
+  const byTrial = new Map<number, any>();
+  if (existsSync(journalFile)) {
+    for (const line of readFileSync(journalFile, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        const c = entry?.cell;
+        if (!c || c.model !== model || c.arm !== arm || c.task !== task || c.round !== round || c.trial >= beforeTrial) continue;
+        if (entry?.record) byTrial.set(c.trial, entry.record);
+      } catch {}
+    }
+  }
+  const ordered: Array<{ trial: number; record: any }> = [];
+  for (let t = 0; t < beforeTrial; t++) {
+    const rec = byTrial.get(t);
+    if (rec) ordered.push({ trial: t, record: rec });
+  }
+  return ordered;
+}
+
+/**
+ * Wraps a HostRig so trials 2..k short-circuit at $0 (no proxy slot bound, no container launched, no judge call)
+ * ONLY when evaluateEarlyStop confirms a prior verified scored "fail" and --full-k is off.
+ * Non-scored states (incomplete:*, budget_exhausted, ambiguous_send) never trigger skipped_math.
+ */
+export function wrapRigForEarlyStop(
+  rig: any,
+  options: {
+    out: string;
+    plannedTrials: number;
+    fullK: boolean;
+    stagedPack?: StagedPublicEvalPack | null;
+    skill?: string;
+    parentEnv?: Env;
+    controlArms?: ReadonlySet<string>;
+  },
+): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive> } {
+  const skippedCells: SkippedCellKey[] = [];
+  const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
+  const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
+  const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
+  if (!earlyStopEnabled && !inlinePrecheckEnabled) {
+    return { rig, skippedCells, archivedControlWorkspaces };
+  }
+  const skippedMeterIds = new Set<string>();
+  const skippedTokens = new Set<string>();
+  const skippedDirs = new Set<string>();
+  const capturedReplies = new Map<string, string>();
+  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
+
+  const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
+    if (!earlyStopEnabled) return false;
+    if (!cell || typeof cell.trial !== "number" || cell.trial <= 0) return false;
+    if (!cell.arm || cell.arm === "judge" || cell.arm === "usersim") return false;
+    if (cell.task.endsWith("-judge") || cell.task.endsWith("-usersim") || cell.task.startsWith("calibration")) return false;
+    const round = cell.attempt ?? 1;
+    const prior = readObservedEntries(options.out, cell.model, cell.arm, cell.task, round, cell.trial);
+    if (!prior.length) return false;
+    const observed: TrialOutcomeState[] = [];
+    for (const item of prior) {
+      const st = item.record?.outcome_state;
+      // Only a completed trial graded fail verifies a fail; arm_failure maps to outcome_state "fail" in upstream
+      // trialState but verified nothing, so it must never trigger skipped_math. Inline step("check") grading
+      // already folded precheck verdicts into outcome_state before cells.ndjson was written.
+      if (isTrialOutcomeState(st) && !(st === "fail" && item.record?.termination?.kind !== "completed")) {
+        observed.push(st);
+      }
+    }
+    if (!observed.length) return false;
+    const ev = evaluateEarlyStop(observed, { plannedTrials: options.plannedTrials, fullK: false });
+    return ev.stop && ev.states.includes("skipped_math");
+  };
+
+  const wrapSandbox = (sb: any, meta: { arm: string; calibration: boolean; model?: string }) => {
+    if (!sb) return sb;
+    return {
+      ...sb,
+      step(kind: string, cmd: string, taskId: string, stepOpts: any) {
+        if (earlyStopEnabled && stepOpts?.work && skippedDirs.has(dirname(dirname(stepOpts.work)))) {
+          return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+        }
+        if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
+          const rawTask = rawTaskById.get(taskId);
+          if (rawTask) {
+            const trimmedCmd = cmd.trim();
+            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
+              const baseRes = sb.step(kind, cmd, taskId, stepOpts);
+              if (baseRes.exitCode !== 0) return baseRes;
+            }
+            const gradeDir = String(stepOpts?.work ?? "");
+            const cellDir = gradeDir ? dirname(gradeDir) : "";
+            const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
+            let delta: any = null;
+            if (deltaPath && existsSync(deltaPath)) {
+              try {
+                delta = JSON.parse(readFileSync(deltaPath, "utf8"));
+              } catch {}
+            }
+            if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
+              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
+            }
+            const wsOutput = gradeDir && existsSync(gradeDir) ? readWorkspaceOutputFromDir(gradeDir, delta) : "";
+            const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
+            const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
+            const res = runPrecheckSync({
+              precheckPath: options.stagedPack.precheckPath,
+              skill: options.skill,
+              mode: "grade",
+              gradeInput: {
+                id: String(rawTask.id ?? taskId),
+                path: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+                output,
+                task: rawTask as unknown as Record<string, unknown>,
+                meta: { arm: meta.arm, model: meta.model ?? null, delta },
+              },
+              traceDir: join(options.out, "diagnostics", "precheck"),
+              parentEnv: options.parentEnv ?? process.env,
+            });
+            if (res.exitCode === 0) return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            if (res.exitCode === 1) return { exitCode: 1, stdout: "", stderr: res.record.message || res.stderr, timedOut: false };
+            // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
+            return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+          }
+        }
+        return sb.step(kind, cmd, taskId, stepOpts);
+      },
+      agent(taskId: string, agentOpts: any) {
+        if (earlyStopEnabled && agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
+          return {
+            exec() {
+              return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            },
+            spawn() {
+              throw new Error("skipped_math trial does not spawn an agent process");
+            },
+            stop() {},
+          };
+        }
+        return sb.agent(taskId, agentOpts);
+      },
+    };
+  };
+
+  const wrappedRig = {
+    ...rig,
+    async bind(request: any) {
+      if (earlyStopEnabled && (await shouldSkip(request?.cell))) {
+        const c = request.cell;
+        const meterId = "skipped-math:" + randomUUID();
+        const token = "skipped-math-tok:" + randomUUID();
+        skippedMeterIds.add(meterId);
+        skippedTokens.add(token);
+        skippedCells.push({ model: c.model, arm: c.arm, task: c.task, round: c.attempt ?? 1, trial: c.trial });
+        return { slot: "skipped-math", token, meter_id: meterId };
+      }
+      return await rig.bind(request);
+    },
+    async finalize(meterId: string) {
+      if (skippedMeterIds.has(meterId)) {
+        return { micros: 0, allowance_stops: 0, lost_answers: 0 };
+      }
+      return await rig.finalize(meterId);
+    },
+    sandbox(arm: string, calibration: boolean, model?: string) {
+      return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
+    },
+    driver(driverOpts: any) {
+      if (earlyStopEnabled && driverOpts?.proxy?.token && skippedTokens.has(driverOpts.proxy.token)) {
+        if (driverOpts.out) skippedDirs.add(dirname(driverOpts.out));
+        return {
+          env: {},
+          async run() {
+            return {
+              turns: [],
+              termination: { kind: "missing", code: "SKIPPED_MATH" },
+              model_output: "",
+              text_output: "",
+              exit_code: 0,
+              signal: null,
+              credited_stall_ms: 0,
+              session_end: new Date().toISOString(),
+              opened: null,
+              files_read: [],
+              asked: false,
+              usage: null,
+              cost_micros: 0,
+              agent_turns: 0,
+              loaded_bytes: 0,
+            };
+          },
+        };
+      }
+      const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
+      if (!baseDriver || !inlinePrecheckEnabled || !driverOpts?.out) return baseDriver;
+      const cellDir = dirname(driverOpts.out);
+      return {
+        ...baseDriver,
+        async run(session: any, task: any, timeoutMs: number) {
+          const outcome = await baseDriver.run(session, task, timeoutMs);
+          if (outcome?.termination?.kind === "completed") {
+            const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
+            capturedReplies.set(cellDir, reply);
+          }
+          return outcome;
+        },
+      };
+    },
+  };
+
+  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces };
+}
+
+/**
+ * Rewrites skipped_math cells cleanly after runOnHost, strips synthetic skipped stubs from cells.ndjson
+ * (so a later --resume --full-k can execute them), and writes gskills-early-stop.json.
+ */
+export function finalizeEarlyStopRecords(options: {
+  run: any;
+  skippedCells: readonly SkippedCellKey[];
+  out: string;
+  plannedTrials: number;
+  fullK: boolean;
+  countStopSubcodes?: (records: any[]) => Record<string, number>;
+}): { skipped_count: number; reportPath: string } {
+  const skippedSet = new Set(options.skippedCells.map((c) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial])));
+  if (skippedSet.size > 0) {
+    for (const rec of options.run.input.records) {
+      const k = JSON.stringify([rec.model, rec.arm, rec.task_id, rec.round ?? 1, rec.trial ?? 0]);
+      if (skippedSet.has(k)) {
+        rec.outcome_state = "skipped_math";
+        rec.cost_micros = 0;
+        const cellDir = join(
+          options.out,
+          "runs",
+          String(rec.model).replaceAll("/", "_"),
+          String(rec.arm),
+          String(rec.task_id),
+          "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
+        );
+        const trialPath = join(cellDir, "trial.json");
+        if (existsSync(trialPath)) {
+          try {
+            const existing = JSON.parse(readFileSync(trialPath, "utf8")) as Record<string, unknown>;
+            replaceFile(trialPath, JSON.stringify({ ...existing, record: rec }, null, 2) + "\n");
+          } catch {}
+        }
+      }
+    }
+    if (options.countStopSubcodes) {
+      options.run.stop_subcodes = options.countStopSubcodes(options.run.input.records);
+    }
+    const journalPath = join(options.out, "cells.ndjson");
+    if (existsSync(journalPath)) {
+      const kept = readFileSync(journalPath, "utf8")
+        .split("\n")
+        .filter((line) => {
+          if (!line.trim()) return false;
+          try {
+            const e = JSON.parse(line);
+            const c = e?.cell;
+            if (!c) return true;
+            return !skippedSet.has(JSON.stringify([c.model, c.arm, c.task, c.round ?? 1, c.trial ?? 0]));
+          } catch {
+            return true;
+          }
+        });
+      replaceFile(journalPath, kept.length ? kept.join("\n") + "\n" : "");
+    }
+  }
+
+  const byCell = new Map<string, Array<{ trial: number; state: TrialOutcomeState }>>();
+  for (const rec of options.run.input.records) {
+    const key = [rec.model, rec.arm, rec.task_id, rec.round ?? 1].join("|");
+    const arr = byCell.get(key) ?? [];
+    const st = rec.outcome_state;
+    const normalized: TrialOutcomeState =
+      isTrialOutcomeState(st) && !(st === "fail" && rec.termination?.kind !== "completed")
+        ? st
+        : rec.termination?.kind === "arm_failure"
+          ? "incomplete:arm_mismatch"
+          : "incomplete:sandbox_error";
+    const trialIdx = typeof rec.trial === "number" ? rec.trial : arr.length;
+    arr.push({ trial: trialIdx, state: normalized });
+    byCell.set(key, arr);
+  }
+  const cells = Object.fromEntries(
+    [...byCell.entries()].map(([k, entries]) => {
+      const ordered = [...entries].sort((a, b) => a.trial - b.trial).map((e) => e.state);
+      return [k, evaluateEarlyStop(ordered, { plannedTrials: options.plannedTrials, fullK: options.fullK })];
+    }),
+  );
+  const reportPath = join(options.out, "gskills-early-stop.json");
+  mkdirSync(options.out, { recursive: true });
+  replaceFile(
+    reportPath,
+    JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
+  );
+  return { skipped_count: skippedSet.size, reportPath };
+}
+
+/**
+ * Full real-host execution combining gstack-evals' runOnHost with PR 2 integrations:
+ * arm-scoped keyword offering, public control-arm cache replay/persistence, sequential early-stop pass^k,
+ * and host-side evals/precheck.mjs grade execution.
+ */
+export async function runManagedRealHost(options: {
+  call: any;
+  report: any;
+  io: any;
+  env: Env;
+  makeRig: any;
+  builds: Record<string, ArmBuild>;
+  names: Record<string, ArmKind>;
+  skill: string;
+  controlCache: ControlCacheMode;
+  fullK: boolean;
+  stagedPack: StagedPublicEvalPack | null;
+}): Promise<number> {
+  const [
+    { REPO_ROOT },
+    { codeLines },
+    { readSkillFiles },
+    { treeSha256 },
+    { DEFAULT_OPTIONS },
+    { verdictTasks },
+    { finishCalibration, finishRun },
+    { adapterSha256, armTree, cellId, hostReadiness, readJournal, runOnHost, saveRecord, verifierSha256 },
+    { recipeHash },
+    { openLocalLedger, STAGE_STOP_SCOPE },
+    { journaledStop, settleLease },
+    { LedgerError },
+    { DEFAULT_ARTIFACT_MAX_BYTES, DEFAULT_MAX_TOOL_OUTPUT_BYTES, DEFAULT_ZSTD_LEVEL, resolveArtifactBounds },
+    { DEFAULT_OFFERING_TIMEOUT_MS, DEFAULT_OFFERING_TOP_K, DEFAULT_RESOLVER_MODE, loadLocalSkillIndex, normalizeSlug, serializeLocalSkillIndex },
+    { recoverRun },
+    { isReasonCode },
+    { outputCapsFor },
+    { version },
+    { dirTreeSha256, envValuesHash, sessionKey },
+    { countStopSubcodes },
+    { hostDriver },
+  ] = await Promise.all([
+    load("src/cli.ts", options.env),
+    load("src/skill-eval/contract/cli-io.ts", options.env),
+    load("src/skill-eval/lock/contract-lines.ts", options.env),
+    load("src/skill-eval/lock/lock.ts", options.env),
+    load("src/skill-eval/verdict/gates.ts", options.env),
+    load("src/skill-eval/verdict/grade.ts", options.env),
+    load("src/skill-eval/cli/run.ts", options.env),
+    load("src/skill-eval/cli/run-host.ts", options.env),
+    load("src/rig/recipe.ts", options.env),
+    load("src/runner/ledger/local.ts", options.env),
+    load("src/runner/ledger/ledger.ts", options.env),
+    load("src/runner/ledger/record.ts", options.env),
+    load("src/trial/artifacts.ts", options.env),
+    load("src/trial/offering.ts", options.env),
+    load("src/trial/proxy.ts", options.env),
+    load("src/errors/codes.ts", options.env),
+    load("src/skill-eval/cli/policy.ts", options.env),
+    load("src/skill-eval/cli/skill-eval.ts", options.env),
+    load("src/trial/cache.ts", options.env),
+    load("src/trial/stop-codes.ts", options.env),
+    load("src/adapters/host.ts", options.env),
+  ]);
+
+  const { call, report, io, env } = options;
+  const resume = call.resume;
+  const started = Date.now();
+  const ids = new Set(report.tasks.map((t: any) => t.id));
+  const tasks = verdictTasks(report.contract!).filter((t: any) => ids.has(t.id));
+  const notReady = hostReadiness(call, tasks, report.contract!.ext?.sidecar?.tasks ?? {});
+  if (notReady) {
+    io.err(codeLines(notReady.code, [notReady.message], notReady.fix));
+    return 2;
+  }
+
+  const resolvedMode = validateResolverMode(call.resolverMode ?? DEFAULT_RESOLVER_MODE);
+  if (!resolvedMode.ok) {
+    io.err(resolvedMode.code + " " + resolvedMode.message + "\n" + resolvedMode.code + " fix: " + resolvedMode.fix);
+    return 2;
+  }
+
+  const out = resume?.dir ?? call.out.path;
+  const runFile = join(out, "run.json");
+  let prior: any = null;
+  if (resume) {
+    if (!existsSync(runFile)) {
+      io.err("E_NOT_RESUMABLE " + out + " holds no run.json, so there is no real-host run to resume");
+      return 2;
+    }
+    prior = JSON.parse(readFileSync(runFile, "utf8"));
+    const terminal = findTerminalResumeReasons(prior);
+    if (terminal.length) {
+      io.err("E_NOT_RESUMABLE the run ended on " + terminal.join(", ") + ", which continuing cannot change");
+      return 2;
+    }
+    const currentGraderLock = options.stagedPack?.graderLock ?? null;
+    const priorGraderLock = prior.grader_lock ?? null;
+    if ((priorGraderLock || currentGraderLock) && JSON.stringify(priorGraderLock) !== JSON.stringify(currentGraderLock)) {
+      io.err("E_NOT_RESUMABLE grader_lock changed since the run started (evals/precheck.mjs or grader-visible task fields drifted); resume with the original grader or start a new run");
+      return 2;
+    }
+    if (prior.recovery && !prior.ended) {
+      const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
+      const local = openLocalLedger(call.ledger);
+      const recovery = prior.recovery;
+      const { settled } = await recoverRun({
+        stopProxy: () => void spawnSync(bin, ["rm", "-f", recovery.proxy_container], { stdio: "ignore" }),
+        journal: recovery.journal,
+        ledger: local,
+        settle: (journaled: any) => settleLease(call.record.path, local, recovery.lease_id, undefined, journaledStop(local, recovery.lease_id, journaled)),
+      });
+      prior.ended = { exit_code: 2, reasons: [], committed: settled.spent_micros, ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}) };
+    }
+  }
+
+  const committedBefore = prior ? prior.committed_before + (prior.ended?.committed ?? 0) : 0;
+  const runId = prior?.run_id ?? call.runId;
+  const verdictId = prior && !resume?.repair ? prior.verdict_id : call.runId;
+  const heldBefore = prior ? (prior.held_before ?? 0) + (prior.ended?.held ?? 0) : 0;
+  const cap = Math.max(0, call.spendCap! - committedBefore - heldBefore);
+  const nonce = randomUUID().slice(0, 8);
+  const outputCaps = Object.fromEntries(call.models.map((m: string) => [m, outputCapsFor(m, call)]));
+
+  let baseRig: any;
+  try {
+    baseRig = options.makeRig({ ...call, runId, out: { ...call.out, path: out } }, { env, skill: options.skill, nonce, cap });
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error);
+    const code = error instanceof LedgerError ? error.code : message.split(":")[0]!;
+    if (!isReasonCode(code)) throw error;
+    io.err(code + " " + (error instanceof LedgerError ? message : message.slice(code.length + 1).trim()));
+    return 2;
+  }
+
+  let run: any;
+  let spend: any;
+  let rig: any;
+  let record: any;
+  let pins: Record<string, string | null>;
+  let skippedCells: SkippedCellKey[] = [];
+  let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
+  let cacheCtx!: ControlCacheContext;
+  let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
+
+  // Cover every setup/hydration/execution step after makeRig acquisition so Docker proxy/network
+  // resources and budget leases are always closed on any exception.
+  try {
+    const controlArms = new Set<string>(
+      Object.entries(options.names)
+        .filter(([, kind]) => CONTROL_ARM_KINDS.has(kind))
+        .map(([armName]) => armName),
+    );
+    const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
+    const wrapped = wrapRigForEarlyStop(rigWithDriver, {
+      out,
+      plannedTrials: call.trials,
+      fullK: options.fullK,
+      stagedPack: options.stagedPack,
+      skill: options.skill,
+      parentEnv: env,
+      controlArms,
+    });
+    rig = wrapped.rig;
+    skippedCells = wrapped.skippedCells;
+    archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
+
+    record = {
+      schema_version: 1,
+      run_id: runId,
+      verdict_id: verdictId,
+      started_at: new Date(started).toISOString(),
+      committed_before: committedBefore,
+      ...(heldBefore ? { held_before: heldBefore } : {}),
+      repair: resume?.repair ?? null,
+      ...(options.stagedPack?.graderLock ? { grader_lock: options.stagedPack.graderLock } : {}),
+      recovery: rig.recovery,
+    };
+    mkdirSync(out, { recursive: true });
+    writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
+
+    pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
+    const tasksDir = dirname(resolve(call.tasks));
+    const keyBase = {
+      image_digest: rig.imageDigest,
+      recipe: recipeHash(),
+      host_version: pins[call.host] ?? null,
+      adapter_sha256: adapterSha256(call.host),
+      isolation: call.isolation,
+      verifier: verifierSha256(),
+    };
+    const artifacts = {
+      maxToolOutputBytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
+      ...(call.artifactMaxBytes != null ? { artifactMaxBytes: call.artifactMaxBytes } : {}),
+    };
+    const resolvedArtifactBounds = resolveArtifactBounds(artifacts);
+    const artifactsKeyPart =
+      resolvedArtifactBounds.maxToolOutputBytes !== DEFAULT_MAX_TOOL_OUTPUT_BYTES ||
+      resolvedArtifactBounds.artifactMaxBytes !== DEFAULT_ARTIFACT_MAX_BYTES ||
+      resolvedArtifactBounds.zstdLevel !== DEFAULT_ZSTD_LEVEL ||
+      resolvedArtifactBounds.compress !== true ||
+      resolvedArtifactBounds.previewBytes !== 0
+        ? {
+            max_tool_output_bytes: resolvedArtifactBounds.maxToolOutputBytes,
+            artifact_max_bytes: resolvedArtifactBounds.artifactMaxBytes,
+            zstd_level: resolvedArtifactBounds.zstdLevel,
+            compress: resolvedArtifactBounds.compress,
+            preview_bytes: resolvedArtifactBounds.previewBytes,
+          }
+        : undefined;
+    const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
+    const offeringKeyByArm = new Map<string, Record<string, unknown>>();
+    if (offering) {
+      for (const [armName, cfg] of Object.entries(offering)) {
+        const loaded = loadLocalSkillIndex(cfg.index, cfg.forbiddenSlugs, cfg.arm);
+        offeringKeyByArm.set(armName, {
+          mode: cfg.mode,
+          arm: cfg.arm,
+          target_skill: cfg.targetSkill,
+          inject_prompt: true,
+          top_k: DEFAULT_OFFERING_TOP_K,
+          timeout_ms: DEFAULT_OFFERING_TIMEOUT_MS,
+          strict_embeddings: false,
+          forbidden_slugs: cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort(),
+          index_sha256: serializeLocalSkillIndex(loaded).sha256,
+          resolver_id: null,
+          embed_id: null,
+          allowed_index_arms: [],
+          sandbox_telemetry_rel_path: null,
+        });
+      }
+    }
+    const precheckSha =
+      options.stagedPack && existsSync(options.stagedPack.precheckPath)
+        ? dirTreeSha256(dirname(options.stagedPack.precheckPath), new Set())
+        : null;
+    const existingReuse = resume ? readJournal(out) : new Map();
+    const sidecarPath = report.contract!.ext?.path ?? null;
+    const sidecarRel = sidecarPath ? relative(tasksDir, resolve(sidecarPath)).split(sep).join("/") : null;
+    const fixtureTree = dirTreeSha256(
+      tasksDir,
+      new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
+    );
+    const entries = report.contract!.ext?.sidecar?.tasks ?? {};
+    const rawTasksById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+
+    cacheCtx = {
+      cacheDir: controlCacheDir(env),
+      mode: options.controlCache,
+      names: options.names,
+      builds: options.builds,
+      skill: options.skill,
+      policySha: call.policy.sha256,
+      usersimModel: call.usersimModel,
+      harnessVersion: call.host + "@" + (pins[call.host] ?? "unpinned"),
+      resolverMode: resolvedMode.mode,
+      outputCaps,
+      judgeModel: call.judgeModel,
+      precheckSha,
+      fixtureTreeSha: fixtureTree,
+      timeoutS: call.timeoutS,
+      entries,
+      parentEnv: process.env,
+      armOfferingKeys: offeringKeyByArm,
+      artifactsKeyPart: artifactsKeyPart ?? null,
+      rawTasksById,
+    };
+    hydrated = hydrateControlCacheReuse({
+      ctx: cacheCtx,
+      models: call.models,
+      tasks: report.tasks,
+      trials: call.trials,
+      existingReuse,
+      cellIdOf: cellId,
+      stagedPack: options.stagedPack,
+      out,
+      parentEnv: env,
+      harness: call.host,
+      requireHostEvidence: true,
+      keyForCell: (model, armName, task) => {
+        const entry = entries[task.id];
+        const { judge: _r, ...agentEntry } = entry ?? {};
+        const caps = outputCaps[model];
+        const hasCaps = caps && (caps.max_output_tokens !== null || caps.session_output_cap !== null);
+        const armOfferingKey = offeringKeyByArm.get(armName);
+        return sessionKey({
+          ...keyBase,
+          arm_tree: armTree(rig, armName, model),
+          task,
+          sidecar_entry: entry ? agentEntry : null,
+          fixture_tree: fixtureTree,
+          model,
+          timeout_s: call.timeoutS,
+          env_values: envValuesHash(entry?.env ?? [], process.env),
+          policy: call.policy.sha256,
+          ...(hasCaps ? { output_caps: caps } : {}),
+          ...(resolvedMode.mode !== DEFAULT_RESOLVER_MODE ? { resolver_mode: resolvedMode.mode } : {}),
+          ...(armOfferingKey ? { offering: armOfferingKey } : {}),
+          ...(artifactsKeyPart ? { artifacts: artifactsKeyPart } : {}),
+        });
+      },
+    });
+
+    run = await runOnHost(
+      {
+        host: call.host,
+        models: call.models,
+        trials: call.trials,
+        parallel: call.parallel,
+        timeoutS: call.timeoutS,
+        cap,
+        runId,
+        out,
+        tasksDir,
+        policy: call.policy,
+        arms: call.arms.arms,
+        skill: options.skill,
+        tasks: report.tasks,
+        verdict: tasks,
+        entries,
+        sidecar: sidecarPath,
+        nonce,
+        calibrateOnly: call.calibrate,
+        judgeModel: call.judgeModel,
+        usersimModel: call.usersimModel,
+        outputCaps,
+        resolverMode: resolvedMode.mode,
+        ...(offering ? { offering } : {}),
+        artifacts,
+        keyBase,
+        ...(hydrated.reuse.size ? { reuse: hydrated.reuse, repair: Boolean(resume?.repair) } : {}),
+        ...(report.lock?.gate ? { gate: report.lock.gate } : {}),
+      },
+      rig,
+      (line: string) => io.err(line),
+    );
+  } finally {
+    spend = await baseRig.close(call.stage && run?.stopped ? { cap_stop: STAGE_STOP_SCOPE } : undefined);
+  }
+
+  if (run.stale.length) {
+    for (const s of run.stale) io.err(codeLines(s.code, [s.message], s.fix));
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_CACHE_STALE"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    return 2;
+  }
+  for (const f of run.calibrationFailures) io.err(codeLines(f.code, [f.message], f.fix));
+  if (call.calibrate) {
+    const exit = finishCalibration(run, run.calibrationFailures, { committed: committedBefore + spend.committed, unknown: spend.unknown, lease_id: spend.lease_id, cap: call.spendCap! }, out, io, false);
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: run.calibrationFailures.map((f: any) => f.code), committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    return exit;
+  }
+
+  // Inline step("check") grading already wrote authoritative precheck verdicts into round-1/round-2
+  // records, cells.ndjson, and trial.json before rerunPlan ran; reused control cells keep their cached
+  // or archive-regraded verdicts without missing-workspace degradation.
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
+  const freshJournal = [...readJournal(out).values()];
+  let persistedWrites = 0;
+  let persistError: string | null = null;
+  try {
+    const persisted = persistControlCacheEntries({
+      ctx: cacheCtx,
+      journalEntries: freshJournal,
+      taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+      archivedControlWorkspaces,
+      out,
+    });
+    persistedWrites = persisted.writes;
+  } catch (err) {
+    // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
+    persistError = String((err as Error)?.message ?? err);
+    io.err("WARN control-cache write skipped: " + persistError);
+  }
+  replaceFile(
+    join(out, "gskills-control-cache.json"),
+    JSON.stringify(
+      {
+        schema_version: 1,
+        mode: options.controlCache.mode,
+        hits: hydrated.hits,
+        misses: hydrated.misses,
+        writes: persistedWrites,
+        ...(persistError ? { write_error: persistError } : {}),
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+
+  const judged = tasks.some((t: any) => t.judge);
+  const base = call.arms.base ? call.arms.base.ref.repo + "@" + call.arms.base.ref.sha : null;
+  const context = {
+    verdict_id: verdictId,
+    harness_version: version(),
+    trials: call.trials,
+    effective: {
+      noise_floor: call.noiseFloor,
+      parallel: call.parallel,
+      timeout_s: call.timeoutS,
+      judge_model: judged ? call.judgeModel : null,
+      isolation: call.isolation,
+      policy_sha256: call.policy.sha256,
+      base,
+      skill: options.skill,
+      output_caps: outputCaps,
+      resolver_mode: resolvedMode.mode,
+      max_tool_output_bytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
+      artifact_max_bytes: call.artifactMaxBytes ?? null,
+    },
+    harness: {
+      host: call.host,
+      host_version: pins[call.host] ?? "unpinned",
+      gstack_evals_version: version(),
+      adapter_sha256: adapterSha256(call.host),
+      image_digest: rig.imageDigest,
+      base,
+    },
+    arm_trees: Object.fromEntries(call.arms.arms.flatMap((a: any) => (a.kind === "overlay" && a.dir ? [[a.name, treeSha256(readSkillFiles(a.dir))]] : []))),
+    lock: report.lock ? { tasks_sha256: report.lock.lock.tasks.sha256, ext_sha256: report.lock.lock.ext?.sha256 ?? null, commit: report.lock.commit, post_hoc: false } : null,
+    levels: null,
+    spend: {
+      ledger: call.ledger.path,
+      ledger_record: call.record.path,
+      committed: committedBefore + spend.committed,
+      reserved: 0,
+      unknown: spend.unknown,
+      cap: call.spendCap!,
+      line_item: call.item,
+      lease_id: spend.lease_id,
+      approval: null,
+      caps_history: [call.spendCap!],
+    },
+    adjudication: { blinded: true, judge_model: judged ? call.judgeModel : null },
+    resumed_from: prior ? prior.verdict_id : null,
+    wall_s: (Date.now() - started) / 1000,
+    rig: null,
+  };
+  const exit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const verdict = JSON.parse(readFileSync(join(out, "verdict.json"), "utf8")) as { reasons?: string[] };
+  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+  return exit;
+}

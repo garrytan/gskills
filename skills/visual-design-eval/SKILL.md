@@ -144,3 +144,8 @@ dashes used as list markers, a title printed twice.
 When the user asked for the review, give the verdict, the grades and the fixes
 you made between passes. When you ran it on your own work before delivering,
 just fix and deliver, and mention the final verdict in one line.
+
+## Hardening notes
+
+- **Containment and grading guards:** `node <this skill's folder>/scripts/design-eval.mjs <input> [--goal <text>] [--model <role-or-id>] [--keep <folder>] [--mobile] [--no-sandbox] [--render-only] [--grades <file.json>]` restricts `--no-sandbox` strictly to trusted local HTML files (never external URLs), enforces `realpath` containment on manifests and output folders, rejects blocked network requests, caps renders at 10 pages, and validates located evidence entries under `--grades`.
+- **Consent and privacy:** Disclose external vision providers before uploading confidential PDFs or UI renders and clean up temporary render folders unless `--keep` was requested.

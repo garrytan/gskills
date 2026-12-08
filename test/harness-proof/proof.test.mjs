@@ -11,6 +11,9 @@ import {
   parseClaudeEvents,
   parseCodexEvents,
   parseGrokEvents,
+  parseHarnessEvents,
+  parseHermesEvents,
+  parseHermesHooksDoctor,
   parseMuseEvents,
 } from '../../tools/harness-proof/parsers.mjs';
 import {
@@ -27,6 +30,7 @@ import {
   buildDockerRunSpec,
   buildDockerVersionProbeScript,
   buildSandboxEnv,
+  estimateModelUsd,
   estimateUsd,
   parseArgs,
   parseDockerVersionProbeOutput,
@@ -40,7 +44,10 @@ import {
   BASELINE_QR_URL,
   buildLiveInvocation,
   expandScenarios,
+  HERMES_FLOOR_COMMIT,
+  HERMES_PINNED_COMMIT,
   parseHarnessList,
+  SCENARIOS,
   qrProofUrl,
   upsertGrokOpenRouterConfig,
 } from '../../tools/harness-proof/scenarios.mjs';
@@ -51,6 +58,8 @@ import {
   secretCommitment,
   secretEncodings,
   verifyAutomateWorkflow,
+  verifyGbrainPersonalAgent,
+  verifyHermesFloorCompat,
   verifyNegativeControl,
   verifyQrSvg,
 } from '../../tools/harness-proof/verify.mjs';
@@ -1394,4 +1403,494 @@ describe('Pass-4 regression fixes', () => {
     expect(receipt.spend.unknown_usd).toBe(1);
     expect(receipt.spend.estimated_usd).toBeGreaterThanOrEqual(1.0);
   }, 30_000);
+});
+
+describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and floor smoke', () => {
+  test('Dockerfile pins Hermes v2026.9.24 + Python 3.12 and v2026.8.3 hermes-floor-smoke stage', () => {
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'tools', 'harness-proof', 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain(HERMES_PINNED_COMMIT);
+    expect(dockerfile).toContain(HERMES_FLOOR_COMMIT);
+    expect(dockerfile).toContain('python3.12');
+    expect(dockerfile).toContain('AS hermes-floor-smoke');
+    expect(dockerfile).toContain('hermes --version && hermes config path');
+    expect(dockerfile).toContain('USER 10001:10001');
+  });
+
+  test('CLI parses hermes aliases, --hermes-mode, --hermes-floor-smoke, and gbrain-personal-agent scenario', () => {
+    expect(parseHarnessList('hermes,hermes-agent')).toEqual(['hermes']);
+    const opts = parseArgs([
+      '--offline',
+      '--harness', 'hermes',
+      '--hermes-mode', 'resolver-only',
+      '--hermes-floor-smoke',
+      '--scenario', 'qr-code,gbrain-personal-agent',
+      '--model', 'hermes=anthropic:claude-opus-5-5',
+    ]);
+    expect(opts.harnesses).toEqual(['hermes']);
+    expect(opts.hermesMode).toBe('resolver-only');
+    expect(opts.hermesFloorSmoke).toBe(true);
+    expect(opts.dockerImage).toBe('gskills-hermes-floor:local');
+    expect(opts.scenarios).toEqual(['qr-code', 'gbrain-personal-agent']);
+    // Personal-agent scenario MUST target a real shipped skill on disk
+    const gbSkill = SCENARIOS['gbrain-personal-agent'].expectedSkill;
+    expect(gbSkill).toBe('briefing');
+    expect(fs.existsSync(path.join(REPO_ROOT, 'skills', gbSkill, 'SKILL.md'))).toBe(true);
+    expect(opts.models.hermes).toBe('anthropic:claude-opus-5-5');
+
+    const invDefault = buildLiveInvocation('hermes', { prompt: 'hello', maxTurns: 6, model: 'anthropic:claude-opus-5-5' });
+    expect(invDefault.cmd).toBe('hermes');
+    expect(invDefault.args).toContain('stream-json');
+    expect(invDefault.supportsHardBudgetCap).toBe(false);
+    expect(invDefault.budgetCapKind).toBe('soft_per_runner_cap');
+    expect(invDefault.authEnvVar).toBe('ANTHROPIC_API_KEY');
+    expect(invDefault.trustMode).toBe('allowlisted_hooks');
+
+    const invRes = buildLiveInvocation('hermes', { prompt: 'hello', model: 'openai:gpt-6.2-sol', hermesMode: 'resolver-only' });
+    expect(invRes.authEnvVar).toBe('OPENAI_API_KEY');
+    expect(invRes.trustMode).toBe('allowlisted_hooks_resolver_only');
+
+    const invOr = buildLiveInvocation('hermes', { prompt: 'hello', model: 'openrouter:qwen/qwen3.6-plus', hermesMode: 'gbrain' });
+    expect(invOr.authEnvVar).toBe('OPENROUTER_API_KEY');
+    expect(invOr.backend).toBe('live_openrouter');
+    expect(invOr.trustMode).toBe('gbrain_split_allowlisted_hooks');
+  });
+
+  test('parseHermesEvents tracks skill_view, path-routed read_file, brain queries, and ignores failed calls & prose', () => {
+    const stream = [
+      JSON.stringify({ type: 'session', model: 'anthropic:claude-opus-5-5' }),
+      // Errored skill_view must NOT count
+      JSON.stringify({ type: 'tool_call', id: 'tc-fail', name: 'skill_view', arguments: { name: 'qr-code' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'tc-fail', output: "Skill 'qr-code' not found", is_error: true }),
+      // Successful path-routed read_file MUST count
+      JSON.stringify({ type: 'tool_call', id: 'tc-read', name: 'read_file', arguments: { path: '/home/runner/.gskills/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'tc-read', output: '---\nname: qr-code\n---' }),
+      // Assistant prose mentioning another skill MUST NOT count
+      JSON.stringify({ type: 'assistant', text: 'I could also read /home/runner/.gskills/skills/pdf-builder/SKILL.md later.' }),
+      JSON.stringify({
+        type: 'result',
+        model: 'anthropic:claude-opus-5-5',
+        response: 'Created ./proof.svg.',
+        duration_ms: 4200,
+        num_turns: 2,
+        tokens: { input: 1200, cache_read: 4000, cache_write: 500, output: 300 },
+      }),
+    ].join('\n');
+
+    const parsed = parseHarnessEvents('hermes', stream, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(parsed.terminalOk).toBe(true);
+    expect(parsed.terminalStatus).toBe('completed');
+    expect(parsed.expectedLoaded).toBe(true);
+    expect(parsed.skillInvocations).toEqual(['qr-code']);
+    expect(parsed.skillLoadedFrom).toContain('skills/qr-code/SKILL.md');
+    expect(parsed.tokens).toEqual({
+      input: 1200,
+      cached_input: 4000,
+      cache_read: 4000,
+      cache_write: 500,
+      output: 300,
+      total: 6000,
+    });
+    expect(parsed.spendUnknown).toBe(false);
+
+    // Unconfirmed tool_call without a matching successful tool_result MUST NOT earn recall credit
+    const unconfirmedStream = [
+      JSON.stringify({ type: 'session', model: 'anthropic:claude-opus-5-5' }),
+      JSON.stringify({ type: 'tool_call', id: 'tc-orphan', name: 'skill_view', arguments: { name: 'qr-code' } }),
+      JSON.stringify({ type: 'tool_call', id: 'tc-nores', name: 'read_file', arguments: { path: '/home/runner/.gskills/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    const unconfParsed = parseHermesEvents(unconfirmedStream, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(unconfParsed.expectedLoaded).toBe(false);
+    expect(unconfParsed.skillInvocations).toEqual([]);
+    expect(unconfParsed.unconfirmedToolCalls.length).toBe(2);
+
+    // Brain query + skill_view success (positively correlated by tool_call_id)
+    const brainStream = [
+      JSON.stringify({ type: 'tool_call', id: 'b1', name: 'skill_view', arguments: { name: 'briefing' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'b1', output: 'loaded' }),
+      JSON.stringify({ type: 'tool_call', id: 'b2', name: 'terminal', arguments: { command: 'gbrain query "Acme Corp sync"' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'b2', output: 'Acme Corp Q4 notes' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Wrote brief.md', tokens: { input: 900, output: 250 } }),
+    ].join('\n');
+    const brainParsed = parseHermesEvents(brainStream, { exitCode: 0, expectedSkill: 'briefing' });
+    expect(brainParsed.terminalOk).toBe(true);
+    expect(brainParsed.expectedLoaded).toBe(true);
+    expect(brainParsed.brainQueries).toEqual(['terminal']);
+
+    // Generic bare search or mutating gbrain tool MUST NOT count as a GBrain read query
+    const nonReadBrainStream = [
+      JSON.stringify({ type: 'tool_call', id: 'nr1', name: 'search', arguments: { q: 'hello' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr1', output: 'ok' }),
+      JSON.stringify({ type: 'tool_call', id: 'nr2', name: 'mcp__gbrain__put_page', arguments: { slug: 'x' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr2', output: 'ok' }),
+      JSON.stringify({ type: 'tool_call', id: 'nr3', name: 'mcp__gbrain__query', arguments: { q: 'Acme' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr3', output: 'Acme Q4' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    const nrParsed = parseHermesEvents(nonReadBrainStream, { exitCode: 0 });
+    expect(nrParsed.brainQueries).toEqual(['mcp__gbrain__query']);
+  });
+
+  test('parseHermesEvents distinguishes missing_result_event, timeout_incomplete, malformed_jsonl, and zero-token non-empty response', () => {
+    const noResult = [
+      JSON.stringify({ type: 'session', model: 'anthropic:claude-opus-5-5' }),
+      JSON.stringify({ type: 'assistant', text: 'Working on it...' }),
+    ].join('\n');
+    const pMissing = parseHermesEvents(noResult, { exitCode: 0 });
+    expect(pMissing.terminalOk).toBe(false);
+    expect(pMissing.terminalStatus).toBe('missing_result_event');
+    expect(pMissing.errorCode).toBe('HP_MISSING_RESULT_EVENT');
+    expect(pMissing.spendUnknown).toBe(true);
+
+    const pTimeout = parseHermesEvents(noResult, { exitCode: null, timedOut: true });
+    expect(pTimeout.terminalOk).toBe(false);
+    expect(pTimeout.terminalStatus).toBe('timeout_incomplete');
+    expect(pTimeout.errorCode).toBe('HP_TIMEOUT_INCOMPLETE');
+    expect(pTimeout.spendUnknown).toBe(true);
+
+    const pBad = parseHermesEvents('{"type":"session"}\nnot-json-at-all\n', { exitCode: 0 });
+    expect(pBad.terminalOk).toBe(false);
+    expect(pBad.terminalStatus).toBe('malformed_jsonl');
+    expect(pBad.errorCode).toBe('HP_EVENT_MALFORMED');
+    expect(pBad.spendUnknown).toBe(true);
+
+    // Non-empty response with 0 total tokens MUST be rejected as unknown spend
+    const zeroTok = JSON.stringify({
+      type: 'result',
+      model: 'anthropic:claude-opus-5-5',
+      response: 'Here is your finished output.',
+      tokens: { input: 0, cache_read: 0, cache_write: 0, output: 0 },
+    });
+    const pZero = parseHermesEvents(zeroTok, { exitCode: 0 });
+    expect(pZero.terminalOk).toBe(false);
+    expect(pZero.terminalStatus).toBe('unknown_spend_zero_tokens');
+    expect(pZero.spendUnknown).toBe(true);
+  });
+
+  test('parseHermesHooksDoctor fails on ✗, non-zero issue count, or No shell hooks configured regardless of exit 0', () => {
+    const okOut = 'Checking shell hooks...\n  ✓ pre_llm_call: approved and executable\n  ✓ post_tool_call: approved and executable\n0 issues found\n';
+    expect(parseHermesHooksDoctor(okOut).ok).toBe(true);
+
+    const badCross = 'Checking shell hooks...\n  ✗ pre_llm_call: command not in allowlist\n';
+    const rCross = parseHermesHooksDoctor(badCross);
+    expect(rCross.ok).toBe(false);
+    expect(rCross.code).toBe('HP_HOOKS_DOCTOR_FAILED');
+
+    const badCount = 'Checking shell hooks...\n  ✓ pre_llm_call\n2 issues found\n';
+    expect(parseHermesHooksDoctor(badCount).ok).toBe(false);
+
+    const noneConfigured = 'No shell hooks configured.\n';
+    expect(parseHermesHooksDoctor(noneConfigured, { expectHooks: true }).ok).toBe(false);
+    expect(parseHermesHooksDoctor('').ok).toBe(false);
+  });
+
+  test('estimateModelUsd normalizes Anthropic vs OpenAI cache semantics, long-prompt tiers, and halts on unknown model', () => {
+    // Anthropic Opus 5.5 ($4/M input, $0.20/M cache_read, $5/M cache_write, $20/M output): separate input/cache_read/cache_write
+    const anthro = estimateModelUsd('anthropic:claude-opus-5-5', {
+      input: 100_000,
+      cache_read: 500_000,
+      cache_write: 100_000,
+      output: 10_000,
+    });
+    expect(anthro.ok).toBe(true);
+    // 0.1*4 + 0.5*0.2 + 0.1*5 + 0.01*20 = 0.4 + 0.1 + 0.5 + 0.2 = $1.20
+    expect(anthro.usd).toBeCloseTo(1.2, 5);
+    expect(estimateUsd('hermes', { input: 100_000, cache_read: 500_000, cache_write: 100_000, output: 10_000 }, 'anthropic:claude-opus-5-5')).toBeCloseTo(1.2, 5);
+
+    // OpenAI GPT-6.2 Sol: input INCLUDES cached_input (so uncached = input - cached)
+    const oai = estimateModelUsd('openai:gpt-6.2-sol', { input: 1_000_000, cache_read: 500_000, output: 0 });
+    expect(oai.ok).toBe(true);
+    expect(oai.promptTokens).toBe(1_000_000);
+    expect(oai.usd).toBeGreaterThan(0);
+
+    // Unknown model MUST refuse (never fall back to flat rate for Hermes)
+    const unk = estimateModelUsd('unknown-provider:mystery-model-9', { input: 1000, output: 500 });
+    expect(unk.ok).toBe(false);
+    expect(unk.code).toBe('HP_UNKNOWN_MODEL_PRICING');
+    expect(unk.usd).toBeNull();
+    expect(estimateUsd('hermes', { input: 1000, output: 500 }, 'unknown-provider:mystery-model-9')).toBeNull();
+
+    // Zero tokens MUST refuse
+    expect(estimateModelUsd('anthropic:claude-opus-5-5', { input: 0, output: 0 }).ok).toBe(false);
+  });
+
+  test('verifyGbrainPersonalAgent, verifyHermesFloorCompat, scrubTransientAuth, and verifyCleanUninstall cover Hermes', () => {
+    const dir = mkTmp('hp-hermes-verify-');
+    const brief = path.join(dir, 'brief.md');
+    fs.writeFileSync(brief, '# Acme Corp Sync Brief\n\n- Open action items from Q4 review\n- Risks to raise today\n', 'utf8');
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: [], containRoot: dir }).ok).toBe(false);
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: [], containRoot: dir }).verdict).toBe('no_brain_query');
+    // Missing seeded marker/citation MUST fail
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], skillInvocations: ['briefing'], containRoot: dir }).verdict).toBe('missing_seeded_citation');
+    fs.writeFileSync(brief, '# Daily Briefing\n\n- Northstar Q4 Launch Review (deal NORTHSTAR-4821)\n- Source: projects/northstar-q4\n', 'utf8');
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], brainQueryOutputs: ['no matching notes'], skillInvocations: ['briefing'], containRoot: dir }).verdict).toBe('empty_brain_query');
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], brainQueryOutputs: ['Found NORTHSTAR-4821 in projects/northstar-q4'], skillInvocations: ['briefing'], containRoot: dir }).ok).toBe(true);
+
+    // Floor compat check MUST require v2026.8.3 and reject v2026.9.24
+    const floorOk = verifyHermesFloorCompat({
+      versionOutput: 'hermes 2026.8.3 (mock)',
+      configPathOutput: '/home/runner/.hermes/config.yaml\n',
+      configYaml: 'skills:\n  external_dirs:\n    - /home/runner/.gskills/skills\nhooks:\n  pre_llm_call:\n    - command: bun hook\n',
+      expectedSkillsDir: '.gskills/skills',
+      expectHooks: true,
+    });
+    expect(floorOk.ok).toBe(true);
+    const floorWrongVer = verifyHermesFloorCompat({
+      versionOutput: 'hermes 2026.9.24 (v0.21.5)',
+      configPathOutput: '/home/runner/.hermes/config.yaml\n',
+      configYaml: 'skills:\n  external_dirs:\n    - /home/runner/.gskills/skills\nhooks:\n  pre_llm_call:\n    - command: bun hook\n',
+      expectedSkillsDir: '.gskills/skills',
+      expectHooks: true,
+    });
+    expect(floorWrongVer.ok).toBe(false);
+    expect(floorWrongVer.issues.join(' ')).toContain('2026.8.3');
+    expect(verifyHermesFloorCompat({ versionOutput: '', configPathOutput: '', configYaml: 'skills: {}\n' }).ok).toBe(false);
+
+    // Sandbox env + transient auth scrubbing + clean uninstall checks for Hermes
+    const sb = mkTmp('hp-hermes-sb-');
+    const env = buildSandboxEnv(sb);
+    expect(env.HERMES_HOME).toBe(path.join(sb, '.hermes'));
+    fs.mkdirSync(path.join(sb, '.hermes'), { recursive: true });
+    fs.writeFileSync(path.join(sb, '.hermes', '.env'), 'ANTHROPIC_API_KEY=placeholder\n', 'utf8');
+    fs.writeFileSync(path.join(sb, '.hermes', 'auth.json'), '{"token":"placeholder"}', 'utf8');
+    scrubTransientAuth(sb);
+    expect(fs.existsSync(path.join(sb, '.hermes', '.env'))).toBe(false);
+    expect(fs.existsSync(path.join(sb, '.hermes', 'auth.json'))).toBe(false);
+
+    fs.writeFileSync(path.join(sb, '.hermes', 'config.yaml'), 'skills:\n  external_dirs:\n    - /tmp/.gskills/skills\nhooks:\n  pre_llm_call: [gskills-hook.mjs]\n', 'utf8');
+    fs.writeFileSync(path.join(sb, '.hermes', 'shell-hooks-allowlist.json'), '{"approvals":[{"command":"bun gskills-hook.mjs"}]}', 'utf8');
+    const dirty = verifyCleanUninstall(sb, 'hermes');
+    expect(dirty.ok).toBe(false);
+    expect(dirty.issues.length).toBeGreaterThanOrEqual(2);
+    fs.writeFileSync(path.join(sb, '.hermes', 'config.yaml'), 'skills:\n  external_dirs: []\n', 'utf8');
+    fs.writeFileSync(path.join(sb, '.hermes', 'shell-hooks-allowlist.json'), '{"approvals":[]}', 'utf8');
+    expect(verifyCleanUninstall(sb, 'hermes').ok).toBe(true);
+  });
+
+  test('mock Hermes offline + --hermes-floor-smoke + --hard-cap + unknown-model fail-fast run cleanly at $0', () => {
+    const dir = mkTmp('hp-hermes-e2e-');
+    const binDir = path.join(dir, 'bin');
+    const outOff = path.join(dir, 'out-offline');
+    const outHard = path.join(dir, 'out-hardcap');
+    fs.mkdirSync(binDir, { recursive: true });
+    const mockHermes = path.join(binDir, 'hermes');
+    fs.writeFileSync(mockHermes, [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const args = process.argv.slice(2);',
+      "const hh = process.env.HERMES_HOME || path.join(process.env.HOME, '.hermes');",
+      "if (args[0] === '--version') { console.log(process.env.MOCK_HERMES_VER || 'hermes 2026.9.24 (v0.21.5 mock)'); process.exit(0); }",
+      "if (args[0] === 'config' && args[1] === 'path') { console.log(path.join(hh, 'config.yaml')); process.exit(0); }",
+      "if (args[0] === 'hooks' && args[1] === 'list') { console.log('pre_llm_call'); console.log('post_tool_call'); process.exit(0); }",
+      "if (args[0] === 'hooks' && args[1] === 'doctor') { console.log('  ✓ pre_llm_call approved'); console.log('  ✓ post_tool_call approved'); console.log('0 issues found'); process.exit(0); }",
+      "if (args[0] === 'skills' && args[1] === 'list') { console.log('qr-code'); process.exit(0); }",
+      "if (args[0] === 'chat') { console.log(JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Generated proof.', tokens: { input: 0, output: 0 } })); process.exit(0); }",
+      'process.exit(0);',
+    ].join('\n'), 'utf8');
+    fs.chmodSync(mockHermes, 0o755);
+
+    const baseEnv = {
+      PATH: binDir + path.delimiter + (process.env.PATH || ''),
+      HOME: dir,
+    };
+
+    // 1a. --hermes-floor-smoke MUST fail when observed Hermes version is 2026.9.24 (not 2026.8.3)
+    const outFloorWrong = path.join(dir, 'out-floor-wrong');
+    const floorWrongRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--offline', '--no-docker', '--harness', 'hermes', '--hermes-mode', 'resolver-only', '--hermes-floor-smoke', '--out', outFloorWrong],
+      { cwd: REPO_ROOT, env: baseEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(floorWrongRes.status).toBe(EXITS.fail);
+    const floorWrongRec = JSON.parse(fs.readFileSync(path.join(outFloorWrong, 'receipt.json'), 'utf8'));
+    expect(floorWrongRec.rows[0].offline_discovery_ok).toBe(false);
+    expect(floorWrongRec.rows[0].notes).toContain('2026.8.3');
+
+    // 1b. Offline + --hermes-floor-smoke passes when observed Hermes is 2026.8.3
+    const binDirFloor = path.join(dir, 'bin-floor');
+    fs.mkdirSync(binDirFloor, { recursive: true });
+    const mockHermesFloor = path.join(binDirFloor, 'hermes');
+    fs.writeFileSync(mockHermesFloor, fs.readFileSync(mockHermes, 'utf8').replace('hermes 2026.9.24 (v0.21.5 mock)', 'hermes 2026.8.3 (floor mock)'), 'utf8');
+    fs.chmodSync(mockHermesFloor, 0o755);
+    const offRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--offline', '--no-docker', '--harness', 'hermes', '--hermes-mode', 'resolver-only', '--hermes-floor-smoke', '--out', outOff],
+      { cwd: REPO_ROOT, env: { PATH: binDirFloor + path.delimiter + (process.env.PATH || ''), HOME: dir }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(offRes.status).toBe(EXITS.ok);
+    const offReceipt = JSON.parse(fs.readFileSync(path.join(outOff, 'receipt.json'), 'utf8'));
+    expect(offReceipt.rows[0].harness).toBe('hermes');
+    expect(offReceipt.rows[0].install_ok).toBe(true);
+    expect(offReceipt.rows[0].offline_discovery_ok).toBe(true);
+    expect(offReceipt.rows[0].uninstall_ok).toBe(true);
+    expect(offReceipt.rows[0].status).toBe('pass');
+
+    // 1c. --hermes-mode gbrain AND --scenario gbrain-personal-agent refuse without GBrain (HP_GBRAIN_REQUIRED, $0 spent)
+    const gbModeRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--offline', '--no-docker', '--harness', 'hermes', '--hermes-mode', 'gbrain', '--out', path.join(dir, 'out-gb-mode')],
+      { cwd: REPO_ROOT, env: baseEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(gbModeRes.status).toBe(EXITS.fail);
+    expect(gbModeRes.stderr).toContain('HP_GBRAIN_REQUIRED');
+
+    const gbScenRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'hermes', '--scenario', 'gbrain-personal-agent', '--out', path.join(dir, 'out-gb-scen')],
+      { cwd: REPO_ROOT, env: { ...baseEnv, ANTHROPIC_API_KEY: ['CANARY', 'EXAMPLE', 'GBRAIN0', 'ant'].join('_') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(gbScenRes.status).toBe(EXITS.fail);
+    expect(gbScenRes.stderr).toContain('HP_GBRAIN_REQUIRED');
+
+    // 2. --hard-cap excludes Hermes live turns (soft per-runner cap) while keeping offline verification green
+    const hardRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--hard-cap', '--allow-partial', '--harness', 'hermes', '--out', outHard],
+      { cwd: REPO_ROOT, env: { ...baseEnv, ANTHROPIC_API_KEY: ['CANARY', 'EXAMPLE', 'HERMES0', 'ant'].join('_') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(hardRes.status).toBe(EXITS.ok);
+    const hardReceipt = JSON.parse(fs.readFileSync(path.join(outHard, 'receipt.json'), 'utf8'));
+    expect(hardReceipt.rows[0].terminal_status).toBe('skipped_hard_cap');
+    expect(hardReceipt.rows[0].status).toBe('offline_only');
+
+    // 3. Unknown model ID fails fast with HP_UNKNOWN_MODEL_PRICING at $0 spent
+    const unkRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'hermes', '--model', 'hermes=unknown-vendor:mystery-9', '--out', path.join(dir, 'out-unk')],
+      { cwd: REPO_ROOT, env: { ...baseEnv, ANTHROPIC_API_KEY: ['CANARY', 'EXAMPLE', 'HERMES1', 'ant'].join('_') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(unkRes.status).toBe(EXITS.fail);
+    expect(unkRes.stderr).toContain('HP_UNKNOWN_MODEL_PRICING');
+
+    // 4. Non-empty Hermes response with 0 total tokens halts further uncapped trials (HP_BUDGET_EXCEEDED)
+    const outZero = path.join(dir, 'out-zero-tok');
+    const zeroRes = spawnSync(
+      'node',
+      [RUN_SCRIPT, '--live', '--allow-unsandboxed', '--no-docker', '--harness', 'hermes', '--trials', '2', '--max-budget-usd', '1.00', '--out', outZero],
+      { cwd: REPO_ROOT, env: { ...baseEnv, ANTHROPIC_API_KEY: ['CANARY', 'EXAMPLE', 'HERMES2', 'ant'].join('_') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000 },
+    );
+    expect(zeroRes.status).toBe(EXITS.fail);
+    expect(zeroRes.stderr).toContain('HP_BUDGET_EXCEEDED');
+    const zeroReceipt = JSON.parse(fs.readFileSync(path.join(outZero, 'receipt.json'), 'utf8'));
+    expect(zeroReceipt.spend.unknown_usd).toBe(1);
+    expect(zeroReceipt.spend.estimated_usd).toBeGreaterThanOrEqual(1.0);
+  }, 60_000);
+
+  test('Voices fixes: JSON error tool_result rejected, zero-cost nonzero-token unknown, exact floor semver, doctor exit/stderr, --help rejected, and per-request tiered pricing', () => {
+    // A5: read_file whose tool_result output is JSON {"error":"File not found"} MUST NOT credit recall
+    const errReadStream = [
+      JSON.stringify({ type: 'tool_call', id: 'e1', name: 'read_file', arguments: { path: '/proof-home/.gskills/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'e1', output: '{"error":"File not found"}' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    const errReadParsed = parseHermesEvents(errReadStream, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(errReadParsed.expectedLoaded).toBe(false);
+    expect(errReadParsed.skillInvocations).toEqual([]);
+
+    // T1: total_cost_usd: 0 with nonzero tokens MUST NOT be marked costStatus='actual'
+    const zeroCostStream = JSON.stringify({
+      type: 'result',
+      model: 'anthropic:claude-opus-5-5',
+      response: 'ok',
+      total_cost_usd: 0,
+      tokens: { input: 1000, output: 200 },
+    });
+    const zeroCostParsed = parseHermesEvents(zeroCostStream, { exitCode: 0 });
+    expect(zeroCostParsed.costStatus).not.toBe('actual');
+    expect(zeroCostParsed.tokens.total).toBe(1200);
+
+    // A6: gbrain search --help MUST NOT count as a real GBrain query
+    const helpStream = [
+      JSON.stringify({ type: 'tool_call', id: 'h1', name: 'terminal', arguments: { command: 'gbrain search --help' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'h1', output: 'Usage: gbrain search <query>' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    expect(parseHermesEvents(helpStream, { exitCode: 0 }).brainQueries).toEqual([]);
+
+    // T2: floor smoke exact version check MUST reject 2026.8.30 / 2026.8.31
+    const f30 = verifyHermesFloorCompat({
+      versionOutput: 'Hermes Agent v2026.8.30',
+      configPathOutput: '/h/config.yaml',
+      configYaml: 'skills:\n  external_dirs: []\nhooks:\n',
+      expectExternalDirs: false,
+    });
+    expect(f30.ok).toBe(false);
+
+    // A7: parseHermesHooksDoctor MUST fail on nonzero exitCode or stderr error even when stdout has a passing line
+    const docExit = parseHermesHooksDoctor('  ✓ pre_llm_call approved\n', { expectHooks: true, exitCode: 1, stderr: 'Error: allowlist parse error' });
+    expect(docExit.ok).toBe(false);
+    expect(docExit.errors.some((e) => e.includes('exited 1'))).toBe(true);
+    expect(docExit.errors.some((e) => e.includes('stderr:'))).toBe(true);
+
+    // A8: per-request pricing avoids misapplying long_prompt threshold (100k on claude-haiku-5-5) to aggregate multi-turn tokens
+    const singleLong = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, { numTurns: 1 });
+    expect(singleLong.ok).toBe(true);
+    expect(singleLong.longPromptTier).toBe(true);
+    expect(singleLong.usd).toBeCloseTo(0.06025, 5);
+
+    const perReq = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, {
+      requestUsages: [
+        { input: 60_000, output: 50 },
+        { input: 60_000, output: 50 },
+      ],
+    });
+    expect(perReq.ok).toBe(true);
+    expect(perReq.pricingBasis).toBe('per_request');
+    expect(perReq.longPromptTier).toBe(false);
+    expect(perReq.usd).toBeCloseTo(0.01205, 5);
+
+    const aggMulti = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, { numTurns: 2 });
+    expect(aggMulti.ok).toBe(false);
+    expect(aggMulti.code).toBe('HP_TIERED_AGGREGATE_INDETERMINATE');
+
+    // Final-fix regressions:
+    // 1) Partial / inconsistent requestUsages MUST NOT understate spend (reconciles against terminal aggregate)
+    const partialMismatch = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, {
+      requestUsages: [{ input: 60_000, output: 50 }],
+      numTurns: 2,
+    });
+    expect(partialMismatch.ok).toBe(false);
+    expect(partialMismatch.code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    const incompleteFlag = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 60_000, output: 50 }, {
+      requestUsages: [{ input: 60_000, output: 50 }],
+      requestUsageIncomplete: true,
+    });
+    expect(incompleteFlag.ok).toBe(false);
+    expect(incompleteFlag.code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    // 2) parseHermesEvents prefers terminal per_turn_usage over partial intermediate usage and flags invalid entries
+    const streamWithTerminal = [
+      JSON.stringify({ type: 'assistant', usage: { input: 60_000, output: 50 }, text: 'working' }),
+      JSON.stringify({
+        type: 'result',
+        model: 'anthropic:claude-haiku-5-5',
+        response: 'done',
+        tokens: { input: 120_000, output: 100 },
+        per_turn_usage: [{ input: 60_000, output: 50 }, { input: 60_000, output: 50 }],
+      }),
+    ].join('\n');
+    const pTerm = parseHermesEvents(streamWithTerminal, { exitCode: 0 });
+    expect(pTerm.requestUsages.length).toBe(2);
+    expect(pTerm.requestUsageIncomplete).toBe(false);
+    expect(estimateModelUsd('anthropic:claude-haiku-5-5', pTerm.tokens, { requestUsages: pTerm.requestUsages, requestUsageIncomplete: pTerm.requestUsageIncomplete }).ok).toBe(true);
+
+    const streamWithBadRow = [
+      JSON.stringify({ type: 'assistant', usage: { input: 60_000, output: 50 }, text: 'working' }),
+      JSON.stringify({ type: 'assistant', usage: { input: -5, output: 10 }, text: 'bad' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-haiku-5-5', response: 'done', tokens: { input: 120_000, output: 100 } }),
+    ].join('\n');
+    const pBadRow = parseHermesEvents(streamWithBadRow, { exitCode: 0 });
+    expect(pBadRow.requestUsageIncomplete).toBe(true);
+    expect(estimateModelUsd('anthropic:claude-haiku-5-5', pBadRow.tokens, { requestUsages: pBadRow.requestUsages, requestUsageIncomplete: pBadRow.requestUsageIncomplete }).code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    // 3) parseHermesEvents recognizes shared hook-lane outcome: 'delivered' in hookLogText
+    const pHook = parseHermesEvents(
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'ok', tokens: { input: 100, output: 20 } }),
+      { exitCode: 0, hookLogText: JSON.stringify({ harness: 'hermes', event: 'pre-llm-call', outcome: 'delivered', ms: 14 }) + '\n' },
+    );
+    expect(pHook.hookDelivered).toBe(true);
+    expect(pHook.hookLatencyMs).toBe(14);
+  });
 });

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { readBounded, readHead, writeFileDurable } from './fsutil.js';
+import { parseComposes, type SkillCompose } from './composes-schema.js';
 import { catalogFile, skillIndexRoot, validCatalogName } from './paths.js';
 import type { HostRuntimeData } from '../host.js';
 import type { BuildReceipt } from './build.js';
@@ -88,7 +89,26 @@ export function dirFingerprintSlice(home: string, name: string, cursor: number, 
 }
 
 export function bundledContentHash(skills: readonly SkillRecord[]): string {
-  const rows = skills.map(s => [s.name, createHash('sha256').update(JSON.stringify([s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing])).digest('hex')]);
+  const validSkills: SkillRecord[] = [];
+  const normalized: (SkillCompose[] | null)[] = [];
+  for (const s of skills) {
+    const raw = s as SkillRecord & { composesProblems?: string[] };
+    if (Array.isArray(raw.composesProblems) && raw.composesProblems.length > 0) continue;
+    if (Object.hasOwn(s, 'composes') && s.composes !== undefined) {
+      const parsed = parseComposes(s.composes);
+      if (parsed.problems.length > 0) continue;
+      validSkills.push(s);
+      normalized.push(parsed.composes.length > 0 ? parsed.composes : null);
+    } else {
+      validSkills.push(s);
+      normalized.push(null);
+    }
+  }
+  const hasComposes = normalized.some(c => c !== null);
+  const rows = validSkills.map((s, idx) => [s.name, createHash('sha256').update(JSON.stringify([
+    s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing,
+    ...(hasComposes ? [normalized[idx], s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : s.mutating === true || s.provider ? [s.mutating ?? null, s.provider ?? null] : []),
+  ])).digest('hex')]);
   rows.sort(([a,h],[b,j]) => a<b?-1:a>b?1:h<j?-1:h>j?1:0);
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }

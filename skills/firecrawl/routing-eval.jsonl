@@ -1,6 +1,10 @@
-// Routing eval fixtures for skills/firecrawl. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"firecrawl https://example.com/app and give me markdown","expected_skill":"firecrawl"}
-{"intent":"crawl the docs at docs.example.com/guide, about 30 pages","expected_skill":"firecrawl"}
-{"intent":"map all the pages on this site: https://example.org","expected_skill":"firecrawl"}
-{"intent":"extract structured data from these pages: plan names and prices","expected_skill":"firecrawl"}
-{"intent":"summarize this pdf I attached","expected_skill":null}
+// Routing eval fixtures for skills/firecrawl. Negatives separate exa (semantic search / static URLs), browser-use, newsletter-crawler, and web-archive.
+{"intent":"Scrape this JavaScript-rendered pricing page with Firecrawl and return markdown.","expected_skill":"firecrawl"}
+{"intent":"Crawl this rendered docs site under /guide up to 20 pages.","expected_skill":"firecrawl"}
+{"intent":"Map all URLs on https://docs.example.com and extract structured JSON from 5 pages.","expected_skill":"firecrawl"}
+{"intent":"Search the web with Exa for recent papers on retrieval systems.","expected_skill":"exa","ambiguous_with":["firecrawl"]}
+{"intent":"Pull clean readable text from this static public blog post URL https://example.com/post.","expected_skill":"exa","ambiguous_with":["firecrawl"]}
+{"intent":"Log into my SaaS dashboard and click through the billing form to export invoices.","expected_skill":"browser-use","ambiguous_with":["firecrawl"]}
+{"intent":"Extract and summarize the articles linked in this newsletter email.","expected_skill":"newsletter-crawler","ambiguous_with":["firecrawl"]}
+{"intent":"Save an offline self-contained HTML copy and SHA-256 receipt of this policy page.","expected_skill":"web-archive","ambiguous_with":["firecrawl"]}
+{"intent":"Format this local JSON file with jq.","expected_skill":null}

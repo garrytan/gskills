@@ -144,3 +144,9 @@ About 2,400 words in all, roughly ten pages as a PDF.
 
 The synthesis is about the reader. Keep it in their own conversation and their
 brain; do not quote it anywhere else.
+
+## Hardening notes
+
+- **Added flags:** `scripts/check.mjs` supports `--require-footers` (enforces every pattern section ends with its grounded receipt footer) and `--overwrite` (refuses to clobber an existing synthesis output without explicit consent).
+- **Deterministic checks:** Keep all ten required sections in order, verify every cited book and pattern against the input mirror files before saving, and stage writes via a temp file in the destination folder before atomic rename.
+- **Recovery:** If `scripts/check.mjs` exits non-zero, fix every reported missing section or ungrounded citation before re-running; do not bypass the checker.

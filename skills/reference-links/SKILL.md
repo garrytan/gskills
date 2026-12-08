@@ -15,6 +15,7 @@ triggers:
   - "put links on the titles"
 tools:
   - read
+  - exec
 mutating: false
 proactive: event
 ---
@@ -98,3 +99,8 @@ grep -noE '(^|[^(<])https?://[^ )>|]+' draft.md | cut -d: -f1 | uniq
 A link whose address carries a login (`user:password@`, or a token or key
 in its query string) comes out of the draft entirely. Say "a link was
 removed because it contained a login" and nothing more about it.
+
+## Hardening notes
+
+- **Offline verification scripts:** Run `node <this skill's folder>/scripts/check-format.mjs <draft.md | ->` to catch weak link labels (including HTML anchors and reference-style links) and credential-bearing URLs (including inside fenced code blocks and fence headers), and `node <this skill's folder>/scripts/file-links.mjs [--web-url <https://host/owner/repo>] [--remote <name>] [--host-style github|gitlab|bitbucket] <checkout> <file> [...]` to mint remote-verified repository blob links while refusing dirty worktree files or mismatched `--web-url` hosts.
+- **Credential scrubbing:** Strip embedded userinfo, secret query parameters, and tokens before printing any link, reporting only that credentials were removed.

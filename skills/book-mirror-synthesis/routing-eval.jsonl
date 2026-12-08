@@ -1,6 +1,9 @@
-// Routing eval fixtures for skills/book-mirror-synthesis. Positive intents include a trigger phrase; null rows should load no skill.
+// Routing eval fixtures for skills/book-mirror-synthesis. Adversarial rows keep book-mirror (creating the chapter-by-chapter mirror) separate from synthesizing a finished mirror.
 {"intent":"book mirror synthesis for the one I just finished","expected_skill":"book-mirror-synthesis"}
 {"intent":"synthesize the book mirror into the short version","expected_skill":"book-mirror-synthesis"}
 {"intent":"what did the book mirror tell me overall","expected_skill":"book-mirror-synthesis"}
-{"intent":"ten page synthesis of the mirror please","expected_skill":"book-mirror-synthesis"}
+{"intent":"ten section synthesis of the mirror please","expected_skill":"book-mirror-synthesis"}
+{"intent":"boil down my personalized book into the core patterns","expected_skill":"book-mirror-synthesis"}
+{"intent":"Please make a personalized version of this EPUB book chapter by chapter","expected_skill":"book-mirror","ambiguous_with":["book-mirror-synthesis"]}
+{"intent":"Mirror this book against my life in two columns","expected_skill":"book-mirror","ambiguous_with":["book-mirror-synthesis"]}
 {"intent":"how many pages is a typical novel","expected_skill":null}

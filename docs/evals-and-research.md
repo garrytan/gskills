@@ -13,15 +13,17 @@ node tools/research/generate.mjs \
 node tools/research/check-freshness.mjs --offline --json
 ```
 
-Once the co-located eval plumbing and runner commands ship (upcoming PRs), authoring and checking a skill's `evals/` suite will use two zero-key commands:
+Authoring and checking a skill's co-located `evals/` suite is live offline today with zero API keys (no `fetch` or Docker required):
 
 ```bash
-# Planned — ships with the co-located eval runner and installer evals/ exclusion PRs
 ./runner/bin/gskills-eval init --skill qr-code
 ./runner/bin/gskills-eval check --skill qr-code
+./runner/bin/gskills-eval check --all
+./runner/bin/gskills-eval check-keys --tier 1
+./runner/bin/gskills-eval cache purge
 ```
 
-> **Rollout note:** `tools/research/generate.mjs` and `tools/research/check-freshness.mjs` are live on this branch today. `gskills-eval init` / `gskills-eval check` and the `lib/install/manifest.mjs` `evals/` exclusion boundary ship in the companion eval-plumbing PRs; `generate.mjs --with-stubs` refuses to write into `skills/<slug>/evals/` until that manifest exclusion lands (unless `--allow-pre-manifest-stubs` is passed for local preview).
+> **Status:** `tools/research/generate.mjs`, `tools/research/check-freshness.mjs`, `lib/install/manifest.mjs` `evals/` exclusion, and `gskills-eval init` / `check` / `check-keys` / `cache purge` are all live on `main`.
 
 ---
 
@@ -36,7 +38,7 @@ skills/<slug>/
   routing-eval.jsonl           # Offline catalog routing queries
   scripts/                     # Runtime scripts (distributed)
   references/                  # Runtime references indexed by the skill resolver
-  evals/                       # Co-located eval suite (install/manifest stripping ships with the eval plumbing PR)
+  evals/                       # Co-located eval suite (excluded from installed user folders and release distribution digests)
     manifest.json              # Tier, research eligibility, flagship flag, task index
     precheck.mjs               # Dual-mode deterministic $0 grader (static <dir> | grade on stdin)
     tasks/                     # Public eval tasks referencing EC-1..EC-N via edges[]
@@ -211,18 +213,31 @@ Key flags:
 
 ---
 
-## Planned two-tier 6-model + `particle-1` evaluation architecture
+## Two-tier 6-model + `particle-1` evaluation architecture
 
-> **Status:** Target rollout architecture for the upcoming co-located eval runner PRs. Today's [runner/policy.json](../runner/policy.json) reflects the active harness roster and updates to this 2-tier roster when Layer 2/3 runner support lands.
+> **Status:** Active in [runner/policy.json](../runner/policy.json) and [runner/README.md](../runner/README.md) with live pricing synced as of 2026-12-08 (`gpt-6.2-sol` retired and refused across all eval roles).
 
 Co-located evals pair deterministic `$0` CI coverage across the catalog with a cost-engineered behavioral funnel and strictly cross-family judging:
 
 | Layer | Target scope | Models / Checks | Cost & Gate Contract |
 |---|---|---|---|
-| **Layer 1 (`$0` deterministic CI)** | All 129/129 skills (45 deterministic/compact skills stay Layer 1 only) | Offline `bun test test/skills`, `evals/precheck.mjs` (`static` & stdin `grade`), `routing-eval.jsonl`, repo checks | `$0` per run, network off, fail-fast before any LLM judge call |
-| **Layer 2 (Tier 1 workhorses + low-cost primary)** | 84 behavioral skills | `claude-opus-5-5`, `google/gemini-4-carbon`, capped `google/gemini-4-neon` (28,672 output tokens/call; 80,000/session), `particle-ai/particle-1` | Sequential early-stop `pass^3` (skip trials 2–3 only on verified scored fails) + durable control-arm cache replay (disabled in sealed custody) |
-| **Layer 3 (Tier 2 heavyweights)** | `<= 38` escalated hard/flagship skills | `claude-fable-5-2`, `openai/gpt-6.2-astra` | Deterministic triggers ranked by safety probe flag, flagship status, and usage × uncertainty; overflow recorded as `not_measured:escalation_cap` |
-| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `openai/gpt-6.2-astra` (judging Anthropic, Google, and Particle) | Absolute per-arm binary checks with verbatim evidence; `xai/grok-4.7` and `deepseek/deepseek-v4-pro` calibrated for non-self 4-family panels |
+| **Layer 1 (`$0` deterministic CI)** | All 129/129 skills (45 deterministic/compact skills stay Layer 1 only) | Offline `bun test test/skills`, `gskills-eval check` + `evals/precheck.mjs` (`static` & stdin `grade` with planted-bug `selftest`), `routing-eval.jsonl`, repo checks | `$0` per run, network off, strict allowlist env, fail-fast before any LLM judge call |
+| **Layer 2 (Tier 1 workhorses + low-cost primary)** | 84 behavioral skills | `claude-opus-5-5` (`$4/$20`), `google/gemini-4-carbon` (`$4/$20`, Vertex-pinned), capped `google/gemini-4-neon` (`$3/$15`, 28,672 output tokens/call; 80,000/session, Vertex-pinned), `particle-ai/particle-1` (`$0.07/$0.50`) | Full-`k` default for unbiased paired means with opt-in `--early-stop` `pass^3` screening (skip trials 2–3 only on verified `fail`, never `incomplete:*`, `budget_exhausted`, or `ambiguous_send`) + durable public control-arm cache replay (unconditionally disabled in `--custody`) |
+| **Layer 3 (Tier 2 heavyweights)** | `<= 38` escalated hard/flagship skills | `claude-fable-5-2` (`$8/$40`), `gpt-6.2-astra` (`$8/$40`) | Deterministic triggers ranked by safety probe flag, flagship status, and usage × uncertainty; overflow recorded as `not_measured:escalation_cap` |
+| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `gpt-6.2-astra` (judging Anthropic, Google, and Particle) | Absolute per-arm binary checks with verbatim evidence; 4-family calibration panels seat `x-ai/grok-4.7` and `meta/muse-spark-1.3` ahead of `deepseek/deepseek-v4-pro` with zero self-family votes |
+
+### Co-located eval stop codes
+
+| Code | Exit | Stage | Fix |
+|---|---:|---|---|
+| `E_EVAL_MANIFEST_MISSING` | 2 | `check` / `skill-eval` | Initialize `skills/<slug>/evals/manifest.json` via `gskills-eval init --skill <slug>` or pass `--tasks <path>`. |
+| `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | 1 (check) / 2 (run) | `check` / `skill-eval` | Repair `skills/<slug>/evals/manifest.json` and task JSON fields (`id`, `prompt`, `edges`, matching `safety` flags). |
+| `E_EVAL_HYGIENE` / `E_EVAL_FIXTURE_CAP` / `E_EVAL_EDGE_UNCOVERED` | 1 | `hygiene` | Remove symlinks or `SKILL.md` files under `evals/`, keep fixtures under 256 KiB/skill (10 MiB/repo), and cover every `EC-*` edge. |
+| `E_SELFTEST_VACUOUS` | 1 | `selftest` | Tighten `evals/precheck.mjs` so golden inputs pass and every planted-bug mutant fails. |
+| `E_PRECHECK_ERROR` | 2 | `precheck` | Inspect the synthesized exit-2 JSON and redacted `trace_path`; ensure `evals/precheck.mjs` exits 0 or 1 with one valid JSON object within `--timeout-ms`. |
+| `E_EVAL_KEYS_MISSING` | 2 | `preflight` | Set the named provider API key env vars before starting live Tier 1 / Tier 2 runs. |
+| `E_MODEL_POLICY` / `E_JUDGE_POLICY` | 2 | `policy` | Replace retired models (`gpt-6.2-sol`) or invalid Google/self-family judge assignments. |
+| `E_ARM_MISMATCH` | 2 | `arms` | Verify `sets.json` includes the skill and that optional-set arm builds install it cleanly. |
 
 ### Public co-located evals vs sealed holdouts
 

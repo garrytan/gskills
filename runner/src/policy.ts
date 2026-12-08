@@ -1,0 +1,383 @@
+// Locked two-tier 6-model + particle-1 evaluation roster, canonical model alias normalization,
+// strictly non-Google cross-family judge selection, 4-family calibration panel matrix, and
+// fail-closed provider key preflight.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { HERE } from "./runner.ts";
+
+export type PolicyProvider = "anthropic" | "openai" | "openrouter";
+export type PolicyRole = "subject" | "judge" | "adjudicator" | "usersim";
+export type ModelFamily = "anthropic" | "openai" | "google" | "particle-ai" | "x-ai" | "meta" | "deepseek";
+
+export interface PolicyModelEntry {
+  provider: PolicyProvider;
+  roles: PolicyRole[];
+  smoke_only?: boolean;
+  rungs?: string[];
+  refused_because?: string;
+}
+
+export interface GskillsPolicy {
+  schema_version: 1;
+  name: string;
+  source: string;
+  models: Record<string, PolicyModelEntry>;
+  defaults: {
+    judge: Record<PolicyProvider, string>;
+    adjudicator: Record<PolicyProvider, string>;
+    usersim: string;
+  };
+}
+
+/** Tier 1 workhorses + low-cost primary (84 behavioral skills). */
+export const TIER1_MODELS = [
+  "claude-opus-5-5",
+  "google/gemini-4-carbon",
+  "google/gemini-4-neon",
+  "particle-ai/particle-1",
+] as const;
+
+/** Tier 2 heavyweights (<= 38 deterministically escalated skills). */
+export const TIER2_MODELS = [
+  "claude-fable-5-2",
+  "gpt-6.2-astra",
+] as const;
+
+/** Full active subject roster (zero gpt-6.2-sol). */
+export const ALL_SUBJECT_MODELS = [...TIER1_MODELS, ...TIER2_MODELS] as const;
+
+/** Strictly non-Google production judges. */
+export const PRODUCTION_JUDGES = ["claude-opus-5-5", "gpt-6.2-astra"] as const;
+
+/**
+ * Four-family calibration panel pool in strict preference order:
+ * Anthropic, OpenAI, xAI (Grok 4.7), Meta (Muse Spark 1.3), with DeepSeek v4 Pro last.
+ * Google models are excluded from judging Google benchmark rows and never sit in this pool.
+ */
+export const CALIBRATION_JUDGE_POOL = [
+  "claude-opus-5-5",
+  "gpt-6.2-astra",
+  "x-ai/grok-4.7",
+  "meta/muse-spark-1.3",
+  "deepseek/deepseek-v4-pro",
+] as const;
+
+/** Dual output caps pinned for Gemini 4 Neon (per-call max_output_tokens + per-session output cap). */
+export const NEON_DEFAULT_OUTPUT_CAPS = {
+  max_output_tokens: 28_672,
+  session_output_cap: 80_000,
+} as const;
+
+/** Retired models refused across every eval role (subjects, judges, adjudicators, usersim). */
+export const RETIRED_MODELS: ReadonlySet<string> = new Set([
+  "sol",
+  "gpt-6.2-sol",
+  "openai/gpt-6.2-sol",
+  "openai:gpt-6.2-sol",
+  "gpt-6.1-sol",
+  "openai/gpt-6.1-sol",
+  "openai:gpt-6.1-sol",
+]);
+
+/** Canonical alias map normalizing shorthand and provider-prefixed forms to runner/policy.json keys. */
+export const MODEL_ALIASES: Readonly<Record<string, string>> = {
+  opus: "claude-opus-5-5",
+  "opus-5-5": "claude-opus-5-5",
+  "anthropic/claude-opus-5-5": "claude-opus-5-5",
+  "anthropic:claude-opus-5-5": "claude-opus-5-5",
+  carbon: "google/gemini-4-carbon",
+  "gemini-4-carbon": "google/gemini-4-carbon",
+  "openrouter:google/gemini-4-carbon": "google/gemini-4-carbon",
+  neon: "google/gemini-4-neon",
+  "gemini-4-neon": "google/gemini-4-neon",
+  "openrouter:google/gemini-4-neon": "google/gemini-4-neon",
+  particle: "particle-ai/particle-1",
+  "particle-1": "particle-ai/particle-1",
+  "particle/particle-1": "particle-ai/particle-1",
+  "openrouter:particle-ai/particle-1": "particle-ai/particle-1",
+  fable: "claude-fable-5-2",
+  "fable-5-2": "claude-fable-5-2",
+  "anthropic/claude-fable-5-2": "claude-fable-5-2",
+  "anthropic:claude-fable-5-2": "claude-fable-5-2",
+  astra: "gpt-6.2-astra",
+  "openai/gpt-6.2-astra": "gpt-6.2-astra",
+  "openai:gpt-6.2-astra": "gpt-6.2-astra",
+  grok: "x-ai/grok-4.7",
+  "grok-4.7": "x-ai/grok-4.7",
+  "xai/grok-4.7": "x-ai/grok-4.7",
+  "openrouter:x-ai/grok-4.7": "x-ai/grok-4.7",
+  "openrouter:xai/grok-4.7": "x-ai/grok-4.7",
+  muse: "meta/muse-spark-1.3",
+  "muse-spark-1.3": "meta/muse-spark-1.3",
+  "openrouter:meta/muse-spark-1.3": "meta/muse-spark-1.3",
+  deepseek: "deepseek/deepseek-v4-pro",
+  "deepseek-v4-pro": "deepseek/deepseek-v4-pro",
+  "openrouter:deepseek/deepseek-v4-pro": "deepseek/deepseek-v4-pro",
+  luna: "gpt-6-luna",
+  "openai/gpt-6-luna": "gpt-6-luna",
+  "openai:gpt-6-luna": "gpt-6-luna",
+};
+
+export const PROVIDER_KEY_ENV: Readonly<Record<PolicyProvider, string>> = {
+  anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+};
+
+export const POLICY_PATH = join(HERE, "policy.json");
+
+export function readGskillsPolicy(path = POLICY_PATH): { policy: GskillsPolicy; sha256: string; path: string } {
+  const bytes = readFileSync(path);
+  return {
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    policy: JSON.parse(bytes.toString("utf8")) as GskillsPolicy,
+  };
+}
+
+/** Active models in the policy for a given role (excluding any row carrying refused_because). */
+export function activeModelsForRole(policy: GskillsPolicy, role: PolicyRole): string[] {
+  return Object.entries(policy.models)
+    .filter(([, m]) => !m.refused_because && m.roles.includes(role))
+    .map(([id]) => id);
+}
+
+/** Normalizes a model identifier or shorthand alias to its canonical runner/policy.json key. */
+export function canonicalModelId(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (Object.hasOwn(MODEL_ALIASES, lower)) return MODEL_ALIASES[lower]!;
+  return trimmed;
+}
+
+/** True when the given model identifier names a retired model such as gpt-6.2-sol. */
+export function isRetiredModel(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  return RETIRED_MODELS.has(lower);
+}
+
+/** Returns the upstream provider family used for cross-family judge isolation. */
+export function modelFamily(raw: string): ModelFamily | null {
+  const id = canonicalModelId(raw).toLowerCase();
+  if (id.startsWith("claude-") || id.startsWith("anthropic/")) return "anthropic";
+  if (id.startsWith("gpt-") || id.startsWith("openai/")) return "openai";
+  if (id.startsWith("google/") || id.startsWith("gemini-")) return "google";
+  if (id.startsWith("particle-ai/") || id.startsWith("particle/")) return "particle-ai";
+  if (id.startsWith("x-ai/") || id.startsWith("xai/")) return "x-ai";
+  if (id.startsWith("meta/")) return "meta";
+  if (id.startsWith("deepseek/")) return "deepseek";
+  return null;
+}
+
+/** Resolves --tier (1 | 2 | all) or explicit model CSV into canonical active subject ids; refuses retired or unknown ids. */
+export function resolveSubjectModels(
+  input: { models?: readonly string[] | string; tier?: "1" | "2" | "all" | null },
+  policy: GskillsPolicy = readGskillsPolicy().policy,
+): { ok: true; models: string[] } | { ok: false; code: "E_MODEL_POLICY"; message: string; fix: string } {
+  const validSubjects = activeModelsForRole(policy, "subject");
+  const validList = validSubjects.join(", ");
+
+  if (input.models !== undefined) {
+    const rawList = (Array.isArray(input.models) ? input.models : String(input.models).split(","))
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!rawList.length) {
+      return {
+        ok: false,
+        code: "E_MODEL_POLICY",
+        message: "no subject models specified",
+        fix: "Pass one or more active models (" + validList + ") or --tier 1|2|all.",
+      };
+    }
+    const resolved: string[] = [];
+    for (const raw of rawList) {
+      if (isRetiredModel(raw)) {
+        return {
+          ok: false,
+          code: "E_MODEL_POLICY",
+          message: raw + " is retired and forbidden across all gskills eval subjects and judges",
+          fix: "Use active Tier 1/Tier 2 models instead (" + validList + ").",
+        };
+      }
+      const id = canonicalModelId(raw);
+      const row = policy.models[id];
+      if (!row || row.refused_because || !row.roles.includes("subject")) {
+        const reason = row?.refused_because ? " (" + row.refused_because + ")" : "";
+        return {
+          ok: false,
+          code: "E_MODEL_POLICY",
+          message: "unknown or disallowed subject model " + JSON.stringify(raw) + reason,
+          fix: "Choose from active subject models: " + validList + ".",
+        };
+      }
+      if (!resolved.includes(id)) resolved.push(id);
+    }
+    return { ok: true, models: resolved };
+  }
+
+  if (input.tier === "1") return { ok: true, models: [...TIER1_MODELS] };
+  if (input.tier === "2") return { ok: true, models: [...TIER2_MODELS] };
+  if (input.tier === "all") return { ok: true, models: [...ALL_SUBJECT_MODELS] };
+
+  return {
+    ok: false,
+    code: "E_MODEL_POLICY",
+    message: "unsupported --tier " + JSON.stringify(input.tier),
+    fix: "Use --tier 1, --tier 2, or --tier all, or pass --model / --models with " + validList + ".",
+  };
+}
+
+/**
+ * Allowed strictly non-Google cross-family production judges for a single subject model:
+ * - Anthropic subjects (opus, fable) -> gpt-6.2-astra
+ * - OpenAI subjects (astra) -> claude-opus-5-5
+ * - Google subjects (carbon, neon) -> claude-opus-5-5 or gpt-6.2-astra (never Google)
+ * - Particle subject (particle-1) -> claude-opus-5-5 or gpt-6.2-astra
+ */
+export function productionJudgesFor(subjectModel: string): string[] {
+  const family = modelFamily(subjectModel);
+  if (!family) return [];
+  return PRODUCTION_JUDGES.filter((judge) => {
+    const jf = modelFamily(judge);
+    return jf !== null && jf !== "google" && jf !== family;
+  });
+}
+
+/** Picks the default strictly non-Google cross-family production judge for one or more subjects in a call. */
+export function defaultProductionJudgeFor(subjects: readonly string[]): string | null {
+  const families = new Set(subjects.map((s) => modelFamily(s)).filter((f): f is ModelFamily => f !== null));
+  for (const judge of PRODUCTION_JUDGES) {
+    const jf = modelFamily(judge);
+    if (jf && jf !== "google" && !families.has(jf)) return judge;
+  }
+  // When a single call pairs both Anthropic and OpenAI subjects, seat the top non-self third-family judge.
+  for (const judge of CALIBRATION_JUDGE_POOL) {
+    const jf = modelFamily(judge);
+    if (jf && jf !== "google" && !families.has(jf)) return judge;
+  }
+  return null;
+}
+
+/**
+ * Validates that judgeModel is active, non-retired, strictly non-Google, and shares no provider family
+ * with any subject in the call.
+ */
+export function validateJudgeAssignment(
+  subjects: readonly string[],
+  judgeModel: string,
+  policy: GskillsPolicy = readGskillsPolicy().policy,
+): { ok: true; judge: string } | { ok: false; code: "E_MODEL_POLICY" | "E_JUDGE_POLICY"; message: string; fix: string } {
+  if (isRetiredModel(judgeModel)) {
+    return {
+      ok: false,
+      code: "E_MODEL_POLICY",
+      message: judgeModel + " is retired and forbidden as a judge",
+      fix: "Use a strictly non-Google cross-family judge: " + PRODUCTION_JUDGES.join(" or ") + ".",
+    };
+  }
+  const canonical = canonicalModelId(judgeModel);
+  const jFamily = modelFamily(canonical);
+  if (jFamily === "google") {
+    return {
+      ok: false,
+      code: "E_JUDGE_POLICY",
+      message: "Google-family judge " + canonical + " is forbidden for benchmark judging",
+      fix: "Use a strictly non-Google judge (" + PRODUCTION_JUDGES.join(" or ") + ").",
+    };
+  }
+  const row = policy.models[canonical];
+  if (!row || row.refused_because || !row.roles.includes("judge")) {
+    return {
+      ok: false,
+      code: "E_MODEL_POLICY",
+      message: canonical + " is not an active judge in " + policy.name,
+      fix: "Choose an active judge: " + activeModelsForRole(policy, "judge").join(", ") + ".",
+    };
+  }
+  for (const s of subjects) {
+    const sf = modelFamily(s);
+    if (sf && jFamily && sf === jFamily) {
+      const rec = defaultProductionJudgeFor(subjects);
+      return {
+        ok: false,
+        code: "E_JUDGE_POLICY",
+        message: "self-family judging is forbidden: judge " + canonical + " (" + jFamily + ") shares family with subject " + canonicalModelId(s),
+        fix: rec ? "Pass --judge-model " + rec + " (or split subjects by provider family)." : "Split subjects into separate calls so every judge is cross-family.",
+      };
+    }
+  }
+  return { ok: true, judge: canonical };
+}
+
+/**
+ * Four-family leave-one-out calibration judge panel for a subject model.
+ * Guarantees zero self-family votes, zero Google judges, 1 vote per provider family, and seats
+ * x-ai/grok-4.7 and meta/muse-spark-1.3 ahead of deepseek/deepseek-v4-pro whenever non-self
+ * exclusions would leave fewer than 3 families.
+ */
+export function calibrationJudgesFor(
+  subjectModel: string,
+  options: { panelSize?: number; policy?: GskillsPolicy } = {},
+): string[] {
+  const policy = options.policy ?? readGskillsPolicy().policy;
+  const targetSize = options.panelSize ?? 4;
+  const subjectFamily = modelFamily(subjectModel);
+  const seenFamilies = new Set<ModelFamily>();
+  const out: string[] = [];
+
+  for (const candidate of CALIBRATION_JUDGE_POOL) {
+    const row = policy.models[candidate];
+    if (!row || row.refused_because || !row.roles.includes("judge")) continue;
+    const fam = modelFamily(candidate);
+    if (!fam || fam === "google" || fam === subjectFamily || seenFamilies.has(fam)) continue;
+    seenFamilies.add(fam);
+    out.push(candidate);
+    if (out.length >= targetSize) break;
+  }
+  return out;
+}
+
+/** Returns the sorted set of provider environment variable names required for a paid call. */
+export function requiredProviderKeys(
+  models: readonly string[],
+  options: { judgeModel?: string | null; includeUsersim?: boolean; policy?: GskillsPolicy } = {},
+): string[] {
+  const policy = options.policy ?? readGskillsPolicy().policy;
+  const all = [
+    ...models.map(canonicalModelId),
+    ...(options.judgeModel ? [canonicalModelId(options.judgeModel)] : []),
+    ...(options.includeUsersim ? [canonicalModelId(policy.defaults.usersim)] : []),
+  ];
+  const keys = new Set<string>();
+  for (const id of all) {
+    const row = policy.models[id];
+    if (row && !row.refused_because) keys.add(PROVIDER_KEY_ENV[row.provider]);
+  }
+  return [...keys].sort();
+}
+
+/**
+ * Fail-closed provider key check for paid eval invocations.
+ * Never returns a skipped/neutral pass on missing keys and never prints secret values:
+ * returns E_EVAL_KEYS_MISSING naming only the missing environment variable names.
+ */
+export function checkRequiredEvalKeys(
+  models: readonly string[],
+  env: Record<string, string | undefined>,
+  options: { judgeModel?: string | null; includeUsersim?: boolean; policy?: GskillsPolicy } = {},
+):
+  | { ok: true; required: string[] }
+  | { ok: false; code: "E_EVAL_KEYS_MISSING"; required: string[]; missing: string[]; message: string; fix: string } {
+  const required = requiredProviderKeys(models, options);
+  const missing = required.filter((k) => !env[k] || !env[k]!.trim());
+  if (!missing.length) return { ok: true, required };
+  return {
+    ok: false,
+    code: "E_EVAL_KEYS_MISSING",
+    required,
+    missing,
+    message: "missing required provider API key environment variable(s): " + missing.join(", "),
+    fix: "Export " + missing.join(", ") + " in the shell (or configure them in the protected CI environment) and rerun; paid evals fail closed instead of skipping.",
+  };
+}

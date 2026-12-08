@@ -5,13 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalLookup, priceAtPromptSize } from '../../lib/core/model-pricing.js';
 import { inspectMuseLauncher } from '../../lib/install/muse.mjs';
 import { EXITS, formatErrorEnvelope, HarnessProofError } from './errors.mjs';
-import { parseHarnessEvents, parseMuseEvents } from './parsers.mjs';
+import { parseHarnessEvents, parseHermesHooksDoctor, parseMuseEvents } from './parsers.mjs';
 import { writeProofOutputs } from './render.mjs';
 import {
   BASELINE_QR_URL,
   buildLiveInvocation,
+  GBRAIN_PROOF_SEED,
   CANONICAL_HARNESSES,
   expandScenarios,
   HARNESS_META,
@@ -26,6 +28,8 @@ import {
   sha256Hex,
   STANDARD_SECRET_ENV_NAMES,
   verifyAutomateWorkflow,
+  verifyGbrainPersonalAgent,
+  verifyHermesFloorCompat,
   verifyNegativeControl,
   verifyQrSvg,
 } from './verify.mjs';
@@ -33,6 +37,7 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(HERE, '..', '..');
 const DEFAULT_DOCKER_IMAGE = 'gskills-harness-proof:local';
+const DEFAULT_HERMES_FLOOR_DOCKER_IMAGE = 'gskills-hermes-floor:local';
 const ESTIMATED_TURN_RESERVE_USD = 0.25;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024; // 16 MiB per stream
 
@@ -65,12 +70,14 @@ baseline from the installed copy, and verifies clean uninstall.
 Options:
   --offline                         Default $0 verification tier
   --live                            Opt-in containerized live unforced-activation tier
-  --harness, --harnesses <list>     auto (default) or comma-separated: claude-code,codex,grok,muse
-  --scenario <list>                 qr-code (default), automate-workflow, negative-control, or all
+  --harness, --harnesses <list>     auto (default) or comma-separated: claude-code,codex,grok,muse,hermes
+  --scenario <list>                 qr-code (default), automate-workflow, negative-control, gbrain-personal-agent, or all
   --trials <n>                      Trials per (harness, scenario) in --live mode (default: 1)
   --grok-backend native|openrouter  Grok live backend (auto-selects native if XAI_API_KEY set)
   --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.20)
   --codex-hook-trust bypass|default Codex hook approval mode in --live (default: bypass)
+  --hermes-mode default|resolver-only|gbrain  Hermes install/routing mode (default: default)
+  --hermes-floor-smoke              Run offline minimum-floor compatibility check for Hermes v2026.8.3
   --model <harness>=<id>            Override model for one harness (repeatable)
   --max-turns <n>                   Per-trial turn/step cap (default: 12; note: codex exec has no native turn cap)
   --timeout <seconds>               Per-turn timeout in seconds (default: 300)
@@ -99,6 +106,8 @@ export function parseArgs(argv) {
     grokBackend: null,
     grokOpenRouterModel: 'x-ai/grok-4.20',
     codexHookTrust: 'bypass',
+    hermesMode: 'default',
+    hermesFloorSmoke: false,
     models: {},
     maxTurns: 12,
     timeoutSec: 300,
@@ -108,6 +117,7 @@ export function parseArgs(argv) {
     allowUnsandboxed: false,
     dockerMode: 'auto', // 'auto' | 'force' | 'off'
     dockerImage: DEFAULT_DOCKER_IMAGE,
+    explicitDockerImage: false,
     outDir: null,
     htmlPath: null,
     keepSandbox: false,
@@ -169,6 +179,18 @@ export function parseArgs(argv) {
         });
       }
       o.codexHookTrust = v;
+    } else if (a === '--hermes-mode') {
+      const v = next().toLowerCase();
+      if (v !== 'default' && v !== 'resolver-only' && v !== 'gbrain') {
+        throw new HarnessProofError('HP_USAGE', `Invalid --hermes-mode "${v}".`, {
+          expected: 'default, resolver-only, or gbrain',
+          observed: v,
+          fix: 'Pass --hermes-mode default, --hermes-mode resolver-only, or --hermes-mode gbrain',
+        });
+      }
+      o.hermesMode = v;
+    } else if (a === '--hermes-floor-smoke') {
+      o.hermesFloorSmoke = true;
     } else if (a === '--model') {
       const spec = next();
       const eq = spec.indexOf('=');
@@ -182,7 +204,7 @@ export function parseArgs(argv) {
       const hid = normalizeHarnessId(spec.slice(0, eq));
       if (!hid) {
         throw new HarnessProofError('HP_USAGE', `Unknown harness in --model "${spec}".`, {
-          expected: 'claude-code, codex, grok, or muse',
+          expected: 'claude-code, codex, grok, muse, or hermes',
           observed: spec.slice(0, eq),
           fix: 'Pass --model <harness>=<model-id>',
         });
@@ -211,7 +233,7 @@ export function parseArgs(argv) {
     else if (a === '--allow-unsandboxed') o.allowUnsandboxed = true;
     else if (a === '--docker') o.dockerMode = 'force';
     else if (a === '--no-docker') o.dockerMode = 'off';
-    else if (a === '--docker-image') { o.dockerImage = next(); if (o.dockerMode === 'auto') o.dockerMode = 'force'; }
+    else if (a === '--docker-image') { o.dockerImage = next(); o.explicitDockerImage = true; if (o.dockerMode === 'auto') o.dockerMode = 'force'; }
     else if (a === '--out') o.outDir = path.resolve(next());
     else if (a === '--html') o.htmlPath = path.resolve(next());
     else if (a === '--keep-sandbox') o.keepSandbox = true;
@@ -226,6 +248,9 @@ export function parseArgs(argv) {
         fix: 'Run: node tools/harness-proof/run.mjs --help',
       });
     }
+  }
+  if (o.hermesFloorSmoke && !o.explicitDockerImage) {
+    o.dockerImage = DEFAULT_HERMES_FLOOR_DOCKER_IMAGE;
   }
   return o;
 }
@@ -251,6 +276,7 @@ export function buildSandboxEnv(sandboxRoot, {
     GROK_HOME: path.join(sandboxRoot, '.grok'),
     CODEX_HOME: path.join(sandboxRoot, '.codex'),
     CLAUDE_CONFIG_DIR: path.join(sandboxRoot, '.claude'),
+    HERMES_HOME: path.join(sandboxRoot, '.hermes'),
     GSKILLS_HOME: path.join(sandboxRoot, '.gskills'),
     GBRAIN_HOME: sandboxRoot,
     TMPDIR: path.join(sandboxRoot, 'tmp'),
@@ -314,6 +340,7 @@ export function initSandboxDirs(sandboxRoot, { chownRunner = false } = {}) {
     path.join(sandboxRoot, '.grok'),
     path.join(sandboxRoot, '.codex'),
     path.join(sandboxRoot, '.claude'),
+    path.join(sandboxRoot, '.hermes'),
     path.join(sandboxRoot, '.gskills'),
     path.join(sandboxRoot, 'tmp'),
     path.join(sandboxRoot, 'trials'),
@@ -333,6 +360,8 @@ export function scrubTransientAuth(sandboxRoot) {
     path.join('.grok', 'auth.json'),
     path.join('.config', 'muse', 'auth.json'),
     path.join('.claude', '.credentials.json'),
+    path.join('.hermes', '.env'),
+    path.join('.hermes', 'auth.json'),
   ];
   const scrubbed = [];
   const refused = [];
@@ -728,8 +757,174 @@ function getCatalogCount(repoRoot) {
   }
 }
 
-export function estimateUsd(harness, tokens) {
+function isAnthropicModelId(modelId) {
+  const m = String(modelId || '').trim().toLowerCase();
+  return m.startsWith('anthropic:') || m.startsWith('anthropic/') || m.startsWith('claude-');
+}
+
+/**
+ * Normalized per-model cost calculation via packages/core canonical pricing
+ * (`canonicalLookup` + `priceAtPromptSize`). Handles Anthropic's separate
+ * `input` / `cache_read` / `cache_write` token accounting vs OpenAI/Google's
+ * inclusive `input` (`cached_input` subset of `input`).
+ *
+ * Returns `{ ok: false, code: 'HP_UNKNOWN_MODEL_PRICING', usd: null }` when
+ * the model ID is unknown or missing so callers halt conservative spend tracking
+ * instead of silently falling back to a wrong table rate.
+ */
+function priceSingleRequest(baseRow, modelId, usage, inputIncludesCache = null) {
+  const rawIn = Number(usage.input ?? 0);
+  const rawCacheRead = Number(usage.cache_read ?? usage.cached_input ?? 0);
+  const rawCacheWrite = Number(usage.cache_write ?? 0);
+  const rawOut = Number(usage.output ?? 0);
+  if ([rawIn, rawCacheRead, rawCacheWrite, rawOut].some((n) => !Number.isFinite(n) || n < 0)) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'non-finite or negative token counts' };
+  }
+  const inclusive = typeof inputIncludesCache === 'boolean'
+    ? inputIncludesCache
+    : (typeof usage.input_includes_cache === 'boolean' ? usage.input_includes_cache : !isAnthropicModelId(modelId));
+  let uncached = 0;
+  let cacheRead = 0;
+  const cacheWrite = rawCacheWrite;
+  if (inclusive) {
+    cacheRead = Math.min(rawIn, rawCacheRead);
+    uncached = Math.max(0, rawIn - cacheRead);
+  } else {
+    uncached = rawIn;
+    cacheRead = rawCacheRead;
+  }
+  const totalPromptTokens = uncached + cacheRead + cacheWrite;
+  if (totalPromptTokens === 0 && rawOut === 0) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'zero total tokens' };
+  }
+  const rates = priceAtPromptSize(baseRow, totalPromptTokens);
+  const cacheReadRate = rates.cache_read ?? rates.input;
+  const cacheWriteRate = rates.cache_write ?? rates.input;
+  const usd = (uncached * rates.input + cacheRead * cacheReadRate + cacheWrite * cacheWriteRate + rawOut * rates.output) / 1_000_000;
+  if (!Number.isFinite(usd)) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'non-finite USD calculation' };
+  }
+  return {
+    ok: true,
+    usd,
+    promptTokens: totalPromptTokens,
+    longPromptTier: Boolean(baseRow.long_prompt && totalPromptTokens > baseRow.long_prompt.threshold_tokens),
+  };
+}
+
+export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null, requestUsages = null, requestUsageIncomplete = false, numTurns = null } = {}) {
+  if (!tokens || typeof tokens !== 'object') {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'missing token usage object' };
+  }
+  const baseRow = canonicalLookup(modelId);
+  if (!baseRow) {
+    return {
+      ok: false,
+      code: 'HP_UNKNOWN_MODEL_PRICING',
+      usd: null,
+      reason: `No canonical pricing entry for model "${modelId || '(none)'}"`,
+    };
+  }
+
+  // Refuse incomplete per-request usage breakdowns rather than pricing an understated subset.
+  if (requestUsageIncomplete === true) {
+    return {
+      ok: false,
+      code: 'HP_REQUEST_USAGE_MISMATCH',
+      usd: null,
+      reason: 'Incomplete or invalid per-request usage entries cannot be trusted for spend accounting',
+    };
+  }
+
+  // Prefer per-request pricing when per-request usages are available AND reconcile
+  // cleanly with the terminal aggregate tokens so partial breakdowns never understate spend.
+  if (Array.isArray(requestUsages) && requestUsages.length > 0) {
+    let totalUsd = 0;
+    let totalPrompt = 0;
+    let sumIn = 0;
+    let sumCacheRead = 0;
+    let sumCacheWrite = 0;
+    let sumOut = 0;
+    let anyLongPrompt = false;
+    for (const reqU of requestUsages) {
+      const r = priceSingleRequest(baseRow, modelId, reqU, inputIncludesCache);
+      if (!r.ok) return r;
+      totalUsd += r.usd;
+      totalPrompt += r.promptTokens;
+      sumIn += Number(reqU.input ?? 0);
+      sumCacheRead += Number(reqU.cache_read ?? reqU.cached_input ?? 0);
+      sumCacheWrite += Number(reqU.cache_write ?? 0);
+      sumOut += Number(reqU.output ?? 0);
+      if (r.longPromptTier) anyLongPrompt = true;
+    }
+
+    const aggIn = Number(tokens.input ?? 0);
+    const aggCacheRead = Number(tokens.cache_read ?? tokens.cached_input ?? 0);
+    const aggCacheWrite = Number(tokens.cache_write ?? 0);
+    const aggOut = Number(tokens.output ?? 0);
+    const aggValid = ![aggIn, aggCacheRead, aggCacheWrite, aggOut].some((n) => !Number.isFinite(n) || n < 0);
+    const aggTotal = aggValid ? (aggIn + aggCacheRead + aggCacheWrite + aggOut) : 0;
+    if (aggValid && aggTotal > 0) {
+      const matchesAggregate = sumIn === aggIn && sumCacheRead === aggCacheRead && sumCacheWrite === aggCacheWrite && sumOut === aggOut;
+      if (!matchesAggregate) {
+        return {
+          ok: false,
+          code: 'HP_REQUEST_USAGE_MISMATCH',
+          usd: null,
+          reason: `Per-request usage totals (in=${sumIn}, cr=${sumCacheRead}, cw=${sumCacheWrite}, out=${sumOut}) disagree with terminal aggregate (in=${aggIn}, cr=${aggCacheRead}, cw=${aggCacheWrite}, out=${aggOut})`,
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      code: null,
+      usd: Number(totalUsd.toFixed(6)),
+      modelId,
+      promptTokens: totalPrompt,
+      longPromptTier: anyLongPrompt,
+      pricingBasis: 'per_request',
+      requestCount: requestUsages.length,
+    };
+  }
+
+  const single = priceSingleRequest(baseRow, modelId, tokens, inputIncludesCache);
+  if (!single.ok) return single;
+
+  // For models with a per-request long_prompt tier, aggregate multi-turn tokens
+  // that exceed the threshold without per-request breakdowns cannot be priced accurately.
+  const turns = typeof numTurns === 'number' && Number.isFinite(numTurns) ? numTurns : null;
+  const isMultiTurnAggregate = Boolean((turns !== null && turns > 1) || tokens.aggregate === true);
+  if (baseRow.long_prompt && single.promptTokens > baseRow.long_prompt.threshold_tokens && isMultiTurnAggregate) {
+    return {
+      ok: false,
+      code: 'HP_TIERED_AGGREGATE_INDETERMINATE',
+      usd: null,
+      reason: `Cannot apply per-request long_prompt threshold (${baseRow.long_prompt.threshold_tokens}) to aggregate multi-turn tokens (${single.promptTokens} across ${turns ?? 'multiple'} turns)`,
+    };
+  }
+
+  return {
+    ok: true,
+    code: null,
+    usd: Number(single.usd.toFixed(6)),
+    modelId,
+    promptTokens: single.promptTokens,
+    longPromptTier: single.longPromptTier,
+    pricingBasis: 'single_or_flat',
+  };
+}
+
+export function estimateUsd(harness, tokens, modelId = null, opts = {}) {
   if (!tokens || typeof tokens !== 'object') return null;
+  if (harness === 'hermes') {
+    const res = estimateModelUsd(modelId, tokens, opts);
+    return res.ok ? res.usd : null;
+  }
+  if (modelId) {
+    const res = estimateModelUsd(modelId, tokens, opts);
+    if (res.ok) return res.usd;
+  }
   const rates = EST_RATES_PER_MTOK[harness];
   if (!rates) return null;
   const rawIn = Number(tokens.input ?? 0);
@@ -954,6 +1149,22 @@ export function verifyCleanUninstall(sandboxRoot, harness) {
           : Boolean(d?.plugins?.gsk || d?.gsk);
         if (hasGsk) issues.push('muse installed.json still lists plugin gsk');
       } catch { issues.push('muse installed.json invalid JSON'); }
+    }
+  } else if (harness === 'hermes') {
+    const cfgRaw = safeReadContainedText(sandboxRoot, path.join('.hermes', 'config.yaml'));
+    if (cfgRaw) {
+      if (cfgRaw.includes('gskills-hook.mjs')) issues.push('hermes config.yaml still references gskills-hook.mjs');
+      if (cfgRaw.includes('.gskills/skills')) issues.push('hermes config.yaml still lists .gskills/skills');
+    }
+    const allowRaw = safeReadContainedText(sandboxRoot, path.join('.hermes', 'shell-hooks-allowlist.json'));
+    if (allowRaw && allowRaw.includes('gskills-hook.mjs')) {
+      issues.push('hermes shell-hooks-allowlist.json still approves gskills-hook.mjs');
+    }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'skill-index', 'hermes-user'))) {
+      issues.push('.gskills/skill-index/hermes-user still present');
+    }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'skills'))) {
+      issues.push('.gskills/skills still present');
     }
   }
 
@@ -1203,7 +1414,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
         first ? `No supported harnesses detected (${first.harness}: ${first.reason}).` : 'No supported harnesses detected on PATH.',
         {
           stage: 'detect',
-          expected: 'At least one of claude, codex, grok, muse on PATH (or built Docker image)',
+          expected: 'At least one of claude, codex, grok, muse, hermes on PATH (or built Docker image)',
           observed: missingHarnesses.map((m) => `${m.harness}: ${m.reason}`).join('; ') || 'none found',
           fix: `Install a supported harness CLI or build the proof container: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
           spend,
@@ -1267,9 +1478,105 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
       };
 
       try {
+        // Enforce GBrain prerequisites BEFORE any install or paid live turn:
+        // never silently run standalone and stamp a gbrain-split receipt.
+        const needsGbrainScenario = opts.scenarios.some((sid) => Boolean(SCENARIOS[sid]?.requiresGbrain));
+        const needsGbrainMode = harness === 'hermes' && opts.hermesMode === 'gbrain';
+        if (needsGbrainScenario && !needsGbrainMode) {
+          throw new HarnessProofError(
+            'HP_GBRAIN_REQUIRED',
+            `Scenario requires a GBrain-linked Hermes profile (${opts.scenarios.filter((sid) => SCENARIOS[sid]?.requiresGbrain).join(', ')}).`,
+            {
+              harness,
+              stage: 'detect',
+              expected: '--harness hermes --hermes-mode gbrain with a configured sandbox GBrain',
+              observed: `harness=${harness}, hermesMode=${opts.hermesMode}`,
+              fix: 'Install GBrain on PATH and re-run with --harness hermes --hermes-mode gbrain',
+              spend,
+            },
+          );
+        }
+        if (needsGbrainMode) {
+          const gbCheck = await execInstallOrOffline('gbrain-version', 'gbrain', ['--version'], { timeoutMs: 15_000 });
+          if (gbCheck.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: gbrain CLI is not installed or unavailable in this sandbox.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'working gbrain binary on PATH (or inside proof container)',
+                observed: (gbCheck.stderr || gbCheck.stdout || `exit ${gbCheck.status}`).trim().slice(0, 140),
+                fix: 'Install GBrain (>=0.60.781.0) in the execution environment before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
+          const gbInit = await execInstallOrOffline('gbrain-init', 'gbrain', ['init', '--pglite', '--no-embedding'], { timeoutMs: 60_000 });
+          const gbCfg = safeReadContainedText(sandboxHostDir, path.join('.gbrain', 'config.json'));
+          if (gbInit.status !== 0 || !gbCfg) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: failed to initialize isolated sandbox GBrain database.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'initialized $GBRAIN_HOME/.gbrain/config.json',
+                observed: (gbInit.stderr || gbInit.stdout || `exit ${gbInit.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain init --pglite --no-embedding works in this environment',
+                spend,
+              },
+            );
+          }
+          // Seed a synthetic note into the isolated sandbox GBrain so gbrain-personal-agent
+          // verifies real note retrieval and citation rather than an empty brain.
+          const gbSeed = await execInstallOrOffline(
+            'gbrain-seed-note',
+            'gbrain',
+            ['put', GBRAIN_PROOF_SEED.slug],
+            { timeoutMs: 60_000, stdinText: GBRAIN_PROOF_SEED.body },
+          );
+          if (gbSeed.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: failed to seed synthetic note into sandbox GBrain.',
+              {
+                harness,
+                stage: 'detect',
+                expected: `gbrain put ${GBRAIN_PROOF_SEED.slug} exit 0`,
+                observed: (gbSeed.stderr || gbSeed.stdout || `exit ${gbSeed.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain put works in this sandbox environment before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
+          const gbSetup = await execInstallOrOffline('gbrain-setup-hermes', 'gbrain', ['setup', 'hermes'], { timeoutMs: 60_000 });
+          if (gbSetup.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: gbrain setup hermes failed in sandbox.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'gbrain setup hermes exit 0 writing # gbrain:turn-rule:begin',
+                observed: (gbSetup.stderr || gbSetup.stdout || `exit ${gbSetup.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain setup hermes works cleanly before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
+        }
+
         // 1. Exact public installer route (same command users run in README.md)
         const installScript = path.join(repoEffectiveRoot, 'install.mjs');
-        const installRes = await execInstallOrOffline('install', installScript, ['--yes', '--harness', harness], { timeoutMs: 180_000 });
+        const installArgs = ['--yes', '--harness', harness];
+        if (harness === 'hermes' && opts.hermesMode === 'resolver-only') {
+          installArgs.push('--resolver-only');
+        } else if (harness === 'hermes' && opts.hermesMode === 'gbrain') {
+          // Linked installs default to the default set (briefing); include documents so the zero-model qr-code baseline is also installed.
+          installArgs.push('--set', 'documents');
+        }
+        const installRes = await execInstallOrOffline('install', installScript, installArgs, { timeoutMs: 180_000 });
         checkCancelled();
         fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-install.log`), installRes.stdout + '\n' + installRes.stderr, 'utf8');
         if (installRes.status !== 0) {
@@ -1403,6 +1710,79 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             discoveryNote = `muse offline parse error: ${e.message}`;
           }
           discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
+        } else if (harness === 'hermes') {
+          const cfgRaw = safeReadContainedText(sandboxHostDir, path.join('.hermes', 'config.yaml')) || '';
+          const cfgPathRes = await execInstallOrOffline('hermes-config-path', 'hermes', ['config', 'path'], { timeoutMs: 30_000 });
+          const hooksDocRes = await execInstallOrOffline('hermes-hooks-doctor', 'hermes', ['hooks', 'doctor'], { timeoutMs: 30_000 });
+          const hookScript = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+          const hookPayload = JSON.stringify({
+            session_id: 'hp-offline-1',
+            extra: {
+              user_message: SCENARIOS['qr-code'].promptFor('hermes'),
+              platform: 'cli',
+              is_first_turn: true,
+            },
+          }) + '\n';
+          const hookRes = await execInstallOrOffline('hermes-hook', 'bun', [hookScript, 'pre-llm-call', '--harness', 'hermes'], {
+            stdinText: hookPayload,
+            timeoutMs: 30_000,
+          });
+          checkCancelled();
+          fs.writeFileSync(
+            path.join(rawDir, 'logs', 'hermes-offline.log'),
+            [cfgPathRes.stdout, hooksDocRes.stdout + '\n' + hooksDocRes.stderr, hookRes.stdout + '\n' + hookRes.stderr].join('\n---\n'),
+            'utf8',
+          );
+          const hooksDocParsed = parseHermesHooksDoctor(hooksDocRes.stdout, {
+            expectHooks: true,
+            exitCode: hooksDocRes.status,
+            stderr: hooksDocRes.stderr,
+          });
+          const hasHookInCfg = cfgRaw.includes('gskills-hook.mjs');
+          const hasGbrainMarker = cfgRaw.includes('# gbrain:turn-rule:begin');
+          const hasExtDir = cfgRaw.includes('.gskills/skills');
+          let gbrainSplitStateOk = true;
+          if (opts.hermesMode === 'gbrain') {
+            try {
+              const stRaw = safeReadContainedText(sandboxHostDir, path.join('.gskills', 'state.json'));
+              const stDoc = stRaw ? JSON.parse(stRaw) : null;
+              gbrainSplitStateOk = stDoc?.harnesses?.hermes?.gbrain_coexistence === 'gbrain-split';
+            } catch {
+              gbrainSplitStateOk = false;
+            }
+          }
+          const cfgModeOk = opts.hermesMode === 'resolver-only'
+            ? (!hasExtDir && hasHookInCfg)
+            : opts.hermesMode === 'gbrain'
+              ? (hasExtDir && hasGbrainMarker && !hasHookInCfg && gbrainSplitStateOk)
+              : (hasExtDir && hasHookInCfg);
+          let qrRanked = opts.hermesMode === 'gbrain';
+          if (opts.hermesMode !== 'gbrain') {
+            try {
+              const out = JSON.parse(hookRes.stdout);
+              const ctx = String(out?.system_prompt_suffix || out?.context || out?.content || '');
+              const relIdx = ctx.indexOf('<relevant_skills>');
+              qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
+            } catch {}
+          }
+          let floorOk = true;
+          let floorIssues = [];
+          if (opts.hermesFloorSmoke) {
+            const floorRes = verifyHermesFloorCompat({
+              versionOutput: cliVersion,
+              configPathOutput: cfgPathRes.stdout,
+              configYaml: cfgRaw,
+              expectedSkillsDir: opts.hermesMode === 'resolver-only' ? null : '.gskills/skills',
+              expectExternalDirs: opts.hermesMode !== 'resolver-only',
+              expectHooks: true,
+            });
+            floorOk = floorRes.ok;
+            floorIssues = floorRes.issues;
+          }
+          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocRes.status === 0 && hooksDocParsed.ok && cfgModeOk && (opts.hermesMode === 'gbrain' || hookRes.status === 0) && qrRanked && floorOk;
+          discoveryNote = discoveryOk
+            ? `hermes (${opts.hermesMode}) hooks doctor ok (${hooksDocParsed.passedChecks} checks), hook ${hookRes.durationMs}ms${opts.hermesFloorSmoke ? ', floor compat ok' : ''}`
+            : `hermes offline mismatch (cfgMode=${cfgModeOk}, hooksDoc=${hooksDocParsed.ok ? 'ok' : hooksDocParsed.errors.join(' | ')}, qr=${qrRanked}${floorIssues.length ? ', floor=' + floorIssues.join(' | ') : ''})`;
         }
 
         // 4. Zero-model direct helper baseline from installed skill copy
@@ -1466,6 +1846,24 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           continue;
         }
 
+        // Stop before any paid live trials when the required zero-model baseline failed
+        if (!baseVerify.ok) {
+          const uninst = await runTrustedUninstall();
+          throw new HarnessProofError(
+            'HP_VERIFIER_FAILED',
+            `Refusing paid live trials for ${harness}: required zero-model baseline failed (${baseVerify.verdict}).`,
+            {
+              harness,
+              stage: 'verify',
+              expected: 'zero-model qr.mjs baseline grid_exact',
+              observed: baseVerify.reason || baseVerify.verdict,
+              fix: 'Verify the installed skill set includes qr-code and run --offline first.',
+              side_effects: uninst.ok ? 'sandbox uninstalled cleanly' : `uninstall issues: ${uninst.issues.join('; ')}`,
+              spend,
+            },
+          );
+        }
+
         // --live mode for this harness
         const resolvedGrokBackend = harness === 'grok'
           ? (opts.grokBackend || (env.XAI_API_KEY ? 'native' : (env.OPENROUTER_API_KEY ? 'openrouter' : 'native')))
@@ -1477,8 +1875,26 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           grokBackend: resolvedGrokBackend || 'native',
           grokOpenRouterModel: opts.grokOpenRouterModel,
           codexHookTrust: opts.codexHookTrust,
+          hermesMode: opts.hermesMode,
           model: opts.models[harness] || null,
         });
+
+        // Fail fast before any paid Hermes trial if the requested model has no canonical pricing entry.
+        if (harness === 'hermes' && !opts.hardCap && !canonicalLookup(probeInv.requestedModel)) {
+          await runTrustedUninstall();
+          throw new HarnessProofError(
+            'HP_UNKNOWN_MODEL_PRICING',
+            `Refusing live Hermes run: model "${probeInv.requestedModel}" is missing from canonical pricing.`,
+            {
+              harness,
+              stage: 'budget',
+              expected: 'a model ID present in packages/core/src/util/model-pricing.ts',
+              observed: probeInv.requestedModel,
+              fix: 'Pass --model hermes=<canonical-model-id> (for example anthropic:claude-opus-5-5)',
+              spend,
+            },
+          );
+        }
 
         // --hard-cap skips legs without native dollar caps (still fails if offline checks failed!)
         if (opts.hardCap && !probeInv.supportsHardBudgetCap) {
@@ -1735,9 +2151,10 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               grokBackend: resolvedGrokBackend || 'native',
               grokOpenRouterModel: opts.grokOpenRouterModel,
               codexHookTrust: opts.codexHookTrust,
+              hermesMode: opts.hermesMode,
             });
 
-            const preTrialHookSnapshot = harness === 'codex' ? snapshotCodexHookLog(sandboxHostDir) : null;
+            const preTrialHookSnapshot = (harness === 'codex' || harness === 'hermes') ? snapshotCodexHookLog(sandboxHostDir) : null;
             const turnStartedAtMs = Date.now();
             let liveRes;
             const singleSecretEnv = { [inv.authEnvVar]: authKeyVal };
@@ -1749,7 +2166,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
                 if (inv.authSteps.length > 0) {
                   const authStep = inv.authSteps[0];
                   const safeShellScript = [
-                    'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json; }',
+                    'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json /proof-home/.hermes/.env /proof-home/.hermes/auth.json; }',
                     'trap cleanup EXIT',
                     `printf '%s' "$${authStep.stdinEnvVar}" | ${authStep.cmd} ${authStep.args.map(shellEscape).join(' ')} >/dev/null || exit 1`,
                     `${inv.cmd} ${inv.args.map(shellEscape).join(' ')}`,
@@ -1822,7 +2239,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
 
             let hookLogText = '';
             let hookLogRel = null;
-            if (harness === 'codex') {
+            if (harness === 'codex' || harness === 'hermes') {
               hookLogText = readLatestCodexHookLog(sandboxHostDir, { notBeforeMs: turnStartedAtMs, afterSnapshot: preTrialHookSnapshot });
               if (hookLogText) {
                 hookLogRel = path.join('logs', `${trialSlug}.hook.jsonl`);
@@ -1845,10 +2262,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             const baseParsed = parseHarnessEvents(harness, liveRes.stdout, {
               exitCode: liveRes.status,
               expectedSkill: scenario.expectedSkill,
+              timedOut: liveRes.timedOut,
               hookLogText,
             });
             const parsed = liveRes.timedOut
-              ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'timeout' }
+              ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: harness === 'hermes' ? 'timeout_incomplete' : 'timeout' }
               : liveRes.outputOverflow
                 ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'output_overflow' }
                 : liveRes.cancelled
@@ -1872,7 +2290,8 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             // - Native dollar-capped legs (Claude): charge at least full authorized trialCap.
             // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, cancellation, or
             //   unparseable token usage consumes the remaining budget so no further paid trial runs.
-            const isIncompleteTurn = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled || !parsed.terminalOk;
+            const isIncompleteTurn = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled || !parsed.terminalOk || parsed.spendUnknown === true;
+            const pricingModelId = parsed.modelObserved || inv.requestedModel;
             const reportedActualUsd = parsed.costStatus === 'actual' && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0
               ? parsed.costUsd
               : null;
@@ -1881,8 +2300,13 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
-              const est = estimateUsd(harness, parsed.tokens);
+              const estOpts = { requestUsages: parsed.requestUsages, requestUsageIncomplete: parsed.requestUsageIncomplete, numTurns: parsed.numTurns };
+              const estDetail = harness === 'hermes' ? estimateModelUsd(pricingModelId, parsed.tokens, estOpts) : null;
+              const est = estDetail ? (estDetail.ok ? estDetail.usd : null) : estimateUsd(harness, parsed.tokens, pricingModelId, estOpts);
               const isUnmeasured = isIncompleteTurn || est === null;
+              if (harness === 'hermes' && !isIncompleteTurn && est === null) {
+                notesList.push(`t${t}: ${estDetail?.code || 'HP_UNKNOWN_MODEL_PRICING'} (${pricingModelId || 'unknown'})`);
+              }
               if (!isUnmeasured) {
                 spend.estimated_usd += est;
                 scenarioEstUsd += est;
@@ -1916,6 +2340,15 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               });
             } else if (scenarioId === 'automate-workflow') {
               artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, {
+                notBeforeMs: turnStartedAtMs,
+                containRoot: sandboxHostDir,
+              });
+            } else if (scenarioId === 'gbrain-personal-agent') {
+              artifactRes = verifyGbrainPersonalAgent(path.join(trialWorkHost, 'brief.md'), {
+                skillInvocations: parsed.skillInvocations,
+                brainQueries: parsed.brainQueries ?? [],
+                brainQueryOutputs: parsed.brainQueryOutputs ?? [],
+                requiredTerms: GBRAIN_PROOF_SEED.requiredTerms,
                 notBeforeMs: turnStartedAtMs,
                 containRoot: sandboxHostDir,
               });

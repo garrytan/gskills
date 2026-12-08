@@ -87,3 +87,22 @@ describe("newsletter-crawler", () => {
     expect(linksFromEmail(asString)).toEqual([{ url: "https://news.example.com/e", text: "Über batteries" }]);
   });
 });
+
+test("loop2: parses unquoted hrefs, drops Sponsored labels, keeps privacy-policy news headlines, and avoids go.dev tracker false positives", () => {
+  const h = "<a href=https://news.example.com/unquoted>New privacy policy debate at EU</a><a href=\"https://ad.example.com/x\">Sponsored: Try Acme</a>";
+  expect(extractLinks(h)).toEqual([{ url: "https://news.example.com/unquoted", text: "New privacy policy debate at EU" }]);
+  expect(looksLikeTracker({ url: "https://go.dev/blog/go1.24", text: "Go 1.24" })).toBe(false);
+  expect(looksLikeTracker({ url: "https://link.springer.com/article/10.1007/s1", text: "Paper" })).toBe(false);
+});
+
+test("loop3: decodes multi-KB ARC/DKIM email headers, strips fragments and secret labels, splits pipe-separated links, and enforces cleanUrl in readArticle", async () => {
+  const { fetchGuardedUrl } = await import("../../../skills/newsletter-crawler/scripts/crawl.mjs");
+  const bigArc = "ARC-Seal: i=1; " + "a".repeat(2500) + "\nSubject: Digest\nContent-Type: text/html\nContent-Transfer-Encoding: base64\n\n" + Buffer.from('<a href="https://news.example.com/arc#frag">ARC Story</a>').toString("base64");
+  expect(linksFromEmail(bigArc)).toEqual([{ url: "https://news.example.com/arc", text: "ARC Story" }]);
+  expect(extractLinks('<a href="https://news.example.com/x?utm_source=n">https://news.example.com/x?utm_source=n</a>')).toEqual([{ url: "https://news.example.com/x", text: "https://news.example.com/x" }]);
+  expect(linksFromEmail("Good read https://news.example.com/good | Unsubscribe https://news.example.com/unsubscribe")).toEqual([{ url: "https://news.example.com/good", text: "Good read" }]);
+  const badRead = await readArticle({ url: "https://news.example.com/a?x-amz-signature=abc", text: "Signed" });
+  expect(badRead).toMatchObject({ ok: false, wrapper: true, requested: false });
+  const r = await fetchGuardedUrl("https://news.example.com/a?api_key=secret");
+  expect(r.ok).toBe(false);
+});

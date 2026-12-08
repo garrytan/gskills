@@ -58,7 +58,7 @@ function writeStdoutSync(text) {
 }
 
 // Bounded local error ring (~/.gskills/logs/hook-errors.jsonl, 128 KiB max, 0600).
-function logHermesHookError(home, event, err) {
+function logHookError(home, harness, event, err) {
   try {
     const dir = path.join(home, 'logs');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -67,8 +67,8 @@ function logHermesHookError(home, event, err) {
     if (st?.isSymbolicLink()) return;
     const entry = JSON.stringify({
       at: new Date().toISOString(),
-      harness: 'hermes',
-      event,
+      harness: harness || 'unknown',
+      event: event || 'unknown',
       error: String(err?.message ?? err).slice(0, 500),
     }) + '\n';
     let existing = '';
@@ -230,18 +230,67 @@ async function handleHermes(event, home, state) {
         writeStdoutSync('{}\n');
         return;
       }
+      const toolLower = String(f.tool_name || '').toLowerCase();
+      const rawReadPath = f['tool_input.path'] || f['tool_input.file_path'] || '';
+      if (toolLower !== 'skill_view') {
+        const isSkillFileRead = (toolLower === 'read_file' || toolLower === 'read' || toolLower === 'view_file')
+          && /(?:^|[\\/])SKILL\.md$/i.test(rawReadPath);
+        if (!isSkillFileRead) return;
+      }
       const installedSet = new Set(Object.keys(state.skills ?? {}));
-      const shadowSet = new Set(state.harnesses?.hermes?.shadowed_skills ?? []);
+      try {
+        const { destination, followPaths, heldOut, readRecords } = await import('../lib/follow/follows.mjs');
+        const env = { ...process.env, GSKILLS_HOME: home };
+        const fp = followPaths(env);
+        const recs = readRecords(fp);
+        const dest = destination(fp, env);
+        for (const src of Object.values(recs?.sources ?? {})) {
+          if (!Array.isArray(src?.harnesses) || !src.harnesses.includes('hermes')) continue;
+          if (heldOut(src, dest)) continue;
+          for (const sk of src.skills ?? []) {
+            if (typeof sk === 'string' && sk) installedSet.add(sk);
+            else {
+              if (sk?.name) installedSet.add(sk.name);
+              if (sk?.id) installedSet.add(sk.id);
+            }
+          }
+        }
+      } catch {}
+      const shadowSet = new Set();
+      let postRefreshedShadows = false;
+      const postHermesHome = state.harnesses?.hermes?.home;
+      if (postHermesHome) {
+        try {
+          const localSkillsDir = path.join(postHermesHome, 'skills');
+          if (fs.existsSync(localSkillsDir)) fs.accessSync(localSkillsDir, fs.constants.R_OK);
+          const { scanHermesCollisions } = await import('../lib/install/hermes.mjs');
+          const ownDir = state.skills_dir || path.join(home, 'skills');
+          const liveCol = scanHermesCollisions(postHermesHome, ownDir, {
+            configFile: state.harnesses?.hermes?.config_file,
+          });
+          for (const s of liveCol.shadowed ?? []) {
+            if (typeof s === 'string' && s) shadowSet.add(s);
+          }
+          postRefreshedShadows = true;
+        } catch {}
+      }
+      if (!postRefreshedShadows) {
+        for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
+          if (typeof s === 'string' && s) shadowSet.add(s);
+        }
+      }
       const cfgFile = state.harnesses?.hermes?.config_file;
       const disabledSet = new Set(cfgFile ? inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills : []);
+      const skillRoots = [state.skills_dir || path.join(home, 'skills'), path.join(home, 'hermes-followed', 'skills')].filter(Boolean);
       await recordHermesActivation(state.resolver_state_root ?? home, {
         hookEventName: f.hook_event_name,
         sessionId: f.session_id,
         toolName: f.tool_name,
         skillName: f['tool_input.name'],
+        filePath: f['tool_input.path'] || f['tool_input.file_path'],
         status: f['extra.status'],
         result: f['extra.result'],
-      }, { installedSet, shadowSet, disabledSet });
+      }, { installedSet, shadowSet, disabledSet, skillRoots, homeDir: process.env.HOME || os.homedir() });
       return;
     }
 
@@ -274,24 +323,80 @@ async function handleHermes(event, home, state) {
     let levels = null;
     try { levels = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
 
+    // Honor the active Hermes profile's skills.disabled list BEFORE selecting
+    // suggestions, composed dependencies, pins, or session-start briefs.
+    // In --resolver-only mode, fail closed when config.yaml cannot be read/parsed
+    // (never treat an unreadable policy as an empty disabled list), and exclude
+    // shadowed_skills so user-local Hermes skills are never bypassed via read_file.
+    const isResolverOnly = Boolean(state.harnesses?.hermes?.resolver_only);
+    let disabledSet = new Set();
+    let policyUnreadable = false;
+    try {
+      const cfgFile = state.harnesses?.hermes?.config_file;
+      if (cfgFile) {
+        const { inspectHermesConfig } = await import('../lib/core/hooks.js');
+        const insp = inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home });
+        if (insp.exists && !insp.valid) {
+          policyUnreadable = true;
+          logHookError(home, 'hermes', event, new Error(insp.error?.message || 'Hermes config.yaml is unreadable; suppressing resolver-only skill routing'));
+        } else {
+          disabledSet = new Set(insp.disabledSkills ?? []);
+        }
+      }
+    } catch (e) {
+      policyUnreadable = true;
+      logHookError(home, 'hermes', event, e);
+    }
+    const suppressRouting = isResolverOnly && policyUnreadable;
+    const hiddenSet = new Set(disabledSet);
+    if (isResolverOnly && !suppressRouting) {
+      let refreshedShadows = false;
+      const hermesHome = state.harnesses?.hermes?.home;
+      if (hermesHome) {
+        try {
+          const localSkillsDir = path.join(hermesHome, 'skills');
+          if (fs.existsSync(localSkillsDir)) fs.accessSync(localSkillsDir, fs.constants.R_OK);
+          const { scanHermesCollisions } = await import('../lib/install/hermes.mjs');
+          const ownDir = state.skills_dir || path.join(home, 'skills');
+          const liveCol = scanHermesCollisions(hermesHome, ownDir, {
+            configFile: state.harnesses?.hermes?.config_file,
+          });
+          for (const s of liveCol.shadowed ?? []) {
+            if (typeof s === 'string' && s) hiddenSet.add(s);
+          }
+          refreshedShadows = true;
+        } catch (e) {
+          logHookError(home, 'hermes', event, e);
+        }
+      }
+      if (!refreshedShadows) {
+        for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
+          if (typeof s === 'string' && s) hiddenSet.add(s);
+        }
+      }
+    }
+    const hiddenSkills = hiddenSet.size ? [...hiddenSet] : null;
+
     // 1. Lexical routing (zero-LLM, single-pass event)
     let relevant = '';
-    if (state.install_profile) {
+    if (!suppressRouting && state.install_profile) {
       try {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
-        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent });
+        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills });
       } catch (e) {
-        logHermesHookError(home, event, e);
+        logHookError(home, 'hermes', event, e);
       }
     }
 
     // 2. Multi-session LRU compression-epoch <pinned_skills> (zero SOUL.md edits in standalone)
     const stateRoot = state.resolver_state_root ?? home;
-    const pinEpoch = await shouldDeliverHermesPins(stateRoot, sessionId, {
-      isFirstTurn: laneEvent.firstTurn,
-      historyCount: laneEvent.history,
-    });
-    const pinned = pinEpoch.deliver ? renderPinned(state, 'hermes', levels) : '';
+    const pinEpoch = suppressRouting
+      ? { deliver: false, commit() {} }
+      : await shouldDeliverHermesPins(stateRoot, sessionId, {
+        isFirstTurn: laneEvent.firstTurn,
+        historyCount: laneEvent.history,
+      });
+    const pinned = !suppressRouting && pinEpoch.deliver ? renderPinned(state, 'hermes', levels, { disabledSet: hiddenSet }) : '';
 
     // 3. Owner-only CLI first-turn session_start_brief, mineSave, and cached follow notices
     let brief = '';
@@ -316,28 +421,30 @@ async function handleHermes(event, home, state) {
       if (followRes.needsBackgroundRefresh) spawnBackgroundFollowRefresh(home);
       takenFollowNotices = followRes.notices ?? [];
 
-      try {
-        const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
-        if (state.level >= 2 && notified) {
-          const skills = sessionStartSkills(state, 'hermes');
-          if (skills.length) {
-            const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
-            const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
-            if (prior) {
-              brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior });
-            } else {
-              brief = renderSessionStart(state, 'hermes', levels);
-              toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
+      if (!suppressRouting) {
+        try {
+          const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
+          if (state.level >= 2 && notified) {
+            const skills = sessionStartSkills(state, 'hermes', { disabledSet: hiddenSet });
+            if (skills.length) {
+              const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
+              const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
+              if (prior) {
+                brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior, disabledSet: hiddenSet });
+              } else {
+                brief = renderSessionStart(state, 'hermes', levels, { disabledSet: hiddenSet });
+                toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
+              }
+            } else if (hasPriorBrief) {
+              pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
             }
-          } else if (hasPriorBrief) {
-            pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+          } else {
+            brief = renderSessionStart(state, 'hermes', levels, { disabledSet: hiddenSet });
+            if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
           }
-        } else {
-          brief = renderSessionStart(state, 'hermes', levels);
-          if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+        } catch (e) {
+          logHookError(home, 'hermes', event, e);
         }
-      } catch (e) {
-        logHermesHookError(home, event, e);
       }
 
       if (mineResult?.line) {
@@ -403,7 +510,7 @@ async function handleHermes(event, home, state) {
       await restoreFollowNotices(home, takenFollowNotices);
     }
   } catch (e) {
-    logHermesHookError(home, event, e);
+    logHookError(home, 'hermes', event, e);
   }
 }
 
@@ -411,7 +518,8 @@ async function main() {
   const started = Date.now();
   const args = process.argv.slice(2);
   const event = args[0];
-  const harness = args[args.indexOf('--harness') + 1];
+  const harnessIdx = args.indexOf('--harness');
+  const harness = harnessIdx >= 0 ? args[harnessIdx + 1] : undefined;
   if (!['user-prompt', 'session-start', 'post-tool-use', 'pre-llm-call', 'post-tool-call'].includes(event) || !['claude-code', 'codex', 'hermes'].includes(harness)) return;
   // Grok Build inherits ~/.claude/settings.json hooks and injects GROK_HOOK_EVENT.
   // Grok Build stays Level 0 in v1, so exit cleanly without touching Claude's ledger or emitting unverified hook output.
@@ -422,7 +530,7 @@ async function main() {
   try {
     state = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));
   } catch (e) {
-    if (harness === 'hermes') logHermesHookError(home, event, e);
+    if (harness === 'hermes') logHookError(home, 'hermes', event, e);
     return;
   }
   if (!state.harnesses?.[harness]) return;
@@ -435,8 +543,56 @@ async function main() {
   if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event)) return;
   if (event === 'post-tool-use') {
     if (harness === 'claude-code') {
-      const { recordClaudeActivation } = await import('../lib/core/hooks.js');
-      await recordClaudeActivation(state.resolver_state_root ?? home, process.stdin);
+      try {
+        const { claudeSkillActivation, noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
+        const ev = await claudeSkillActivation(process.stdin);
+        if (!ev) return;
+        const hookEnv = { ...process.env, GSKILLS_HOME: home };
+        const dormancyRoot = state.resolver_state_root ?? home;
+        // Preserve legacy dormancy destination when install_profile is unset; never block composition injection.
+        await noteActivated(dormancyRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+        if (!state.install_profile) return;
+        let stateRoot = dormancyRoot;
+        let configFile = path.join(stateRoot, 'config.json');
+        try {
+          const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
+            import('../lib/install/resolver.mjs'),
+            import('../lib/install/util.mjs'),
+          ]);
+          const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, 'claude-code');
+          stateRoot = rt.paths.stateRoot;
+          configFile = rt.paths.configFile;
+        } catch (e) {
+          if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
+        }
+        let routingAllowed = false;
+        try {
+          const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
+          routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
+        } catch (e) {
+          logHookError(home, 'claude-code', 'post-tool-use', e);
+          routingAllowed = false;
+        }
+        if (!routingAllowed) return;
+        const res = await resolveClaudeSkillActivation(stateRoot, ev, {
+          configFile,
+          followRoutingAllowed: routingAllowed,
+          env: hookEnv,
+          deadlineMs: 500,
+          reserve: true,
+        });
+        if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
+        if (res.block) {
+          const delivered = writeStdoutSync(JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
+          }) + '\n');
+          if (!delivered) await res.rollback?.();
+        } else if (!res.error) {
+          await res.commit();
+        }
+      } catch (e) {
+        logHookError(home, 'claude-code', 'post-tool-use', e);
+      }
     }
     return;
   }
@@ -553,7 +709,9 @@ async function main() {
       const { routeTurn } = await import('../lib/install/router-hook.mjs');
       const block = await routeTurn(home, state, harness, input);
       if (block) text = [text, block].filter(Boolean).join('\n\n');
-    } catch {}
+    } catch (e) {
+      logHookError(home, harness, event, e);
+    }
   }
   if (!text) {
     if (notified && pendingClearKinds.length) {
@@ -570,5 +728,13 @@ async function main() {
   }
 }
 
-try { await main(); } catch {}
+try { await main(); } catch (e) {
+  const errHome = process.env.GSKILLS_HOME || path.join(process.env.HOME || os.homedir(), '.gskills');
+  if (fs.existsSync(path.join(errHome, 'state.json'))) {
+    const argv = process.argv.slice(2);
+    const hIdx = argv.indexOf('--harness');
+    const errHarness = hIdx >= 0 && argv[hIdx + 1] ? argv[hIdx + 1] : 'unknown';
+    logHookError(errHome, errHarness, argv[0] || 'unknown', e);
+  }
+}
 process.exit(0);

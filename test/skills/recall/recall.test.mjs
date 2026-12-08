@@ -126,3 +126,119 @@ describe("recall", () => {
     for (const scheme of ["bearer", "BEARER", "Bearer"]) expect(mask("Authorization: " + scheme + " " + token)).not.toContain(token);
   });
 });
+
+test("loop2: preserves non-secret author/max_tokens/cache_key, masks space-separated CLI secret flags, and reports limit_reached", () => {
+  expect(mask("author: Jane Doe; max_tokens=2000; cache_key=v2; pwd=/work")).toBe("author: Jane Doe; max_tokens=2000; cache_key=v2; pwd=/work");
+  const cliLine = mask("curl -H \"Authorization: supersecretval\" --api-key myrawapikey12345 --token tok999888777 https://example.com");
+  expect(cliLine).not.toContain("supersecretval");
+  expect(cliLine).not.toContain("myrawapikey12345");
+  expect(cliLine).not.toContain("tok999888777");
+  const roots = setup();
+  const limited = search(["4f2c9ab"], { roots, limit: 1 });
+  expect(limited.hits.length).toBe(1);
+  expect(limited.limit_reached).toBe(true);
+});
+
+test("loop3: streaming UTF-8 preserves multibyte across 64KB chunks, redacts nested JSON tool args, keeps row_key/s3_key, rejects home --dir, and counts invalid timestamps", async () => {
+  const { validateExtraDir } = await import("../../../skills/recall/scripts/sessions.mjs");
+  expect(mask("row_key=abc123; s3_key=bucket/obj; idempotency_key=req_9")).toBe("row_key=abc123; s3_key=bucket/obj; idempotency_key=req_9");
+  const nested = mask(JSON.stringify({ command: "curl -u admin:pass --password mysecretval99 https://example.com" }));
+  expect(nested).not.toContain("mysecretval99");
+  expect(() => validateExtraDir("/")).toThrow(/subdirectory/);
+  const root = mkdtempSync(join(tmpdir(), "rec-l3-"));
+  const pad = "a".repeat(65500);
+  const emoji = "🚀café";
+  writeFileSync(join(root, "big.jsonl"), [
+    JSON.stringify({ type: "user", timestamp: "2026-11-20T10:00:00Z", message: { role: "user", content: pad + emoji } }),
+    JSON.stringify({ type: "user", timestamp: "not-a-date", message: { role: "user", content: "bad timestamp line" } }),
+  ].join("\n"));
+  const r = search([emoji], { roots: [{ harness: "custom", dir: root }], sinceMs: Date.parse("2026-11-01T00:00:00Z") });
+  expect(r.hits.length).toBe(1);
+  expect(r.undated_skipped).toBe(1);
+});
+
+test("review fix: masks plain *_KEY, *_AUTH, SECRET_* and camelCase key assignments while preserving benign keys", () => {
+  for (const s of [
+    ["export STRIPE", "_KEY=", "rk_live_", "9f8e7d6c5b4a3210"].join(""),
+    ["FIRECRAWL", "_KEY=", "fc-demo-secret-1234"].join(""),
+    ["SECRET_KEY", "_BASE=", "a1b2c3d4e5f6a7b8"].join(""),
+    ["NPM", "_AUTH=", "dXNlcjpwYXNz"].join(""),
+    ["LICENSE", '_KEY: "abcd-efgh-ijkl"'].join(""),
+    ['{"stripeKey":"', "rk_live_", 'abcdef123456"}'].join(""),
+  ]) {
+    const out = mask(s);
+    expect(out).toContain("[hidden]");
+    expect(out).not.toContain("9f8e7d6c5b4a3210");
+    expect(out).not.toContain("fc-demo-secret-1234");
+    expect(out).not.toContain("a1b2c3d4e5f6a7b8");
+    expect(out).not.toContain("dXNlcjpwYXNz");
+    expect(out).not.toContain("abcd-efgh-ijkl");
+    expect(out).not.toContain("abcdef123456");
+  }
+  expect(mask("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice")).toBe("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice");
+});
+
+test("review fix: masks credential assignments nested inside benign quoted command and config fields", () => {
+  const pw = ["opaque", "value123"].join("");
+  const key = ["mysecret", "9876"].join("");
+  const tok = ["opaque", "tok456"].join("");
+  const dbAssign = ["DB_PASS", "WORD="].join("") + pw;
+  const apiAssign = ["API_", "KEY="].join("") + '"' + key + '"';
+  const tokAssign = ["tok", "en="].join("") + tok;
+
+  const cmdOut = mask('command: "' + dbAssign + '"');
+  expect(cmdOut).toBe('command: "' + ["DB_PASS", "WORD=[hidden]"].join("") + '"');
+  expect(cmdOut).not.toContain(pw);
+
+  const cfgOut = mask("config: '" + apiAssign + " " + dbAssign + "'");
+  expect(cfgOut).not.toContain(key);
+  expect(cfgOut).not.toContain(pw);
+  expect(cfgOut).toContain('"[hidden]"');
+
+  const escOut = mask('command: "' + ["DB_PASS", "WORD="].join("") + '\\"' + pw + '\\""');
+  expect(escOut).not.toContain(pw);
+  expect(escOut).toContain('\\"[hidden]\\"');
+
+  const dblEscOut = mask('command: "' + ["DB_PASS", "WORD="].join("") + '\\"pre\\\\\\"' + pw + '\\""');
+  expect(dblEscOut).not.toContain(pw);
+  expect(dblEscOut).toContain('\\"[hidden]\\"');
+
+  const benignWrap = mask('author: "' + tokAssign + '"');
+  expect(benignWrap).not.toContain(tok);
+  expect(benignWrap).toContain("[hidden]");
+
+  const urlWrap = mask('url: "https://example.com?' + ["api_", "key="].join("") + key + '"');
+  expect(urlWrap).not.toContain(key);
+  expect(urlWrap).toContain("[hidden]");
+
+  expect(mask('command: "echo hello; max_tokens=2000; cache_key=v2"')).toBe('command: "echo hello; max_tokens=2000; cache_key=v2"');
+
+  const root = mkdtempSync(join(tmpdir(), "rec-quoted-"));
+  const file = join(root, "sess.jsonl");
+  writeFileSync(file, JSON.stringify({
+    type: "user",
+    timestamp: "2026-11-20T10:00:00Z",
+    message: { role: "user", content: 'deploymarker command: "' + dbAssign + '"' },
+  }) + "\n");
+  const roots = [{ harness: "custom", dir: root }];
+  const found = search(["deploymarker"], { roots });
+  expect(found.hits.length).toBe(1);
+  expect(found.hits[0].snippet).not.toContain(pw);
+  expect(found.hits[0].snippet).toContain("[hidden]");
+  const shown = show(file, 1, { roots });
+  expect(shown[0].text).not.toContain(pw);
+  expect(shown[0].text).toContain("[hidden]");
+  const promptRows = prompts(file, { roots });
+  expect(promptRows[0].text).not.toContain(pw);
+  expect(promptRows[0].text).toContain("[hidden]");
+
+  const mysqlOut = mask(["MYSQL_", "PWD="].join("") + pw);
+  expect(mysqlOut).toBe(["MYSQL_", "PWD=[hidden]"].join(""));
+  const dbPwdJson = mask(JSON.stringify({ db_pwd: pw }));
+  expect(dbPwdJson).toBe('{"db_pwd":"[hidden]"}');
+  expect(mask("pwd=/work")).toBe("pwd=/work");
+
+  const unterminated = mask(["pass", "word="].join("") + '"' + pw + " trailing secret");
+  expect(unterminated).not.toContain(pw);
+  expect(unterminated).toBe(["pass", "word="].join("") + '"[hidden]');
+});

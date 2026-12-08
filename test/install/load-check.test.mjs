@@ -111,7 +111,7 @@ describe('frontmatter', () => {
       expect(def.grok).toBe('inert');
       expect(def.muse).toBe('inert');
       if (key === 'name' || key === 'description') continue;
-      const sample = def.shape === 'map' ? key + ':\n  a: b\n' : key + ': demo\n';
+      const sample = def.shape === 'map' ? key + ':\n  a: b\n' : def.shape === 'composes' ? key + ':\n  - demo\n' : key + ': demo\n';
       expect((await check({ 'SKILL.md': FM(sample) })).verdict).toBe('loads');
     }
     for (const [key, def] of Object.entries(KEYS)) {
@@ -155,6 +155,28 @@ describe('frontmatter', () => {
     expect(v.verdict).toBe('loads');
     expect(v.refusals).toEqual([]);
   });
+  test('composes accepts valid shorthand and structured entries, refuses invalid shapes as composes/schema (never b/frontmatter-shape), and refuses uses: as composes/alias-uses', async () => {
+    const shorthand = await check({ 'SKILL.md': FM('composes:\n  - open-drafting-standard\n') });
+    expect(shorthand.verdict).toBe('loads');
+    const structured = await check({
+      'SKILL.md': FM('composes:\n  - skill: open-drafting-standard\n    mode: required\n    sections:\n      - "§1"\n      - "§4"\n    role: "normative drafting rules"\n'),
+    });
+    expect(structured.verdict).toBe('loads');
+
+    const badScalar = await check({ 'SKILL.md': FM('composes: open-drafting-standard\n') });
+    expect(badScalar.verdict).toBe('refused');
+    expect(rules(badScalar)).toEqual(['composes/schema']);
+    expect(rules(badScalar)).not.toContain('b/frontmatter-shape');
+
+    const badEntry = await check({ 'SKILL.md': FM('composes:\n  - skill: BAD_SLUG\n    mode: mandatory\n') });
+    expect(badEntry.verdict).toBe('refused');
+    expect(rules(badEntry)).toEqual(['composes/schema']);
+
+    const usesAlias = await check({ 'SKILL.md': FM('uses:\n  - open-drafting-standard\n') });
+    expect(usesAlias.verdict).toBe('refused');
+    expect(rules(usesAlias)).toEqual(['composes/alias-uses']);
+    expect(usesAlias.refusals[0].fix).toBe('rename uses: to composes:');
+  });
   test('a key no harness is known to ignore is refused', async () => {
     expect(rules(await check({ 'SKILL.md': FM('runs-on-load: yes\n') }))).toEqual(['b/frontmatter-unknown-key']);
   });
@@ -167,6 +189,11 @@ describe('frontmatter', () => {
     const fm = readFrontmatter('---\nname: x\ndescription:\n  Two lines\n  of text.\n---\n');
     expect(fm.problems).toEqual([]);
     expect(fm.data.description).toBe('Two lines of text.');
+  });
+  test('a numeric-led multi-line plain scalar stays a string', () => {
+    const fm = readFrontmatter('---\nname: x\ndescription: 2024\n  annual review helper\n---\nb\n');
+    expect(fm.problems).toEqual([]);
+    expect(fm.data.description).toBe('2024 annual review helper');
   });
   test('escape sequences in a description are refused and never printed raw', async () => {
     const v = await check({ 'SKILL.md': '---\nname: demo\ndescription: "Hi \\u001b[31mred"\n---\n' });
@@ -447,6 +474,24 @@ describe('the commands', () => {
     out = r.json();
     expect(r.status).toBe(8);
     expect(out.roots.unreadable.map((u) => u.dir)).toEqual([path.join(group, 'pack')]);
+  });
+
+  test('composes/schema refuses inline [null, child] and never echoes raw rejected values into detail', async () => {
+    const nullItem = await check({
+      'SKILL.md': FM('composes: [null, valid-child]\n') + '# Body\n',
+    });
+    expect(nullItem.verdict).toBe('refused');
+    expect(rules(nullItem)).toContain('composes/schema');
+
+    const secretToken = 'BadSlugSecretValue_98765';
+    const rawBad = await check({
+      'SKILL.md': FM('composes: [' + secretToken + ']\n') + '# Body\n',
+    });
+    expect(rawBad.verdict).toBe('refused');
+    const compRefusal = rawBad.refusals.find((r) => r.rule === 'composes/schema');
+    expect(compRefusal).toBeDefined();
+    expect(compRefusal.detail).not.toContain(secretToken);
+    expect(compRefusal.detail).toContain('composes[1]');
   });
 
   test('a scan with a folder it can not read is incomplete and exits 8', () => {
