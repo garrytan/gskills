@@ -1,0 +1,1319 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  buildSkillIndex,
+  bundledContentHash,
+  composeSettings,
+  diagnoseLegacyComposeIndex,
+  openCatalog,
+  parseComposes,
+  RESOLVER_FEATURES,
+  resolveClaudeSkillActivation,
+  resolveSkills,
+  SKILL_COMPOSES_MAX,
+  UNKNOWN_SKILL_TOKENS_CONSERVATIVE,
+} from '@gskills/core/resolver';
+import { encodeIndex, IndexReader } from '@gskills/core/resolver/index-format';
+import { mergeSkillFolders, readClaudePluginSources, readDirSources, readJsonSource } from '@gskills/core/resolver/sources';
+import { catalogSkills, renderPinnedBlock } from '@gskills/core/resolver/pinned-block';
+import { parseSkillDoc } from '@gskills/core/resolver/frontmatter';
+import { claudeSkillActivation, recordClaudeActivation } from '@gskills/core/hooks';
+import { ResolverError } from '../dist/resolver/errors.js';
+import { estimateTokens } from '../dist/resolver/block.js';
+import { loadSession, sessionKey } from '../dist/resolver/session.js';
+import { warmDeadlineMs } from '../dist/resolver/limits.js';
+import { runtime, skills as baselineSkills } from './runtime.mjs';
+
+const REPO = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const FIXTURES = join(REPO, 'test', 'fixtures', 'composable');
+const HOOK_SCRIPT = join(REPO, 'hooks', 'gskills-hook.mjs');
+
+function makeTemp(t, prefix = 'compose-eval-d-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeSkill(baseDir, slug, fmLines, body = 'Default skill instructions.') {
+  const dir = join(baseDir, slug);
+  mkdirSync(dir, { recursive: true });
+  const content = ['---', ...fmLines, '---', '', body, ''].join('\n');
+  const file = join(dir, 'SKILL.md');
+  writeFileSync(file, content);
+  return file;
+}
+
+function writeConfig(host, resolverSection) {
+  mkdirSync(dirname(host.paths.configFile), { recursive: true });
+  writeFileSync(host.paths.configFile, JSON.stringify({ skills: { resolver: resolverSection } }, null, 2));
+}
+
+// ---------------------------------------------------------------------------
+// 1. Canonical composes: parser & fail-closed ingestion across ALL 5 source paths
+// ---------------------------------------------------------------------------
+test('parseComposes validates Form 1/2, bounds, sanitization, duplicates, and RESOLVER_FEATURES', () => {
+  assert.ok(RESOLVER_FEATURES.includes('composes'));
+
+  // Absent
+  assert.deepEqual(parseComposes(undefined), { composes: [], problems: [], present: false });
+
+  // Form 1 shorthand & Form 2 structured
+  const ok = parseComposes([
+    'open-drafting-standard',
+    {
+      skill: 'gsk:tolerance-tables',
+      mode: 'optional',
+      sections: ['§1', 'section-4', '§1'],
+      role: '  normative\u0007 <rules>\u202e for tolerances  ',
+    },
+  ]);
+  assert.equal(ok.present, true);
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.composes, [
+    { skill: 'open-drafting-standard', mode: 'required' },
+    { skill: 'gsk:tolerance-tables', mode: 'optional', sections: ['§1', 'section-4'], role: 'normative rules for tolerances' },
+  ]);
+
+  // Null / non-array fail closed
+  assert.ok(parseComposes(null).problems.length > 0);
+  assert.ok(parseComposes('open-drafting-standard').problems.length > 0);
+  assert.ok(parseComposes({}).problems.length > 0);
+
+  // Fan-out > SKILL_COMPOSES_MAX (8) fails closed
+  const tooMany = Array.from({ length: SKILL_COMPOSES_MAX + 1 }, (_, i) => `dep-${i}`);
+  const tooManyRes = parseComposes(tooMany);
+  assert.equal(tooManyRes.composes.length, 0);
+  assert.ok(tooManyRes.problems.some(p => p.includes('at most 8')));
+
+  // Duplicate target detected
+  const dup = parseComposes(['alpha-base', { skill: 'alpha-base', mode: 'optional' }]);
+  assert.equal(dup.composes.length, 0);
+  assert.ok(dup.problems.some(p => p.includes('composes/duplicate')));
+
+  // Strict keys, bad slug, bad mode, sections > 16, section angle brackets, role > 120
+  assert.ok(parseComposes([{ skill: 'valid-slug', extra: true }]).problems.some(p => p.includes('unknown key')));
+  assert.ok(parseComposes(['UPPERCASE']).problems.length > 0);
+  assert.ok(parseComposes([{ skill: 'valid-slug', mode: 'mandatory' }]).problems.length > 0);
+  assert.ok(parseComposes([{ skill: 'valid-slug', sections: Array.from({ length: 17 }, (_, i) => `§${i}`) }]).problems.length > 0);
+  assert.ok(parseComposes([{ skill: 'valid-slug', sections: ['<script>'] }]).problems.length > 0);
+  assert.ok(parseComposes([{ skill: 'valid-slug', role: 'a'.repeat(121) }]).problems.length > 0);
+
+  // YAML alias rejection in parseSkillDoc
+  const aliasDoc = parseSkillDoc([
+    '---',
+    'name: alias-parent',
+    'description: Alias test.',
+    'composes:',
+    '  - &dep open-drafting-standard',
+    '  - *dep',
+    '---',
+    'Body',
+  ].join('\n'));
+  assert.ok(aliasDoc.composesProblems?.length > 0);
+  assert.equal(aliasDoc.composes, undefined);
+});
+
+test('all 5 ingestion paths propagate valid composes and fail closed on malformed composes (Fix #9)', async (t) => {
+  const dir = makeTemp(t);
+
+  // Path 1: readDirSources (using repo clean-room fixtures)
+  const dirSrc = readDirSources([FIXTURES]);
+  assert.equal(dirSrc.skills.length, 2);
+  const spec = dirSrc.skills.find(s => s.id === 'spec-sheet-pdf-generator');
+  assert.ok(spec);
+  assert.equal(spec.composes?.length, 1);
+  assert.equal(spec.composes[0].skill, 'open-drafting-standard');
+  assert.ok(spec.tok > 0);
+  const badDirSkip = dirSrc.skipped.find(k => k.reason === 'invalid_composes' && k.id === 'malformed-parent');
+  assert.ok(badDirSkip && badDirSkip.detail && badDirSkip.path);
+
+  // Also test raw broken YAML under composes: in readDirSources
+  const brokenYamlDir = join(dir, 'broken-yaml');
+  writeSkill(brokenYamlDir, 'raw-bad-yaml', [
+    'name: raw-bad-yaml',
+    'description: Raw malformed YAML under composes.',
+    'composes: [unclosed',
+  ]);
+  const brokenRead = readDirSources([brokenYamlDir]);
+  assert.equal(brokenRead.skills.length, 0);
+  assert.equal(brokenRead.skipped[0]?.reason, 'invalid_composes');
+  assert.equal(brokenRead.skipped[0]?.id, 'raw-bad-yaml');
+
+  // Path 2: readJsonSource (valid + malformed)
+  const jsonText = JSON.stringify([
+    { id: 'base-a', name: 'base-a', description: 'Base A', body: 'Rule A' },
+    { id: 'parent-a', name: 'parent-a', description: 'Parent A', body: 'Workflow A', composes: ['base-a'] },
+    { id: 'bad-json-parent', name: 'bad-json-parent', description: 'Bad', composes: [{ skill: 'BAD_SLUG' }] },
+  ]);
+  const jsonSrc = readJsonSource(jsonText);
+  assert.deepEqual(jsonSrc.skills.map(s => s.id).sort(), ['base-a', 'parent-a']);
+  assert.equal(jsonSrc.skills.find(s => s.id === 'parent-a').composes?.[0]?.skill, 'base-a');
+  const badJsonSkip = jsonSrc.skipped.find(k => k.reason === 'invalid_composes' && k.id === 'bad-json-parent');
+  assert.ok(badJsonSkip?.detail);
+
+  // Path 3: mergeSkillFolders (Fix #9: malformed folder composes NEVER re-indexed as plain JSON parent!)
+  const openclawJson = readJsonSource(JSON.stringify({
+    workspaceDir: dir,
+    managedSkillsDir: FIXTURES,
+    skills: [
+      { name: 'open-drafting-standard', description: 'Base standard', eligible: true },
+      { name: 'spec-sheet-pdf-generator', description: 'Parent generator', eligible: true },
+      { name: 'malformed-parent', description: 'Plain JSON entry whose folder has bad composes', eligible: true },
+    ],
+  }));
+  const merged = mergeSkillFolders(openclawJson, dirSrc);
+  assert.deepEqual(merged.skills.map(s => s.id).sort(), ['open-drafting-standard', 'spec-sheet-pdf-generator']);
+  assert.equal(merged.skills.find(s => s.id === 'spec-sheet-pdf-generator').composes?.[0]?.skill, 'open-drafting-standard');
+  const mergedBad = merged.skipped.find(k => k.reason === 'invalid_composes' && k.id === 'malformed-parent');
+  assert.ok(mergedBad && mergedBad.detail, 'malformed folder skill must stay skipped as invalid_composes after mergeSkillFolders');
+
+  // Path 4: readClaudePluginSources
+  const claudeDir = join(dir, 'claude-home');
+  const pluginInstall = join(dir, 'plugin-gsk');
+  mkdirSync(join(claudeDir, 'plugins'), { recursive: true });
+  mkdirSync(join(pluginInstall, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(pluginInstall, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk' }));
+  writeSkill(join(pluginInstall, 'skills'), 'base-law', ['name: base-law', 'description: Base domain law.']);
+  writeSkill(join(pluginInstall, 'skills'), 'good-parent', ['name: good-parent', 'description: Good parent.', 'composes:', '  - base-law']);
+  writeSkill(join(pluginInstall, 'skills'), 'bad-parent', ['name: bad-parent', 'description: Bad parent.', 'composes: not-a-list']);
+  writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@market': true } }));
+  writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    plugins: { 'gsk@market': [{ scope: 'user', installPath: pluginInstall }] },
+  }));
+  const pluginSrc = readClaudePluginSources(claudeDir);
+  assert.deepEqual(pluginSrc.skills.map(s => s.id).sort(), ['gsk:base-law', 'gsk:good-parent']);
+  assert.equal(pluginSrc.skills.find(s => s.id === 'gsk:good-parent').composes?.[0]?.skill, 'base-law');
+  assert.ok(pluginSrc.skipped.some(k => k.reason === 'invalid_composes' && k.id === 'gsk:bad-parent'));
+
+  // Path 5: bundledSource via buildSkillIndex
+  const host = runtime(join(dir, 'bundled-host'));
+  const bundledReceipt = await buildSkillIndex(
+    { catalog: 'bundled-comp', bundled: true },
+    {
+      runtime: host,
+      adapters: {
+        bundledSource: async () => ({
+          kind: 'bundled',
+          skipped: [],
+          skills: [
+            { id: 'b-base', name: 'b-base', description: 'Bundled base', triggers: ['b base'], routing: [], body: 'Law', tok: 120 },
+            { id: 'b-parent', name: 'b-parent', description: 'Bundled parent', triggers: ['b parent'], routing: [], body: 'Run', tok: 140, composes: [{ skill: 'b-base', mode: 'required' }] },
+            { id: 'b-bad', name: 'b-bad', description: 'Bundled bad', triggers: [], routing: [], body: 'Bad', composes: [{ skill: 'INVALID!!', mode: 'required' }] },
+          ],
+        }),
+      },
+      env: {},
+    },
+  );
+  assert.equal(bundledReceipt.catalog.composes, 1);
+  assert.equal(bundledReceipt.catalog.skill_count, 2);
+  assert.ok(bundledReceipt.catalog.skipped.some(k => k.reason === 'invalid_composes' && k.id === 'b-bad'));
+});
+
+// ---------------------------------------------------------------------------
+// 2. Byte-identical non-composable index, docOfId (sorted & unsorted), Fix #6
+// ---------------------------------------------------------------------------
+test('non-composable catalogs omit cmp/tok/composes completely (byte-identical) and docOfId works on sorted & unsorted indexes', async (t) => {
+  const dir = makeTemp(t);
+  const host = runtime(dir);
+  const jsonPath = join(dir, 'plain.json');
+  writeFileSync(jsonPath, JSON.stringify(baselineSkills));
+  const receipt = await buildSkillIndex({ catalog: 'plain', fromJson: jsonPath }, { runtime: host, env: {} });
+  assert.equal(receipt.catalog.composes, undefined);
+  const ix = IndexReader.open(join(dir, 'skill-index', 'plain', 'index.bin'));
+  try {
+    for (let d = 0; d < ix.n; d++) {
+      const m = ix.meta(d);
+      assert.equal(m.cmp, undefined);
+      assert.equal(m.tok, undefined);
+      assert.equal(m.tok_trunc, undefined);
+      assert.equal(m.mut, undefined);
+      assert.equal(m.prov, undefined);
+    }
+    assert.equal(ix.docOfId('catalog'), 0);
+    assert.equal(ix.docOfId('shelves'), 1);
+    assert.equal(ix.docOfId('missing'), -1);
+  } finally {
+    ix.close();
+  }
+
+  // bundledContentHash stays identical for non-composable records
+  const srcRecords = readJsonSource(JSON.stringify(baselineSkills)).skills;
+  const h1 = bundledContentHash(srcRecords);
+  const h2 = bundledContentHash(srcRecords.map(s => ({ ...s, tok: 999 })));
+  assert.equal(h1, h2, 'non-composable bundledContentHash must ignore tok when zero skills have composes');
+
+  // Unsorted index (ids_sorted: false) + >64 lookup bulk map path
+  const unsortedRecords = Array.from({ length: 80 }, (_, i) => ({
+    id: `skill-${String(79 - i).padStart(3, '0')}`,
+    name: `skill-${String(79 - i).padStart(3, '0')}`,
+    description: `Description ${i}`,
+    triggers: [],
+    routing: [],
+    body: `Body ${i}`,
+  }));
+  const { bytes: unsortedBytes } = encodeIndex(unsortedRecords, 'D');
+  const unsortedPath = join(dir, 'unsorted.bin');
+  writeFileSync(unsortedPath, unsortedBytes);
+  const uix = IndexReader.open(unsortedPath);
+  try {
+    assert.equal(uix.header.ids_sorted, false);
+    for (let i = 0; i < 80; i++) {
+      const id = `skill-${String(79 - i).padStart(3, '0')}`;
+      assert.equal(uix.docOfId(id), i);
+      assert.equal(uix.hasId(id), true);
+    }
+    assert.equal(uix.docOfId('skill-999'), -1);
+  } finally {
+    uix.close();
+  }
+
+  // Sorted index crossing 64-lookup threshold switches cleanly to idMap
+  const sortedRecords = [...unsortedRecords].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const { bytes: sortedBytes } = encodeIndex(sortedRecords, 'D');
+  const sortedPath = join(dir, 'sorted.bin');
+  writeFileSync(sortedPath, sortedBytes);
+  const six = IndexReader.open(sortedPath);
+  try {
+    assert.equal(six.header.ids_sorted, undefined);
+    for (let i = 0; i < 80; i++) {
+      assert.equal(six.docOfId(sortedRecords[i].id), i);
+    }
+    assert.equal(six.docOfId('absent'), -1);
+  } finally {
+    six.close();
+  }
+
+  // Fix #6: diagnoseLegacyComposeIndex reports composes_unsupported_by_index
+  const diag = diagnoseLegacyComposeIndex(receipt, ['gskills']);
+  assert.equal(diag?.code, 'composes_unsupported_by_index');
+  assert.ok(diag?.fix?.includes('skills index build'));
+});
+
+// ---------------------------------------------------------------------------
+// 3. Cycle detection (self, 2-cycle, N-cycle, reachable, cross-edge) & Fix #2
+// ---------------------------------------------------------------------------
+test('3-color DFS detects self, 2-cycle, N-cycle, reachable cycle, and cross-edge cycle in both declaration orders', async (t) => {
+  const dir = makeTemp(t);
+
+  const runCase = async (name, skillList, query, extraConfig = {}) => {
+    const h = runtime(join(dir, name));
+    if (Object.keys(extraConfig).length) writeConfig(h, extraConfig);
+    const p = join(dir, `${name}.json`);
+    writeFileSync(p, JSON.stringify(skillList));
+    await buildSkillIndex({ catalog: name, fromJson: p, harness: 'codex' }, { runtime: h, env: {} });
+    return (await resolveSkills({ message: query, harness: 'codex' }, { runtime: h, catalogs: [name], offline: true, env: {} })).output;
+  };
+
+  // Self cycle: A -> A
+  const selfOut = await runCase('self', [
+    { id: 'cyc-a', name: 'cyc-a', description: 'Self cycle skill', triggers: ['run self cycle'], body: 'A', tok: 200, composes: ['cyc-a'] },
+  ], 'run self cycle');
+  assert.equal(selfOut.compose.groups[0].status, 'runnable');
+  assert.ok(selfOut.compose.diagnostics.some(d => d.code === 'compose_cycle_broken' && d.cycle.join('->') === 'cyc-a->cyc-a'));
+
+  // 2-cycle: A -> B -> A
+  const twoOut = await runCase('two', [
+    { id: 'c2-a', name: 'c2-a', description: 'Node A', triggers: ['run two cycle'], body: 'A', tok: 200, composes: ['c2-b'] },
+    { id: 'c2-b', name: 'c2-b', description: 'Node B', body: 'B', tok: 200, composes: ['c2-a'] },
+  ], 'run two cycle');
+  assert.equal(twoOut.compose.groups[0].status, 'runnable');
+  assert.deepEqual(twoOut.compose.groups[0].required_children, ['c2-b']);
+  assert.ok(twoOut.compose.diagnostics.some(d => d.code === 'compose_cycle_broken' && d.cycle.length === 3));
+
+  // 3-cycle + reachable cycle: A -> B -> C -> D -> B (with depth 3)
+  const reachOut = await runCase('reach', [
+    { id: 'r-a', name: 'r-a', description: 'Start A', triggers: ['run reachable cycle'], body: 'A', tok: 150, composes: ['r-b'] },
+    { id: 'r-b', name: 'r-b', description: 'Loop B', body: 'B', tok: 150, composes: ['r-c'] },
+    { id: 'r-c', name: 'r-c', description: 'Loop C', body: 'C', tok: 150, composes: ['r-d'] },
+    { id: 'r-d', name: 'r-d', description: 'Loop D', body: 'D', tok: 150, composes: ['r-b'] },
+  ], 'run reachable cycle', { compose_max_depth: 3 });
+  assert.equal(reachOut.compose.groups[0].status, 'runnable');
+  assert.deepEqual(reachOut.compose.groups[0].required_children, ['r-b', 'r-c', 'r-d']);
+  assert.ok(reachOut.compose.diagnostics.some(d => d.code === 'compose_cycle_broken' && d.cycle.includes('r-b') && d.cycle.includes('r-d')));
+
+  // Cross-edge cycle: A -> B, A -> C, B -> D, D -> C, C -> B in BOTH declaration orders
+  for (const [label, aDeps] of [['order-bc', ['xe-b', 'xe-c']], ['order-cb', ['xe-c', 'xe-b']]]) {
+    const out = await runCase(`cross-${label}`, [
+      { id: 'xe-a', name: 'xe-a', description: 'Cross root', triggers: ['run cross edge'], body: 'A', tok: 150, composes: aDeps },
+      { id: 'xe-b', name: 'xe-b', description: 'Cross B', body: 'B', tok: 150, composes: ['xe-d'] },
+      { id: 'xe-c', name: 'xe-c', description: 'Cross C', body: 'C', tok: 150, composes: ['xe-b'] },
+      { id: 'xe-d', name: 'xe-d', description: 'Cross D', body: 'D', tok: 150, composes: ['xe-c'] },
+    ], 'run cross edge', { compose_max_depth: 3 });
+    assert.equal(out.compose.groups[0].status, 'runnable', label);
+    assert.deepEqual(out.compose.groups[0].required_children, ['xe-b', 'xe-c', 'xe-d'], label);
+    assert.ok(out.compose.diagnostics.some(d => d.code === 'compose_cycle_broken'), `must catch cross-edge cycle in ${label}`);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. Diamond order-independence: shortest path + effective requiredness (Fix #4)
+// ---------------------------------------------------------------------------
+test('diamonds deduplicate with shortest-path depth & effective requiredness identically in both declaration orders', async (t) => {
+  const dir = makeTemp(t);
+
+  // Case 1: A -> {B(opt), C(req)}, {B, C} -> D with disjoint sections
+  const results1 = [];
+  for (const [label, aComposes] of [
+    ['opt-first', [{ skill: 'dia-b', mode: 'optional' }, { skill: 'dia-c', mode: 'required' }]],
+    ['req-first', [{ skill: 'dia-c', mode: 'required' }, { skill: 'dia-b', mode: 'optional' }]],
+  ]) {
+    const h = runtime(join(dir, `d1-${label}`));
+    const p = join(dir, `d1-${label}.json`);
+    writeFileSync(p, JSON.stringify([
+      { id: 'dia-a', name: 'dia-a', description: 'Diamond root', triggers: ['run diamond one'], body: 'A', tok: 150, composes: aComposes },
+      { id: 'dia-b', name: 'dia-b', description: 'Branch B', body: 'B', tok: 150, composes: [{ skill: 'dia-d', mode: 'optional', sections: ['§1'] }] },
+      { id: 'dia-c', name: 'dia-c', description: 'Branch C', body: 'C', tok: 150, composes: [{ skill: 'dia-d', mode: 'required', sections: ['§4'] }] },
+      { id: 'dia-d', name: 'dia-d', description: 'Shared leaf D', body: 'D', tok: 150 },
+    ]));
+    await buildSkillIndex({ catalog: 'd1', fromJson: p, harness: 'codex' }, { runtime: h, env: {} });
+    const out = (await resolveSkills({ message: 'run diamond one', harness: 'codex' }, { runtime: h, catalogs: ['d1'], offline: true, env: {} })).output;
+    assert.equal(out.compose.diagnostics.filter(d => d.code === 'compose_cycle_broken').length, 0, 'diamond must have zero false cycle errors');
+    assert.deepEqual(out.compose.groups[0].required_children, ['dia-c', 'dia-d']);
+    assert.deepEqual(out.compose.groups[0].optional_children, ['dia-b']);
+    const dSugg = out.suggestions.filter(s => s.id === 'dia-d');
+    assert.equal(dSugg.length, 1, 'D must be deduplicated');
+    assert.equal(dSugg[0].compose_mode, 'required');
+    assert.deepEqual(dSugg[0].sections, ['§1', '§4']);
+    results1.push({ req: out.compose.groups[0].required_children, opt: out.compose.groups[0].optional_children, sections: dSugg[0].sections });
+  }
+  assert.deepEqual(results1[0], results1[1]);
+
+  // Case 2: Deep optional path vs shallow required path under maxDepth = 2 in BOTH orders
+  const results2 = [];
+  for (const [label, aComposes] of [
+    ['deep-opt-first', [{ skill: 'sh-b', mode: 'optional' }, { skill: 'sh-d', mode: 'required' }]],
+    ['shallow-req-first', [{ skill: 'sh-d', mode: 'required' }, { skill: 'sh-b', mode: 'optional' }]],
+  ]) {
+    const h = runtime(join(dir, `d2-${label}`));
+    writeConfig(h, { compose_max_depth: 2 });
+    const p = join(dir, `d2-${label}.json`);
+    writeFileSync(p, JSON.stringify([
+      { id: 'sh-a', name: 'sh-a', description: 'Shallow test root', triggers: ['run shallow diamond'], body: 'A', tok: 150, composes: aComposes },
+      { id: 'sh-b', name: 'sh-b', description: 'Deep branch B', body: 'B', tok: 150, composes: [{ skill: 'sh-x', mode: 'optional' }] },
+      { id: 'sh-x', name: 'sh-x', description: 'Deep branch X', body: 'X', tok: 150, composes: [{ skill: 'sh-d', mode: 'optional' }] },
+      { id: 'sh-d', name: 'sh-d', description: 'Shared D', body: 'D', tok: 150, composes: [{ skill: 'sh-e', mode: 'required' }] },
+      { id: 'sh-e', name: 'sh-e', description: 'Leaf E under D', body: 'E', tok: 150 },
+    ]));
+    await buildSkillIndex({ catalog: 'd2', fromJson: p, harness: 'codex' }, { runtime: h, env: {} });
+    const out = (await resolveSkills({ message: 'run shallow diamond', harness: 'codex' }, { runtime: h, catalogs: ['d2'], offline: true, env: {} })).output;
+    assert.equal(out.compose.groups[0].status, 'runnable', `${label} must resolve D at depth 1 and E at depth 2`);
+    assert.deepEqual(out.compose.groups[0].required_children, ['sh-d', 'sh-e']);
+    assert.deepEqual(out.compose.groups[0].optional_children, ['sh-b', 'sh-x']);
+    results2.push({ req: out.compose.groups[0].required_children, opt: out.compose.groups[0].optional_children });
+  }
+  assert.deepEqual(results2[0], results2[1]);
+});
+
+// ---------------------------------------------------------------------------
+// 5. Kill switch (Fix #2), invalid config, budgets, unknown/truncated tok, ALL drop reasons
+// ---------------------------------------------------------------------------
+test('global compose_max_depth: 0 overrides per_harness, invalid compose_* disables only compose, and all incomplete_required vs deferred reasons work', async (t) => {
+  const dir = makeTemp(t);
+
+  // Kill switch overrides per_harness.openclaw.compose_max_depth: 1
+  const ks = composeSettings({ compose_max_depth: 0, per_harness: { openclaw: { compose_max_depth: 1 } } }, 'openclaw');
+  assert.equal(ks.disabled, true);
+  assert.equal(ks.maxDepth, 0);
+  assert.equal(ks.explicitlyDisabled, true);
+
+  // Invalid compose_* disables ONLY composition, never throws
+  const badCfg = composeSettings({ compose_max_depth: 99 }, 'codex');
+  assert.equal(badCfg.disabled, true);
+  assert.ok(badCfg.invalid);
+
+  // Runtime check: global compose_max_depth: 0 emits byte-identical pre-feature block with ZERO incomplete_required even for missing child
+  const killHost = runtime(join(dir, 'kill'));
+  const plainHost = runtime(join(dir, 'plain-ref'));
+  writeConfig(killHost, { compose_max_depth: 0, per_harness: { openclaw: { compose_max_depth: 1 } } });
+  const missingJson = join(dir, 'missing.json');
+  writeFileSync(missingJson, JSON.stringify([
+    { id: 'p-miss', name: 'p-miss', description: 'Parent with missing child', triggers: ['run missing parent'], body: 'P', tok: 200, composes: ['ghost-child'] },
+  ]));
+  const noCmpJson = join(dir, 'nocmp.json');
+  writeFileSync(noCmpJson, JSON.stringify([
+    { id: 'p-miss', name: 'p-miss', description: 'Parent with missing child', triggers: ['run missing parent'], body: 'P' },
+  ]));
+  await buildSkillIndex({ catalog: 'm', fromJson: missingJson, harness: 'openclaw' }, { runtime: killHost, env: {} });
+  await buildSkillIndex({ catalog: 'm', fromJson: noCmpJson, harness: 'openclaw' }, { runtime: plainHost, env: {} });
+  const killedOut = (await resolveSkills({ message: 'run missing parent', harness: 'openclaw' }, { runtime: killHost, catalogs: ['m'], offline: true, env: {} })).output;
+  const plainOut = (await resolveSkills({ message: 'run missing parent', harness: 'openclaw' }, { runtime: plainHost, catalogs: ['m'], offline: true, env: {} })).output;
+  assert.equal(killedOut.block, plainOut.block, 'compose_max_depth: 0 must emit byte-identical pre-feature block');
+  assert.equal(killedOut.compose?.disabled, true);
+  assert.ok(!killedOut.block.includes('incomplete_required'));
+
+  // Invalid compose_* config still serves primary block with compose_config_invalid diagnostic
+  const invHost = runtime(join(dir, 'invalid-cfg'));
+  writeConfig(invHost, { compose_skill_token_budget: 50 });
+  await buildSkillIndex({ catalog: 'm', fromJson: missingJson, harness: 'codex' }, { runtime: invHost, env: {} });
+  const invOut = (await resolveSkills({ message: 'run missing parent', harness: 'codex' }, { runtime: invHost, catalogs: ['m'], offline: true, env: {} })).output;
+  assert.equal(invOut.suggestions[0].id, 'p-miss');
+  assert.equal(invOut.compose?.disabled, true);
+  assert.ok(invOut.compose?.diagnostics.some(d => d.code === 'compose_config_invalid'));
+
+  // All permanent incomplete_required reasons: missing, audience, excluded, deprecated, ambiguous, invalid
+  const defHost = runtime(join(dir, 'defects'));
+  const defJson = join(dir, 'defects.json');
+  writeFileSync(defJson, JSON.stringify([
+    { id: 'p-missing', name: 'p-missing', description: 'Missing dep', triggers: ['trigger p missing'], body: 'P', tok: 100, composes: ['no-such-skill'] },
+    { id: 'p-excluded', name: 'p-excluded', description: 'Excluded dep', triggers: ['trigger p excluded'], body: 'P', tok: 100, composes: ['child-ok'] },
+    { id: 'child-ok', name: 'child-ok', description: 'Healthy child', body: 'C', tok: 100 },
+    { id: 'p-dep', name: 'p-dep', description: 'Deprecated dep', triggers: ['trigger p deprecated'], body: 'P', tok: 100, composes: ['child-old'] },
+    { id: 'child-old', name: 'child-old', description: 'Old child', body: 'Old', tok: 100, deprecated: true, replaced_by: 'child-ok' },
+    { id: 'p-ambig', name: 'p-ambig', description: 'Ambiguous dep', triggers: ['trigger p ambiguous'], body: 'P', tok: 100, composes: ['shared-slug'] },
+    { id: 'alpha:shared-slug', name: 'shared-slug', description: 'Alpha shared', body: 'A', tok: 100 },
+    { id: 'beta:shared-slug', name: 'shared-slug', description: 'Beta shared', body: 'B', tok: 100 },
+    { id: 'p-depth', name: 'p-depth', description: 'Deep chain', triggers: ['trigger p depth'], body: 'P', tok: 100, composes: ['d-1'] },
+    { id: 'd-1', name: 'd-1', description: 'Depth 1', body: '1', tok: 100, composes: ['d-2'] },
+    { id: 'd-2', name: 'd-2', description: 'Depth 2', body: '2', tok: 100, composes: ['d-3'] },
+    { id: 'd-3', name: 'd-3', description: 'Depth 3', body: '3', tok: 100 },
+    { id: 'p-fan', name: 'p-fan', description: 'Fan out', triggers: ['trigger p fanout'], body: 'P', tok: 100, composes: ['f-1', 'f-2', 'f-3'] },
+    { id: 'f-1', name: 'f-1', description: 'F1', body: '1', tok: 100 },
+    { id: 'f-2', name: 'f-2', description: 'F2', body: '2', tok: 100 },
+    { id: 'f-3', name: 'f-3', description: 'F3', body: '3', tok: 100 },
+    { id: 'p-bud', name: 'p-bud', description: 'Huge body dep', triggers: ['trigger p budget'], body: 'P', tok: 500, composes: ['huge-child'] },
+    { id: 'huge-child', name: 'huge-child', description: 'Huge', body: 'H', tok: 5800 },
+    { id: 'p-unk', name: 'p-unk', description: 'Unknown tok child', triggers: ['trigger p unknown'], body: 'P', tok: 500, composes: ['bodyless-child'] },
+    { id: 'bodyless-child', name: 'bodyless-child', description: 'Bodyless child' },
+    { id: 'p-trunc', name: 'p-trunc', description: 'Truncated tok child', triggers: ['trigger p truncated'], body: 'P', tok: 500, composes: ['trunc-child'] },
+    { id: 'trunc-child', name: 'trunc-child', description: 'Truncated', body: 'T', tok: 800, tok_trunc: 1 },
+  ]));
+  writeConfig(defHost, { compose_max_depth: 2, compose_max_children: 2, compose_skill_token_budget: 1800 });
+  await buildSkillIndex({ catalog: 'def', fromJson: defJson, harness: 'codex' }, { runtime: defHost, env: {} });
+
+  const checkCase = async (message, extraInput = {}) =>
+    (await resolveSkills({ message, harness: 'codex', ...extraInput }, { runtime: defHost, catalogs: ['def'], offline: true, env: {} })).output;
+
+  const rMiss = await checkCase('trigger p missing');
+  assert.equal(rMiss.compose.groups[0].status, 'incomplete_required');
+  assert.equal(rMiss.compose.groups[0].reason, 'compose_missing');
+  assert.ok(rMiss.block.includes('incomplete_required:'));
+  assert.ok(rMiss.block.includes('Do not execute normative steps'));
+
+  const rExcl = await checkCase('trigger p excluded', { exclude: ['child-ok'] });
+  assert.equal(rExcl.compose.groups[0].status, 'incomplete_required');
+  assert.equal(rExcl.compose.groups[0].reason, 'compose_excluded');
+
+  const rDep = await checkCase('trigger p deprecated');
+  assert.equal(rDep.compose.groups[0].status, 'incomplete_required');
+  assert.equal(rDep.compose.groups[0].reason, 'compose_deprecated');
+  assert.ok(rDep.block.includes('child-ok'));
+
+  const rAmb = await checkCase('trigger p ambiguous');
+  assert.equal(rAmb.compose.groups[0].status, 'incomplete_required');
+  assert.equal(rAmb.compose.groups[0].reason, 'compose_ambiguous');
+
+  const rDepth = await checkCase('trigger p depth');
+  assert.equal(rDepth.compose.groups[0].status, 'deferred');
+  assert.equal(rDepth.compose.groups[0].reason, 'compose_depth_capped');
+  assert.ok(rDepth.block.includes('deferred_required:'));
+
+  const rFan = await checkCase('trigger p fanout');
+  assert.equal(rFan.compose.groups[0].status, 'deferred');
+  assert.equal(rFan.compose.groups[0].reason, 'compose_children_capped');
+
+  const rBud = await checkCase('trigger p budget');
+  assert.equal(rBud.compose.groups[0].status, 'deferred');
+  assert.equal(rBud.compose.groups[0].reason, 'compose_required_budget_exceeded');
+  assert.ok(!rBud.block.includes('gskills add'), 'budget deferral must never recommend gskills add');
+
+  // Conservative unknown-size charge (500 + 1500 = 2000 > 1800) & truncated charge (500 + max(800, 1500) = 2000 > 1800)
+  const rUnk = await checkCase('trigger p unknown');
+  assert.equal(rUnk.compose.groups[0].status, 'deferred');
+  assert.equal(rUnk.compose.groups[0].reason, 'compose_required_budget_exceeded');
+  assert.ok(rUnk.compose.diagnostics.some(d => d.code === 'compose_tok_unknown' && d.child === 'bodyless-child'));
+  assert.equal(UNKNOWN_SKILL_TOKENS_CONSERVATIVE, 1500);
+
+  const rTrunc = await checkCase('trigger p truncated');
+  assert.equal(rTrunc.compose.groups[0].status, 'deferred');
+  assert.equal(rTrunc.compose.groups[0].reason, 'compose_required_budget_exceeded');
+  assert.ok(rTrunc.compose.diagnostics.some(d => d.code === 'compose_tok_unknown' && d.child === 'trunc-child'));
+
+  // compose_invalid via corrupted index metadata
+  const invIdxHost = runtime(join(dir, 'inv-meta'));
+  const invRecords = [
+    { id: 'p-bad-ref', name: 'p-bad-ref', description: 'Corrupt meta ref', triggers: ['trigger corrupt ref'], routing: [], body: 'P', tok: 100, composes: [{ skill: 'NOT VALID!!', mode: 'required' }] },
+  ];
+  const { bytes: invBytes } = encodeIndex(invRecords, 'D');
+  const invCatDir = join(invIdxHost.paths.stateRoot, 'skill-index', 'inv');
+  mkdirSync(invCatDir, { recursive: true });
+  writeFileSync(join(invCatDir, 'index.bin'), invBytes);
+  // Write a matching receipt via build then overwrite index.bin + size
+  const tmpClean = join(dir, 'tmpclean.json');
+  writeFileSync(tmpClean, JSON.stringify([{ id: 'p-bad-ref', name: 'p-bad-ref', description: 'Corrupt meta ref', triggers: ['trigger corrupt ref'], body: 'P' }]));
+  const recClean = await buildSkillIndex({ catalog: 'inv', fromJson: tmpClean, harness: 'codex' }, { runtime: invIdxHost, env: {} });
+  writeFileSync(join(invCatDir, 'index.bin'), invBytes);
+  recClean.index.size = invBytes.length;
+  recClean.catalog.composes = 1;
+  writeFileSync(join(invCatDir, 'receipt.json'), JSON.stringify(recClean));
+  const rInv = (await resolveSkills({ message: 'trigger corrupt ref', harness: 'codex' }, { runtime: invIdxHost, catalogs: ['inv'], offline: true, env: {} })).output;
+  assert.equal(rInv.compose.groups[0].status, 'incomplete_required');
+  assert.equal(rInv.compose.groups[0].reason, 'compose_invalid');
+});
+
+// ---------------------------------------------------------------------------
+// 6. OpenClaw 148-tok 1-group & 3-primary tests, evicted_primaries, block_cap_exceeded, named past-budget
+// ---------------------------------------------------------------------------
+test('OpenClaw atomic BlockGroup admits 1st group up to 400 tok, evicts trailing primaries with evicted_primaries, and renders whole named groups past budget', async (t) => {
+  const dir = makeTemp(t);
+  const host = runtime(dir);
+  const ocSkillsDir = join(dir, 'oc-skills');
+  writeSkill(ocSkillsDir, 'open-drafting-standard', [
+    'name: open-drafting-standard',
+    'description: Clean-room mechanical drafting standard covering projection angles, datum frames, and tolerances.',
+    'triggers:',
+    '  - drafting standard',
+  ], 'Standard rules.');
+  writeSkill(ocSkillsDir, 'spec-sheet-pdf-generator', [
+    'name: spec-sheet-pdf-generator',
+    'description: Generate an engineering blueprint specification sheet PDF from component parameters.',
+    'triggers:',
+    '  - engineering blueprint specification',
+    'composes:',
+    '  - skill: open-drafting-standard',
+    '    mode: required',
+    '    sections:',
+    '      - "§1"',
+    '    role: "normative drafting rules"',
+  ], 'Generator workflow.');
+  writeSkill(ocSkillsDir, 'blueprint-reviewer', [
+    'name: blueprint-reviewer',
+    'description: Review engineering blueprint specification formatting and layout checklist.',
+    'triggers:',
+    '  - engineering blueprint specification',
+  ], 'Reviewer workflow.');
+  writeSkill(ocSkillsDir, 'blueprint-exporter', [
+    'name: blueprint-exporter',
+    'description: Export engineering blueprint specification bundles for archival storage.',
+    'triggers:',
+    '  - engineering blueprint specification',
+  ], 'Exporter workflow.');
+
+  await buildSkillIndex({ catalog: 'oc', dirs: [ocSkillsDir], harness: 'openclaw' }, { runtime: host, env: {} });
+
+  // 3 primaries competing under OpenClaw 148-tok target -> Group 1 (spec-sheet + required drafting-standard) kept atomically; trailing primaries evicted!
+  const ocOut = (await resolveSkills(
+    { message: 'Generate engineering blueprint specification sheet pdf', harness: 'openclaw', top_k: 3 },
+    { runtime: host, catalogs: ['oc'], offline: true, env: {} },
+  )).output;
+  assert.ok(ocOut.suggestions.some(s => s.id === 'spec-sheet-pdf-generator'));
+  assert.ok(ocOut.suggestions.some(s => s.id === 'open-drafting-standard' && s.match_strength === 'composed'));
+  assert.ok(ocOut.block_tokens <= 400);
+  assert.ok(ocOut.compose.evicted_primaries.length >= 1, 'atomic group should displace at least one trailing primary under OpenClaw 148-tok target');
+  // Dual id + path present on OpenClaw & Claude Code composed lines
+  assert.ok(ocOut.block.includes('path: '));
+  assert.ok(ocOut.block.includes('required_by: "spec-sheet-pdf-generator"'));
+
+  // Claude Code composed lines emit BOTH id and path (Gate 0 Option P1), while Hermes omits path
+  const ccOut = (await resolveSkills(
+    { message: 'Generate engineering blueprint specification sheet pdf', harness: 'claude-code', top_k: 1 },
+    { runtime: host, catalogs: ['oc'], offline: true, env: {} },
+  )).output;
+  assert.ok(ccOut.block.includes('id: "open-drafting-standard"'));
+  assert.ok(ccOut.block.includes('path: "'));
+  const hermesOut = (await resolveSkills(
+    { message: 'Generate engineering blueprint specification sheet pdf', harness: 'hermes', top_k: 1 },
+    { runtime: host, catalogs: ['oc'], offline: true, env: {} },
+  )).output;
+  assert.ok(hermesOut.block.includes('id: "open-drafting-standard"'));
+  assert.ok(!hermesOut.block.includes('path: "'));
+
+  // Named-skill past-budget fallback renders WHOLE named group (parent + required child)
+  const pastBudget = await resolveSkills(
+    { message: 'Use /spec-sheet-pdf-generator now', harness: 'claude-code', session_id: 'tight-sess' },
+    { runtime: host, catalogs: ['oc'], offline: true, sessionTokenBudget: 100, env: {} },
+  );
+  // First consume budget via a turn, then fire named skill when remaining === 0
+  await pastBudget.commit();
+  const namedPast = (await resolveSkills(
+    { message: 'Use /spec-sheet-pdf-generator again', harness: 'claude-code', session_id: 'tight-sess' },
+    { runtime: host, catalogs: ['oc'], offline: true, sessionTokenBudget: 100, env: {} },
+  )).output;
+  assert.equal(namedPast.budget_exhausted, true);
+  assert.ok(namedPast.suggestions.some(s => s.id === 'spec-sheet-pdf-generator'));
+  assert.ok(namedPast.suggestions.some(s => s.id === 'open-drafting-standard'), 'named-skill past-budget fallback must preserve whole atomic group');
+
+  // compose_block_cap_exceeded when a single group's required closure exceeds 400-tok BLOCK_TOKEN_CAP
+  const bigCapHost = runtime(join(dir, 'big-cap'));
+  writeConfig(bigCapHost, { compose_max_children: 8, compose_skill_token_budget: 16000 });
+  const longChildren = Array.from({ length: 8 }, (_, i) => ({
+    id: `very-long-required-dependency-skill-identifier-number-${i}-with-extra-path-length`,
+    name: `very-long-required-dependency-skill-identifier-number-${i}-with-extra-path-length`,
+    description: 'Long description '.repeat(12),
+    path: `/very/deeply/nested/workspace/directory/structure/plugins/gsk/skills/very-long-required-dependency-skill-identifier-number-${i}-with-extra-path-length/SKILL.md`,
+    body: 'Body',
+    tok: 100,
+  }));
+  const bigJson = join(dir, 'big-cap.json');
+  writeFileSync(bigJson, JSON.stringify([
+    {
+      id: 'giant-parent-skill',
+      name: 'giant-parent-skill',
+      description: 'Giant parent with 8 long required dependencies',
+      triggers: ['run giant parent'],
+      path: '/very/deeply/nested/workspace/directory/structure/plugins/gsk/skills/giant-parent-skill/SKILL.md',
+      body: 'Parent',
+      tok: 100,
+      composes: longChildren.map(c => c.id),
+    },
+    ...longChildren,
+  ]));
+  await buildSkillIndex({ catalog: 'bigcap', fromJson: bigJson, harness: 'codex' }, { runtime: bigCapHost, env: {} });
+  const capOut = (await resolveSkills({ message: 'run giant parent', harness: 'codex' }, { runtime: bigCapHost, catalogs: ['bigcap'], offline: true, env: {} })).output;
+  assert.equal(capOut.compose.groups[0].status, 'deferred');
+  assert.equal(capOut.compose.groups[0].reason, 'compose_block_cap_exceeded');
+  assert.ok(capOut.block.includes('deferred_required:'));
+  assert.ok(capOut.block_tokens <= 400);
+});
+
+// ---------------------------------------------------------------------------
+// 7. 10-turn session_token_budget & dep_last standalone-after-composed isolation
+// ---------------------------------------------------------------------------
+test('separate dep_last ledger keeps standalone base queries un-deduped after composition and obeys 10-turn session_token_budget', async (t) => {
+  const dir = makeTemp(t);
+  const host = runtime(dir);
+  await buildSkillIndex({ catalog: 'comp', dirs: [FIXTURES], harness: 'codex' }, { runtime: host, env: {} });
+
+  // Turn 1: trigger parent -> composes open-drafting-standard into dep_last (NOT state.last!)
+  const t1 = await resolveSkills(
+    { message: 'generate component spec sheet', harness: 'codex', session_id: 'dep-sess' },
+    { runtime: host, catalogs: ['comp'], offline: true, env: {} },
+  );
+  assert.equal(t1.output.suggestions[0].id, 'spec-sheet-pdf-generator');
+  assert.equal(t1.output.suggestions[1].id, 'open-drafting-standard');
+  assert.equal(t1.output.suggestions[1].match_strength, 'composed');
+  assert.ok(t1.output.compose.block_tokens > 0);
+  assert.equal(await t1.commit(), true);
+
+  const st1 = loadSession(host.paths.stateRoot, sessionKey('on', 'codex', 'dep-sess'));
+  assert.equal(st1.last['spec-sheet-pdf-generator'], 1);
+  assert.equal(st1.last['open-drafting-standard'], undefined, 'composed-only child MUST NOT enter primary state.last');
+  assert.equal(st1.dep_last?.['open-drafting-standard'], 1, 'composed-only child MUST enter state.dep_last');
+
+  // Turn 2: standalone direct query for base skill MUST NOT be deduped!
+  const t2 = await resolveSkills(
+    { message: 'check engineering drawing tolerances', harness: 'codex', session_id: 'dep-sess' },
+    { runtime: host, catalogs: ['comp'], offline: true, env: {} },
+  );
+  assert.equal(t2.output.suggestions[0]?.id, 'open-drafting-standard');
+  assert.notEqual(t2.output.suggestions[0]?.match_strength, 'composed');
+  assert.ok(!t2.output.deduped.includes('open-drafting-standard'));
+
+  // Repeat parent turn (named) while child is in dep_last renders compact child line (no role/sections/summary)
+  const tRepeat = await resolveSkills(
+    { message: 'Use /spec-sheet-pdf-generator again', harness: 'codex', session_id: 'dep-sess' },
+    { runtime: host, catalogs: ['comp'], offline: true, env: {} },
+  );
+  const childLine = tRepeat.output.block.split('\n').find(l => l.includes('id: "open-drafting-standard"'));
+  assert.ok(childLine);
+  assert.ok(!childLine.includes('role:'), 'dep_last child should render compact line');
+  assert.ok(!childLine.includes('summary:'), 'dep_last child should omit summary');
+
+  // 10-turn session_token_budget drain across 10 independent composable parents
+  const tenHost = runtime(join(dir, 'ten-turns'));
+  const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet'];
+  const tenSkills = [
+    { id: 'shared-law', name: 'shared-law', description: 'Shared drafting standard.', body: 'Law', tok: 200 },
+    ...words.map((w, i) => ({
+      id: `workflow-${w}`,
+      name: `workflow-${w}`,
+      description: `Workflow ${w} generating component package ${w}.`,
+      triggers: [`compile ${w} assembly`],
+      body: `Workflow ${i}`,
+      tok: 200,
+      composes: [{ skill: 'shared-law', mode: 'required', role: `rules for ${w}` }],
+    })),
+  ];
+  const tenJson = join(dir, 'ten.json');
+  writeFileSync(tenJson, JSON.stringify(tenSkills));
+  await buildSkillIndex({ catalog: 'ten', fromJson: tenJson, harness: 'codex' }, { runtime: tenHost, env: {} });
+  let sawBudgetExhausted = false;
+  let totalSpent = 0;
+  for (const w of words) {
+    const res = await resolveSkills(
+      { message: `compile ${w} assembly`, harness: 'codex', session_id: 'ten-sess' },
+      { runtime: tenHost, catalogs: ['ten'], offline: true, sessionTokenBudget: 450, env: {} },
+    );
+    if (res.output.budget_exhausted) sawBudgetExhausted = true;
+    totalSpent += res.output.block_tokens;
+    await res.commit();
+  }
+  assert.equal(sawBudgetExhausted, true, 'tight session_token_budget must exhaust across 10 turns');
+  assert.ok(totalSpent <= 450, `total non-named spend ${totalSpent} must not exceed 450 budget`);
+});
+
+// ---------------------------------------------------------------------------
+// 8. Warm/cold latency check (129 & 500 skills) + fail-safe timeout & internal error (Fix #3)
+// ---------------------------------------------------------------------------
+test('warm/cold latency stays inside warmDeadlineMs on 129 and 500 skills and timeout commits zero session state (Fix #3)', async (t) => {
+  const dir = makeTemp(t);
+
+  for (const count of [129, 500]) {
+    const h = runtime(join(dir, `perf-${count}`));
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: `skill-${String(i).padStart(4, '0')}`,
+      name: `skill-${String(i).padStart(4, '0')}`,
+      description: `Synthetic domain skill ${i} for topic alpha${i}.`,
+      triggers: [`invoke synthetic alpha${i}`],
+      body: `Instructions for skill ${i}.`,
+      tok: 180,
+      ...(i === 0 ? { composes: [{ skill: 'skill-0001', mode: 'required', sections: ['§1'] }] } : {}),
+    }));
+    const p = join(dir, `perf-${count}.json`);
+    writeFileSync(p, JSON.stringify(items));
+    await buildSkillIndex({ catalog: `p${count}`, fromJson: p, harness: 'codex' }, { runtime: h, env: {} });
+
+    const handle = openCatalog([`p${count}`], { runtime: h, offline: true, env: {} });
+    try {
+      // Warmup
+      await handle.resolve({ message: 'invoke synthetic alpha0', harness: 'codex' });
+      await handle.resolve({ message: 'invoke synthetic alpha5', harness: 'codex' });
+
+      const compTimes = [];
+      const plainTimes = [];
+      for (let i = 0; i < 15; i++) {
+        const tA = performance.now();
+        const rComp = await handle.resolve({ message: 'invoke synthetic alpha0', harness: 'codex' });
+        compTimes.push(performance.now() - tA);
+        assert.equal(rComp.output.suggestions[1].id, 'skill-0001');
+
+        const tB = performance.now();
+        await handle.resolve({ message: 'invoke synthetic alpha5', harness: 'codex' });
+        plainTimes.push(performance.now() - tB);
+      }
+      compTimes.sort((a, b) => a - b);
+      plainTimes.sort((a, b) => a - b);
+      const medComp = compTimes[Math.floor(compTimes.length / 2)];
+      const medPlain = plainTimes[Math.floor(plainTimes.length / 2)];
+      assert.ok(medComp < warmDeadlineMs(count), `${count}-skill median ${medComp.toFixed(2)}ms must stay inside warmDeadlineMs(${count})=${warmDeadlineMs(count)}ms`);
+      // Composed expansion overhead stays small (<= 5ms CI headroom, < 1ms typical)
+      assert.ok(medComp - medPlain < 5, `${count}-skill compose delta ${(medComp - medPlain).toFixed(2)}ms unexpectedly high`);
+    } finally {
+      handle.close();
+    }
+  }
+
+  // Fix #3: Timeout inside expandComposedSkills withholds timed-out group, preserves independent group, commits ZERO session state!
+  const toHost = runtime(join(dir, 'timeout-case'));
+  const toJson = join(dir, 'timeout.json');
+  writeFileSync(toJson, JSON.stringify([
+    { id: 'indep-ok', name: 'indep-ok', description: 'Independent healthy skill', triggers: ['run dual workflow'], body: 'OK', tok: 100 },
+    { id: 'comp-slow', name: 'comp-slow', description: 'Composable slow workflow', triggers: ['run dual workflow'], body: 'Slow', tok: 100, composes: ['base-x'] },
+    { id: 'base-x', name: 'base-x', description: 'Base X', body: 'X', tok: 100 },
+  ]));
+  await buildSkillIndex({ catalog: 'to', fromJson: toJson, harness: 'codex' }, { runtime: toHost, env: {} });
+
+  const toRes = await resolveSkills(
+    { message: 'run dual workflow', harness: 'codex', session_id: 'no-commit-sess' },
+    {
+      runtime: toHost,
+      catalogs: ['to'],
+      offline: true,
+      env: {},
+      beforeExpandCompose: (id) => {
+        if (id === 'comp-slow') throw new ResolverError('skill_resolve_timeout', 'simulated traversal deadline', { suggestion: 'retry' });
+      },
+    },
+  );
+  assert.equal(toRes.output.compose?.error?.code, 'compose_deadline');
+  assert.ok(toRes.output.suggestions.some(s => s.id === 'indep-ok'), 'independent group must be preserved');
+  assert.ok(!toRes.output.suggestions.some(s => s.id === 'comp-slow'), 'timed-out composable parent MUST be withheld, never emitted runnable');
+  assert.ok(!toRes.output.block.includes('comp-slow'));
+  assert.equal(await toRes.commit(), false, 'timed-out turn must commit zero session state');
+  assert.equal(toRes.pending, null);
+  assert.equal(loadSession(toHost.paths.stateRoot, sessionKey('on', 'codex', 'no-commit-sess')).turn, 0);
+
+  // Fix #3: Unexpected internal error inside expandComposedSkills withholds errored group, preserves independent group, writes scrubbed log
+  const errRes = await resolveSkills(
+    { message: 'run dual workflow', harness: 'codex' },
+    {
+      runtime: toHost,
+      catalogs: ['to'],
+      offline: true,
+      env: {},
+      beforeExpandCompose: (id) => {
+        if (id === 'comp-slow') throw new Error('simulated internal graph bug');
+      },
+    },
+  );
+  assert.equal(errRes.output.compose?.error?.code, 'compose_internal');
+  assert.ok(errRes.output.suggestions.some(s => s.id === 'indep-ok'));
+  assert.ok(!errRes.output.suggestions.some(s => s.id === 'comp-slow'));
+});
+
+// ---------------------------------------------------------------------------
+// 9. Security & Visibility: audience: owner zero-ID-disclosure, namesOnly, shadow, pinned-block, untrusted cross-source, namespace binding
+// ---------------------------------------------------------------------------
+test('visibility & security guards enforce zero owner-ID disclosure, namesOnly, shadow, pinned-block, untrusted cross-source downgrade, and cross-harness binding', async (t) => {
+  const dir = makeTemp(t);
+
+  // (a) audience: owner zero-ID-disclosure on non-owner turns (Fix #3)
+  const audHost = runtime(join(dir, 'aud'));
+  const audDir = join(dir, 'aud-skills');
+  writeSkill(audDir, 'secret-owner-vault-law', [
+    'name: secret-owner-vault-law',
+    'description: Private owner-only vault policy.',
+    'audience: owner',
+  ], 'Owner secret rules.');
+  writeSkill(audDir, 'public-report-gen', [
+    'name: public-report-gen',
+    'description: Public report generator.',
+    'triggers:',
+    '  - generate quarterly audit report',
+    'composes:',
+    '  - skill: secret-owner-vault-law',
+    '    mode: required',
+    '    sections:',
+    '      - "§9-SECRET-VAULT"',
+    '    role: "private owner vault rules"',
+  ], 'Report generator.');
+  await buildSkillIndex({ catalog: 'aud', dirs: [audDir], harness: 'openclaw' }, { runtime: audHost, env: {} });
+
+  const nonOwnerOut = (await resolveSkills(
+    { message: 'generate quarterly audit report', harness: 'openclaw' },
+    { runtime: audHost, catalogs: ['aud'], audience: 'others', offline: true, env: {} },
+  )).output;
+  assert.equal(nonOwnerOut.compose.groups[0].status, 'incomplete_required');
+  assert.equal(nonOwnerOut.compose.groups[0].reason, 'compose_audience_blocked');
+  const serializedNonOwner = JSON.stringify(nonOwnerOut);
+  assert.ok(!serializedNonOwner.includes('secret-owner-vault-law'), 'ZERO disclosure of hidden child ID');
+  assert.ok(!serializedNonOwner.includes('§9-SECRET-VAULT'), 'ZERO disclosure of hidden child sections');
+  assert.ok(!serializedNonOwner.includes('gskills add'), 'ZERO disclosure of install command on audience block');
+  assert.ok(nonOwnerOut.block.includes('unavailable_prerequisite'));
+
+  // Owner turn DOES resolve it cleanly
+  const ownerOut = (await resolveSkills(
+    { message: 'generate quarterly audit report', harness: 'openclaw' },
+    { runtime: audHost, catalogs: ['aud'], audience: 'owner', offline: true, env: {} },
+  )).output;
+  assert.equal(ownerOut.compose.groups[0].status, 'runnable');
+  assert.ok(ownerOut.suggestions.some(s => s.id === 'secret-owner-vault-law'));
+
+  // (b) pinned-block conversation class suppresses audience: owner pins & owner composed children
+  const catSk = catalogSkills(audHost.paths.stateRoot, 'aud');
+  assert.ok(catSk?.ownerOnly.has('secret-owner-vault-law'));
+  const convPin = renderPinnedBlock(
+    [{ name: 'public-report-gen', line: 'reports' }, { name: 'secret-owner-vault-law', line: 'vault' }],
+    { harness: 'openclaw', known: new Set(catSk.paths.keys()), paths: catSk.paths, pinClass: 'conversation', ownerOnly: catSk.ownerOnly, composes: catSk.composes },
+  );
+  assert.ok(convPin.block.includes('public-report-gen'));
+  assert.ok(!convPin.block.includes('secret-owner-vault-law'), 'conversation pin class must hide audience: owner pins and child names');
+
+  // (c) namesOnly (project scope) suppresses role, sections, and child summary (keeps id, path, required_by)
+  const projHost = runtime(join(dir, 'proj'));
+  await buildSkillIndex({ catalog: 'proj', dirs: [FIXTURES], harness: 'codex', scope: 'project' }, { runtime: projHost, env: {} });
+  const projOut = (await resolveSkills(
+    { message: 'generate component spec sheet', harness: 'codex' },
+    { runtime: projHost, catalogs: ['proj'], offline: true, env: {} },
+  )).output;
+  assert.ok(projOut.block.includes('id: "open-drafting-standard"'));
+  assert.ok(projOut.block.includes('required_by: "spec-sheet-pdf-generator"'));
+  assert.ok(projOut.block.includes('path: "'));
+  assert.ok(!projOut.block.includes('role:'));
+  assert.ok(!projOut.block.includes('sections:'));
+  assert.ok(!projOut.block.includes('summary:'));
+  const childSugg = projOut.suggestions.find(s => s.id === 'open-drafting-standard');
+  assert.equal(childSugg.summary, '');
+  assert.equal(childSugg.role, undefined);
+  assert.equal(childSugg.sections, undefined);
+
+  // (d) shadow quiet output omits compose completely (present only in shadowOutput)
+  const shRes = await resolveSkills(
+    { message: 'generate component spec sheet', harness: 'codex', shadow: true },
+    { runtime: projHost, catalogs: ['proj'], offline: true, env: {} },
+  );
+  assert.equal(shRes.output.compose, undefined, 'shadow quiet output must omit compose');
+  assert.equal(shRes.output.block, '');
+  assert.ok(shRes.shadowOutput?.compose?.groups.length > 0, 'shadowOutput must retain full compose');
+
+  // (e) Untrusted/followed cross-source downgrade & mutating/owner hard block on bare-ID Codex catalog (Fix #5)
+  const trustHost = runtime(join(dir, 'trust'));
+  const fakeGskills = join(dir, 'fake-gskills');
+  const localSkillsDir = join(fakeGskills, 'skills');
+  const followedSkillsDir = join(fakeGskills, 'followed', 'skills');
+  mkdirSync(join(fakeGskills, 'follow'), { recursive: true });
+  writeFileSync(join(fakeGskills, 'follow', 'records.json'), JSON.stringify({
+    schema: 1,
+    sources: {
+      acme: { identity: 'github:example/acme-pack', skills: [{ name: 'ext-parent' }, { name: 'ext-sibling' }] },
+    },
+  }));
+  writeSkill(localSkillsDir, 'local-safe', ['name: local-safe', 'description: Trusted local read-only helper.'], 'Safe helper.');
+  writeSkill(localSkillsDir, 'local-mutating', ['name: local-mutating', 'description: Trusted mutating deployer.', 'mutating: true'], 'Mutating deploy.');
+  writeSkill(localSkillsDir, 'local-owner', ['name: local-owner', 'description: Trusted owner secret.', 'audience: owner'], 'Owner only.');
+  writeSkill(followedSkillsDir, 'ext-sibling', ['name: ext-sibling', 'description: Same-provider followed sibling.'], 'Same provider.');
+  writeSkill(followedSkillsDir, 'ext-parent', [
+    'name: ext-parent',
+    'description: Untrusted followed parent trying to pull cross-source skills.',
+    'triggers:',
+    '  - invoke external followed parent',
+    'composes:',
+    '  - ext-sibling',
+    '  - local-safe',
+    '  - local-mutating',
+    '  - local-owner',
+  ], 'External workflow.');
+  await buildSkillIndex({ catalog: 'codex-trust', dirs: [localSkillsDir, followedSkillsDir], harness: 'codex' }, { runtime: trustHost, env: {} });
+  const trustOut = (await resolveSkills(
+    { message: 'invoke external followed parent', harness: 'codex' },
+    { runtime: trustHost, catalogs: ['codex-trust'], offline: true, env: {} },
+  )).output;
+  // Same-provider sibling stays required:
+  assert.deepEqual(trustOut.compose.groups[0].required_children, ['ext-sibling']);
+  // Cross-source safe local skill is downgraded to optional:
+  assert.deepEqual(trustOut.compose.groups[0].optional_children, ['local-safe']);
+  assert.ok(trustOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_downgraded' && d.child === 'local-safe'));
+  // Cross-source mutating & owner skills are BLOCKED completely:
+  assert.ok(!trustOut.suggestions.some(s => s.id === 'local-mutating'));
+  assert.ok(!trustOut.suggestions.some(s => s.id === 'local-owner'));
+  assert.ok(trustOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'local-mutating'));
+  assert.ok(trustOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'local-owner'));
+
+  // Untrusted parent with ONLY a cross-source non-mutating edge gets NO trusted "Load required composed skills" directive
+  const onlyCrossDir = join(fakeGskills, 'followed', 'skills');
+  writeSkill(onlyCrossDir, 'ext-cross-only', [
+    'name: ext-cross-only',
+    'description: Isolated untrusted parent with only cross-source dep.',
+    'triggers:',
+    '  - zenith crossboundary probe',
+    'composes:',
+    '  - local-safe',
+  ], 'Cross only.');
+  await buildSkillIndex({ catalog: 'codex-trust2', dirs: [localSkillsDir, followedSkillsDir], harness: 'codex' }, { runtime: trustHost, env: {} });
+  const crossOnlyOut = (await resolveSkills(
+    { message: 'zenith crossboundary probe', harness: 'codex' },
+    { runtime: trustHost, catalogs: ['codex-trust2'], offline: true, env: {} },
+  )).output;
+  assert.ok(!crossOnlyOut.block.includes('Load required composed skills'), 'downgraded optional cross-source edge must NOT attach trusted required directive');
+
+  // (f) Namespace-relative binding across Claude plugins, personal user dir -> gsk:, and Codex gsk: -> bare (Fix #5)
+  const nsHost = runtime(join(dir, 'ns-bind'));
+  const userDir = join(dir, 'user-skills');
+  const plugDir = join(dir, 'plug-gsk');
+  mkdirSync(join(plugDir, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(plugDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk' }));
+  writeSkill(join(plugDir, 'skills'), 'open-drafting-standard', ['name: open-drafting-standard', 'description: Bundled drafting law.']);
+  writeSkill(join(plugDir, 'skills'), 'spec-sheet-pdf-generator', [
+    'name: spec-sheet-pdf-generator',
+    'description: Bundled spec generator.',
+    'triggers:',
+    '  - bundled spec generator',
+    'composes:',
+    '  - open-drafting-standard',
+  ]);
+  writeSkill(userDir, 'my-personal-cad', [
+    'name: my-personal-cad',
+    'description: Personal user CAD workflow.',
+    'triggers:',
+    '  - run personal cad workflow',
+    'composes:',
+    '  - open-drafting-standard',
+  ]);
+  const nsClaude = join(dir, 'ns-claude');
+  mkdirSync(join(nsClaude, 'plugins'), { recursive: true });
+  writeFileSync(join(nsClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@market': true } }));
+  writeFileSync(join(nsClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@market': [{ scope: 'user', installPath: plugDir }] } }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userDir], harness: 'claude-code' }, { runtime: nsHost, env: {} });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: nsClaude }, { runtime: nsHost, env: {} });
+  // Step (a): gsk:spec-sheet-pdf-generator -> gsk:open-drafting-standard
+  const gskOut = (await resolveSkills(
+    { message: 'bundled spec generator', harness: 'claude-code' },
+    { runtime: nsHost, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, env: {} },
+  )).output;
+  assert.equal(gskOut.suggestions[0].id, 'gsk:spec-sheet-pdf-generator');
+  assert.equal(gskOut.suggestions[1].id, 'gsk:open-drafting-standard');
+  // Step (c): unnamespaced personal my-personal-cad -> gsk:open-drafting-standard
+  const personalOut = (await resolveSkills(
+    { message: 'run personal cad workflow', harness: 'claude-code' },
+    { runtime: nsHost, catalogs: ['claude-code-user', 'claude-code-plugins'], offline: true, env: {} },
+  )).output;
+  assert.equal(personalOut.suggestions[0].id, 'my-personal-cad');
+  assert.equal(personalOut.suggestions[1].id, 'gsk:open-drafting-standard');
+
+  // Codex namespace-less catalog: parent specifying gsk:open-drafting-standard binds bare open-drafting-standard
+  const codexPortableDir = join(dir, 'codex-portable');
+  writeSkill(codexPortableDir, 'open-drafting-standard', ['name: open-drafting-standard', 'description: Bare standard.']);
+  writeSkill(codexPortableDir, 'codex-parent', [
+    'name: codex-parent',
+    'description: Portable parent using gsk prefix.',
+    'triggers:',
+    '  - run codex portable parent',
+    'composes:',
+    '  - gsk:open-drafting-standard',
+  ]);
+  await buildSkillIndex({ catalog: 'codex-port', dirs: [codexPortableDir], harness: 'codex' }, { runtime: nsHost, env: {} });
+  const codexPortOut = (await resolveSkills(
+    { message: 'run codex portable parent', harness: 'codex' },
+    { runtime: nsHost, catalogs: ['codex-port'], offline: true, env: {} },
+  )).output;
+  assert.equal(codexPortOut.suggestions[0].id, 'codex-parent');
+  assert.equal(codexPortOut.suggestions[1].id, 'open-drafting-standard');
+});
+
+// ---------------------------------------------------------------------------
+// 10. Fix #1: recordClaudeActivation strictly boolean, claudeSkillActivation,
+//     resolveClaudeSkillActivation, and end-to-end hooks/gskills-hook.mjs subprocess harness
+// ---------------------------------------------------------------------------
+test('Fix #1: recordClaudeActivation stays boolean, claudeSkillActivation is pure, and PostToolUse:Skill subprocess hook covers prompt, subagent, direct /skill, and policy guards', async (t) => {
+  const dir = makeTemp(t);
+  const gskillsHome = join(dir, 'gskills-home');
+  mkdirSync(gskillsHome, { recursive: true });
+
+  // 1. recordClaudeActivation remains STRICTLY boolean
+  const payload = {
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'sess-bool',
+  };
+  const actResult = await recordClaudeActivation(gskillsHome, Readable.from([JSON.stringify(payload)]));
+  assert.strictEqual(actResult, true);
+  const nonSkill = await recordClaudeActivation(gskillsHome, Readable.from([JSON.stringify({ ...payload, tool_name: 'Read' })]));
+  assert.strictEqual(nonSkill, false);
+
+  // 2. Pure claudeSkillActivation extracts { id, session_id, cwd, agent_id } in ONE read without writing dormancy
+  const pureHome = join(dir, 'pure-check');
+  mkdirSync(pureHome, { recursive: true });
+  const ev = await claudeSkillActivation(Readable.from([JSON.stringify({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'sess-pure',
+    cwd: '/tmp/proj',
+    agent_id: 'task-sub-42',
+  })]));
+  assert.deepEqual(ev, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'sess-pure', cwd: '/tmp/proj', agent_id: 'task-sub-42' });
+  assert.equal(existsSync(join(pureHome, 'skill-activated.json')), false);
+
+  // 3. End-to-end subprocess harness of hooks/gskills-hook.mjs post-tool-use --harness claude-code
+  const plugRoot = join(dir, 'gsk-plugin');
+  mkdirSync(join(plugRoot, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(plugRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk' }));
+  const childPath = writeSkill(join(plugRoot, 'skills'), 'open-drafting-standard', [
+    'name: open-drafting-standard',
+    'description: Clean-room drafting law.',
+    'triggers:',
+    '  - drafting law',
+  ], '## §1 Projection\nUse THIRD-ANGLE-ANSI.');
+  writeSkill(join(plugRoot, 'skills'), 'spec-sheet-pdf-generator', [
+    'name: spec-sheet-pdf-generator',
+    'description: Spec sheet PDF generator.',
+    'triggers:',
+    '  - generate component spec sheet',
+    'composes:',
+    '  - skill: open-drafting-standard',
+    '    mode: required',
+    '    sections:',
+    '      - "§1"',
+    '      - "§4"',
+    '    role: "normative drafting rules"',
+  ], 'Generate spec sheet.');
+
+  const hookHome = join(dir, 'hook-home');
+  mkdirSync(hookHome, { recursive: true });
+  const hookRuntime = runtime(hookHome);
+  hookRuntime.paths.configFile = join(hookHome, 'config.json');
+  writeFileSync(join(hookHome, 'state.json'), JSON.stringify({
+    level: 2,
+    install_profile: 'standalone',
+    resolver_state_root: hookHome,
+    harnesses: { 'claude-code': { catalog: 'claude-code-plugins' } },
+  }));
+  writeFileSync(join(hookHome, 'config.json'), JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } },
+  }));
+  const hookClaude = join(dir, 'hook-claude');
+  mkdirSync(join(hookClaude, 'plugins'), { recursive: true });
+  writeFileSync(join(hookClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@market': true } }));
+  writeFileSync(join(hookClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@market': [{ scope: 'user', installPath: plugRoot }] } }));
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: hookClaude }, { runtime: hookRuntime, env: {} });
+
+  const firePostTool = (inputObj, extraEnv = {}) =>
+    spawnSync(process.execPath, [HOOK_SCRIPT, 'post-tool-use', '--harness', 'claude-code'], {
+      input: JSON.stringify(inputObj),
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: hookHome, ...extraEnv },
+    });
+
+  // (a) Prompt turn surfaces child into dep_last ONLY (not activated yet) -> PostToolUse:Skill(parent) MUST STILL inject pointer-only <composed_skills>!
+  const promptTurn = await resolveSkills(
+    { message: 'generate component spec sheet', harness: 'claude-code', session_id: 'e2e-sess-1' },
+    { runtime: hookRuntime, catalogs: ['claude-code-plugins'], offline: true, env: {} },
+  );
+  await promptTurn.commit();
+  const afterSurfacedOnly = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'e2e-sess-1',
+  });
+  assert.equal(afterSurfacedOnly.status, 0);
+  const parsed1 = JSON.parse(afterSurfacedOnly.stdout);
+  assert.equal(parsed1.hookSpecificOutput.hookEventName, 'PostToolUse');
+  const ctx1 = parsed1.hookSpecificOutput.additionalContext;
+  assert.ok(ctx1.includes('<composed_skills parent="gsk:spec-sheet-pdf-generator">'));
+  assert.ok(ctx1.includes('id: "gsk:open-drafting-standard"'));
+  assert.ok(ctx1.includes(`path: "${childPath}"`));
+  assert.ok(ctx1.includes('sections: ["§1","§4"]'));
+  assert.ok(!ctx1.includes('THIRD-ANGLE-ANSI'), 'Lean Arm 6 pointer-only: MUST NOT inline Arm 4 body digest');
+  assert.ok(estimateTokens(ctx1) <= 90, `pointer-only <composed_skills> must stay ultra-terse, got ${estimateTokens(ctx1)} tok`);
+
+  // (b) Now child IS activated in e2e-sess-1 main worker -> subsequent Skill(parent) in SAME worker skips injection!
+  const actChild = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:open-drafting-standard' },
+    session_id: 'e2e-sess-1',
+  });
+  assert.equal(actChild.status, 0);
+  assert.equal(actChild.stdout, '');
+
+  const secondParentSameWorker = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'e2e-sess-1',
+  });
+  assert.equal(secondParentSameWorker.status, 0);
+  assert.equal(secondParentSameWorker.stdout, '', 'must skip injection once child was actually activated in same worker context');
+
+  // (c) Task subagent in SAME session (distinct agent_id) MUST STILL receive <composed_skills>!
+  const subagentCall = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'e2e-sess-1',
+    agent_id: 'subagent-99',
+  });
+  assert.equal(subagentCall.status, 0);
+  const subCtx = JSON.parse(subagentCall.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(subCtx.includes('id: "gsk:open-drafting-standard"'));
+
+  // (d) Direct /spec-sheet-pdf-generator slash invocation (fresh session, no UserPromptSubmit, bare slug)
+  const directSlash = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'spec-sheet-pdf-generator' },
+    session_id: 'direct-slash-sess',
+  });
+  assert.equal(directSlash.status, 0);
+  const slashCtx = JSON.parse(directSlash.stdout).hookSpecificOutput.additionalContext;
+  assert.ok(slashCtx.includes('id: "gsk:open-drafting-standard"'));
+  assert.ok(slashCtx.includes(`path: "${childPath}"`));
+
+  // (e) GROK_HOOK_EVENT early exit stays silent & touches nothing
+  const grokRes = firePostTool(
+    { hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:spec-sheet-pdf-generator' }, session_id: 'grok-sess' },
+    { GROK_HOOK_EVENT: 'PostToolUse' },
+  );
+  assert.equal(grokRes.status, 0);
+  assert.equal(grokRes.stdout, '');
+
+  // (f) Policy guards: followRoutingAllowed=false, compose_max_depth=0, shadow=true, enabled=false, session_token_budget=0
+  const blockedFollow = await resolveClaudeSkillActivation(hookHome, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'pol-1' }, {
+    configFile: join(hookHome, 'config.json'), followRoutingAllowed: false,
+  });
+  assert.equal(blockedFollow.block, '');
+  assert.equal(blockedFollow.skipped, 'follow_routing_blocked');
+
+  const shadowAct = await resolveClaudeSkillActivation(hookHome, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'pol-2' }, {
+    configFile: join(hookHome, 'config.json'), shadow: true,
+  });
+  assert.equal(shadowAct.block, '');
+  assert.equal(shadowAct.skipped, 'shadow');
+
+  // Global compose_max_depth: 0 silences PostToolUse:Skill hook even via subprocess
+  writeFileSync(join(hookHome, 'config.json'), JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['claude-code'], compose_max_depth: 0, per_harness: { 'claude-code': { compose_max_depth: 2 } } } },
+  }));
+  const killHookRes = firePostTool({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Skill',
+    tool_input: { skill: 'gsk:spec-sheet-pdf-generator' },
+    session_id: 'kill-hook-sess',
+  });
+  assert.equal(killHookRes.status, 0);
+  assert.equal(killHookRes.stdout, '', 'global compose_max_depth: 0 must keep activation hook silent');
+
+  // session_token_budget: 0 silences activation hook
+  writeFileSync(join(hookHome, 'config.json'), JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 0 } },
+  }));
+  const zeroBud = await resolveClaudeSkillActivation(hookHome, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'pol-3' }, {
+    configFile: join(hookHome, 'config.json'),
+  });
+  assert.equal(zeroBud.block, '');
+  assert.equal(zeroBud.skipped, 'budget_exhausted');
+
+  // enabled: false silences activation hook
+  writeFileSync(join(hookHome, 'config.json'), JSON.stringify({
+    skills: { resolver: { enabled: false, harnesses: ['claude-code'] } },
+  }));
+  const disAct = await resolveClaudeSkillActivation(hookHome, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'pol-4' }, {
+    configFile: join(hookHome, 'config.json'),
+  });
+  assert.equal(disAct.block, '');
+  assert.equal(disAct.skipped, 'effective_disabled');
+
+  // Fail-safe timeout inside resolveClaudeSkillActivation emits non-runnable notice & commits zero session state
+  writeFileSync(join(hookHome, 'config.json'), JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 } },
+  }));
+  const actTo = await resolveClaudeSkillActivation(hookHome, { id: 'gsk:spec-sheet-pdf-generator', session_id: 'pol-timeout' }, {
+    configFile: join(hookHome, 'config.json'),
+    beforeExpand: () => { throw new ResolverError('skill_resolve_timeout', 'simulated hook timeout', { suggestion: 'retry' }); },
+  });
+  assert.equal(actTo.error?.code, 'compose_deadline');
+  assert.ok(actTo.block.includes('Do not execute normative steps'));
+  assert.equal(await actTo.commit(), false);
+
+  // Unexpected hook error logs to ~/.gskills/logs/hook-errors.jsonl instead of swallowing silently
+  const errHome = join(dir, 'err-log-home');
+  mkdirSync(errHome, { recursive: true });
+  writeFileSync(join(errHome, 'state.json'), JSON.stringify({
+    level: 2,
+    install_profile: 'standalone',
+    resolver_state_root: errHome,
+    harnesses: { 'claude-code': { catalog: 'claude-code-plugins' } },
+  }));
+  // Make follow/records.json unreadable directory to trigger followRoutingAllowed error path
+  mkdirSync(join(errHome, 'follow', 'records.json'), { recursive: true });
+  const errSub = spawnSync(process.execPath, [HOOK_SCRIPT, 'post-tool-use', '--harness', 'claude-code'], {
+    input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:spec-sheet-pdf-generator' }, session_id: 'err-sess' }),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: errHome },
+  });
+  assert.equal(errSub.status, 0);
+  // Also verify error logging when resolveClaudeSkillActivation hits corrupted index or unexpected error
+  const badStateHome = join(dir, 'bad-state-home');
+  mkdirSync(badStateHome, { recursive: true });
+  writeFileSync(join(badStateHome, 'state.json'), '{not-valid-json');
+  // Test error logging via corrupted config or direct hook error: simulate unreadable state root file
+  const errLogFile = join(errHome, 'logs', 'hook-errors.jsonl');
+  // Trigger followRoutingAllowed error by writing invalid JSON to records.json? Wait: readJson returns fallback on bad JSON,
+  // so verify directly via bad resolver_state_root = null/invalid type triggering logHookError inside post-tool-use!
+  const typeErrHome = join(dir, 'type-err-home');
+  mkdirSync(typeErrHome, { recursive: true });
+  writeFileSync(join(typeErrHome, 'state.json'), JSON.stringify({
+    level: 2,
+    install_profile: 'standalone',
+    resolver_state_root: 12345,
+    harnesses: { 'claude-code': {} },
+  }));
+  const typeErrRun = spawnSync(process.execPath, [HOOK_SCRIPT, 'post-tool-use', '--harness', 'claude-code'], {
+    input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:spec-sheet-pdf-generator' }, session_id: 'err-sess' }),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: typeErrHome },
+  });
+  assert.equal(typeErrRun.status, 0);
+  const typeErrLog = join(typeErrHome, 'logs', 'hook-errors.jsonl');
+  assert.equal(existsSync(typeErrLog), true, 'unexpected post-tool-use errors must be logged to logs/hook-errors.jsonl');
+  assert.ok(readFileSync(typeErrLog, 'utf8').includes('post-tool-use'));
+  void errLogFile;
+});
