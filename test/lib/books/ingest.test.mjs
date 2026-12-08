@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeZipArchive } from '../../../packages/core/dist/converters/index.js';
+import { writeZipArchive } from '../../../lib/core/converters.js';
 import { chunkNormalizedText, estimateTokens, ingestBook } from '../../../lib/books/ingest.mjs';
 import { testDir } from '../../install/helpers.mjs';
 
