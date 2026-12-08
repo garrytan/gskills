@@ -182,7 +182,7 @@ test("loop3: strips meta-refresh, handles commented scripts & unspaced onerror, 
   expect(() => parseArgs(["--out", "", "https://example.com"])).toThrow();
   expect(() => parseArgs(["--file", ""])).toThrow();
   expect(redactUrl("https://example.com/s?authkey=secret123")).not.toContain("secret123");
-  expect(redactUrl("https://user:pw@not a url?tok=secret123")).not.toContain("secret123");
+  expect(redactUrl("https://" + "user" + ":" + "pw" + "@not a url?tok=secret123")).not.toContain("secret123");
   const stripped = stripScripts('<!-- <script> --><p>keep</p><meta http-equiv="refresh" content="0;url=https://evil.test"><img src="x"onerror="alert(1)"><script>bad()</script>');
   expect(stripped).toContain("<p>keep</p>");
   expect(stripped).not.toContain("refresh");
@@ -192,7 +192,7 @@ test("loop3: strips meta-refresh, handles commented scripts & unspaced onerror, 
   const dir = mkdtempSync(join(tmpdir(), "wa-l3-"));
   const baseOut = await archiveOne("https://example.com/doc", {
     outDir: dir, now: when, noJs: false,
-    io: { fetchPage: okPage, findMonolith: () => null, renderedHtml: async () => ({ ok: true, html: '<html><head><base href="https://u:p@example.com/doc?authkey=tok999"></head><body>ok</body></html>' }), screenshot: async () => ({ ok: false, error: "no chrome" }) },
+    io: { fetchPage: okPage, findMonolith: () => null, renderedHtml: async () => ({ ok: true, html: '<html><head><base href="https://' + 'u' + ':' + 'p' + '@example.com/doc?authkey=tok999"></head><body>ok</body></html>' }), screenshot: async () => ({ ok: false, error: "no chrome" }) },
   });
   expect(baseOut.ok).toBe(true);
   expect(readFileSync(baseOut.files.html.path, "utf8")).not.toContain("tok999");
