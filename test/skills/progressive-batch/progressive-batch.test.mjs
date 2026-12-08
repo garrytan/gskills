@@ -243,6 +243,11 @@ describe("progressive-batch Loop 3 regression guards", () => {
       expect(JSON.parse(yesStart.stdout).metered).toBe(true);
       writeFileSync(stateFile, JSON.stringify({ total: 123, rungs: [], receipts: [] }));
       expect(spawnSync("node", [LADDER, "next", "--state", stateFile], { encoding: "utf8" }).status).toBe(2);
+      // Legacy state file without metered/preApproved migrates cleanly on next
+      writeFileSync(stateFile, JSON.stringify({ total: 500, rungs: [1, 10, 100, 500], checkpoint: 100, approved: false, receipts: [] }));
+      const leg = spawnSync("node", [LADDER, "next", "--state", stateFile], { encoding: "utf8" });
+      expect(leg.status, leg.stderr).toBe(0);
+      expect(JSON.parse(leg.stdout).action).toBe("run");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

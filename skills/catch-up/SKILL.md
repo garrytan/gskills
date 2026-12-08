@@ -19,7 +19,7 @@ tools:
   - search
   - query
   - get_page
-mutating: true
+mutating: false
 env:
   - GSKILLS_HOME
 proactive: session-start

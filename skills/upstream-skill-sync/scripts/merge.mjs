@@ -64,10 +64,12 @@ function assertInside(root, target) {
   return full === base || full.startsWith(base + sep);
 }
 
-function files(root, withModes = true) {
+function files(root, withModes = false) {
   const out = new Map();
+  if (!root || !existsSync(root)) return out;
   const walk = (d) => {
     for (const name of readdirSync(d).sort()) {
+      if (name === ".git") continue;
       const p = join(d, name);
       const s = lstatSync(p);
       if (s.isFile() && JUNK.has(name)) continue;

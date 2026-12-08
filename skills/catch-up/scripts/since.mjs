@@ -4,7 +4,7 @@
 // changed in the brain since then, and whether the weekly look-back is due.
 // It only reads GBrain. The one thing it writes is its own small state file.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -243,6 +243,7 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
   const timeZone = opt.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   try { new Intl.DateTimeFormat("en-US", { timeZone }); } catch { writeErr("not a time zone: " + opt.tz); return 2; }
   const path = join(gskillsHome(env), "skill-state", "catch-up.json");
+  const peekPath = join(gskillsHome(env), "skill-state", "catch-up.peek.json");
   const prev = readJson(path) ?? {};
   if (opt.weeklyDone) {
     try { writeState(path, { ...prev, last_weekly_week: isoWeek(nowMs, timeZone) }); }
@@ -251,23 +252,49 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
     return 0;
   }
   if (opt.markSeen) {
-    let stamp = new Date(nowMs).toISOString();
+    let stamp = null;
     if (opt.at !== null) {
       if (!STRICT_ISO.test(opt.at)) { writeErr("invalid or future --at timestamp (expected ISO-8601): " + opt.at); return 2; }
       const ms = Date.parse(opt.at);
       if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_MS) { writeErr("invalid or future --at timestamp: " + opt.at); return 2; }
       stamp = new Date(ms).toISOString();
+    } else {
+      const pending = readJson(peekPath);
+      if (pending && typeof pending === "object") {
+        if (typeof pending.mark_seen_at === "string" && STRICT_ISO.test(pending.mark_seen_at) && !Number.isNaN(Date.parse(pending.mark_seen_at))) {
+          stamp = new Date(Date.parse(pending.mark_seen_at)).toISOString();
+        } else {
+          writeErr("refusing to advance watermark: last --peek had changed.status=" + (pending.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
+          return 1;
+        }
+      } else {
+        const lastMs = Date.parse(prev.last_seen ?? "");
+        const fromMs = Number.isNaN(lastMs) ? nowMs - DAY : lastMs;
+        const ch = changes(new Date(fromMs).toISOString(), run);
+        if (ch.status !== "read") {
+          writeErr("refusing to advance watermark: change list is " + ch.status + "; pass --at <ISO-8601> to override explicitly");
+          return 1;
+        }
+        stamp = new Date(nowMs).toISOString();
+      }
     }
-    try { writeState(path, { ...prev, last_seen: stamp }); }
-    catch (e) { writeErr("could not write state: " + e.message); return 1; }
+    try {
+      writeState(path, { ...prev, last_seen: stamp });
+      rmSync(peekPath, { force: true });
+    } catch (e) { writeErr("could not write state: " + e.message); return 1; }
     write("visit recorded at " + stamp);
     return 0;
   }
   const r = since({ nowMs, timeZone, env, run });
   write(JSON.stringify(r, null, 2));
-  if (!opt.peek && r.mark_seen_at) {
-    try { writeState(path, { ...prev, last_seen: r.mark_seen_at }); }
-    catch (e) { writeErr("could not write state: " + e.message); return 1; }
+  if (opt.peek) {
+    try { writeState(peekPath, { mark_seen_at: r.mark_seen_at, changed_status: r.changed.status, peeked_at: r.now }); }
+    catch {}
+  } else if (r.mark_seen_at) {
+    try {
+      writeState(path, { ...prev, last_seen: r.mark_seen_at });
+      rmSync(peekPath, { force: true });
+    } catch (e) { writeErr("could not write state: " + e.message); return 1; }
   }
   return r.gbrain === "not-installed" || r.all_unreadable ? 1 : 0;
 }

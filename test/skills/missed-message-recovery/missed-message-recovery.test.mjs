@@ -16,7 +16,9 @@ describe("missed-message-recovery", () => {
       writeFileSync(join(sessDir, "chat.jsonl"), [
         JSON.stringify({ role: "assistant", content: "needle-word in assistant text" }),
         JSON.stringify({ role: "tool", content: "needle-word in tool output" }),
+        JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "needle-word inside claude tool_result" }] } }),
         JSON.stringify({ role: "user", timestamp: "2026-04-12T10:00:00Z", content: "Please check needle-word before lunch" }),
+        JSON.stringify({ type: "response_item", payload: { role: "user", content: [{ type: "input_text", text: "Codex rollout needle-word follow-up" }] } }),
       ].join("\n") + "\n");
       const needleFile = join(dir, "needle.txt");
       writeFileSync(needleFile, "needle-word", "utf8");
@@ -28,9 +30,17 @@ describe("missed-message-recovery", () => {
       expect(r.status, r.stderr).toBe(0);
       const out = JSON.parse(r.stdout);
       expect(out.ok).toBe(true);
-      expect(out.hits).toHaveLength(1);
-      expect(out.hits[0].line).toBe(3);
+      expect(out.hits).toHaveLength(2);
+      expect(out.hits[0].line).toBe(4);
       expect(out.hits[0].preview).toContain("Please check needle-word");
+      expect(out.hits[1].line).toBe(5);
+      expect(out.hits[1].preview).toContain("Codex rollout needle-word");
+
+      // Empty needle returns zero hits instead of matching every turn
+      writeFileSync(needleFile, "   \n", "utf8");
+      const rEmpty = spawnSync("bash", ["-c", step2Cmd, "_", needleFile], { env: { PATH: process.env.PATH, HOME: fakeHome }, encoding: "utf8" });
+      expect(rEmpty.status).toBe(0);
+      expect(JSON.parse(rEmpty.stdout).hits).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -89,8 +89,19 @@ In shared or multi-user threads, skip both Step 2 and Step 3 so private local tr
 node -e '
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const needle = fs.readFileSync(process.argv[1], "utf8").trim().toLowerCase();
+if (!needle) { console.log(JSON.stringify({ ok: true, hits: [] })); process.exit(0); }
 const roots = [path.join(os.homedir(), ".codex", "sessions"), path.join(os.homedir(), ".claude", "projects")];
 const hits = [];
+function userText(obj) {
+  const isCodexUser = obj.type === "response_item" && obj.payload?.role === "user";
+  const role = isCodexUser ? "user" : (obj.role || obj.message?.role || obj.type);
+  if (role !== "user") return null;
+  const raw = isCodexUser ? obj.payload.content : (obj.content ?? obj.message?.content);
+  if (typeof raw === "string") return raw;
+  if (!Array.isArray(raw)) return null;
+  if (raw.some((b) => b && (b.type === "tool_result" || b.type === "tool_use"))) return null;
+  return raw.map((b) => (typeof b === "string" ? b : (typeof b?.text === "string" ? b.text : ""))).filter(Boolean).join(" ");
+}
 function walk(d) {
   if (!fs.existsSync(d)) return;
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -101,11 +112,8 @@ function walk(d) {
       lines.forEach((l, i) => {
         if (!l.trim()) return;
         try {
-          const obj = JSON.parse(l);
-          const role = obj.role || obj.message?.role || obj.type;
-          if (role !== "user") return;
-          const txt = typeof obj.content === "string" ? obj.content : JSON.stringify(obj.content ?? obj.message?.content ?? "");
-          if (txt.toLowerCase().includes(needle)) hits.push({ file: p, line: i + 1, preview: txt.slice(0, 160) });
+          const txt = userText(JSON.parse(l));
+          if (txt && txt.toLowerCase().includes(needle)) hits.push({ file: p, line: i + 1, preview: txt.slice(0, 160) });
         } catch {}
       });
     }

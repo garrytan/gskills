@@ -164,7 +164,7 @@ export function probeUrl(raw, label, { run = spawnSync } = {}) {
 
 export function main(argv = process.argv.slice(2), deps = {}) {
   const file = argv[0];
-  const usage = "usage: budget.mjs <inventory.json> | budget.mjs --redact-env <VAR>... | budget.mjs --probe-env <VAR> | budget.mjs --probe-config [~/.gbrain/config.json]";
+  const usage = "usage: budget.mjs <inventory.json> | budget.mjs --redact-env <VAR>... | budget.mjs --probe-env <VAR>... | budget.mjs --probe-config [~/.gbrain/config.json]";
   if (file === "-h" || file === "--help") {
     console.log(usage);
     return 0;
@@ -180,16 +180,27 @@ export function main(argv = process.argv.slice(2), deps = {}) {
     return 0;
   }
   if (file === "--probe-env") {
-    const name = argv[1];
-    if (!name || argv.length !== 2 || !ENV_NAME.test(name)) {
-      console.error("budget.mjs: --probe-env takes one environment variable name (A-Z, 0-9, _), never a URL value");
+    const names = argv.slice(1);
+    if (names.length < 1 || names.some((n) => !ENV_NAME.test(n))) {
+      console.error("budget.mjs: --probe-env expects environment variable names only (A-Z, 0-9, _), never URL values");
       return 2;
     }
-    const raw = (deps.env ?? process.env)[name];
-    if (!raw) { console.log(JSON.stringify({ ok: false, label: name, error: name + " is not set" })); return 2; }
-    const res = probeUrl(raw, name, deps);
-    console.log(JSON.stringify(res, null, 2));
-    return res.ok ? 0 : res.parseError ? 2 : 1;
+    const envMap = deps.env ?? process.env;
+    const results = names.map((name) => {
+      const raw = envMap[name];
+      if (!raw) return { ok: false, missing: true, label: name, error: name + " is not set" };
+      return probeUrl(raw, name, deps);
+    });
+    if (results.length === 1) {
+      const res = results[0];
+      const { missing, ...out } = res;
+      console.log(JSON.stringify(out, null, 2));
+      return res.ok ? 0 : res.parseError || missing ? 2 : 1;
+    }
+    const sanitized = results.map(({ missing, ...out }) => out);
+    console.log(JSON.stringify({ ok: results.every((r) => r.ok), probes: sanitized }, null, 2));
+    if (results.every((r) => r.ok)) return 0;
+    return results.some((r) => r.parseError || r.missing) ? 2 : 1;
   }
   if (file === "--probe-config") {
     const cfgPath = argv[1] || join(homedir(), ".gbrain", "config.json");

@@ -237,4 +237,44 @@ describe("slack-scan Loop 3 regression guards", () => {
     expect(call(["done", "--until", "2026-03-10T13:00:00.000Z"], { env: e2 }).code).toBe(0);
     expect(call(["done", "--until", "2026-03-10T12:00:00.000Z"], { env: e2 }).code).toBe(2);
   });
+
+  test("review fixes: legacy link-stripped keys match via check, and --pages-file never stamps wall-clock now on unknown completeness", async () => {
+    const { legacyItemKey } = await import("../../../skills/slack-scan/scripts/scan-state.mjs");
+    const e = env();
+    const msg = "Please check <https://example.com/pr/9|this PR> today";
+    const legacy = legacyItemKey("C1", msg);
+    expect(call(["dismiss", legacy], { env: e }).code).toBe(0);
+    const pair = call(["key", "C1", "--with-legacy"], { env: e, readStdin: () => msg }).out[0];
+    const [currentKey, legacyKey] = pair.split(",");
+    expect(legacyKey).toBe(legacy);
+    expect(currentKey).not.toBe(legacy);
+    const checked = JSON.parse(call(["check", pair], { env: e }).out[0]);
+    expect(checked[currentKey]).toBe(true);
+
+    // Raw --pages-file array never jumps cursor to wall-clock NOW; advances at most to max returned row
+    const rawFile = join(e.GSKILLS_HOME, "raw-pages.json");
+    writeFileSync(rawFile, JSON.stringify([
+      { slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "2026-03-10T11:00:00.000Z" },
+    ]));
+    const rawOut = JSON.parse(call(["pages", "--pages-file", rawFile], { env: e }).out[0]);
+    expect(rawOut.completeness).toBe("unknown");
+    expect(rawOut.after_delivery_args).toEqual(["done", "--until", "2026-03-10T11:00:00.000Z", "--after-slug", "slack/C1/2026-03-10"]);
+
+    // Envelope with complete: true and fetched_at uses fetched_at cleanly
+    const envFile = join(e.GSKILLS_HOME, "env-pages.json");
+    writeFileSync(envFile, JSON.stringify({
+      complete: true,
+      limit: 50,
+      fetched_at: "2026-03-10T13:30:00.000Z",
+      pages: [{ slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "2026-03-10T11:00:00.000Z" }],
+    }));
+    const envOut = JSON.parse(call(["pages", "--pages-file", envFile], { env: e }).out[0]);
+    expect(envOut.completeness).toBe("complete");
+    expect(envOut.after_delivery_args).toEqual(["done", "--until", "2026-03-10T13:30:00.000Z"]);
+
+    // Unparseable timestamp in --pages-file fails closed
+    const badFile = join(e.GSKILLS_HOME, "bad-pages.json");
+    writeFileSync(badFile, JSON.stringify([{ slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "not-a-date" }]));
+    expect(call(["pages", "--pages-file", badFile], { env: e }).code).toBe(1);
+  });
 });

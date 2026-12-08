@@ -155,11 +155,21 @@ export function record(state, receipt) {
   return { state: { ...state, receipts: [...state.receipts, entry] }, verdict };
 }
 
+export function migrateLegacyState(s) {
+  if (!s || typeof s !== "object" || Array.isArray(s)) return s;
+  if (s.metered !== undefined || s.preApproved !== undefined) return s;
+  if (!Number.isInteger(s.total) || !Array.isArray(s.rungs) || s.rungs.length === 0 || typeof s.approved !== "boolean" || !Array.isArray(s.receipts)) return s;
+  const legacyCheckpoint = s.rungs.length > 2 ? s.rungs[s.rungs.length - 2] : null;
+  const expected = checkpointRung(s.rungs, { metered: false });
+  const checkpoint = s.checkpoint === expected || s.checkpoint === legacyCheckpoint ? expected : s.checkpoint;
+  return { ...s, metered: false, preApproved: true, checkpoint };
+}
+
 function load(file) {
   if (!existsSync(file)) throw new Error("no state file at " + file + "; start with: ladder.mjs start --state " + file + " --total <items>");
   let parsed;
   try { parsed = JSON.parse(readFileSync(file, "utf8")); } catch (e) { throw new Error("damaged state file " + file + ": " + e.message); }
-  return validateState(parsed);
+  return validateState(migrateLegacyState(parsed));
 }
 
 function save(file, state) {

@@ -190,5 +190,18 @@ describe("supabase-hybrid-connections Loop 3 regression guards", () => {
     });
     expect(split.fits).toBe(true);
     expect(split.pooler_server_connections).toBe(25);
+
+    // Multi-var --probe-env accepts multiple names and redacts/reports each
+    const multiProbe = spawnSync("node", [BUDGET, "--probe-env", "GBRAIN_DATABASE_URL", "GBRAIN_DIRECT_DATABASE_URL"], {
+      env: { PATH: process.env.PATH, GBRAIN_DATABASE_URL: badDsn },
+      encoding: "utf8",
+    });
+    expect(multiProbe.status).toBe(2);
+    const parsedMulti = JSON.parse(multiProbe.stdout);
+    expect(parsedMulti.ok).toBe(false);
+    expect(parsedMulti.probes).toHaveLength(2);
+    expect(parsedMulti.probes[0].label).toBe("GBRAIN_DATABASE_URL");
+    expect(parsedMulti.probes[1].label).toBe("GBRAIN_DIRECT_DATABASE_URL");
+    expect(multiProbe.stdout).not.toContain(canary);
   });
 });

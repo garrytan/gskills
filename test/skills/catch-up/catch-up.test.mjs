@@ -223,4 +223,20 @@ describe("catch-up since.mjs", () => {
     expect(rc.calendar.carry_in_lookback_days).toBe(7);
     expect(rc.calendar.today.some((e) => e.title === "Board Retreat" && e.in_progress === true)).toBe(true);
   });
+
+  test("review fix: --mark-seen commits peek timestamp and refuses when last --peek was capped or unreadable", () => {
+    const dir = trackedTempDir("gskills-cu-r1-");
+    const stateFile = join(dir, "skill-state", "catch-up.json");
+    const err = [];
+    const out = [];
+    const manyPages = Array.from({ length: 500 }, (_, i) => ({ slug: "notes/p" + i, title: "P" + i, updated_at: "2026-03-10T13:00:00Z" }));
+    // Peek capped at 500 -> mark_seen_at is null -> subsequent --mark-seen MUST refuse (exit 1) and leave state untouched
+    expect(main(["--peek"], { run: brain({ list: manyPages }).run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 60_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(1);
+    expect(err.at(-1)).toContain("refusing to advance watermark");
+    // Clean peek at NOW -> later --mark-seen at NOW + 5min commits NOW (peek time), not NOW + 5min
+    expect(main(["--peek"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 300_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(stateFile, "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
+  });
 });

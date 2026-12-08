@@ -438,6 +438,16 @@ describe("upstream-skill-sync input validation and security guards", () => {
       expect(missingSc.ok).toBe(false);
       expect(missingSc.error).toContain("missing merge sidecar");
 
+      // Non-exec mode difference (0664 vs 0644) on byte-identical files must merge as same/clean
+      const mDir = tree(g, "mode-mine", { "SKILL.md": V1, "notes.md": "same\n" });
+      const tDir = tree(g, "mode-theirs", { "SKILL.md": V1, "notes.md": "same\n" });
+      chmodSync(join(mDir, "notes.md"), 0o664);
+      chmodSync(join(tDir, "notes.md"), 0o644);
+      const modeMerge = mergeSkill(mDir, "--no-base", tDir, join(g, "mode-out"));
+      expect(modeMerge.ok).toBe(true);
+      expect(modeMerge.clean).toBe(true);
+      expect(modeMerge.same).toContain("notes.md");
+
       const sc = writeSidecar(manual, theirs);
       expect(sc.ok).toBe(true);
       writeFileSync(join(g, "install.lock"), "999999\n");
