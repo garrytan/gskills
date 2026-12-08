@@ -272,5 +272,12 @@ describe("visual-design-eval loop-2 hardening", () => {
     const remoteHtml = join(dir, "remote-script.html");
     writeFileSync(remoteHtml, '<html><script src="https://evil.example/a.js"></script></html>');
     await expect(designEval([remoteHtml], { noSandbox: true, renderOnly: true, shoot: async () => { throw new Error("must not shoot"); } })).rejects.toThrow(/--no-sandbox/);
+    // Pass 2 review-fix: local CSS dependency importing remote IP and --keep nested inside input directory are both rejected
+    const cssDir = join(dir, "css-dep");
+    mkdirSync(cssDir, { recursive: true });
+    writeFileSync(join(cssDir, "style.css"), '@import "http://1572395042/a.css";');
+    writeFileSync(join(cssDir, "index.html"), '<link rel="stylesheet" href="style.css"><h1>Hi</h1>');
+    await expect(designEval([join(cssDir, "index.html")], { noSandbox: true, renderOnly: true, shoot: async () => { throw new Error("must not shoot"); } })).rejects.toThrow(/--no-sandbox/);
+    await expect(designEval([loopDir], { keep: join(loopDir, "nested-keep"), renderOnly: true })).rejects.toThrow(/--keep/);
   });
 });

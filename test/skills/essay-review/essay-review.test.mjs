@@ -109,9 +109,12 @@ describe("essay-review: loop-2 hardening (empty draft, two-lab default, --out pr
     const cred = planReview("See https://example.org/doc?api_key=secret123", { env: ENV, roster: ROSTER });
     expect(cred.ok).toBe(false);
     expect(cred.error).toContain("credential-bearing URL");
-    // Review-fix: HTML entity &amp; before secret query param is decoded and blocked
+    // Review-fix: HTML entity &amp; and IPv6 bracket hosts with secret query params are blocked
     const htmlCred = planReview('<a href="https://example.org/doc?a=1&amp;access_token=tok_html_99">link</a>', { env: ENV, roster: ROSTER });
     expect(htmlCred.ok).toBe(false);
     expect(htmlCred.error).toContain("credential-bearing URL");
+    const ipv6Cred = planReview("See https://[2001:db8::1]:8443/doc?access_token=tok_v6_99", { env: ENV, roster: ROSTER });
+    expect(ipv6Cred.ok).toBe(false);
+    expect(ipv6Cred.error).toContain("credential-bearing URL");
   });
 });

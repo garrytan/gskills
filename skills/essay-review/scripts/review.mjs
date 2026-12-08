@@ -12,7 +12,7 @@ const SECRET_PARAM_NAME = /^(?:(?:access|id|refresh|auth|share|session|csrf|oaut
 export function findCredentialUrls(text) {
   const findings = [];
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const urlRe = /(?:https?:)?\/\/[^\s<>"')\]]+/gi;
+  const urlRe = /(?:https?:)?\/\/(?:\[[0-9a-fA-F:.%]+\])?[^\s<>"')\]`]+/gi;
   lines.forEach((line, idx) => {
     urlRe.lastIndex = 0;
     let m;

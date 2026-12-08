@@ -18,7 +18,26 @@ export function imageInfo(buf, { strict = false } = {}) {
     const chunkType = buf.readUInt32BE(12);
     const ihdrOk = buf.toString("ascii", 12, 16) === "IHDR" || (!strict && chunkType === 0);
     if (!ihdrOk) return null;
-    if (strict && buf.readUInt32BE(8) !== 13) return null;
+    if (strict) {
+      if (buf.readUInt32BE(8) !== 13) return null;
+      let offset = 8;
+      let hasIdat = false;
+      let hasIend = false;
+      while (offset + 12 <= buf.length) {
+        const len = buf.readUInt32BE(offset);
+        const type = buf.toString("ascii", offset + 4, offset + 8);
+        if (!/^[A-Za-z]{4}$/.test(type)) return null;
+        if (offset + 12 + len > buf.length) return null;
+        if (type === "IDAT" && len > 0) hasIdat = true;
+        if (type === "IEND") {
+          if (len !== 0) return null;
+          hasIend = true;
+          break;
+        }
+        offset += 12 + len;
+      }
+      if (!hasIdat || !hasIend) return null;
+    }
     const width = buf.readUInt32BE(16);
     const height = buf.readUInt32BE(20);
     if (width > 0 && height > 0 && width <= 65535 && height <= 65535) return { format: "png", width, height };

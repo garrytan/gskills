@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderedHtml, screenshot } from "../../../lib/browser.mjs";
@@ -21,6 +21,19 @@ function pngMatchesCompanionHtml(outPng, htmlContent) {
   const m = htmlContent.match(PNG_DIGEST_RE);
   if (!m) return false;
   return sha256File(outPng) === m[1].toLowerCase();
+}
+
+function commitNoClobber(src, dst) {
+  try {
+    linkSync(src, dst);
+  } catch (e) {
+    if (e?.code === "EEXIST") throw e;
+    if (["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EMLINK"].includes(e?.code)) {
+      copyFileSync(src, dst, fsConstants.COPYFILE_EXCL);
+      return;
+    }
+    throw e;
+  }
 }
 
 export function validate(spec) {
@@ -140,7 +153,10 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
   const stagedHtml = stem + ".html";
   const tmp = stem + ".png";
   const oldPng = stem + ".old.png";
+  const oldHtml = stem + ".old.html";
   let png = tmp;
+  let preserveOldPng = false;
+  let preserveOldHtml = false;
   try {
     writeFileSync(stagedHtml, cardHtml(spec));
     const [width, height] = SIZES[spec.size || "wide"];
@@ -172,15 +188,24 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
     if (!pngExistsAtStart && !overwrite) {
       let linkedPng = false;
       try {
-        linkSync(png, outPng);
+        commitNoClobber(png, outPng);
         linkedPng = true;
         if (!htmlExistsAtStart) {
-          linkSync(stagedHtml, html);
+          commitNoClobber(stagedHtml, html);
         } else {
+          renameSync(html, oldHtml);
+          if (sha256File(oldHtml) !== startHtmlDigest) {
+            try { commitNoClobber(oldHtml, html); } catch { preserveOldHtml = true; }
+            rmSync(outPng, { force: true });
+            return { ok: false, error: html + " changed while rendering; refusing to overwrite without --overwrite" };
+          }
           renameSync(stagedHtml, html);
         }
       } catch (e) {
         if (linkedPng) rmSync(outPng, { force: true });
+        if (existsSync(oldHtml) && !existsSync(html)) {
+          try { renameSync(oldHtml, html); } catch { preserveOldHtml = true; }
+        }
         if (e?.code === "EEXIST") {
           return { ok: false, error: "destination file appeared while rendering; refusing to clobber without --overwrite" };
         }
@@ -191,17 +216,33 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
 
     if (pngExistsAtStart || overwrite) {
       const hadPng = existsSync(outPng);
-      if (hadPng) renameSync(outPng, oldPng);
+      if (hadPng) {
+        renameSync(outPng, oldPng);
+        if (!overwrite && sha256File(oldPng) !== startPngDigest) {
+          try { commitNoClobber(oldPng, outPng); } catch { preserveOldPng = true; }
+          return { ok: false, error: outPng + " changed concurrently while rendering; refusing to overwrite without --overwrite" };
+        }
+      }
+      const hadHtml = existsSync(html);
+      if (hadHtml && !overwrite && htmlExistsAtStart) {
+        renameSync(html, oldHtml);
+        if (sha256File(oldHtml) !== startHtmlDigest) {
+          try { commitNoClobber(oldHtml, html); } catch { preserveOldHtml = true; }
+          if (hadPng) { try { commitNoClobber(oldPng, outPng); } catch { preserveOldPng = true; } }
+          return { ok: false, error: html + " changed concurrently while rendering; refusing to overwrite without --overwrite" };
+        }
+      }
       try {
         renameSync(png, outPng);
         if (!htmlExistsAtStart && !overwrite) {
-          linkSync(stagedHtml, html);
+          commitNoClobber(stagedHtml, html);
         } else {
           renameSync(stagedHtml, html);
         }
       } catch (e) {
         rmSync(outPng, { force: true });
-        if (hadPng) renameSync(oldPng, outPng);
+        if (hadPng && existsSync(oldPng)) { try { renameSync(oldPng, outPng); } catch { preserveOldPng = true; } }
+        if (hadHtml && existsSync(oldHtml) && !existsSync(html)) { try { renameSync(oldHtml, html); } catch { preserveOldHtml = true; } }
         if (e?.code === "EEXIST") {
           return { ok: false, error: html + " appeared while rendering; refusing to clobber without --overwrite" };
         }
@@ -211,7 +252,10 @@ export async function render(spec, outPng, { shoot = screenshot, measure = rende
     }
     return { ok: true, png: outPng, html };
   } finally {
-    for (const f of [stagedHtml, png, tmp, oldPng]) rmSync(f, { force: true });
+    const cleanups = [stagedHtml, png, tmp];
+    if (!preserveOldPng) cleanups.push(oldPng);
+    if (!preserveOldHtml) cleanups.push(oldHtml);
+    for (const f of cleanups) rmSync(f, { force: true });
   }
 }
 

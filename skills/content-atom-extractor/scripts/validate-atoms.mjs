@@ -17,8 +17,8 @@ const SECRET_RULES = [
   { kind: "private key block", re: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/ },
   { kind: "API token", re: /\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/ },
   { kind: "JWT or bearer token", re: /(?:\bBearer\s+[A-Za-z0-9._~+/-]{16,}|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)/ },
-  { kind: "URL with embedded credentials", re: /https?:\/\/[^\s/@?#]+:[^\s/@?#]+@[^\s<>\[\]"'`)]+/i },
-  { kind: "URL with secret query parameter", re: /https?:\/\/[^\s<>\[\]"'`)]*[?&#;](?:(?:access|id|refresh|auth|share|session|csrf|oauth|client|api|private|signing|verify|reset|magic)[_-]?)?(?:token|apikey|key|secret|sig|signature|password|passwd|pwd|jwt|bearer|x-amz-signature|x-amz-security-token|x-amz-credential)=[^&#;\s]+/i },
+  { kind: "URI with embedded credentials", re: /[a-z][a-z0-9+.-]*:\/\/[^\s/@?#]+(?::[^\s/@?#]*)?@[^\s<>\[\]"'`)]+/i },
+  { kind: "URI with secret query parameter", re: /[a-z][a-z0-9+.-]*:\/\/[^\s<>\[\]"'`)]*[?&#;](?:(?:access|id|refresh|auth|share|session|csrf|oauth|client|api|private|signing|verify|reset|magic)[_-]?)?(?:token|apikey|key|secret|sig|signature|password|passwd|pwd|jwt|bearer|x-amz-signature|x-amz-security-token|x-amz-credential)=[^&#;\s]+/i },
   { kind: "inline credential assignment", re: /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|password|passwd)\s*[:=]\s*["']?[A-Za-z0-9_/+=-]{12,}["']?/i },
 ];
 
@@ -126,9 +126,10 @@ export function validateAtom(text) {
   if (!fm) return { ok: false, problems: ["no frontmatter block"], score: null };
   for (const f of FIELDS) if (!fm[f]) problems.push("frontmatter is missing " + f);
   if (fm.type && fm.type !== "atom") problems.push("type must be atom");
-  if (fm.subtype && !SUBTYPES.has(fm.subtype)) problems.push("unknown subtype " + fm.subtype);
-  if (fm.atom_type && !TYPES.has(fm.atom_type)) problems.push("unknown atom_type " + fm.atom_type);
-  if (fm.source_type && !SOURCE_TYPES.has(fm.source_type)) problems.push("unknown source_type " + fm.source_type);
+  const safeLabel = (val) => (findSecretIssues(val).length > 0 || String(val).length > 48 ? "(value redacted)" : val);
+  if (fm.subtype && !SUBTYPES.has(fm.subtype)) problems.push("unknown subtype " + safeLabel(fm.subtype));
+  if (fm.atom_type && !TYPES.has(fm.atom_type)) problems.push("unknown atom_type " + safeLabel(fm.atom_type));
+  if (fm.source_type && !SOURCE_TYPES.has(fm.source_type)) problems.push("unknown source_type " + safeLabel(fm.source_type));
   if (fm.sensitivity && !SENSITIVITY.has(fm.sensitivity)) problems.push("sensitivity must be public, needs-review or private");
   for (const s of findSecretIssues(normalized)) problems.push(s);
   const score = Number(fm.score);

@@ -213,5 +213,16 @@ describe("report-quality-gate loop-2 hardening", () => {
     });
     expect(brokenBody.unconfirmed.length).toBe(1);
     expect(status("https://github.com/acme/todo")).toBe("ok");
+    // Pass 2 review-fix: /placeholder/article blocks, //token@host is redacted in warnings, JS SPA is not flagged unconfirmed
+    expect(status("https://realsite.org/placeholder/article")).toBe("broken");
+    const protoTok = await gate("- Read the article at //SECRET_PROTO_77@example.org/post");
+    expect(protoTok.pass).toBe(false);
+    expect(JSON.stringify(protoTok)).not.toContain("SECRET_PROTO_77");
+    const spa = await gate("See https://realsite.org/app", {
+      live: true,
+      lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+      fetchImpl: async () => new Response("<html><head><script>var x=1</script></head><body><div id=root></div></body></html>", { status: 200 }),
+    });
+    expect(spa.unconfirmed).toEqual([]);
   });
 });

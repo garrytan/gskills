@@ -45,18 +45,42 @@ export function buildPrompt(task, artifact, dims, bar) {
 }
 
 function extractJsonObject(text) {
-  let s = String(text ?? "").trim();
-  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
-  if (fence) s = fence[1].trim();
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return { found: null, sawBrace: false };
+  // 1. Try whole reply directly before touching any markdown fences (feedback strings may quote code fences)
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { found: parsed, sawBrace: true };
+    } catch {}
+  }
+  // 2. Try single outer fence wrapping the whole reply
+  const wholeFence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  if (wholeFence) {
+    const inner = wholeFence[1].trim();
+    try {
+      const parsed = JSON.parse(inner);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { found: parsed, sawBrace: true };
+    } catch {
+      return { found: null, sawBrace: inner.includes("{") };
+    }
+  }
+  // 3. Scan reply ignoring non-JSON code fences; fail closed if multiple verdict objects appear
+  const cleaned = trimmed.replace(/```([a-z0-9_-]*)\s*\n([\s\S]*?)\n?```/gi, (_full, lang, body) => {
+    const l = String(lang || "").toLowerCase();
+    return l === "" || l === "json" ? body : "";
+  });
   let searchFrom = 0;
   let sawBrace = false;
-  while (searchFrom < s.length) {
-    const start = s.indexOf("{", searchFrom);
-    if (start < 0) return { found: null, sawBrace };
+  const verdictObjects = [];
+  const otherObjects = [];
+  while (searchFrom < cleaned.length) {
+    const start = cleaned.indexOf("{", searchFrom);
+    if (start < 0) break;
     sawBrace = true;
     let depth = 0, inStr = false, esc = false, matched = false;
-    for (let i = start; i < s.length; i++) {
-      const ch = s[i];
+    for (let i = start; i < cleaned.length; i++) {
+      const ch = cleaned[i];
       if (inStr) {
         if (esc) esc = false;
         else if (ch === "\\") esc = true;
@@ -70,21 +94,30 @@ function extractJsonObject(text) {
         if (depth === 0) {
           matched = true;
           try {
-            const parsed = JSON.parse(s.slice(start, i + 1));
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { found: parsed, sawBrace };
+            const parsed = JSON.parse(cleaned.slice(start, i + 1));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              if (parsed.scores && typeof parsed.scores === "object") verdictObjects.push(parsed);
+              else otherObjects.push(parsed);
+              searchFrom = i + 1;
+              break;
+            }
           } catch {}
           searchFrom = start + 1;
           break;
         }
       }
     }
-    if (!matched) return { found: null, sawBrace };
+    if (!matched) break;
   }
+  if (verdictObjects.length > 1) return { found: null, sawBrace: true, ambiguous: true };
+  if (verdictObjects.length === 1) return { found: verdictObjects[0], sawBrace: true };
+  if (otherObjects.length === 1) return { found: otherObjects[0], sawBrace: true };
   return { found: null, sawBrace };
 }
 
 export function parseVerdict(text, dims) {
-  const { found: v, sawBrace } = extractJsonObject(text);
+  const { found: v, sawBrace, ambiguous } = extractJsonObject(text);
+  if (ambiguous) return { ok: false, error: "ambiguous reply: multiple verdict JSON objects found" };
   if (!v) return { ok: false, error: sawBrace ? "malformed JSON in the reply" : "no JSON in the reply" };
   const scores = {};
   for (const d of dims) {

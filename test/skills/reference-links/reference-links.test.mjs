@@ -141,6 +141,13 @@ describe("reference-links file-links", () => {
       expect(pushOnly.ok).toBe(false);
       const mismatchExplicit = await verifiedFileLinks({ repo: r2, files: ["a.md"], remote: "origin", webUrl: "https://github.com/myfork/notes" });
       expect(mismatchExplicit.ok).toBe(false);
+      // Pass 2 review-fix: split fetch/push remote rejects upstream URL claim too; partial-clone filter works via git config
+      const splitUpstream = await verifiedFileLinks({ repo: r2, files: ["a.md"], webUrl: "https://github.com/upstream/notes" });
+      expect(splitUpstream.ok).toBe(false);
+      execFileSync("git", ["-C", r2, "config", "--unset", "remote.origin.pushurl"]);
+      execFileSync("git", ["-C", r2, "config", "remote.origin.partialclonefilter", "blob:none"]);
+      const partialOk = await verifiedFileLinks({ repo: r2, files: ["a.md"], webUrl: "https://github.com/upstream/notes" });
+      expect(partialOk.ok).toBe(true);
     } finally {
       rmSync(d2, { recursive: true, force: true });
     }

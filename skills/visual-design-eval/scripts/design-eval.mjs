@@ -209,7 +209,77 @@ function interleave(arrays, limit = 12) {
   return out;
 }
 
-export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = false, noSandbox = false, keepImageCopy = false } = {}) {
+function assertStaticLocalHtml(entryFile) {
+  const rootDir = realpathSync(dirname(resolve(entryFile)));
+  const visited = new Set();
+  const scanFile = (filePath, kind) => {
+    const real = realpathSync(filePath);
+    if (real !== rootDir && !real.startsWith(rootDir + sep)) {
+      throw new Error("--no-sandbox refuses local asset escaping HTML folder: " + filePath);
+    }
+    if (visited.has(real)) return;
+    visited.add(real);
+    const src = readFileSync(real, "utf8");
+    const remoteRef = /(?:https?:|wss?:|ftp:|file:)\/\//i;
+    if (kind === "html") {
+      if (/<script\b/i.test(src) || /\bon[a-z]+\s*=/i.test(src) || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(src) || /<(?:base|iframe|frame|object|embed|applet)\b/i.test(src)) {
+        throw new Error("--no-sandbox refuses local HTML with scripts, event handlers, redirects, or embedded frames; run with the browser sandbox enabled");
+      }
+      const attrRe = /\b(?:src|srcset|data|poster|codebase|background|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+      let m;
+      while ((m = attrRe.exec(src))) {
+        const val = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+        if (!val || /^data:/i.test(val)) continue;
+        if (remoteRef.test(val) || /^\/\//.test(val)) {
+          throw new Error("--no-sandbox refuses local HTML referencing remote URLs; run with the browser sandbox enabled");
+        }
+      }
+      const linkRe = /<link\b([^>]*)>/gi;
+      while ((m = linkRe.exec(src))) {
+        const hrefM = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[1]);
+        if (!hrefM) continue;
+        const val = (hrefM[1] ?? hrefM[2] ?? hrefM[3] ?? "").trim();
+        if (!val || /^data:/i.test(val)) continue;
+        if (remoteRef.test(val) || /^\/\//.test(val)) {
+          throw new Error("--no-sandbox refuses local HTML referencing remote stylesheets or links; run with the browser sandbox enabled");
+        }
+        const dep = resolve(dirname(real), val.split(/[?#]/)[0]);
+        if (existsSync(dep) && statSync(dep).isFile()) scanFile(dep, "css");
+      }
+      const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+      while ((m = styleRe.exec(src))) scanCssText(m[1], dirname(real));
+      const inlineStyleRe = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+      while ((m = inlineStyleRe.exec(src))) scanCssText(m[1] ?? m[2] ?? "", dirname(real));
+    } else {
+      scanCssText(src, dirname(real));
+    }
+  };
+  const scanCssText = (css, baseDir) => {
+    const remoteRef = /(?:https?:|wss?:|ftp:|file:)\/\//i;
+    const urlRe = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)/gi;
+    let m;
+    while ((m = urlRe.exec(css))) {
+      const val = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+      if (!val || /^data:/i.test(val)) continue;
+      if (remoteRef.test(val) || /^\/\//.test(val)) {
+        throw new Error("--no-sandbox refuses local CSS referencing remote URLs; run with the browser sandbox enabled");
+      }
+    }
+    const impRe = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s;)]+))/gi;
+    while ((m = impRe.exec(css))) {
+      const val = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+      if (!val) continue;
+      if (remoteRef.test(val) || /^\/\//.test(val)) {
+        throw new Error("--no-sandbox refuses local CSS @import of remote URLs; run with the browser sandbox enabled");
+      }
+      const dep = resolve(baseDir, val.split(/[?#]/)[0]);
+      if (existsSync(dep) && statSync(dep).isFile()) scanFile(dep, "css");
+    }
+  };
+  scanFile(entryFile, "html");
+}
+
+export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = false, noSandbox = false, keepImageCopy = false, excludeDirs = [] } = {}) {
   const isUrl = /^https?:\/\//i.test(input);
   if (isUrl && noSandbox) {
     throw new Error("--no-sandbox is restricted to trusted local HTML files, never external URLs");
@@ -267,10 +337,15 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
       return real;
     };
     const pngs = [];
+    const excludedReals = new Set(excludeDirs.map((x) => { try { return realpathSync(x); } catch { return resolve(x); } }));
+    const isExcluded = (p) => {
+      for (const ex of excludedReals) if (p === ex || p.startsWith(ex + sep)) return true;
+      return false;
+    };
     const visitedDirs = new Set();
     const seenFiles = new Set();
     const walk = (d) => {
-      if (visitedDirs.has(d)) return;
+      if (visitedDirs.has(d) || isExcluded(d)) return;
       visitedDirs.add(d);
       for (const entry of readdirSync(d, { withFileTypes: true }).sort((a, b) => pageNumFromFile(a.name, 0) - pageNumFromFile(b.name, 0) || a.name.localeCompare(b.name))) {
         const full = join(d, entry.name);
@@ -317,11 +392,7 @@ export async function rasterize(input, dir, { run = defaultRun, shoot, mobile = 
   }
   if (ext === ".html" || ext === ".htm" || isUrl) {
     if (noSandbox && !isUrl) {
-      const htmlSrc = readFileSync(input, "utf8");
-      const activeRemote = /<script\b[^>]*\bsrc\s*=|<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b|(?:\b(?:src|srcset|data|poster|codebase|background)\s*=\s*["']?|url\(\s*["']?|@import\s+(?:url\()?\s*["']?)(?:https?:|wss?:|ftp:)?\/\/|\bhttps?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|\[)|<script\b[^>]*>[\s\S]*?(?:https?:\/\/|location\b|fetch\s*\(|XMLHttpRequest|WebSocket|EventSource|import\s*\()/i;
-      if (activeRemote.test(htmlSrc)) {
-        throw new Error("--no-sandbox refuses local HTML with external scripts, remote asset URLs, or navigation; run with the browser sandbox enabled or remove remote references");
-      }
+      assertStaticLocalHtml(input);
     }
     let shootFn = shoot;
     if (!shootFn) {
@@ -375,7 +446,19 @@ export async function designEval(inputs, { goal, gradesFile, keep, mobile = fals
     if (/^https?:\/\//i.test(input) && hasSecretUrlParam(input)) throw new Error("the page address carries a secret or token parameter; remove credentials before rendering");
     if (/^https?:\/\//i.test(input) && noSandbox) throw new Error("--no-sandbox is restricted to trusted local HTML files, never external URLs");
   }
-  if (keep) mkdirSync(resolve(keep), { recursive: true });
+  if (keep) {
+    const keepAbs = resolve(keep);
+    for (const input of inputs) {
+      if (!/^https?:\/\//i.test(input) && existsSync(input) && statSync(input).isDirectory()) {
+        const inReal = realpathSync(input);
+        const keepCheck = existsSync(keepAbs) ? realpathSync(keepAbs) : keepAbs;
+        if (keepCheck === inReal || keepCheck.startsWith(inReal + sep)) {
+          throw new Error("--keep folder must not be inside an input directory (" + input + ")");
+        }
+      }
+    }
+    mkdirSync(keepAbs, { recursive: true });
+  }
   const keepDir = Boolean(keep || renderOnly);
   const dir = keep ? mkdtempSync(join(resolve(keep), "run-")) : mkdtempSync(join(tmpdir(), "design-eval-"));
   try {
@@ -384,7 +467,7 @@ export async function designEval(inputs, { goal, gradesFile, keep, mobile = fals
       if (!/^https?:\/\//i.test(input) && !existsSync(input)) throw new Error("not found: " + input);
       const sub = join(dir, String(i + 1));
       mkdirSync(sub, { recursive: true });
-      const r = await rasterize(input, sub, { run, shoot, mobile, noSandbox, keepImageCopy: keepDir });
+      const r = await rasterize(input, sub, { run, shoot, mobile, noSandbox, keepImageCopy: keepDir, excludeDirs: keep ? [resolve(keep), dir] : [dir] });
       if (r.invalidImage) {
         return { ok: false, error: "unsupported image type: " + r.invalidImage + " (export .pptx/.key/.docx to PDF first, or pass PNG, JPEG, GIF or WebP)" };
       }

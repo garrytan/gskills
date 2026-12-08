@@ -291,6 +291,13 @@ describe("content-atom-extractor loop-2 hardening", () => {
       expect(r.ok).toBe(false);
       expect(r.failed[0].file).toBe("_extraction-run.md");
       expect(JSON.stringify(r)).not.toContain(fakeTok);
+      // Pass 2 review-fix: non-HTTP service URI passwords blocked; secret in subtype is redacted in diagnostics
+      const pgAtom = validateAtom(atom({ quote: "> Connect via postgres://admin:dbpass99@db.example.org:5432/app" }));
+      expect(pgAtom.ok).toBe(false);
+      expect(JSON.stringify(pgAtom)).not.toContain("dbpass99");
+      const subtypeTok = validateAtom(atom().replace("type: atom", "type: atom\nsubtype: " + fakeTok));
+      expect(subtypeTok.ok).toBe(false);
+      expect(JSON.stringify(subtypeTok)).not.toContain(fakeTok);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

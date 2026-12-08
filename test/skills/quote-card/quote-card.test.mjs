@@ -171,5 +171,19 @@ describe("quote-card: loop-2 hardening (foreign PNG guard, overlapping highlight
     });
     expect(raceRes.ok).toBe(false);
     expect(readFileSync(racePng, "utf8")).toBe("concurrent-foreign-png");
+    // Pass 2 review-fix: existing owned card concurrently replaced during re-render is preserved intact
+    const ownedRacePng = join(dir, "owned-race.png");
+    const initOwned = await render(SPEC, ownedRacePng, { measure, shoot: async (_h, o) => { writeFileSync(o, "v1"); return { ok: true, path: o }; } });
+    expect(initOwned.ok).toBe(true);
+    const raceExisting = await render(SPEC, ownedRacePng, {
+      measure,
+      shoot: async (_h, o) => {
+        writeFileSync(ownedRacePng, "concurrent-other-writer");
+        writeFileSync(o, "v2");
+        return { ok: true, path: o };
+      },
+    });
+    expect(raceExisting.ok).toBe(false);
+    expect(readFileSync(ownedRacePng, "utf8")).toBe("concurrent-other-writer");
   });
 });

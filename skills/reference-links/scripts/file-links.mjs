@@ -99,24 +99,43 @@ export async function verifiedFileLinks({ repo, files, webUrl, remote: remoteNam
   let baseUrl = null;
   let targetRemote = remoteName || "origin";
 
+  // Read fetch and push URLs directly from git config (unaffected by partial-clone display tags like [blob:none])
+  const fetchUrlByRemote = new Map();
+  const pushUrlByRemote = new Map();
+  const cfgFetch = await git(["config", "--get-regexp", "^remote\\..*\\.url$"]);
+  if (cfgFetch.code === 0) {
+    for (const line of cfgFetch.stdout.split("\n")) {
+      const m = /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim());
+      if (m) fetchUrlByRemote.set(m[1], m[2].trim());
+    }
+  }
+  const cfgPush = await git(["config", "--get-regexp", "^remote\\..*\\.pushurl$"]);
+  if (cfgPush.code === 0) {
+    for (const line of cfgPush.stdout.split("\n")) {
+      const m = /^remote\.(.+)\.pushurl\s+(.+)$/.exec(line.trim());
+      if (m) pushUrlByRemote.set(m[1], m[2].trim());
+    }
+  }
+  const isSplitRemote = (name) => {
+    const pUrl = pushUrlByRemote.get(name);
+    if (!pUrl) return false;
+    const fUrl = fetchUrlByRemote.get(name) || "";
+    const nf = normalizeWebBase(fUrl, { allowArbitraryScpHost: true });
+    const np = normalizeWebBase(pUrl, { allowArbitraryScpHost: true });
+    if (nf && np) return nf.toLowerCase() !== np.toLowerCase();
+    return pUrl !== fUrl;
+  };
+
   if (webUrl !== undefined) {
     const clean = checkRemoteClean(webUrl, { requireHttp: true, rejectUserinfo: true });
     if (!clean.ok) return clean;
     baseUrl = normalizeWebBase(webUrl);
     if (!baseUrl) return { ok: false, error: "--web-url is not a valid repository address" };
-    // Match strictly against remote fetch URLs (tracking branches come from fetch, never push-only URLs)
-    const remotesOut = await git(["remote", "-v"]);
     let matchedRemote = null;
-    const fetchUrlByRemote = new Map();
-    if (remotesOut.code === 0) {
-      for (const line of remotesOut.stdout.split("\n")) {
-        const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
-        if (!m) continue;
-        fetchUrlByRemote.set(m[1], m[2]);
-        const norm = normalizeWebBase(m[2], { allowArbitraryScpHost: true });
-        if (!matchedRemote && norm && norm.toLowerCase() === baseUrl.toLowerCase()) {
-          matchedRemote = m[1];
-        }
+    for (const [name, url] of fetchUrlByRemote.entries()) {
+      const norm = normalizeWebBase(url, { allowArbitraryScpHost: true });
+      if (!matchedRemote && norm && norm.toLowerCase() === baseUrl.toLowerCase()) {
+        matchedRemote = name;
       }
     }
     if (remoteName) {
@@ -133,16 +152,20 @@ export async function verifiedFileLinks({ repo, files, webUrl, remote: remoteNam
       return { ok: false, unpushed: true, error: "no configured git remote fetch URL matches --web-url; pass --remote <name> explicitly for SSH host aliases or local remotes" };
     }
   } else {
-    const remote = await git(["config", "--get", "remote." + targetRemote + ".url"]);
-    if (remote.code !== 0 || !remote.stdout.trim()) {
+    const remoteUrl = fetchUrlByRemote.get(targetRemote);
+    if (!remoteUrl) {
       return { ok: false, error: "no " + targetRemote + " remote configured; pass --web-url <https://host/owner/repo>" };
     }
-    const clean = checkRemoteClean(remote.stdout, { requireHttp: false, rejectUserinfo: false });
+    const clean = checkRemoteClean(remoteUrl, { requireHttp: false, rejectUserinfo: false });
     if (!clean.ok) return clean;
-    baseUrl = normalizeWebBase(remote.stdout);
+    baseUrl = normalizeWebBase(remoteUrl);
     if (!baseUrl) {
       return { ok: false, error: "cannot derive a verified web URL from " + targetRemote + " (unrecognized SSH host alias or local path); pass --web-url <https://host/owner/repo>" };
     }
+  }
+
+  if (isSplitRemote(targetRemote)) {
+    return { ok: false, unpushed: true, error: "remote " + targetRemote + " uses a different pushurl than its fetch URL; split fetch/push remotes cannot verify containment via local tracking refs alone" };
   }
 
   const head = await git(["rev-parse", "HEAD"]);

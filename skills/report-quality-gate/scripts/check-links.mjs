@@ -6,7 +6,7 @@ const URL_RE = /https?:\/\/(?:\[[0-9a-fA-F:]+\]|[^\s<>\[\]"'\x60|])+/g;
 const SLACK_LINK_RE = /<(https?:\/\/[^|>\s]+)\|[^>\n]+>/g;
 const PRIVATE_HOST = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1?\]?$|\[?::ffff:|\[?f[cd][0-9a-f]{2}:|\[?fe80:)|\.(?:local|internal|lan|corp)$/i;
 const RESERVED_HOSTS = /^(?:(?:[a-z0-9-]+\.)*example\.(?:com|org|net)|localhost|127\.(?:\d{1,3}\.){2}\d{1,3}|0\.0\.0\.0|(?:[a-z0-9-]+\.)+(?:test|invalid|example|localhost))$/i;
-const PLACEHOLDER_PATH = /(?:^|\/)(?:(?:todo|tbd)[-_](?:find|add|link|url|here)|xxx+|placeholder(?:$|\/|[-_](?:find|add|link|url|here))|insert[-_]?link|link[-_]?here)(?:$|\/|[-_])/i;
+const PLACEHOLDER_PATH = /(?:^|\/)(?:(?:todo|tbd|placeholder)(?:[-_](?:find|add|link|url|here))+|xxx+|placeholder|insert[-_]?link|link[-_]?here)(?:$|\/)/i;
 const SOCIAL = /^(?:x\.com|twitter\.com|instagram\.com|threads\.net|tiktok\.com|bsky\.app|linkedin\.com|facebook\.com|mastodon\.social|medium\.com|reddit\.com)$/i;
 const SHORTENERS = /^(?:bit\.ly|tinyurl\.com|t\.co|ow\.ly|buff\.ly|goo\.gl|is\.gd|lnkd\.in|amzn\.to|rb\.gy|cutt\.ly|shorturl\.at|dub\.sh)$/i;
 const PLACEHOLDER_ONLY = /^(?:todo|tbd|xxx+|placeholder|link|url|#)?$/i;
@@ -329,7 +329,7 @@ export function missingLinks(text) {
   }
   const scrubWarningText = (s) => {
     let out = String(s);
-    out = out.replace(/\b(?:https?:\/\/|\/\/|www\.)[^\s<>\[\]"'`)|]+/gi, (tok) => redactRawUrl(tok, { forceDiscardQuery: true }));
+    out = out.replace(/(?:[a-z][a-z0-9+.-]*:\/\/|(?<![a-z0-9:])\/\/|\bwww\.)[^\s<>\[\]"'`)|]+/gi, (tok) => redactRawUrl(tok, { forceDiscardQuery: true }));
     out = out.replace(/\b[^\s:/?#]+:[^\s/@?#]+@[^\s<>\[\]"'`)|]+/g, "REDACTED@host");
     out = out.replace(/([?&#;])([^=?&#;\s]+)=([^&#;\s]*)/g, (m, sep, key) => {
       let decoded = key;
@@ -437,7 +437,7 @@ async function guardedLiveCheck(startUrl, { allowProfiles, allowHomes, allowUrls
       return { kind: "unconfirmed", why: signal.aborted || err?.name === "TimeoutError" || err?.name === "AbortError" ? "timed out reading response body" : "could not read response body: " + String(err?.message || err) };
     }
     const block = detectBlock({ status: resp.status, body });
-    if (block) return { kind: "unconfirmed", why: block.detail };
+    if (block && block.reason !== "no-readable-text") return { kind: "unconfirmed", why: block.detail };
     if (!resp.ok) return { kind: "unconfirmed", why: "HTTP " + resp.status };
     return { kind: "ok", url: current.href };
   }
