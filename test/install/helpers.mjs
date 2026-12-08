@@ -38,8 +38,8 @@ export function makeSource(root, skillsFixture = 'skills-v1', { name = skillsFix
   return src;
 }
 
-const FILTERED_HOST_BINS = new Set(['grok', 'muse']);
-export const ALL_HARNESS_BINS = ['claude', 'codex', 'grok', 'muse', 'openclaw'];
+const FILTERED_HOST_BINS = new Set(['grok', 'muse', 'hermes']);
+export const ALL_HARNESS_BINS = ['claude', 'codex', 'hermes', 'grok', 'muse', 'openclaw'];
 const _shadowDirs = new Map();
 
 // Filters harness CLI binaries off PATH so tests never detect or touch a host
@@ -142,7 +142,7 @@ export function snapshot(dir, { skip = [] } = {}) {
 export function configSnapshot(env) {
   const h = env.HOME;
   const out = {};
-  for (const p of ['.gskills', '.bun/bin', '.claude/settings.json', '.claude/plugins', '.claude/CLAUDE.md', '.claude/skills', '.codex/hooks.json', '.codex/config.toml', '.codex/AGENTS.md', '.agents']) {
+  for (const p of ['.gskills', '.bun/bin', '.claude/settings.json', '.claude/plugins', '.claude/CLAUDE.md', '.claude/skills', '.codex/hooks.json', '.codex/config.toml', '.codex/AGENTS.md', '.hermes/config.yaml', '.hermes/shell-hooks-allowlist.json', '.agents']) {
     const full = path.join(h, p);
     if (!fs.existsSync(full)) continue;
     if (fs.statSync(full).isDirectory()) for (const [k, v] of Object.entries(snapshot(full, { skip: ['/journal/', 'install-journal.json', 'upgrade-diffs', 'traces'] }))) out[p + '/' + k] = v;

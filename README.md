@@ -2,9 +2,9 @@
 
 gskills is a curated catalog of **129 standard `SKILL.md` skills** that works with **any AI agent** — **83 standalone skills** (67 with no GBrain dependency and 16 brain-optional) with zero database or extra backend, and **46 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
 
-- **One-command installer:** **Claude Code**, **Codex**, **Grok Build**, **Muse Code**, and **OpenClaw**.
+- **One-command installer:** **Claude Code**, **Codex**, **Hermes Agent**, **Grok Build**, **Muse Code**, and **OpenClaw**.
 - **Native git Skill Pack import:** **[QM](https://github.com/yc-software/qm)** (multiplayer agent harness for teams).
-- **Any other Agent Skills-compatible agent:** **Cursor**, **Windsurf**, **Cline**, **Goose**, **Hermes**, **Pi**, custom agents, or local-LLM harnesses — load `~/gskills/skills` directly or embed local per-turn routing via [`@gskills/core`](packages/core/README.md).
+- **Any other Agent Skills-compatible agent:** **Cursor**, **Windsurf**, **Cline**, **Goose**, **Pi**, custom agents, or local-LLM harnesses — load `~/gskills/skills` directly or embed local per-turn routing via [`@gskills/core`](packages/core/README.md).
 
 Skills are grouped into named **sets** in [sets.json](sets.json), and on hook-routed harnesses at [levels](#levels) 1–3 a couple of short always-on habits (**pins**) stay active on every turn so the agent checks live state and breaks tool retry loops. Most skills come from Garry Tan's personal AI agent, rewritten to work for anyone, and a few are copied unchanged from GBrain.
 
@@ -15,11 +15,12 @@ For installer harnesses, clone once (`git clone https://github.com/garrytan/gski
 | Agent / Harness | Quick setup | What you get |
 |---|---|---|
 | **Claude Code** / **Codex** | `~/gskills/install.mjs --yes` *(or `--harness claude-code` / `--harness codex`)* | **Level 0–3:** local per-turn skill routing, pinned habits, and enforced MCP guard lock (approve hooks via `/hooks` in Codex) |
+| **Hermes Agent** | `~/gskills/install.mjs --yes --harness hermes` *(supports `--hermes-profile`, `--no-hooks`, `--config-plan`)* | **Level 0–3:** lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks, `gskills follow`, and clean GBrain split coexistence *(see [Hermes Agent](docs/hermes.md))* |
 | **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | **Level 0:** native local `gsk` plugin (`0` collisions when co-installed with Claude Code) |
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse` *(add `--set <name>` to stay under Muse's 32 KB `skills_catalog` cap)* | **Level 0:** native local `gsk` plugin *(see [Muse Code](#muse-code))* |
 | **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` by default (never overwrites host skills; levels 1–3 via GBrain's OpenClaw resolver — see [OpenClaw](#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | **Admin UI → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm) for helper-script limits)* |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Hermes, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (83 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (83 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
 
 ## Install
 
@@ -34,20 +35,21 @@ Or target specific harnesses explicitly:
 ```bash
 ~/gskills/install.mjs --yes --harness claude-code
 ~/gskills/install.mjs --yes --harness codex
+~/gskills/install.mjs --yes --harness hermes
 ~/gskills/install.mjs --yes --harness grok
 ~/gskills/install.mjs --yes --harness muse
-~/gskills/install.mjs --yes --harness claude-code,codex,grok,muse
+~/gskills/install.mjs --yes --harness claude-code,codex,hermes,grok,muse
 ```
 
 **What you need (installer harnesses):**
 
-- One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
+- One or more supported harnesses on your `PATH`: Claude Code (`claude`), Codex (`codex`), Hermes Agent (`hermes`, tested `>=2026.8.3`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`; run `muse --version` once online before installing). For the enforced MCP guard lock: Claude Code **2.1.332+** or Codex **0.172.0+** (older versions stay reminder-only).
 - [Bun](https://bun.sh), [Node.js](https://nodejs.org) 20.11 or newer (for skill helper scripts), and Git.
 - Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer if you also want the 46 brain-required skills on Claude Code or Codex.
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs all **83 standalone skills** (67 `brain_mode: "none"` + 16 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code and Codex (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 83—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 46 brain-required skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs all **83 standalone skills** (67 `brain_mode: "none"` + 16 `brain_mode: "optional"`) across every set and builds a local offline skill index for Claude Code, Codex, and Hermes Agent (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 83—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 46 brain-required skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
@@ -100,7 +102,7 @@ On a host that already has hundreds of skills, the resolver suggests a gskills s
 
 ### Any other agent
 
-Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so it works in **Cursor**, **Windsurf**, **Cline**, **Goose**, **Hermes**, **Pi**, custom agents, or local-LLM harnesses:
+Every skill in [`skills/`](skills/) follows the standard `SKILL.md` layout, so it works in **Cursor**, **Windsurf**, **Cline**, **Goose**, **Pi**, custom agents, or local-LLM harnesses:
 
 - **Load directly or symlink** (pin a release tag or commit with `git -C ~/gskills checkout --detach <commit>` if you want a frozen copy):
   ```bash

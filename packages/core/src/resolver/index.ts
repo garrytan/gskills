@@ -7,7 +7,7 @@ export { readDeclaredJobs, type DeclaredJob } from './declared-jobs.js';
 export * from '../host.js';
 export type { SourceRead } from './sources.js';
 export { ResolverError, type ResolverErrorCode } from './errors.js';
-export { HARNESSES, BLOCK_TOKEN_CAP } from './block.js';
+export { HARNESSES, BLOCK_TOKEN_CAP, LOAD_LINES, loadLine } from './block.js';
 import type { HostRuntimeData } from '../host.js';
 import { gcSessionsAsync, resetSession, sessionKey } from './session.js';
 

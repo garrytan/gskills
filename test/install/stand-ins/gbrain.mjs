@@ -20,7 +20,9 @@ function set(doc, key, value) {
   return doc;
 }
 const CODEX_DIRS = 'skills.resolver.per_harness.codex.dirs';
-const catalogOf = (h) => (h === 'codex' ? 'codex-user' : 'claude-code-plugins');
+const HERMES_DIRS = 'skills.resolver.per_harness.hermes.dirs';
+const DIR_KEYS = new Set([CODEX_DIRS, HERMES_DIRS]);
+const catalogOf = (h) => (h === 'codex' ? 'codex-user' : h === 'hermes' ? 'hermes-user' : 'claude-code-plugins');
 
 function names(root) {
   const out = [];
@@ -46,23 +48,71 @@ else if (args[0] === 'config' && args[1] === 'get') {
   if (v === undefined) { process.stderr.write('Config key not found: ' + args[2] + '\n'); process.exit(1); }
   console.log(JSON.stringify(v));
 } else if (args[0] === 'config' && args[1] === 'set') {
-  write(configFile, set(config(), args[2], args[2] === CODEX_DIRS ? args[3].split(',').filter(Boolean) : args[3]));
+  write(configFile, set(config(), args[2], DIR_KEYS.has(args[2]) ? args[3].split(',').filter(Boolean) : args[3]));
 } else if (args[0] === 'config' && args[1] === 'unset') {
   write(configFile, set(config(), args[2], undefined));
-} else if (args[0] === 'setup' && args.includes('--skills-index-only')) {
+} else if (args[0] === 'setup') {
   if (process.env.FAKE_GBRAIN_FAIL === 'setup') { process.stderr.write('stand-in: setup failed\n'); process.exit(1); }
   const h = args[1];
+  const indexOnly = args.includes('--skills-index-only');
+  if (!indexOnly && args.includes('--skill-loading')) {
+    const doc = config();
+    set(doc, 'skills.resolver.enabled', true);
+    const cur = get(doc, 'skills.resolver.harnesses');
+    const next = Array.isArray(cur) ? [...new Set([...cur, h])] : [h];
+    set(doc, 'skills.resolver.harnesses', next);
+    write(configFile, doc);
+  }
   let skills; let source;
-  if (h === 'codex') {
-    const dirs = get(config(), CODEX_DIRS) ?? [];
+  if (h === 'codex' || h === 'hermes') {
+    const dirKey = h === 'hermes' ? HERMES_DIRS : CODEX_DIRS;
+    const dirs = get(config(), dirKey) ?? [];
     skills = dirs.flatMap((d) => names(d));
     source = { kind: 'dir', dirs };
+    if (h === 'hermes' && !indexOnly) {
+      const hHome = process.env.HERMES_HOME || path.join(process.env.HOME, '.hermes');
+      const cfgPath = path.join(hHome, 'config.yaml');
+      fs.mkdirSync(hHome, { recursive: true });
+      const prev = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, 'utf8') : '';
+      const stripped = prev.replace(/# gbrain:turn-rule:begin[\s\S]*?# gbrain:turn-rule:end\n?/g, '');
+      if (/^hooks\s*:/m.test(stripped)) {
+        process.stderr.write('config.yaml already has a top-level hooks: key outside gbrain markers\n');
+        process.exit(1);
+      }
+      const block = '# gbrain:turn-rule:begin\nhooks:\n  pre_llm_call:\n    - command: "gbrain skills resolve --harness hermes"\n# gbrain:turn-rule:end\n';
+      fs.writeFileSync(cfgPath, (stripped && !stripped.endsWith('\n') ? stripped + '\n' : stripped) + block);
+    }
   } else {
     const ip = read(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME, '.claude'), 'plugins', 'installed_plugins.json'), { plugins: {} });
     skills = Object.entries(ip.plugins).flatMap(([id, list]) => names(path.join(list[0].installPath, 'skills')).map((s) => ({ ...s, id: id.split('@')[0] + ':' + s.id })));
     source = { kind: 'claude_plugins' };
   }
   write(path.join(dir, 'skill-index', catalogOf(h), 'receipt.json'), { catalog: { name: catalogOf(h), skill_count: skills.length, source }, skills });
+  if (args.includes('--json')) console.log(JSON.stringify({ skill_resolver: { mode: 'on', status: 'ok', catalog: catalogOf(h), skill_count: skills.length } }));
+} else if (args[0] === 'skills' && args[1] === 'pin') {
+  const sub = args[2];
+  const ci = args.indexOf('--catalog');
+  const catalog = ci >= 0 ? args[ci + 1] : 'claude-code-plugins';
+  const pinsFile = path.join(dir, 'pins-' + catalog + '.json');
+  const pins = read(pinsFile, []);
+  if (sub === 'list') {
+    if (args.includes('--json')) console.log(JSON.stringify({ catalog, pins: pins.map((name) => ({ name })) }));
+    else console.log(pins.join('\n'));
+  } else if (sub === 'add') {
+    const id = args[3];
+    if (id && !pins.includes(id)) { pins.push(id); write(pinsFile, pins); }
+  } else if (sub === 'remove') {
+    const id = args[3];
+    write(pinsFile, pins.filter((x) => x !== id));
+  }
+} else if (args[0] === 'skills' && args[1] === 'index' && args[2] === 'build') {
+  const c = args[args.indexOf('--catalog') + 1];
+  const dirs = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === '--dir' && args[i + 1]) dirs.push(args[i + 1]);
+  const skills = dirs.flatMap((d) => names(d));
+  const source = { kind: 'dir', dirs };
+  write(path.join(dir, 'skill-index', c, 'receipt.json'), { catalog: { name: c, skill_count: skills.length, source }, skills });
+  if (args.includes('--json')) console.log(JSON.stringify({ schema_version: 1, catalog: { catalog: c, skill_count: skills.length, source } }));
 } else if (args[0] === 'skills' && args[1] === 'index' && args[2] === 'status') {
   const c = args[args.indexOf('--catalog') + 1];
   const r = read(path.join(dir, 'skill-index', c, 'receipt.json'), null);

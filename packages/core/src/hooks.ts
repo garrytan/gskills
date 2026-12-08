@@ -15,15 +15,17 @@ import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { writeFileDurable } from './resolver/fsutil.js';
 import { noteActivated } from './dormancy.js';
-import { readHookFields } from './resolver/hook-input.js';
+import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
 import { shellWords } from './util/shell-words.js';
 import { validateCodexHooks } from './util/codex-schema.js';
 export { validateCodexHooks };
 export * from './util/lane-identity.js';
-export { readHookFields };
+export { HOOK_FIELD_CAP, readHookFields };
+export * from './util/hermes-yaml.js';
+export * from './util/hermes-allowlist.js';
 
-type Carrier = 'codex' | 'claude-code';
+type Carrier = 'codex' | 'claude-code' | 'hermes';
 type Item = { type?: string; command?: string; timeout?: number; _gskills?: string };
 type Group = { matcher?: string | null; hooks?: Item[] };
 type Doc = { hooks?: Record<string, Group[]> };
@@ -308,3 +310,81 @@ export function editCodexHooks(hooks: string, config: string, target: HookInstal
 }
 
 export { scanRouterCarriers } from './util/carriers.js';
+
+export const HERMES_POST_TOOL_FIELDS = {
+  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'extra.status', 'extra.result'],
+};
+
+/** Build gskills' canonical shell-hook command string for Hermes (reusing the shared env + bun dialect). */
+export function hermesHookCommand(target: HookInstall, sub: 'pre-llm-call' | 'post-tool-call'): string {
+  return command(target, sub, 'hermes');
+}
+
+export interface HermesPostToolEvent {
+  hookEventName?: string;
+  sessionId?: string;
+  toolName?: string;
+  skillName?: string;
+  status?: string;
+  result?: string;
+}
+
+function isHermesSkillViewError(status?: string, result?: string): boolean {
+  if (status && /^(?:error|failed|denied|blocked)$/i.test(status.trim())) return true;
+  if (!result) return false;
+  const trimmed = result.trim();
+  if (/^(?:error:|skill not found)/i.test(trimmed)) return true;
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (parsed.success === false || parsed.ok === false || parsed.found === false) return true;
+      if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) return true;
+    } catch { /* truncated JSON past HOOK_FIELD_CAP: check leading keys */
+      if (/"success"\s*:\s*false|"error"\s*:\s*"/.test(trimmed)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Record a Hermes skill_view activation in dormancy tracking ONLY when:
+ * - session_id is not Hermes's synthetic 'test-session' doctor dry-run
+ * - tool_name === 'skill_view'
+ * - extra.status and extra.result do not report an error/not-found payload
+ * - skillName is in installedSet (if provided), NOT in shadowSet, and NOT in disabledSet.
+ */
+export async function recordHermesActivation(
+  stateRoot: string,
+  eventOrStream: HermesPostToolEvent | Parameters<typeof readHookFields>[0],
+  opts: {
+    shadowSet?: ReadonlySet<string>;
+    installedSet?: ReadonlySet<string>;
+    disabledSet?: ReadonlySet<string>;
+    now?: Date;
+  } = {},
+): Promise<boolean> {
+  let ev: HermesPostToolEvent;
+  if (eventOrStream && typeof eventOrStream === 'object' && Symbol.asyncIterator in eventOrStream) {
+    const f = (await readHookFields(eventOrStream as Parameters<typeof readHookFields>[0], HERMES_POST_TOOL_FIELDS, HOOK_FIELD_CAP))?.strings;
+    if (!f) return false;
+    ev = {
+      hookEventName: f.hook_event_name,
+      sessionId: f.session_id,
+      toolName: f.tool_name,
+      skillName: f['tool_input.name'],
+      status: f['extra.status'],
+      result: f['extra.result'],
+    };
+  } else {
+    ev = (eventOrStream ?? {}) as HermesPostToolEvent;
+  }
+  if (ev.sessionId === 'test-session') return false;
+  if (ev.toolName !== 'skill_view') return false;
+  const rawName = (ev.skillName ?? '').trim();
+  if (!rawName || !/^[\w.-]+(?::[\w.-]+)?$/.test(rawName)) return false;
+  if (isHermesSkillViewError(ev.status, ev.result)) return false;
+  if (opts.installedSet && !opts.installedSet.has(rawName)) return false;
+  if (opts.shadowSet?.has(rawName)) return false;
+  if (opts.disabledSet?.has(rawName)) return false;
+  return await noteActivated(stateRoot, rawName, 'hermes', opts.now ?? new Date());
+}

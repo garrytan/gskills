@@ -12,11 +12,16 @@ export interface HostPathsData {
   readonly codexHooksFile: string;
   readonly codexManagedHooks?: readonly string[];
   readonly codexConfigFile: string;
+  readonly hermesConfigFile?: string;
+  readonly hermesAllowlistFile?: string;
+  readonly hermesSkillsDir?: string;
+  readonly hermesManagedDirs?: readonly string[];
 }
 
 export interface HostRuntimeData {
   readonly bundledContentHash?: string;
   readonly hostId: string;
+  readonly hermesActivationObservable?: boolean;
   readonly hostVersion: string;
   readonly hostCommit?: string | null;
   readonly rebuildCommandPrefix: readonly string[];

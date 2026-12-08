@@ -25,7 +25,7 @@ const OPENCLAW_BLOCK_TOKEN_TARGET = 148;
 const OPENCLAW_SUMMARY_MAX_CHARS = 72;
 const OPENCLAW_SUMMARY_MIN_CHARS = 16;
 
-const LOAD_LINES: Record<Harness | 'default', string> = {
+export const LOAD_LINES: Record<Harness | 'default', string> = {
   'openclaw': 'Load: read(path); else skills_read({name}) (via dispatch_action if unlisted).',
   'claude-code': 'To use one, load it with the Skill tool (by its id) before acting.',
   'codex': 'To use one, open the SKILL.md at its path and follow it.',
