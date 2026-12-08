@@ -243,6 +243,8 @@ reservation. Plan budgets for both.
 |---|---|
 | `E_EVAL_MANIFEST_MISSING` / `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | Co-located `evals/manifest.json` or task JSON is missing or failed schema validation. |
 | `E_EVAL_HYGIENE` / `E_EVAL_FIXTURE_CAP` / `E_EVAL_EDGE_UNCOVERED` | Symlink, `SKILL.md` fixture, fixture byte-cap breach, or uncovered `RESEARCH.md` `EC-*` edge under `skills/<skill>/evals/`. |
+| `E_EVAL_SKILL_NOT_FOUND` / `E_EVAL_EXISTS` / `E_EVAL_ROUTING_INVALID` | `init` or `check` named a skill with no `skills/<skill>/SKILL.md`, `init` would overwrite existing eval files without `--force`, or a `routing-eval.jsonl` line is not valid JSON. |
+| `E_PRECHECK_ASSERT` | The scaffolded `evals/precheck.mjs` found a failed assertion (exit 1), as opposed to a could-not-run error (`E_PRECHECK_ERROR`, exit 2). |
 | `E_SELFTEST_VACUOUS` | `evals/precheck.mjs` passed a planted-bug mutant (vacuous grader). |
 | `E_PRECHECK_ERROR` | `evals/precheck.mjs` crashed, was killed by a signal, exceeded its process-group timeout, or emitted invalid JSON (parent always synthesizes structured exit-2 JSON with `outcome_state: "incomplete:precheck_error"` and a redacted `trace_path`). |
 | `E_CONTROL_CACHE_CORRUPT` | Cached control-arm receipt failed JSON or SHA-256 content-digest verification and was rejected as corrupt. |
@@ -252,7 +254,7 @@ reservation. Plan budgets for both.
 | `E_ARM_MISMATCH` | A built arm that should hold `--skill` did not install it (for example missing optional set), or an absent arm still contains it. |
 | `E_OUTPUT_CAP` | A session hit its `--max-output-tokens` or `--session-output-cap` budget (`cap_stop`, never early-stopped as a scored fail). |
 | `E_STAGE_OPEN` | Another stage already holds an open reservation on the same ledger item. |
-| `E_CONTROL_CACHE_FORBIDDEN` | Public control-arm cache was requested under `--custody` (custody always disables caching). |
+| `E_CONTROL_CACHE_UNSAFE` | `cache purge` refused a cache path that is not a directory or holds entries that are not control-cache receipts. |
 | `E_CUSTODY_PATH` / `E_CUSTODY_LEDGER` / `E_CUSTODY_TASK_ID` / `E_CUSTODY_MIRROR` / `E_CUSTODY_DOCKER` / `E_CUSTODY_CLEANUP` | Custody boundary, ledger, task-id, mirror, daemon lock, or Docker cleanup violations. |
 | `E_SENDS_OVER` / `E_OVER_BUDGET` / `E_EGRESS_OPEN` | Custody send-cap, spend-cap, or network egress stops. |
 | `E_OUT_USED` / `E_NOT_RESUMABLE` / `E_RUN_CHANGED` / `E_BUSY` / `E_STALE_TAKEOVER` | Out-folder, resume integrity, or state-lock stops. |

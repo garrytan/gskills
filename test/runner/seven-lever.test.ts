@@ -21,7 +21,7 @@ import {
   rankTier2Escalations,
   type EscalationCandidate,
 } from "../../runner/src/escalation.ts";
-import { readPlainOrZstd, toolResults } from "../../runner/src/record.ts";
+import { openRun, readPlainOrZstd, snapshotTasks, toolResults } from "../../runner/src/record.ts";
 import {
   applyPublicPrecheckGrading,
   archiveWorkspaceDir,
@@ -1287,6 +1287,8 @@ describe("7-lever cost-engineering runner primitives", () => {
     expect(mixedFail.pass_pow_k).toBe(false);
     const tailIncompleteAfterFail = evaluateEarlyStop(["fail", "incomplete:timeout"], { plannedTrials: 3, fullK: true });
     expect(tailIncompleteAfterFail.pass_pow_k).toBe(false);
+    const failAfterIncomplete = evaluateEarlyStop(["incomplete:timeout", "fail"], { plannedTrials: 3, fullK: true });
+    expect(failAfterIncomplete.pass_pow_k).toBe(false);
     const mixedPassIncomplete = evaluateEarlyStop(["pass", "incomplete:timeout", "pass"], { plannedTrials: 3, fullK: true });
     expect(mixedPassIncomplete.pass_pow_k).toBeNull();
 
@@ -1358,6 +1360,34 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(hydrateControlCacheReuse({ ctx: makeCtx({ armBuildId: "arm-build-02" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
       expect(hydrateControlCacheReuse({ ctx: makeCtx({ seedTree: "stree-v2" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
       expect(hydrateControlCacheReuse({ ctx: makeCtx({ gskillsTree: "gtree-v2" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+
+      // openRun --resume fails closed when a co-located run's grader_lock is omitted on resume (e.g. raw --tasks resume).
+      const runDir = join(out, "resume-lock");
+      mkdirSync(runDir, { recursive: true });
+      const tasksFile = join(out, "tasks.json");
+      writeFileSync(tasksFile, JSON.stringify([{ id: "t1", prompt: "hi", check: "false" }]) + "\n");
+      const snap = snapshotTasks(tasksFile, null);
+      const baseManifest = {
+        runner: { repo: "garrytan/gstack-evals", commit: "26b4b89ef005" },
+        call: {
+          skill: "qr-code",
+          host: "claude",
+          tasks: tasksFile,
+          models: ["claude-opus-5-5"],
+          tasks_only: false,
+          judge_model: "claude-opus-5-5",
+          grader_lock: { precheck_sha256: "a".repeat(64), raw_tasks_sha256: "b".repeat(64), sidecar_sha256: "c".repeat(64) },
+        },
+        arms: { before: { kind: "full", key: "k1", gbrain_version: "0.60.781", gbrain_tree_sha256: "g1", home_tree_sha256: "h1", loadout: { sets: ["default"], seed: null, replace: null }, copies: [] } },
+      };
+      expect(openRun(runDir, { resume: false, snap, skill: Buffer.from("# skill"), manifest: baseManifest })).toBeNull();
+      const withoutGraderLock = {
+        ...baseManifest,
+        call: { skill: "qr-code", host: "claude", tasks: tasksFile, models: ["claude-opus-5-5"], tasks_only: false, judge_model: "claude-opus-5-5" },
+      };
+      const resumeErr = openRun(runDir, { resume: true, snap, skill: Buffer.from("# skill"), manifest: withoutGraderLock });
+      expect(resumeErr).toContain("E_RUN_CHANGED");
+      expect(resumeErr).toContain("grader_lock");
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

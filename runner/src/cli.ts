@@ -315,19 +315,20 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
       );
       return { exit: 2 };
     }
-    const staticRes = await runPrecheck({
-      precheckPath: pack.precheckPath,
-      skill: split.arms.skill,
-      mode: "static",
-      skillDir: join(REPO, "skills", split.arms.skill),
-      parentEnv: env,
-    });
-    if (!staticRes.ok) {
-      io.err(staticRes.record.code + " " + staticRes.record.message + (staticRes.record.fix ? "\n" + staticRes.record.code + " fix: " + staticRes.record.fix : ""));
-      return { exit: staticRes.exitCode };
+    const evalCheck = await checkSkillEvals(split.arms.skill, { root: REPO, parentEnv: env });
+    if (!evalCheck.ok) {
+      for (const f of evalCheck.findings) {
+        io.err(f.code + " " + f.message + (f.fix ? "\n" + f.code + " fix: " + f.fix : ""));
+      }
+      return { exit: evalCheck.exitCode };
     }
     const compiledDir = join(baseDir(env), "state", "co-located", split.arms.skill);
-    stagedPack = stagePublicEvalPack(pack, compiledDir);
+    try {
+      stagedPack = stagePublicEvalPack(pack, compiledDir);
+    } catch (err) {
+      io.err((err as Error).message || String(err));
+      return { exit: 2 };
+    }
     runnerRest.push("--tasks", stagedPack.tasksPath);
   }
   const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall, effectiveLines }, { containerRunner }, { diskReadings, preflight }, { hostReadiness }] = await Promise.all([

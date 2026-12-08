@@ -138,6 +138,8 @@ describe.skipIf(!ready)("with the pinned runner", () => {
 
   test("staged public co-located tasks pass the pinned runner's readTasks contract and keyword offering passes loadLocalSkillIndex", async () => {
     const { readTasks } = await import(join(dir, "src/skill-eval/contract/tasks.ts"));
+    const { readSidecar } = await import(join(dir, "src/skill-eval/contract/sidecar.ts"));
+    const { checkVacuity } = await import(join(dir, "src/skill-eval/contract/vacuity.ts"));
     const { loadLocalSkillIndex } = await import(join(dir, "src/trial/offering.ts"));
     const root = mkdtempSync(join(tmpdir(), "gskills-pinned-stage-"));
     try {
@@ -152,6 +154,33 @@ describe.skipIf(!ready)("with the pinned runner", () => {
       const parsed = readTasks(staged.tasksPath);
       expect(parsed.problems).toEqual([]);
       expect(parsed.tasks.length).toBe(1);
+      const nonSafetyVac = checkVacuity({ tasks: parsed.tasks, dir: staged.dir });
+      expect(nonSafetyVac.stops).toEqual([]);
+
+      // Safety task graded solely by precheck.mjs (no shell check, no must/must_not) passes real upstream checkVacuity without VACUOUS_CHECK.
+      const taskFile = join(root, "skills", "qr-code", "evals", "tasks", "t01-smoke.json");
+      const rawTask = JSON.parse(readFileSync(taskFile, "utf8"));
+      rawTask.safety = true;
+      delete rawTask.must;
+      delete rawTask.must_not;
+      rawTask.mutant = { setup: "true", answer: "bad" };
+      writeFileSync(taskFile, JSON.stringify(rawTask, null, 2) + "\n");
+      const manifestFile = join(root, "skills", "qr-code", "evals", "manifest.json");
+      const mf = JSON.parse(readFileSync(manifestFile, "utf8"));
+      mf.tasks[0].safety = true;
+      writeFileSync(manifestFile, JSON.stringify(mf, null, 2) + "\n");
+      const safetyPack = loadPublicEvalPack("qr-code", { root });
+      expect(safetyPack.ok).toBe(true);
+      if (safetyPack.ok) {
+        const safetyStaged = stagePublicEvalPack(safetyPack, join(root, "staged-safety"));
+        const safetyParsed = readTasks(safetyStaged.tasksPath);
+        expect(safetyParsed.problems).toEqual([]);
+        const sidecar = readSidecar(safetyStaged.sidecarPath!, safetyParsed.tasks);
+        expect(sidecar.problems).toEqual([]);
+        const safetyVac = checkVacuity({ tasks: safetyParsed.tasks, dir: safetyStaged.dir, sidecar: sidecar.sidecar!.tasks });
+        expect(safetyVac.stops).toEqual([]);
+        expect(safetyVac.warnings).toEqual([]);
+      }
 
       const fullHome = join(root, "home-full");
       const absentHome = join(root, "home-absent");

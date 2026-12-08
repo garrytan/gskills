@@ -327,7 +327,11 @@ export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; s
     const tasks = Object.keys(hashes).filter((k) => saved.call[k] !== hashes[k as keyof typeof hashes]);
     if (tasks.length) return "E_TASKS_CHANGED: the run in " + out + " started with other tasks (" + tasks.join(", ") + " differ); resume it with the tasks, lock and sidecar it started with";
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...Object.keys(o.manifest.call).filter((k) => k !== "tasks" && !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
+    const callIdentityKeys = [...new Set([
+      ...Object.keys(o.manifest.call),
+      ...(["grader_lock", "control_cache_mode", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
+    ])].filter((k) => k !== "tasks");
+    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
     const [was, now] = [armIds(saved.arms), armIds(o.manifest.arms)];
     const rebuilt = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((n) => !same(was[n], now[n]));
     if (run.join() === "arms" && rebuilt.every((n) => was[n] && now[n] && same({ ...was[n], home_tree_sha256: null }, { ...now[n], home_tree_sha256: null }))) return "E_RUN_CHANGED: the run in " + out + " started with other arms: " + rebuilt.join(", ") + " was rebuilt since (its image was removed, by clean or by custody mode's cleanup of a custom-seed or edited arm), and a rebuilt HOME differs, so the run can't resume on it; start a new run";

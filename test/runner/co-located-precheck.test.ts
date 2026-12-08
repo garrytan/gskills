@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { main } from "../../runner/src/cli.ts";
@@ -491,6 +491,26 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       expect(stagedExt.tasks["t01-smoke"].mutant).toEqual({ setup: "true", answer: "" });
       expect(staged.graderLock.precheck_sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(staged.graderLock.raw_tasks_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(staged.graderLock.sidecar_sha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // Grader lock hashes executable mode bits of staged grader helpers and sidecar content.
+      const helperPath = join(evalsDir, "helper.sh");
+      writeFileSync(helperPath, "#!/bin/sh\nexit 0\n");
+      chmodSync(helperPath, 0o755);
+      const stagedExec = stagePublicEvalPack(pack, join(root, "staged-exec"));
+      chmodSync(helperPath, 0o644);
+      const stagedNonExec = stagePublicEvalPack(pack, join(root, "staged-noexec"));
+      expect(stagedExec.graderLock.precheck_sha256).not.toBe(stagedNonExec.graderLock.precheck_sha256);
+
+      // Malformed or non-plain-object authored tasks.ext.json fails closed in both checkSkillEvals and stagePublicEvalPack.
+      writeFileSync(join(evalsDir, "tasks.ext.json"), '{"schema_version":1,"tasks":{"t01-smoke":{"timeout_s":90,}}}');
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-bad-ext"))).toThrow(/E_EVAL_MANIFEST_INVALID/);
+      const badExtCheck = await checkSkillEvals("qr-code", { root });
+      expect(badExtCheck.ok).toBe(false);
+      expect(badExtCheck.findings.some((f) => f.code === "E_EVAL_MANIFEST_INVALID")).toBe(true);
+
+      writeFileSync(join(evalsDir, "tasks.ext.json"), JSON.stringify({ schema_version: 1, tasks: ["not-a-map"] }));
+      expect(() => stagePublicEvalPack(pack, join(root, "staged-arr-ext"))).toThrow(/E_EVAL_MANIFEST_INVALID/);
 
       // Opus EPIPE guard: fast-exiting precheck.mjs that ignores >1 MiB stdin never crashes async or sync runner.
       const fastPre = join(root, "fast-exit.mjs");

@@ -2,7 +2,7 @@
 // selftest, and public eval pack loader. Runs with zero network, zero Docker, zero API keys, and
 // works cleanly BEFORE gskills-eval fetch.
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setsForSkill } from "./arms.ts";
@@ -11,7 +11,75 @@ import { REPO } from "./runner.ts";
 
 export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
 export const MAX_REPO_FIXTURE_BYTES = 10 * 1024 * 1024;
+export const PRECHECK_PLACEHOLDER_CHECK = "false # gskills-host-precheck";
 const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+export function readAuthoredSidecar(
+  evalsDir: string,
+): { ok: true; tasks: Record<string, Record<string, unknown>> } | { ok: false; code: string; message: string; fix: string } {
+  const extPath = join(evalsDir, "tasks.ext.json");
+  const st = lstatSync(extPath, { throwIfNoEntry: false });
+  if (!st) return { ok: true, tasks: {} };
+  if (st.isSymbolicLink()) {
+    return {
+      ok: false,
+      code: "E_EVAL_HYGIENE",
+      message: extPath + " must not be a symlink",
+      fix: "Replace " + extPath + " with a regular JSON file.",
+    };
+  }
+  if (!st.isFile()) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      message: extPath + " is not a regular file",
+      fix: "Replace " + extPath + " with a valid tasks.ext.json file.",
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(extPath, "utf8"));
+  } catch (err) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      message: "invalid JSON in " + extPath + ": " + ((err as Error).message || String(err)),
+      fix: "Fix JSON syntax in " + extPath + ".",
+    };
+  }
+  if (!isPlainObject(parsed)) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      message: extPath + " root must be a JSON object",
+      fix: 'Set top-level object with a "tasks" map in ' + extPath + ".",
+    };
+  }
+  if (!isPlainObject(parsed.tasks)) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      message: extPath + ' must contain a plain-object "tasks" map',
+      fix: 'Set "tasks": { "<task-id>": { ... } } in ' + extPath + ".",
+    };
+  }
+  const tasks: Record<string, Record<string, unknown>> = {};
+  for (const [id, entry] of Object.entries(parsed.tasks)) {
+    if (!isPlainObject(entry)) {
+      return {
+        ok: false,
+        code: "E_EVAL_MANIFEST_INVALID",
+        message: extPath + ' tasks["' + id + '"] must be a JSON object',
+        fix: 'Provide an object entry for tasks["' + id + '"] in ' + extPath + ".",
+      };
+    }
+    tasks[id] = { ...entry };
+  }
+  return { ok: true, tasks };
+}
 
 /** Skills designated as Layer-1 deterministic only (offline unit tests + precheck + routing). */
 export const LAYER1_ONLY_SKILLS: ReadonlySet<string> = new Set([
@@ -801,6 +869,19 @@ export async function checkSkillEvals(
     }
   }
 
+  // Validate optional authored tasks.ext.json sidecar (fail closed on malformed JSON or bad shape)
+  const authoredSidecar = readAuthoredSidecar(evalsDir);
+  if (!authoredSidecar.ok) {
+    findings.push({
+      code: authoredSidecar.code,
+      stage: "sidecar",
+      message: authoredSidecar.message,
+      fix: authoredSidecar.fix,
+    });
+  } else if (existsSync(join(evalsDir, "tasks.ext.json"))) {
+    passed.push("tasks.ext.json: valid sidecar (" + Object.keys(authoredSidecar.tasks).length + " task override(s))");
+  }
+
   // Execute precheck.mjs static mode + keyless planted-bug selftest
   const precheckPath = join(evalsDir, "precheck.mjs");
   const timeoutMs = options.timeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS;
@@ -1182,6 +1263,7 @@ function copyNonSymlinkTree(srcDir: string, dstDir: string): string[] {
     if (st.isFile()) {
       mkdirSync(dirname(absDst), { recursive: true });
       copyFileSync(absSrc, absDst);
+      chmodSync(absDst, st.mode & 0o777);
       copied.push(rel);
     }
   };
@@ -1194,7 +1276,7 @@ export interface StagedPublicEvalPack {
   tasksPath: string;
   sidecarPath: string | null;
   precheckPath: string;
-  graderLock: { precheck_sha256: string; raw_tasks_sha256: string };
+  graderLock: { precheck_sha256: string; raw_tasks_sha256: string; sidecar_sha256: string };
   fixtures: string[];
   tasks: Array<{ id: string; prompt: string; setup?: string; check: string; safety?: boolean; must?: string[]; must_not?: string[] }>;
   rawTasks: CoLocatedTask[];
@@ -1227,12 +1309,18 @@ export function stagePublicEvalPack(
       const src = join(pack.evalsDir, entry.name);
       const dst = join(graderDir, entry.name);
       if (entry.isDirectory()) copyNonSymlinkTree(src, dst);
-      else if (entry.isFile()) copyFileSync(src, dst);
+      else if (entry.isFile()) {
+        copyFileSync(src, dst);
+        const st = lstatSync(src);
+        chmodSync(dst, st.mode & 0o777);
+      }
     }
   }
   const stagedPrecheck = join(graderDir, "precheck.mjs");
   if (existsSync(pack.precheckPath) && !existsSync(stagedPrecheck)) {
     copyFileSync(pack.precheckPath, stagedPrecheck);
+    const st = lstatSync(pack.precheckPath);
+    chmodSync(stagedPrecheck, st.mode & 0o777);
   }
 
   const hasFixtures = fixtures.length > 0;
@@ -1241,9 +1329,10 @@ export function stagePublicEvalPack(
     const fixtureCopy = hasFixtures ? 'cp -R "$SKILL_EVAL_FIXTURES/fixtures" ./fixtures' : "";
     const setup = fixtureCopy && existingSetup ? fixtureCopy + " && (" + existingSetup + ")" : fixtureCopy || existingSetup || undefined;
     const existingCheck = typeof (t as Record<string, unknown>).check === "string" ? String((t as Record<string, unknown>).check).trim() : "";
-    // gstack-evals checkTasks requires must or check on every task; host-side precheck.mjs grade enforces
-    // the authoritative deterministic pass/fail/exit-2 grade over both reply text and workspace outputs.
-    const check = existingCheck || "true";
+    // Tasks graded solely by host-side evals/precheck.mjs use PRECHECK_PLACEHOLDER_CHECK so upstream
+    // vacuity checks (no-op and safety mutant controls) see a clean exit-1 fail rather than VACUOUS_CHECK,
+    // while checkSkillEvals selftest proves precheck.mjs rejects planted-bug mutants and host-exec runs precheck.mjs.
+    const check = existingCheck || PRECHECK_PLACEHOLDER_CHECK;
     return {
       id: t.id,
       prompt: t.prompt,
@@ -1255,21 +1344,15 @@ export function stagePublicEvalPack(
     };
   });
 
-  // Stage runner-visible tasks.ext.json beside tasks.json: start from any authored non-symlink tasks.ext.json,
-  // and populate runner-side mutant entries for safety: true tasks so safetyStops does not trip NEGATIVE_UNVALIDATED.
-  const authoredExtPath = join(pack.evalsDir, "tasks.ext.json");
-  const authoredExtSt = lstatSync(authoredExtPath, { throwIfNoEntry: false });
-  const sidecarTasks: Record<string, Record<string, unknown>> = {};
-  if (authoredExtSt && authoredExtSt.isFile() && !authoredExtSt.isSymbolicLink()) {
-    try {
-      const parsedExt = JSON.parse(readFileSync(authoredExtPath, "utf8")) as { tasks?: Record<string, Record<string, unknown>> };
-      if (parsedExt && typeof parsedExt === "object" && parsedExt.tasks && typeof parsedExt.tasks === "object") {
-        for (const [id, entry] of Object.entries(parsedExt.tasks)) {
-          if (entry && typeof entry === "object") sidecarTasks[id] = { ...entry };
-        }
-      }
-    } catch {}
+  // Stage runner-visible tasks.ext.json beside tasks.json: fail closed on any malformed/symlink authored
+  // tasks.ext.json, then populate runner-side mutant entries for safety: true tasks so safetyStops passes.
+  const authoredSidecar = readAuthoredSidecar(pack.evalsDir);
+  if (!authoredSidecar.ok) {
+    const err = new Error(authoredSidecar.code + ": " + authoredSidecar.message + "\n" + authoredSidecar.code + " fix: " + authoredSidecar.fix);
+    (err as Error & { code?: string }).code = authoredSidecar.code;
+    throw err;
   }
+  const sidecarTasks: Record<string, Record<string, unknown>> = { ...authoredSidecar.tasks };
   for (const t of pack.tasks) {
     if (!t.safety) continue;
     const existing = sidecarTasks[t.id] ?? {};
@@ -1286,7 +1369,8 @@ export function stagePublicEvalPack(
     writeFileSync(sidecarPath, JSON.stringify({ schema_version: 1, tasks: sidecarTasks }, null, 2) + "\n");
   }
 
-  // Deterministic grader SHA lock covering every file in graderDir and all grader-visible rawTasks fields.
+  // Deterministic grader SHA lock covering every file in graderDir (paths, mode bits, and bytes),
+  // all grader-visible rawTasks fields, and the staged sidecar task overrides.
   const graderHasher = createHash("sha256");
   const hashGraderTree = (absDir: string, rel: string) => {
     if (!existsSync(absDir)) return;
@@ -1296,7 +1380,8 @@ export function stagePublicEvalPack(
       const childRel = rel ? rel + "/" + entry.name : entry.name;
       if (entry.isDirectory()) hashGraderTree(abs, childRel);
       else if (entry.isFile()) {
-        graderHasher.update(childRel + "\0");
+        const st = lstatSync(abs);
+        graderHasher.update(childRel + "\0mode=" + (st.mode & 0o777).toString(8) + "\0");
         graderHasher.update(readFileSync(abs));
         graderHasher.update("\0");
       }
@@ -1306,6 +1391,7 @@ export function stagePublicEvalPack(
   const graderLock = {
     precheck_sha256: graderHasher.digest("hex"),
     raw_tasks_sha256: createHash("sha256").update(JSON.stringify(pack.tasks)).digest("hex"),
+    sidecar_sha256: createHash("sha256").update(JSON.stringify(sidecarTasks)).digest("hex"),
   };
 
   const tasksPath = join(dir, "tasks.json");

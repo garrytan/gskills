@@ -154,7 +154,7 @@ export function evaluateEarlyStop(
     next_trial: states.length + 1,
     states,
     pass_at_1: passAt1,
-    pass_pow_k: null,
+    pass_pow_k: hasVerifiedFail ? false : null,
     reason: "continue to trial " + (states.length + 1) + " of " + k,
   };
 }

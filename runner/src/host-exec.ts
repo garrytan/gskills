@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ArmBuild, ArmKind } from "./arms.ts";
-import type { StagedPublicEvalPack } from "./co-located.ts";
+import { PRECHECK_PLACEHOLDER_CHECK, type StagedPublicEvalPack } from "./co-located.ts";
 import {
   computeCatalogMinusTargetSha,
   computeSharedInputsSha,
@@ -710,7 +710,7 @@ export function buildControlCacheKeyForCell(
         host_image: b.inputs?.host_image ?? null,
       }),
     ),
-    catalog_minus_target_sha: b.inputs?.gskills_tree ?? sharedShas.catalogMinusTargetSha,
+    catalog_minus_target_sha: b.inputs ? (b.inputs.gskills_tree ?? "none") : sharedShas.catalogMinusTargetSha,
     shared_files_sha: sharedShas.sharedFilesSha,
     policy_sha: ctx.policySha,
     usersim_config_sha: sha256Hex(ctx.usersimModel),
@@ -1082,7 +1082,8 @@ export function wrapRigForEarlyStop(
         if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
           const rawTask = rawTaskById.get(taskId);
           if (rawTask) {
-            if (cmd.trim() !== "true") {
+            const trimmedCmd = cmd.trim();
+            if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
               if (baseRes.exitCode !== 0) return baseRes;
             }
