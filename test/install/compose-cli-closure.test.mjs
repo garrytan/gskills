@@ -869,5 +869,73 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     const lintRes = lintSkillFolder(path.join(lintRoot, 'lint-parent'), { state: { skills_dir: lintRoot } });
     expect(lintRes.findings.some((f) => f.rule === 'composes/dangling' && f.via === 'lint-mid' && f.child === 'lint-missing-leaf')).toBe(true);
     expect(lintRes.findings.some((f) => f.child === 'totally-unrelated-missing')).toBe(false);
+
+    // Optional deprecated leaf on a required middle dep must NOT block parent in mine-lint
+    const optDepLintRoot = testDir('mine-lint-opt-dep');
+    for (const [slug, fm] of [
+      ['p-opt-ok', 'composes:\n  - m-opt-ok'],
+      ['m-opt-ok', 'composes:\n  - skill: old-opt-leaf\n    mode: optional'],
+      ['old-opt-leaf', 'deprecated: true'],
+    ]) {
+      fs.mkdirSync(path.join(optDepLintRoot, slug), { recursive: true });
+      fs.writeFileSync(path.join(optDepLintRoot, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Opt dep lint.\n' + fm + '\n---\n\n# ' + slug + '\n');
+    }
+    const optDepLintRes = lintSkillFolder(path.join(optDepLintRoot, 'p-opt-ok'), { state: { skills_dir: optDepLintRoot } });
+    expect(optDepLintRes.findings.some((f) => f.rule === 'composes/deprecated')).toBe(false);
+
+    // Unequal-depth diamond expands shared node at shortest depth so leaf stays within maxDepth=2
+    const unqDir = path.join(root, 'unequal-diamond');
+    for (const [slug, fm] of [
+      ['u-root', 'composes:\n  - u-long\n  - u-shared'],
+      ['u-long', 'composes:\n  - u-shared'],
+      ['u-shared', 'composes:\n  - u-leaf'],
+      ['u-leaf', ''],
+    ]) {
+      fs.mkdirSync(path.join(unqDir, slug), { recursive: true });
+      fs.writeFileSync(path.join(unqDir, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Unequal diamond.\n' + (fm ? fm + '\n' : '') + '---\n\n# ' + slug + '\n');
+    }
+    const unqRun = run(bun(), [CLI, 'skills', 'tree', 'u-root', '--dir', unqDir, '--json'], env);
+    expect(unqRun.status, unqRun.out).toBe(0);
+    const unqTree = JSON.parse(unqRun.stdout.trim()).tree;
+    const viaLong = unqTree.children.find((c) => c.slug === 'u-long').children[0];
+    const viaShort = unqTree.children.find((c) => c.slug === 'u-shared');
+    expect(viaLong.status).toBe('shared_ref');
+    expect(viaShort.status).toBe('resolved');
+    expect(viaShort.children[0].slug).toBe('u-leaf');
+    expect(viaShort.children[0].status).toBe('resolved');
+
+    // Optional branch exceeding depth must yield optional_omitted (not deferred) for the root
+    const optDepthDir = path.join(root, 'opt-depth-root');
+    for (const [slug, fm] of [
+      ['od-root', 'composes:\n  - skill: od-1\n    mode: optional'],
+      ['od-1', 'composes:\n  - od-2'],
+      ['od-2', 'composes:\n  - od-3'],
+      ['od-3', ''],
+    ]) {
+      fs.mkdirSync(path.join(optDepthDir, slug), { recursive: true });
+      fs.writeFileSync(path.join(optDepthDir, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Opt depth.\n' + (fm ? fm + '\n' : '') + '---\n\n# ' + slug + '\n');
+    }
+    const odRun = run(bun(), [CLI, 'skills', 'resolve', 'od-root', '--dir', optDepthDir, '--json'], env);
+    expect(odRun.status, odRun.out).toBe(0);
+    expect(JSON.parse(odRun.stdout.trim()).status).toBe('optional_omitted');
+
+    // Missing receipt.index.index_hash fails closed with GSKILLS_RESOLVER_INSPECT_FAILED
+    const recFile = path.join(catRt.paths.stateRoot, 'skill-index', 'zzz-codex', 'receipt.json');
+    const origRec = fs.readFileSync(recFile, 'utf8');
+    const parsedRec = JSON.parse(origRec);
+    delete parsedRec.index.index_hash;
+    fs.writeFileSync(recFile, JSON.stringify(parsedRec, null, 2));
+    try {
+      const noHashRun = run(bun(), [CLI, 'skills', 'resolve', 'unannotated-parent', '--catalog', 'zzz-codex', '--json'], catEnv);
+      expect(noHashRun.status).not.toBe(0);
+      expect(jsonError(noHashRun).code).toBe('GSKILLS_RESOLVER_INSPECT_FAILED');
+    } finally {
+      fs.writeFileSync(recFile, origRec);
+    }
+
+    // Explicit --harness hermes without hermes-user catalog fails cleanly instead of querying aaa-claude
+    const missingHarnessRun = run(bun(), [CLI, 'skills', 'resolve', '--text', 'anything', '--harness', 'hermes', '--json'], catEnv);
+    expect(missingHarnessRun.status).not.toBe(0);
+    expect(jsonError(missingHarnessRun).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
   });
 });

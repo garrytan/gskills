@@ -319,8 +319,13 @@ describe('lib/compose-check.mjs — set, brain-mode, audience, trust, duplicatio
     fs.writeFileSync(externalTarget, '---\nname: sym-skill\n---\n# External\n');
     fs.symlinkSync(externalTarget, path.join(tmp, 'sym-skill', 'SKILL.md'));
 
+    // >64 KiB valid SKILL.md (<= 1 MiB) + nested child under a parent folder with SKILL.md
+    fs.writeFileSync(
+      path.join(tmp, 'group', 'SKILL.md'),
+      '---\nname: large-parent\ndescription: Valid 80 KiB skill.\n---\n\n' + 'a'.repeat(80 * 1024),
+    );
     const loaded = loadSkillsFromDirs([tmp], { recursive: true, preferFrontmatterName: true });
-    expect(loaded.map((r) => r.slug)).toEqual(['declared-slug']);
+    expect(loaded.map((r) => r.slug).sort()).toEqual(['declared-slug', 'large-parent']);
 
     const capped = loadSkillsFromDirs([tmp], { recursive: true, preferFrontmatterName: true, maxBytes: 10 });
     expect(capped).toEqual([]);

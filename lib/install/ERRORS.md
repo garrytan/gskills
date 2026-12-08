@@ -677,7 +677,8 @@ Runtime resolution (`@gskills/core`), static checks (`lib/compose-check.mjs`, `n
 | `GSKILLS_COMPOSE_MISSING` | Installer / Doctor | A required dependency is missing or its set was removed. Ask the user to run `gskills add <set>` or install the skill. |
 | `GSKILLS_COMPOSE_BLOCKED` | Installer / Doctor | A required dependency is deprecated, invalid, shadowed on a harness, or restricted by audience. Fix the declaration or duplicate copy. |
 | `GSKILLS_COMPOSE_BRAIN_INCOMPATIBLE` | Installer / Doctor | A dependency requires a linked GBrain (`brain_mode: required`) on a standalone install. Ask the user to run `gskills link-brain`. |
-| `GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED` | Installer | An `mode: optional` dependency was not auto-added. Ask the user to run `gskills add <set>` if they want it installed. |
+| `GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED` | Installer / Doctor | A `mode: optional` dependency was not auto-added. Ask the user to run `gskills add <set>` if they want it installed. |
+| `GSKILLS_COMPOSE_CHECK_FAILED` | Doctor | The composition health check could not read installed files or `config.json`. Fix file permissions and re-run `gskills doctor`. |
 | `composes/alias-uses` | Static / Load-check | Rename `uses:` to `composes:` in `SKILL.md` frontmatter. |
 | `composes/schema` / `composes/duplicate` | Static / Load-check | Fix malformed or duplicate `composes:` entries (at most 8 valid skill references). |
 | `composes/dangling` / `composes/deprecated` / `composes/cycle` | Static | Create or install the missing skill, replace deprecated targets, or remove the back-edge breaking the DAG. |
