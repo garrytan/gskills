@@ -43,6 +43,7 @@ test("copyLib() standalone output imports book pipeline and security helpers wit
     "books/distill-check.mjs",
     "books/queue.mjs",
     "books/queue-precheck.mjs",
+    "compose-check.mjs",
     "load-check.mjs",
     "skill-threat-rules.mjs",
     "privacy-check.mjs",

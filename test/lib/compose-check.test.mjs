@@ -6,10 +6,13 @@ import {
   checkBodyDuplication,
   estimateBodyTokens,
   extractHeadings,
+  loadSkillsFromDirs,
   matchesSectionAnchor,
+  resolveTargetSlug,
   validateComposeDirs,
   validateComposeGraph,
 } from '../../lib/compose-check.mjs';
+import { testDir } from '../install/helpers.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..', '..');
 const FENCE = '```';
@@ -258,5 +261,68 @@ describe('lib/compose-check.mjs — set, brain-mode, audience, trust, duplicatio
     expect(res.findings.some((f) => f.skill === 'opt-a-parent' && f.code === 'composes/set-closure' && f.child === 'opt-a-base')).toBe(false);
     expect(Object.keys(COMPOSE_CHECK_CODES).length).toBeGreaterThanOrEqual(16);
     expect(checkBodyDuplication('# Clean\nFollow the composed base standard.\n', sharedNormative).duplicated).toBe(false);
+  });
+
+  test('regression hardening: §1 heading boundaries, namespace-first binding, symmetric trust, mode tagging, bounded recursive load', () => {
+    // Fix #14a: §1 / 1 must not match ## 1.2 Details
+    const subHeadings = extractHeadings('## 1.2 Details\n\nBody text.\n');
+    expect(matchesSectionAnchor('§1', subHeadings)).toBe(false);
+    expect(matchesSectionAnchor('1', subHeadings)).toBe(false);
+    expect(matchesSectionAnchor('§1.2', subHeadings)).toBe(true);
+    const exactHeadings = extractHeadings('## 1. Overview\n\nBody text.\n');
+    expect(matchesSectionAnchor('§1', exactHeadings)).toBe(true);
+    expect(matchesSectionAnchor('1', exactHeadings)).toBe(true);
+
+    // Fix #9: resolveTargetSlug prefers parentNamespace:ref before bare ref
+    const bySlug = new Map([
+      ['shared-child', { slug: 'shared-child' }],
+      ['team:shared-child', { slug: 'team:shared-child' }],
+    ]);
+    expect(resolveTargetSlug('shared-child', bySlug, 'team').resolvedSlug).toBe('team:shared-child');
+    expect(resolveTargetSlug('shared-child', bySlug, null).resolvedSlug).toBe('shared-child');
+
+    // Fix #4: symmetric trusted parent -> untrusted mutating or owner-only child
+    const trustRes = validateComposeGraph([
+      { ...makeSkill('trusted-parent', 'composes:\n  - untrusted-mut\n  - untrusted-owner'), trusted: true, source: 'bundled:gsk' },
+      { ...makeSkill('untrusted-mut', 'mutating: true'), trusted: false, source: 'followed:ext' },
+      { ...makeSkill('untrusted-owner', 'audience: owner'), trusted: false, source: 'followed:ext' },
+    ]);
+    expect(trustRes.findings.filter((f) => f.code === 'composes/trust-boundary')).toHaveLength(2);
+
+    // Fix #11 & #13: composes/dangling carries mode; optional-only children cap overflow tags mode: optional
+    const optKids = Array.from({ length: 7 }, (_, i) => makeSkill('opt-k' + i));
+    const modeRes = validateComposeGraph([
+      ...optKids,
+      makeSkill(
+        'opt-root',
+        'composes:\n' +
+          optKids.map((k) => '  - skill: ' + k.slug + '\n    mode: optional').join('\n') +
+          '\n  - skill: missing-opt\n    mode: optional',
+      ),
+    ]);
+    const danglingOpt = modeRes.findings.find((f) => f.code === 'composes/dangling' && f.child === 'missing-opt');
+    expect(danglingOpt?.mode).toBe('optional');
+    const childrenOpt = modeRes.findings.find((f) => f.code === 'composes/children' && f.skill === 'opt-root');
+    expect(childrenOpt?.mode).toBe('optional');
+
+    // Fix #2 & #14b: bounded fd-safe loadSkillsFromDirs skips oversized/symlink files, honors maxBytes, supports recursive + declared name
+    const tmp = testDir('compose-load-bounded');
+    fs.mkdirSync(path.join(tmp, 'group', 'folder-name'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'huge-skill'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'sym-skill'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'group', 'folder-name', 'SKILL.md'),
+      '---\nname: declared-slug\ndescription: Nested skill with custom frontmatter name.\n---\n\n# Nested\n',
+    );
+    fs.writeFileSync(path.join(tmp, 'huge-skill', 'SKILL.md'), '---\nname: huge-skill\n---\n' + 'x'.repeat(1100 * 1024));
+    const externalTarget = path.join(tmp, 'outside.md');
+    fs.writeFileSync(externalTarget, '---\nname: sym-skill\n---\n# External\n');
+    fs.symlinkSync(externalTarget, path.join(tmp, 'sym-skill', 'SKILL.md'));
+
+    const loaded = loadSkillsFromDirs([tmp], { recursive: true, preferFrontmatterName: true });
+    expect(loaded.map((r) => r.slug)).toEqual(['declared-slug']);
+
+    const capped = loadSkillsFromDirs([tmp], { recursive: true, preferFrontmatterName: true, maxBytes: 10 });
+    expect(capped).toEqual([]);
   });
 });

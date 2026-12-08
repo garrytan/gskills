@@ -476,6 +476,24 @@ describe('the commands', () => {
     expect(out.roots.unreadable.map((u) => u.dir)).toEqual([path.join(group, 'pack')]);
   });
 
+  test('composes/schema refuses inline [null, child] and never echoes raw rejected values into detail', async () => {
+    const nullItem = await check({
+      'SKILL.md': FM('composes: [null, valid-child]\n') + '# Body\n',
+    });
+    expect(nullItem.verdict).toBe('refused');
+    expect(rules(nullItem)).toContain('composes/schema');
+
+    const secretToken = 'BadSlugSecretValue_98765';
+    const rawBad = await check({
+      'SKILL.md': FM('composes: [' + secretToken + ']\n') + '# Body\n',
+    });
+    expect(rawBad.verdict).toBe('refused');
+    const compRefusal = rawBad.refusals.find((r) => r.rule === 'composes/schema');
+    expect(compRefusal).toBeDefined();
+    expect(compRefusal.detail).not.toContain(secretToken);
+    expect(compRefusal.detail).toContain('composes[1]');
+  });
+
   test('a scan with a folder it can not read is incomplete and exits 8', () => {
     if (process.getuid?.() === 0) return;
     const home = testDir('cli-unreadable');

@@ -5,7 +5,8 @@ import { buildSkillIndex } from '../../lib/core/resolver.js';
 import { loadSkillsFromDirs } from '../../lib/compose-check.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
 import { resolverRuntime } from '../../lib/install/resolver.mjs';
-import { checkBlockedClosureWarnings, chooseSets, resolveSetClosure } from '../../lib/install/sets.mjs';
+import { checkBlockedClosureWarnings, checkInstalledComposeClosure, chooseSets, resolveSetClosure } from '../../lib/install/sets.mjs';
+import { lintSkillFolder } from '../../lib/install/mine-lint.mjs';
 import { fetchRelease, INSTALLER_PARTS } from '../../lib/install/release.mjs';
 import { readMuseInstalled } from '../../lib/install/muse.mjs';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
@@ -658,5 +659,215 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     });
     expect(docCaught.status).toBe('ok');
     expect(docCaught.compose.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_CHECK_FAILED' && w.message.includes('simulated compose check throw'))).toBe(true);
+
+    // 9. Fix #3: buildTreeNode stops at depth_capped and renders shared diamond nodes once as shared_ref / [see above]
+    const treeDagDir = path.join(root, 'tree-dag');
+    for (const [slug, fm] of [
+      ['root-d', 'composes:\n  - left-d\n  - right-d\n  - deep-1'],
+      ['left-d', 'composes:\n  - shared-leaf'],
+      ['right-d', 'composes:\n  - shared-leaf'],
+      ['shared-leaf', ''],
+      ['deep-1', 'composes:\n  - deep-2'],
+      ['deep-2', 'composes:\n  - deep-3'],
+      ['deep-3', 'composes:\n  - deep-4'],
+      ['deep-4', ''],
+    ]) {
+      fs.mkdirSync(path.join(treeDagDir, slug), { recursive: true });
+      fs.writeFileSync(path.join(treeDagDir, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Synthetic.\n' + (fm ? fm + '\n' : '') + '---\n\n# ' + slug + '\n');
+    }
+    const treeJsonRun = run(bun(), [CLI, 'skills', 'tree', 'root-d', '--dir', treeDagDir, '--json'], env);
+    expect(treeJsonRun.status, treeJsonRun.out).toBe(0);
+    const parsedTree = JSON.parse(treeJsonRun.stdout.trim());
+    const treeOut = parsedTree.tree ?? parsedTree.trees?.[0];
+    const rightNode = treeOut.children.find((c) => c.slug === 'right-d');
+    expect(rightNode.children[0].status).toBe('shared_ref');
+    expect(rightNode.children[0].children).toEqual([]);
+    const deep1 = treeOut.children.find((c) => c.slug === 'deep-1');
+    const deep2 = deep1.children[0];
+    const deep3 = deep2.children[0];
+    expect(deep3.status).toBe('depth_capped');
+    expect(deep3.children).toEqual([]);
+    const treeHumanRun = run(bun(), [CLI, 'skills', 'tree', 'root-d', '--dir', treeDagDir], env);
+    expect(treeHumanRun.stdout).toContain('[see above]');
+
+    // 10. Fix #11 & #15b: optional-only children overflow -> optional_omitted; OpenClaw defaults apply without config.json
+    const optCapDir = path.join(root, 'opt-cap');
+    for (let i = 0; i < 7; i++) {
+      fs.mkdirSync(path.join(optCapDir, 'opt-c' + i), { recursive: true });
+      fs.writeFileSync(path.join(optCapDir, 'opt-c' + i, 'SKILL.md'), '---\nname: opt-c' + i + '\ndescription: Opt.\n---\n\n# Opt\n');
+    }
+    fs.mkdirSync(path.join(optCapDir, 'opt-cap-root'), { recursive: true });
+    fs.writeFileSync(
+      path.join(optCapDir, 'opt-cap-root', 'SKILL.md'),
+      '---\nname: opt-cap-root\ndescription: Optional children overflow.\ncomposes:\n' +
+        Array.from({ length: 7 }, (_, i) => '  - skill: opt-c' + i + '\n    mode: optional').join('\n') +
+        '\n---\n\n# Root\n',
+    );
+    const optCapRun = run(bun(), [CLI, 'skills', 'resolve', 'opt-cap-root', '--dir', optCapDir, '--json'], env);
+    expect(optCapRun.status, optCapRun.out).toBe(0);
+    expect(JSON.parse(optCapRun.stdout.trim()).status).toBe('optional_omitted');
+
+    const freshHome = testDir('openclaw-default-limits');
+    const ocInspectRun = run(
+      bun(),
+      [CLI, 'skills', 'resolve', 'opt-cap-root', '--dir', optCapDir, '--harness', 'openclaw', '--json'],
+      makeHarnessEnv(freshHome, 'codex'),
+    );
+    expect(ocInspectRun.status, ocInspectRun.out).toBe(0);
+    const ocLimits = JSON.parse(ocInspectRun.stdout.trim()).limits;
+    expect(ocLimits.max_depth).toBe(1);
+    expect(ocLimits.max_children).toBe(2);
+
+    // 11. Fix #4 (catalog mutating), Fix #8 (index_hash + corrupt meta), Fix #10 (UNKNOWN_SKILL_TOKENS_CONSERVATIVE), Fix #12 (--harness catalog)
+    const catHome = testDir('catalog-hardening');
+    const catEnv = makeHarnessEnv(catHome, 'codex');
+    const catPaths = gskillsPaths(catEnv);
+    const catSkillsDir = path.join(catHome, 'cat-skills');
+    fs.mkdirSync(path.join(catSkillsDir, 'unannotated-parent'), { recursive: true });
+    fs.mkdirSync(path.join(catSkillsDir, 'mut-child'), { recursive: true });
+    fs.writeFileSync(
+      path.join(catSkillsDir, 'unannotated-parent', 'SKILL.md'),
+      '---\nname: unannotated-parent\ndescription: Parent without mutating key.\ncomposes:\n  - mut-child\n---\n\n# Parent\n',
+    );
+    fs.writeFileSync(
+      path.join(catSkillsDir, 'mut-child', 'SKILL.md'),
+      '---\nname: mut-child\ndescription: Mutating child.\nmutating: true\n---\n\n# Child\n',
+    );
+    const catState = {
+      schema: 1,
+      install_profile: 'standalone',
+      resolver_state_root: catPaths.gskills,
+      harnesses: {
+        'claude-code': { catalog: 'aaa-claude' },
+        codex: { catalog: 'zzz-codex' },
+      },
+    };
+    writeJson(catPaths.state, catState);
+    const catRt = resolverRuntime(catPaths, catState, catEnv);
+    await buildSkillIndex({ catalog: 'zzz-codex', harness: 'codex', dirs: [catSkillsDir] }, { runtime: catRt, env: catEnv });
+    // Build a second catalog with different skill to test --harness catalog selection (Fix #12)
+    const claudeOnlyDir = path.join(catHome, 'claude-only-skills');
+    fs.mkdirSync(path.join(claudeOnlyDir, 'claude-only-skill'), { recursive: true });
+    fs.writeFileSync(
+      path.join(claudeOnlyDir, 'claude-only-skill', 'SKILL.md'),
+      '---\nname: claude-only-skill\ndescription: Claude only skill.\n---\n\n# Claude only\n',
+    );
+    await buildSkillIndex({ catalog: 'aaa-claude', harness: 'claude-code', dirs: [claudeOnlyDir] }, { runtime: catRt, env: catEnv });
+
+    // Fix #4: unannotated parent requiring mutating child in --catalog must NOT falsely fail trust-boundary
+    const catResolve = run(bun(), [CLI, 'skills', 'resolve', 'unannotated-parent', '--catalog', 'zzz-codex', '--json'], catEnv);
+    expect(catResolve.status, catResolve.out).toBe(0);
+    const catJson = JSON.parse(catResolve.stdout.trim());
+    expect(catJson.status).toBe('runnable');
+    expect(catJson.diagnostics.some((d) => d.code === 'composes/trust-boundary')).toBe(false);
+
+    // Fix #12: --harness codex picks zzz-codex instead of alphabetically-first aaa-claude
+    const hPrompt = run(bun(), [CLI, 'skills', 'resolve', '--text', 'unannotated parent mutating child', '--harness', 'codex', '--json'], catEnv);
+    expect(hPrompt.status, hPrompt.out).toBe(0);
+    const hPromptJson = JSON.parse(hPrompt.stdout.trim());
+    expect(hPromptJson.catalog).toBe('zzz-codex');
+
+    // Fix #10: json catalog without tok or readable disk body uses conservative 1500 tokens
+    const jsonCatSrc = path.join(catHome, 'json-cat.json');
+    fs.writeFileSync(
+      jsonCatSrc,
+      JSON.stringify([
+        { id: 'json-parent', name: 'json-parent', description: 'Short.', composes: ['json-child'] },
+        { id: 'json-child', name: 'json-child', description: 'Short.' },
+      ]),
+    );
+    await buildSkillIndex({ catalog: 'json-cat', harness: 'codex', fromJson: jsonCatSrc }, { runtime: catRt, env: catEnv });
+    const jsonTokRes = run(bun(), [CLI, 'skills', 'resolve', 'json-parent', '--catalog', 'json-cat', '--json'], catEnv);
+    expect(jsonTokRes.status, jsonTokRes.out).toBe(0);
+    const jsonTokOut = JSON.parse(jsonTokRes.stdout.trim());
+    expect(jsonTokOut.own_tokens).toBe(1500);
+    expect(jsonTokOut.required_closure_tokens).toBe(3000);
+
+    // Fix #8: tampered index.bin fails closed on receipt.index.index_hash mismatch
+    const idxFile = path.join(catRt.paths.stateRoot, 'skill-index', 'zzz-codex', 'index.bin');
+    const origIdx = fs.readFileSync(idxFile);
+    const tampered = Buffer.from(origIdx);
+    tampered[tampered.length - 1] ^= 0xff;
+    fs.writeFileSync(idxFile, tampered);
+    try {
+      const badHashRun = run(bun(), [CLI, 'skills', 'resolve', 'unannotated-parent', '--catalog', 'zzz-codex', '--json'], catEnv);
+      expect(badHashRun.status).not.toBe(0);
+      expect(jsonError(badHashRun).code).toBe('GSKILLS_RESOLVER_INSPECT_FAILED');
+    } finally {
+      fs.writeFileSync(idxFile, origIdx);
+    }
+
+    // 12. Fix #5, #6, #13, #15a, #15c: removeSets/disabledSkills exclusion, mine-lint transitive attribution, optional doctor ok, kept-edit upgrade check, env config path
+    const unitRoot = testDir('compose-unit-hardening');
+    const diskSkills = path.join(unitRoot, 'installed');
+    for (const [slug, fm] of [
+      ['p-rem', 'composes:\n  - rem-dep\n  - dis-dep'],
+      ['rem-dep', ''],
+      ['dis-dep', ''],
+      ['kept-edited', 'composes:\n  - dropped-dep'],
+      ['opt-only-parent', 'composes:\n  - skill: not-installed-opt\n    mode: optional'],
+    ]) {
+      fs.mkdirSync(path.join(diskSkills, slug), { recursive: true });
+      fs.writeFileSync(path.join(diskSkills, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Unit.\n' + (fm ? fm + '\n' : '') + '---\n\n# ' + slug + '\n');
+    }
+    const catList = [
+      { name: 'p-rem', dir: path.join(diskSkills, 'p-rem') },
+      { name: 'rem-dep', dir: path.join(diskSkills, 'rem-dep') },
+      { name: 'dis-dep', dir: path.join(diskSkills, 'dis-dep') },
+    ];
+    const closureRemDis = resolveSetClosure(catList, [catList[0]], {
+      sets: { default: { skills: ['p-rem', 'dis-dep'] }, extra: { skills: ['rem-dep'] } },
+      removeSets: ['extra'],
+      disabledSkills: ['dis-dep'],
+      installedDir: diskSkills,
+    });
+    expect(closureRemDis.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_MISSING' && w.child === 'rem-dep')).toBe(true);
+    expect(closureRemDis.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.child === 'dis-dep' && w.reason === 'compose_disabled')).toBe(true);
+
+    // Fix #15a: kept edited parent on disk referencing a removed skill emits removed_in_upgrade
+    const releaseCleanDir = path.join(unitRoot, 'release-clean');
+    fs.mkdirSync(path.join(releaseCleanDir, 'kept-edited'), { recursive: true });
+    fs.writeFileSync(path.join(releaseCleanDir, 'kept-edited', 'SKILL.md'), '---\nname: kept-edited\ndescription: Clean release.\n---\n\n# Clean\n');
+    const blockedKept = checkBlockedClosureWarnings([{ name: 'kept-edited', dir: path.join(releaseCleanDir, 'kept-edited') }], {
+      removed: ['dropped-dep'],
+      kept: [{ name: 'kept-edited', dir: path.join(diskSkills, 'kept-edited') }],
+    });
+    expect(blockedKept.some((w) => w.code === 'GSKILLS_COMPOSE_MISSING' && w.skill === 'kept-edited' && w.child === 'dropped-dep' && w.reason === 'removed_in_upgrade')).toBe(true);
+
+    // Fix #13 & #15c: optional absent dep keeps compose.ok === true; env resolver state root override is read
+    const optDocHome = testDir('opt-doc-home');
+    const optDocEnv = makeHarnessEnv(optDocHome, 'codex');
+    const optDocPaths = gskillsPaths(optDocEnv);
+    fs.mkdirSync(path.join(optDocPaths.skills, 'opt-only-parent'), { recursive: true });
+    fs.writeFileSync(
+      path.join(optDocPaths.skills, 'opt-only-parent', 'SKILL.md'),
+      '---\nname: opt-only-parent\ndescription: Optional only.\ncomposes:\n  - skill: not-installed-opt\n    mode: optional\n---\n\n# Opt\n',
+    );
+    const optDocState = { schema: 1, install_profile: 'standalone', harnesses: { codex: {} } };
+    const optCheck = checkInstalledComposeClosure(optDocPaths, optDocState, { env: optDocEnv });
+    expect(optCheck.ok).toBe(true);
+    expect(optCheck.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED' && w.advisory === true)).toBe(true);
+
+    const customStateRoot = path.join(optDocHome, 'custom-resolver-root');
+    writeJson(path.join(customStateRoot, 'config.json'), { skills: { resolver: { compose_max_depth: 'bad' } } });
+    const envOverrideCheck = checkInstalledComposeClosure(optDocPaths, optDocState, {
+      env: { ...optDocEnv, GSKILLS_STATE_ROOT: customStateRoot },
+    });
+    expect(envOverrideCheck.ok).toBe(false);
+    expect(envOverrideCheck.config_invalid).toBeTruthy();
+
+    // Fix #6: mine-lint attributes reachable transitive required failure to linted skill, ignores unrelated broken sibling
+    const lintRoot = testDir('mine-lint-transitive');
+    for (const [slug, fm] of [
+      ['lint-parent', 'composes:\n  - lint-mid'],
+      ['lint-mid', 'composes:\n  - lint-missing-leaf'],
+      ['unrelated-broken', 'composes:\n  - totally-unrelated-missing'],
+    ]) {
+      fs.mkdirSync(path.join(lintRoot, slug), { recursive: true });
+      fs.writeFileSync(path.join(lintRoot, slug, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Lint test.\n' + fm + '\n---\n\n# ' + slug + '\n');
+    }
+    const lintRes = lintSkillFolder(path.join(lintRoot, 'lint-parent'), { state: { skills_dir: lintRoot } });
+    expect(lintRes.findings.some((f) => f.rule === 'composes/dangling' && f.via === 'lint-mid' && f.child === 'lint-missing-leaf')).toBe(true);
+    expect(lintRes.findings.some((f) => f.child === 'totally-unrelated-missing')).toBe(false);
   });
 });
