@@ -830,6 +830,9 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(install(src, ['--rollback', '--yes'], env).status).toBe(0);
     expect(readJson(alPathA).approvals.some((a) => a.event === 'post_tool_call')).toBe(false);
     expect(readJson(alPathA).approvals.some((a) => a.event === 'pre_llm_call')).toBe(true);
+    const docAfterRb = gskills(['doctor', '--json'], env);
+    // pre_llm_call stays 'approved' (not stale_approval!); post_tool_call is unapproved because user revoked it before upgrade
+    expect(JSON.parse(docAfterRb.stdout).doctor.hermes.pre_llm_call_allowlist).toBe('approved');
 
     // Rebind A -> B, then --rollback -> B cleaned AND A restored!
     expect(install(src, ['--harness', 'hermes', '--hermes-profile', 'work', '--yes'], env).status).toBe(0);
