@@ -73,3 +73,5 @@ When the user mentions an idea in passing ("it would be nice if ..."), offer to 
 ## Reconciling with what was built
 
 On request, or after a release: read the project's README, changelog, release notes and recent `git log`, and compare. Move anything that shipped; add shipped features that were never registered to Shipped, marked "not registered beforehand". Report what moved in a few lines.
+
+See [hardening.md](hardening.md).

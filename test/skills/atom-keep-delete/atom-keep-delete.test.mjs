@@ -147,4 +147,117 @@ describe("atom-keep-delete", () => {
     expect(p.atoms.map((r) => [r.slug, r.verdict, r.merge_into ?? null])).toEqual([["m1", "rewrite", null], ["m2", "rewrite", null]]);
     expect(p.delete_after_merge_needs_approval).toEqual([]);
   });
+
+  test("eligible keeper beats higher-scoring mid-band atom as canonical head", () => {
+    const p = plan([
+      { slug: "high-mid", cluster: "c", sensitivity: "public", scores: S(5, 2, 5, 5, 5, 5) },
+      { slug: "valid-keep", cluster: "c", sensitivity: "public", scores: S(4, 4, 4, 4, 4, 4) },
+    ]);
+    const by = Object.fromEntries(p.atoms.map((r) => [r.slug, r]));
+    expect(by["valid-keep"].canonical).toBe(true);
+    expect(by["valid-keep"].verdict).toBe("keep");
+    expect(by["high-mid"]).toMatchObject({ verdict: "merge", merge_into: "valid-keep" });
+  });
+
+  test("project override applies per member rather than lifting the whole cluster cap", () => {
+    const p = plan([
+      { slug: "h", cluster: "c", sensitivity: "public", overrides: ["project"], scores: S(5, 5, 5, 5, 5, 5) },
+      { slug: "e1", cluster: "c", sensitivity: "public", adds: "angle 1", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "e2", cluster: "c", sensitivity: "public", adds: "angle 2", scores: S(4, 4, 4, 3, 4, 4) },
+      { slug: "e3", cluster: "c", sensitivity: "public", adds: "angle 3", scores: S(4, 4, 4, 3, 3, 4) },
+      { slug: "e4", cluster: "c", sensitivity: "public", adds: "angle 4", overrides: ["project"], scores: S(4, 4, 4, 3, 3, 3) },
+    ]);
+    const by = Object.fromEntries(p.atoms.map((r) => [r.slug, r]));
+    expect(by.e1.verdict).toBe("keep");
+    expect(by.e2.verdict).toBe("keep");
+    expect(by.e3).toMatchObject({ verdict: "merge", merge_into: "h" });
+    expect(by.e4.verdict).toBe("weak-keep");
+    expect(by.e4.merge_into).toBeUndefined();
+  });
+
+  test("validate rejects non-boolean risk and plan reports 5+ source concept candidates", () => {
+    expect(validate([{ slug: "a", risk: "false", scores: S(4, 4, 4, 4, 4, 4) }])).toContain("a: risk must be true or false");
+    const batch = Array.from({ length: 5 }, (_, i) => ({
+      slug: "a" + i,
+      cluster: "ops",
+      sensitivity: "public",
+      source: "media/articles/src-" + i,
+      scores: S(4, 4, 4, 4, 4, 4),
+    }));
+    const p = plan(batch);
+    expect(p.concept_page_candidates).toEqual([
+      { cluster: "ops", sensitivity: "public", distinct_sources: 5, sources: ["media/articles/src-0", "media/articles/src-1", "media/articles/src-2", "media/articles/src-3", "media/articles/src-4"] },
+    ]);
+  });
+});
+
+describe("atom-keep-delete loop-2 hardening", () => {
+  test("guards non-array flags/overrides and rejects non-atom path slugs", () => {
+    expect(validate([{ slug: "a", flags: true, overrides: "voice", scores: S(4, 4, 4, 4, 4, 4) }])).toEqual(
+      expect.arrayContaining(["a: flags must be a list", "a: overrides must be a list"])
+    );
+    expect(validate([{ slug: "projects/no-atom", scores: S(4, 4, 4, 4, 4, 4) }])[0]).toContain("atoms/<YYYY-MM-DD>");
+    expect(validate([{ slug: "atoms/2026-01-01/_extraction-src", scores: S(4, 4, 4, 4, 4, 4) }])[0]).toContain("atoms/<YYYY-MM-DD>");
+    expect(validate([{ slug: "atoms/2026-01-01/good-card", scores: S(4, 4, 4, 4, 4, 4) }])).toEqual([]);
+  });
+
+  test("deduplicates identical adds angles and distinguishes unlabelled vs private concept candidates", () => {
+    const p = plan([
+      { slug: "h", cluster: "c", sensitivity: "public", scores: S(5, 5, 5, 5, 5, 5) },
+      { slug: "k1", cluster: "c", sensitivity: "public", adds: "  Same Angle ", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "k2", cluster: "c", sensitivity: "public", adds: "same   angle", scores: S(4, 4, 4, 4, 4, 4) },
+    ]);
+    const by = Object.fromEntries(p.atoms.map((r) => [r.slug, r]));
+    expect(by.k1.verdict).toBe("keep");
+    expect(by.k2).toMatchObject({ verdict: "merge", merge_into: "h" });
+
+    const priv = Array.from({ length: 5 }, (_, i) => ({ slug: "p" + i, cluster: "g", sensitivity: "private", source: "s" + i, scores: S(4, 4, 4, 4, 4, 4) }));
+    const unlab = Array.from({ length: 5 }, (_, i) => ({ slug: "u" + i, cluster: "g", source: "u" + i, scores: S(4, 4, 4, 4, 4, 4) }));
+    const p2 = plan([...priv, ...unlab]);
+    expect(p2.concept_page_candidates).toHaveLength(2);
+    expect(p2.concept_page_candidates.map((c) => Boolean(c.unlabelled))).toEqual([false, true]);
+  });
+
+  test("loop-3 hardening: project override slots, head adds seeding, bare _slug rejection, weak-keep non-absorption, rewrite excluded from promotion", () => {
+    expect(validate([{ slug: "_extraction-run", scores: S(4, 4, 4, 4, 4, 4) }])[0]).toContain("bare slug");
+    expect(validate([{ slug: "   ", scores: S(4, 4, 4, 4, 4, 4) }])[0]).toContain("slug is required");
+    expect(validate([{ slug: "good-slug", grounding: false, scores: S(4, 4, 4, 4, 4, 4) }])[0]).toContain("unknown grounding");
+
+    const p1 = plan([
+      { slug: "head", cluster: "c1", sensitivity: "public", adds: "Staffing Ratio", scores: S(5, 5, 5, 5, 5, 5) },
+      { slug: "dup-head", cluster: "c1", sensitivity: "public", adds: "staffing   ratio", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "proj1", cluster: "c1", sensitivity: "public", adds: "proj angle 1", overrides: ["project"], scores: S(5, 5, 5, 5, 5, 5) },
+      { slug: "proj2", cluster: "c1", sensitivity: "public", adds: "proj angle 2", overrides: ["project"], scores: S(5, 5, 5, 5, 5, 5) },
+      { slug: "reg1", cluster: "c1", sensitivity: "public", adds: "reg angle 1", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "reg2", cluster: "c1", sensitivity: "public", adds: "reg angle 2", scores: S(4, 4, 4, 4, 4, 4) },
+    ]);
+    const bySlug = Object.fromEntries(p1.atoms.map((a) => [a.slug, a]));
+    expect(bySlug["dup-head"].verdict).toBe("merge");
+    expect(bySlug["proj1"].verdict).toBe("elite");
+    expect(bySlug["proj2"].verdict).toBe("elite");
+    expect(bySlug["reg1"].verdict).toBe("keep");
+    expect(bySlug["reg2"].verdict).toBe("keep");
+
+    const p2 = plan([
+      { slug: "weak", cluster: "c2", sensitivity: "public", overrides: ["voice"], scores: S(1, 1, 1, 1, 1, 1) },
+      { slug: "mid", cluster: "c2", sensitivity: "public", scores: S(3, 3, 3, 3, 3, 3) },
+    ]);
+    expect(p2.atoms.find((a) => a.slug === "mid").verdict).toBe("rewrite");
+    expect(p2.delete_after_merge_needs_approval).toEqual([]);
+
+    const p3 = plan([1, 2, 3, 4, 5].map((n) => ({
+      slug: "u" + n, cluster: "c3", sensitivity: "public", source: "s" + n, grounding: "unsafe",
+      scores: S(4, 4, 4, 4, 4, 4),
+    })));
+    expect(p3.concept_page_candidates).toEqual([]);
+    // Review-fix: concept-page promotion segregates visibility boundaries
+    const visMix = plan([
+      { slug: "r1", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s1", scores: S(5, 5, 4, 4, 4, 4) },
+      { slug: "r2", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s2", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "r3", cluster: "pricing", sensitivity: "public", visibility: "restricted", source: "s3", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "p1", cluster: "pricing", sensitivity: "public", visibility: "public", source: "s4", scores: S(4, 4, 4, 4, 4, 4) },
+      { slug: "p2", cluster: "pricing", sensitivity: "public", visibility: "public", source: "s5", scores: S(4, 4, 4, 4, 4, 4) },
+    ]);
+    expect(visMix.concept_page_candidates).toEqual([]);
+  });
 });

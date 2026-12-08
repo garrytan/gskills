@@ -144,3 +144,8 @@ published by the Government Digital Service, written in our own words. The
 guide is published under the Open Government Licence v3.0; see
 THIRD_PARTY_NOTICES.md. Check a specific rule against the guide's A to Z
 when it matters.
+
+## Hardening notes
+
+- **Frontmatter and CLI safety:** `node <this skill's folder>/scripts/plain-check.mjs <file.md> [--json] [--max-words N]` requires properly closed YAML frontmatter delimiters before stripping frontmatter and fails closed on unknown flags or invalid `--max-words` values.
+- **Meaning preservation:** Keep legal, safety, and technical qualifiers accurate while simplifying syntax; return rewrites in chat by default and confirm before overwriting source files.

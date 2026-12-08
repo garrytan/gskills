@@ -109,3 +109,7 @@ A list of adjectives and effort claims is a starting point, not a verdict: a
 word like "free" or "open source" can be the most important fact in the
 pitch. Judge each one in context. Never invent traction or a customer
 story; use the founder's real numbers or leave the blanks.
+
+## Hardening notes
+
+- **Grounding & confidentiality:** Never invent customer metrics, logos, or benchmarks—keep explicit placeholders where proof is missing; keep embargoed launch copy in chat by default and confirm before external searches.

@@ -46,5 +46,11 @@
     "file": "SKILL.md",
     "text": "Save each survivor as ideas/<slug>.md with type: concept, subtype: idea, origin: brainstorm-lsd and links to its source pages, and add a back-link from each source page. Commit through GBrain's usual path. Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise. Turning an insight into a post or a message is a separate step the user starts; this skill never publishes anything.",
     "text_sha256": "84eb8188f08d3be9fe15c01c823e1cd648fe3b9f7ca2c18323994cbf435a16f5"
+  },
+  {
+    "id": "B:SKILL:0090",
+    "file": "SKILL.md",
+    "text": "Paid-call and write gates: Always disclose model, payload scope, and --max-usd cap before running paid gbrain brainstorm or gbrain lsd commands (passing --yes only after approval), and preview candidate ideas/<slug> pages before any write.",
+    "text_sha256": "98641e118ca988ca841f22f30a9363fb75d713271581b10dd1b072cbb735acfb"
   }
 ]

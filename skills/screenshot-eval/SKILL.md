@@ -147,3 +147,8 @@ not score.
 Apply the top fixes, export again and score the new file. Give the user the
 score, the verdict, any caps or rejects and the fixes. Posting is the user's
 call: never post the image yourself without their yes.
+
+## Hardening notes
+
+- **Fail-closed scoring contract:** `node <this skill's folder>/scripts/score.mjs <image.png|jpg|webp> [--goal <text>] [--caption <text>] [--model <role-or-id>] [--scores <file.json | ->]` rejects blank `--scores` paths and invalid flags, validates truncated image headers, requires concrete non-empty fixes whenever `overall < 9` without reject gates, and omits `--caption` on pass 1 for a blind standalone check.
+- **Privacy before upload:** Inspect screenshots for secrets, tokens, private messages, or PII before sending images to external vision APIs, and never post externally without explicit approval.
