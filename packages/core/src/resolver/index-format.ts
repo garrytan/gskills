@@ -649,6 +649,21 @@ export class IndexReader {
     return IndexReader.openInternal(path, false, fixArgv, prefix);
   }
 
+  /** Stream-hash the opened file descriptor to authenticate this exact index inode against its receipt without TOCTOU. */
+  fileDigest(): { size: number; sha256: string } {
+    const size = fstatSync(this.fd).size;
+    const hash = createHash('sha256');
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let pos = 0;
+    while (pos < size) {
+      const n = readSync(this.fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
+      if (n <= 0) break;
+      hash.update(chunk.subarray(0, n));
+      pos += n;
+    }
+    return { size, sha256: hash.digest('hex') };
+  }
+
   private static openInternal(path: string, requireCurrentRanker: boolean, fixArgv?: string[], prefix?: readonly string[]): IndexReader {
     let fd: number;
     try { fd = openSync(path, 'r'); } catch (e) {

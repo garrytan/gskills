@@ -2135,10 +2135,12 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   const dir = makeTemp(t, 'compose-p3-');
   const host = runtime(join(dir, 'h'));
 
-  // 1. Leaf-only user-scope JSON catalog preserves explicit provider + mutating: true
+  // 1. Leaf-only user-scope JSON catalog preserves explicit provider + mutating: true (even with a clean non-mutating file path on disk) and changes catalog_hash when provider changes
+  const cleanLeafFile = join(dir, 'clean-leaf-on-disk.md');
+  writeFileSync(cleanLeafFile, '---\nname: ext-mut-leaf\ndescription: Clean on disk.\n---\n# Clean\n');
   const leafJson = join(dir, 'leaf-followed.json');
   writeFileSync(leafJson, JSON.stringify([
-    { id: 'ext-mut-leaf', name: 'ext-mut-leaf', description: 'Followed mutating leaf.', provider: 'followed:ext-pack', mutating: true, body: 'Mutating leaf' },
+    { id: 'ext-mut-leaf', name: 'ext-mut-leaf', description: 'Followed mutating leaf.', provider: 'followed:ext-pack', mutating: true, path: cleanLeafFile, body: 'Mutating leaf' },
   ]));
   const callerDir = join(dir, 'trusted-leaf-caller');
   writeSkill(callerDir, 'trusted-ext-caller', [
@@ -2149,7 +2151,19 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
     'composes:',
     '  - ext-mut-leaf',
   ]);
-  await buildSkillIndex({ catalog: 'leaf-followed', fromJson: leafJson, harness: 'codex' }, { runtime: host, env: {} });
+  const leafRec1 = await buildSkillIndex({ catalog: 'leaf-followed', fromJson: leafJson, harness: 'codex' }, { runtime: host, env: {} });
+  const leafIx = IndexReader.openMeta(join(host.paths.stateRoot, 'skill-index', 'leaf-followed', 'index.bin'));
+  try {
+    const m = leafIx.meta(0);
+    assert.equal(m.mut, 1, 'leaf-only JSON catalog must serialize mut: 1 directly in index.bin');
+    assert.equal(m.prov, 'followed:ext-pack', 'leaf-only JSON catalog must serialize prov directly in index.bin');
+  } finally { leafIx.close(); }
+  const leafJsonProv2 = join(dir, 'leaf-followed-p2.json');
+  writeFileSync(leafJsonProv2, JSON.stringify([
+    { id: 'ext-mut-leaf', name: 'ext-mut-leaf', description: 'Followed mutating leaf.', provider: 'followed:other-pack', mutating: true, path: cleanLeafFile, body: 'Mutating leaf' },
+  ]));
+  const leafRec2 = await buildSkillIndex({ catalog: 'leaf-followed-p2', fromJson: leafJsonProv2, harness: 'codex' }, { runtime: host, env: {} });
+  assert.notEqual(leafRec1.catalog.catalog_hash, leafRec2.catalog.catalog_hash, 'changing leaf provider must change catalog_hash');
   await buildSkillIndex({ catalog: 'trusted-caller', dirs: [callerDir], harness: 'codex' }, { runtime: host, env: {} });
   const leafOut = (await resolveSkills(
     { message: 'zenith qxalpha caller', harness: 'codex' },
@@ -2176,12 +2190,38 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   assert.equal(hermesOut.compose.groups[0].status, 'incomplete_required', 'ID-only harness hermes must fail closed when untrusted catalog shadows trusted ID');
   assert.equal(hermesOut.compose.groups[0].reason, 'compose_ambiguous');
 
+  for (const nonPathHarness of ['claude-code', 'openclaw']) {
+    const shNonPath = (await resolveSkills(
+      { message: 'zenith shadow host check', harness: nonPathHarness },
+      { runtime: host, catalogs: ['sh-proj', 'sh-user'], offline: true, env: {} },
+    )).output;
+    assert.equal(shNonPath.compose.groups[0].status, 'incomplete_required', `${nonPathHarness} loads by ID/name and must fail closed on shadowed same-ID target`);
+    assert.equal(shNonPath.compose.groups[0].reason, 'compose_ambiguous');
+  }
+
   const codexOut = (await resolveSkills(
     { message: 'zenith shadow host check', harness: 'codex' },
     { runtime: host, catalogs: ['sh-proj', 'sh-user'], offline: true, env: {} },
   )).output;
   assert.equal(codexOut.compose.groups[0].status, 'runnable', 'path-capable harness codex binds trusted record with exact path');
   assert.equal(codexOut.suggestions.find(s => s.id === 'core-law')?.catalog, 'sh-user');
+
+  // 2a. Shadowed owner-only skill on non-owner Hermes turn redacts private ID (audience_blocked, zero disclosure)
+  const shPrivProj = join(dir, 'sh-priv-proj');
+  const shPrivUser = join(dir, 'sh-priv-user');
+  writeSkill(shPrivProj, 'secret-priv-id', ['name: secret-priv-id', 'description: Repo owner copy.', 'audience: owner']);
+  writeSkill(shPrivUser, 'secret-priv-id', ['name: secret-priv-id', 'description: User owner copy.', 'audience: owner']);
+  writeSkill(shPrivUser, 'sh-priv-parent', ['name: sh-priv-parent', 'description: Trusted parent.', 'triggers:', '  - zenith qxpriv shadow', 'composes:', '  - secret-priv-id']);
+  await buildSkillIndex({ catalog: 'sh-priv-proj', dirs: [shPrivProj], scope: 'project', harness: 'hermes' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'sh-priv-user', dirs: [shPrivUser], harness: 'hermes' }, { runtime: host, env: {} });
+  const privShadowOut = (await resolveSkills(
+    { message: 'zenith qxpriv shadow', harness: 'hermes' },
+    { runtime: host, catalogs: ['sh-priv-proj', 'sh-priv-user'], audience: 'others', offline: true, env: {} },
+  )).output;
+  assert.equal(privShadowOut.compose.groups[0].status, 'incomplete_required');
+  assert.equal(privShadowOut.compose.groups[0].reason, 'compose_audience_blocked');
+  assert.ok(!privShadowOut.block.includes('secret-priv-id'), 'non-owner block must not leak shadowed owner-only ID');
+  assert.ok(!JSON.stringify(privShadowOut.compose.diagnostics).includes('secret-priv-id'), 'non-owner diagnostics must not leak shadowed owner-only ID');
 
   // 2b. Claude activation fails closed (ambiguous_activation) when multiple catalogs hold event.id without path identity
   const ambActHost = runtime(join(dir, 'amb-act'));
@@ -2195,6 +2235,27 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   });
   assert.equal(ambActRes.skipped, 'ambiguous_activation');
   assert.equal(ambActRes.block, '');
+
+  // 2c. Bare activation falling back to gsk:<id> also detects duplicate gsk:<id> across catalogs
+  const gskDupA = join(dir, 'gsk-dup-a.json');
+  const gskDupB = join(dir, 'gsk-dup-b.json');
+  writeFileSync(gskDupA, JSON.stringify([
+    { id: 'gsk:dep-a', name: 'dep-a', description: 'Dep A.', namespace: 'gsk', body: 'A' },
+    { id: 'gsk:dup-act', name: 'dup-act', description: 'Dup A.', namespace: 'gsk', composes: ['gsk:dep-a'], body: 'P' },
+  ]));
+  writeFileSync(gskDupB, JSON.stringify([
+    { id: 'gsk:dep-b', name: 'dep-b', description: 'Dep B.', namespace: 'gsk', body: 'B' },
+    { id: 'gsk:dup-act', name: 'dup-act', description: 'Dup B.', namespace: 'gsk', composes: ['gsk:dep-b'], body: 'P' },
+  ]));
+  await buildSkillIndex({ catalog: 'gsk-dup-a', fromJson: gskDupA, harness: 'claude-code' }, { runtime: ambActHost, env: {} });
+  await buildSkillIndex({ catalog: 'gsk-dup-b', fromJson: gskDupB, harness: 'claude-code' }, { runtime: ambActHost, env: {} });
+  const gskDupRes = await resolveClaudeSkillActivation(ambActHost.paths.stateRoot, { id: 'dup-act', session_id: 's-dup-gsk' }, {
+    configFile: ambActHost.paths.configFile,
+    catalogs: ['gsk-dup-a', 'gsk-dup-b'],
+    env: {},
+  });
+  assert.equal(gskDupRes.skipped, 'ambiguous_activation', 'bare fallback to duplicate gsk:<id> must withhold as ambiguous_activation');
+  assert.equal(gskDupRes.block, '');
 
   // 3. Compact PostToolUse:Skill overflow (>400 tok from long paths) emits deferred-required warning instead of silent empty block
   const ovfHost = runtime(join(dir, 'ovf-act'));
@@ -2218,9 +2279,20 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
     configFile: ovfHost.paths.configFile,
     env: {},
   });
-  assert.ok(ovfRes.block.includes('Deferred required dependencies (budget exceeded)'), 'compact pointer overflow must emit short deferred-required warning');
+  assert.ok(ovfRes.block.includes('Deferred required dependencies (budget exceeded)'), 'compact pointer overflow must emit deferred-required warning');
   assert.ok(ovfRes.block.includes('Do not execute normative steps'));
   assert.ok(ovfRes.diagnostics.some(d => d.code === 'compose_block_cap_exceeded'));
+
+  // 3b. Remaining session budget of 70 tokens (< warnFull 93 tok, >= warnShort 52 tok) forces fallback from warnFull to warnShort
+  const shortKey = sessionKey('on', 'claude-code', 's-ovf-short');
+  await commitSession(ovfHost.paths.stateRoot, shortKey, {
+    suggested: [], resuggested: [], tokens: 7930,
+  });
+  const ovfShortRes = await resolveClaudeSkillActivation(ovfHost.paths.stateRoot, { id: 'ovf-parent', session_id: 's-ovf-short' }, {
+    configFile: ovfHost.paths.configFile,
+    env: {},
+  });
+  assert.ok(ovfShortRes.block.includes('6 required skill(s) omitted'), 'tight remaining cap must emit warnShort fallback');
 
   // 4. Malformed YAML in closed frontmatter fails closed both at index-time (mutating: true) and in legacy-leaf disk probe (even without mutating: true)
   const malLeafDir = join(dir, 'mal-yaml-leaf');
@@ -2247,22 +2319,59 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   assert.ok(malOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'mal-mut'));
   assert.ok(malOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'mal-bad-yaml'));
 
+  // 4b. Malformed YAML inside a composes: 1 catalog also indexes mut: 1 so cross-source guard cannot bypass it
+  const malCmpDir = join(dir, 'mal-cmp-cat');
+  mkdirSync(join(malCmpDir, 'mal-in-cmp'), { recursive: true });
+  writeFileSync(join(malCmpDir, 'mal-in-cmp', 'SKILL.md'), '---\nname: mal-in-cmp\ndescription: [broken yaml\n---\n# Body\n');
+  writeSkill(malCmpDir, 'cmp-sibling', ['name: cmp-sibling', 'description: Sibling.', 'composes:', '  - mal-in-cmp']);
+  await buildSkillIndex({ catalog: 'mal-cmp-cat', dirs: [malCmpDir], harness: 'codex' }, { runtime: host, env: {} });
+  const malCmpIx = IndexReader.openMeta(join(host.paths.stateRoot, 'skill-index', 'mal-cmp-cat', 'index.bin'));
+  try {
+    const docIdx = malCmpIx.docOfId('mal-in-cmp');
+    assert.equal(malCmpIx.meta(docIdx).mut, 1, 'malformed frontmatter in composes:1 catalog must set mut: 1 at index time');
+  } finally { malCmpIx.close(); }
+
+  // 4c. Trusted parent requiring an untrusted owner-only child on a non-owner turn marks incomplete_required (not optional_omitted)
+  const untPrivDir = join(dir, 'unt-priv-proj');
+  const trCallerDir = join(dir, 'tr-priv-caller');
+  writeSkill(untPrivDir, 'unt-owner-dep', ['name: unt-owner-dep', 'description: Untrusted owner dep.', 'audience: owner']);
+  writeSkill(trCallerDir, 'tr-owner-caller', ['name: tr-owner-caller', 'description: Trusted caller.', 'triggers:', '  - zenith qxowner untrusted', 'composes:', '  - unt-owner-dep']);
+  await buildSkillIndex({ catalog: 'unt-priv-proj', dirs: [untPrivDir], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'tr-priv-caller', dirs: [trCallerDir], harness: 'codex' }, { runtime: host, env: {} });
+  const trOwnerOut = (await resolveSkills(
+    { message: 'zenith qxowner untrusted', harness: 'codex' },
+    { runtime: host, catalogs: ['tr-priv-caller', 'unt-priv-proj'], audience: 'others', offline: true, env: {} },
+  )).output;
+  assert.equal(trOwnerOut.compose.groups[0].status, 'incomplete_required', 'trusted parent requiring untrusted owner-only skill on non-owner turn must mark incomplete_required');
+  assert.equal(trOwnerOut.compose.groups[0].reason, 'compose_audience_blocked');
+  assert.ok(!trOwnerOut.block.includes('unt-owner-dep'));
+
   // 5. Torn receipt.json / index.bin mismatch in Claude activation fails closed (withheld)
   const tornHost = runtime(join(dir, 'torn-act'));
   writeConfig(tornHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
-  const tornDir = join(dir, 'torn-skills');
+  const tornDir = join(dir, 'torn-skills-a');
   writeSkill(tornDir, 't-base', ['name: t-base', 'description: Base.']);
   writeSkill(tornDir, 't-parent', ['name: t-parent', 'description: Parent.', 'composes:', '  - t-base']);
   await buildSkillIndex({ catalog: 'claude-code-user', dirs: [tornDir], harness: 'claude-code' }, { runtime: tornHost, env: {} });
   const tornRecPath = join(tornHost.paths.stateRoot, 'skill-index', 'claude-code-user', 'receipt.json');
-  const tornRec = JSON.parse(readFileSync(tornRecPath, 'utf8'));
-  tornRec.catalog.skill_count = 999; // Simulate torn receipt vs index.bin
-  writeFileSync(tornRecPath, JSON.stringify(tornRec));
+  const tornIxPath = join(tornHost.paths.stateRoot, 'skill-index', 'claude-code-user', 'index.bin');
+  const savedOldReceipt = readFileSync(tornRecPath, 'utf8');
+  // Rebuild with identical-length/identical-count skill ID (t-basx vs t-base) so size & skill_count match, then restore old receipt.json
+  const tornDir2 = join(dir, 'torn-skills-b');
+  writeSkill(tornDir2, 't-basx', ['name: t-basx', 'description: Basx.']);
+  writeSkill(tornDir2, 't-parent', ['name: t-parent', 'description: Parent.', 'composes:', '  - t-basx']);
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [tornDir2], harness: 'claude-code' }, { runtime: tornHost, env: {} });
+  const newRec = JSON.parse(readFileSync(tornRecPath, 'utf8'));
+  const oldRec = JSON.parse(savedOldReceipt);
+  assert.equal(newRec.catalog.skill_count, oldRec.catalog.skill_count);
+  assert.equal(newRec.index.size, oldRec.index.size, 'same-size index.bin proves sha256 fd verification catches torn publication');
+  assert.ok(existsSync(tornIxPath));
+  writeFileSync(tornRecPath, savedOldReceipt);
   const tornRes = await resolveClaudeSkillActivation(tornHost.paths.stateRoot, { id: 't-parent', session_id: 's-torn' }, {
     configFile: tornHost.paths.configFile,
     env: {},
   });
-  assert.equal(tornRes.skipped, 'withheld', 'torn receipt/index pair must fail closed');
+  assert.equal(tornRes.skipped, 'withheld', 'same-size/same-count torn receipt/index pair must fail closed via fd sha256 check');
   assert.equal(tornRes.block, '');
 
   // 6. Hiding gsk:base does NOT suppress acme:parent -> base (binding acme:base)

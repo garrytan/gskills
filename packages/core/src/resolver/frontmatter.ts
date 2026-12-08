@@ -272,12 +272,12 @@ export function parseSkillDoc(input: string): SkillDoc {
   const replacedBy = fm && typeof fm.replaced_by === 'string' ? cleanText(fm.replaced_by) : '';
   const jobs = fm ? parseSkillJobs(fm.gbrain_jobs).jobs : [];
   const mutating =
-    fm && typeof fm.mutating === 'boolean'
-      ? fm.mutating
-      : fm && (fm.mutating === 'true' || fm.mutating === 'false')
-        ? fm.mutating === 'true'
-        : fmInvalid && /^\s*["']?mutating["']?\s*:\s*["']?true["']?\s*(?:#.*)?$/im.test(raw)
-          ? true
+    fmInvalid
+      ? true
+      : fm && typeof fm.mutating === 'boolean'
+        ? fm.mutating
+        : fm && (fm.mutating === 'true' || fm.mutating === 'false')
+          ? fm.mutating === 'true'
           : undefined;
   const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
   const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';

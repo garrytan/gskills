@@ -21,7 +21,7 @@
  *   where harness policy allows; zero bounded markdown digest slicing).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
@@ -289,7 +289,8 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
  * while preserving byte-identical leaf-only catalogs for clean skills).
  */
 const FRONTMATTER_CLOSED_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
-const PATH_LOAD_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'claude-code']);
+// Only harnesses whose rendered load instruction opens the exact skill file path (not ID/name).
+const PATH_LOAD_HARNESSES = new Set<string>(['codex', 'pi', 'cursor']);
 
 function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
   if (target.meta.mut === 1) return true;
@@ -326,7 +327,7 @@ interface BoundTarget {
 
 type BindResult =
   | { ok: true; target: BoundTarget }
-  | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' };
+  | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' | 'compose_audience_blocked'; hidden?: true };
 
 function findExactInLoaded(
   loaded: readonly ComposeCatalogView[],
@@ -379,7 +380,12 @@ export function bindComposeTarget(
     const first = findExactInLoaded(loaded, target.meta.id, check);
     if (first && (first.c !== target.c || first.doc !== target.doc)) {
       const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
-      if (!canLoadByPath) return { ok: false, reason: 'compose_ambiguous' };
+      if (!canLoadByPath) {
+        if (others && (target.meta.aud === 1 || first.meta.aud === 1)) {
+          return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+        }
+        return { ok: false, reason: 'compose_ambiguous' };
+      }
     }
     return { ok: true, target };
   };
@@ -622,7 +628,7 @@ function expandSinglePrimary(
 
       const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog);
       if (!bound.ok) {
-        unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
+        unresolved.push({ from: u, rawRef: bound.hidden ? '' : rawEdge.id, req: edgeReq, reason: bound.reason, ...(bound.hidden ? { hidden: true } : {}) });
         continue;
       }
       const { target } = bound;
@@ -641,12 +647,15 @@ function expandSinglePrimary(
       const restrictingProv = crossImmediate ? uNode.trust.provider : crossOrigin ? uNode.governingTrust.provider : vTrust.provider;
 
       // Audience isolation & host-hidden checks BEFORE any diagnostic that names vId.
+      // Untrusted callers never get a required-failure oracle on owner/hidden targets;
+      // trusted parents requiring an untrusted owner/hidden target still mark incomplete_required.
+      const untrustedCallerCross = crossImmediate || crossOrigin;
       if (others && vMeta.aud === 1) {
-        unresolved.push({ from: u, rawRef: '', req: isCrossSourceUntrusted ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
+        unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
       if (hidden?.has(vId)) {
-        unresolved.push({ from: u, rawRef: '', req: isCrossSourceUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        unresolved.push({ from: u, rawRef: '', req: untrustedCallerCross ? false : edgeReq, reason: 'compose_excluded', hidden: true });
         continue;
       }
 
@@ -1319,16 +1328,18 @@ export async function resolveClaudeSkillActivation(
         } catch {
           continue;
         }
+        let dig: { size: number; sha256: string } | null = null;
+        try { dig = ix.fileDigest(); } catch { dig = null; }
         const r2 = readReceipt(stateRoot, name);
-        let sizeOk = false;
-        try { sizeOk = r2 !== null && statSync(indexPath).size === r2.index.size; } catch { sizeOk = false; }
         if (
-          r2
+          dig
+          && r2
           && r1.build.generation === r2.build.generation
           && r1.catalog.catalog_hash === r2.catalog.catalog_hash
           && r1.index.index_hash === r2.index.index_hash
           && ix.n === r2.catalog.skill_count
-          && sizeOk
+          && dig.size === r2.index.size
+          && dig.sha256 === r2.index.index_hash
         ) {
           consistent = { name, receipt: r2, ix };
           break;
@@ -1366,17 +1377,21 @@ export async function resolveClaudeSkillActivation(
     // Locate activated skill by exact id, else gsk:<id> when invoked with bare slug.
     // If multiple catalogs hold event.id without exact path identity (e.g. untrusted shadowing trusted),
     // fail closed rather than binding or crediting a shadowed record.
-    const exactMatches: BoundTarget[] = [];
-    for (let c = 0; c < opened.length; c++) {
-      const catalog = opened[c]!;
-      const doc = catalog.ix.docOfId(event.id, check);
-      if (doc >= 0) exactMatches.push({ c, doc, meta: catalog.ix.meta(doc), catalog });
+    const findAllExact = (id: string): BoundTarget[] => {
+      const hits: BoundTarget[] = [];
+      for (let c = 0; c < opened.length; c++) {
+        const catalog = opened[c]!;
+        const doc = catalog.ix.docOfId(id, check);
+        if (doc >= 0) hits.push({ c, doc, meta: catalog.ix.meta(doc), catalog });
+      }
+      return hits;
+    };
+    let exactMatches = findAllExact(event.id);
+    if (exactMatches.length === 0 && !event.id.includes(':')) {
+      exactMatches = findAllExact(`gsk:${event.id}`);
     }
     if (exactMatches.length > 1) return silent('ambiguous_activation');
-    let found: BoundTarget | null = exactMatches[0] ?? null;
-    if (!found && !event.id.includes(':')) {
-      found = findExactInLoaded(opened, `gsk:${event.id}`, check);
-    }
+    const found: BoundTarget | null = exactMatches[0] ?? null;
     // Store exact catalog/generation/doc identity rather than bare names so a prior activation
     // from another catalog, stale generation, or legacy name-only entry never suppresses a prerequisite.
     const activatedIds = found ? [activationRecordToken(found)] : [];
