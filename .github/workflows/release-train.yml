@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  checks: read
 
 concurrency:
   group: release-train-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'dry-run' || github.run_id }}
@@ -30,6 +31,7 @@ jobs:
       needs_release: ${{ steps.plan.outputs.needs_release }}
       head_sha: ${{ steps.plan.outputs.head_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
+      tag_exists: ${{ steps.plan.outputs.tag_exists }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       promote_stable_due: ${{ steps.plan.outputs.promote_stable_due }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
@@ -62,16 +64,31 @@ jobs:
             exit 0
           fi
 
-          NEXT_TAG="$(node --input-type=module -e '
+          EXISTING_TAG="$(node --input-type=module -e '
             import { execFileSync } from "node:child_process";
-            const raw = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
+            const raw = execFileSync("git", ["tag", "--points-at", process.argv[1], "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
             const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
-              .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; })
+              .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? { t, v: [Number(m[1]), Number(m[2]), Number(m[3])] } : null; })
               .filter(Boolean)
-              .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
-            const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
-            process.stdout.write("v" + last[0] + "." + last[1] + "." + (last[2] + 1));
-          ')"
+              .sort((a, b) => (a.v[0] - b.v[0]) || (a.v[1] - b.v[1]) || (a.v[2] - b.v[2]));
+            if (parsed.length) process.stdout.write(parsed[parsed.length - 1].t);
+          ' "$HEAD_SHA")"
+          TAG_EXISTS="false"
+          if [ -n "$EXISTING_TAG" ] && git rev-parse --verify --quiet "refs/tags/manifest/$EXISTING_TAG^{blob}" >/dev/null 2>&1; then
+            TAG_EXISTS="true"
+            NEXT_TAG="$EXISTING_TAG"
+          else
+            NEXT_TAG="$(node --input-type=module -e '
+              import { execFileSync } from "node:child_process";
+              const raw = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
+              const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
+                .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; })
+                .filter(Boolean)
+                .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
+              const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
+              process.stdout.write("v" + last[0] + "." + last[1] + "." + (last[2] + 1));
+            ')"
+          fi
 
           RUNTIME_CHANGED="$(node --input-type=module -e '
             import { execFileSync } from "node:child_process";
@@ -108,11 +125,38 @@ jobs:
               PROMOTE_DUE="false"
             fi
           fi
+          WANT_PROMOTE="$PROMOTE_DUE"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            WANT_PROMOTE="${{ inputs.promote_stable }}"
+          fi
+          if [ "$TAG_EXISTS" = "true" ] && [ "$WANT_PROMOTE" != "true" ]; then
+            echo "needs_release=false" >> "$GITHUB_OUTPUT"
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
+            echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
+            echo "HEAD $HEAD_SHA already tagged $NEXT_TAG and stable promotion is not due; skipping duplicate tag."
+            exit 0
+          fi
           echo "needs_release=true" >> "$GITHUB_OUTPUT"
           echo "next_tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+          echo "tag_exists=$TAG_EXISTS" >> "$GITHUB_OUTPUT"
           echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
           echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
-          echo "Candidate $NEXT_TAG at $HEAD_SHA (runtime_changed=$RUNTIME_CHANGED promote_stable_due=$PROMOTE_DUE)"
+          echo "Candidate $NEXT_TAG at $HEAD_SHA (tag_exists=$TAG_EXISTS runtime_changed=$RUNTIME_CHANGED promote_stable_due=$PROMOTE_DUE)"
+
+      - name: Verify main commit CI checks are green
+        if: steps.plan.outputs.needs_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          BAD="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate             --jq '.check_runs[] | select(.name != "verify candidate release" and .name != "publish payload-only release" and .name != "publish runtime-changing release (approval gated)") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | "\(.name):\(.status):\(.conclusion)"')"
+          if [ -n "$BAD" ]; then
+            echo "::error::Commit $HEAD_SHA has non-green CI check-runs:"
+            echo "$BAD"
+            exit 1
+          fi
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
@@ -222,6 +266,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
           PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
         run: |
@@ -229,13 +274,15 @@ jobs:
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
           ACTUAL_SHA="$(sha256sum "$MANIFEST" | awk '{print $1}')"
           [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
-          BLOB_SHA="$(git hash-object -w "$MANIFEST")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
-          git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          if [ "$TAG_EXISTS" != "true" ]; then
+            BLOB_SHA="$(git hash-object -w "$MANIFEST")"
+            git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
+            git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
             git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
             git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable
@@ -274,6 +321,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TAG_EXISTS: ${{ needs.plan-and-verify.outputs.tag_exists }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
           PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
         run: |
@@ -281,13 +329,15 @@ jobs:
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
           ACTUAL_SHA="$(sha256sum "$MANIFEST" | awk '{print $1}')"
           [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
-          BLOB_SHA="$(git hash-object -w "$MANIFEST")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
-          git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          if [ "$TAG_EXISTS" != "true" ]; then
+            BLOB_SHA="$(git hash-object -w "$MANIFEST")"
+            git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
+            git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
             git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
             git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable

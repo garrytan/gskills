@@ -193,8 +193,13 @@ describe('OS scheduler backends (launchd, systemd-with-linger, account-locked cr
     const resFallback = installSchedule(paths, env, { intervalHours: 12, platform: 'darwin', uid: 501, runner: sshRunner, harnesses: ['codex'] });
     expect(resFallback.ok).toBe(true);
     expect(resFallback.backend).toBe('cron');
+    // Failed launchctl bootstrap must remove its orphan plist file so LaunchAgent doesn't double-fire on next GUI login!
+    expect(fs.existsSync(scheduleSpecs(paths, env, { intervalHours: 12 }).plistPath)).toBe(false);
     expect(fakeCron.getCrontab()).toContain('/usr/local/bin/backup');
     expect(fakeCron.getCrontab()).toContain('# gskills-sync:' + resFallback.schedule.tag);
+    // OpenClaw handoff invokes sync run-scheduled --quiet --no-jitter (honoring kill switches & backoff).
+    const ocSnippet = renderScheduleSnippet(paths, env, { intervalHours: 6, backend: 'openclaw' });
+    expect(ocSnippet.openclaw.stage1_command).toContain('sync run-scheduled --quiet --no-jitter');
   });
 
   test('Linux probes systemd linger: uses systemd when linger=yes, falls back to account-locked crontab when linger=no', () => {

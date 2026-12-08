@@ -390,16 +390,34 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     fs.writeFileSync(path.join(fakeBwrapBin, 'bwrap'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     fs.writeFileSync(path.join(fakeBwrapBin, 'sandbox-exec'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const attSample = path.join('/tmp', 'gskills-attempt-sample');
-    const bw = wrapBuiltinWithSandbox('/usr/bin/claude', ['-p'], {
+    const fakeClaudeDir = path.join(paths.home, '.claude');
+    fs.mkdirSync(fakeClaudeDir, { recursive: true });
+    // Symlinked adapter binary (~/.local/bin/claude -> ~/.local/share/claude/versions/2.1.0/claude) must ro-bind its resolved target & versions dir!
+    const symlinkBinDir = path.join(paths.home, '.local', 'bin');
+    const realBinDir = path.join(paths.home, '.local', 'share', 'claude', 'versions', '2.1.0');
+    fs.mkdirSync(symlinkBinDir, { recursive: true });
+    fs.mkdirSync(realBinDir, { recursive: true });
+    const realClaude = path.join(realBinDir, 'claude');
+    const linkedClaude = path.join(symlinkBinDir, 'claude');
+    fs.writeFileSync(realClaude, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.symlinkSync(realClaude, linkedClaude);
+
+    const bw = wrapBuiltinWithSandbox(linkedClaude, ['-p'], {
       attemptDir: attSample,
       env: { ...env, PATH: fakeBwrapBin + ':' + env.PATH },
       platform: 'linux',
       adapterId: 'claude-code',
     });
     expect(bw.sandboxed).toBe(true);
-    expect(bw.cmdArgs.join(' ')).not.toContain('--ro-bind / /');
+    const bwJoined = bw.cmdArgs.join(' ');
+    expect(bwJoined).not.toContain('--ro-bind / /');
+    expect(bwJoined).not.toContain('/run');
+    expect(bwJoined).not.toContain('--bind-try ' + fakeClaudeDir);
+    expect(bwJoined).toContain('--ro-bind-try ' + fakeClaudeDir);
+    expect(bwJoined).toContain('--ro-bind-try ' + symlinkBinDir);
+    expect(bwJoined).toContain('--ro-bind-try ' + realBinDir);
     expect(bw.cmdArgs.indexOf('--tmpfs')).toBeLessThan(bw.cmdArgs.indexOf(attSample));
-    const sb = wrapBuiltinWithSandbox('/usr/bin/claude', ['-p'], {
+    const sb = wrapBuiltinWithSandbox(linkedClaude, ['-p'], {
       attemptDir: attSample,
       env: { ...env, PATH: fakeBwrapBin + ':' + env.PATH },
       platform: 'darwin',
@@ -408,6 +426,14 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     expect(sb.sandboxed).toBe(true);
     expect(sb.cmdArgs[1]).toContain('.ssh');
     expect(sb.cmdArgs[1]).toContain('deny file-read*');
+    expect(sb.cmdArgs[1]).not.toContain(fakeClaudeDir);
+    const claudeAdapter = resolveDispatchAdapter({
+      requested: 'claude',
+      env: { ...env, PATH: symlinkBinDir + ':' + env.PATH },
+      syncConfig: { daily_cap_usd: 1.5 },
+    });
+    expect(claudeAdapter.ok).toBe(true);
+    expect(claudeAdapter.args).toContain('--disallowedTools');
 
     // Dispatch packet contains ONLY screened items with attemptDir Workdir (never preceding withheld/non-merge items)
     // and buildSyncContextPacket prefers per-item sync_id over stale last_sync_id

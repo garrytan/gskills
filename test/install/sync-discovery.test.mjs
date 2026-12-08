@@ -289,6 +289,21 @@ describe('OpenClaw gskills mine add --local-only unlock, zero symlinks, and disc
     expect(fs.lstatSync(adoptedLinkDir).isDirectory()).toBe(true);
     expect(fs.lstatSync(adoptedLinkDir).isSymbolicLink()).toBe(false);
 
+    // Flat-file --local-only --as must reject path traversal names before staging!
+    const flatMd = path.join(root, 'flat-traversal.md');
+    fs.writeFileSync(flatMd, '---\nname: flat-traversal\ndescription: Safe flat skill.\n---\n# Flat\n');
+    const badAs = gskillsJson(['mine', 'add', flatMd, '--local-only', '--as', '../escaped-skill'], env);
+    expect(badAs.status).not.toBe(0);
+    expect(badAs.body?.error?.code ?? badAs.out).toContain('GSKILLS_MINE_ADMISSION');
+
+    // Oversized (>256 KiB) SKILL.md inside symlinked dir must be skipped by discovery without reading!
+    const bigTarget = path.join(root, 'outside-big-skill');
+    fs.mkdirSync(bigTarget, { recursive: true });
+    fs.writeFileSync(path.join(bigTarget, 'SKILL.md'), '---\nname: big-skill\ndescription: Too large.\n---\n' + 'x'.repeat(270 * 1024));
+    fs.symlinkSync(bigTarget, path.join(ocWorkspace, 'skills', 'big-skill'));
+    const discAfterBig = discoverSkillCandidates(paths, readJsonUtil(paths.state), env);
+    expect(discAfterBig.candidates.some((c) => c.skill === 'big-skill')).toBe(false);
+
     // Adopt unsafe candidate -> blocked by Layer-1 safety gate (exit 6), never installed!
     const adoptUnsafe = gskillsJson(['sync', 'adopt-discovered', 'unsafe-synthetic-skill'], env);
     expect(adoptUnsafe.status).toBe(6);
