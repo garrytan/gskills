@@ -111,7 +111,7 @@ describe('frontmatter', () => {
       expect(def.grok).toBe('inert');
       expect(def.muse).toBe('inert');
       if (key === 'name' || key === 'description') continue;
-      const sample = def.shape === 'map' ? key + ':\n  a: b\n' : key + ': demo\n';
+      const sample = def.shape === 'map' ? key + ':\n  a: b\n' : def.shape === 'composes' ? key + ':\n  - demo\n' : key + ': demo\n';
       expect((await check({ 'SKILL.md': FM(sample) })).verdict).toBe('loads');
     }
     for (const [key, def] of Object.entries(KEYS)) {
@@ -154,6 +154,28 @@ describe('frontmatter', () => {
     const v = await check({ 'SKILL.md': FM(creds) });
     expect(v.verdict).toBe('loads');
     expect(v.refusals).toEqual([]);
+  });
+  test('composes accepts valid shorthand and structured entries, refuses invalid shapes as composes/schema (never b/frontmatter-shape), and refuses uses: as composes/alias-uses', async () => {
+    const shorthand = await check({ 'SKILL.md': FM('composes:\n  - open-drafting-standard\n') });
+    expect(shorthand.verdict).toBe('loads');
+    const structured = await check({
+      'SKILL.md': FM('composes:\n  - skill: open-drafting-standard\n    mode: required\n    sections:\n      - "§1"\n      - "§4"\n    role: "normative drafting rules"\n'),
+    });
+    expect(structured.verdict).toBe('loads');
+
+    const badScalar = await check({ 'SKILL.md': FM('composes: open-drafting-standard\n') });
+    expect(badScalar.verdict).toBe('refused');
+    expect(rules(badScalar)).toEqual(['composes/schema']);
+    expect(rules(badScalar)).not.toContain('b/frontmatter-shape');
+
+    const badEntry = await check({ 'SKILL.md': FM('composes:\n  - skill: BAD_SLUG\n    mode: mandatory\n') });
+    expect(badEntry.verdict).toBe('refused');
+    expect(rules(badEntry)).toEqual(['composes/schema']);
+
+    const usesAlias = await check({ 'SKILL.md': FM('uses:\n  - open-drafting-standard\n') });
+    expect(usesAlias.verdict).toBe('refused');
+    expect(rules(usesAlias)).toEqual(['composes/alias-uses']);
+    expect(usesAlias.refusals[0].fix).toBe('rename uses: to composes:');
   });
   test('a key no harness is known to ignore is refused', async () => {
     expect(rules(await check({ 'SKILL.md': FM('runs-on-load: yes\n') }))).toEqual(['b/frontmatter-unknown-key']);

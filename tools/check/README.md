@@ -72,6 +72,24 @@ Newer checks start their message with a stable code, so a script can match on it
 
 `GSKILLS_CHECK_CONTRACT_LINES_UNREGISTERED`: `skills/<skill>/` contains a contract line (`must`, `never`, `stop`, `prohibition`, `ask`, or `output`) that is not recorded in `cases/<skill>/contract-lines.json`. Rebuild `cases/<skill>/contract-lines.json` after intentional skill edits.
 
+### composes
+
+Every `composes` finding prints its stable sub-code alongside `actual`, `expected`, and `fix`:
+
+- `composes/alias-uses`: frontmatter uses deprecated `uses:` instead of canonical `composes:` (`fix: rename uses: to composes:`).
+- `composes/schema` / `composes/duplicate`: invalid `composes:` structure, >8 entries, invalid slug/mode/sections/role, or repeated target.
+- `composes/dangling` / `composes/deprecated`: target skill does not exist or is marked `deprecated: true`.
+- `composes/cycle`: 3-color DFS found a dependency cycle in the graph.
+- `composes/depth` / `composes/children` / `composes/tokens`: transitive depth exceeds 2, unique descendants exceed 6, or required closure body tokens exceed 6,000.
+- `composes/section-missing`: a `sections:` entry does not match any Markdown heading in the target `SKILL.md`.
+- `composes/set-closure`: a `default` skill requires an optional-set skill, or an optional-set skill requires a skill from a different optional set.
+- `composes/brain-mode-closure`: a `brain_mode: none` or `optional` skill requires a `brain_mode: required` skill.
+- `composes/audience-closure` / `composes/trust-boundary`: a non-owner skill requires an `audience: owner` skill, or a read-only (`mutating: false`) skill requires a `mutating: true` skill.
+- `composes/prose-drift`: an explicit `## Composed Skills` section omits a required dependency declared in frontmatter.
+- `composes/duplication`: a parent skill duplicates normative rules already owned by its composed child.
+
 ## Confirmed exceptions
 
 When a finding is checked by hand and is harmless, add it to [allow.json](allow.json) with the rule, the path (a folder path ending in `/` covers the folder) and a reason of at least ten characters. Real secrets and real contact details are never allowed: remove them.
+
+For the `composes` rule, `allow.json` entries are strictly scoped: only `{ "rule": "composes", "code": "composes/duplication", "path": "skills/<parent>/SKILL.md", "child": "<child>", "reason": "..." }` is accepted. Broad path-only entries or exemptions for `composes/cycle`, `composes/dangling`, or any other `composes/*` sub-code are rejected.

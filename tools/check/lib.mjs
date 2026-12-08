@@ -1,7 +1,9 @@
 import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { execFileSync } from "node:child_process";
-import { extractFrontmatter } from "../../lib/core/yaml.js";
+import { extractFrontmatter, yamlFields } from "../../lib/core/yaml.js";
+
+export { extractFrontmatter, yamlFields };
 
 export const SKIP_DIRS = new Set([".git", "node_modules"]);
 
@@ -58,7 +60,7 @@ export function parseFrontmatter(text) {
   const lineOfKey = {};
   for (let i = 1; i < end; i++) {
     const m = /^([A-Za-z_][A-Za-z0-9_-]*):/.exec(lines[i]);
-    if (m) lineOfKey[m[1]] = i + 1;
+    if (m && !(m[1] in lineOfKey)) lineOfKey[m[1]] = i + 1;
   }
 
   const extracted = extractFrontmatter(text);
@@ -71,7 +73,7 @@ export function parseFrontmatter(text) {
 
   const data = { ...extracted.data };
   if (typeof data.description === "string") data.description = data.description.trim();
-  return { data, lineOfKey, endLine: end + 1 };
+  return { data, lineOfKey, endLine: end + 1, body: extracted.body };
 }
 
 export function skillDirs(files) {

@@ -153,6 +153,8 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_DOCTOR_HERMES | 1 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
+| GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
+| GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -642,4 +644,44 @@ The live OpenClaw host skill folder or its root's recorded identity changed afte
 ## gskills_mine_host_putback_failed
 
 The operator-run OpenClaw host put-back or undo script failed partway (for example, a cross-filesystem copy failure, a hard stop, another put-back or undo script holding the per-target lock, or a parked temporary copy failing digest verification before removal). When the script's trap ran, it restored the original folder and verified its digest without deleting unverified parked contents; when stopped hard (such as `SIGKILL`), run `gskills mine host recover` (or `gskills mine status`) to inspect the folders and get only the bounded `--resume` or `--put-back` command that matches disk state, or the undo script to run again when an undo stopped partway. If a rollback found live contents it did not recognize, the message names the `-conflict-` folder under `$GSKILLS_HOME/restored/` where it kept them. If the message names a lock-reclaim marker left by a stopped run, remove that one file and run the script again.
+
+## gskills_compose_not_found
+
+`gskills skills resolve` or `gskills skills tree` could not find the requested skill slug or skills folder. Nothing was changed (both commands are read-only and never touch the install journal). Run `gskills skills tree` to list installed skills, or pass `--dir <skills-folder>` to inspect a local directory.
+
+## gskills_resolver_inspect_failed
+
+`gskills skills resolve` or `gskills skills tree` could not read the requested local catalog index or evaluate the offline query. Nothing was changed (both commands are read-only and never suggest rollback). Rebuild the catalog index with `gskills skills index build --catalog <name>` or pass `--dir <skills-folder>` to inspect local skills via a temporary local view.
+
+## Composable skill diagnostics and fixes
+
+Runtime resolution (`@gskills/core`), static checks (`lib/compose-check.mjs`, `node tools/check/run.mjs --only composes`, `gskills mine lint`), and install-time closure (`install.mjs`, `gskills add`, `gskills remove`, `gskills status`, `gskills doctor`) emit explicit codes and actionable fixes:
+
+| Reason / Code | Layer | Fix |
+| --- | --- | --- |
+| `compose_missing` | Runtime | Ask the user to install the required skill (or add its set with `gskills add <set>`). |
+| `compose_audience_blocked` | Runtime | Unavailable in this session (non-owner turns never disclose hidden owner-only skill IDs or install commands). |
+| `compose_excluded` | Runtime | Remove the target from `exclude` or load it manually (or unavailable in the current host configuration when hidden). |
+| `compose_deprecated` | Runtime | Update `composes:` to use `replaced_by` when provided, or remove the deprecated dependency. |
+| `compose_ambiguous` | Runtime | Qualify the dependency as `<namespace>:<slug>` in `composes:`. |
+| `compose_invalid` | Runtime | Fix the invalid `composes:` entry and rebuild the skill index. |
+| `compose_cross_source_blocked` | Runtime | Install a trusted version of the required dependency or remove it from `composes:`. |
+| `compose_depth_capped` | Runtime | Increase `skills.resolver.compose_max_depth` in `config.json` or flatten the dependency chain (do not suggest `gskills add` for an already-installed skill). |
+| `compose_children_capped` | Runtime | Increase `skills.resolver.compose_max_children` in `config.json` or reduce direct dependencies. |
+| `compose_required_budget_exceeded` | Runtime | Increase `skills.resolver.compose_skill_token_budget` in `config.json` or split large dependencies. |
+| `compose_block_cap_exceeded` | Runtime | Start a fresh session or trim skill summaries and dependencies. |
+| `compose_cycle_broken` | Runtime | Remove one back-edge in `composes:` to break the dependency cycle. |
+| `composes_missing` / `composes_unsupported_by_index` | Runtime / CLI | Rebuild the catalog index using the printed rebuild command (for example, `gskills skills index build --catalog <name>`). |
+| `compose_config_invalid` | Runtime / Doctor | Fix or unset invalid `skills.resolver.compose_*` keys in `config.json`. Composition is disabled while the rest of the resolver keeps running. |
+| `compose_deadline` / `compose_internal` | Runtime | Retry the turn, inspect `skill-index/logs/`, and rebuild the catalog index if needed. |
+| `GSKILLS_COMPOSE_MISSING` | Installer / Doctor | A required dependency is missing or its set was removed. Ask the user to run `gskills add <set>` or install the skill. |
+| `GSKILLS_COMPOSE_BLOCKED` | Installer / Doctor | A required dependency is deprecated, invalid, shadowed on a harness, or restricted by audience. Fix the declaration or duplicate copy. |
+| `GSKILLS_COMPOSE_BRAIN_INCOMPATIBLE` | Installer / Doctor | A dependency requires a linked GBrain (`brain_mode: required`) on a standalone install. Ask the user to run `gskills link-brain`. |
+| `GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED` | Installer | An `mode: optional` dependency was not auto-added. Ask the user to run `gskills add <set>` if they want it installed. |
+| `composes/alias-uses` | Static / Load-check | Rename `uses:` to `composes:` in `SKILL.md` frontmatter. |
+| `composes/schema` / `composes/duplicate` | Static / Load-check | Fix malformed or duplicate `composes:` entries (at most 8 valid skill references). |
+| `composes/dangling` / `composes/deprecated` / `composes/cycle` | Static | Create or install the missing skill, replace deprecated targets, or remove the back-edge breaking the DAG. |
+| `composes/depth` / `composes/children` / `composes/tokens` | Static | Flatten chains (`<= 2`), keep transitive descendants `<= 6`, or keep required closure body tokens `<= 6000`. |
+| `composes/section-missing` / `composes/prose-drift` / `composes/duplication` | Static | Point `sections:` at real headings in the target `SKILL.md`, sync `## Composed Skills`, or remove duplicated rules from the parent. |
+| `composes/set-closure` / `composes/brain-mode-closure` / `composes/audience-closure` / `composes/trust-boundary` | Static | Keep required dependencies within compatible set, brain-mode, audience, and mutation boundaries, or downgrade them to `mode: optional`. |
 

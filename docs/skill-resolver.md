@@ -116,7 +116,7 @@ After ranking primary skills (with zero change to BM25F/vector scoring), the res
 | **OpenClaw** | Yes (`148`-tok group fit; 1st atomic group up to `400` tok) | Host-adapter owned | Linked/post-soak rollout; defaults to depth `1`, children `2` |
 | **Hermes (standalone)** | Yes (`pre_llm_call`, `skill_view(name)`) | No | Loads by skill `id` |
 | **QM / Pi / Cursor (SDK)** | Yes via `@gskills/core` | Host-owned | Core SDK support |
-| **Grok Build / Muse Code** | No (hookless) | No | Install-time dependency closure lands in a follow-up release; select each dependency's set explicitly for now |
+| **Grok Build / Muse Code** | No (hookless) | No | Install-time transitive `mode: required` set closure during install and upgrade (optional targets warn without auto-adding); offline `gskills skills resolve` and `gskills skills tree` open a temporary local view when no built catalog exists (Muse stays within its 32 KiB catalog limit) |
 | **Linked GBrain catalogs** | After GBrain index rebuild | Yes (when index includes `composes`) | Pre-upgrade GBrain indexes still serve uncomposed blocks, mark `index_stale: true`, and schedule a rebuild (`composes_missing`) |
 
 ### Configuration and instant kill switch
@@ -136,5 +136,22 @@ Invalid `compose_*` values disable composition only (`compose_config_invalid`) a
 - `deferred`: a transient turn limit prevented a required dependency (`compose_depth_capped`, `compose_children_capped`, `compose_required_budget_exceeded`, `compose_block_cap_exceeded`).
 - `optional_omitted`: all required dependencies loaded, while one or more optional dependencies were omitted (unavailable, over a turn limit or budget, or blocked by cross-source trust policy).
 - `composes_missing`: a legacy index was built without composition metadata while a matched `SKILL.md` declares `composes:`. The turn still serves the uncomposed block, marks `index_stale: true`, and prints the exact rebuild command.
+
+### Inspecting composition offline
+
+Use the read-only CLI commands to inspect any skill's dependency DAG, effective required/optional edges, token budget estimate, and missing or blocked edges without mutating state or sessions:
+
+```bash
+# Inspect one skill's transitive dependency DAG and required token estimate
+gskills skills resolve <slug> [--json]
+
+# Inspect an offline prompt match (opens a temporary local view on Grok/Muse installs)
+gskills skills resolve --text "generate a component spec sheet" [--catalog <name>] [--explain-target <id>] [--json]
+
+# Display the dependency tree for one skill or all composable skills
+gskills skills tree [slug] [--json]
+```
+
+See [installer errors](../lib/install/ERRORS.md#composable-skill-diagnostics-and-fixes) for the complete `reason -> fix` table covering runtime diagnostics, static validator sub-codes, and install-time closure warnings.
 
 GBrain's [skill resolver guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/skill-resolver.md) explains the ranking, the gate and the session budget in detail.
