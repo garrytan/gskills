@@ -1,0 +1,374 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { EXITS, ResearchError, formatError } from './errors.mjs';
+import { verifyUrlsBatch } from './http.mjs';
+import { diffIsoDays, isValidIsoDate, validateResearchDoc } from './schema.mjs';
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+const USAGE = `usage: node tools/research/check-freshness.mjs [options]
+
+Audit skills/*/RESEARCH.md for schema compliance, age freshness, and source URL reachability.
+
+Options:
+  --root <dir>             Repository root (default: current working directory)
+  --skill <slug>           Audit a single skill instead of all skills/*/RESEARCH.md
+  --strict                 Fail closed on unverified_network (E_RESEARCH_AUDIT_INCOMPLETE),
+                           expired, dead_link, or invalid docs (used in scheduled CI)
+  --offline                Check schema and age only; skip HTTP probes
+  --now <YYYY-MM-DD>       Override current UTC date for deterministic checks
+  --timeout-ms <ms>        Per-URL HTTP timeout in ms (default: 8000)
+  --retries <0..5>         Bounded retry count for network/5xx errors (default: 2)
+  --retry-delay-ms <ms>    Base retry delay in ms (default: 250)
+  --concurrency <1..16>    Bounded concurrent URL checks (default: 4)
+  --json                   Emit machine-readable JSON report
+  -h, --help               Show this help text`;
+
+export function parseArgs(argv) {
+  const opts = {
+    root: process.cwd(),
+    skill: null,
+    strict: false,
+    offline: false,
+    now: null,
+    timeoutMs: 8000,
+    retries: 2,
+    retryDelayMs: 250,
+    concurrency: 4,
+    json: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = (flag) => {
+      if (i + 1 >= argv.length) {
+        throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Missing value for ${flag}`);
+      }
+      return argv[++i];
+    };
+    if (a === '-h' || a === '--help') opts.help = true;
+    else if (a === '--root') opts.root = next(a);
+    else if (a === '--skill') opts.skill = next(a);
+    else if (a === '--strict') opts.strict = true;
+    else if (a === '--offline') opts.offline = true;
+    else if (a === '--now') opts.now = next(a);
+    else if (a === '--timeout-ms') opts.timeoutMs = Number(next(a));
+    else if (a === '--retries') opts.retries = Number(next(a));
+    else if (a === '--retry-delay-ms') opts.retryDelayMs = Number(next(a));
+    else if (a === '--concurrency') opts.concurrency = Number(next(a));
+    else if (a === '--json') opts.json = true;
+    else {
+      throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Unknown argument: ${a}`);
+    }
+  }
+  return opts;
+}
+
+export function discoverResearchDocs(root, skill = null) {
+  const skillsDir = path.join(root, 'skills');
+  if (skill) {
+    if (!SLUG_RE.test(skill)) {
+      throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Invalid --skill slug "${skill}".`);
+    }
+    const abs = path.join(skillsDir, skill, 'RESEARCH.md');
+    let st = null;
+    try {
+      st = fs.lstatSync(abs);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+    if (!st) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_SKILL_NOT_FOUND',
+        `No RESEARCH.md found at skills/${skill}/RESEARCH.md`,
+        { skill },
+      );
+    }
+    if (!st.isFile()) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_SCHEMA_INVALID',
+        `skills/${skill}/RESEARCH.md must be a regular file, not a symlink or directory.`,
+        { skill },
+      );
+    }
+    return [{ skill, rel_path: `skills/${skill}/RESEARCH.md`, abs_path: abs }];
+  }
+  if (!fs.existsSync(skillsDir)) return [];
+  const entries = fs.readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  const docs = [];
+  for (const name of entries) {
+    const abs = path.join(skillsDir, name, 'RESEARCH.md');
+    if (fs.existsSync(abs) && fs.lstatSync(abs).isFile()) {
+      docs.push({ skill: name, rel_path: `skills/${name}/RESEARCH.md`, abs_path: abs });
+    }
+  }
+  return docs;
+}
+
+export function refreshCommandFor(skill, tier) {
+  if (tier === 'pointer') {
+    return `node tools/research/generate.mjs --skill ${skill} --tier pointer --links-only --force`;
+  }
+  return `node tools/research/generate.mjs --skill ${skill} --tier full --force`;
+}
+
+export async function checkFreshness(
+  options = {},
+  {
+    fetchImpl = globalThis.fetch,
+    sleepImpl = undefined,
+    clock = () => new Date(),
+  } = {},
+) {
+  const root = path.resolve(options.root || process.cwd());
+  const strict = Boolean(options.strict);
+  const offline = Boolean(options.offline);
+  const nowDate = options.now || clock().toISOString().slice(0, 10);
+  if (!isValidIsoDate(nowDate)) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_USAGE',
+      `Invalid --now date "${nowDate}" (expected YYYY-MM-DD).`,
+    );
+  }
+  const timeoutMs = Math.max(100, Math.min(60000, Number(options.timeoutMs ?? 8000)));
+  const retries = Math.max(0, Math.min(5, Number(options.retries ?? 2)));
+  const retryDelayMs = Math.max(0, Math.min(5000, Number(options.retryDelayMs ?? 250)));
+  const concurrency = Math.max(1, Math.min(16, Number(options.concurrency ?? 4)));
+
+  const targets = discoverResearchDocs(root, options.skill || null);
+  const parsedDocs = [];
+  const allUrls = [];
+
+  for (const t of targets) {
+    const text = fs.readFileSync(t.abs_path, 'utf8');
+    const validation = validateResearchDoc(text, { expectedSkill: t.skill });
+    parsedDocs.push({ ...t, validation });
+    if (validation.ok && !offline) {
+      for (const s of validation.frontmatter.sources) {
+        allUrls.push(s.url);
+      }
+    }
+  }
+
+  const probeMap = offline
+    ? new Map()
+    : await verifyUrlsBatch(allUrls, {
+        fetchImpl,
+        timeoutMs,
+        retries,
+        retryDelayMs,
+        concurrency,
+        sleepImpl,
+      });
+
+  const counts = {
+    fresh: 0,
+    expired: 0,
+    dead_link: 0,
+    invalid: 0,
+    unverified_network: 0,
+  };
+
+  const docs = [];
+  let totalUnverifiedSources = 0;
+
+  for (const item of parsedDocs) {
+    const { skill, rel_path, validation } = item;
+    if (!validation.ok) {
+      counts.invalid++;
+      docs.push({
+        skill,
+        path: rel_path,
+        tier: validation.frontmatter?.tier ?? null,
+        status: 'invalid',
+        reasons: ['invalid'],
+        is_expired: false,
+        last_researched: validation.frontmatter?.last_researched ?? null,
+        refresh_cadence_days: validation.frontmatter?.refresh_cadence_days ?? null,
+        age_days: null,
+        sources: [],
+        dead_links: [],
+        unverified_sources: [],
+        errors: validation.errors,
+        refresh_command: refreshCommandFor(skill, validation.frontmatter?.tier),
+      });
+      continue;
+    }
+
+    const fm = validation.frontmatter;
+    const cadence = Number(fm.refresh_cadence_days);
+    const ageDays = diffIsoDays(String(fm.last_researched), nowDate);
+    let isExpired = ageDays > cadence;
+
+    const sourceReports = [];
+    const deadLinks = [];
+    const unverifiedSources = [];
+
+    for (const s of fm.sources) {
+      const srcAge = diffIsoDays(String(s.checked_at), nowDate);
+      const srcExpired = srcAge > cadence;
+      if (srcExpired) isExpired = true;
+
+      if (offline) {
+        sourceReports.push({
+          url: s.url,
+          title: s.title,
+          checked_at: s.checked_at,
+          license_class: s.license_class,
+          state: 'skipped_offline',
+          http_status: null,
+          attempts: 0,
+          expired: srcExpired,
+        });
+        continue;
+      }
+
+      const probe = probeMap.get(s.url);
+      const state = probe?.state === 'ok'
+        ? 'fresh'
+        : probe?.state === 'dead_link' || probe?.state === 'invalid_url'
+          ? 'dead_link'
+          : 'unverified_network';
+      const entry = {
+        url: s.url,
+        title: s.title,
+        checked_at: s.checked_at,
+        license_class: s.license_class,
+        state,
+        http_status: probe?.http_status ?? null,
+        attempts: probe?.attempts ?? 0,
+        expired: srcExpired,
+        ...(probe?.error ? { error: probe.error } : {}),
+      };
+      sourceReports.push(entry);
+      if (state === 'dead_link') deadLinks.push(entry);
+      if (state === 'unverified_network') {
+        unverifiedSources.push(entry);
+        totalUnverifiedSources++;
+      }
+    }
+
+    const reasons = [];
+    if (deadLinks.length > 0) reasons.push('dead_link');
+    if (unverifiedSources.length > 0) reasons.push('unverified_network');
+    if (isExpired) reasons.push('expired');
+
+    let status = 'fresh';
+    if (deadLinks.length > 0) status = 'dead_link';
+    else if (unverifiedSources.length > 0) status = 'unverified_network';
+    else if (isExpired) status = 'expired';
+
+    counts[status]++;
+    docs.push({
+      skill,
+      path: rel_path,
+      tier: fm.tier,
+      status,
+      reasons: reasons.length ? reasons : ['fresh'],
+      is_expired: isExpired,
+      last_researched: fm.last_researched,
+      refresh_cadence_days: cadence,
+      age_days: ageDays,
+      sources: sourceReports,
+      dead_links: deadLinks,
+      unverified_sources: unverifiedSources,
+      errors: [],
+      refresh_command: status === 'fresh' ? null : refreshCommandFor(skill, fm.tier),
+    });
+  }
+
+  const hasInvalid = counts.invalid > 0;
+  const hasDeadLink = docs.some((d) => d.dead_links.length > 0);
+  const hasExpired = docs.some((d) => d.is_expired);
+  const hasUnverifiedNetwork = totalUnverifiedSources > 0;
+  const auditComplete = !offline && !hasUnverifiedNetwork;
+
+  let exitCode = EXITS.ok;
+  let errorCode = null;
+  let fix = null;
+
+  if (strict) {
+    if (hasUnverifiedNetwork) {
+      exitCode = EXITS.incomplete;
+      errorCode = 'E_RESEARCH_AUDIT_INCOMPLETE';
+      fix = 'Retry once network connectivity is restored; strict audit fails closed when any required source remains unverified_network.';
+    } else if (hasInvalid || hasDeadLink || hasExpired) {
+      exitCode = EXITS.fail;
+      errorCode = 'GSKILLS_RESEARCH_AUDIT_FAILED';
+      fix = 'Run the listed refresh_command for each expired, dead_link, or invalid skill.';
+    }
+  } else if (hasInvalid) {
+    exitCode = EXITS.fail;
+    errorCode = 'GSKILLS_RESEARCH_SCHEMA_INVALID';
+    fix = 'Fix schema/cap/allowlist violations in the invalid RESEARCH.md file(s).';
+  }
+
+  return {
+    ok: exitCode === EXITS.ok,
+    exit_code: exitCode,
+    error_code: errorCode,
+    fix,
+    strict,
+    offline,
+    advisory: !strict && (hasExpired || hasDeadLink || hasUnverifiedNetwork) && !hasInvalid,
+    audit_complete: auditComplete,
+    url_checks: offline ? 'skipped_offline' : 'live',
+    checked_at: nowDate,
+    total_docs: docs.length,
+    counts,
+    docs,
+  };
+}
+
+export function formatFreshnessReport(report, { json = false } = {}) {
+  if (json) return JSON.stringify(report, null, 2);
+  const lines = [
+    `research freshness (${report.checked_at}, mode=${report.strict ? 'strict' : 'advisory'}, urls=${report.url_checks}): ${report.total_docs} doc(s) — fresh=${report.counts.fresh} expired=${report.counts.expired} dead_link=${report.counts.dead_link} invalid=${report.counts.invalid} unverified_network=${report.counts.unverified_network}`,
+  ];
+  for (const d of report.docs) {
+    if (d.status === 'fresh') continue;
+    const detail = d.status === 'invalid'
+      ? d.errors.map((e) => `${e.code}: ${e.message}`).join('; ')
+      : d.reasons.join(', ');
+    lines.push(`  [${d.status}] ${d.path} (${detail})`);
+    if (d.refresh_command) {
+      lines.push(`    refresh: ${d.refresh_command}`);
+    }
+  }
+  if (report.error_code) {
+    lines.push(`error ${report.error_code}: audit failed (exit ${report.exit_code})`);
+    if (report.fix) lines.push(`fix: ${report.fix}`);
+  }
+  return lines.join('\n');
+}
+
+async function main(argv) {
+  let json = argv.includes('--json');
+  try {
+    const opts = parseArgs(argv);
+    json = opts.json;
+    if (opts.help) {
+      console.log(USAGE);
+      process.exit(EXITS.ok);
+    }
+    const report = await checkFreshness(opts);
+    const formatted = formatFreshnessReport(report, { json });
+    if (json || report.ok) console.log(formatted);
+    else console.error(formatted);
+    process.exit(report.exit_code);
+  } catch (err) {
+    const output = formatError(err, { json });
+    if (json) console.log(output);
+    else console.error(output);
+    process.exit(err instanceof ResearchError ? err.exitCode : EXITS.fail);
+  }
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2));
+}

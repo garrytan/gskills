@@ -1,0 +1,228 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ResearchError } from '../../tools/research/errors.mjs';
+import {
+  commitJournaledFiles,
+  journalPathFor,
+  recoverJournal,
+} from '../../tools/research/journal.mjs';
+
+const tempDirs = [];
+
+function makeSandbox() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-journal-test-'));
+  const stateDir = path.join(root, '.state');
+  tempDirs.push(root);
+  return { root, stateDir };
+}
+
+afterEach(() => {
+  while (tempDirs.length) {
+    fs.rmSync(tempDirs.pop(), { recursive: true, force: true });
+  }
+});
+
+describe('journaled multi-file staging & crash recovery', () => {
+  test('commits all files atomically and removes journal and staging artifacts', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    const f2 = path.join(root, 'skills/demo/evals/tasks/t01-ec-1.json');
+
+    const res = commitJournaledFiles({
+      root,
+      skill: 'demo',
+      stateDir,
+      files: [
+        { rel_path: 'skills/demo/RESEARCH.md', abs_path: f1, content: 'research content\n' },
+        { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', abs_path: f2, content: '{"id":"t01"}\n' },
+      ],
+    });
+
+    expect(res.written.length).toBe(2);
+    expect(fs.readFileSync(f1, 'utf8')).toBe('research content\n');
+    expect(fs.readFileSync(f2, 'utf8')).toBe('{"id":"t01"}\n');
+    expect(fs.existsSync(journalPathFor(stateDir))).toBe(false);
+    const leftoverTemps = fs.readdirSync(path.dirname(f1)).filter((n) => n.endsWith('.tmp'));
+    expect(leftoverTemps).toEqual([]);
+  });
+
+  test('rolls back newly created partial file after mid-rename interruption without --force', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    const f2 = path.join(root, 'skills/demo/evals/tasks/t01-ec-1.json');
+
+    let caught = null;
+    try {
+      commitJournaledFiles({
+        root,
+        skill: 'demo',
+        stateDir,
+        files: [
+          { rel_path: 'skills/demo/RESEARCH.md', abs_path: f1, content: 'new research\n' },
+          { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', abs_path: f2, content: '{"id":"t01"}\n' },
+        ],
+        hooks: {
+          afterRename(_entry, idx) {
+            if (idx === 0) {
+              const err = new Error('simulated power loss between renames');
+              err.simulatedCrash = true;
+              throw err;
+            }
+          },
+        },
+      });
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught?.simulatedCrash).toBe(true);
+    // File 1 landed, file 2 did not, and the staging journal persists.
+    expect(fs.existsSync(f1)).toBe(true);
+    expect(fs.existsSync(f2)).toBe(false);
+    expect(fs.existsSync(journalPathFor(stateDir))).toBe(true);
+
+    const rec = recoverJournal(stateDir, { skill: 'demo' });
+    expect(rec.recovered).toBe(true);
+    expect(rec.conflicts).toEqual([]);
+    expect(rec.rolled_back).toEqual([{ rel_path: 'skills/demo/RESEARCH.md', action: 'removed_generated' }]);
+    expect(fs.existsSync(f1)).toBe(false);
+    expect(fs.existsSync(f2)).toBe(false);
+    expect(fs.existsSync(journalPathFor(stateDir))).toBe(false);
+    const leftoverTemps = fs.readdirSync(path.dirname(f2)).filter((n) => n.endsWith('.tmp'));
+    expect(leftoverTemps).toEqual([]);
+  });
+
+  test('restores exact pre-existing bytes on rollback after mid-rename interruption', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    const f2 = path.join(root, 'skills/demo/evals/tasks/t01-ec-1.json');
+    fs.mkdirSync(path.dirname(f2), { recursive: true });
+    fs.writeFileSync(f1, 'prior v1 research\n');
+    fs.writeFileSync(f2, '{"version":1}\n');
+
+    expect(() =>
+      commitJournaledFiles({
+        root,
+        skill: 'demo',
+        stateDir,
+        files: [
+          { rel_path: 'skills/demo/RESEARCH.md', abs_path: f1, content: 'updated v2 research\n' },
+          { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', abs_path: f2, content: '{"version":2}\n' },
+        ],
+        hooks: {
+          afterRename(_entry, idx) {
+            if (idx === 0) {
+              const err = new Error('interrupted after first rename');
+              err.simulatedCrash = true;
+              throw err;
+            }
+          },
+        },
+      }),
+    ).toThrow();
+
+    expect(fs.readFileSync(f1, 'utf8')).toBe('updated v2 research\n');
+    expect(fs.readFileSync(f2, 'utf8')).toBe('{"version":1}\n');
+
+    const rec = recoverJournal(stateDir, { skill: 'demo' });
+    expect(rec.recovered).toBe(true);
+    expect(rec.rolled_back).toEqual([{ rel_path: 'skills/demo/RESEARCH.md', action: 'restored_prior' }]);
+    expect(fs.readFileSync(f1, 'utf8')).toBe('prior v1 research\n');
+    expect(fs.readFileSync(f2, 'utf8')).toBe('{"version":1}\n');
+  });
+
+  test('preserves externally modified conflict while rolling back unchanged generated siblings', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    const f2 = path.join(root, 'skills/demo/evals/tasks/t01-ec-1.json');
+    const f3 = path.join(root, 'skills/demo/evals/tasks/t02-ec-2.json');
+
+    expect(() =>
+      commitJournaledFiles({
+        root,
+        skill: 'demo',
+        stateDir,
+        files: [
+          { rel_path: 'skills/demo/RESEARCH.md', abs_path: f1, content: 'generated research\n' },
+          { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', abs_path: f2, content: '{"id":"t01"}\n' },
+          { rel_path: 'skills/demo/evals/tasks/t02-ec-2.json', abs_path: f3, content: '{"id":"t02"}\n' },
+        ],
+        hooks: {
+          afterRename(_entry, idx) {
+            if (idx === 1) {
+              const err = new Error('interrupted before third rename');
+              err.simulatedCrash = true;
+              throw err;
+            }
+          },
+        },
+      }),
+    ).toThrow();
+
+    // Human edits f1 externally before recovery runs; f2 stays identical to generated output.
+    fs.writeFileSync(f1, 'human edited research notes\n');
+
+    let conflictErr = null;
+    try {
+      recoverJournal(stateDir, { skill: 'demo' });
+    } catch (e) {
+      conflictErr = e;
+    }
+
+    expect(conflictErr).toBeInstanceOf(ResearchError);
+    expect(conflictErr.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
+    expect(conflictErr.details.conflicts.length).toBe(1);
+    expect(conflictErr.details.conflicts[0].rel_path).toBe('skills/demo/RESEARCH.md');
+    expect(conflictErr.details.rolled_back).toEqual([
+      { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', action: 'removed_generated' },
+    ]);
+
+    // Human edits preserved verbatim; unchanged generated sibling removed.
+    expect(fs.readFileSync(f1, 'utf8')).toBe('human edited research notes\n');
+    expect(fs.existsSync(f2)).toBe(false);
+    expect(fs.existsSync(f3)).toBe(false);
+    expect(fs.existsSync(journalPathFor(stateDir))).toBe(true);
+
+    // Explicit --accept-conflicts clears journal while keeping human edits.
+    const accepted = recoverJournal(stateDir, { skill: 'demo', acceptConflicts: true });
+    expect(accepted.accepted_conflicts).toBe(true);
+    expect(fs.readFileSync(f1, 'utf8')).toBe('human edited research notes\n');
+    expect(fs.existsSync(journalPathFor(stateDir))).toBe(false);
+  });
+
+  test('aborts and rolls back on concurrent external modification before rename', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    const f2 = path.join(root, 'skills/demo/evals/tasks/t01-ec-1.json');
+
+    let err = null;
+    try {
+      commitJournaledFiles({
+        root,
+        skill: 'demo',
+        stateDir,
+        files: [
+          { rel_path: 'skills/demo/RESEARCH.md', abs_path: f1, content: 'generated research\n' },
+          { rel_path: 'skills/demo/evals/tasks/t01-ec-1.json', abs_path: f2, content: '{"id":"t01"}\n' },
+        ],
+        hooks: {
+          afterRename(_entry, idx) {
+            if (idx === 0) {
+              fs.mkdirSync(path.dirname(f2), { recursive: true });
+              fs.writeFileSync(f2, '{"hand":"created concurrently"}\n');
+            }
+          },
+        },
+      });
+    } catch (e) {
+      err = e;
+    }
+
+    expect(err).toBeInstanceOf(ResearchError);
+    expect(err.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
+    expect(fs.existsSync(f1)).toBe(false);
+    expect(fs.readFileSync(f2, 'utf8')).toBe('{"hand":"created concurrently"}\n');
+  });
+});

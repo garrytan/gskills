@@ -1,0 +1,90 @@
+name: research-freshness
+
+# Offline unit tests for tools/research/ on matching pull requests and main pushes,
+# plus a monthly strict freshness audit for skills/*/RESEARCH.md that fails closed
+# when any required source cannot be verified over the network.
+
+on:
+  pull_request:
+    paths:
+      - "tools/research/**"
+      - "test/research/**"
+      - "docs/evals-and-research.md"
+      - ".github/workflows/research-freshness.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/research/**"
+      - "test/research/**"
+      - "docs/evals-and-research.md"
+      - ".github/workflows/research-freshness.yml"
+  schedule:
+    - cron: "0 7 1 * *"
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: "Optional single skill slug to audit (leave empty to audit all RESEARCH.md files)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-freshness-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: research tooling tests
+    if: (github.event_name == 'pull_request' || github.event_name == 'push') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Offline unit tests for tools/research/
+        run: sudo unshare --net -- sudo -u "$(id -un)" env "PATH=$PATH" "HOME=$HOME" bun test test/research
+      - name: Offline freshness schema smoke
+        run: node tools/research/check-freshness.mjs --offline --strict --json
+
+  freshness-audit:
+    name: monthly research freshness audit
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name == 'schedule' && github.repository == 'garrytan/gskills') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Strict freshness audit (fail-closed)
+        env:
+          INPUT_SKILL: ${{ inputs.skill }}
+        run: |
+          set +e
+          if [ -n "$INPUT_SKILL" ]; then
+            node tools/research/check-freshness.mjs --strict --json --skill "$INPUT_SKILL" > "$RUNNER_TEMP/research-freshness.json"
+          else
+            node tools/research/check-freshness.mjs --strict --json > "$RUNNER_TEMP/research-freshness.json"
+          fi
+          status=$?
+          cat "$RUNNER_TEMP/research-freshness.json"
+          exit "$status"
+      - name: Upload freshness audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: research-freshness-report
+          path: ${{ runner.temp }}/research-freshness.json
+          if-no-files-found: ignore
