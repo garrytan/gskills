@@ -4,14 +4,12 @@ version: 1.0.0
 description: |
   Plan and tidy the jobs that run on their own on a timer (cron jobs,
   scheduled agent tasks, timed scripts, automatic reminders and checks).
-  Decides whether work should be scheduled, where it belongs, and how often,
-  audits all schedulers for duplicates, abandoned jobs, and quiet-hour
-  conflicts, and routes registration to GBrain's cron-scheduler (model turns)
-  or the host OS scheduler (deterministic scripts). Requires a linked GBrain
-  installation. Not for checking failed or stale runs
-  (cron-doctor), adding precheck gates to cut idle token spend
-  (cron-script-first), or building a brand-new workflow skill
-  (automate-workflow).
+  Use cronify to decide whether work should be scheduled, where it belongs,
+  and how often, audit schedulers for duplicates, abandoned jobs, and
+  quiet-hour conflicts, and route registration to GBrain's cron-scheduler
+  when linked or the host OS scheduler standalone. Not for checking failed
+  or stale runs (cron-doctor), adding precheck gates to cut idle token spend
+  (cron-script-first), or building a new workflow skill (automate-workflow).
 triggers:
   - "cronify"
   - "should this be a cron job"
@@ -20,8 +18,6 @@ triggers:
   - "what's set to run on its own"
   - "how often should this job run"
   - "why is this job running twice"
-  - "schedule a recurring job"
-  - "put this script on a schedule"
 tools:
   - exec
   - read
@@ -32,11 +28,11 @@ proactive: on-request
 
 # Cronify: should this job exist, where, and how often
 
-**Prerequisites:** (1) A linked GBrain installation (`brain_mode: required`)
-for `gbrain jobs list` run history and GBrain's `cron-scheduler` conventions;
-(2) optionally the `scheduled-jobs` skill set (`gskills add scheduled-jobs`)
-for companion health/gate tools. Also inspects local OS schedulers (`crontab`,
-`systemd`, `launchd`) so duplicates across schedulers are caught.
+**Prerequisites:** Works standalone (`brain_mode: optional`) with local OS
+schedulers (`crontab`, `systemd`, `launchd`); when a GBrain installation is
+linked, also uses `gbrain jobs list` run history and GBrain's `cron-scheduler`
+conventions. Optionally install the `scheduled-jobs` skill set
+(`gskills add scheduled-jobs`) for companion health/gate tools.
 
 This skill is the planning and landscape-audit layer in front of the scheduler,
 with three modes: **add**, **audit**, and **recommend**. If quiet hours are not

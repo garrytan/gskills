@@ -28,8 +28,8 @@ env:
 
 # Document diff: side by side, paragraph by paragraph
 
-**Prerequisites:** Configured as `brain_mode: required` (uses `gbrain search`
-in step 1 when locating prior versions inside a linked brain). `scripts/diff.mjs`
+**Prerequisites:** Works standalone on local files (`brain_mode: optional`;
+uses `gbrain search` in step 1 when a brain is linked to locate prior versions). `scripts/diff.mjs`
 runs locally with Node.js 20.11+ for HTML output (no browser needed); `--pdf` /
 `--pdf-only` lazily imports `lib/browser.mjs` (full gskills checkout/symlinked
 install + local Chrome/Chromium/Edge via `GSKILLS_BROWSER`). Optional: `pandoc`
