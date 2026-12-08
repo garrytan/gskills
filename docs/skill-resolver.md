@@ -88,4 +88,53 @@ Other reasons a skill doesn't show (standalone and linked):
 
 The default offline matcher compares words, not meaning, so a message that happens to share words with a skill can pull it in. In our historical linked-GBrain benchmark (measured on GBrain 0.60.769.0 at pre-export development commit `c3b76aa`, not the 82-skill standalone install; see the [bench numbers](../README.md#what-the-routing-bench-measured) and [provenance note](../README.md#history-and-evaluation-provenance)), that happened on 44.3% to 59.0% of requests that needed no skill, depending on the setup. Each block costs a few hundred tokens. Keeping your installed sets focused helps.
 
+## Composable skills (`composes:`)
+
+A workflow skill can declare dependencies on reusable domain-law skills in its YAML frontmatter using `composes:` (up to 8 direct entries, each a slug shorthand or `{ skill, mode: required | optional, sections?, role? }`):
+
+```yaml
+composes:
+  - skill: open-drafting-standard
+    mode: required
+    sections:
+      - "§1"
+      - "§4"
+    role: "normative drafting and tolerance rules"
+```
+
+After ranking primary skills (with zero change to BM25F/vector scoring), the resolver expands reachable dependencies within configured bounds, detects cycles with 3-color DFS, deduplicates diamonds by shortest depth and effective requiredness, and delivers pointer-only references through two channels:
+
+1. **Prompt-time atomic `<relevant_skills>` groups:** each parent and its required dependencies are admitted atomically (emitting both exact qualified `id` and disk `path` where supported so parallel Turn-1 loading works across harnesses). Composed-only children are tracked separately from primary session dedupe so composing a base skill never suppresses a direct standalone query for that base skill on the next turn.
+2. **Activation-time `PostToolUse:Skill` hook (Claude Code):** when a skill is invoked directly via `/skill` or inside a Task subagent (where `UserPromptSubmit` did not run), the hook emits an ultra-terse pointer-only `<composed_skills>` block naming any required dependencies not yet activated in that worker context.
+
+### Standalone vs. linked harness support
+
+| Harness | Prompt-time atomic groups | Activation-time `PostToolUse:Skill` | Notes |
+|---|---|---|---|
+| **Claude Code (standalone)** | Yes (`UserPromptSubmit`, `<= 400` tok) | Yes (`<composed_skills>` pointer) | Emits qualified `id` and `path`; respects `GROK_HOOK_EVENT` early exit |
+| **Codex (standalone)** | Yes (`UserPromptSubmit`, exact `path`) | No | Namespace-less bare IDs; `gsk:<slug>` bindings map cleanly to bare `<slug>` |
+| **OpenClaw** | Yes (`148`-tok group fit; 1st atomic group up to `400` tok) | Host-adapter owned | Linked/post-soak rollout; defaults to depth `1`, children `2` |
+| **Hermes (standalone)** | Yes (`pre_llm_call`, `skill_view(name)`) | No | Loads by skill `id` |
+| **QM / Pi / Cursor (SDK)** | Yes via `@gskills/core` | Host-owned | Core SDK support |
+| **Grok Build / Muse Code** | No (hookless) | No | Install-time closure and fallback prose only |
+| **Linked GBrain catalogs** | After GBrain index rebuild | Yes (when index includes `composes`) | Pre-upgrade GBrain indexes still serve uncomposed blocks, mark `index_stale: true`, and schedule a rebuild (`composes_missing`) |
+
+### Configuration and instant kill switch
+
+Add these optional keys under `skills.resolver` (or `skills.resolver.per_harness.<harness>`) in `config.json`:
+
+- `compose_max_depth`: `0` to `3` (default `2`; OpenClaw default `1`). Setting global `compose_max_depth: 0` disables composition across all harnesses immediately and restores the pre-composition block output.
+- `compose_max_children`: `1` to `12` (default `6`; OpenClaw default `2`).
+- `compose_skill_token_budget`: `1000` to `16000` (default `6000` turn-wide unique loaded-body tokens; unknown or truncated skills charge `1500` tokens conservatively).
+
+Invalid `compose_*` values disable composition only (`compose_config_invalid`) and never silence the rest of the skill resolver.
+
+### Group status and troubleshooting
+
+- `runnable`: every required dependency resolved and fit within budgets (cycles whose nodes all resolved stay `runnable` with a `compose_cycle_broken` diagnostic).
+- `incomplete_required`: a permanent defect prevented a required dependency (`compose_missing`, `compose_audience_blocked`, `compose_excluded`, `compose_deprecated`, `compose_ambiguous`, `compose_invalid`). Non-owner turns blocked by `audience: owner` show a generic unavailable-prerequisite notice with zero disclosure of the hidden skill ID or path.
+- `deferred`: a transient turn limit prevented a required dependency (`compose_depth_capped`, `compose_children_capped`, `compose_required_budget_exceeded`, `compose_block_cap_exceeded`).
+- `optional_omitted`: all required dependencies loaded, while one or more optional dependencies were omitted.
+- `composes_missing`: a legacy index was built without composition metadata while a matched `SKILL.md` declares `composes:`. The turn still serves the uncomposed block, marks `index_stale: true`, and prints the exact rebuild command.
+
 GBrain's [skill resolver guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/skill-resolver.md) explains the ranking, the gate and the session budget in detail.
