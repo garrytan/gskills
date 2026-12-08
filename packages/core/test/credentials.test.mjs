@@ -1361,4 +1361,36 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
     ]);
     assert.equal(badCalRes.readiness, 'backend_unavailable', badCal);
   }
+
+  // 21. Underscore-prefixed env-var assignments, colon-prefixed 40-char secrets, punctuated high-entropy tokens, password-only URLs, and safety.ts
+  assert.equal(scrubCredentialCause('Error: EXA_API_KEY=live_exa_secret_998877 rejected').includes('live_exa_secret_998877'), false);
+  assert.equal(scrubCredentialCause('RESTIC_PASSWORD=hunter2').includes('hunter2'), false);
+  assert.equal(looksLikeSecret('EXA_API_KEY=my_val_123'), true);
+  assert.equal(looksLikeSecret('Configure EXA_API_KEY in your environment'), false);
+
+  const prefixedTok = 'google:A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0';
+  assert.equal(looksLikeSecret(prefixedTok), true);
+  const tokGrantGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: prefixedTok, provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const tokGrantRes = await tokGrantGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(tokGrantRes.readiness, 'backend_unavailable');
+
+  assert.equal(scrubCredentialCause('Invalid credential A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0.').includes('A1b2C3d4E5f6'), false);
+  assert.equal(scrubCredentialCause('Failed for A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0: unauthorized').includes('A1b2C3d4E5f6'), false);
+  assert.equal(looksLikeSecret('redis://:secret123@host:6379'), true);
+  assert.equal(scrubCredentialCause('connect failed: redis://:secret123@host:6379').includes('secret123'), false);
+
+  const safetyEnvAssign = assessSkillSafetyDiff('Safe baseline.', 'Safe baseline.\n' + ['EXA_API', '_KEY=live_exa_val_998877'].join(''));
+  assert.equal(safetyEnvAssign.safe, false);
 });

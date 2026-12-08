@@ -130,8 +130,8 @@ const SECRET_PREFIX_RE = new RegExp(
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
-const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]+:[^/\s@]+@/i;
-const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]+:[^/\s@]+@/gi;
+const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]*:[^/\s@]+@/i;
+const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]*:[^/\s@]+@/gi;
 const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const AUTH_HEADER_SCHEME_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'gi');
 const AUTH_HEADER_SCHEME_TEST_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'i');
@@ -150,12 +150,12 @@ const AUTH_PROSE_WORDS = new Set([
   'mode',
   'type',
 ]);
-const INLINE_SECRET_KV_SOURCE = '["\']?\\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\\b["\']?\\s*[:=]\\s*(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
+const INLINE_SECRET_KV_SOURCE = '(?:["\']|(?<![A-Za-z0-9]))(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)(?:\\b|(?=["\']))["\']?\\s*[:=]\\s*(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
 const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
 const SAFE_CRED_SCOPE_RE =
   /^(?:token|key|secret|api_key|bearer):(?:read|readonly|write|list|get|create|update|delete|manage|rotate|revoke|invoke|admin|all|\*)$/;
-const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/_-]{34,}(?:={1,2})?)(?=$|[\s'"\])},;?&<>|])/g;
+const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/_-]{34,}(?:={1,2})?)(?=$|[\s'"\])},;?&<>|.:!=])/g;
 const EMAIL_OR_GRANT_ID_RE =
   /^(?:[a-z][a-z0-9_-]{0,47}:)?(?:[A-Za-z0-9._-]{1,64}\/)?[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/;
 const NON_SPACE_CONTROL_RE =
@@ -223,11 +223,15 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
       Number(/[^A-Za-z0-9]/.test(trimmed));
     if (classes >= 3) return true;
   }
-  if (trimmed.length >= 40 && /^[A-Za-z0-9+/=_-]+$/.test(trimmed)) {
-    const hasLower = /[a-z]/.test(trimmed);
-    const hasUpper = /[A-Z]/.test(trimmed);
-    const hasDigit = /[0-9]/.test(trimmed);
-    if (hasLower && hasUpper && hasDigit) return true;
+  const isHighEntropySegment = (seg: string): boolean => {
+    if (seg.length < 40 || !/^[A-Za-z0-9+/=_-]+$/.test(seg)) return false;
+    return /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /[0-9]/.test(seg);
+  };
+  if (isHighEntropySegment(trimmed)) return true;
+  if (trimmed.length >= 40 && (trimmed.includes(':') || trimmed.includes('.'))) {
+    for (const seg of trimmed.split(/[:.]/)) {
+      if (isHighEntropySegment(seg)) return true;
+    }
   }
   return false;
 }
@@ -992,6 +996,10 @@ function normalizeStatusEntries(
     const rawId = cleanEntryId || cleanMapKey;
     const derivedAccount =
       !cleanAccount && rawId.includes(':') ? rawId.split(':').slice(1).join(':').trim() : '';
+    if (derivedAccount && looksLikeSecret(derivedAccount)) {
+      malformed = true;
+      continue;
+    }
     const account = cleanAccount || derivedAccount || undefined;
     const id = rawId || `${provider}:${account ?? 'default'}`;
     const hasExpiry = entry.expiry !== undefined && entry.expiry !== null;

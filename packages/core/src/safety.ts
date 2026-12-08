@@ -44,7 +44,7 @@ const secretPattern = new RegExp(
         ['xox[baprs]', '[\\w-]{12,}'].join('-'),
       ].join('|') +
       ')\\b',
-    '\\b(?:bearer[ \\t]+|(?:api[_-]?key|password|secret|token)\\s*[:=]\\s*["\']?)[^\\s"\';,]{6,}',
+    '(?:\\bbearer[ \\t]+|(?<![A-Za-z0-9])(?:api[_-]?key|password|secret|token)\\s*[:=]\\s*["\']?)[^\\s"\';,]{6,}',
   ].join('|'),
   'gi',
 );
