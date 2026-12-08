@@ -1463,6 +1463,9 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
         const installArgs = ['--yes', '--harness', harness];
         if (harness === 'hermes' && opts.hermesMode === 'resolver-only') {
           installArgs.push('--resolver-only');
+        } else if (harness === 'hermes' && opts.hermesMode === 'gbrain') {
+          // Linked installs default to the default set (briefing); include documents so the zero-model qr-code baseline is also installed.
+          installArgs.push('--set', 'documents');
         }
         const installRes = await execInstallOrOffline('install', installScript, installArgs, { timeoutMs: 180_000 });
         checkCancelled();
@@ -1728,6 +1731,24 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             notes: uninst.ok ? (discoveryNote || 'clean uninstall verified') : `uninstall issues: ${uninst.issues.join('; ')}`,
           });
           continue;
+        }
+
+        // Stop before any paid live trials when the required zero-model baseline failed
+        if (!baseVerify.ok) {
+          const uninst = await runTrustedUninstall();
+          throw new HarnessProofError(
+            'HP_VERIFIER_FAILED',
+            `Refusing paid live trials for ${harness}: required zero-model baseline failed (${baseVerify.verdict}).`,
+            {
+              harness,
+              stage: 'verify',
+              expected: 'zero-model qr.mjs baseline grid_exact',
+              observed: baseVerify.reason || baseVerify.verdict,
+              fix: 'Verify the installed skill set includes qr-code and run --offline first.',
+              side_effects: uninst.ok ? 'sandbox uninstalled cleanly' : `uninstall issues: ${uninst.issues.join('; ')}`,
+              spend,
+            },
+          );
         }
 
         // --live mode for this harness

@@ -1676,5 +1676,65 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(rb.rolledBack).toBe(true);
     expect(fs.readFileSync(hCfg, 'utf8')).toContain(paths2.skills);
     expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
+
+    // Verify final returned res.tx ALSO retains followed_dir_removed delta (not just incremental onTxUpdate!)
+    const rFinal = installHermes(paths2, {
+      target,
+      bun: bunBin,
+      stateRoot: paths2.gskills,
+      standalone: true,
+      priorState: { harnesses: { hermes: priorRec } },
+      resolverOnly: true,
+      followedDir,
+      followedDirOwned: true,
+      env: env2,
+      hermesBin: hBin,
+    });
+    expect(rFinal.tx.after.followed_dir_removed).toBe(true);
+    expect(rFinal.tx.after.followed_dir_removed_value).toBe(followedDir);
+    const rbFinal = rollbackHermesStructural(paths2, rFinal.tx, { env: env2 });
+    expect(rbFinal.rolledBack).toBe(true);
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
+
+    // 3. post-tool-call reads follow/records.json (not follows.json) to record followed-only Hermes skill activations
+    const fp = followPaths(env);
+    fs.mkdirSync(path.join(fp.hermesSkills, 'followed-only-demo'), { recursive: true });
+    fs.writeFileSync(path.join(fp.hermesSkills, 'followed-only-demo', 'SKILL.md'), '---\nname: followed-only-demo\ndescription: Followed test skill.\n---\n# Followed\n');
+    writeJson(fp.records, {
+      version: 1,
+      sources: {
+        'demo-src': {
+          harnesses: ['hermes'],
+          skills: [{ name: 'followed-only-demo', id: 'followed-only-demo' }],
+          review: { private_data: false },
+        },
+      },
+    });
+    const postRes = run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-call', '--harness', 'hermes'],
+      env,
+      {
+        input: JSON.stringify({
+          hook_event_name: 'post_tool_call',
+          session_id: 'rt-follow-act-1',
+          tool_name: 'read_file',
+          tool_input: { path: path.join(fp.hermesSkills, 'followed-only-demo', 'SKILL.md') },
+          extra: { status: 'ok', result: '# Followed' },
+        }),
+      },
+    );
+    expect(postRes.status).toBe(0);
+    const actDoc = readJson(path.join(env.HOME, '.gskills', 'skill-activated.json'));
+    expect(actDoc.skills['followed-only-demo']).toBeTruthy();
+
+    // 4. Persisted resolver_only + GBrain turn-rule hook block added later does not dead-end a plain re-install
+    fs.appendFileSync(cfgPath, '\n# gbrain:turn-rule:begin\n# gbrain:turn-rule:end\n');
+    const rPlainRe = install(src, ['--harness', 'hermes', '--yes'], env);
+    expect(rPlainRe.status).toBe(0);
+    const reState = readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes;
+    expect(Boolean(reState.resolver_only)).toBe(false);
+    expect(reState.gbrain_coexistence).toBe('gbrain-split');
+    expect(fs.readFileSync(cfgPath, 'utf8')).toContain(path.join(env.HOME, '.gskills', 'skills'));
   });
 });

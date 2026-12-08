@@ -696,12 +696,12 @@ function finiteNonNeg(v) {
 
 function isBrainQueryToolCall(toolName, args) {
   const t = String(toolName || '').toLowerCase();
-  if (t.includes('gbrain') || t === 'query' || t === 'search' || t === 'get_page' || t === 'recall') {
+  if (/(?:^|[:/.__-])gbrain(?:[:/.__-]+)(?:query|search|get_page|get|recall|list_pages|context_pack|context|timeline|entity|traverse_graph)\b/.test(t)) {
     return true;
   }
   if (t === 'terminal' || t === 'bash' || t === 'shell' || t === 'run_command') {
     const cmd = String(args?.command || args?.cmd || '');
-    if (/\bgbrain\s+(?:query|search|get|page|recall|context)\b/i.test(cmd)) return true;
+    if (/\bgbrain\s+(?:query|search|get|page|recall|context|list)\b/i.test(cmd)) return true;
   }
   return false;
 }

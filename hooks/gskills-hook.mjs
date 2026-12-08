@@ -232,10 +232,21 @@ async function handleHermes(event, home, state) {
       }
       const installedSet = new Set(Object.keys(state.skills ?? {}));
       try {
-        const followsDoc = JSON.parse(fs.readFileSync(path.join(home, 'follow', 'follows.json'), 'utf8'));
-        for (const src of Object.values(followsDoc?.sources ?? {})) {
+        const { destination, followPaths, heldOut, readRecords } = await import('../lib/follow/follows.mjs');
+        const env = { ...process.env, GSKILLS_HOME: home };
+        const fp = followPaths(env);
+        const recs = readRecords(fp);
+        const dest = destination(fp, env);
+        for (const src of Object.values(recs?.sources ?? {})) {
           if (!Array.isArray(src?.harnesses) || !src.harnesses.includes('hermes')) continue;
-          for (const sk of src.skills ?? []) if (sk?.name) installedSet.add(sk.name);
+          if (heldOut(src, dest)) continue;
+          for (const sk of src.skills ?? []) {
+            if (typeof sk === 'string' && sk) installedSet.add(sk);
+            else {
+              if (sk?.name) installedSet.add(sk.name);
+              if (sk?.id) installedSet.add(sk.id);
+            }
+          }
         }
       } catch {}
       const shadowSet = new Set(state.harnesses?.hermes?.shadowed_skills ?? []);

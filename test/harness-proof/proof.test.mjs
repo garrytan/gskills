@@ -1516,6 +1516,19 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(brainParsed.terminalOk).toBe(true);
     expect(brainParsed.expectedLoaded).toBe(true);
     expect(brainParsed.brainQueries).toEqual(['terminal']);
+
+    // Generic bare search or mutating gbrain tool MUST NOT count as a GBrain read query
+    const nonReadBrainStream = [
+      JSON.stringify({ type: 'tool_call', id: 'nr1', name: 'search', arguments: { q: 'hello' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr1', output: 'ok' }),
+      JSON.stringify({ type: 'tool_call', id: 'nr2', name: 'mcp__gbrain__put_page', arguments: { slug: 'x' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr2', output: 'ok' }),
+      JSON.stringify({ type: 'tool_call', id: 'nr3', name: 'mcp__gbrain__query', arguments: { q: 'Acme' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'nr3', output: 'Acme Q4' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    const nrParsed = parseHermesEvents(nonReadBrainStream, { exitCode: 0 });
+    expect(nrParsed.brainQueries).toEqual(['mcp__gbrain__query']);
   });
 
   test('parseHermesEvents distinguishes missing_result_event, timeout_incomplete, malformed_jsonl, and zero-token non-empty response', () => {
