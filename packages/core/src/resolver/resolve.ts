@@ -594,7 +594,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return [...score.keys()].sort((x, y) => score.get(y)! - score.get(x)! || tie(x, y)).map(d => wordAt.get(d) ?? { doc: d, score: 0, norm: 0 });
     };
 
-    const excluded = new Set([...input.exclude, ...(opts.hidden ?? [])]);
+    const excluded = new Set([...input.exclude, ...(opts.hidden ?? []), ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       for (let k = 0; k < c; k++) if (loaded[k]!.ix.hasId(id, check)) return true;
       return false;
@@ -776,6 +776,25 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         beforeExpandPrimary: opts.beforeExpandCompose,
       });
       skipCommit = exp.timedOut;
+      if (exp.legacyChildren.length > 0) {
+        const seenLegacy = new Set<string>();
+        for (const lc of exp.legacyChildren) {
+          const l = loaded[lc.c]!;
+          const lk = `${l.name}:${lc.parent}`;
+          if (seenLegacy.has(lk)) continue;
+          seenLegacy.add(lk);
+          l.stale = l.stale ?? 'composes_missing';
+          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline);
+          base.meta.index_stale = true;
+          const cmd = catalogRebuildCommand(l.receipt, opts.runtime.rebuildCommandPrefix);
+          legacyDiagnostics.push({
+            code: 'composes_missing',
+            catalog: l.name,
+            parent: lc.parent,
+            fix: composeFixFor('composes_missing', undefined, cmd),
+          });
+        }
+      }
       let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
       exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
       const namedGroups = exp.groups.filter(g => g.explicit);

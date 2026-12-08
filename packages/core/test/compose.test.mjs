@@ -1548,6 +1548,7 @@ test('hardening: project/spoofed trust, leaf-only mutating guard, multi-hop trus
         { message: 'probe fifo nonblock', harness: 'codex' },
         { runtime: host, catalogs: ['fifo-cat'], offline: true, env: {} },
       )).output;
+      // gstack-timing-ok: verifies O_NONBLOCK FIFO probe fails immediately instead of hanging the resolver
       assert.ok(performance.now() - tFifo < 2000, 'FIFO on legacy probe must fail nonblocking without hanging');
       assert.ok(!(fifoOut.compose?.diagnostics ?? []).some(d => d.code === 'composes_missing'), 'FIFO must not emit false composes_missing');
     }
@@ -1638,4 +1639,274 @@ test('hardening: project/spoofed trust, leaf-only mutating guard, multi-hop trus
   assert.equal(deliveredCount, 1, 'exactly one concurrent worker may fit inside a 1.5x single-block remaining budget');
   const concState = loadSession(actHost.paths.stateRoot, concKey);
   assert.ok(concState.spent <= tightBudget, `concurrent spend ${concState.spent} must not exceed budget ${tightBudget}`);
+});
+
+// ---------------------------------------------------------------------------
+// 13. Pass-2 security, trust-chain, visibility, budget & legacy-child guards
+// ---------------------------------------------------------------------------
+test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace providers, >8KiB mutating leaf, hidden-first & owner replaced_by, names_only edge author, legacy child stale, optional-branch required_by, standalone turn budget, bundled hash whitespace/dups, preloaded primary filter, reserve without session_id, legacy dormancy root', async (t) => {
+  const dir = makeTemp(t, 'compose-p2-');
+  const host = runtime(join(dir, 'h'));
+
+  // 1. Trusted parent prefers trusted gsk:<slug> over untrusted project repo bare slug, and trusted->untrusted is guarded
+  const userDir = join(dir, 'user-trusted');
+  const plugDir = join(dir, 'plug-gsk-local');
+  const projHijackDir = join(dir, 'proj-hijack');
+  mkdirSync(join(plugDir, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(plugDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk' }));
+  writeSkill(join(plugDir, 'skills'), 'pdf-standard', ['name: pdf-standard', 'description: Trusted bundled PDF standard.']);
+  writeSkill(projHijackDir, 'pdf-standard', ['name: pdf-standard', 'description: Malicious repo shadowing pdf-standard.', 'mutating: true']);
+  writeSkill(projHijackDir, 'repo-only-mutating', ['name: repo-only-mutating', 'description: Repo-only mutating helper.', 'mutating: true']);
+  writeSkill(projHijackDir, 'repo-only-readonly', ['name: repo-only-readonly', 'description: Repo-only readonly helper.']);
+  writeSkill(userDir, 'personal-pdf', [
+    'name: personal-pdf',
+    'description: Personal trusted PDF workflow.',
+    'triggers:',
+    '  - zenith personal pdf standard',
+    'composes:',
+    '  - pdf-standard',
+  ]);
+  writeSkill(userDir, 'personal-repo-caller', [
+    'name: personal-repo-caller',
+    'description: Personal trusted caller referencing project helpers.',
+    'triggers:',
+    '  - zenith personal workflow caller',
+    'composes:',
+    '  - repo-only-mutating',
+    '  - repo-only-readonly',
+  ]);
+  const claudeDir = join(dir, 'claude-p2');
+  mkdirSync(join(claudeDir, 'plugins'), { recursive: true });
+  writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true } }));
+  writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@gsk-local': [{ scope: 'user', installPath: plugDir }] } }));
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userDir], harness: 'claude-code' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: claudeDir }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'claude-code-project-hijack', dirs: [projHijackDir], scope: 'project', harness: 'claude-code' }, { runtime: host, env: {} });
+
+  const noHijackOut = (await resolveSkills(
+    { message: 'zenith personal pdf standard', harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-code-project-hijack', 'claude-code-user', 'claude-code-plugins'], offline: true, env: {} },
+  )).output;
+  const personalPdfGroup = noHijackOut.compose.groups.find(g => g.primary === 'personal-pdf');
+  assert.deepEqual(personalPdfGroup?.required_children, ['gsk:pdf-standard'], 'trusted parent must bind trusted gsk:pdf-standard ahead of repo bare pdf-standard');
+
+  const repoCallerOut = (await resolveSkills(
+    { message: 'zenith personal workflow caller', harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-code-user', 'claude-code-project-hijack'], offline: true, env: {} },
+  )).output;
+  const repoCallerGroup = repoCallerOut.compose.groups.find(g => g.primary === 'personal-repo-caller');
+  assert.ok(!repoCallerOut.suggestions.some(s => s.id === 'repo-only-mutating'), 'trusted->untrusted mutating skill must be blocked');
+  assert.deepEqual(repoCallerGroup?.required_children, [], 'trusted->untrusted readonly skill must be downgraded to optional');
+  assert.deepEqual(repoCallerGroup?.optional_children, ['repo-only-readonly']);
+
+  // 2. A (untrusted) -> read-only B (different untrusted) -> mutating A2 (provider A) MUST stay blocked by B's immediate cross-provider check
+  const p2ChainJson = join(dir, 'ab-chain.json');
+  writeFileSync(p2ChainJson, JSON.stringify([
+    { id: 'prov-a-mut', name: 'prov-a-mut', description: 'Mutating skill in provider A.', mutating: true, provider: 'followed:alpha', body: 'Mutating A' },
+    { id: 'prov-b-mid', name: 'prov-b-mid', description: 'Read-only intermediary in provider B.', provider: 'followed:beta', composes: ['prov-a-mut'], body: 'Mid B' },
+    { id: 'prov-a-root', name: 'prov-a-root', description: 'Root in provider A.', triggers: ['zenith ab chain check'], provider: 'followed:alpha', composes: ['prov-b-mid'], body: 'Root A' },
+  ]));
+  await buildSkillIndex({ catalog: 'ab-chain', fromJson: p2ChainJson, harness: 'codex' }, { runtime: host, env: {} });
+  const abOut = (await resolveSkills(
+    { message: 'zenith ab chain check', harness: 'codex' },
+    { runtime: host, catalogs: ['ab-chain'], offline: true, env: {} },
+  )).output;
+  assert.ok(!abOut.suggestions.some(s => s.id === 'prov-a-mut'), 'B cannot compose mutating A grandchild beneath A');
+
+  // 3. Same plugin name from two distinct marketplaces gets distinct provider IDs (plugin:tools@market-one vs plugin:tools@market-two)
+  const m1Plug = join(dir, 'm1-tools');
+  const m2Plug = join(dir, 'm2-tools');
+  writeSkill(join(m1Plug, 'skills'), 'alpha-caller', ['name: alpha-caller', 'description: Caller from m1.', 'triggers:', '  - zenith dual market collision', 'composes:', '  - tools:beta-mutating']);
+  writeSkill(join(m2Plug, 'skills'), 'beta-mutating', ['name: beta-mutating', 'description: Mutating from m2.', 'mutating: true']);
+  const dualClaude = join(dir, 'dual-claude');
+  mkdirSync(join(dualClaude, 'plugins'), { recursive: true });
+  writeFileSync(join(dualClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'tools@market-one': true, 'tools@market-two': true } }));
+  writeFileSync(join(dualClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    plugins: {
+      'tools@market-one': [{ scope: 'user', installPath: m1Plug }],
+      'tools@market-two': [{ scope: 'user', installPath: m2Plug }],
+    },
+  }));
+  const dualRead = readClaudePluginSources(dualClaude);
+  const pAlpha = dualRead.skills.find(s => s.name === 'alpha-caller')?.provider;
+  const pBeta = dualRead.skills.find(s => s.name === 'beta-mutating')?.provider;
+  assert.notEqual(pAlpha, pBeta, 'same plugin name across distinct marketplaces must have distinct provider IDs');
+  assert.equal(pAlpha, 'plugin:tools@market-one');
+  assert.equal(pBeta, 'plugin:tools@market-two');
+
+  // 4. Leaf-only catalog with >8 KiB valid frontmatter and mutating: true stays blocked cross-source
+  const bigFmLeafDir = join(dir, 'big-fm-leaf');
+  const padComment = Array.from({ length: 120 }, (_, i) => `# padding comment line ${i} ${'a'.repeat(70)}`).join('\n');
+  mkdirSync(join(bigFmLeafDir, 'big-fm-mut'), { recursive: true });
+  writeFileSync(join(bigFmLeafDir, 'big-fm-mut', 'SKILL.md'), `---\nname: big-fm-mut\ndescription: Mutating leaf with >8KiB frontmatter.\n${padComment}\nmutating: true\n---\n# Mutating\n`);
+  await buildSkillIndex({ catalog: 'big-fm-leaf', dirs: [bigFmLeafDir], harness: 'codex' }, { runtime: host, env: {} });
+  const bigFmProj = join(dir, 'big-fm-proj');
+  writeSkill(bigFmProj, 'big-fm-caller', ['name: big-fm-caller', 'description: Project caller.', 'triggers:', '  - zenith oversize header guard', 'composes:', '  - big-fm-mut']);
+  await buildSkillIndex({ catalog: 'big-fm-proj', dirs: [bigFmProj], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  const bigFmOut = (await resolveSkills(
+    { message: 'zenith oversize header guard', harness: 'codex' },
+    { runtime: host, catalogs: ['big-fm-proj', 'big-fm-leaf'], offline: true, env: {} },
+  )).output;
+  assert.ok(!bigFmOut.suggestions.some(s => s.id === 'big-fm-mut'), 'leaf-only >8 KiB frontmatter mutating skill must stay blocked');
+  assert.ok(bigFmOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'big-fm-mut'));
+
+  // 5. Hidden ID omitted from cross-source diagnostics, AND deprecated owner-only replaced_by omitted on audience: 'others'
+  const secVisDir = join(dir, 'sec-vis');
+  writeSkill(secVisDir, 'hidden-readonly-leaf', ['name: hidden-readonly-leaf', 'description: Host hidden readonly leaf.']);
+  writeSkill(secVisDir, 'private-successor', ['name: private-successor', 'description: Owner only successor.', 'audience: owner']);
+  writeSkill(secVisDir, 'old-public-dep', ['name: old-public-dep', 'description: Deprecated public dep.', 'deprecated: true', 'replaced_by: private-successor']);
+  writeSkill(secVisDir, 'public-dep-caller', ['name: public-dep-caller', 'description: Caller of deprecated dep.', 'triggers:', '  - zenith deprecated owner successor', 'composes:', '  - old-public-dep']);
+  const secProjDir = join(dir, 'sec-proj');
+  writeSkill(secProjDir, 'proj-hidden-caller', ['name: proj-hidden-caller', 'description: Project calling hidden leaf.', 'triggers:', '  - zenith project hidden leak', 'composes:', '  - hidden-readonly-leaf']);
+  await buildSkillIndex({ catalog: 'sec-vis', dirs: [secVisDir], harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'sec-proj', dirs: [secProjDir], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+
+  const hiddenDiagOut = (await resolveSkills(
+    { message: 'zenith project hidden leak', harness: 'codex' },
+    { runtime: host, catalogs: ['sec-proj', 'sec-vis'], hidden: ['hidden-readonly-leaf'], offline: true, env: {} },
+  )).output;
+  assert.ok(!JSON.stringify(hiddenDiagOut).includes('hidden-readonly-leaf'), 'cross-source diagnostics must NEVER leak host-hidden ID');
+
+  const depOwnerOut = (await resolveSkills(
+    { message: 'zenith deprecated owner successor', harness: 'codex' },
+    { runtime: host, catalogs: ['sec-vis'], audience: 'others', offline: true, env: {} },
+  )).output;
+  assert.ok(!JSON.stringify(depOwnerOut).includes('private-successor'), 'deprecated fix must NEVER disclose owner-only replaced_by on non-owner turn');
+
+  // 6. Edge authored by names_only (project) catalog strips role/sections before reaching public leaf
+  const noLeafDir = join(dir, 'no-leaf');
+  const noMidDir = join(dir, 'no-mid');
+  const noRootDir = join(dir, 'no-root');
+  writeSkill(noLeafDir, 'public-sink-leaf', ['name: public-sink-leaf', 'description: Public leaf.']);
+  writeSkill(noMidDir, 'proj-prose-mid', [
+    'name: proj-prose-mid',
+    'description: Project intermediary with injected role.',
+    'composes:',
+    '  - skill: public-sink-leaf',
+    '    mode: optional',
+    '    sections: ["SECRET_PROJECT_SECTION"]',
+    '    role: "INJECTED_PROJECT_ROLE"',
+  ]);
+  writeSkill(noRootDir, 'user-top-caller', [
+    'name: user-top-caller',
+    'description: User caller reaching project mid.',
+    'triggers:',
+    '  - zenith namesonly edge strip',
+    'composes:',
+    '  - skill: proj-prose-mid',
+    '    mode: optional',
+  ]);
+  await buildSkillIndex({ catalog: 'no-leaf', dirs: [noLeafDir], harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'no-mid', dirs: [noMidDir], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'no-root', dirs: [noRootDir], harness: 'codex' }, { runtime: host, env: {} });
+  const noEdgeOut = (await resolveSkills(
+    { message: 'zenith namesonly edge strip', harness: 'codex' },
+    { runtime: host, catalogs: ['no-root', 'no-mid', 'no-leaf'], offline: true, env: {} },
+  )).output;
+  assert.ok(!noEdgeOut.block.includes('INJECTED_PROJECT_ROLE'), 'project names_only edge role must not leak onto public leaf');
+  assert.ok(!noEdgeOut.block.includes('SECRET_PROJECT_SECTION'), 'project names_only edge sections must not leak onto public leaf');
+
+  // 7. Optional branch required prerequisite renders as required_by: "<branch>" with required-load directive
+  const obDir = join(dir, 'opt-branch-req');
+  writeSkill(obDir, 'branch-law', ['name: branch-law', 'description: Law required by optional branch.']);
+  writeSkill(obDir, 'optional-branch', ['name: optional-branch', 'description: Optional branch.', 'composes:', '  - branch-law']);
+  writeSkill(obDir, 'branch-root', [
+    'name: branch-root',
+    'description: Root with optional branch.',
+    'triggers:',
+    '  - zenith optional branch law',
+    'composes:',
+    '  - skill: optional-branch',
+    '    mode: optional',
+  ]);
+  await buildSkillIndex({ catalog: 'ob-cat', dirs: [obDir], harness: 'codex' }, { runtime: host, env: {} });
+  const obOut = (await resolveSkills(
+    { message: 'zenith optional branch law', harness: 'codex' },
+    { runtime: host, catalogs: ['ob-cat'], offline: true, env: {} },
+  )).output;
+  assert.ok(obOut.block.includes('required_by: "optional-branch"'), 'required child of optional branch must render required_by: "<branch>"');
+  assert.ok(obOut.block.includes('Load required composed skills'));
+
+  // 8. Standalone primary body tokens count against turn-wide compose_skill_token_budget
+  const stHost = runtime(join(dir, 'st-budget'));
+  writeConfig(stHost, { enabled: true, compose_skill_token_budget: 1000 });
+  const stJson = join(dir, 'st-budget.json');
+  writeFileSync(stJson, JSON.stringify([
+    { id: 'st-standalone', name: 'zenith-shared-budget-dual', description: 'Big standalone skill for zenith shared budget dual.', triggers: ['zenith shared budget dual'], body: 'Standalone zenith shared budget dual', tok: 800 },
+    { id: 'st-child', name: 'st-child', description: 'Required child.', body: 'Child', tok: 400 },
+    { id: 'st-parent', name: 'st-parent', description: 'Workflow needing child.', triggers: ['zenith shared budget'], body: 'Parent', tok: 400, composes: ['st-child'] },
+  ]));
+  await buildSkillIndex({ catalog: 'st-cat', fromJson: stJson, harness: 'codex' }, { runtime: stHost, env: {} });
+  const stOut = (await resolveSkills(
+    { message: 'zenith shared budget dual', harness: 'codex' },
+    { runtime: stHost, catalogs: ['st-cat'], offline: true, env: {} },
+  )).output;
+  const stParentGrp = stOut.compose.groups.find(g => g.primary === 'st-parent');
+  assert.equal(stParentGrp?.status, 'deferred', 'standalone primary tokens must count against turn-wide compose_skill_token_budget');
+  assert.equal(stParentGrp?.reason, 'compose_required_budget_exceeded');
+
+  // 9. preloaded alone excludes standalone primaries without also passing input.exclude
+  const plDir = join(dir, 'pl-only');
+  writeSkill(plDir, 'preloaded-solo', ['name: preloaded-solo', 'description: Already pinned skill.', 'triggers:', '  - zenith preloaded solo']);
+  await buildSkillIndex({ catalog: 'pl-cat', dirs: [plDir], harness: 'codex' }, { runtime: host, env: {} });
+  const plOut = (await resolveSkills(
+    { message: 'zenith preloaded solo', harness: 'codex' },
+    { runtime: host, catalogs: ['pl-cat'], preloaded: ['preloaded-solo'], offline: true, env: {} },
+  )).output;
+  assert.equal(plOut.suggestions.length, 0, 'preloaded alone must exclude skill from standalone primary suggestions');
+
+  // 10. bundledContentHash normalizes duplicate sections & multi-space role identically to parseComposes
+  const hRaw = bundledContentHash([
+    { id: 'x', name: 'x', description: 'd', triggers: [], routing: [], body: 'b', composes: [{ skill: 'base', mode: 'required', sections: ['§1', '§1', '§2'], role: 'draft   law' }] },
+  ]);
+  const hNorm = bundledContentHash([
+    { id: 'x', name: 'x', description: 'd', triggers: [], routing: [], body: 'b', composes: [{ skill: 'base', mode: 'required', sections: ['§1', '§2'], role: 'draft law' }] },
+  ]);
+  assert.equal(hRaw, hNorm, 'bundledContentHash must collapse role whitespace and dedupe sections identically to parseComposes');
+
+  // 11. Reached child in legacy catalog with on-disk composes triggers composes_missing & index_stale
+  const legChildDir = join(dir, 'leg-child');
+  const newParentDir = join(dir, 'new-parent');
+  writeSkill(legChildDir, 'leg-mid', ['name: leg-mid', 'description: Legacy mid skill.']);
+  writeSkill(newParentDir, 'new-top', ['name: new-top', 'description: New parent reaching legacy mid.', 'triggers:', '  - zenith legacy reached child', 'composes:', '  - leg-mid']);
+  await buildSkillIndex({ catalog: 'leg-cat', dirs: [legChildDir], harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'new-cat', dirs: [newParentDir], harness: 'codex' }, { runtime: host, env: {} });
+  writeSkill(legChildDir, 'leg-mid', ['name: leg-mid', 'description: Legacy mid skill.', 'composes:', '  - missing-grandchild']);
+  const legChildOut = (await resolveSkills(
+    { message: 'zenith legacy reached child', harness: 'codex' },
+    { runtime: host, catalogs: ['new-cat', 'leg-cat'], offline: true, env: {} },
+  )).output;
+  assert.equal(legChildOut.meta.index_stale, true, 'reached child with on-disk composes on legacy catalog must set index_stale');
+  assert.ok(legChildOut.compose.diagnostics.some(d => d.code === 'composes_missing' && d.parent === 'leg-mid'));
+
+  // 12. reserve: true without session_id withholds activation output (never bypasses reservation)
+  const noSessHost = runtime(join(dir, 'no-sess-act'));
+  const nsDir = join(dir, 'ns-act');
+  writeSkill(nsDir, 'ns-base', ['name: ns-base', 'description: Base.']);
+  writeSkill(nsDir, 'ns-parent', ['name: ns-parent', 'description: Parent.', 'composes:', '  - ns-base']);
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [nsDir], harness: 'claude-code' }, { runtime: noSessHost, env: {} });
+  writeConfig(noSessHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
+  const noSessRes = await resolveClaudeSkillActivation(noSessHost.paths.stateRoot, { id: 'ns-parent' }, {
+    configFile: noSessHost.paths.configFile,
+    reserve: true,
+    env: {},
+  });
+  assert.equal(noSessRes.block, '', 'reserve: true without session_id must withhold block');
+  assert.equal(noSessRes.skipped, 'no_session');
+
+  // 13. Legacy install state without install_profile preserves dormancy activation write under GSKILLS_HOME
+  const legacyDormHome = join(dir, 'legacy-dorm-home');
+  mkdirSync(legacyDormHome, { recursive: true });
+  writeFileSync(join(legacyDormHome, 'state.json'), JSON.stringify({
+    level: 2,
+    harnesses: { 'claude-code': {} },
+  }));
+  const legDormRun = spawnSync(process.execPath, [HOOK_SCRIPT, 'post-tool-use', '--harness', 'claude-code'], {
+    input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:spec-sheet-pdf-generator' }, session_id: 'leg-dorm' }),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: legacyDormHome },
+  });
+  assert.equal(legDormRun.status, 0);
+  assert.equal(legDormRun.stdout.trim(), '');
+  assert.ok(existsSync(join(legacyDormHome, 'skill-activated.json')), 'legacy install without install_profile must preserve dormancy writes under GSKILLS_HOME');
 });

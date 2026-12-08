@@ -87,22 +87,39 @@ export function dirFingerprintSlice(home: string, name: string, cursor: number, 
   } catch { return { changed: true, next: 0 }; }
 }
 
+function cleanHashText(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function canonicalizeComposesForHash(raw: unknown): unknown {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   const out: { skill: string; mode: string; sections?: string[]; role?: string }[] = [];
   for (const item of raw) {
     if (typeof item === 'string') {
-      out.push({ skill: item.trim(), mode: 'required' });
+      const skill = item.trim();
+      if (skill) out.push({ skill, mode: 'required' });
     } else if (item && typeof item === 'object' && !Array.isArray(item)) {
       const o = item as Record<string, unknown>;
       const skill = typeof o.skill === 'string' ? o.skill.trim() : '';
+      if (!skill) continue;
       const mode = o.mode === 'optional' ? 'optional' : 'required';
       const entry: { skill: string; mode: string; sections?: string[]; role?: string } = { skill, mode };
       if (Array.isArray(o.sections) && o.sections.length > 0) {
-        entry.sections = o.sections.filter((x): x is string => typeof x === 'string').map(x => x.trim()).filter(Boolean);
+        const seen = new Set<string>();
+        const secs: string[] = [];
+        for (const x of o.sections) {
+          if (typeof x !== 'string') continue;
+          const cleaned = cleanHashText(x);
+          if (cleaned && !seen.has(cleaned)) {
+            seen.add(cleaned);
+            secs.push(cleaned);
+          }
+        }
+        if (secs.length > 0) entry.sections = secs;
       }
-      if (typeof o.role === 'string' && o.role.trim()) {
-        entry.role = o.role.trim();
+      if (typeof o.role === 'string') {
+        const role = cleanHashText(o.role);
+        if (role) entry.role = role;
       }
       out.push(entry);
     }

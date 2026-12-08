@@ -441,7 +441,11 @@ async function main() {
         const ev = await claudeSkillActivation(process.stdin);
         if (!ev) return;
         const hookEnv = { ...process.env, GSKILLS_HOME: home };
-        let stateRoot = state.resolver_state_root ?? home;
+        const dormancyRoot = state.resolver_state_root ?? home;
+        // Preserve legacy dormancy destination when install_profile is unset; never block composition injection.
+        await noteActivated(dormancyRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+        if (!state.install_profile) return;
+        let stateRoot = dormancyRoot;
         let configFile = path.join(stateRoot, 'config.json');
         try {
           const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
@@ -454,9 +458,6 @@ async function main() {
         } catch (e) {
           if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
         }
-        // Decoupled dormancy write: never blocks composition injection if dormancy fails.
-        await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
-        if (!state.install_profile) return;
         let routingAllowed = false;
         try {
           const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
@@ -470,6 +471,7 @@ async function main() {
           configFile,
           followRoutingAllowed: routingAllowed,
           env: hookEnv,
+          deadlineMs: 500,
           reserve: true,
         });
         if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));

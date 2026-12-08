@@ -33,11 +33,12 @@ import { readHeadRegular, writeFileAtomic } from './fsutil.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
 import { readReceipt } from './catalog-files.js';
+import { claudePluginRoots } from './sources.js';
 import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
 const MAX_REACHABLE_NODES = 64;
-const FRONTMATTER_HEAD_BYTES = 8192;
+const SKILL_PROBE_CAP_BYTES = 65_536;
 
 export type ComposeDiagnosticCode =
   | 'compose_missing'
@@ -188,6 +189,7 @@ export interface ExpandComposeResult {
   groupReports: ComposeGroupReport[];
   diagnostics: ComposeDiagnostic[];
   childMetaById: Map<string, ExpandedChildMeta>;
+  legacyChildren: { c: number; parent: string }[];
   bodyTokensEstimated: number;
   hadComposeActivity: boolean;
   timedOut: boolean;
@@ -228,9 +230,43 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
   if (catalog.receipt.catalog.source.kind === 'bundled') {
     return { trusted: true, provider: 'bundled:gsk' };
   }
+  // For leaf-only claude_plugins catalogs (where meta.prov is omitted for index parity),
+  // lazily map each skill path against installed_plugins.json so gsk@gsk-local trust and
+  // distinct plugin@marketplace identities work identically to composable catalogs.
+  if (catalog.receipt.catalog.source.kind === 'claude_plugins' && catalog.receipt.catalog.source.claude_dir && meta.path) {
+    if (catalog.ix.claudePluginProvidersCache === undefined) {
+      try {
+        const { roots, providers } = claudePluginRoots(catalog.receipt.catalog.source.claude_dir);
+        const entries: Array<{ realRoot: string; provider: string }> = [];
+        for (let i = 0; i < roots.length; i++) {
+          const prov = providers[i];
+          if (!prov) continue;
+          let realRoot = roots[i]!;
+          try { realRoot = realpathSync(realRoot); } catch { /* keep given root */ }
+          entries.push({ realRoot: realRoot.replace(/\\/g, '/').replace(/\/+$/, ''), provider: prov });
+        }
+        entries.sort((a, b) => b.realRoot.length - a.realRoot.length);
+        catalog.ix.claudePluginProvidersCache = entries;
+      } catch {
+        catalog.ix.claudePluginProvidersCache = null;
+      }
+    }
+    if (catalog.ix.claudePluginProvidersCache?.length) {
+      let normPath = meta.path;
+      try { normPath = realpathSync(normPath); } catch { /* keep indexed path */ }
+      normPath = normPath.replace(/\\/g, '/');
+      for (const entry of catalog.ix.claudePluginProvidersCache) {
+        if (normPath === entry.realRoot || normPath.startsWith(`${entry.realRoot}/`)) {
+          return entry.provider === 'bundled:gsk'
+            ? { trusted: true, provider: 'bundled:gsk' }
+            : { trusted: false, provider: entry.provider };
+        }
+      }
+    }
+  }
   const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
   if (ns) {
-    // A plugin naming itself `gsk` is trusted only when installed from gskills' local marketplace path.
+    // Fallback if installed_plugins.json is unavailable: trust gsk only from gskills' local marketplace path.
     if (ns === 'gsk' && meta.path) {
       const norm = meta.path.replace(/\\/g, '/');
       if (/(?:^|\/)plugins\/(?:cache|marketplaces)\/gsk-local\//.test(norm)) {
@@ -247,6 +283,8 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
  * non-mutating metadata. Preserves byte-identical leaf-only catalogs while
  * failing closed on legacy or unreadable targets.
  */
+const FRONTMATTER_CLOSED_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+
 function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
   if (target.meta.mut === 1) return true;
   if (target.catalog.receipt.catalog.composes === 1) return false;
@@ -255,10 +293,15 @@ function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
   let blocked = true;
   if (target.meta.path) {
     try {
-      const head = readHeadRegular(target.meta.path, FRONTMATTER_HEAD_BYTES);
+      const head = readHeadRegular(target.meta.path, SKILL_PROBE_CAP_BYTES);
       if (head) {
-        const doc = parseSkillDoc(head.bytes.toString('utf8'));
-        blocked = doc.mutating === true;
+        const text = head.bytes.toString('utf8').replace(/^\uFEFF/, '');
+        // If frontmatter starts with --- but fails to close within the indexer cap, fail closed.
+        const startsFm = /^---[ \t]*\r?\n/.test(text);
+        if (!startsFm || FRONTMATTER_CLOSED_RE.test(text)) {
+          const doc = parseSkillDoc(text);
+          blocked = doc.mutating === true;
+        }
       }
     } catch {
       blocked = true;
@@ -279,11 +322,19 @@ type BindResult =
   | { ok: true; target: BoundTarget }
   | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' };
 
-function findExactInLoaded(loaded: readonly ComposeCatalogView[], id: string, check: () => void): BoundTarget | null {
+function findExactInLoaded(
+  loaded: readonly ComposeCatalogView[],
+  id: string,
+  check: () => void,
+  filter?: (t: BoundTarget) => boolean,
+): BoundTarget | null {
   for (let c = 0; c < loaded.length; c++) {
     const catalog = loaded[c]!;
     const doc = catalog.ix.docOfId(id, check);
-    if (doc >= 0) return { c, doc, meta: catalog.ix.meta(doc), catalog };
+    if (doc >= 0) {
+      const target: BoundTarget = { c, doc, meta: catalog.ix.meta(doc), catalog };
+      if (!filter || filter(target)) return target;
+    }
   }
   return null;
 }
@@ -312,20 +363,46 @@ export function bindComposeTarget(
   harness: string | undefined,
   others: boolean,
   check: () => void,
+  parentCatalog?: ComposeCatalogView,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
   const parentNs = namespaceOf(parentMeta);
+  const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
+  const trustedOnly = (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).trusted;
   const colon = ref.indexOf(':');
 
   if (colon > 0) {
+    if (parentTrust?.trusted) {
+      const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
+      if (exactTrusted) return { ok: true, target: exactTrusted };
+    }
     const exact = findExactInLoaded(loaded, ref, check);
     if (exact) return { ok: true, target: exact };
     // Cross-harness portable spelling: gsk:slug -> bare slug on namespace-less catalogs (e.g. Codex).
     if (ref.startsWith('gsk:') && (harness === 'codex' || (!parentNs && !loaded.some(l => l.name === CLAUDE_PLUGINS_CATALOG)))) {
+      if (parentTrust?.trusted) {
+        const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly);
+        if (bareTrusted) return { ok: true, target: bareTrusted };
+      }
       const bare = findExactInLoaded(loaded, ref.slice(4), check);
       if (bare) return { ok: true, target: bare };
     }
     return { ok: false, reason: 'compose_missing' };
+  }
+
+  // Trusted parents prefer trusted catalogs (same-ns, bare, and gsk: bundled fallback) BEFORE
+  // falling back to untrusted project/followed catalogs, preventing repo-level bare hijacking.
+  if (parentTrust?.trusted) {
+    if (parentNs) {
+      const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly);
+      if (sameNs) return { ok: true, target: sameNs };
+    }
+    const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
+    if (bareTrusted) return { ok: true, target: bareTrusted };
+    if (!parentNs) {
+      const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly);
+      if (gskTrusted) return { ok: true, target: gskTrusted };
+    }
   }
 
   // (a) Same-namespace binding when parent is namespaced
@@ -399,6 +476,7 @@ interface SingleGroupExpansion {
   report: ComposeGroupReport;
   diagnostics: ComposeDiagnostic[];
   children: ExpandedChildMeta[];
+  legacyChildren: { c: number; parent: string }[];
   bodyTokensDelta: number;
   admittedBodyIds: string[];
   hadActivity: boolean;
@@ -430,14 +508,21 @@ function expandSinglePrimary(
   };
 
   if (!rootMeta.cmp?.length) {
+    let standaloneDelta = 0;
+    const standaloneIds: string[] = [];
+    if (!loadedBodyIds.has(rootId)) {
+      standaloneDelta = skillTokenCost(rootMeta).tokens;
+      standaloneIds.push(rootId);
+    }
     return {
       rootId,
       group: { primary: basePrimaryLine, requiredChildren: [], optionalChildren: [], status: 'runnable', explicit: cand.explicit },
       report: { primary: rootId, status: 'runnable', required_children: [], optional_children: [] },
       diagnostics: [],
       children: [],
-      bodyTokensDelta: 0,
-      admittedBodyIds: [],
+      legacyChildren: [],
+      bodyTokensDelta: standaloneDelta,
+      admittedBodyIds: standaloneIds,
       hadActivity: false,
     };
   }
@@ -453,10 +538,37 @@ function expandSinglePrimary(
   const adj = new Map<string, GraphEdge[]>();
   const unresolved: UnresolvedEdge[] = [];
   const blockedRequiredFrom = new Set<string>();
+  const legacyChildren: { c: number; parent: string }[] = [];
   let hadCrossSourceBlocked = false;
   const queue: string[] = [rootId];
 
-  // Phase 1: Bounded BFS for shortest-path depth discovery, carrying originating trust across hops.
+  const isRawRefHidden = (parentMeta: SkillMeta, ref: string): boolean => {
+    if (!hidden?.size) return false;
+    if (hidden.has(ref)) return true;
+    const pNs = namespaceOf(parentMeta);
+    if (!ref.includes(':')) {
+      if (pNs && hidden.has(`${pNs}:${ref}`)) return true;
+      if (hidden.has(`gsk:${ref}`)) return true;
+    } else if (ref.startsWith('gsk:') && hidden.has(ref.slice(4))) {
+      return true;
+    }
+    return false;
+  };
+
+  const safeReplacedBy = (depMeta: SkillMeta): string | undefined => {
+    const rep = depMeta.rep;
+    if (!rep) return undefined;
+    if (hidden?.has(rep) || isRawRefHidden(depMeta, rep)) return undefined;
+    if (others) {
+      const exact = findExactInLoaded(loaded, rep, check);
+      if (exact && (exact.meta.aud === 1 || hidden?.has(exact.meta.id))) return undefined;
+      const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check);
+      if (boundRep.ok && (boundRep.target.meta.aud === 1 || hidden?.has(boundRep.target.meta.id))) return undefined;
+    }
+    return rep;
+  };
+
+  // Phase 1: Bounded BFS for shortest-path depth discovery, checking BOTH immediate and originating trust.
   for (let qi = 0; qi < queue.length; qi++) {
     check();
     const u = queue[qi]!;
@@ -464,18 +576,32 @@ function expandSinglePrimary(
     const uEdges: GraphEdge[] = [];
     adj.set(u, uEdges);
     const cmp = uNode.meta.cmp;
-    if (!cmp?.length) continue;
+    if (!cmp?.length) {
+      // Check legacy indexes on reached children too so missing transitive composes triggers rebuild + diagnostic.
+      if (u !== rootId && uNode.catalog.receipt.catalog.composes !== 1 && hasDiskComposesOnLegacyIndex(uNode.catalog, uNode.doc)) {
+        legacyChildren.push({ c: uNode.c, parent: u });
+      }
+      continue;
+    }
 
     if (cmp.length > SKILL_COMPOSES_MAX) {
       unresolved.push({ from: u, rawRef: u, req: true, reason: 'compose_invalid' });
     }
     const edgeLimit = Math.min(cmp.length, SKILL_COMPOSES_MAX);
-    const effTrust = !uNode.governingTrust.trusted ? uNode.governingTrust : uNode.trust;
+    const edgeAuthorNamesOnly = rootNamesOnly || uNode.catalog.receipt.catalog.hints === 'names_only';
     for (let ei = 0; ei < edgeLimit; ei++) {
       check();
       const rawEdge = cmp[ei]!;
       let edgeReq = rawEdge.req === 1;
-      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check);
+
+      // Host-hidden check BEFORE binding or trust diagnostics: zero hidden-ID disclosure even when absent from index.
+      if (isRawRefHidden(uNode.meta, rawEdge.id)) {
+        const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
+        unresolved.push({ from: u, rawRef: '', req: effUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        continue;
+      }
+
+      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog);
       if (!bound.ok) {
         unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
         continue;
@@ -485,14 +611,27 @@ function expandSinglePrimary(
       const vId = vMeta.id;
 
       const vTrust = classifySkillTrust(vMeta, target.catalog);
-      const isCrossSourceUntrusted = !effTrust.trusted && vTrust.provider !== effTrust.provider;
+      // Enforce cross-source restrictions for:
+      // (1) immediate untrusted declarer crossing providers (blocks A -> B -> mutating A),
+      // (2) inherited untrusted origin crossing providers (blocks A -> trustedBridge -> mutating Local),
+      // (3) trusted parent binding an untrusted project/followed/third-party skill (blocks repo hijack).
+      const crossImmediate = !uNode.trust.trusted && vTrust.provider !== uNode.trust.provider;
+      const crossOrigin = !uNode.governingTrust.trusted && vTrust.provider !== uNode.governingTrust.provider;
+      const crossTrustedToUntrusted = uNode.trust.trusted && uNode.governingTrust.trusted && !vTrust.trusted;
+      const isCrossSourceUntrusted = crossImmediate || crossOrigin || crossTrustedToUntrusted;
+      const restrictingProv = crossImmediate ? uNode.trust.provider : crossOrigin ? uNode.governingTrust.provider : vTrust.provider;
 
-      // Audience isolation BEFORE any other check: zero disclosure on non-owner turns.
+      // Audience isolation & host-hidden checks BEFORE any diagnostic that names vId.
       if (others && vMeta.aud === 1) {
         unresolved.push({ from: u, rawRef: '', req: isCrossSourceUntrusted ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
-      // Cross-trust-boundary guard carried transitively from the untrusted originating provider.
+      if (hidden?.has(vId)) {
+        unresolved.push({ from: u, rawRef: '', req: isCrossSourceUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        continue;
+      }
+
+      // Cross-trust-boundary guard.
       if (isCrossSourceUntrusted) {
         if (vMeta.aud === 1 || isTargetMutatingOrUnknown(target)) {
           hadCrossSourceBlocked = true;
@@ -500,8 +639,8 @@ function expandSinglePrimary(
           diagnostics.push({
             code: 'compose_cross_source_blocked',
             parent: u,
-            ...(others && vMeta.aud === 1 ? {} : { child: vId }),
-            detail: `untrusted provider "${effTrust.provider}" cannot compose privileged/mutating cross-source skill from "${vTrust.provider}"`,
+            child: vId,
+            detail: `cross-source guard (${restrictingProv} -> ${vTrust.provider}) blocked privileged/mutating skill`,
           });
           continue;
         }
@@ -511,16 +650,11 @@ function expandSinglePrimary(
             code: 'compose_cross_source_downgraded',
             parent: u,
             child: vId,
-            detail: `downgraded cross-source edge from untrusted provider "${effTrust.provider}" to "${vTrust.provider}" from required to optional`,
+            detail: `downgraded cross-source edge (${restrictingProv} -> ${vTrust.provider}) from required to optional`,
           });
         }
       }
 
-      // Host-hidden skills fail closed with ZERO ID disclosure.
-      if (hidden?.has(vId)) {
-        unresolved.push({ from: u, rawRef: '', req: edgeReq, reason: 'compose_excluded', hidden: true });
-        continue;
-      }
       const isPreloaded = Boolean(preloaded?.has(vId));
       // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
       if (!isPreloaded && excluded.has(vId)) {
@@ -529,14 +663,17 @@ function expandSinglePrimary(
       }
 
       if (vMeta.dep === 1) {
-        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: vMeta.rep });
+        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_deprecated', replacedBy: safeReplacedBy(vMeta) });
         continue;
       }
+
+      const edgeSections = !edgeAuthorNamesOnly && rawEdge.sec ? rawEdge.sec : undefined;
+      const edgeRole = !edgeAuthorNamesOnly && rawEdge.role ? rawEdge.role : undefined;
 
       const existing = nodes.get(vId);
       if (existing) {
         // Already discovered at shortest depth <= uNode.depth + 1 (also captures back-edges from depth === maxDepth).
-        uEdges.push({ from: u, to: vId, req: edgeReq, ...(rawEdge.sec ? { sections: rawEdge.sec } : {}), ...(rawEdge.role ? { role: rawEdge.role } : {}) });
+        uEdges.push({ from: u, to: vId, req: edgeReq, ...(edgeSections ? { sections: edgeSections } : {}), ...(edgeRole ? { role: edgeRole } : {}) });
         continue;
       }
 
@@ -550,10 +687,10 @@ function expandSinglePrimary(
         continue;
       }
 
-      const nextGoverningTrust = !effTrust.trusted ? effTrust : vTrust;
+      const nextGoverningTrust = !uNode.governingTrust.trusted ? uNode.governingTrust : !uNode.trust.trusted ? uNode.trust : vTrust;
       nodes.set(vId, { c: target.c, doc: target.doc, meta: vMeta, catalog: target.catalog, depth: nextDepth, trust: vTrust, governingTrust: nextGoverningTrust, preloaded: isPreloaded });
       queue.push(vId);
-      uEdges.push({ from: u, to: vId, req: edgeReq, ...(rawEdge.sec ? { sections: rawEdge.sec } : {}), ...(rawEdge.role ? { role: rawEdge.role } : {}) });
+      uEdges.push({ from: u, to: vId, req: edgeReq, ...(edgeSections ? { sections: edgeSections } : {}), ...(edgeRole ? { role: edgeRole } : {}) });
     }
   }
 
@@ -676,6 +813,7 @@ function expandSinglePrimary(
       report: { primary: rootId, status: kind, required_children: [], optional_children: [], reason: info.code, fix: info.fix },
       diagnostics,
       children: [],
+      legacyChildren,
       bodyTokensDelta: 0,
       admittedBodyIds: [],
       hadActivity: true,
@@ -826,17 +964,34 @@ function expandSinglePrimary(
     };
   };
 
+  // Track immediate required parents among admitted nodes so a required prerequisite
+  // of an optional branch renders as required_by: "<branch>" rather than optional_for: "<root>".
+  const admittedReqParents = new Map<string, string[]>();
+  for (const [u, edges] of adj) {
+    if (!admittedParents.has(u)) continue;
+    for (const e of edges) {
+      if (!e.req || e.to === rootId) continue;
+      let list = admittedReqParents.get(e.to);
+      if (!list) { list = []; admittedReqParents.set(e.to, list); }
+      if (!list.includes(u)) list.push(u);
+    }
+  }
+  for (const list of admittedReqParents.values()) list.sort();
+
   const toChildLine = (cm: ExpandedChildMeta): BlockLine => {
     const childNamesOnly = rootNamesOnly || loaded[cm.c]!.receipt.catalog.hints === 'names_only';
     const compactDep = Boolean(depLast && depLast[cm.meta.id] !== undefined);
+    const optReqParents = cm.mode === 'optional' ? admittedReqParents.get(cm.meta.id) : undefined;
+    const renderMode: 'required' | 'optional' = optReqParents?.length ? 'required' : cm.mode;
+    const renderBy: string[] = optReqParents?.length ? optReqParents : [rootId];
     return {
       id: cm.meta.id,
       name: cm.meta.name,
       summary: cm.meta.summary,
       ...(cm.meta.path ? { path: cm.meta.path } : {}),
       namesOnly: childNamesOnly,
-      composedBy: [rootId],
-      composeMode: cm.mode,
+      composedBy: renderBy,
+      composeMode: renderMode,
       ...(cm.sections && !childNamesOnly ? { sections: cm.sections } : {}),
       ...(cm.role && !childNamesOnly ? { role: cm.role } : {}),
       ...(compactDep ? { compactDep: true } : {}),
@@ -865,6 +1020,7 @@ function expandSinglePrimary(
     },
     diagnostics,
     children: [...reqChildrenMeta, ...optChildrenMeta],
+    legacyChildren,
     bodyTokensDelta: runningBody - turnBodyTokensUsed,
     admittedBodyIds,
     hadActivity: true,
@@ -882,6 +1038,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
   const groupReports: ComposeGroupReport[] = [];
   const diagnostics: ComposeDiagnostic[] = [];
   const childMetaById = new Map<string, ExpandedChildMeta>();
+  const legacyChildren: { c: number; parent: string }[] = [];
   const loadedBodyIds = new Set<string>();
   let bodyTokensEstimated = 0;
   let hadComposeActivity = false;
@@ -904,6 +1061,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
       if (res.group) groups.push(res.group);
       groupReports.push(res.report);
       diagnostics.push(...res.diagnostics);
+      if (res.legacyChildren.length) legacyChildren.push(...res.legacyChildren);
       for (const id of res.admittedBodyIds) loadedBodyIds.add(id);
       bodyTokensEstimated += res.bodyTokensDelta;
       for (const cm of res.children) {
@@ -937,7 +1095,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
     }
   }
 
-  return { groups, groupReports, diagnostics, childMetaById, bodyTokensEstimated, hadComposeActivity, timedOut, ...(error ? { error } : {}) };
+  return { groups, groupReports, diagnostics, childMetaById, legacyChildren, bodyTokensEstimated, hadComposeActivity, timedOut, ...(error ? { error } : {}) };
 }
 
 /**
@@ -954,7 +1112,7 @@ export function hasDiskComposesOnLegacyIndex(catalog: ComposeCatalogView, doc: n
     try {
       // Use nonblocking regular-file read so a FIFO can never hang the turn,
       // and parse frontmatter cleanly so composes: [] or nested keys never loop stale.
-      const head = readHeadRegular(meta.path, FRONTMATTER_HEAD_BYTES);
+      const head = readHeadRegular(meta.path, SKILL_PROBE_CAP_BYTES);
       if (head) {
         const parsed = parseSkillDoc(head.bytes.toString('utf8'));
         found = Boolean(parsed.composes?.length || parsed.composesProblems?.length);
@@ -1117,7 +1275,8 @@ export async function resolveClaudeSkillActivation(
     const recordCommit = (tokens: number) => async () =>
       key ? commitSession(stateRoot, key, { tokens, suggested: [], resuggested: [], activated: { ctx: workerCtx, ids: activatedIds }, activationOnly: true, reset: false }) : false;
     const finalizeBlock = async (block: string, tokens: number, diagnostics: ComposeDiagnostic[]): Promise<ClaudeActivationResult> => {
-      if (opts.reserve && key) {
+      if (opts.reserve) {
+        if (!key) return silent('no_session', diagnostics);
         const res = await reserveActivationSession(stateRoot, key, {
           tokens,
           budget: settings.sessionTokenBudget,
@@ -1147,6 +1306,12 @@ export async function resolveClaudeSkillActivation(
       check,
       beforeExpandPrimary: opts.beforeExpand,
     });
+
+    if (exp.legacyChildren.length > 0) {
+      for (const lc of exp.legacyChildren) {
+        try { writeFileAtomic(catalogFile(stateRoot, opened[lc.c]!.name, 'stale.stamp'), 'composes_missing\n'); } catch { /* best-effort stamp */ }
+      }
+    }
 
     if (exp.error) {
       const failBlock = [

@@ -576,6 +576,7 @@ export class IndexReader {
   /** Warm per-doc cache for legacy `composes_missing` disk probe (cleared when the index reloads). */
   readonly diskComposesCache = new Map<number, boolean>();
   readonly diskMutatingCache = new Map<number, boolean>();
+  claudePluginProvidersCache?: Array<{ realRoot: string; provider: string }> | null;
 
   private constructor(fd: number, header: IndexHeader, metaOnly: boolean) {
     this.fd = fd;

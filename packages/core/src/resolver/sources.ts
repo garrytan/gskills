@@ -832,8 +832,9 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
     roots.push(path);
     namespaces.push(PLUGIN_NAME.test(plugin) ? plugin : undefined);
     // Only gskills' own local marketplace id (gsk@gsk-local) receives bundled trust;
-    // any third-party marketplace plugin (even one naming its plugin gsk) stays untrusted.
-    providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : (PLUGIN_NAME.test(plugin) ? `plugin:${plugin}` : `untrusted:${id}`));
+    // every other plugin retains its full plugin@marketplace identity so two marketplaces
+    // publishing the same plugin name cannot share provider trust.
+    providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : `plugin:${id}`);
   }
   return { roots, namespaces, providers, files };
 }
