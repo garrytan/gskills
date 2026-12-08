@@ -47,7 +47,7 @@ function checkQuery(query) {
     if (isPrivateHost(hostOnly)) throw new Error("private or internal site: targets are not sent to Firecrawl");
   }
   for (const m of query.matchAll(/https?:\/\/[^\s"'<>)]+/gi)) {
-    cleanUrl(m[0]);
+    needUrl(m[0]);
   }
   return query;
 }

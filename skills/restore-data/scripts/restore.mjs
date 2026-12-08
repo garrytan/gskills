@@ -31,10 +31,10 @@ export function readManifestStrict(file = manifestPath()) {
   if (!existsSync(file)) return { items: [], missing: true, invalidLines: [], file };
   const latest = new Map();
   const invalidLines = [];
-  const lines = readFileSync(file, "utf8").split("\n");
+  const lines = readFileSync(file, "utf8").replace(/^\uFEFF/, "").split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
+    const line = lines[i].trim();
+    if (!line) continue;
     try {
       const r = JSON.parse(line);
       if (!r || typeof r !== "object" || typeof r.id !== "string" || !r.id) { invalidLines.push(i + 1); continue; }
@@ -44,6 +44,15 @@ export function readManifestStrict(file = manifestPath()) {
     }
   }
   return { items: [...latest.values()], missing: false, invalidLines, file };
+}
+
+export function appendManifestRecord(record, file = manifestPath(), opts) {
+  let prefix = "";
+  if (existsSync(file)) {
+    const cur = readFileSync(file, "utf8");
+    if (cur.length > 0 && !cur.endsWith("\n")) prefix = "\n";
+  }
+  appendFileSync(file, prefix + JSON.stringify(record) + "\n", opts);
 }
 
 export function readManifest(file = manifestPath()) {
@@ -324,7 +333,7 @@ export async function restore(opts, { run = sh, env = process.env, items, free, 
     try { failed = publish(staged, p.target, rename); } catch (e) { return e.code === "EEXIST" ? stop("something appeared at " + p.target + " during the restore", "exists") : stop("moving it into place failed (" + e.code + ")"); }
     if (failed) return stop(failed);
     try {
-      appendFileSync(mFile, JSON.stringify({ id: item.id, restores: [...(item.restores || []), { at: now().toISOString(), to: p.target, verified: got.files }], ...(p.target === item.path ? { removed: false } : {}) }) + "\n", { mode: 0o600 });
+      appendManifestRecord({ id: item.id, restores: [...(item.restores || []), { at: now().toISOString(), to: p.target, verified: got.files }], ...(p.target === item.path ? { removed: false } : {}) }, mFile, { mode: 0o600 });
       try { chmodSync(mFile, 0o600); } catch {}
     } catch (e) {
       return { ok: true, status: "restored-unrecorded", item: item.id, restored_to: p.target, files_verified: got.files, receipt_error: e.message, note: "files were verified and published to " + p.target + ", but writing the manifest receipt failed; do not re-run restore" };

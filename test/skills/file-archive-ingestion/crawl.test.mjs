@@ -189,6 +189,23 @@ test("review fixes: --exclude supports globs, unpacked inside work dir succeeds,
     expect(await main([unpacked, "--out", work])).toBe(0);
     const rescan = JSON.parse(readFileSync(manifestPath, "utf8"));
     expect(rescan.files.map((f) => f.path)).toEqual(["notes/keep.md"]);
+    expect(rescan.crawlRev).toBe(1);
+
+    // merge drops newly excluded rows even beneath max-depth skipped directories
+    const { withManifestLock } = await import("../../../skills/file-archive-ingestion/scripts/crawl.mjs");
+    const prevDeep = { files: [{ path: "deep/secret/a.txt", size: 5, modified: "2026-01-01T00:00:00Z", tier: 2, kind: "text", status: "pending" }, { path: "deep/public/b.txt", size: 5, modified: "2026-01-01T00:00:00Z", tier: 2, kind: "text", status: "pending" }] };
+    const curDeep = { files: [], skipped: [{ path: "deep", reason: "max-depth" }] };
+    const mergedDeep = merge(prevDeep, curDeep, ["deep/secret/**"]);
+    expect(mergedDeep.map((f) => f.path)).toEqual(["deep/public/b.txt"]);
+
+    // ownership-aware lock: first holder never unlinks a newer holder's lock
+    await withManifestLock(manifestPath, () => {
+      writeFileSync(lockPath, JSON.stringify({ pid: 42, ts: Date.now(), token: "other-holder" }) + "\n");
+    });
+    expect(existsSync(lockPath)).toBe(true);
+    expect(JSON.parse(readFileSync(lockPath, "utf8")).token).toBe("other-holder");
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(lockPath);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

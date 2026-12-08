@@ -94,3 +94,10 @@ test("loop3: preflight & cancel build cleanly, hash-routed SPAs & secret search 
   const r429 = await call({ method: "GET", path: "/crawl/job-12345678" }, { env: { FIRECRAWL_API_KEY: "k" }, fetchImpl: async () => new Response("rate limited", { status: 429, headers: { "retry-after": "15" } }) });
   expect(r429).toMatchObject({ ok: false, status: 429, retryAfter: "15" });
 });
+
+test("review fix: search query with public URL builds cleanly; private or signed URL is refused", async () => {
+  const { buildRequest } = await import("../../../skills/firecrawl/scripts/firecrawl.mjs");
+  expect(buildRequest("search", { positional: ["compare", "https://example.com/page"] }).path).toBe("/search");
+  expect(() => buildRequest("search", { positional: ["see", "http://" + [10, 0, 0, 5].join(".") + "/internal"] })).toThrow(/private or local/);
+  expect(() => buildRequest("search", { positional: ["see", "https://example.com/p?api_key=secret"] })).toThrow(/signed links/);
+});

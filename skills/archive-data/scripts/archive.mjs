@@ -157,7 +157,7 @@ export function readManifestStrict(file = manifestPath()) {
   if (!existsSync(file)) return { items: [], invalidLines: [], missing: true, file };
   const latest = new Map();
   const invalidLines = [];
-  const lines = readFileSync(file, "utf8").split("\n");
+  const lines = readFileSync(file, "utf8").replace(/^\uFEFF/, "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;

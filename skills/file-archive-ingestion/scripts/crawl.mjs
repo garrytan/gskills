@@ -138,8 +138,10 @@ export async function crawl(root, { maxDepth = 10, maxHashBytes = 50 * 1024 * 10
   return { files, skipped };
 }
 
-export function merge(previous, current) {
-  if (!previous?.files) return current.files;
+export function merge(previous, current, excludes = []) {
+  const matchers = excludes.map(compileExclude).filter(Boolean);
+  const isExcluded = (rel) => matchers.some((fn) => fn(rel));
+  if (!previous?.files) return current.files.filter((f) => !isExcluded(toPosix(f.path)));
   const old = new Map(previous.files.map((f) => [toPosix(f.path), { ...f, path: toPosix(f.path) }]));
   const prevDoneByHash = new Map();
   for (const f of previous.files) {
@@ -148,7 +150,7 @@ export function merge(previous, current) {
   const cur = new Set(current.files.map((f) => toPosix(f.path)));
   const unreadableDirs = (current.skipped || []).filter((s) => s.reason === "unreadable" || s.reason === "max-depth").map((s) => toPosix(s.path)).filter((p) => p && p !== ".");
   const underUnreadable = (p) => unreadableDirs.some((d) => p === d || p.startsWith(d + "/"));
-  const kept = previous.files.map((f) => ({ ...f, path: toPosix(f.path) })).filter((f) => !cur.has(f.path) && underUnreadable(f.path));
+  const kept = previous.files.map((f) => ({ ...f, path: toPosix(f.path) })).filter((f) => !cur.has(f.path) && underUnreadable(f.path) && !isExcluded(f.path));
   return current.files.map((f) => {
     const p = old.get(toPosix(f.path));
     if (p && p.size === f.size && p.modified === f.modified && !p.duplicate_of && p.status !== "error" && (!f.sha256 || !p.sha256 || p.sha256 === f.sha256)) {
@@ -253,13 +255,14 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-async function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
+export async function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
   const lockPath = manifestPath + ".lock";
+  const myToken = randomBytes(8).toString("hex");
   const deadline = Date.now() + timeoutMs;
   let acquired = false;
   while (!acquired) {
     try {
-      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + "\n", { mode: 0o600, flag: "wx" });
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now(), token: myToken }) + "\n", { mode: 0o600, flag: "wx" });
       acquired = true;
     } catch (e) {
       if (!e || e.code !== "EEXIST") throw e;
@@ -305,7 +308,10 @@ async function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 
   try {
     return await fn();
   } finally {
-    try { unlinkSync(lockPath); } catch {}
+    try {
+      const cur = JSON.parse(readFileSync(lockPath, "utf8"));
+      if (cur && cur.token === myToken) unlinkSync(lockPath);
+    } catch {}
   }
 }
 
@@ -378,34 +384,47 @@ export async function main(argv = process.argv.slice(2)) {
     if (within(outReal, rootReal)) { console.error("--out must not be inside or equal to the archive source directory"); return 2; }
   }
   const manifestPath = join(outReal, "manifest.json");
-  let initialPrev = null;
-  if (existsSync(manifestPath)) {
-    try { initialPrev = readManifestJson(manifestPath); } catch (e) { console.error(e.message); return 1; }
-  }
-  if (initialPrev && initialPrev.root !== rootReal && initialPrev.root !== resolve(a.root)) { console.error("this work folder belongs to another archive (" + initialPrev.root + "); use a new --out"); return 2; }
-  const excludes = [...new Set([...(initialPrev?.excludes || []), ...a.excludes].map(normExclude).filter(Boolean))];
   const crawlOpts = { maxDepth: a.maxDepth, maxHashBytes: a.maxMb * 1024 * 1024, excludeDir: within(outReal, rootReal) ? outReal : null };
-  let current;
-  try { current = await crawl(rootReal, { ...crawlOpts, excludes }); } catch (e) { console.error(e.message); return 1; }
-  let statsOut;
-  try {
-    statsOut = await withManifestLock(manifestPath, async () => {
-      const latestPrev = existsSync(manifestPath) ? readManifestJson(manifestPath) : null;
-      if (latestPrev && latestPrev.root !== rootReal && latestPrev.root !== resolve(a.root)) {
-        throw new Error("this work folder belongs to another archive (" + latestPrev.root + "); use a new --out");
-      }
-      const mergedExcludes = [...new Set([...(latestPrev?.excludes || []), ...excludes].map(normExclude).filter(Boolean))];
-      const scanned = mergedExcludes.length !== excludes.length
-        ? await crawl(rootReal, { ...crawlOpts, excludes: mergedExcludes })
-        : current;
-      const files = merge(latestPrev, scanned);
-      const manifest = { crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes: mergedExcludes, stats: summarize(files), skipped: scanned.skipped, files };
-      writeManifest(manifestPath, manifest);
-      return { manifest: manifestPath, excludes: mergedExcludes, ...manifest.stats };
-    });
-  } catch (e) {
-    console.error(e.message);
-    return /could not parse manifest|timed out waiting for manifest lock|could not list archive root/.test(e.message) ? 1 : 2;
+  let statsOut = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let initialPrev = null;
+    if (existsSync(manifestPath)) {
+      try { initialPrev = readManifestJson(manifestPath); } catch (e) { console.error(e.message); return 1; }
+    }
+    if (initialPrev && initialPrev.root !== rootReal && initialPrev.root !== resolve(a.root)) {
+      console.error("this work folder belongs to another archive (" + initialPrev.root + "); use a new --out");
+      return 2;
+    }
+    const prevRev = typeof initialPrev?.crawlRev === "number" ? initialPrev.crawlRev : 0;
+    const excludes = [...new Set([...(initialPrev?.excludes || []), ...a.excludes].map(normExclude).filter(Boolean))];
+    let current;
+    try { current = await crawl(rootReal, { ...crawlOpts, excludes }); } catch (e) { console.error(e.message); return 1; }
+    let res;
+    try {
+      res = await withManifestLock(manifestPath, () => {
+        const latestPrev = existsSync(manifestPath) ? readManifestJson(manifestPath) : null;
+        if (latestPrev && latestPrev.root !== rootReal && latestPrev.root !== resolve(a.root)) {
+          throw new Error("this work folder belongs to another archive (" + latestPrev.root + "); use a new --out");
+        }
+        const latestRev = typeof latestPrev?.crawlRev === "number" ? latestPrev.crawlRev : 0;
+        const mergedExcludes = [...new Set([...(latestPrev?.excludes || []), ...excludes].map(normExclude).filter(Boolean))];
+        if (latestRev !== prevRev || mergedExcludes.length !== excludes.length) {
+          return { retry: true };
+        }
+        const files = merge(latestPrev, current, mergedExcludes);
+        const manifest = { crawlRev: latestRev + 1, crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes: mergedExcludes, stats: summarize(files), skipped: current.skipped, files };
+        writeManifest(manifestPath, manifest);
+        return { retry: false, out: { manifest: manifestPath, excludes: mergedExcludes, ...manifest.stats } };
+      });
+    } catch (e) {
+      console.error(e.message);
+      return /could not parse manifest|timed out waiting for manifest lock|could not list archive root/.test(e.message) ? 1 : 2;
+    }
+    if (!res.retry) { statsOut = res.out; break; }
+  }
+  if (!statsOut) {
+    console.error("manifest changed concurrently during crawl; retry once the other crawl finishes");
+    return 1;
   }
   console.log(JSON.stringify(statsOut));
   return 0;

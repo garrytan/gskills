@@ -156,3 +156,24 @@ test("loop3: streaming UTF-8 preserves multibyte across 64KB chunks, redacts nes
   expect(r.hits.length).toBe(1);
   expect(r.undated_skipped).toBe(1);
 });
+
+test("review fix: masks plain *_KEY, *_AUTH, SECRET_* and camelCase key assignments while preserving benign keys", () => {
+  for (const s of [
+    "export STRIPE_KEY=rk_live_9f8e7d6c5b4a3210",
+    "FIRECRAWL_KEY=fc-demo-secret-1234",
+    "SECRET_KEY_BASE=a1b2c3d4e5f6a7b8",
+    "NPM_AUTH=dXNlcjpwYXNz",
+    'LICENSE_KEY: "abcd-efgh-ijkl"',
+    '{"stripeKey":"rk_live_abcdef123456"}',
+  ]) {
+    const out = mask(s);
+    expect(out).toContain("[hidden]");
+    expect(out).not.toContain("9f8e7d6c5b4a3210");
+    expect(out).not.toContain("fc-demo-secret-1234");
+    expect(out).not.toContain("a1b2c3d4e5f6a7b8");
+    expect(out).not.toContain("dXNlcjpwYXNz");
+    expect(out).not.toContain("abcd-efgh-ijkl");
+    expect(out).not.toContain("abcdef123456");
+  }
+  expect(mask("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice")).toBe("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice");
+});

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -110,12 +110,12 @@ export function detectImageFormat(buf) {
   }
   if (buf.length >= 6 && buf[0] === 0x42 && buf[1] === 0x4d) return "bmp";
   if (buf.length >= 4 && ((buf[0] === 0x49 && buf[1] === 0x49 && (buf[2] === 0x2a || buf[2] === 0x2b) && buf[3] === 0x00) || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && (buf[3] === 0x2a || buf[3] === 0x2b)))) return "tiff";
-  const head = buf.subarray(0, Math.min(buf.length, 512)).toString("utf8").trimStart();
-  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(head)) return "svg";
+  const head = buf.subarray(0, Math.min(buf.length, 4096)).toString("utf8").replace(/^\uFEFF/, "").trimStart();
+  if (/^(?:<\?xml[^>]*>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>]*>)\s*)*<svg\b/i.test(head)) return "svg";
   return null;
 }
 
-export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, overwrite = false, allowHosts = null, fetchFor = pinnedFetch, timeoutMs = 20000, lookup = dnsLookup } = {}) {
+export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, overwrite = false, allowHosts = null, fetchFor = pinnedFetch, timeoutMs = 20000, lookup = dnsLookup, linkFn = linkSync } = {}) {
   if (!overwrite && existsSync(dest)) return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
   let startHost;
   try { startHost = new URL(url).hostname.toLowerCase(); } catch { return { ok: false, error: "invalid image URL" }; }
@@ -147,20 +147,38 @@ export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, ov
   }
   mkdirSync(dirname(resolve(dest)), { recursive: true });
   const tmp = dest + ".tmp-" + process.pid + "-" + randomBytes(4).toString("hex");
-  writeFileSync(tmp, buf, { flag: "wx" });
+  let createdTmp = false;
   try {
+    const fd = openSync(tmp, "wx", 0o600);
+    createdTmp = true;
+    try {
+      let off = 0;
+      while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
+    } finally {
+      closeSync(fd);
+    }
     if (overwrite) {
       renameSync(tmp, dest);
+      createdTmp = false;
     } else {
       try {
-        linkSync(tmp, dest);
+        linkFn(tmp, dest);
       } catch (e) {
         if (e && e.code === "EEXIST") return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
-        throw e;
+        if (e && (e.code === "EPERM" || e.code === "ENOTSUP" || e.code === "EXDEV" || e.code === "EINVAL")) {
+          try {
+            copyFileSync(tmp, dest, fsConstants.COPYFILE_EXCL);
+          } catch (ce) {
+            if (ce && ce.code === "EEXIST") return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
+            throw ce;
+          }
+        } else {
+          throw e;
+        }
       }
     }
   } finally {
-    try { unlinkSync(tmp); } catch {}
+    if (createdTmp) try { unlinkSync(tmp); } catch {}
   }
   return { ok: true, path: dest, bytes: buf.length, format: detected, contentType: type.split(";")[0] };
 }

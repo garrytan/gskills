@@ -279,3 +279,19 @@ test("loop3: blocks flag-like snapshot ids, rejects unknown verified state & dan
   expect(plan({ id: "shed-prototype", to: dangling }, { items, free: plenty })).toMatchObject({ ok: false, status: "failed", error: expect.stringContaining("dangling symlink") });
   expect(find("find where my archived shed project went", items)).toMatchObject({ status: "found", item: { id: "shed-prototype" } });
 });
+
+test("review fix: BOM manifest parses identically in archive and restore, and restore inserts a newline when manifest lacks trailing newline", async () => {
+  const { readManifestStrict: archiveReadStrict } = await import("../../../skills/archive-data/scripts/archive.mjs");
+  const { readManifestStrict: restoreReadStrict, restore } = await import("../../../skills/restore-data/scripts/restore.mjs");
+  const mf = restoreReadStrict().file;
+  const orig = readFileSync(mf, "utf8");
+  writeFileSync(mf, "\uFEFF" + orig.replace(/\n+$/, ""));
+  expect(archiveReadStrict(mf).invalidLines).toEqual([]);
+  expect(restoreReadStrict(mf).invalidLines).toEqual([]);
+  const dst = join(root, "bom-out");
+  mkdirSync(dst, { recursive: true });
+  const r = await restore({ id: "shed-prototype", to: dst, run: true }, { run: fake.run, free: plenty });
+  expect(r.ok).toBe(true);
+  expect(restoreReadStrict(mf).invalidLines).toEqual([]);
+  expect(archiveReadStrict(mf).invalidLines).toEqual([]);
+});

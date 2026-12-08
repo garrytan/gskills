@@ -199,6 +199,18 @@ test("review fixes: downloadImage validates magic bytes/extension and uses atomi
     const tiffMis = await downloadImage("https://cdn.example.com/scan.tiff", join(dir, "scan.png"), { fetchFor: tiffFetch, lookup });
     expect(tiffMis.ok).toBe(false);
     expect(tiffMis.error).toContain("does not match destination extension");
+
+    const svgDoc = Buffer.from('<?xml version="1.0"?>\n<!-- ' + "x".repeat(700) + ' -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(detectImageFormat(svgDoc)).toBe("svg");
+
+    const enotsupLink = () => { const err = new Error("hard links unsupported"); err.code = "ENOTSUP"; throw err; };
+    const pngFetch = () => async () => new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+    const fbDest = join(dir, "exfat.png");
+    const fbOk = await downloadImage("https://cdn.example.com/exfat.png", fbDest, { fetchFor: pngFetch, lookup, linkFn: enotsupLink });
+    expect(fbOk.ok).toBe(true);
+    const fbExists = await downloadImage("https://cdn.example.com/exfat.png", fbDest, { fetchFor: pngFetch, lookup, linkFn: enotsupLink, overwrite: false });
+    expect(fbExists.ok).toBe(false);
+    expect(fbExists.error).toContain("refusing to overwrite");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
