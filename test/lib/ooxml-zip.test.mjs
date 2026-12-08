@@ -191,8 +191,11 @@ describe("lib/ooxml-zip.mjs", () => {
 
     // > 1 MiB highly compressible entry (2 MiB of zeros, ratio > 1000:1) MUST be rejected with ZIP_BOMB_RATIO!
     const bombPayload = Buffer.alloc(2 * 1024 * 1024, 0x41);
-    const bombZip = writeZip([["xl/worksheets/bomb.xml", bombPayload]]);
+    const bombZip = buildRawZip([{ name: "sheet.xml", data: bombPayload }]);
     expectZipError(() => readZip(bombZip), "ZIP_BOMB_RATIO");
+    const stored = writeZip([["sheet.xml", bombPayload]]);
+    expect(stored.readUInt16LE(8)).toBe(0);
+    expect(readZip(stored).entries.get("sheet.xml").equals(bombPayload)).toBe(true);
 
     // Forged small CD header hiding a large deflated payload is stopped by inflateRawSync maxOutputLength!
     const huge = Buffer.alloc(512 * 1024, 0x42);
@@ -360,5 +363,33 @@ describe("lib/ooxml-zip.mjs", () => {
       ["xl/_rels/workbook.xml.rels", cdataSmuggleRels],
     ]));
     expectZipError(() => validateOoxmlPackage(cdataPkg), "OOXML_EXTERNAL_REL");
+  });
+
+  test("central directory counts must describe all records", () => {
+    const archive = writeZip([["a", "a"], ["b", "b"]]);
+    const eocd = archive.length - 22;
+    archive.writeUInt16LE(1, eocd + 8);
+    archive.writeUInt16LE(1, eocd + 10);
+    expectZipError(() => readZip(archive), "ZIP_INVALID");
+  });
+
+  test("both XML validators read UTF-16 BOMs and reject invalid text", () => {
+    const le = Buffer.from("\ufeff<Relationships/>", "utf16le");
+    for (const data of [le, Buffer.from(le).swap16()]) {
+      const zip = writeZip([["_rels/.rels", data], ["[Content_Types].xml", "<Types/>"]]);
+      expect(validateOoxmlPackage(readZip(zip, { validateXml: true })).ok).toBe(true);
+    }
+    const invalid = writeZip([["part.xml", Buffer.from([60, 97, 62, 255, 60, 47, 97, 62])]]);
+    expectZipError(() => readZip(invalid, { validateXml: true }), "XML_MALFORMED");
+    expectZipError(() => validateOoxmlPackage(readZip(invalid), { requiredEntries: [] }), "XML_MALFORMED");
+  });
+
+  test("relationships need a nonempty target even with external references enabled", () => {
+    for (const attrs of ["", ' Target=""', ' Target=" " TargetMode="External"']) {
+      const rels = Buffer.from("<Relationships><Relationship" + attrs + "/></Relationships>");
+      expectZipError(() => validateOoxmlPackage(new Map([["_rels/.rels", rels]]), {
+        requiredEntries: [], allowExternalRels: true,
+      }), "OOXML_BROKEN_REL");
+    }
   });
 });

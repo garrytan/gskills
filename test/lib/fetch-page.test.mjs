@@ -381,7 +381,8 @@ test("allowCrossSite follows cross-site redirects while DNS-pinning and SSRF-che
   expect(seenHeaders[0].headers.cookie).toBe("sid=abc");
   expect(seenHeaders[1].headers.authorization).toBeUndefined();
   expect(seenHeaders[1].headers.cookie).toBeUndefined();
-  expect(seenHeaders[1].headers["x-trace"]).toBe("1");
+  expect(seenHeaders[0].headers["x-trace"]).toBe("1");
+  expect(seenHeaders[1].headers["x-trace"]).toBeUndefined();
 });
 
 test("allowCrossSite blocks SSRF redirects (literal and DNS-resolved), non-http protocols, and https-to-http downgrades", async () => {
@@ -504,3 +505,26 @@ test("fetchPage returns { ok: false } on invalid headers instead of throwing and
   expect(seen[1].headers["accept-language"]).toBe("en-US");
 });
 
+test("cancelling the capped decoded body closes the source without a timeout signal", async () => {
+  let connection, closed;
+  const disconnected = new Promise((resolve) => { closed = resolve; });
+  const server = await localServer((req, res) => {
+    connection = res;
+    res.once("close", closed);
+    res.writeHead(200, { "content-encoding": "gzip" });
+    res.flushHeaders();
+  });
+  let timer;
+  try {
+    const fetch = pinnedFetch([{ address: "127.0.0.1", family: 4 }], { maxBytes: 1024 });
+    const response = await fetch("http://test.invalid:" + server.port);
+    await response.body.cancel();
+    await Promise.race([disconnected, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("connection was not closed")), 2000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    connection?.destroy();
+    await server.close();
+  }
+});

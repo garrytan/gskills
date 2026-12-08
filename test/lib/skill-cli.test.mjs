@@ -485,6 +485,8 @@ describe("lib/skill-cli.mjs", () => {
     expect(hasJsonFlag(["--json=1"])).toBe(true);
     expect(hasJsonFlag(["--json=1", "--json=0"])).toBe(false);
     expect(hasJsonFlag(["--json", "--no-json"])).toBe(false);
+    expect(parseFlags(["--json", "--no-json"]).flags.json).toBe(false);
+    expect(parseFlags(["--no-json", "--json=1"]).flags.json).toBe(true);
     expect(hasJsonFlag(["--", "--json=1"])).toBe(false);
 
     const out = makeBufferStream();
@@ -508,5 +510,48 @@ describe("lib/skill-cli.mjs", () => {
     const parsed = JSON.parse(err.text());
     expect(parsed.error.code).toBe("GSKILLS_AUDIT_FAIL");
     expect(parsed.error.retries_safe).toBe(0);
+  });
+
+  test("diagnostics scrub whole key blocks, truncated blocks and sensitive context fields", () => {
+    const label = ["PRIVATE", "KEY"].join(" ");
+    const begin = ["-----BEGIN", label + "-----"].join(" ");
+    const end = ["-----END", label + "-----"].join(" ");
+    const marker = "fixture-body-not-a-key";
+    for (const text of [begin + "\n" + marker, [begin, marker, end].join("\n")]) {
+      expect(scrubSecrets(text)).toBe("[REDACTED]");
+    }
+    const ctx = Object.fromEntries(["Authorization", "Set-Cookie", "X-API-Key", "sessionToken", "client_secret", "password"]
+      .map((k) => [k, marker]));
+    expect(Object.values(scrubObject({ ctx }).ctx)).toEqual(Object.keys(ctx).map(() => "[REDACTED]"));
+    expect(scrubObject({ ordinary: marker }).ordinary).toBe(marker);
+  });
+
+  test("human selftest output scrubs configured values from skip reasons", async () => {
+    const marker = "private-test-marker";
+    const out = makeBufferStream();
+    await runSelftest({ skill: "sample", stdout: out, secretValues: [marker],
+      cases: [{ name: "optional", run: () => ({ skipped: "missing", reason: marker }) }] });
+    expect(out.text()).toContain("SKIP");
+    expect(out.text()).toContain("[REDACTED]");
+    expect(out.text()).not.toContain(marker);
+  });
+
+  test("a publication collision on a filesystem without links leaves the winning file alone", async () => {
+    const dest = join(root, "exclusive.txt");
+    const result = await runSubprocess("node", ["--input-type=module", "-e", `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const dest = process.argv[1];
+      fs.linkSync = () => {
+        fs.writeFileSync(dest, "winner", {flag:"wx"});
+        throw Object.assign(new Error(), {code:"ENOTSUP"});
+      };
+      syncBuiltinESMExports();
+      const { writeFileAtomic } = await import("./lib/skill-cli.mjs");
+      try { writeFileAtomic(dest, "second"); } catch (err) { console.log(err.code); }
+    `, dest], { cwd: REPO });
+    expect(result.ok).toBe(true);
+    expect(result.stdout.trim()).toBe("GSKILLS_SKILL_DEST_EXISTS");
+    expect(readFileSync(dest, "utf8")).toBe("winner");
   });
 });
