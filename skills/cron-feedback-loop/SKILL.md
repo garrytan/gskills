@@ -150,3 +150,8 @@ Most jobs settle in two to four rounds when each fix hits the right layer.
 Still getting complaints after five usually means a scope problem: the job is
 watching the wrong thing, not watching it badly. Say so, and propose
 changing what the job is for.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone. Use on explicit user complaints about recurring scheduled output (digests, briefings, alerts) or during an opted-in burn-in window; not for one-off linter complaints, broken/silent jobs (`cron-doctor`), or cutting idle token spend (`cron-script-first`).
+- **Safe edit loop:** Always follow **diagnose -> draft on a copy -> replay in isolation on the triggering input -> show before/after diff -> confirm with the user -> apply live**. Never rewrite prompts from scratch or patch upstream data bugs with prose instructions.
+- **Audit trail:** Log the exact complaint verbatim, root-cause layer (filter/query/threshold/template), and verified before/after sample so the next iteration builds on evidence.

@@ -188,3 +188,8 @@ For one job:
 - Several jobs writing the same file or notes folder without knowing about
   each other.
 - Never auditing: duplicates and dead jobs accumulate quietly.
+## Hardening notes
+
+- **Standalone & optional GBrain mode:** Works standalone (`brain_mode: optional`) across local OS schedulers (`crontab -l`, `systemctl --user list-timers --all`, `launchctl list`, and harness cron configs); when a GBrain installation is linked, also inspects `gbrain jobs list` run history and routes model-turn registrations to GBrain's `cron-scheduler`.
+- **Scope & anti-triggers:** Planning and schedule-landscape audit only—not diagnosing failed/stale runs (`cron-doctor`), adding precheck gates (`cron-script-first`), or building a brand-new workflow skill (`automate-workflow`).
+- **Overlap & quiet-hour discipline:** Treat two jobs on the same source as a review candidate (compare trigger, work, destination, and side effects before merging); ask once for local quiet hours if unconfigured, and require explicit confirmation before adding, retiring, or rescheduling live jobs.

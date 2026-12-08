@@ -170,3 +170,8 @@ Run `cron-doctor` for this job; it should no longer report missing logging.
   shared libraries.
 - **Status goes through the logger**, not `console.log`: the log is what
   can be replayed later.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use for wrapping existing scheduled job scripts with structured JSONL run logging; not for diagnosing existing failures (`cron-doctor`) or adding precheck skip gates (`cron-script-first`).
+- **Secret & URL redaction:** `node <this skill's folder>/scripts/run-log.mjs` redacts URL userinfo (`user:pass@host`) and sensitive query parameters before writing structured log entries, enforces bounded field lengths, and preserves the wrapped script's exact exit code.
+- **Non-destructive rollout:** Dry-run the wrapped command and inspect one emitted JSONL record before swapping the live cron entry.

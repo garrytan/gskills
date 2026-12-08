@@ -12,7 +12,9 @@ schedule, event trigger, or webhook on the user's machine.
 | **Claude Code** | Auto-installed standalone via `install.mjs --yes` (no GBrain needed), or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **Interactive sessions only** (`~/.claude/settings.json` `permissions.ask` rules). Does not apply to `--setting-sources` omitting user settings, cloud tasks, or shell scripts. |
 | **Codex** | Auto-installed standalone via `install.mjs --yes`, or via `gskills add scheduled-jobs` on linked installs | `gskills mine lint <dir> --json` (or in-repo `mine-lint.mjs`) | **Interactive sessions only** (`~/.codex/config.toml` per-server `approval_mode = "prompt"`). Does not lock ChatGPT apps, `--dangerously-bypass-approvals-and-sandbox`, `--approve-for-me`, or shell scripts. |
 | **OpenClaw** | Official `gskills` install requires linked GBrain. Without GBrain, copy `automate-workflow/` manually into your OpenClaw workspace skills folder. | Portable fallback (`canonical_lint: "unavailable"`) when `gskills` CLI is not installed | **Reminder only** (`GBrain plugin guard pending`). Rely on OpenClaw native tool policy, Standing Orders, or `draft_only_artifact`. |
-| **OS cron / headless** | Run generated deterministic scripts directly under `cron`, `systemd`, or `launchd`. | Portable fallback or `gskills` CLI if present | **No interactive prompt.** Never declare `guard_mcp_tool`; use `draft_only_artifact` or read-only/local-write Stage 3 routines only. |
+| **Grok Build / Muse Code / QM** (`grok`, `muse`, `qm`) | Standalone via `install.mjs --yes` (or `.agent-skills/` copy for QM). | `gskills mine lint <dir> --json` or portable fallback | **No `gskills guard` MCP lock.** Use host native approval rules or `draft_only_artifact` (never declare `guard_mcp_tool`). |
+| **Generic Agent Skills host** (`generic`) | Copy the skill folder into your harness's skills directory. | Portable fallback (`canonical_lint: "unavailable"`) if `gskills` CLI is absent | **Conservative default:** assumes no interactive approval lock; external side effects require `draft_only_artifact`. |
+| **OS cron / cloud / headless** (`os-cron`, `claude-cloud`, `codex-cloud`, `headless`) | Run generated deterministic scripts directly under `cron`, `systemd`, `launchd`, or cloud routines. | Portable fallback or `gskills` CLI if present | **No interactive prompt.** Never declare `guard_mcp_tool`; use `draft_only_artifact` or read-only/local-write Stage 3 routines only. |
 
 ## 2. Trigger mechanisms by harness
 
@@ -100,7 +102,7 @@ messages, third-party GitHub issues/PRs):
 After the new workflow skill is validated and saved, hand ongoing operations to
 the matching companion skills:
 
-- `cronify`: timer slot placement and auditing existing recurring jobs.
+- `cronify` *(requires linked GBrain)*: timer slot placement and auditing existing recurring jobs.
 - `cron-script-first`: shrinking model turns on legacy scheduled prompts.
 - `cron-retrofit` & `cron-doctor`: structured JSONL run logs and health checks.
 - `cron-feedback-loop`: single-complaint output tuning with replay.

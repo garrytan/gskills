@@ -8,8 +8,9 @@ import { renderedHtml } from "../../../lib/browser.mjs";
 const PROBE = String.raw`<script>(() => {
   const out = [];
   const name = (el) => el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".") : "");
-  for (const el of document.body.querySelectorAll("*")) {
-    if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || out.length >= 400) continue;
+  const nodes = [document.body, ...document.body.querySelectorAll("*")];
+  for (const el of nodes) {
+    if (!el || el.tagName === "SCRIPT" || el.tagName === "STYLE" || out.length >= 400) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     const s = getComputedStyle(el);
@@ -34,12 +35,12 @@ export function readBoxes(dumped) {
   return JSON.parse(m[1]);
 }
 
-export async function measure(page, { render = renderedHtml } = {}) {
+export async function measure(page, { render = renderedHtml, noSandbox = false, width, height } = {}) {
   const file = resolve(page);
   const probe = join(dirname(file), ".pixel-match-" + randomBytes(4).toString("hex") + ".html");
-  writeFileSync(probe, withProbe(readFileSync(file, "utf8")));
+  writeFileSync(probe, withProbe(readFileSync(file, "utf8")), { flag: "wx", mode: 0o600 });
   try {
-    const r = await render(probe);
+    const r = await render(probe, { noSandbox, ...(width ? { width } : {}), ...(height ? { height } : {}) });
     if (!r.ok) throw new Error(r.error);
     return readBoxes(r.html);
   } finally {
@@ -47,8 +48,25 @@ export async function measure(page, { render = renderedHtml } = {}) {
   }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [page, ...extra] = process.argv.slice(2);
-  if (!page || extra.length || /^[a-z][a-z0-9+.-]*:/i.test(page)) { console.error("usage: measure.mjs <your-page.html>   (a local HTML file)"); process.exit(2); }
-  measure(page).then((r) => process.stdout.write(JSON.stringify(r, null, 2) + "\n"), (e) => { console.error(e.message); process.exit(1); });
+export function parseArgs(argv) {
+  const o = { noSandbox: false };
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--no-sandbox") o.noSandbox = true;
+    else if (a.startsWith("-")) throw new Error("unknown option " + a);
+    else rest.push(a);
+  }
+  if (rest.length !== 1 || /^[a-z][a-z0-9+.-]*:/i.test(rest[0])) throw new Error("give a single local HTML file");
+  o.page = rest[0];
+  return o;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const argv = process.argv.slice(2);
+  const usage = "usage: measure.mjs <your-page.html> [--no-sandbox]   (a local HTML file)";
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); process.exit(0); }
+  let o;
+  try { o = parseArgs(argv); } catch (e) { console.error(e.message + "\n" + usage); process.exit(2); }
+  measure(o.page, { noSandbox: o.noSandbox }).then((r) => process.stdout.write(JSON.stringify(r, null, 2) + "\n"), (e) => { console.error(e.message); process.exit(1); });
 }

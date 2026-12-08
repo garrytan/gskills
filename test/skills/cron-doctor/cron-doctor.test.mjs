@@ -104,4 +104,48 @@ describe("cron doctor", () => {
     expect(bad.stdout).toContain("## NO LOG (1)");
     expect(render({ jobs: [], sources: [{ source: "s", status: "ok", ageHours: 1, slaHours: 2 }] }, { brokenOnly: true })).toBe("");
   });
+
+  test("computes cadence from recent runs, rejects invalid source slaHours, and flags stale single-run jobs", () => {
+    const oldDaily = Array.from({ length: 30 }, (_, i) => ({ runId: "d" + i, start: NOW - (50 - i) * 24 * H, end: NOW - (50 - i) * 24 * H + 1000, ok: true, summary: "ok" }));
+    const recentHourly = Array.from({ length: 20 }, (_, i) => ({ runId: "h" + i, start: NOW - (23 - i) * H, end: NOW - (23 - i) * H + 1000, ok: true, summary: "ok" }));
+    const overdue = checkJob({ name: "shifted", script: "a.mjs" }, [...oldDaily, ...recentHourly], NOW);
+    expect(overdue.status).toBe("attention");
+    expect(overdue.findings[0]).toContain("silent");
+    expect(checkSource({ name: "bad-sla", path: tmpdir() }, NOW).status).toBe("error");
+    expect(checkSource({ name: "bad-sla2", path: tmpdir(), slaHours: "2" }, NOW).status).toBe("error");
+    const singleOld = checkJob({ name: "once", script: "a.mjs" }, [{ runId: "r1", start: NOW - 100 * H, end: NOW - 100 * H + 1000, ok: true, summary: "ok" }], NOW);
+    expect(singleOld.status).toBe("attention");
+    expect(singleOld.findings[0]).toContain("too few runs");
+  });
+
+  test("flags repeated fast-cadence crashes before finish(), uses true even-sample median, rejects bad job keys and unmatched --name", () => {
+    const now = Date.UTC(2026, 3, 10, 12, 0, 0);
+    const crashed = Array.from({ length: 20 }, (_, i) => ({ runId: "c" + i, start: now - (20 - i) * 15 * 60000, unfinished: true }));
+    expect(checkJob({ name: "fast-job" }, crashed, now).status).toBe("broken");
+    const threeRuns = [
+      { runId: "r1", start: now - 26 * 3600000, end: now - 26 * 3600000, ok: true, summary: "a" },
+      { runId: "r2", start: now - 25 * 3600000, end: now - 25 * 3600000, ok: true, summary: "b" },
+      { runId: "r3", start: now - 16 * 3600000, end: now - 16 * 3600000, ok: true, summary: "c" },
+    ];
+    expect(checkJob({ name: "even-gap" }, threeRuns, now).status).toBe("attention");
+    const tmp = mkdtempSync(join(tmpdir(), "cd-l2-"));
+    const cli = join(import.meta.dir, "../../../skills/cron-doctor/scripts/doctor.mjs");
+    writeFileSync(join(tmp, "bad-key.json"), JSON.stringify({ jobs: [{ name: "../escape" }] }));
+    expect(spawnSync("node", [cli, "--jobs", join(tmp, "bad-key.json")], { encoding: "utf8" }).status).toBe(2);
+    writeFileSync(join(tmp, "ok.json"), JSON.stringify({ jobs: [{ name: "real-job" }] }));
+    expect(spawnSync("node", [cli, "--jobs", join(tmp, "ok.json"), "--name", "typo-job"], { encoding: "utf8" }).status).toBe(2);
+
+    // One 48-hour outage must not inflate an hourly job's 3x-median silence limit
+    const hourlyWithOutage = [
+      { runId: "o0", start: now - 62 * H, end: now - 62 * H, ok: true, summary: "ok" },
+      { runId: "o1", start: now - 14 * H, end: now - 14 * H, ok: true, summary: "ok" },
+      { runId: "o2", start: now - 13 * H, end: now - 13 * H, ok: true, summary: "ok" },
+      { runId: "o3", start: now - 12 * H, end: now - 12 * H, ok: true, summary: "ok" },
+      { runId: "o4", start: now - 11 * H, end: now - 11 * H, ok: true, summary: "ok" },
+      { runId: "o5", start: now - 10 * H, end: now - 10 * H, ok: true, summary: "ok" },
+    ];
+    const silentAfterOutage = checkJob({ name: "hourly-outage" }, hourlyWithOutage, now);
+    expect(silentAfterOutage.status).toBe("attention");
+    expect(silentAfterOutage.findings[0]).toContain("silent");
+  });
 });

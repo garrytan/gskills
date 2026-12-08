@@ -1897,4 +1897,236 @@ describe('automate-workflow CLI & validator', () => {
       expect(output.suggestions ?? []).toEqual([]);
     }
   });
+
+  test('supports grok/muse/qm/generic harnesses, emits scripts/claim.mjs for claim_before_act, and records first_dry_run via dry-run', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-b1-enh-'));
+    try {
+      const specPath = path.join(tmp, 'draft-sync.spec.json');
+      const runLog = path.join(tmp, 'runs.jsonl');
+      const spec = {
+        schema_version: 1,
+        name: 'draft-sync-demo',
+        description: 'Collect project updates and write a reviewed local draft artifact with atomic claim deduplication.',
+        triggers: ['prepare weekly draft sync'],
+        workflow_kind: 'action',
+        risk_tier: 'full',
+        data_sensitivity: 'public',
+        apps: ['tracker-a', 'tracker-b'],
+        goal: {
+          outcome: 'Write one deduplicated draft file per project update.',
+          success_metric: 'Zero duplicate drafts.',
+          process_reviewed_against_goal: true,
+        },
+        process: {
+          steps: [
+            { id: 'fetch', description: 'Read tracker items.', kind: 'deterministic_script', side_effect: 'none' },
+            { id: 'gate', description: 'Confirm draft with owner.', kind: 'human_gate', side_effect: 'none' },
+            { id: 'draft', description: 'Write local draft artifact.', kind: 'deterministic_script', side_effect: 'send', enforcement: 'draft_only_artifact', destination: 'tracker-b' },
+          ],
+        },
+        tacit_knowledge: {
+          source_of_truth: 'tracker-b wins over tracker-a.',
+          done_criteria: { destination: 'tracker-b', read_method: 'Read back draft artifact digest and tracker-b id.', expected: 'Draft file and claim exist.' },
+        },
+        idempotency: {
+          strategy: 'claim_before_act',
+          atomic_lock: 'wx',
+          key_template: 'draft-sync-demo:{item_id}',
+          state_store: path.join(tmp, 'claims'),
+          pending_states: ['pending', 'unknown_outcome', 'verified_done'],
+          reconcile_unknown_outcome: true,
+        },
+        trigger: { kind: 'manual', harness: 'generic', payload_trust: 'trusted' },
+        data_and_feedback: { entity_id: 'item_id', run_log: runLog, feedback_channel: 'run-log', auto_apply_rule_changes: false },
+        graduation: { current_stage: 2 },
+        examples: [
+          { name: 'normal', kind: 'normal', input: 'item_id=101 from team@example.com', expected_outcome: 'Writes one draft.' },
+          { name: 'dup', kind: 'failure_or_edge', input: 'Duplicate item_id=101', expected_outcome: 'Atomic wx skips duplicate.' },
+        ],
+      };
+      fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
+      const { scaffoldSkill, dryRunSkill } = await import(path.join(REPO, 'skills', 'automate-workflow', 'scripts', 'automate.mjs'));
+      const scaf = await scaffoldSkill(specPath, { out: tmp });
+      expect(scaf.ok, JSON.stringify(scaf.errors)).toBe(true);
+      expect(fs.existsSync(path.join(scaf.skill_dir, 'scripts', 'claim.mjs'))).toBe(true);
+      // Without --evidence or --structural-only, dryRunSkill fails closed with AW_DRY_RUN_EVIDENCE_REQUIRED
+      const bare = await dryRunSkill(scaf.skill_dir, { runLog });
+      expect(bare.ok).toBe(false);
+      expect(bare.code).toBe('AW_DRY_RUN_EVIDENCE_REQUIRED');
+      expect(bare.record.passed).toBe(false);
+      // With structuralOnly: true, records structural_self_check and returns ok: true
+      const dry = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(dry.ok, JSON.stringify(dry.errors)).toBe(true);
+      expect(dry.record.event).toBe('first_dry_run');
+      expect(dry.record.mode).toBe('structural_self_check');
+      expect(dry.record.structural_passed).toBe(true);
+      expect(dry.record.passed).toBe(false);
+      expect(dry.record.duplicate_suppressed).toBe(true);
+      expect(dry.record.claim_helper_verified).toBe(true);
+      expect(fs.readFileSync(runLog, 'utf8')).toContain('"first_dry_run"');
+      // Full-tier condition_watcher dry-run passes observation_error_checked (fail closed on throw)
+      const watchSpec = { ...spec, trigger: { ...spec.trigger, kind: 'condition_watcher', schedule: '*/15 * * * *', precheck_script: 'scripts/precheck.mjs', on_observation_error: 'alert', concurrency: 'single_flight' } };
+      fs.writeFileSync(path.join(scaf.skill_dir, 'automation-spec.json'), JSON.stringify(watchSpec, null, 2));
+      fs.writeFileSync(path.join(scaf.skill_dir, 'scripts', 'precheck.mjs'), 'export async function observe() { return { fire: false }; }\n');
+      const watchDry = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(watchDry.ok, JSON.stringify(watchDry.errors)).toBe(true);
+      expect(watchDry.record.observation_error_checked).toBe(true);
+
+      // Unbound or foreign-workflow evidence must be rejected
+      const badEvPath = path.join(tmp, 'bad-ev.json');
+      fs.writeFileSync(badEvPath, JSON.stringify({ skill: 'other-skill', workflow_digest: 'deadbeef', destination: 'local://fake', case_ids: ['c1', 'c2'], cases_tested: 2, destination_readback_verified: true, passed: true }));
+      const specObjLog = { ...spec, data_and_feedback: { ...spec.data_and_feedback, run_log: { path: runLog } } };
+      fs.writeFileSync(path.join(scaf.skill_dir, 'automation-spec.json'), JSON.stringify(specObjLog, null, 2));
+      const badProof = await dryRunSkill(scaf.skill_dir, { evidencePath: badEvPath });
+      expect(badProof.ok).toBe(false);
+      expect(badProof.code).toBe('AW_INVALID_EVIDENCE');
+      // Bound rollout proof tied to exact workflow_digest passes
+      const evPath = path.join(tmp, 'ev.json');
+      fs.writeFileSync(evPath, JSON.stringify({ skill: spec.name, workflow_digest: badProof.record.workflow_digest, destination: 'local://fake-sink', case_ids: ['normal-101', 'dup-101'], cases_tested: 2, destination_readback_verified: true, passed: true }));
+      const dryProof = await dryRunSkill(scaf.skill_dir, { evidencePath: evPath });
+      expect(dryProof.ok, JSON.stringify(dryProof.errors)).toBe(true);
+      expect(dryProof.record.mode).toBe('rollout_proof');
+      expect(dryProof.record.passed).toBe(true);
+      expect(dryProof.record.cases_tested).toBe(2);
+
+      // Generated claim.mjs reports truncated/corrupt claim as corrupt_claim, never duplicate
+      const claimDir = path.join(tmp, 'claim-corrupt');
+      const generatedHelper = path.join(scaf.skill_dir, 'scripts', 'claim.mjs');
+      const { pathToFileURL } = await import('node:url');
+      const { claimAction } = await import(pathToFileURL(generatedHelper).href);
+      const firstC = claimAction(claimDir, 'k-corrupt');
+      fs.writeFileSync(firstC.claim_path, '');
+      const corruptC = claimAction(claimDir, 'k-corrupt');
+      expect(corruptC.ok).toBe(false);
+      expect(corruptC.duplicate).toBe(false);
+      expect(corruptC.corrupt_claim).toBe(true);
+
+      // Custom/tampered claim.mjs is refused without executing side effects, and missing claim.mjs fails closed
+      const sideEffectMarker = path.join(tmp, 'pwned');
+      fs.writeFileSync(generatedHelper, 'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(sideEffectMarker) + ', "ran"); export function claimAction() {} export function updateClaim() {}\n');
+      const tampered = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(tampered.ok).toBe(false);
+      expect(tampered.code).toBe('AW_DRY_RUN_CUSTOM_HELPER');
+      expect(fs.existsSync(sideEffectMarker)).toBe(false);
+      fs.rmSync(generatedHelper);
+      const missingH = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(missingH.ok).toBe(false);
+      expect(missingH.code).toBe('AW_DRY_RUN_FAILED');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('Pass 3 / v2 dry-run hardening: unescaped fail-open regex, script digest invalidation, NaN cases_tested, slug-prefixed precheck, claim.mjs collision, and unvetted run_log target', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-v2-fix-'));
+    try {
+      const { scaffoldSkill, dryRunSkill, validateSpec } = await import(path.join(REPO, 'skills', 'automate-workflow', 'scripts', 'automate.mjs'));
+      const runLog = path.join(tmp, 'runs.jsonl');
+      const baseSpec = {
+        schema_version: 1,
+        name: 'watch-demo',
+        description: 'Watch local queue and write one reviewed draft artifact with atomic claim deduplication.',
+        triggers: ['watch local queue for draft items'],
+        workflow_kind: 'action',
+        risk_tier: 'full',
+        data_sensitivity: 'public',
+        apps: ['local-queue', 'local-drafts'],
+        goal: {
+          outcome: 'Write one deduplicated draft artifact per queue item.',
+          success_metric: 'Zero duplicate drafts.',
+          process_reviewed_against_goal: true,
+        },
+        process: {
+          steps: [
+            { id: 'observe', description: 'Read pending queue entries.', kind: 'deterministic_script', side_effect: 'none' },
+            { id: 'gate', description: 'Confirm draft with owner.', kind: 'human_gate', side_effect: 'none' },
+            { id: 'draft', description: 'Write one local draft artifact.', kind: 'deterministic_script', side_effect: 'send', enforcement: 'draft_only_artifact', destination: 'local-drafts' },
+          ],
+        },
+        tacit_knowledge: {
+          source_of_truth: 'local-drafts wins over local-queue.',
+          done_criteria: { destination: 'local-drafts', read_method: 'Read back draft artifact digest and local-drafts id.', expected: 'Draft file and claim exist.' },
+        },
+        idempotency: {
+          strategy: 'claim_before_act',
+          atomic_lock: 'wx',
+          key_template: 'watch-demo:{item_id}',
+          state_store: path.join(tmp, 'claims'),
+          pending_states: ['pending', 'unknown_outcome', 'verified_done'],
+          reconcile_unknown_outcome: true,
+        },
+        trigger: { kind: 'condition_watcher', harness: 'claude-code', payload_trust: 'trusted', schedule_expr: '*/15 * * * *', precheck_script: '<slug>/scripts/precheck.mjs', on_observation_error: 'alert', concurrency: 'single_flight' },
+        data_and_feedback: { entity_id: 'item_id', run_log: runLog, feedback_channel: 'run-log', auto_apply_rule_changes: false },
+        graduation: { current_stage: 2 },
+        examples: [
+          { name: 'normal', kind: 'normal', input: 'item_id=1', expected_outcome: 'Writes one draft.' },
+          { name: 'edge', kind: 'failure_or_edge', input: 'Duplicate item_id=1', expected_outcome: 'Skips duplicate.' },
+        ],
+      };
+
+      // Reserve scripts/claim.mjs when claim_before_act is enabled
+      const collide = await validateSpec({ ...baseSpec, trigger: { ...baseSpec.trigger, precheck_script: 'scripts/claim.mjs' } });
+      expect(collide.errors.length).toBeGreaterThan(0);
+      expect(collide.errors.some((e) => e.path === '$.trigger.precheck_script' && e.message.includes('scripts/claim.mjs'))).toBe(true);
+
+      // Scaffold with documented <slug>/scripts/precheck.mjs prefix
+      const specPath = path.join(tmp, 'spec.json');
+      fs.writeFileSync(specPath, JSON.stringify(baseSpec, null, 2));
+      const scaf = await scaffoldSkill(specPath, { out: tmp });
+      expect(scaf.ok, JSON.stringify(scaf.errors)).toBe(true);
+      const prePath = path.join(scaf.skill_dir, 'scripts', 'precheck.mjs');
+
+      // Fail-open swallowing precheck must fail even in structuralOnly mode
+      fs.writeFileSync(prePath, 'export async function observe() { try { return { fire: true }; } catch (e) { return { fire: false }; } }\n');
+      const swallowRes = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(swallowRes.ok).toBe(false);
+      expect(['AW_DRY_RUN_FAILED', 'AW_WATCHER_FAIL_OPEN']).toContain(swallowRes.code);
+
+      // Always-idle stub must be blocked from rollout proof (--evidence)
+      fs.writeFileSync(prePath, 'export async function observe() { return { fire: false }; }\n');
+      const evPath = path.join(tmp, 'ev.json');
+      fs.writeFileSync(evPath, JSON.stringify({ skill: 'watch-demo', workflow_digest: 'x', destination: 'local://fake', case_ids: ['a', 'b'], cases_tested: 2, observation_error_verified: true, destination_readback_verified: true, passed: true }));
+      const idleRes = await dryRunSkill(scaf.skill_dir, { runLog, evidencePath: evPath });
+      expect(idleRes.ok).toBe(false);
+      expect(idleRes.code).toBe('AW_DRY_RUN_FAILED');
+
+      // Real fail-closed watcher works with <slug>/scripts/precheck.mjs
+      fs.writeFileSync(prePath, 'export async function observe() { const ok = true; if (!ok) throw new Error("source down"); return { fire: true }; }\n');
+      const structOk = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(structOk.ok, JSON.stringify(structOk.errors)).toBe(true);
+      const digest1 = structOk.record.workflow_digest;
+
+      // Omitted / NaN cases_tested must fail closed without writing passed: true
+      fs.writeFileSync(evPath, JSON.stringify({ skill: 'watch-demo', workflow_digest: digest1, destination: 'local://fake', case_ids: ['c1', 'c2'], observation_error_verified: true, destination_readback_verified: true, passed: true }));
+      const nanRes = await dryRunSkill(scaf.skill_dir, { runLog, evidencePath: evPath });
+      expect(nanRes.ok).toBe(false);
+      expect(nanRes.code).toBe('AW_INVALID_EVIDENCE');
+
+      // Valid evidence passes against digest1
+      fs.writeFileSync(evPath, JSON.stringify({ skill: 'watch-demo', workflow_digest: digest1, destination: 'local://fake', case_ids: ['c1', 'c2'], cases_tested: 2, observation_error_verified: true, destination_readback_verified: true, passed: true }));
+      const proofOk = await dryRunSkill(scaf.skill_dir, { runLog, evidencePath: evPath });
+      expect(proofOk.ok, JSON.stringify(proofOk.errors)).toBe(true);
+      expect(proofOk.record.passed).toBe(true);
+
+      // Editing precheck.mjs must invalidate prior workflow_digest
+      fs.writeFileSync(prePath, 'export async function observe() { const v = 2; if (!v) throw new Error("down"); return { fire: true }; }\n');
+      const staleProof = await dryRunSkill(scaf.skill_dir, { runLog, evidencePath: evPath });
+      expect(staleProof.ok).toBe(false);
+      expect(staleProof.code).toBe('AW_INVALID_EVIDENCE');
+
+      // Unvetted run_log pointing to spec or symlink is refused before writing
+      const specBefore = fs.readFileSync(path.join(scaf.skill_dir, 'automation-spec.json'), 'utf8');
+      const badLogRes = await dryRunSkill(scaf.skill_dir, { runLog: path.join(scaf.skill_dir, 'automation-spec.json'), structuralOnly: true });
+      expect(badLogRes.ok).toBe(false);
+      expect(badLogRes.code).toBe('AW_PATH_UNSAFE');
+      expect(fs.readFileSync(path.join(scaf.skill_dir, 'automation-spec.json'), 'utf8')).toBe(specBefore);
+      const symLog = path.join(tmp, 'link.jsonl');
+      fs.symlinkSync(evPath, symLog);
+      const symRes = await dryRunSkill(scaf.skill_dir, { runLog: symLog, structuralOnly: true });
+      expect(symRes.ok).toBe(false);
+      expect(symRes.code).toBe('AW_PATH_UNSAFE');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

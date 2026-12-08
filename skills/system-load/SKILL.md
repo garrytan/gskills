@@ -110,3 +110,5 @@ resumes; see `progressive-batch` for running big jobs in steps.
   machine.
 - A process that is high in `ps` but near zero here is idle. Believe the
   sampled number.
+
+See [hardening.md](hardening.md).

@@ -96,3 +96,8 @@ nothing for weeks. Change nothing without the user's go-ahead.
 
 If the user wants it weekly, register it as a plain script job (no model)
 through `cronify` and GBrain's `cron-scheduler`, writing the ledger.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+, optional `git` for history checks). Read-only by default—prints verdicts to stdout and writes `--ledger` or `--json` only when explicitly requested (refusing to overwrite audited `SKILL.md` or `--jobs` inputs). Not for cron run-log health (`cron-doctor`).
+- **Workspace containment & claim extraction:** `node <this skill's folder>/scripts/audit.mjs` enforces workspace-wide path containment in `locate()`, extracts un-backticked `<this-skill-dir>/...` references, matches `read(?!-only)` cleanly without false-flagging read-only prose, and safely handles bare `~` path tokens.
+- **Verdict discipline:** Distinguish `kept`, `stale-doc`, `unimplemented`, and `unverifiable` with file-and-line citations for every claim.

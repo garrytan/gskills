@@ -1,15 +1,23 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { printPdf } from "../../../lib/browser.mjs";
+let _printPdf;
+async function getPrintPdf() {
+  if (!_printPdf) {
+    const mod = await import("../../../lib/browser.mjs");
+    _printPdf = mod.printPdf;
+  }
+  return _printPdf;
+}
 
 export function stripFrontmatter(text) {
   const t = String(text).replace(/\r\n/g, "\n");
-  const m = t.match(/^---\n([\s\S]*?)\n---\n?/);
+  const m = t.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
   if (!m) return t;
   const lines = m[1].split("\n").filter((l) => l.trim());
-  const yaml = lines.length > 0 && /^[A-Za-z_][\w-]*:(\s|$)/.test(lines[0]) && lines.every((l) => /^[A-Za-z_][\w-]*:(\s|$)/.test(l) || /^\s+\S/.test(l) || /^-\s/.test(l) || /^#/.test(l));
+  const firstNonComment = lines.find((l) => !/^\s*#/.test(l));
+  const yaml = Boolean(firstNonComment) && /^[A-Za-z_][\w-]*:(\s|$)/.test(firstNonComment) && lines.every((l) => /^[A-Za-z_][\w-]*:(\s|$)/.test(l) || /^\s+\S/.test(l) || /^-\s/.test(l) || /^\s*#/.test(l));
   return yaml ? t.slice(m[0].length) : t;
 }
 
@@ -26,6 +34,9 @@ export function blocks(text) {
     if (fence) { buf.push(line); continue; }
     if (!line.trim()) { flush(); continue; }
     if (/^#{1,6}\s/.test(line)) { flush(); out.push(line.trim()); continue; }
+    // Keep top-level list items and table rows as individual blocks so long tight lists/tables stay word-diffed.
+    if (/^(?:[-*+]\s|\d+\.\s)/.test(line)) { flush(); buf.push(line); continue; }
+    if (/^\|/.test(line)) { flush(); out.push(line); continue; }
     buf.push(line);
   }
   flush();
@@ -45,110 +56,226 @@ export function similarity(a, b) {
   return (2 * common) / (wa.size + wb.size);
 }
 
+const MAX_ALIGN_CELLS = 4e6;
+
 function bestPairs(a, b, weight) {
   const n = a.length, m = b.length;
+  if (n * m > MAX_ALIGN_CELLS) {
+    throw new Error("document is too large for full block alignment (" + n + " x " + m + " blocks; limit " + MAX_ALIGN_CELLS + "); split the documents into smaller sections");
+  }
   const dp = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
   const w = Array.from({ length: n }, (_, i) => Float64Array.from(b, (y) => weight(a[i], y)));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1], w[i][j] > 0 ? w[i][j] + dp[i + 1][j + 1] : 0);
   const pairs = [];
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (w[i][j] > 0 && dp[i][j] === w[i][j] + dp[i + 1][j + 1]) { pairs.push([i, j]); i++; j++; }
+    if (w[i][j] > 0 && Math.abs(dp[i][j] - (w[i][j] + dp[i + 1][j + 1])) < 1e-6) { pairs.push([i, j]); i++; j++; }
     else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
     else j++;
   }
   return pairs;
 }
 
-export function align(oldBlocks, newBlocks, { threshold = 0.5 } = {}) {
-  if (oldBlocks.length * newBlocks.length > 4e6) throw new Error("documents are too long to align (more than 2,000 paragraphs each)");
-  const anchors = bestPairs(oldBlocks, newBlocks, (x, y) => (x === y ? 1 : 0));
-  const rows = [];
-  let i = 0, j = 0;
-  const gap = (iEnd, jEnd) => {
-    const olds = oldBlocks.slice(i, iEnd).map((t, k) => ({ t, k: i + k }));
-    const news = newBlocks.slice(j, jEnd).map((t, k) => ({ t, k: j + k }));
-    const pairs = bestPairs(olds, news, (x, y) => { const v = similarity(x.t, y.t); return v >= threshold ? v : 0; });
-    let a = 0, b = 0;
-    for (const [pa, pb] of [...pairs, [olds.length, news.length]]) {
-      while (a < pa) { rows.push({ type: "deleted", old: olds[a].k }); a++; }
-      while (b < pb) { rows.push({ type: "added", new: news[b].k }); b++; }
-      if (pa < olds.length && pb < news.length) { rows.push({ type: "changed", old: olds[pa].k, new: news[pb].k }); a++; b++; }
+function exactAnchors(oldBlocks, newBlocks) {
+  const n = oldBlocks.length, m = newBlocks.length;
+  let pre = 0;
+  while (pre < n && pre < m && oldBlocks[pre] === newBlocks[pre]) pre++;
+  let suf = 0;
+  while (suf < n - pre && suf < m - pre && oldBlocks[n - 1 - suf] === newBlocks[m - 1 - suf]) suf++;
+  const pairs = [];
+  for (let i = 0; i < pre; i++) pairs.push([i, i]);
+  const midOld = oldBlocks.slice(pre, n - suf);
+  const midNew = newBlocks.slice(pre, m - suf);
+  if (midOld.length && midNew.length) {
+    if (midOld.length * midNew.length <= MAX_ALIGN_CELLS) {
+      for (const [mi, mj] of bestPairs(midOld, midNew, (x, y) => (x === y ? 1 : 0))) pairs.push([pre + mi, pre + mj]);
+    } else {
+      // Patience-style unique-line anchors keep O(n log n) memory on large tables/lists with few edits.
+      const cntO = new Map(), cntN = new Map(), posN = new Map();
+      midOld.forEach((s) => cntO.set(s, (cntO.get(s) || 0) + 1));
+      midNew.forEach((s, j) => { cntN.set(s, (cntN.get(s) || 0) + 1); posN.set(s, j); });
+      const unique = [];
+      midOld.forEach((s, i) => { if (cntO.get(s) === 1 && cntN.get(s) === 1) unique.push([i, posN.get(s)]); });
+      const tails = [], tailIdx = [], prev = new Array(unique.length).fill(-1);
+      for (let k = 0; k < unique.length; k++) {
+        const y = unique[k][1];
+        let lo = 0, hi = tails.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (tails[mid] < y) lo = mid + 1; else hi = mid; }
+        tails[lo] = y;
+        tailIdx[lo] = k;
+        if (lo > 0) prev[k] = tailIdx[lo - 1];
+      }
+      const lis = [];
+      for (let cur = tailIdx.length ? tailIdx[tailIdx.length - 1] : -1; cur >= 0; cur = prev[cur]) lis.push(unique[cur]);
+      lis.reverse();
+      for (const [mi, mj] of lis) pairs.push([pre + mi, pre + mj]);
     }
-    i = iEnd; j = jEnd;
+  }
+  for (let k = suf - 1; k >= 0; k--) pairs.push([n - 1 - k, m - 1 - k]);
+  return pairs;
+}
+
+export function align(oldBlocks, newBlocks, { threshold = 0.45 } = {}) {
+  const rows = [];
+  const emit = (oi, oj, ni, nj) => {
+    if (oi === oj && ni === nj) return;
+    if (oi === oj) { for (let b = ni; b < nj; b++) rows.push({ type: "added", new: b }); return; }
+    if (ni === nj) { for (let a = oi; a < oj; a++) rows.push({ type: "deleted", old: a }); return; }
+    const pairs = bestPairs(oldBlocks.slice(oi, oj), newBlocks.slice(ni, nj), (x, y) => { const s = similarity(x, y); return s >= threshold ? s : 0; });
+    let a = oi, b = ni;
+    for (const [pi, pj] of [...pairs, [oj - oi, nj - ni]]) {
+      while (a < oi + pi) rows.push({ type: "deleted", old: a++ });
+      while (b < ni + pj) rows.push({ type: "added", new: b++ });
+      if (pi < oj - oi) { rows.push({ type: "changed", old: a++, new: b++ }); }
+    }
   };
-  for (const [ai, aj] of anchors) { gap(ai, aj); rows.push({ type: "same", old: ai, new: aj }); i = ai + 1; j = aj + 1; }
-  gap(oldBlocks.length, newBlocks.length);
+  let a = 0, b = 0;
+  for (const [ei, ej] of exactAnchors(oldBlocks, newBlocks)) {
+    emit(a, ei, b, ej);
+    rows.push({ type: "same", old: ei, new: ej });
+    a = ei + 1; b = ej + 1;
+  }
+  emit(a, oldBlocks.length, b, newBlocks.length);
   return rows;
 }
 
 export function coverage(rows, oldCount, newCount) {
-  const seenOld = rows.filter((r) => r.old !== undefined).map((r) => r.old);
-  const seenNew = rows.filter((r) => r.new !== undefined).map((r) => r.new);
-  const exact = (seen, n) => seen.length === n && new Set(seen).size === n && seen.every((v, k) => v === k);
-  return exact(seenOld, oldCount) && exact(seenNew, newCount);
+  const seenO = new Set(), seenN = new Set();
+  for (const r of rows) {
+    if (r.old !== undefined) { if (seenO.has(r.old)) return false; seenO.add(r.old); }
+    if (r.new !== undefined) { if (seenN.has(r.new)) return false; seenN.add(r.new); }
+  }
+  return seenO.size === oldCount && seenN.size === newCount;
 }
 
-const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
 export function wordDiff(a, b) {
   const ta = tokens(a), tb = tokens(b);
   if (ta.length * tb.length > 1e6) return { left: "<del>" + esc(a) + "</del>", right: "<ins>" + esc(b) + "</ins>" };
-  const pairs = bestPairs(ta, tb, (x, y) => (x === y ? 1 : 0));
-  let left = "", right = "", i = 0, j = 0;
-  for (const [pi, pj] of [...pairs, [ta.length, tb.length]]) {
-    if (i < pi) left += "<del>" + esc(ta.slice(i, pi).join("")) + "</del>";
-    if (j < pj) right += "<ins>" + esc(tb.slice(j, pj).join("")) + "</ins>";
-    if (pi < ta.length) { left += esc(ta[pi]); right += esc(tb[pj]); }
-    i = pi + 1; j = pj + 1;
+  const n = ta.length, m = tb.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = ta[i] === tb[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  let i = 0, j = 0, left = "", right = "";
+  const wrap = (tag, s) => (s.trim() ? "<" + tag + ">" + esc(s) + "</" + tag + ">" : esc(s));
+  while (i < n || j < m) {
+    if (i < n && j < m && ta[i] === tb[j]) { left += esc(ta[i]); right += esc(tb[j]); i++; j++; }
+    else {
+      let del = "", ins = "";
+      while (i < n && (j === m || dp[i + 1][j] >= dp[i][j + 1]) && !(j < m && ta[i] === tb[j])) del += ta[i++];
+      while (j < m && (i === n || dp[i][j + 1] > dp[i + 1][j]) && !(i < n && ta[i] === tb[j])) ins += tb[j++];
+      if (del) left += wrap("del", del);
+      if (ins) right += wrap("ins", ins);
+    }
   }
   return { left, right };
 }
 
-export function renderHtml(oldBlocks, newBlocks, rows, { oldLabel = "Before", newLabel = "After", title = "What changed" } = {}) {
-  const counts = { same: 0, changed: 0, added: 0, deleted: 0 };
+export function renderHtml(oldBlocks, newBlocks, rows, { oldLabel = "Before", newLabel = "After", title = "Document redline" } = {}) {
+  const counts = rows.reduce((c, r) => ({ ...c, [r.type]: (c[r.type] || 0) + 1 }), {});
+  const summary = (counts.changed || 0) + " changed, " + (counts.added || 0) + " added, " + (counts.deleted || 0) + " deleted, " + (counts.same || 0) + " unchanged";
   const body = rows.map((r) => {
-    counts[r.type]++;
-    let l = "", rt = "";
-    if (r.type === "changed") ({ left: l, right: rt } = wordDiff(oldBlocks[r.old], newBlocks[r.new]));
-    else { l = r.old !== undefined ? esc(oldBlocks[r.old]) : ""; rt = r.new !== undefined ? esc(newBlocks[r.new]) : ""; }
-    const n = (v) => (v === undefined ? "" : String(v + 1));
-    return '<tr class="' + r.type + '"><td class="n">' + n(r.old) + '</td><td class="t">' + l + '</td><td class="n">' + n(r.new) + '</td><td class="t">' + rt + "</td></tr>";
+    if (r.type === "same") { const t = esc(oldBlocks[r.old]); return '<tr class="same"><td>' + t + "</td><td>" + t + "</td></tr>"; }
+    if (r.type === "deleted") return '<tr class="del"><td><del>' + esc(oldBlocks[r.old]) + '</del></td><td class="empty"></td></tr>';
+    if (r.type === "added") return '<tr class="add"><td class="empty"></td><td><ins>' + esc(newBlocks[r.new]) + "</ins></td></tr>";
+    const d = wordDiff(oldBlocks[r.old], newBlocks[r.new]);
+    return '<tr class="chg"><td>' + d.left + "</td><td>" + d.right + "</td></tr>";
   }).join("\n");
-  const css = "body{font:15px/1.5 -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;margin:0;color:#1d1d1f}header{padding:12px 16px;border-bottom:1px solid #ddd}h1{font-size:18px;margin:0 0 4px}.sum{color:#555}table{width:100%;border-collapse:collapse;table-layout:fixed}th{position:sticky;top:0;background:#f5f5f7;text-align:left;padding:6px 8px;border-bottom:1px solid #ccc}td{vertical-align:top;padding:6px 8px;border-bottom:1px solid #eee;white-space:pre-wrap;word-wrap:break-word}td.n{width:3em;color:#888;text-align:right;font-size:12px}tr.deleted td.t:nth-child(2),tr.changed td.t:nth-child(2){background:#fff1f0}tr.added td.t:nth-child(4),tr.changed td.t:nth-child(4){background:#effbef}del{background:#ffc9c4;text-decoration:line-through}ins{background:#b9f0bb;text-decoration:none}body.only-changes tr.same{display:none}label{font-size:13px}@page{size:A3 landscape;margin:12mm}@media print{th{position:static}label{display:none}}";
-  return "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>" + esc(title) + "</title><style>" + css + "</style></head><body>\n<header><h1>" + esc(title) + '</h1><div class="sum">' + counts.changed + " changed, " + counts.added + " added, " + counts.deleted + " deleted, " + counts.same + ' unchanged paragraphs. <label><input type="checkbox" onchange="document.body.classList.toggle(\'only-changes\',this.checked)"> Show changes only</label></div></header>\n<table><thead><tr><th></th><th>' + esc(oldLabel) + "</th><th></th><th>" + esc(newLabel) + "</th></tr></thead><tbody>\n" + body + "\n</tbody></table></body></html>\n";
+  return "<!doctype html><meta charset=utf-8><title>" + esc(title) + "</title><style>" +
+    "@page{size:A3 landscape;margin:14mm}body{font:11pt/1.5 Georgia,serif;color:#1a1a1a;margin:0;padding:18px}" +
+    "h1{font:600 15pt/1.3 system-ui,sans-serif;margin:0 0 4px}.meta{color:#555;font:10pt system-ui,sans-serif;margin:0 0 14px}" +
+    "table{width:100%;border-collapse:collapse;table-layout:fixed}th{text-align:left;font:600 10pt system-ui,sans-serif;padding:8px 10px;border-bottom:2px solid #222;background:#f5f5f5}" +
+    "td{vertical-align:top;padding:8px 10px;border-bottom:1px solid #e4e4e4;white-space:pre-wrap;overflow-wrap:anywhere}" +
+    "td:first-child{border-right:1px solid #ddd}tr.same td{color:#444}tr.del td:first-child{background:#fff5f5}tr.add td:last-child{background:#f2fbf4}" +
+    "td.empty{background:#fafafa}del{background:#ffd6d6;color:#7a1111;text-decoration:line-through}ins{background:#ccf2d5;color:#0e5a24;text-decoration:none}" +
+    ".toggle{font:10pt system-ui,sans-serif;margin-left:14px;cursor:pointer}body.only-changes tr.same{display:none}@media print{.toggle{display:none}}" +
+    "</style><h1>" + esc(title) + '</h1><p class="meta">' + esc(summary) + '<label class="toggle"><input type="checkbox" onchange="document.body.classList.toggle(\'only-changes\',this.checked)"> Show changes only</label></p><table><thead><tr><th>' + esc(oldLabel) + "</th><th>" + esc(newLabel) + "</th></tr></thead><tbody>\n" + body + "\n</tbody></table>";
 }
 
-export async function buildDiff({ oldPath, newPath, out, oldLabel, newLabel, title, pdf = false, print = printPdf }) {
+export async function buildDiff({ oldPath, newPath, out, oldLabel, newLabel, title, pdf = false, pdfOnly = false, noSandbox = false, print = null }) {
+  if (pdfOnly) {
+    const html = join(out, "diff.html");
+    const manifestPath = join(out, "manifest.json");
+    if (!existsSync(html) || !existsSync(manifestPath)) return { ok: false, error: "--pdf-only requires an existing diff.html and manifest.json in " + out };
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    delete manifest.pdf_error;
+    const tmp = join(out, "diff.tmp.pdf");
+    const doPrint = print ?? (await getPrintPdf());
+    const r = await doPrint(html, tmp, { noSandbox });
+    if (r.ok && existsSync(tmp)) {
+      renameSync(tmp, join(out, "diff.pdf"));
+      try { chmodSync(join(out, "diff.pdf"), 0o600); } catch {}
+      manifest.files.pdf = join(out, "diff.pdf");
+    } else {
+      rmSync(tmp, { force: true });
+      if (manifest.files?.pdf) { delete manifest.files.pdf; manifest.pdf_stale = true; }
+      manifest.pdf_error = r.error || "the browser wrote no PDF";
+    }
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o600 });
+    return { ok: !manifest.pdf_error, ...manifest };
+  }
   for (const p of [oldPath, newPath]) if (!existsSync(p)) return { ok: false, error: "file not found: " + p };
-  if (existsSync(out) && readdirSync(out).length) return { ok: false, error: out + " already has files; pass a new --out folder" };
+  if (existsSync(out) && readdirSync(out).length) return { ok: false, error: out + " already has files; pass a new --out folder (or --pdf-only to retry PDF generation)" };
   const ob = blocks(readFileSync(oldPath, "utf8")), nb = blocks(readFileSync(newPath, "utf8"));
   const rows = align(ob, nb);
   const covered = coverage(rows, ob.length, nb.length);
   if (!covered) return { ok: false, error: "alignment lost or repeated a paragraph; this is a bug, not a property of the documents" };
-  mkdirSync(out, { recursive: true });
+  mkdirSync(out, { recursive: true, mode: 0o700 });
+  try { chmodSync(out, 0o700); } catch {}
   const html = join(out, "diff.html");
-  writeFileSync(html, renderHtml(ob, nb, rows, { oldLabel, newLabel, title }));
+  writeFileSync(html, renderHtml(ob, nb, rows, { oldLabel, newLabel, title }), { mode: 0o600 });
   const counts = rows.reduce((c, r) => ({ ...c, [r.type]: (c[r.type] || 0) + 1 }), {});
   const manifest = { old: { path: resolve(oldPath), label: oldLabel, paragraphs: ob.length }, new: { path: resolve(newPath), label: newLabel, paragraphs: nb.length }, rows: rows.length, counts, coverage: covered, files: { html } };
   if (pdf) {
     const tmp = join(out, "diff.tmp.pdf");
-    const r = await print(html, tmp);
-    if (r.ok && existsSync(tmp)) { renameSync(tmp, join(out, "diff.pdf")); manifest.files.pdf = join(out, "diff.pdf"); }
-    else { rmSync(tmp, { force: true }); manifest.pdf_error = r.error || "the browser wrote no PDF"; }
+    const doPrint = print ?? (await getPrintPdf());
+    const r = await doPrint(html, tmp, { noSandbox });
+    if (r.ok && existsSync(tmp)) {
+      renameSync(tmp, join(out, "diff.pdf"));
+      try { chmodSync(join(out, "diff.pdf"), 0o600); } catch {}
+      manifest.files.pdf = join(out, "diff.pdf");
+    } else {
+      rmSync(tmp, { force: true });
+      if (manifest.files?.pdf) { delete manifest.files.pdf; manifest.pdf_stale = true; }
+      manifest.pdf_error = r.error || "the browser wrote no PDF";
+    }
   }
-  writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2));
+  writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
   return { ok: !manifest.pdf_error, ...manifest };
 }
 
+export function parseArgs(argv) {
+  const o = { oldLabel: "Before", newLabel: "After", pdf: false, pdfOnly: false, noSandbox: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => { if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) throw new Error(a + " needs a value"); return argv[++i]; };
+    if (a === "--old") o.oldPath = next();
+    else if (a === "--new") o.newPath = next();
+    else if (a === "--out") o.out = next();
+    else if (a === "--old-label") o.oldLabel = next();
+    else if (a === "--new-label") o.newLabel = next();
+    else if (a === "--title") o.title = next();
+    else if (a === "--pdf") o.pdf = true;
+    else if (a === "--pdf-only") { o.pdf = true; o.pdfOnly = true; }
+    else if (a === "--no-sandbox") o.noSandbox = true;
+    else throw new Error("unknown option " + a);
+  }
+  if (!o.out) throw new Error("--out is required");
+  if (!o.pdfOnly && (!o.oldPath || !o.newPath)) throw new Error("--old and --new are required");
+  return o;
+}
+
+const USAGE = "usage: diff.mjs --old <file> --new <file> --out <dir> [--old-label text] [--new-label text] [--title text] [--pdf] [--pdf-only] [--no-sandbox]";
+
 async function main() {
-  const args = process.argv.slice(2);
-  const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
-  const oldPath = opt("--old"), newPath = opt("--new"), out = opt("--out");
-  if (!oldPath || !newPath || !out) { console.error("usage: diff.mjs --old <file> --new <file> --out <dir> [--old-label text] [--new-label text] [--title text] [--pdf]"); process.exit(2); }
-  const r = await buildDiff({ oldPath, newPath, out, oldLabel: opt("--old-label") || "Before", newLabel: opt("--new-label") || "After", title: opt("--title"), pdf: args.includes("--pdf") });
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(USAGE); process.exit(0); }
+  let o;
+  try { o = parseArgs(argv); } catch (e) { console.error(e.message + "\n" + USAGE); process.exit(2); }
+  const r = await buildDiff(o);
   console.log(JSON.stringify(r, null, 2));
   if (!r.ok) process.exit(1);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) main();

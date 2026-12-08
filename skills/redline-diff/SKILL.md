@@ -95,3 +95,5 @@ the PDF with brain-storage once they say yes. Don't publish the HTML page on
 a public host: it holds the full text of both versions. `manifest.json`
 records the paths of the two input files, so keep it with the user and
 don't share it.
+
+See [hardening.md](hardening.md).

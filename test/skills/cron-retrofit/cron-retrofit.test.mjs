@@ -74,4 +74,54 @@ describe("run-log", () => {
     expect(wrap("missing-job", ["nope"], { dir, run: missing })).toBe(127);
     expect(lines(join(dir, "missing-job", "runs.jsonl"))[1].summary).toBe("missing-job: failed (not started)");
   });
+
+  test("fails open on unwritable log dir, clips Date/Error/cycles safely, and avoids raw spawn error message", () => {
+    const dir = mkdtempSync(join(tmpdir(), "runlog-clip-"));
+    const log = createRunLog("safe-job", { dir });
+    const cyc = { when: new Date("2026-04-01T00:00:00Z") };
+    cyc.self = cyc;
+    log.debug("check", cyc);
+    log.finish();
+    const rec = lines(log.file)[0];
+    expect(rec.data.when).toBe("2026-04-01T00:00:00.000Z");
+    expect(rec.data.self).toBe("[Circular]");
+    const ran = wrap("unwritable-job", ["node", "-e", "process.exit(0)"], { dir: "/dev/null/cannot-mkdir" });
+    expect(ran).toBe(0);
+    const dir2 = mkdtempSync(join(tmpdir(), "runlog-spawn-"));
+    const secretPath = "/private/path/secret-bin";
+    const missing = () => ({ error: Object.assign(new Error("spawnSync " + secretPath + " ENOENT"), { code: "ENOENT" }), status: null, stdout: "", stderr: "" });
+    expect(wrap("spawn-job", [secretPath], { dir: dir2, run: missing })).toBe(127);
+    const runFiles = readdirSync(join(dir2, "spawn-job")).filter((d) => !d.endsWith(".jsonl"));
+    const eventText = runFiles.flatMap((d) => readdirSync(join(dir2, "spawn-job", d)).map((f) => readFileSync(join(dir2, "spawn-job", d, f), "utf8"))).join("");
+    expect(eventText).not.toContain("/private/path/");
+    let seenStdio;
+    wrap("stream-job", ["node", "-v"], { dir: dir2, run: (_c, _a, opts) => { seenStdio = opts.stdio; return { status: 0 }; } });
+    expect(seenStdio).toBe("inherit");
+
+    // summary() scrubs credential-bearing URLs before writing to runs.jsonl
+    const slog = createRunLog("scrub-sum", { dir: dir2 });
+    slog.summary("fetched https://" + ["u", "secretpass"].join(":") + "@api.example.com/v1?api_" + "key=tok123");
+    slog.finish({ ok: true });
+    const idxText = readFileSync(join(dir2, "scrub-sum", "runs.jsonl"), "utf8");
+    expect(idxText).not.toContain("secretpass");
+    expect(idxText).not.toContain("tok123");
+
+    // Importing library modules under node -e with a non-existent argv[1] never crashes on realpathSync
+    const impCheck = spawnSync("node", ["-e", "import('./skills/cron-retrofit/scripts/run-log.mjs').then(() => console.log('OK'))", "nonexistent-arg"], { cwd: join(import.meta.dir, "../../.."), encoding: "utf8" });
+    expect(impCheck.status).toBe(0);
+    expect(impCheck.stdout.trim()).toBe("OK");
+
+    // Fragment tokens and cloud signing query parameters are redacted before writing
+    const dir3 = mkdtempSync(join(tmpdir(), "runlog-frag-"));
+    const fragTok = ["frag", "secret", "999"].join("");
+    const amzSig = ["amz", "sig", "deadbeef"].join("");
+    const log3 = createRunLog("frag-job", { dir: dir3 });
+    log3.info("oauth", { url: "https://app.example.com/cb#access_token=" + fragTok + "&state=ok", signed: "https://s3.example.com/f?X-Amz-Signature=" + amzSig + "&X-Amz-Security-Token=" + fragTok + "&v=1" });
+    log3.finish("ok");
+    const raw3 = readFileSync(log3.file, "utf8");
+    expect(raw3).not.toContain(fragTok);
+    expect(raw3).not.toContain(amzSig);
+    expect(raw3).toContain("access_token=redacted");
+    expect(raw3).toContain("X-Amz-Signature=redacted");
+  });
 });
