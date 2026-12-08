@@ -1,6 +1,6 @@
 # Supported harnesses and reproducible proof matrix
 
-gskills installs into four terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
+gskills installs into five terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Hermes Agent** (`hermes`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) for Claude Code, Codex, Grok Build, and Muse Code (with a separate keyless real-Hermes wire proof at [tools/ci/hermes-wire-proof.mjs](../tools/ci/hermes-wire-proof.mjs)) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
 
 ## What each harness supports
 
@@ -8,10 +8,11 @@ gskills installs into four terminal coding harnesses—**Claude Code** (`claude-
 |---|---|---|---|---|---|
 | **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`) | Yes (`~/.claude/settings.json`) | Intact inside plugin bundle |
 | **Codex** | `--harness codex` | Level 0–3 (default 2) | Hook-routed resolver (`~/.codex/hooks.json` -> `~/.gskills/skills`) | Yes (approve via Codex `/hooks`) | Intact inside `~/.gskills/lib` |
+| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml` (or GBrain split ownership) | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
 | **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user` | No native Muse hooks in v1 | Intact inside plugin bundle |
 
-None of the four adapters writes into `~/.agents/skills/`. All four CLIs scan `~/.agents/skills/`, so writing gskills there would duplicate Claude Code skills, bypass Codex's hook-gated resolver, and break the 43 skill scripts that import `../../../lib/`.
+None of the five adapters writes into `~/.agents/skills/`. All four CLIs scan `~/.agents/skills/`, so writing gskills there would duplicate Claude Code skills, bypass Codex's hook-gated resolver, and break the 43 skill scripts that import `../../../lib/`.
 
 ## 4-Harness Proof Matrix
 
@@ -137,6 +138,7 @@ node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <fil
 ## Related docs
 
 - [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](../README.md#openclaw), [QM](../README.md#qm), [any other Agent Skills harness](../README.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
+- [Hermes Agent](hermes.md) — native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md) — per-harness install details, upgrades, and conflict checks
 - [Levels](levels.md) — Level 0 vs. Levels 1–3 behavior
 - [Troubleshooting](troubleshooting.md) — Grok update behavior, Muse cold launcher, and Muse 32 KB compaction fixes
