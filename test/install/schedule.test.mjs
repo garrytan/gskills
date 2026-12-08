@@ -484,6 +484,21 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     expect(removeSchedule(binFilePaths, null, binFileEnv, { platform: 'linux', runner: fakeRunner }).ok).toBe(true);
     expect(fs.readFileSync(path.join(binFileHome, 'bin'), 'utf8')).toBe('user file\n');
 
+    // 4d. Hook sync notice fingerprint stays stable across idle syncState.revision bumps (never re-fires 4x/day)
+    updateSyncState(paths, stubEnv, (s) => {
+      s.pending_queue = [{ item_id: 'clash:a', skill: 'alpha', kind: 'merge_clash', human_only: false, sync_id: 'sync-rev-1', attempts: 0 }];
+      return s;
+    });
+    const hEnv1 = { ...stubEnv, GSKILLS_HOME: paths.gskills };
+    const hookScript = path.join(REPO, 'hooks', 'gskills-hook.mjs');
+    fs.writeFileSync(paths.state, JSON.stringify({ version: 1, skills: {}, harnesses: { 'claude-code': {}, codex: {} } }));
+    const hRun1 = run(bun(), [hookScript, 'session-start', '--harness', 'codex'], hEnv1, { input: JSON.stringify({ session_id: 'rev-sess-1' }) });
+    expect(hRun1.stdout).toContain('<gskills_sync>');
+    // Idle tick updates last_checked_at and bumps revision without changing pending_queue
+    updateSyncState(paths, stubEnv, (s) => { s.last_checked_at = new Date().toISOString(); return s; });
+    const hRun2 = run(bun(), [hookScript, 'session-start', '--harness', 'codex'], hEnv1, { input: JSON.stringify({ session_id: 'rev-sess-2' }) });
+    expect(hRun2.stdout).not.toContain('<gskills_sync>');
+
     // 5. release-train.yml must publish lightweight manifest blob tags (never annotated -a)
     const wf = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'release-train.yml'), 'utf8');
     expect(wf).not.toContain('git tag -a "manifest/');

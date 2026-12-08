@@ -244,20 +244,22 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
       ? staged[0].sync_id
       : syncState.last_sync_id;
     const cmd = syncId ? syncHomeCommand(home, 'sync apply ' + syncId) : syncHomeCommand(home, 'sync status');
+    const stagedSig = staged.map((q) => [q.skill ?? '', q.sync_id ?? '', q.staged_at ?? ''].join('|')).sort();
     return {
       status: 'staged',
       count: staged.length,
-      fingerprintPayload: ['staged', staged.length, syncId ?? '', syncState.revision ?? 0],
+      fingerprintPayload: ['staged', staged.length, ...stagedSig],
       line: 'gskills sync has ' + staged.length + ' verified staged merge' + (staged.length === 1 ? '' : 's') + ' ready to apply: ' + cmd,
     };
   }
   if (pending.length > 0) {
     const agentCount = pending.filter((q) => !q.human_only).length;
     const cmd = agentCount > 0 ? syncHomeCommand(home, 'sync --context') : syncHomeCommand(home, 'sync status');
+    const pendingSig = pending.map((q) => [q.skill ?? '', q.kind ?? '', q.sync_id ?? '', q.status ?? '', q.human_only ? 'h' : 'a'].join('|')).sort();
     return {
       status: 'pending',
       count: pending.length,
-      fingerprintPayload: ['pending', pending.length, agentCount, syncState.last_sync_id ?? '', syncState.revision ?? 0],
+      fingerprintPayload: ['pending', pending.length, agentCount, ...pendingSig],
       line: 'gskills sync has ' + pending.length + ' pending item' + (pending.length === 1 ? '' : 's') + ' (' + agentCount + ' agent-resolvable): ' + cmd,
     };
   }

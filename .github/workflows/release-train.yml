@@ -31,6 +31,7 @@ jobs:
       head_sha: ${{ steps.plan.outputs.head_sha }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
+      promote_stable_due: ${{ steps.plan.outputs.promote_stable_due }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
       manifest_cache_key: ${{ steps.manifest.outputs.manifest_cache_key }}
     steps:
@@ -79,7 +80,11 @@ jobs:
             const stableSha = process.argv[2];
             if (!stableSha) { process.stdout.write("true"); process.exit(0); }
             const tagsRaw = execFileSync("git", ["tag", "--points-at", stableSha, "--list", "v*"], { encoding: "utf8" });
-            const stableVersionTag = tagsRaw.split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+$/.test(t)).sort().pop();
+            const stableVersionTag = tagsRaw.split("\n").map((s) => s.trim())
+              .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? { t, v: [Number(m[1]), Number(m[2]), Number(m[3])] } : null; })
+              .filter(Boolean)
+              .sort((a, b) => (a.v[0] - b.v[0]) || (a.v[1] - b.v[1]) || (a.v[2] - b.v[2]))
+              .pop()?.t ?? null;
             if (!stableVersionTag) { process.stdout.write("true"); process.exit(0); }
             let prevRuntimeDigest = null;
             try {
@@ -91,10 +96,23 @@ jobs:
             process.stdout.write(changed ? "true" : "false");
           ' "$HEAD_SHA" "$STABLE_SHA")"
 
+          PROMOTE_DUE="true"
+          if [ -n "$STABLE_SHA" ]; then
+            STABLE_TS="$(git log -1 --format=%ct 'refs/tags/stable^{commit}' 2>/dev/null || echo 0)"
+            TAGGER_TS="$(git for-each-ref --format='%(creatordate:unix)' refs/tags/stable 2>/dev/null | head -n1 || echo 0)"
+            REF_TS="${TAGGER_TS:-$STABLE_TS}"
+            NOW_TS="$(date -u +%s)"
+            AGE_SEC=$((NOW_TS - REF_TS))
+            # Advance stable on schedule only once the current stable tag has dwelled >=36h so 6h-polling clients with 24h soak never starve.
+            if [ "$AGE_SEC" -lt 129600 ]; then
+              PROMOTE_DUE="false"
+            fi
+          fi
           echo "needs_release=true" >> "$GITHUB_OUTPUT"
           echo "next_tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
           echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
-          echo "Candidate $NEXT_TAG at $HEAD_SHA (runtime_changed=$RUNTIME_CHANGED)"
+          echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
+          echo "Candidate $NEXT_TAG at $HEAD_SHA (runtime_changed=$RUNTIME_CHANGED promote_stable_due=$PROMOTE_DUE)"
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
@@ -154,7 +172,7 @@ jobs:
           export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
           gbrain init --pglite --no-embedding
           node tools/check/run.mjs --release
-          bun test test/install/release.test.mjs test/install/sync.test.mjs test/install/schedule.test.mjs test/install/sync-dispatch.test.mjs test/install/sync-discovery.test.mjs
+          bun test test/install/release.test.mjs test/install/sync.test.mjs test/install/schedule.test.mjs test/install/sync-dispatch.test.mjs test/install/sync-discovery.test.mjs test/skills/ test/standalone/ test/ci/
           OUT_DIR="$RUNNER_TEMP/release-out"
           node tools/release/manifest.mjs build \
             --commit "${{ steps.plan.outputs.head_sha }}" \
@@ -205,7 +223,7 @@ jobs:
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
         run: |
           MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
@@ -257,7 +275,7 @@ jobs:
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
           EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
-          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
+          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
         run: |
           MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
           [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }

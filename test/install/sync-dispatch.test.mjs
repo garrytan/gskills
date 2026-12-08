@@ -9,7 +9,7 @@ import {
   screenDirForSecrets,
   wrapUntrustedDiff,
 } from '../../lib/install/sync-context.mjs';
-import { resolveDispatchAdapter, runStage2Dispatch } from '../../lib/install/sync-dispatch.mjs';
+import { resolveDispatchAdapter, runStage2Dispatch, wrapBuiltinWithSandbox } from '../../lib/install/sync-dispatch.mjs';
 import { readSyncState, syncPaths, updateSyncState } from '../../lib/install/sync-state.mjs';
 import { gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
 import { gskillsPaths } from '../../lib/install/util.mjs';
@@ -375,5 +375,85 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     // Codex refuses unmetered budget when daily_cap_usd > 0 instead of silently falling back to claude!
     expect(rPersisted.status).not.toBe(0);
     expect(rPersisted.out).toContain('Codex CLI does not support a native hard USD budget cap');
+
+    // daily_cap_usd = 0 disables dispatch (does not unlock unlimited/unmetered runs)
+    updateSyncState(paths, env, (s) => {
+      s.config.daily_cap_usd = 0;
+      return s;
+    });
+    const rZeroCap = gskillsJson(['sync', '--dispatch', '--dispatch-cmd', probeStub], env);
+    expect(rZeroCap.body.data.status).toBe('daily_cap_reached');
+
+    // wrapBuiltinWithSandbox puts --tmpfs /tmp before --bind attemptDir and excludes blanket --ro-bind / /
+    const fakeBwrapBin = path.join(root, 'bwrap-bin');
+    fs.mkdirSync(fakeBwrapBin, { recursive: true });
+    fs.writeFileSync(path.join(fakeBwrapBin, 'bwrap'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(fakeBwrapBin, 'sandbox-exec'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const attSample = path.join('/tmp', 'gskills-attempt-sample');
+    const bw = wrapBuiltinWithSandbox('/usr/bin/claude', ['-p'], {
+      attemptDir: attSample,
+      env: { ...env, PATH: fakeBwrapBin + ':' + env.PATH },
+      platform: 'linux',
+      adapterId: 'claude-code',
+    });
+    expect(bw.sandboxed).toBe(true);
+    expect(bw.cmdArgs.join(' ')).not.toContain('--ro-bind / /');
+    expect(bw.cmdArgs.indexOf('--tmpfs')).toBeLessThan(bw.cmdArgs.indexOf(attSample));
+    const sb = wrapBuiltinWithSandbox('/usr/bin/claude', ['-p'], {
+      attemptDir: attSample,
+      env: { ...env, PATH: fakeBwrapBin + ':' + env.PATH },
+      platform: 'darwin',
+      adapterId: 'claude-code',
+    });
+    expect(sb.sandboxed).toBe(true);
+    expect(sb.cmdArgs[1]).toContain('.ssh');
+    expect(sb.cmdArgs[1]).toContain('deny file-read*');
+
+    // Dispatch packet contains ONLY screened items with attemptDir Workdir (never preceding withheld/non-merge items)
+    // and buildSyncContextPacket prefers per-item sync_id over stale last_sync_id
+    const stdinDump = path.join(root, 'child-stdin.txt');
+    const stdinStub = path.join(root, 'dump-stdin.mjs');
+    fs.writeFileSync(stdinStub, [
+      '#!/usr/bin/env bun',
+      'import fs from "node:fs";',
+      'const txt = fs.readFileSync(0, "utf8");',
+      'fs.writeFileSync(' + JSON.stringify(stdinDump) + ', txt);',
+      'const wd = process.env.GSKILLS_SYNC_WORKDIR;',
+      'const skillDir = wd + "/" + ' + JSON.stringify(skillName) + ' + "/merged/SKILL.md";',
+      'if (fs.existsSync(skillDir)) fs.writeFileSync(skillDir, ' + JSON.stringify('---\nname: ' + skillName + '\ndescription: Merged.\n---\n# Merged\n') + ');',
+      'console.log(JSON.stringify({ total_cost_usd: 0.05 }));',
+    ].join('\n') + '\n', { mode: 0o755 });
+
+    const fakeOrigSyncId = readSyncState(paths, env).pending_queue.find((q) => q.skill === skillName).sync_id;
+    updateSyncState(paths, env, (s) => {
+      s.config.daily_cap_usd = 1.5;
+      s.config.daily_cap_attempts = 10;
+      s.config.adapter = 'auto';
+      s.last_sync_id = 'sync-newer-idle-run-id';
+      s.daily_dispatch = { date: today, attempts: 0, usd: 0 };
+      s.pending_queue.unshift({
+        item_id: 'safety:secret-blocker',
+        skill: 'secret-blocker',
+        kind: 'safety_blocked',
+        human_only: true,
+        sync_id: 'sync-blocked-1',
+        attempts: 0,
+      });
+      return s;
+    });
+    const pktCheck = buildSyncContextPacket(paths, env, { page: 1, maxSkills: 8 });
+    expect(pktCheck.markdown).toContain('Item Sync ID: ' + fakeOrigSyncId);
+
+    const rScreen = gskillsJson(['sync', '--dispatch', '--dispatch-cmd', bun() + ' ' + stdinStub], env);
+    expect(rScreen.status, rScreen.out).toBe(4);
+    expect(rScreen.body.data.staged.length).toBe(1);
+    const childStdin = fs.readFileSync(stdinDump, 'utf8');
+    expect(childStdin).not.toContain('secret-blocker');
+    expect(childStdin).toContain(skillName);
+    expect(childStdin).toContain(path.join(syncPaths(paths, env).attemptsDir));
+    // Re-running dispatch after staging must skip already-staged skill
+    const rSkipStaged = gskillsJson(['sync', '--dispatch', '--dispatch-cmd', probeStub], env);
+    expect(rSkipStaged.body.data.dispatched).toBe(false);
+    expect(fs.existsSync(probeFile)).toBe(false);
   });
 });

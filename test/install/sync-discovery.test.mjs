@@ -264,6 +264,9 @@ describe('OpenClaw gskills mine add --local-only unlock, zero symlinks, and disc
     expect(cfgRes.status, cfgRes.out).toBe(0);
 
     // Read-only discover finds all three candidates
+    const discHuman = gskills(['sync', 'discover'], env);
+    expect(discHuman.status, discHuman.out).toBe(0);
+    expect(discHuman.out).not.toContain('undefined');
     const discRes = gskillsJson(['sync', 'discover'], env);
     expect(discRes.status, discRes.out).toBe(0);
     const names = discRes.body.data.candidates.map((c) => c.skill);

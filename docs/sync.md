@@ -14,7 +14,8 @@
 
 2. **Stage 2 (bounded, proposal-only conflict resolution):**
    - `gskills sync --context [--page N] [--max-skills N] [--json]`: strictly read-only, secret-redacted, nonce-delimited (`<= 16 KB`) context packet for any agent or human to inspect queued clashes and repair items.
-   - `gskills sync --dispatch [--adapter auto|claude|codex|hermes|custom] [--dispatch-cmd <cmd>] [--auto-apply-merges] [--json]`: runs a confined proposal-only adapter in a disposable sandboxed attempt directory (network off, live skill snapshot verification, `GSKILLS_SYNC_CHILD=1`, 2-strike cap per item, daily attempt and USD caps).
+   - `gskills sync --dispatch [--adapter auto|claude|codex|hermes|custom] [--dispatch-cmd <cmd>] [--auto-apply-merges] [--json]`: runs a confined proposal-only adapter in a disposable OS-sandboxed attempt directory (only the screened private attempt directory is writable, sensitive credential directories such as `~/.ssh` / `~/.aws` / `~/.gnupg` are excluded while network stays open for the model API call, live skill snapshot verification, `GSKILLS_SYNC_CHILD=1`, 2-strike cap per item, daily attempt and USD caps).
+   - Scheduled runs default to `staged-dispatch` mode: routine updates make zero LLM calls, and overlapping clashes dispatch to a detected `claude` CLI within daily caps (`$1.50/day`, 3 attempts/day) to stage proposals for your review. To disable unattended Stage-2 dispatch completely, run `gskills sync config --mode deterministic`.
    - Validated proposals are staged under `~/.gskills/sync/staged/<sync_id>/` with SHA-256 metadata (`.meta.json`) for 1-command acceptance via `gskills sync apply <sync_id>` (or submitted manually via `gskills sync submit <sync_id> --skill <name> --dir <merged_dir>`).
 
 ## Common commands
@@ -97,7 +98,7 @@ When `pending_queue` has unresolved clashes, failed syncs, or stale schedules, `
 ## Release train & safety controls
 
 - `.github/workflows/release-train.yml` verifies green `main` daily, cuts a manifest-verified `v1.0.x` tag + `manifest/v1.0.x` blob, auto-promotes `refs/tags/stable` when `runtime_digest` is unchanged, and routes runtime-changing releases through the approval-gated `release-train-runtime` GitHub Environment.
-- Kill switches: `GSKILLS_AUTO_UPDATE=off`, `GSKILLS_UPDATE_CHECK=off`, or creating `~/.gskills/sync/disabled`.
+- Kill switches: create `~/.gskills/sync/disabled` to pause all scheduled background runs immediately (interactive shells also honor `GSKILLS_AUTO_UPDATE=off` and `GSKILLS_UPDATE_CHECK=off`, or run `gskills sync schedule off` to remove the OS trigger).
 - OpenClaw index freeze: `gskills sync config --openclaw-index skip`, `--no-openclaw-index`, or creating `~/.gskills/sync/freeze-openclaw-index`.
 
 ## Error codes & exit codes
