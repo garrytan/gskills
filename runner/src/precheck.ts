@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { RULES as PRIVACY_RULES } from "../../lib/privacy-check.mjs";
 
 export type PrecheckMode = "static" | "grade";
 
@@ -67,18 +68,18 @@ export function precheckEnv(parentEnv: Record<string, string | undefined> = proc
   return out;
 }
 
-const REDACT_PATTERNS: readonly RegExp[] = [
-  /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,}|ghs_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,})\b/g,
-  /(Authorization:\s*Bearer\s+)\S+/gi,
-  /((?:api[_-]?key|token|secret|password)\s*[:=]\s*["']?)[^\s"',;\n]{8,}/gi,
-];
+const BEARER_RE = /(Authorization:\s*Bearer\s+)\S+/gi;
+const KV_SECRET_RE = /((?:api[_-]?key|token|secret|password)\s*[:=]\s*["']?)[^\s"',;\n]{8,}/gi;
 
 /** Scrubs accidental secret-like values from captured diagnostic output before writing trace files. */
 export function redactDiagnosticText(text: string): string {
   let clean = text;
-  clean = clean.replace(REDACT_PATTERNS[0]!, "[REDACTED]");
-  clean = clean.replace(REDACT_PATTERNS[1]!, "$1[REDACTED]");
-  clean = clean.replace(REDACT_PATTERNS[2]!, "$1[REDACTED]");
+  for (const rule of PRIVACY_RULES) {
+    if (rule.kind !== "secret") continue;
+    clean = clean.replace(new RegExp(rule.re.source, rule.re.flags), "[REDACTED]");
+  }
+  clean = clean.replace(BEARER_RE, "$1[REDACTED]");
+  clean = clean.replace(KV_SECRET_RE, "$1[REDACTED]");
   return clean;
 }
 

@@ -11,7 +11,8 @@
 # folder is mounted at /replace), TOLD (a skill name), LEVEL.
 # Mounts: /src/gskills (read-only gskills tree), /seed (read-only invented Markdown), /mask-gbrain.mjs.
 set -eu
-export HOME="${BUILD_HOME_DIR:-/home/agent}"
+export HOME=/home/agent
+[ -n "${BUILD_HOME_DIR:-}" ] && export HOME="$BUILD_HOME_DIR"
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 SRC_GSKILLS="${BUILD_SRC_GSKILLS:-/src/gskills}"

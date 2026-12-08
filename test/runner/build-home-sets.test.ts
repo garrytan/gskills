@@ -82,8 +82,8 @@ describe("optional-set arm installation (build-home.sh + arms.ts)", () => {
       gbrain_version: "0.10.0",
       gbrain_tree_sha256: "0".repeat(64),
       home_tree_sha256: "1".repeat(64),
-      copies: hasSkill ? [{ path: "/home/agent/.claude/plugins/gskills/skills/qr-code/SKILL.md", dir: "/home/agent/.claude/plugins/gskills/skills/qr-code", loaded: true }] : [],
-      skill: hasSkill ? { path: "/home/agent/.claude/plugins/gskills/skills/qr-code/SKILL.md", dir: "/home/agent/.claude/plugins/gskills/skills/qr-code", loaded: true } : null,
+      copies: hasSkill ? [{ dir: ".claude/plugins/gskills/skills/qr-code", name: "qr-code" }] : [],
+      skill: hasSkill ? { dir: ".claude/plugins/gskills/skills/qr-code", name: "qr-code" } : null,
     });
 
     const missing = armMismatchProblems({ before: fakeBuild(false), after: fakeBuild(false) }, { before: "full", after: "target-absent" }, "qr-code");
