@@ -7,8 +7,11 @@ import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { ARM_KINDS, armImage, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
+import { ARM_KINDS, armImage, armMismatchProblems, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
+import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack } from "./co-located.ts";
+import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
+import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, resolveSubjectModels, validateJudgeAssignment } from "./policy.ts";
 import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
@@ -32,6 +35,12 @@ const io = {
 
 export const USAGE = `Usage: gskills-eval <command> [options]
 
+  init [skill]              Scaffold offline skills/<skill>/evals/ (manifest, precheck.mjs, smoke task, fixture).
+                            Works offline before fetch with zero API keys (--skill <name>, --tier 1|2, --flagship, --force).
+  check [skill]             Run offline Layer-1 checks and keyless planted-bug selftest on skills/<skill>/evals/
+                            (--skill <name> or --all, --timeout-ms <ms>, --json). Works offline before fetch.
+  check-keys                Fail closed with E_EVAL_KEYS_MISSING if required provider env vars for --tier/--model are unset.
+  cache purge               Delete cached public control-arm receipts (--cache-dir <dir>). Works offline before fetch.
   fetch                     Fetch the pinned skill-eval runner (runner/pin.json) and install its locked dependencies.
   doctor [--host <h>]       The runner's own doctor, then gskills' checks: the pin, the policy, the host image.
   build  <arm options>      Install every arm for real and build its image; prints where each copy of the target is.
@@ -48,11 +57,15 @@ Arm options: --skill <name> --host claude|codex [--arms untouched,full,told,targ
              [--gskills <commit>] [--seed <dir>] [--edited <dir>] [--mask-gbrain]
 --mask-gbrain masks GBrain's own copy of the skill in full and told, as a call with an edited arm does, so a skill new to
 gskills that shares a name with one GBrain ships is measured from gskills' copy alone.
-Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, stops a call whose
-plan could send a model more sessions on a task than the file allows or whose --spend-cap is over the budget, prints codes
-and counts only, and removes the Docker objects the call made (runner/README.md). --plan-json with --dry-run prints the
-plan as JSON. Every real run writes gskills-status.json in its out folder.
-A call is the arm options plus the runner's own flags (--tasks, --model, --trials, --spend-cap, --item, ...).
+7-lever options: --tier 1|2|all, --models <csv>, --full-k, --no-control-cache, --refresh-control, --require-keys.
+Upstream runner options forwarded directly: --stage <name>, --max-output-tokens <n>, --session-output-cap <n>,
+--resolver-mode vector|keyword|hybrid|static|none, --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
+Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, unconditionally
+disables control caching, stops a call whose plan could send a model more sessions on a task than the file allows or whose
+--spend-cap is over the budget, prints codes and counts only, and removes the Docker objects the call made (runner/README.md).
+Public co-located skills/<skill>/evals/ is the default when --tasks is omitted without --custody (never falls back across lanes).
+--plan-json with --dry-run prints the plan as JSON. Every real run writes gskills-status.json in its out folder.
+A call is the arm options plus the runner's own flags (--tasks, --model, --trials, --spend-cap, --item, --stage, ...).
 The runner's names for the arms: full is before, edited (else target-absent) is after, untouched is none;
 told, target-absent (when edited is the after arm) and unmasked keep their own names (target-absent as absent),
 added to the call after the runner resolves its three. The untouched arm runs as the runner's bare arm even when GBrain
@@ -73,7 +86,7 @@ export interface ArmOptions {
 const GSKILLS_REQUIRES = () => JSON.parse(readFileSync(join(REPO, "gskills.json"), "utf8")).requires.gbrain.tag as string;
 const DEFAULT_SEED = join(HERE, "proof", "seed");
 
-const VALUE_FLAGS = ["--skill", "--host", "--arms", "--gbrain", "--gskills", "--seed", "--edited", "--custody", "--max-sends", "--budget"];
+const VALUE_FLAGS = ["--skill", "--host", "--arms", "--gbrain", "--gskills", "--seed", "--edited", "--custody", "--max-sends", "--budget", "--tier", "--models"];
 
 /** Whether argv asks for custody mode, read the way splitArgs reads it, so a value such as --seed --custody is not the flag. */
 export function custodyRequested(argv: string[]): boolean {
@@ -85,17 +98,38 @@ export function custodyRequested(argv: string[]): boolean {
   return false;
 }
 
-/** Splits argv into gskills-eval's arm options and the flags passed through to the runner. */
-export function splitArgs(argv: string[], git: (args: string[]) => string = gitOut): { arms: ArmOptions; rest: string[]; custody: Custody | null; planJson: boolean } | string {
+/** Splits argv into gskills-eval's arm options, 7-lever options, and the flags passed through to the runner. */
+export function splitArgs(
+  argv: string[],
+  git: (args: string[]) => string = gitOut,
+): {
+  arms: ArmOptions;
+  rest: string[];
+  custody: Custody | null;
+  planJson: boolean;
+  controlCache: ControlCacheMode;
+  fullK: boolean;
+  requireKeys: boolean;
+  tier: "1" | "2" | "all" | null;
+} | string {
   const ours = new Map<string, string>();
   const rest: string[] = [];
   let planJson = false;
   let maskGbrain = false;
+  let noControlCache = false;
+  let refreshControl = false;
+  let fullK = false;
+  let requireKeys = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const key = a.split("=")[0]!;
+    if (key === "--lane") return "--lane is not supported; public skills/<skill>/evals/ is the default and sealed custody uses --custody <root>";
     if (a === "--plan-json") planJson = true;
     else if (a === "--mask-gbrain") maskGbrain = true;
+    else if (a === "--no-control-cache") noControlCache = true;
+    else if (a === "--refresh-control") refreshControl = true;
+    else if (a === "--full-k") fullK = true;
+    else if (a === "--require-keys") requireKeys = true;
     else if (VALUE_FLAGS.includes(key)) {
       const value = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
       if (value === undefined) return a + " needs a value";
@@ -119,7 +153,28 @@ export function splitArgs(argv: string[], git: (args: string[]) => string = gitO
   if (!commit) return "--gskills " + (ours.get("--gskills") ?? "HEAD") + " is not a commit in this checkout";
   const custody = readCustody(ours.get("--custody"), ours.get("--max-sends"), ours.get("--budget"));
   if (typeof custody === "string") return custody;
-  return { arms: { skill, host, arms: arms as ArmKind[], gbrain: ours.get("--gbrain") ?? GSKILLS_REQUIRES(), gskills: commit, seed: resolve(ours.get("--seed") ?? DEFAULT_SEED), edited: edited ? resolve(edited) : null, maskGbrain }, rest, custody, planJson };
+  const rawTier = ours.get("--tier") ?? null;
+  const rawModels = ours.get("--models");
+  const hasRunnerModel = rest.some((x) => x === "--model" || x.startsWith("--model="));
+  if (rawTier !== null && rawTier !== "1" && rawTier !== "2" && rawTier !== "all") return "--tier must be 1, 2, or all";
+  if (rawTier !== null && (rawModels !== undefined || hasRunnerModel)) return "pass either --tier or --model/--models, not both";
+  if (rawModels !== undefined && hasRunnerModel) return "pass either --models or --model, not both";
+  if (rawTier !== null || rawModels !== undefined) {
+    const resolved = resolveSubjectModels({ models: rawModels, tier: rawTier as "1" | "2" | "all" | null });
+    if (!resolved.ok) return resolved.code + ": " + resolved.message + " (" + resolved.fix + ")";
+    rest.push("--model", resolved.models.join(","));
+  }
+  const controlCache = resolveControlCacheMode({ custody: custody !== null, noControlCache, refreshControl });
+  return {
+    arms: { skill, host, arms: arms as ArmKind[], gbrain: ours.get("--gbrain") ?? GSKILLS_REQUIRES(), gskills: commit, seed: resolve(ours.get("--seed") ?? DEFAULT_SEED), edited: edited ? resolve(edited) : null, maskGbrain },
+    rest,
+    custody,
+    planJson,
+    controlCache,
+    fullK,
+    requireKeys,
+    tier: rawTier as "1" | "2" | "all" | null,
+  };
 }
 
 function gitOut(args: string[]): string {
@@ -160,7 +215,70 @@ const sealedInputs = (b: ArmBuild) => !!b.loadout.replace || b.loadout.seed !== 
 
 type Split = Exclude<ReturnType<typeof splitArgs>, string>;
 
+/** Normalizes model and judge aliases in forwarded runner args and enforces zero-sol + non-Google judge policy. */
+export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; rest: string[] } | { ok: false; code: string; message: string; fix: string } {
+  const out = [...rest];
+  let models: string[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i]!;
+    if (a === "--model" || a.startsWith("--model=")) {
+      const raw = a.includes("=") ? a.slice("--model=".length) : out[i + 1];
+      if (raw !== undefined) {
+        const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+        for (const p of parts) {
+          if (isRetiredModel(p)) {
+            return { ok: false, code: "E_MODEL_POLICY", message: p + " is retired and forbidden across all gskills evals", fix: "Use active Tier 1/Tier 2 models (claude-opus-5-5, google/gemini-4-carbon, google/gemini-4-neon, particle-ai/particle-1, claude-fable-5-2, gpt-6.2-astra)." };
+          }
+        }
+        models = parts.map(canonicalModelId);
+        if (a.includes("=")) out[i] = "--model=" + models.join(",");
+        else if (i + 1 < out.length) out[i + 1] = models.join(",");
+      }
+    }
+  }
+  let explicitJudge: string | null = null;
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i]!;
+    if (a === "--judge-model" || a.startsWith("--judge-model=")) {
+      const raw = a.includes("=") ? a.slice("--judge-model=".length) : out[i + 1];
+      if (raw !== undefined) {
+        const checked = validateJudgeAssignment(models, raw);
+        if (!checked.ok) return checked;
+        explicitJudge = checked.judge;
+        if (a.includes("=")) out[i] = "--judge-model=" + checked.judge;
+        else if (i + 1 < out.length) out[i + 1] = checked.judge;
+      }
+    }
+  }
+  if (!explicitJudge && models.length > 1) {
+    const picked = defaultProductionJudgeFor(models);
+    if (picked) out.push("--judge-model", picked);
+  }
+  return { ok: true, rest: out };
+}
+
 async function prepare(split: Split, env: Env, mode: "run" | "preflight", built: (b: ArmBuild) => void = () => {}) {
+  const normalized = normalizeRunnerModelFlags(split.rest);
+  if (!normalized.ok) {
+    io.err(normalized.code + " " + normalized.message + "\n" + normalized.code + " fix: " + normalized.fix);
+    return { exit: 2 };
+  }
+  const runnerRest = [...normalized.rest];
+  if (flagValue(runnerRest, "--tasks") === undefined) {
+    if (split.custody) {
+      return { exit: usage("--custody requires explicit --tasks <path>; custody mode never reads public skills/<skill>/evals/") };
+    }
+    const pack = loadPublicEvalPack(split.arms.skill);
+    if (!pack.ok) {
+      io.err(pack.code + " " + pack.message + "\n" + pack.code + " fix: " + pack.fix);
+      return { exit: pack.exitCode };
+    }
+    const compiledDir = join(baseDir(env), "state", "co-located", split.arms.skill);
+    mkdirSync(compiledDir, { recursive: true });
+    const compiledTasks = join(compiledDir, "tasks.json");
+    replaceFile(compiledTasks, JSON.stringify(pack.tasks.map((t) => ({ id: t.id, prompt: t.prompt, ...(t.safety ? { safety: true } : {}), ...(t.must?.length ? { must: t.must } : {}), ...(t.must_not?.length ? { must_not: t.must_not } : {}) })), null, 2) + "\n");
+    runnerRest.push("--tasks", compiledTasks);
+  }
   const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall, effectiveLines }, { containerRunner }, { diskReadings, preflight }, { hostReadiness }] = await Promise.all([
     load("src/skill-eval/cli/flags.ts", env), load("src/skill-eval/cli/call.ts", env), load("src/trial/sandbox.ts", env), load("src/skill-eval/cli/preflight.ts", env), load("src/skill-eval/cli/run-host.ts", env),
   ]);
@@ -168,15 +286,26 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   const names = runnerNames(split.arms.arms);
   const empty = join(baseDir(env), "state", "no-skill");
   mkdirSync(empty, { recursive: true });
+  const mismatches = armMismatchProblems(builds, names, split.arms.skill);
+  if (mismatches.length && !builds.before?.skill) {
+    throw new Error("E_ARM_MISMATCH: " + mismatches[0]!.message + " (fix: " + mismatches[0]!.fix + ")");
+  }
   const full = builds.before!;
-  if (!full.skill) throw new Error("E_USAGE: the full arm installs no skill named " + split.arms.skill + "; check --skill and the default set");
+  if (!full.skill) throw new Error("E_ARM_MISMATCH: the full arm installs no skill named " + split.arms.skill + " (sets: " + full.loadout.sets.join(", ") + "); check --skill and sets.json");
   const placeholder = Object.keys(names).filter((n) => ["before", "after", "none"].includes(n)).map((n) => (n === "none" ? "none" : n + "=" + full.skill!.dir));
-  const parsed = parseFlags([...split.rest, "--arms", placeholder.join(","), "--skill", split.arms.skill, ...(split.rest.includes("--policy") ? [] : ["--policy", join(HERE, "policy.json")]), ...(split.rest.includes("--no-noise-floor") ? [] : ["--no-noise-floor"])], SKILL_EVAL_FLAGS, env);
+  const parsed = parseFlags([...runnerRest, "--arms", placeholder.join(","), "--skill", split.arms.skill, ...(runnerRest.includes("--policy") ? [] : ["--policy", join(HERE, "policy.json")]), ...(runnerRest.includes("--no-noise-floor") ? [] : ["--no-noise-floor"])], SKILL_EVAL_FLAGS, env);
   if (typeof parsed === "string") return { exit: usage(parsed) };
   const call = resolveCall(parsed, env);
   if ("code" in call) {
     io.err(call.code + " " + call.message);
     return { exit: 2 };
+  }
+  if (split.requireKeys) {
+    const keyCheck = checkRequiredEvalKeys(call.models, env, { judgeModel: call.judgeModel });
+    if (!keyCheck.ok) {
+      io.err(keyCheck.code + " " + keyCheck.message + "\n" + keyCheck.code + " fix: " + keyCheck.fix);
+      return { exit: 2 };
+    }
   }
   const outside = split.custody ? outsideRoot(split.custody.root, { "--out": call.out.path, ...(call.resume ? { "--resume": call.resume.dir } : {}) }) : [];
   if (outside.length) return io.err("E_CUSTODY_PATH: " + outside.join(", ") + " must be under " + split.custody!.root), { exit: 2 };
@@ -466,7 +595,15 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
     : split.custody ? custodyRefusal(split.custody, seen.planned!, call.spendCap, sentSessions(journalText)) : null;
   if (refused) return io.err(refused), 2;
   if (call.dryRun) {
-    const planJson = JSON.stringify({ plan: report.plan, sends: seen.planned });
+    const planPayload = {
+      plan: report.plan,
+      sends: seen.planned,
+      control_cache: { mode: split.controlCache.mode, dir: split.custody ? null : controlCacheDir(env) },
+      early_stop: { full_k: split.fullK },
+      ...(call.stage ? { stage: call.stage } : {}),
+      ...(call.resolverMode ? { resolver_mode: call.resolverMode } : {}),
+    };
+    const planJson = JSON.stringify(planPayload);
     if (split.planJson && split.custody) replaceFile(join(seen.out, "gskills-plan.json"), planJson + "\n");
     else if (split.planJson) console.log(planJson);
     else io.out(planLines(report.plan, call.parallel).join("\n"));
@@ -483,7 +620,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
   const rig = await gbrainRig(builds);
   const out = seen.out;
-  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
+  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(split.fullK ? { full_k: true } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
@@ -639,12 +776,174 @@ function lockFile(file: string, beforeTakeover: () => void = () => {}): () => vo
   throw new Error("E_BUSY: " + file + " kept changing hands; try again");
 }
 
+function offlineInit(argv: string[]): number {
+  let skill: string | null = null;
+  let root: string | undefined;
+  let tier: 1 | 2 | undefined;
+  let flagship = false;
+  let force = false;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--skill") skill = argv[++i] ?? null;
+    else if (a.startsWith("--skill=")) skill = a.slice("--skill=".length);
+    else if (a === "--root") root = argv[++i];
+    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
+    else if (a === "--tier" || a.startsWith("--tier=")) {
+      const v = a.includes("=") ? a.slice("--tier=".length) : argv[++i];
+      if (v !== "1" && v !== "2") return usage("init --tier must be 1 or 2");
+      tier = Number(v) as 1 | 2;
+    } else if (a === "--flagship") flagship = true;
+    else if (a === "--force") force = true;
+    else if (a === "--json") json = true;
+    else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
+    else if (a.startsWith("-")) return usage("unknown init option " + a);
+    else if (!skill) skill = a;
+    else return usage("unexpected init argument " + a);
+  }
+  if (!skill) return usage("init needs <skill> or --skill <name> (for example: gskills-eval init --skill qr-code)");
+  const res = initSkillEvals(skill, { root, tier, flagship, force });
+  if (json) console.log(JSON.stringify(res, null, 2));
+  if (!res.ok) {
+    if (!json) io.err(res.code + " " + res.message + "\n" + res.code + " fix: " + res.fix);
+    return res.exitCode;
+  }
+  if (!json) {
+    io.out("ok initialized co-located evals for " + res.skill + " (tier " + res.manifest.tier + ", set " + res.manifest.set + "):");
+    for (const f of res.files) io.out("  " + f);
+    io.out("next: ./runner/bin/gskills-eval check --skill " + res.skill);
+  }
+  return 0;
+}
+
+async function offlineCheck(argv: string[], env: Env): Promise<number> {
+  let skill: string | null = null;
+  let all = false;
+  let root: string | undefined;
+  let timeoutMs: number | undefined;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--skill") skill = argv[++i] ?? null;
+    else if (a.startsWith("--skill=")) skill = a.slice("--skill=".length);
+    else if (a === "--all") all = true;
+    else if (a === "--root") root = argv[++i];
+    else if (a.startsWith("--root=")) root = a.slice("--root=".length);
+    else if (a === "--timeout-ms" || a.startsWith("--timeout-ms=")) {
+      const raw = a.includes("=") ? a.slice("--timeout-ms=".length) : argv[++i];
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n <= 0) return usage("check --timeout-ms must be a positive integer");
+      timeoutMs = n;
+    } else if (a === "--json") json = true;
+    else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
+    else if (a.startsWith("-")) return usage("unknown check option " + a);
+    else if (!skill) skill = a;
+    else return usage("unexpected check argument " + a);
+  }
+  const targets = all ? listSkillsWithCoLocatedEvals(root) : skill ? [skill] : [];
+  if (!targets.length) {
+    if (all) {
+      if (json) console.log(JSON.stringify({ ok: true, checked: 0, results: [] }, null, 2));
+      else io.out("ok check --all: 0 skills currently have co-located evals/manifest.json");
+      return 0;
+    }
+    return usage("check needs <skill>, --skill <name>, or --all (for example: gskills-eval check --skill qr-code)");
+  }
+  const results = [];
+  let maxExit = 0;
+  for (const slug of targets) {
+    const res = await checkSkillEvals(slug, { root, timeoutMs, parentEnv: env });
+    results.push(res);
+    if (res.exitCode > maxExit) maxExit = res.exitCode;
+  }
+  if (json) {
+    console.log(JSON.stringify(targets.length === 1 && !all ? results[0] : { ok: maxExit === 0, checked: results.length, results }, null, 2));
+    return maxExit;
+  }
+  for (const r of results) {
+    for (const p of r.passed) io.out("ok " + r.skill + " " + p);
+    for (const f of r.findings) io.err(f.code + " " + r.skill + " (" + f.stage + "): " + f.message + (f.fix ? "\n" + f.code + " fix: " + f.fix : ""));
+    if (r.ok) io.out("CHECK: pass " + r.skill + " (" + r.passed.length + " checks, 0 API calls)");
+  }
+  return maxExit;
+}
+
+function offlineCheckKeys(argv: string[], env: Env): number {
+  let modelsRaw: string | undefined;
+  let tier: "1" | "2" | "all" | null = null;
+  let judge: string | null = null;
+  let includeUsersim = false;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--model" || a === "--models") modelsRaw = argv[++i];
+    else if (a.startsWith("--model=")) modelsRaw = a.slice("--model=".length);
+    else if (a.startsWith("--models=")) modelsRaw = a.slice("--models=".length);
+    else if (a === "--tier" || a.startsWith("--tier=")) {
+      const v = a.includes("=") ? a.slice("--tier=".length) : argv[++i];
+      if (v !== "1" && v !== "2" && v !== "all") return usage("check-keys --tier must be 1, 2, or all");
+      tier = v;
+    } else if (a === "--judge-model") judge = argv[++i] ?? null;
+    else if (a.startsWith("--judge-model=")) judge = a.slice("--judge-model=".length);
+    else if (a === "--usersim") includeUsersim = true;
+    else if (a === "--json") json = true;
+    else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
+    else return usage("unknown check-keys option " + a);
+  }
+  const resolved = resolveSubjectModels({ models: modelsRaw, tier: tier ?? (modelsRaw ? null : "1") });
+  if (!resolved.ok) {
+    if (json) console.log(JSON.stringify(resolved, null, 2));
+    else io.err(resolved.code + " " + resolved.message + "\n" + resolved.code + " fix: " + resolved.fix);
+    return 2;
+  }
+  const effectiveJudge = judge ?? defaultProductionJudgeFor(resolved.models);
+  if (effectiveJudge) {
+    const j = validateJudgeAssignment(resolved.models, effectiveJudge);
+    if (!j.ok) {
+      if (json) console.log(JSON.stringify(j, null, 2));
+      else io.err(j.code + " " + j.message + "\n" + j.code + " fix: " + j.fix);
+      return 2;
+    }
+  }
+  const check = checkRequiredEvalKeys(resolved.models, env, { judgeModel: effectiveJudge, includeUsersim });
+  if (json) console.log(JSON.stringify({ ...check, models: resolved.models, judge: effectiveJudge }, null, 2));
+  if (!check.ok) {
+    if (!json) io.err(check.code + " " + check.message + "\n" + check.code + " fix: " + check.fix);
+    return 2;
+  }
+  if (!json) io.out("ok keys present for " + resolved.models.join(", ") + " (required: " + check.required.join(", ") + ")");
+  return 0;
+}
+
+function offlineCache(argv: string[], env: Env): number {
+  const [sub, ...rest] = argv;
+  if (sub !== "purge") return usage("cache supports: gskills-eval cache purge [--cache-dir <dir>] [--json]");
+  let cacheDir: string | undefined;
+  let json = false;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === "--cache-dir") cacheDir = rest[++i];
+    else if (a.startsWith("--cache-dir=")) cacheDir = a.slice("--cache-dir=".length);
+    else if (a === "--json") json = true;
+    else return usage("unknown cache purge option " + a);
+  }
+  const dir = cacheDir ? resolve(cacheDir) : controlCacheDir(env);
+  const res = purgeControlCache(dir);
+  if (json) console.log(JSON.stringify({ ok: true, ...res }, null, 2));
+  else io.out("ok purged " + res.purged_files + " control-cache file(s) under " + res.cache_dir);
+  return 0;
+}
+
 export async function main(argv: string[], env: Env = process.env): Promise<number> {
   const [command, ...rest] = argv;
   let release = () => {};
   try {
-    if (["fetch", "build", "clean", "custody-clean"].includes(command ?? "")) release = lockState(env);
     if (!command || command === "--help" || command === "-h") return io.out(USAGE), 0;
+    if (command === "init") return offlineInit(rest);
+    if (command === "check") return await offlineCheck(rest, env);
+    if (command === "check-keys") return offlineCheckKeys(rest, env);
+    if (command === "cache") return offlineCache(rest, env);
+    if (["fetch", "build", "clean", "custody-clean"].includes(command ?? "")) release = lockState(env);
     if (command === "fetch") {
       const problems = fetchRunner(runnerDir(env), (l) => io.err(l));
       if (problems.length) return io.err("fail: " + problems.join("; ")), 1;

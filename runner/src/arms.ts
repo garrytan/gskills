@@ -40,8 +40,42 @@ export interface Loadout {
   seed: string;
 }
 
-export function loadoutFor(arm: ArmKind, o: { skill: string; host: Host; gbrain: string; gskills: string; seed: string; edited?: string | null; maskGbrain?: boolean; level?: number }): Loadout {
-  const base: Loadout = { schema_version: 1, arm, host: o.host, gbrain: o.gbrain, gskills: o.gskills, sets: ["default"], remove: [], mask: [], replace: null, told: null, level: o.level ?? 2, seed: o.seed };
+function normalizeSets(sets: readonly string[]): string[] {
+  const out = ["default"];
+  for (const s of sets) {
+    const t = s.trim();
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+/** Resolves the gskills set list needed to install skill (default plus its owning optional set from sets.json, if any). */
+export function setsForSkill(skill: string, repoDir = REPO, commit?: string | null): string[] {
+  let raw: string | null = null;
+  if (commit && /^[0-9a-f]{7,40}$/i.test(commit)) {
+    const shown = spawnSync("git", ["-C", repoDir, "show", commit + ":sets.json"], { encoding: "utf8", maxBuffer: 4 << 20 });
+    if (shown.status === 0 && shown.stdout.trim()) raw = shown.stdout;
+  }
+  if (raw === null) {
+    const file = join(repoDir, "sets.json");
+    if (existsSync(file)) raw = readFileSync(file, "utf8");
+  }
+  if (raw === null) return ["default"];
+  try {
+    const parsed = JSON.parse(raw) as { sets?: Record<string, { skills?: unknown }> };
+    const extra: string[] = [];
+    for (const [name, cfg] of Object.entries(parsed.sets ?? {})) {
+      if (name !== "default" && Array.isArray(cfg?.skills) && cfg.skills.includes(skill)) extra.push(name);
+    }
+    return normalizeSets(extra);
+  } catch {
+    return ["default"];
+  }
+}
+
+export function loadoutFor(arm: ArmKind, o: { skill: string; host: Host; gbrain: string; gskills: string; seed: string; edited?: string | null; maskGbrain?: boolean; level?: number; sets?: readonly string[]; repo?: string }): Loadout {
+  const sets = o.sets !== undefined ? normalizeSets(o.sets) : setsForSkill(o.skill, o.repo ?? REPO, o.gskills);
+  const base: Loadout = { schema_version: 1, arm, host: o.host, gbrain: o.gbrain, gskills: o.gskills, sets, remove: [], mask: [], replace: null, told: null, level: o.level ?? 2, seed: o.seed };
   const masked = !!o.edited || o.maskGbrain === true;
   if (arm === "untouched") return { ...base, gskills: null, sets: [] };
   if (arm === "full" && masked) return { ...base, mask: [o.skill] };
@@ -53,6 +87,37 @@ export function loadoutFor(arm: ArmKind, o: { skill: string; host: Host; gbrain:
     return { ...base, mask: [o.skill], replace: { skill: o.skill, dir: o.edited } };
   }
   return base;
+}
+
+/** Pre-send arm assertion: treatment arms must load the target skill and masked target-absent control must hold zero copies. */
+export function armMismatchProblems(
+  builds: Record<string, Pick<ArmBuild, "loadout" | "copies" | "skill">>,
+  names: Record<string, ArmKind>,
+  skill: string,
+): { code: "E_ARM_MISMATCH"; message: string; fix: string }[] {
+  const stops: { code: "E_ARM_MISMATCH"; message: string; fix: string }[] = [];
+  for (const [name, kind] of Object.entries(names)) {
+    const b = builds[name];
+    if (!b) continue;
+    if (kind === "full" || kind === "told" || kind === "edited") {
+      if (!b.skill || b.copies.length === 0) {
+        stops.push({
+          code: "E_ARM_MISMATCH",
+          message: "arm " + name + " (" + kind + ") holds no installed copy of " + skill + " (sets: " + (b.loadout.sets.join(", ") || "none") + ")",
+          fix: "Check sets.json and ensure runner/arms/build-home.sh passes --set for the owning optional set.",
+        });
+      }
+    } else if (kind === "target-absent") {
+      if (b.copies.length > 0 || b.skill !== null) {
+        stops.push({
+          code: "E_ARM_MISMATCH",
+          message: "control arm " + name + " (target-absent) still holds " + b.copies.length + " copy(s) of " + skill + ": " + b.copies.map((c) => "~/" + c.dir).join(", "),
+          fix: "Ensure REMOVE and MASK strip the target skill from both gskills and GBrain in runner/arms/build-home.sh.",
+        });
+      }
+    }
+  }
+  return stops;
 }
 
 export const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
@@ -209,7 +274,7 @@ export function build(loadout: Loadout, o: { state: string; hostImage: string; s
     if (tar.status !== 0) throw new Error("E_USAGE: git archive " + loadout.gskills + " failed: " + tar.stderr.trim());
   }
   log("building arm " + loadout.arm + " for " + loadout.host + " (" + key + ")");
-  const env = { GBRAIN_TAG: loadout.gbrain, HARNESS: HARNESS[loadout.host], GSKILLS: loadout.gskills ? "1" : "0", REMOVE: loadout.remove.join(" "), MASK: loadout.mask.join(" "), REPLACE: loadout.replace?.skill ?? "", TOLD: loadout.told ?? "", LEVEL: String(loadout.level) };
+  const env = { GBRAIN_TAG: loadout.gbrain, HARNESS: HARNESS[loadout.host], GSKILLS: loadout.gskills ? "1" : "0", SETS: loadout.sets.join(" "), TARGET_SKILL: o.skill, REMOVE: loadout.remove.join(" "), MASK: loadout.mask.join(" "), REPLACE: loadout.replace?.skill ?? "", TOLD: loadout.told ?? "", LEVEL: String(loadout.level) };
   const args = ["run", "--rm", "--user", uid, "-v", home + ":/home/agent", "-v", src + ":/src/gskills:ro", "-v", loadout.seed + ":/seed:ro", "-v", BUILDER + ":/build-home.sh:ro", "-v", MASKER + ":/mask-gbrain.mjs:ro", ...(loadout.replace ? ["-v", loadout.replace.dir + ":/replace:ro"] : []), ...Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]), o.hostImage, "sh", "/build-home.sh"];
   const built = run(docker, args);
   writeFileSync(join(dir, "build.log"), built.stdout + built.stderr);

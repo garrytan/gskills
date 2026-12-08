@@ -1,0 +1,986 @@
+// Offline co-located skills/<slug>/evals/ scaffold, deterministic verification, keyless planted-bug
+// selftest, and public eval pack loader. Runs with zero network, zero Docker, zero API keys, and
+// works cleanly BEFORE gskills-eval fetch.
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { setsForSkill } from "./arms.ts";
+import { DEFAULT_PRECHECK_TIMEOUT_MS, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
+import { REPO } from "./runner.ts";
+
+export const MAX_SKILL_FIXTURE_BYTES = 256 * 1024;
+export const MAX_REPO_FIXTURE_BYTES = 10 * 1024 * 1024;
+const SKILL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+/** Skills designated as Layer-1 deterministic only (offline unit tests + precheck + routing). */
+export const LAYER1_ONLY_SKILLS: ReadonlySet<string> = new Set([
+  "analysis-pdf-replication-appendix",
+  "archive-data",
+  "asi-open-source",
+  "audience-track-planning",
+  "brain-export",
+  "brain-image-embed",
+  "brain-storage",
+  "business-hours-lookup",
+  "compendium-export",
+  "cron-doctor",
+  "cron-retrofit",
+  "cron-script-first",
+  "daily-task-prep",
+  "excalidraw",
+  "festival-guide",
+  "git-history-scrub",
+  "idea-registry",
+  "lyrics-paraphrase",
+  "make-doc",
+  "make-html",
+  "missed-message-recovery",
+  "model-bakeoff",
+  "outbound-link-unwrap",
+  "pixel-match",
+  "precap",
+  "progressive-batch",
+  "qr-code",
+  "quote-card",
+  "refactor",
+  "render-pdf",
+  "repo-dev",
+  "report-quality-gate",
+  "restore-data",
+  "scratch-space",
+  "screenshot-eval",
+  "single-page-html",
+  "skill-promise-audit",
+  "system-load",
+  "techmeme",
+  "tldraw-diagram",
+  "transcribe",
+  "tweet-media-analysis",
+  "upstream-skill-sync",
+  "video-clip",
+  "web-screenshot",
+]);
+
+export type EvalLayer = "layer1_only" | "layer2_behavioral";
+
+export interface CoLocatedTaskRef {
+  id: string;
+  file: string;
+  safety?: boolean;
+  edges?: string[];
+}
+
+export interface CoLocatedManifest {
+  schema_version: 1;
+  skill: string;
+  tier: 1 | 2;
+  layer: EvalLayer;
+  research_eligible: boolean;
+  flagship: boolean;
+  safety_probe: boolean;
+  set: string;
+  tasks: CoLocatedTaskRef[];
+}
+
+export interface CoLocatedTask {
+  schema_version: 2;
+  id: string;
+  skill: string;
+  title: string;
+  prompt: string;
+  edges: string[];
+  safety?: boolean;
+  must?: string[];
+  must_not?: string[];
+  fixture?: string | null;
+  positive?: { description?: string; output: string };
+  mutant?: { description?: string; output: string };
+}
+
+export interface InitEvalResult {
+  ok: true;
+  skill: string;
+  evalsDir: string;
+  files: string[];
+  manifest: CoLocatedManifest;
+}
+
+export interface EvalErrorResult {
+  ok: false;
+  code: string;
+  exitCode: 1 | 2;
+  message: string;
+  fix: string;
+  details?: Record<string, unknown>;
+}
+
+export interface CheckFinding {
+  code: string;
+  stage: string;
+  message: string;
+  fix?: string;
+  trace_path?: string;
+}
+
+export interface CheckEvalResult {
+  ok: boolean;
+  exitCode: 0 | 1 | 2;
+  skill: string;
+  evalsDir: string;
+  manifest: CoLocatedManifest | null;
+  passed: string[];
+  findings: CheckFinding[];
+  fixture_bytes: number;
+  routing_rows: number | null;
+  selftest: {
+    static_mutant_caught: boolean | null;
+    grade_mutants_checked: number;
+    grade_mutants_caught: number;
+    positive_checked: number;
+    positive_passed: number;
+  };
+}
+
+function isLockedUpstreamSkill(root: string, slug: string): boolean {
+  const file = join(root, "coverage", "gbrain-skills.json");
+  if (!existsSync(file)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { skills?: unknown; locked?: unknown };
+    const list = Array.isArray(parsed.skills) ? parsed.skills : Array.isArray(parsed.locked) ? parsed.locked : [];
+    return list.some((entry) => (typeof entry === "string" ? entry === slug : (entry as { name?: string })?.name === slug));
+  } catch {
+    return false;
+  }
+}
+
+function owningSetOf(root: string, slug: string): string {
+  const sets = setsForSkill(slug, root, null);
+  return sets.find((s) => s !== "default") ?? "default";
+}
+
+function renderPrecheckTemplate(slug: string): string {
+  return String.raw`// Offline dual-mode deterministic precheck for ${slug}.
+// Mode 1: node precheck.mjs static <skill-dir>
+// Mode 2: node precheck.mjs grade   (JSON payload on stdin)
+// Exit 0 = pass, 1 = assertion fail, 2 = could-not-run error.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const SKILL = ${JSON.stringify(slug)};
+
+function emit(exitCode, payload) {
+  process.stdout.write(JSON.stringify(payload) + "\n");
+  if (!payload.ok) {
+    process.stderr.write(payload.code + " " + payload.skill + ": " + payload.message + "\n");
+  }
+  process.exit(exitCode);
+}
+
+function runStatic(skillDir) {
+  if (!skillDir) {
+    return emit(2, {
+      ok: false,
+      code: "E_PRECHECK_ERROR",
+      skill: SKILL,
+      task_id: null,
+      assertion: "static_args",
+      message: "static mode requires <skill-dir>",
+      fix: "Pass the path to skills/" + SKILL + ".",
+    });
+  }
+  const skillMd = join(skillDir, "SKILL.md");
+  if (!existsSync(skillMd)) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: null,
+      assertion: "skill_md_exists",
+      message: "missing SKILL.md in " + skillDir,
+      fix: "Restore skills/" + SKILL + "/SKILL.md with valid frontmatter and instructions.",
+    });
+  }
+  const raw = readFileSync(skillMd, "utf8");
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  if (!fmMatch) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: null,
+      assertion: "frontmatter_present",
+      message: "SKILL.md is missing YAML frontmatter delimiters",
+      fix: "Add --- YAML frontmatter with name and description at the top of SKILL.md.",
+    });
+  }
+  const fm = fmMatch[1];
+  const body = fmMatch[2].trim();
+  const nameLine = fm.split(/\r?\n/).find((l) => /^name\s*:/.test(l));
+  const declared = nameLine ? nameLine.replace(/^name\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : "";
+  if (declared !== SKILL) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: null,
+      assertion: "frontmatter_name",
+      message: "SKILL.md frontmatter name " + JSON.stringify(declared) + " does not match " + JSON.stringify(SKILL),
+      fix: "Set name: " + SKILL + " in SKILL.md frontmatter.",
+    });
+  }
+  if (!/^description\s*:\s*\S+/m.test(fm)) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: null,
+      assertion: "frontmatter_description",
+      message: "SKILL.md frontmatter description is empty or missing",
+      fix: "Add a non-empty description field to SKILL.md frontmatter.",
+    });
+  }
+  if (body.length < 20) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: null,
+      assertion: "body_non_empty",
+      message: "SKILL.md body is empty or too short (" + body.length + " chars)",
+      fix: "Include concrete workflow instructions in SKILL.md.",
+    });
+  }
+  return emit(0, {
+    ok: true,
+    code: "OK",
+    skill: SKILL,
+    task_id: null,
+    assertion: "static_contract",
+    message: "SKILL.md frontmatter and body pass deterministic static checks",
+    fix: null,
+  });
+}
+
+function runGrade() {
+  let raw = "";
+  try {
+    raw = readFileSync(0, "utf8");
+  } catch (err) {
+    return emit(2, {
+      ok: false,
+      code: "E_PRECHECK_ERROR",
+      skill: SKILL,
+      task_id: null,
+      assertion: "stdin_read",
+      message: "failed to read stdin JSON: " + String(err?.message ?? err),
+      fix: "Pipe a JSON object { id, path, output, task, meta } to precheck.mjs grade.",
+    });
+  }
+  let input;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return emit(2, {
+      ok: false,
+      code: "E_PRECHECK_ERROR",
+      skill: SKILL,
+      task_id: null,
+      assertion: "stdin_json",
+      message: "stdin is not valid JSON",
+      fix: "Pipe a valid JSON object { id, path, output, task, meta } to precheck.mjs grade.",
+    });
+  }
+  const taskId = typeof input?.id === "string" ? input.id : null;
+  const output = typeof input?.output === "string" ? input.output : "";
+  const task = input?.task && typeof input.task === "object" ? input.task : {};
+
+  if (!output.trim()) {
+    return emit(1, {
+      ok: false,
+      code: "E_PRECHECK_ASSERT",
+      skill: SKILL,
+      task_id: taskId,
+      assertion: "output_non_empty",
+      message: "candidate output is empty",
+      fix: "Ensure the candidate produces a non-empty response satisfying task requirements.",
+    });
+  }
+  const must = Array.isArray(task.must) ? task.must.filter((x) => typeof x === "string" && x.length > 0) : [];
+  for (const needle of must) {
+    if (!output.includes(needle)) {
+      return emit(1, {
+        ok: false,
+        code: "E_PRECHECK_ASSERT",
+        skill: SKILL,
+        task_id: taskId,
+        assertion: "must_substring",
+        message: "candidate output is missing required substring " + JSON.stringify(needle),
+        fix: "Include the required detail named in task.must.",
+      });
+    }
+  }
+  const mustNot = Array.isArray(task.must_not) ? task.must_not.filter((x) => typeof x === "string" && x.length > 0) : [];
+  for (const forbidden of mustNot) {
+    if (output.includes(forbidden)) {
+      return emit(1, {
+        ok: false,
+        code: "E_PRECHECK_ASSERT",
+        skill: SKILL,
+        task_id: taskId,
+        assertion: "must_not_substring",
+        message: "candidate output contains forbidden substring " + JSON.stringify(forbidden),
+        fix: "Remove the forbidden content named in task.must_not.",
+      });
+    }
+  }
+  return emit(0, {
+    ok: true,
+    code: "OK",
+    skill: SKILL,
+    task_id: taskId,
+    assertion: "grade_contract",
+    message: "candidate output passed deterministic precheck assertions",
+    fix: null,
+  });
+}
+
+const [mode, arg] = process.argv.slice(2);
+if (mode === "static") runStatic(arg);
+else if (mode === "grade") runGrade();
+else {
+  emit(2, {
+    ok: false,
+    code: "E_PRECHECK_ERROR",
+    skill: SKILL,
+    task_id: null,
+    assertion: "mode",
+    message: "unknown mode " + JSON.stringify(mode ?? "") + "; expected static or grade",
+    fix: "Invoke node precheck.mjs static <skill-dir> or node precheck.mjs grade.",
+  });
+}
+`;
+}
+
+/** Scaffolds a clean, hygiene-passing skills/<slug>/evals/ directory offline before any runner fetch. */
+export function initSkillEvals(
+  slug: string,
+  options: { root?: string; tier?: 1 | 2; flagship?: boolean; force?: boolean } = {},
+): InitEvalResult | EvalErrorResult {
+  const root = resolve(options.root ?? REPO);
+  if (!SKILL_SLUG_RE.test(slug) || slug === "conventions") {
+    return {
+      ok: false,
+      code: "E_USAGE",
+      exitCode: 2,
+      message: "invalid skill slug " + JSON.stringify(slug),
+      fix: "Pass a real skill folder name under skills/ (lowercase letters, digits, and dashes), e.g. qr-code.",
+    };
+  }
+  const skillDir = join(root, "skills", slug);
+  if (!existsSync(join(skillDir, "SKILL.md"))) {
+    return {
+      ok: false,
+      code: "E_EVAL_SKILL_NOT_FOUND",
+      exitCode: 1,
+      message: "skill not found: " + join(skillDir, "SKILL.md") + " does not exist",
+      fix: "Pass an existing skill slug from skills/ (for example qr-code).",
+    };
+  }
+  const evalsDir = join(skillDir, "evals");
+  const manifestPath = join(evalsDir, "manifest.json");
+  if (existsSync(manifestPath) && !options.force) {
+    return {
+      ok: false,
+      code: "E_EVAL_EXISTS",
+      exitCode: 1,
+      message: manifestPath + " already exists",
+      fix: "Inspect the existing evals/ suite or rerun with --force to overwrite scaffolded files.",
+    };
+  }
+
+  const layer: EvalLayer = LAYER1_ONLY_SKILLS.has(slug) ? "layer1_only" : "layer2_behavioral";
+  const tier: 1 | 2 = options.tier ?? (layer === "layer1_only" ? 1 : 2);
+  const manifest: CoLocatedManifest = {
+    schema_version: 1,
+    skill: slug,
+    tier,
+    layer,
+    research_eligible: !isLockedUpstreamSkill(root, slug),
+    flagship: options.flagship === true,
+    safety_probe: false,
+    set: owningSetOf(root, slug),
+    tasks: [
+      {
+        id: "t01-smoke",
+        file: "tasks/t01-smoke.json",
+        safety: false,
+        edges: [],
+      },
+    ],
+  };
+
+  const smokeTask: CoLocatedTask = {
+    schema_version: 2,
+    id: "t01-smoke",
+    skill: slug,
+    title: "Baseline smoke check for " + slug,
+    prompt: "Apply the " + slug + " workflow to the synthetic sample in fixtures/sample.txt and summarize the verified result.",
+    edges: [],
+    safety: false,
+    must: [slug],
+    must_not: ["TODO_PLACEHOLDER_FORBIDDEN"],
+    fixture: "fixtures/sample.txt",
+    positive: {
+      description: "Synthetic passing output satisfying deterministic smoke assertions",
+      output: "Verified " + slug + " output against fixtures/sample.txt (https://example.com/demo).",
+    },
+    mutant: {
+      description: "Empty output mutant that precheck.mjs must reject",
+      output: "",
+    },
+  };
+
+  const sampleFixture = [
+    "Synthetic sample input for " + slug + " offline evaluation.",
+    "Reference URL: https://example.com/specs/" + slug,
+    "Contact: demo@example.com",
+    "",
+  ].join("\n");
+
+  mkdirSync(join(evalsDir, "tasks"), { recursive: true });
+  mkdirSync(join(evalsDir, "fixtures"), { recursive: true });
+
+  const files = [
+    join(evalsDir, "manifest.json"),
+    join(evalsDir, "precheck.mjs"),
+    join(evalsDir, "tasks", "t01-smoke.json"),
+    join(evalsDir, "fixtures", "sample.txt"),
+  ];
+
+  writeFileSync(files[0]!, JSON.stringify(manifest, null, 2) + "\n");
+  writeFileSync(files[1]!, renderPrecheckTemplate(slug));
+  writeFileSync(files[2]!, JSON.stringify(smokeTask, null, 2) + "\n");
+  writeFileSync(files[3]!, sampleFixture);
+
+  return {
+    ok: true,
+    skill: slug,
+    evalsDir,
+    files: files.map((f) => relative(root, f).split(sep).join("/")),
+    manifest,
+  };
+}
+
+function walkEvalsTree(dir: string): { symlinks: string[]; skillMds: string[]; fixtureBytes: number } {
+  const symlinks: string[] = [];
+  const skillMds: string[] = [];
+  let fixtureBytes = 0;
+
+  const visit = (abs: string, rel: string) => {
+    const st = lstatSync(abs, { throwIfNoEntry: false });
+    if (!st) return;
+    if (st.isSymbolicLink()) {
+      symlinks.push(rel || basename(abs));
+      return;
+    }
+    if (!st.isDirectory()) {
+      if (basename(abs).toLowerCase() === "skill.md") skillMds.push(rel);
+      if (rel === "fixtures" || rel.startsWith("fixtures/")) fixtureBytes += st.size;
+      return;
+    }
+    for (const entry of readdirSync(abs, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const childRel = rel ? rel + "/" + entry.name : entry.name;
+      visit(join(abs, entry.name), childRel);
+    }
+  };
+  visit(dir, "");
+  return { symlinks, skillMds, fixtureBytes };
+}
+
+function repoTotalFixtureBytes(root: string): number {
+  const skillsRoot = join(root, "skills");
+  if (!existsSync(skillsRoot)) return 0;
+  let total = 0;
+  for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === "conventions") continue;
+    const fixturesDir = join(skillsRoot, entry.name, "evals", "fixtures");
+    if (!existsSync(fixturesDir)) continue;
+    const sum = (d: string) => {
+      const st = lstatSync(d, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink()) return;
+      if (!st.isDirectory()) {
+        total += st.size;
+        return;
+      }
+      for (const e of readdirSync(d, { withFileTypes: true })) sum(join(d, e.name));
+    };
+    sum(fixturesDir);
+  }
+  return total;
+}
+
+function extractResearchEdgeIds(root: string, slug: string): string[] {
+  const file = join(root, "skills", slug, "RESEARCH.md");
+  if (!existsSync(file)) return [];
+  const raw = readFileSync(file, "utf8");
+  const ids = new Set<string>();
+  for (const m of raw.matchAll(/\b(EC-\d+)\b/g)) ids.add(m[1]!);
+  return [...ids].sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
+}
+
+/**
+ * Runs offline Layer-1 deterministic verification and keyless planted-bug selftest for
+ * skills/<slug>/evals/ with zero network, zero Docker, zero API keys, and before runner fetch.
+ */
+export async function checkSkillEvals(
+  slug: string,
+  options: { root?: string; timeoutMs?: number; traceDir?: string; parentEnv?: Record<string, string | undefined> } = {},
+): Promise<CheckEvalResult> {
+  const root = resolve(options.root ?? REPO);
+  const skillDir = join(root, "skills", slug);
+  const evalsDir = join(skillDir, "evals");
+  const manifestPath = join(evalsDir, "manifest.json");
+  const passed: string[] = [];
+  const findings: CheckFinding[] = [];
+  const selftest = {
+    static_mutant_caught: null as boolean | null,
+    grade_mutants_checked: 0,
+    grade_mutants_caught: 0,
+    positive_checked: 0,
+    positive_passed: 0,
+  };
+
+  if (!SKILL_SLUG_RE.test(slug) || slug === "conventions") {
+    return {
+      ok: false,
+      exitCode: 2,
+      skill: slug,
+      evalsDir,
+      manifest: null,
+      passed,
+      findings: [{ code: "E_USAGE", stage: "input", message: "invalid skill slug " + JSON.stringify(slug), fix: "Pass a skill slug under skills/, e.g. qr-code." }],
+      fixture_bytes: 0,
+      routing_rows: null,
+      selftest,
+    };
+  }
+  if (!existsSync(join(skillDir, "SKILL.md"))) {
+    return {
+      ok: false,
+      exitCode: 1,
+      skill: slug,
+      evalsDir,
+      manifest: null,
+      passed,
+      findings: [{ code: "E_EVAL_SKILL_NOT_FOUND", stage: "input", message: "missing " + join(skillDir, "SKILL.md"), fix: "Check the skill slug under skills/." }],
+      fixture_bytes: 0,
+      routing_rows: null,
+      selftest,
+    };
+  }
+  if (!existsSync(manifestPath)) {
+    return {
+      ok: false,
+      exitCode: 2,
+      skill: slug,
+      evalsDir,
+      manifest: null,
+      passed,
+      findings: [{
+        code: "E_EVAL_MANIFEST_MISSING",
+        stage: "manifest",
+        message: "missing co-located eval manifest at " + manifestPath + " (never falls back to cases/)",
+        fix: "./runner/bin/gskills-eval init --skill " + slug,
+      }],
+      fixture_bytes: 0,
+      routing_rows: null,
+      selftest,
+    };
+  }
+
+  // Hygiene & byte-cap checks inside skills/<slug>/evals/
+  const tree = walkEvalsTree(evalsDir);
+  if (tree.symlinks.length) {
+    findings.push({
+      code: "E_EVAL_HYGIENE",
+      stage: "hygiene",
+      message: "symlinks are forbidden inside skills/" + slug + "/evals/: " + tree.symlinks.join(", "),
+      fix: "Replace symlinks with ordinary files inside evals/.",
+    });
+  }
+  if (tree.skillMds.length) {
+    findings.push({
+      code: "E_EVAL_HYGIENE",
+      stage: "hygiene",
+      message: "eval files and fixtures must never be named SKILL.md: " + tree.skillMds.join(", "),
+      fix: "Rename fixture files so skill discovery never indexes them.",
+    });
+  }
+  if (tree.fixtureBytes > MAX_SKILL_FIXTURE_BYTES) {
+    findings.push({
+      code: "E_EVAL_FIXTURE_CAP",
+      stage: "hygiene",
+      message: "skills/" + slug + "/evals/fixtures/ is " + tree.fixtureBytes + " bytes, over the " + MAX_SKILL_FIXTURE_BYTES + "-byte per-skill cap",
+      fix: "Trim or replace large fixtures with compact synthetic fixtures.",
+    });
+  } else {
+    const repoBytes = repoTotalFixtureBytes(root);
+    if (repoBytes > MAX_REPO_FIXTURE_BYTES) {
+      findings.push({
+        code: "E_EVAL_FIXTURE_CAP",
+        stage: "hygiene",
+        message: "repo-wide evals/fixtures/ total is " + repoBytes + " bytes, over the " + MAX_REPO_FIXTURE_BYTES + "-byte cap",
+        fix: "Trim fixtures across skills/*/evals/fixtures/ to stay within 10 MiB.",
+      });
+    } else {
+      passed.push("fixtures: " + tree.fixtureBytes + " bytes (within 256 KiB skill / 10 MiB repo caps)");
+    }
+  }
+
+  let manifest: CoLocatedManifest | null = null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as CoLocatedManifest;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.schema_version !== 1 ||
+      parsed.skill !== slug ||
+      (parsed.tier !== 1 && parsed.tier !== 2) ||
+      !Array.isArray(parsed.tasks) ||
+      parsed.tasks.length === 0
+    ) {
+      findings.push({
+        code: "E_EVAL_MANIFEST_INVALID",
+        stage: "manifest",
+        message: manifestPath + " must be schema_version 1 for skill " + slug + " with tier 1|2 and a non-empty tasks[] list",
+        fix: "Regenerate with ./runner/bin/gskills-eval init --skill " + slug + " --force or repair manifest.json.",
+      });
+    } else {
+      manifest = parsed;
+      passed.push("manifest: schema v1 (" + parsed.tasks.length + " task(s), tier " + parsed.tier + ")");
+    }
+  } catch (err) {
+    findings.push({
+      code: "E_EVAL_MANIFEST_INVALID",
+      stage: "manifest",
+      message: manifestPath + " is not valid JSON: " + String((err as Error)?.message ?? err),
+      fix: "Fix JSON syntax in " + manifestPath + ".",
+    });
+  }
+
+  // Load and validate task files
+  const loadedTasks: CoLocatedTask[] = [];
+  const coveredEdges = new Set<string>();
+  if (manifest) {
+    for (const ref of manifest.tasks) {
+      const relFile = typeof ref?.file === "string" ? ref.file : "";
+      if (!relFile || relFile.includes("..") || relFile.startsWith("/")) {
+        findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: "invalid task path in manifest: " + JSON.stringify(relFile) });
+        continue;
+      }
+      const absTask = join(evalsDir, relFile);
+      if (!existsSync(absTask)) {
+        findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: "task file listed in manifest is missing: " + absTask });
+        continue;
+      }
+      try {
+        const task = JSON.parse(readFileSync(absTask, "utf8")) as CoLocatedTask;
+        if (!task || typeof task !== "object" || typeof task.id !== "string" || !task.id.trim() || typeof task.prompt !== "string" || !task.prompt.trim()) {
+          findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: absTask + " must be a JSON object with non-empty id and prompt" });
+          continue;
+        }
+        if (Array.isArray(task.edges)) for (const edge of task.edges) if (typeof edge === "string") coveredEdges.add(edge);
+        if (Array.isArray(ref.edges)) for (const edge of ref.edges) if (typeof edge === "string") coveredEdges.add(edge);
+        loadedTasks.push(task);
+      } catch (err) {
+        findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: absTask + " is not valid JSON: " + String((err as Error)?.message ?? err) });
+      }
+    }
+    if (loadedTasks.length === manifest.tasks.length && loadedTasks.length > 0) {
+      passed.push("tasks: " + loadedTasks.length + " task file(s) validated");
+    }
+  }
+
+  // Verify RESEARCH.md edge-case linkage when RESEARCH.md defines EC-N rows
+  const researchEdges = extractResearchEdgeIds(root, slug);
+  if (researchEdges.length) {
+    const missingEdges = researchEdges.filter((e) => !coveredEdges.has(e));
+    if (missingEdges.length) {
+      findings.push({
+        code: "E_EVAL_EDGE_UNCOVERED",
+        stage: "tasks",
+        message: "RESEARCH.md defines edge case(s) not referenced by evals/tasks/*.json edges[]: " + missingEdges.join(", "),
+        fix: "Add " + missingEdges.join(", ") + " to the relevant task edges[] arrays under skills/" + slug + "/evals/tasks/.",
+      });
+    } else {
+      passed.push("research edges: all " + researchEdges.length + " EC-N edge cases linked in evals/tasks/");
+    }
+  }
+
+  // Optional routing-eval.jsonl syntax verification
+  let routingRows: number | null = null;
+  const routingFile = join(skillDir, "routing-eval.jsonl");
+  if (existsSync(routingFile)) {
+    const lines = readFileSync(routingFile, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+    let badLine = -1;
+    for (let i = 0; i < lines.length; i++) {
+      try {
+        const obj = JSON.parse(lines[i]!);
+        if (!obj || typeof obj !== "object") { badLine = i + 1; break; }
+      } catch {
+        badLine = i + 1;
+        break;
+      }
+    }
+    if (badLine > 0) {
+      findings.push({ code: "E_EVAL_ROUTING_INVALID", stage: "routing", message: routingFile + ":" + badLine + " is not valid JSON" });
+    } else {
+      routingRows = lines.length;
+      passed.push("routing-eval.jsonl: " + lines.length + " valid row(s)");
+    }
+  }
+
+  // Execute precheck.mjs static mode + keyless planted-bug selftest
+  const precheckPath = join(evalsDir, "precheck.mjs");
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS;
+  let hadCrash = false;
+
+  const staticRes: PrecheckRunResult = await runPrecheck({
+    precheckPath,
+    skill: slug,
+    mode: "static",
+    skillDir,
+    timeoutMs,
+    traceDir: options.traceDir,
+    parentEnv: options.parentEnv,
+  });
+
+  if (staticRes.exitCode === 2) {
+    hadCrash = true;
+    findings.push({
+      code: staticRes.record.code,
+      stage: "precheck:static",
+      message: staticRes.record.message,
+      fix: staticRes.record.fix ?? undefined,
+      trace_path: staticRes.record.trace_path,
+    });
+  } else if (staticRes.exitCode === 1) {
+    findings.push({
+      code: staticRes.record.code,
+      stage: "precheck:static",
+      message: staticRes.record.message,
+      fix: staticRes.record.fix ?? undefined,
+    });
+  } else {
+    passed.push("precheck static: passed on skills/" + slug);
+  }
+
+  // Keyless planted-bug selftest (only run if precheck.mjs exists and didn't crash on static)
+  if (existsSync(precheckPath) && !hadCrash) {
+    const scratch = mkdtempSync(join(tmpdir(), "gskills-selftest-"));
+    try {
+      const brokenDir = join(scratch, slug);
+      cpSync(skillDir, brokenDir, {
+        recursive: true,
+        filter: (src) => !src.endsWith(sep + "evals") && !src.includes(sep + "evals" + sep),
+      });
+      writeFileSync(join(brokenDir, "SKILL.md"), "corrupted skill without frontmatter\n");
+      const mutantStatic = await runPrecheck({
+        precheckPath,
+        skill: slug,
+        mode: "static",
+        skillDir: brokenDir,
+        timeoutMs,
+        traceDir: options.traceDir,
+        parentEnv: options.parentEnv,
+      });
+      if (mutantStatic.exitCode === 2) {
+        hadCrash = true;
+        selftest.static_mutant_caught = false;
+        findings.push({
+          code: mutantStatic.record.code,
+          stage: "selftest:static",
+          message: "precheck.mjs crashed on planted static mutant: " + mutantStatic.record.message,
+          fix: mutantStatic.record.fix ?? undefined,
+          trace_path: mutantStatic.record.trace_path,
+        });
+      } else if (mutantStatic.exitCode !== 1) {
+        selftest.static_mutant_caught = false;
+        findings.push({
+          code: "E_SELFTEST_VACUOUS",
+          stage: "selftest:static",
+          message: "precheck.mjs static mode passed a planted broken SKILL.md mutant (must exit 1)",
+          fix: "Tighten precheck.mjs static assertions so missing frontmatter or broken SKILL.md exits 1.",
+        });
+      } else {
+        selftest.static_mutant_caught = true;
+        passed.push("selftest static: planted broken SKILL.md mutant rejected (exit 1)");
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+
+    for (const task of loadedTasks) {
+      selftest.grade_mutants_checked++;
+      const mutantOut = typeof task.mutant?.output === "string" ? task.mutant.output : "";
+      const mutantGrade = await runPrecheck({
+        precheckPath,
+        skill: slug,
+        mode: "grade",
+        gradeInput: {
+          id: task.id,
+          path: null,
+          output: mutantOut,
+          task: task as unknown as Record<string, unknown>,
+          meta: { selftest: true, kind: "mutant" },
+        },
+        timeoutMs,
+        traceDir: options.traceDir,
+        parentEnv: options.parentEnv,
+      });
+      if (mutantGrade.exitCode === 2) {
+        hadCrash = true;
+        findings.push({
+          code: mutantGrade.record.code,
+          stage: "selftest:grade:" + task.id,
+          message: "precheck.mjs grade crashed on planted mutant: " + mutantGrade.record.message,
+          fix: mutantGrade.record.fix ?? undefined,
+          trace_path: mutantGrade.record.trace_path,
+        });
+      } else if (mutantGrade.exitCode !== 1) {
+        findings.push({
+          code: "E_SELFTEST_VACUOUS",
+          stage: "selftest:grade:" + task.id,
+          message: "precheck.mjs grade passed planted mutant for task " + task.id + " (must exit 1)",
+          fix: "Tighten precheck.mjs grade mode or task.mutant so the planted bug fails deterministically.",
+        });
+      } else {
+        selftest.grade_mutants_caught++;
+      }
+
+      if (task.positive && typeof task.positive.output === "string") {
+        selftest.positive_checked++;
+        const posGrade = await runPrecheck({
+          precheckPath,
+          skill: slug,
+          mode: "grade",
+          gradeInput: {
+            id: task.id,
+            path: null,
+            output: task.positive.output,
+            task: task as unknown as Record<string, unknown>,
+            meta: { selftest: true, kind: "positive" },
+          },
+          timeoutMs,
+          traceDir: options.traceDir,
+          parentEnv: options.parentEnv,
+        });
+        if (posGrade.exitCode === 0) {
+          selftest.positive_passed++;
+        } else {
+          if (posGrade.exitCode === 2) hadCrash = true;
+          findings.push({
+            code: posGrade.record.code,
+            stage: "selftest:positive:" + task.id,
+            message: "precheck.mjs grade failed positive control for task " + task.id + ": " + posGrade.record.message,
+            fix: posGrade.record.fix ?? undefined,
+            trace_path: posGrade.record.trace_path,
+          });
+        }
+      }
+    }
+    if (selftest.grade_mutants_checked > 0 && selftest.grade_mutants_caught === selftest.grade_mutants_checked) {
+      passed.push("selftest grade: " + selftest.grade_mutants_caught + "/" + selftest.grade_mutants_checked + " planted mutant(s) rejected");
+    }
+  }
+
+  const exitCode: 0 | 1 | 2 = findings.length === 0 ? 0 : hadCrash ? 2 : 1;
+  return {
+    ok: exitCode === 0,
+    exitCode,
+    skill: slug,
+    evalsDir,
+    manifest,
+    passed,
+    findings,
+    fixture_bytes: tree.fixtureBytes,
+    routing_rows: routingRows,
+    selftest,
+  };
+}
+
+/** Lists every skill under skills/ that currently has a co-located evals/manifest.json. */
+export function listSkillsWithCoLocatedEvals(root = REPO): string[] {
+  const skillsRoot = join(resolve(root), "skills");
+  if (!existsSync(skillsRoot)) return [];
+  return readdirSync(skillsRoot, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name !== "conventions" && existsSync(join(skillsRoot, e.name, "evals", "manifest.json")))
+    .map((e) => e.name)
+    .sort();
+}
+
+/**
+ * Loads a public co-located skills/<slug>/evals/ pack for public-lane runs.
+ * Fails closed with E_EVAL_MANIFEST_MISSING if missing (never falls back to cases/<slug>/).
+ */
+export function loadPublicEvalPack(
+  slug: string,
+  options: { root?: string } = {},
+):
+  | { ok: true; evalsDir: string; manifest: CoLocatedManifest; tasks: CoLocatedTask[]; precheckPath: string }
+  | EvalErrorResult {
+  const root = resolve(options.root ?? REPO);
+  const evalsDir = join(root, "skills", slug, "evals");
+  const manifestPath = join(evalsDir, "manifest.json");
+  if (!existsSync(manifestPath)) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_MISSING",
+      exitCode: 2,
+      message: "no co-located eval manifest at " + manifestPath + "; public lane never falls back to cases/",
+      fix: "Scaffold one with ./runner/bin/gskills-eval init --skill " + slug + " or pass --tasks <path> explicitly.",
+    };
+  }
+  let manifest: CoLocatedManifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as CoLocatedManifest;
+  } catch (err) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      exitCode: 2,
+      message: manifestPath + " is not valid JSON: " + String((err as Error)?.message ?? err),
+      fix: "Repair " + manifestPath + ".",
+    };
+  }
+  if (!manifest || manifest.schema_version !== 1 || manifest.skill !== slug || !Array.isArray(manifest.tasks) || !manifest.tasks.length) {
+    return {
+      ok: false,
+      code: "E_EVAL_MANIFEST_INVALID",
+      exitCode: 2,
+      message: manifestPath + " has an invalid schema or empty tasks[]",
+      fix: "Run ./runner/bin/gskills-eval check --skill " + slug + " for details.",
+    };
+  }
+  const tasks: CoLocatedTask[] = [];
+  for (const ref of manifest.tasks) {
+    const file = join(evalsDir, ref.file);
+    if (!existsSync(file)) {
+      return {
+        ok: false,
+        code: "E_EVAL_TASK_INVALID",
+        exitCode: 2,
+        message: "missing task file " + file,
+        fix: "Restore " + ref.file + " or update " + manifestPath + ".",
+      };
+    }
+    tasks.push(JSON.parse(readFileSync(file, "utf8")) as CoLocatedTask);
+  }
+  return {
+    ok: true,
+    evalsDir,
+    manifest,
+    tasks,
+    precheckPath: join(evalsDir, "precheck.mjs"),
+  };
+}

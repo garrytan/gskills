@@ -1,0 +1,161 @@
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { main, normalizeRunnerModelFlags, splitArgs } from "../../runner/src/cli.ts";
+import {
+  ALL_SUBJECT_MODELS,
+  CALIBRATION_JUDGE_POOL,
+  NEON_DEFAULT_OUTPUT_CAPS,
+  PRODUCTION_JUDGES,
+  TIER1_MODELS,
+  TIER2_MODELS,
+  calibrationJudgesFor,
+  canonicalModelId,
+  checkRequiredEvalKeys,
+  defaultProductionJudgeFor,
+  isRetiredModel,
+  modelFamily,
+  readGskillsPolicy,
+  requiredProviderKeys,
+  resolveSubjectModels,
+  validateJudgeAssignment,
+} from "../../runner/src/policy.ts";
+import {
+  RUNNER_MODEL_PRICING,
+  estimateSessionCostUsd,
+  priceForModel,
+} from "../../runner/src/pricing.ts";
+import { HERE } from "../../runner/src/runner.ts";
+
+const git = () => "0".repeat(40);
+
+describe("two-tier zero-sol policy and cross-family judges", () => {
+  test("runner/policy.json seats the exact 2-tier 6-model + particle-1 roster with zero gpt-6.2-sol", () => {
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    expect(TIER1_MODELS).toEqual([
+      "claude-opus-5-5",
+      "google/gemini-4-carbon",
+      "google/gemini-4-neon",
+      "particle-ai/particle-1",
+    ]);
+    expect(TIER2_MODELS).toEqual(["claude-fable-5-2", "gpt-6.2-astra"]);
+    expect(ALL_SUBJECT_MODELS).toEqual([...TIER1_MODELS, ...TIER2_MODELS]);
+
+    for (const id of ALL_SUBJECT_MODELS) {
+      expect(policy.models[id]?.roles).toContain("subject");
+      expect(policy.models[id]?.refused_because).toBeUndefined();
+    }
+    expect(policy.models["claude-fable-5-2"]?.smoke_only).toBeUndefined();
+    expect(policy.models["gpt-6.2-sol"]?.refused_because).toBeTruthy();
+    expect(policy.models["gpt-6.1-sol"]).toBeUndefined();
+    expect(NEON_DEFAULT_OUTPUT_CAPS).toEqual({ max_output_tokens: 28672, session_output_cap: 80000 });
+  });
+
+  test("retired models are rejected everywhere (resolveSubjectModels, normalizeRunnerModelFlags, splitArgs)", () => {
+    for (const retired of ["gpt-6.2-sol", "openai/gpt-6.2-sol", "gpt-6.1-sol"]) {
+      expect(isRetiredModel(retired)).toBe(true);
+      const r = resolveSubjectModels({ models: retired });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.code).toBe("E_MODEL_POLICY");
+
+      const n = normalizeRunnerModelFlags(["--model", retired]);
+      expect(n.ok).toBe(false);
+      if (!n.ok) expect(n.code).toBe("E_MODEL_POLICY");
+
+      const s = splitArgs(["--skill", "qr-code", "--host", "claude", "--models", retired], git);
+      expect(typeof s).toBe("string");
+      expect(s as string).toContain("E_MODEL_POLICY");
+    }
+  });
+
+  test("tier resolution expands --tier 1, --tier 2, and --tier all, and rejects --lane", () => {
+    expect(resolveSubjectModels({ tier: "1" })).toEqual({ ok: true, models: [...TIER1_MODELS] });
+    expect(resolveSubjectModels({ tier: "2" })).toEqual({ ok: true, models: [...TIER2_MODELS] });
+    expect(resolveSubjectModels({ tier: "all" })).toEqual({ ok: true, models: [...ALL_SUBJECT_MODELS] });
+
+    const s1 = splitArgs(["--skill", "qr-code", "--host", "claude", "--tier", "1"], git);
+    expect(typeof s1).toBe("object");
+    if (typeof s1 !== "string") {
+      expect(s1.rest).toContain("--model");
+      expect(s1.rest).toContain(TIER1_MODELS.join(","));
+    }
+
+    const lane = splitArgs(["--skill", "qr-code", "--host", "claude", "--lane", "custody"], git);
+    expect(typeof lane).toBe("string");
+    expect(lane as string).toContain("--custody");
+  });
+
+  test("production judges are strictly non-Google and cross-family; calibration prefers Grok + Muse Spark ahead of DeepSeek", () => {
+    expect(PRODUCTION_JUDGES).toEqual(["claude-opus-5-5", "gpt-6.2-astra"]);
+    expect(CALIBRATION_JUDGE_POOL).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(canonicalModelId("xai/grok-4.7")).toBe("x-ai/grok-4.7");
+    expect(canonicalModelId("openai/gpt-6.2-astra")).toBe("gpt-6.2-astra");
+
+    for (const gJudge of ["google/gemini-4-carbon", "google/gemini-4-neon"]) {
+      const check = validateJudgeAssignment(["claude-opus-5-5"], gJudge);
+      expect(check.ok).toBe(false);
+      if (!check.ok) expect(check.code).toBe("E_JUDGE_POLICY");
+    }
+
+    const selfAnthropic = validateJudgeAssignment(["claude-opus-5-5"], "claude-opus-5-5");
+    expect(selfAnthropic.ok).toBe(false);
+    if (!selfAnthropic.ok) expect(selfAnthropic.code).toBe("E_JUDGE_POLICY");
+
+    const selfOpenAI = validateJudgeAssignment(["gpt-6.2-astra"], "gpt-6.2-astra");
+    expect(selfOpenAI.ok).toBe(false);
+    if (!selfOpenAI.ok) expect(selfOpenAI.code).toBe("E_JUDGE_POLICY");
+
+    expect(validateJudgeAssignment(["google/gemini-4-carbon", "google/gemini-4-neon", "particle-ai/particle-1"], "claude-opus-5-5")).toEqual({
+      ok: true,
+      judge: "claude-opus-5-5",
+    });
+    expect(validateJudgeAssignment(["claude-opus-5-5", "claude-fable-5-2"], "gpt-6.2-astra")).toEqual({
+      ok: true,
+      judge: "gpt-6.2-astra",
+    });
+    expect(defaultProductionJudgeFor(["google/gemini-4-carbon"])).toBe("claude-opus-5-5");
+    expect(defaultProductionJudgeFor(["claude-opus-5-5"])).toBe("gpt-6.2-astra");
+
+    const forCarbon = calibrationJudgesFor("google/gemini-4-carbon");
+    expect(forCarbon).toEqual(["claude-opus-5-5", "gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3"]);
+    expect(forCarbon.every((m) => modelFamily(m) !== "google")).toBe(true);
+
+    const forOpus = calibrationJudgesFor("claude-opus-5-5");
+    expect(forOpus).toEqual(["gpt-6.2-astra", "x-ai/grok-4.7", "meta/muse-spark-1.3", "deepseek/deepseek-v4-pro"]);
+    expect(forOpus.every((m) => modelFamily(m) !== "anthropic")).toBe(true);
+    expect(forOpus.indexOf("x-ai/grok-4.7")).toBeLessThan(forOpus.indexOf("deepseek/deepseek-v4-pro"));
+    expect(forOpus.indexOf("meta/muse-spark-1.3")).toBeLessThan(forOpus.indexOf("deepseek/deepseek-v4-pro"));
+  });
+
+  test("live pricing table reflects 2026-12-08 OpenRouter & direct rates and estimates token cost accurately", () => {
+    expect(priceForModel("particle-ai/particle-1")).toMatchObject({ input: 0.07, output: 0.5, cache_read: 0.03, verified_on: "2026-12-08" });
+    expect(priceForModel("google/gemini-4-carbon")).toMatchObject({ input: 4.0, output: 20.0, cache_read: 0.2 });
+    expect(priceForModel("google/gemini-4-neon")).toMatchObject({ input: 3.0, output: 15.0, cache_read: 0.15 });
+    expect(priceForModel("xai/grok-4.7")).toEqual(RUNNER_MODEL_PRICING["x-ai/grok-4.7"]);
+
+    expect(estimateSessionCostUsd("particle-ai/particle-1", { freshInput: 1_000_000, cachedInput: 1_000_000, output: 1_000_000 })).toBeCloseTo(0.6, 6);
+    expect(estimateSessionCostUsd("unknown-model", { freshInput: 1000, output: 1000 })).toBeNull();
+  });
+
+  test("check-keys fails closed with E_EVAL_KEYS_MISSING when required env vars are absent and passes when present", async () => {
+    const reqTier1 = requiredProviderKeys(TIER1_MODELS, { judgeModel: "gpt-6.2-astra" });
+    expect(reqTier1).toEqual(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]);
+
+    const missing = checkRequiredEvalKeys(TIER1_MODELS, {}, { judgeModel: "gpt-6.2-astra" });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) {
+      expect(missing.code).toBe("E_EVAL_KEYS_MISSING");
+      expect(missing.missing).toEqual(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]);
+    }
+
+    const emptyExit = await main(["check-keys", "--tier", "1"], {});
+    expect(emptyExit).toBe(2);
+
+    const syntheticEnv = {
+      ANTHROPIC_API_KEY: "test-placeholder-a",
+      OPENAI_API_KEY: "test-placeholder-o",
+      OPENROUTER_API_KEY: "test-placeholder-r",
+    };
+    const okExit = await main(["check-keys", "--tier", "1"], syntheticEnv);
+    expect(okExit).toBe(0);
+  });
+});
