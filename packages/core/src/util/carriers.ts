@@ -1,7 +1,8 @@
 import { codexInventory } from './codex-inventory.js';
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
-import { readFile, stat } from 'node:fs/promises';
+import { access, constants, readFile, stat } from 'node:fs/promises';
+import yaml from 'js-yaml';
 import { gbrainStateRoot, gskillsStateRoot, type HostRuntimeData, type HostAdapters } from '../host.js';
 import {
   dispatcherScript,
@@ -17,7 +18,47 @@ export const LANE_PAYLOAD_CHARS_MAX = 10_000;
 const CONFIG_CAP_BYTES = 1024 * 1024;
 export async function readJsonFile(path: string, cap = CONFIG_CAP_BYTES): Promise<unknown> {
   if ((await stat(path)).size > cap) throw new Error('too large');
-  return JSON.parse(await readFile(path, 'utf8'));
+  return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+}
+
+const HERMES_TRUTHY = new Set(['1', 'true', 'yes', 'on']);
+const HERMES_SCRIPT_EXTS = ['.sh', '.bash', '.zsh', '.fish', '.py', '.pyw', '.rb', '.pl', '.lua', '.js', '.mjs', '.cjs', '.ts'];
+
+function isTruthyEnv(v: string | undefined): boolean {
+  return typeof v === 'string' && HERMES_TRUTHY.has(v.trim().toLowerCase());
+}
+
+function expandTilde(p: string, env: NodeJS.ProcessEnv): string {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  if (p === '~') return home;
+  if (p.startsWith('~/') || p.startsWith('~\\')) return join(home, p.slice(2));
+  return p;
+}
+
+/** Match Hermes agent/shell_hooks.py:script_is_executable() semantics. */
+async function hermesScriptRunnable(command: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const words = shellWords(command);
+  if (!words || words.length === 0) return false;
+  const first = words[0]!;
+  const script =
+    words.find((p) => HERMES_SCRIPT_EXTS.some((ext) => p.toLowerCase().endsWith(ext))) ??
+    words.find((p) => p.includes('/') || p.startsWith('~')) ??
+    first;
+  const expanded = expandTilde(script, env);
+  try {
+    const st = await stat(expanded);
+    if (!st.isFile()) return false;
+    await access(expanded, first === script ? constants.X_OK : constants.R_OK);
+    if (first !== script && (first.includes('/') || first.startsWith('~'))) {
+      const firstExp = expandTilde(first, env);
+      const fst = await stat(firstExp);
+      if (!fst.isFile()) return false;
+      await access(firstExp, constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -57,15 +98,57 @@ export async function scanRouterCarriers(
         continue;
       }
     }
+  } else if (harness === 'hermes' && event === 'user-prompt') {
+    if (!isTruthyEnv(env.HERMES_SAFE_MODE) && runtime.paths.hermesConfigFile) {
+      try {
+        const st = await stat(runtime.paths.hermesConfigFile);
+        if (st.isFile() && st.size <= CONFIG_CAP_BYTES) {
+          const doc = yaml.load((await readFile(runtime.paths.hermesConfigFile, 'utf8')).replace(/^\uFEFF/, '')) as Record<string, unknown> | null;
+          const rawAuto = doc?.hooks_auto_accept;
+          const autoAccept =
+            isTruthyEnv(env.HERMES_ACCEPT_HOOKS) ||
+            rawAuto === true ||
+            (typeof rawAuto === 'string' && HERMES_TRUTHY.has(rawAuto.trim().toLowerCase()));
+          const approvedCommands = new Set<string>();
+          if (!autoAccept && runtime.paths.hermesAllowlistFile) {
+            try {
+              const al = (await readJsonFile(runtime.paths.hermesAllowlistFile)) as { approvals?: unknown[] };
+              if (Array.isArray(al?.approvals)) {
+                for (const item of al.approvals) {
+                  if (item && typeof item === 'object' && (item as Record<string, unknown>).event === 'pre_llm_call' && typeof (item as Record<string, unknown>).command === 'string') {
+                    approvedCommands.add((item as Record<string, unknown>).command as string);
+                  }
+                }
+              }
+            } catch { /* absent or unreadable allowlist means nothing approved */ }
+          }
+          const preLlm = (doc?.hooks as Record<string, unknown> | undefined)?.pre_llm_call;
+          if (Array.isArray(preLlm)) {
+            for (const rawEntry of preLlm) {
+              if (!rawEntry || typeof rawEntry !== 'object') continue;
+              const cmd = (rawEntry as Record<string, unknown>).command;
+              if (typeof cmd !== 'string') continue;
+              const isApproved = autoAccept || approvedCommands.has(cmd);
+              if (!isApproved) continue;
+              if (!(await hermesScriptRunnable(cmd, env))) continue;
+              entries.push(rawEntry as { command?: unknown; _gskills?: unknown; _gbrain?: unknown });
+            }
+          }
+        }
+      } catch { /* unreadable Hermes config yields no active carrier */ }
+    }
   }
   const parsed = entries.flatMap((entry) => {
     if (typeof entry.command !== 'string') return [];
     const words = shellWords(entry.command) ?? [];
-    const dispatcher = dispatcherScript(words, event === 'user-prompt' ? 'user-prompt' : 'session-start', harness);
-    if (!dispatcher && !(harness === 'codex' ? isSkillResolverCommand(entry.command) : isSkillResolverEntry(entry)))
+    const dispatcher =
+      harness === 'hermes'
+        ? (dispatcherScript(words, 'pre-llm-call', 'hermes') ?? dispatcherScript(words, 'user-prompt', 'hermes'))
+        : dispatcherScript(words, event === 'user-prompt' ? 'user-prompt' : 'session-start', harness);
+    if (!dispatcher && !((harness === 'codex' || harness === 'hermes') ? isSkillResolverCommand(entry.command) : isSkillResolverEntry(entry)))
       return [];
     const vars: Record<string, string> = {};
-    for (let i = words[0] === 'env' ? 1 : 0; i < words.length; i++) {
+    for (let i = /(?:^|[\\/])env$/.test(words[0] ?? '') ? 1 : 0; i < words.length; i++) {
       const match = /^([A-Z_][A-Z0-9_]*)=([\s\S]*)$/.exec(words[i]);
       if (!match) break;
       vars[match[1]] = match[2];

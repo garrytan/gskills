@@ -4,6 +4,7 @@
 // renders pins on Claude Code and Codex itself.
 import fs from 'node:fs';
 import path from 'node:path';
+import { LOAD_LINES } from '../lib/core/resolver.js';
 
 export const PIN_BLOCK_TOKEN_CAP = 600;
 export const estimateTokens = (s) => Math.ceil(s.length / 4);
@@ -11,9 +12,7 @@ const quoted = (s) => JSON.stringify(String(s));
 const SAFE_UTC_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z)?$/;
 
 export function loadLine(harness) {
-  return harness === 'codex'
-    ? 'To use one, open the SKILL.md at its path and follow it.'
-    : 'To use one, load it with the Skill tool (by its id) before acting.';
+  return LOAD_LINES[harness] ?? LOAD_LINES['claude-code'];
 }
 
 function skillLine(s) {

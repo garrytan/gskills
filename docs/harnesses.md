@@ -8,6 +8,7 @@ gskills installs into four terminal coding harnesses—**Claude Code** (`claude-
 |---|---|---|---|---|---|
 | **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`) | Yes (`~/.claude/settings.json`) | Intact inside plugin bundle |
 | **Codex** | `--harness codex` | Level 0–3 (default 2) | Hook-routed resolver (`~/.codex/hooks.json` -> `~/.gskills/skills`) | Yes (approve via Codex `/hooks`) | Intact inside `~/.gskills/lib` |
+| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml` (or GBrain split ownership) | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
 | **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user` | No native Muse hooks in v1 | Intact inside plugin bundle |
 
@@ -137,6 +138,7 @@ node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <fil
 ## Related docs
 
 - [Use gskills with any agent](../README.md#use-gskills-with-any-agent) — quick setup for [OpenClaw](../README.md#openclaw), [QM](../README.md#qm), [any other Agent Skills harness](../README.md#any-other-agent), and [`@gskills/core`](../packages/core/README.md)
+- [Hermes Agent](hermes.md) — native Hermes installer, profile targeting, GBrain split ownership, and managed `--config-plan`
 - [Install and upgrade](install.md) — per-harness install details, upgrades, and conflict checks
 - [Levels](levels.md) — Level 0 vs. Levels 1–3 behavior
 - [Troubleshooting](troubleshooting.md) — Grok update behavior, Muse cold launcher, and Muse 32 KB compaction fixes

@@ -227,6 +227,7 @@ export async function gcSessionsAsync(home: string, now: number = Date.now(), bo
     const p = join(dir, name);
     try {
       if (!(await idle(p))) continue;
+
       if (!name.endsWith('.json')) { await unlink(p); removed++; continue; }
       const lease = await tryAcquireLeaseAsync(`${p}.lock`, { purpose: 'session-gc', leaseMs: 2000 });
       if (!lease) continue;
@@ -254,3 +255,128 @@ export function scheduleSessionGc(home: string, bound?: GcBound): void {
 
 /** Resolves once the GC passes started so far have finished (tests, and the hook lane before it exits). */
 export const sessionGcSettled = async (): Promise<void> => { await gcPass; };
+
+export const HERMES_PIN_EPOCH_MAX = 64;
+const HERMES_PIN_EPOCHS_FILE = 'hermes-pin-epochs.json';
+const HERMES_PIN_EPOCHS_CAP_BYTES = 64 * 1024;
+
+export interface HermesPinEpochEntry {
+  historyCount: number;
+  updatedAt: number;
+}
+
+interface HermesPinEpochStore {
+  v: 1;
+  sessions: Record<string, HermesPinEpochEntry>;
+}
+
+export interface HermesPinEpochDecision {
+  deliver: boolean;
+  reason: 'first_turn' | 'unseen_session' | 'history_shrank' | 'repeat';
+  commit: () => Promise<boolean>;
+}
+
+const pinEpochsPath = (home: string) => join(sessionsDir(home), HERMES_PIN_EPOCHS_FILE);
+
+function readPinEpochStoreSync(file: string): HermesPinEpochStore {
+  try {
+    if (statSync(file).size > HERMES_PIN_EPOCHS_CAP_BYTES) return { v: 1, sessions: {} };
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<HermesPinEpochStore>;
+    if (raw?.v !== 1 || !raw.sessions || typeof raw.sessions !== 'object' || Array.isArray(raw.sessions)) {
+      return { v: 1, sessions: {} };
+    }
+    const clean: Record<string, HermesPinEpochEntry> = {};
+    for (const [k, v] of Object.entries(raw.sessions)) {
+      if (v && typeof v === 'object' && Number.isSafeInteger(v.historyCount) && v.historyCount >= 0 && typeof v.updatedAt === 'number') {
+        clean[k] = { historyCount: v.historyCount, updatedAt: v.updatedAt };
+      }
+    }
+    return { v: 1, sessions: clean };
+  } catch {
+    return { v: 1, sessions: {} };
+  }
+}
+
+function pruneLru(sessions: Record<string, HermesPinEpochEntry>, maxEntries: number): Record<string, HermesPinEpochEntry> {
+  const entries = Object.entries(sessions);
+  if (entries.length <= maxEntries) return sessions;
+  entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  return Object.fromEntries(entries.slice(0, maxEntries));
+}
+
+/**
+ * Multi-session bounded LRU compression-epoch tracker for standalone Hermes <pinned_skills> delivery.
+ * Delivers pins strictly once per compression epoch per session_id (first turn, unseen session, or history shrank)
+ * so concurrent gateway sessions never clobber each other and long sessions stay O(1) pinned tokens per epoch.
+ */
+export async function shouldDeliverHermesPins(
+  home: string,
+  sessionId: string | undefined,
+  opts: { isFirstTurn?: boolean; historyCount?: number; maxEntries?: number; nowMs?: number } = {},
+): Promise<HermesPinEpochDecision> {
+  const historyCount = Number.isSafeInteger(opts.historyCount) && (opts.historyCount as number) >= 0 ? (opts.historyCount as number) : 0;
+  const maxEntries = opts.maxEntries ?? HERMES_PIN_EPOCH_MAX;
+  const nowMs = opts.nowMs ?? Date.now();
+  if (!sessionId || !sessionId.trim()) {
+    return { deliver: true, reason: 'first_turn', commit: async () => true };
+  }
+  const key = sessionId.trim().slice(0, 256);
+  const file = pinEpochsPath(home);
+  const store = readPinEpochStoreSync(file);
+  const prev = store.sessions[key];
+
+  let deliver = false;
+  let reason: HermesPinEpochDecision['reason'] = 'repeat';
+  if (opts.isFirstTurn === true) {
+    deliver = true;
+    reason = 'first_turn';
+  } else if (!prev) {
+    deliver = true;
+    reason = 'unseen_session';
+  } else if (historyCount < prev.historyCount) {
+    deliver = true;
+    reason = 'history_shrank';
+  }
+
+  const commit = async (): Promise<boolean> => {
+    const dir = sessionsDir(home);
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      let lease = null;
+      for (let attempt = 0; attempt < 4 && !lease; attempt++) {
+        lease = await tryAcquireLeaseAsync(`${file}.lock`, { purpose: 'hermes-pin-epoch', leaseMs: 2000 });
+        if (!lease && attempt < 3) await new Promise((r) => setTimeout(r, 2 ** attempt * 2));
+      }
+      if (!lease) return false;
+      try {
+        const latest = readPinEpochStoreSync(file);
+        const existing = latest.sessions[key];
+        const nextCount = deliver ? historyCount : Math.max(existing?.historyCount ?? 0, historyCount);
+        latest.sessions[key] = { historyCount: nextCount, updatedAt: nowMs };
+        latest.sessions = pruneLru(latest.sessions, maxEntries);
+        const tmp = join(dir, `.${HERMES_PIN_EPOCHS_FILE}.tmp-${randomBytes(6).toString('hex')}`);
+        const fh = await open(tmp, 'wx', 0o600);
+        try {
+          await fh.writeFile(JSON.stringify(latest) + '\n');
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
+        try {
+          await rename(tmp, file);
+        } catch (e) {
+          await unlink(tmp).catch(() => {});
+          throw e;
+        }
+        return true;
+      } finally {
+        await releaseLeaseAsync(lease);
+      }
+    } catch {
+      return false;
+    }
+  };
+
+  return { deliver, reason, commit };
+}
+

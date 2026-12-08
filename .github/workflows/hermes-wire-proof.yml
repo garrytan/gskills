@@ -1,0 +1,185 @@
+name: hermes wire proof
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly non-blocking upstream drift check against Hermes Agent main
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-wire-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HERMES_COMMIT: f97608f178d1ffeca59860195ab7da295f7c8e5f
+  HERMES_VERSION: 2026.9.24
+  GBRAIN_COMMIT: 1c9e31a3419ba9e079527001a15e5fc4fb027b00
+  GBRAIN_VERSION: 0.60.781.0
+
+jobs:
+  hermes-wire-proof:
+    name: hermes wire proof (pinned v2026.9.24 + GBrain v0.60.781.0)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Restore cached Hermes Agent venv
+        id: hermes-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/gskills-hermes
+            ~/.local/share/uv/python
+          key: hermes-${{ runner.os }}-${{ runner.arch }}-${{ env.HERMES_COMMIT }}-py312
+
+      - name: Install pinned Hermes Agent (${{ env.HERMES_VERSION }})
+        run: |
+          set -euo pipefail
+          HERMES_DIR="$HOME/.cache/gskills-hermes/repo"
+          if [ "${{ steps.hermes-cache.outputs.cache-hit }}" != true ] || [ ! -x "$HERMES_DIR/.venv/bin/hermes" ]; then
+            rm -rf "$HERMES_DIR"
+            mkdir -p "$HERMES_DIR"
+            git init -q "$HERMES_DIR"
+            git -C "$HERMES_DIR" remote add origin https://github.com/NousResearch/hermes-agent.git
+            for attempt in 1 2 3; do
+              git -C "$HERMES_DIR" fetch --depth 1 origin "$HERMES_COMMIT" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+            git -C "$HERMES_DIR" checkout -q --detach FETCH_HEAD
+            if command -v uv >/dev/null 2>&1; then
+              UV_BIN="$(command -v uv)"
+            else
+              python3 -m venv "$RUNNER_TEMP/uv-venv"
+              "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+              UV_BIN="$RUNNER_TEMP/uv-venv/bin/uv"
+            fi
+            (cd "$HERMES_DIR" && "$UV_BIN" sync --locked --no-dev --python 3.12)
+          fi
+          "$HERMES_DIR/.venv/bin/hermes" --version | grep -F "$HERMES_VERSION"
+
+      - name: Save Hermes Agent venv cache
+        if: steps.hermes-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/gskills-hermes
+            ~/.local/share/uv/python
+          key: ${{ steps.hermes-cache.outputs.cache-primary-key }}
+
+      - name: Restore cached GBrain
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: gbrain-${{ runner.os }}-${{ runner.arch }}-bun-${{ steps.bun.outputs.bun-version }}-${{ env.GBRAIN_COMMIT }}
+
+      - name: Install pinned GBrain (${{ env.GBRAIN_VERSION }})
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ] || [ ! -x "$HOME/.bun/bin/gbrain" ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#$GBRAIN_COMMIT" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          "$HOME/.bun/bin/gbrain" --version | grep -F "$GBRAIN_VERSION"
+
+      - name: Save GBrain cache
+        if: steps.gbrain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+
+      - name: Run $0 Hermes wire proof (standalone + 4 GBrain coexistence orderings + concurrency bench)
+        run: |
+          HERMES_DIR="$HOME/.cache/gskills-hermes/repo"
+          node tools/ci/hermes-wire-proof.mjs \
+            --hermes-bin "$HERMES_DIR/.venv/bin/hermes" \
+            --hermes-py "$HERMES_DIR/.venv/bin/python3" \
+            --gbrain-bin "$HOME/.bun/bin/gbrain" \
+            --out hermes-wire-proof-receipt.json
+
+      - name: Upload Hermes wire proof receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hermes-wire-proof-receipt
+          path: hermes-wire-proof-receipt.json
+          if-no-files-found: ignore
+
+  hermes-main-drift:
+    name: hermes upstream main drift (advisory)
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install Hermes Agent main and GBrain
+        run: |
+          set -euo pipefail
+          HERMES_DIR="$RUNNER_TEMP/hermes-main"
+          git clone --depth 1 --branch main https://github.com/NousResearch/hermes-agent.git "$HERMES_DIR"
+          if command -v uv >/dev/null 2>&1; then
+            UV_BIN="$(command -v uv)"
+          else
+            python3 -m venv "$RUNNER_TEMP/uv-venv"
+            "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+            UV_BIN="$RUNNER_TEMP/uv-venv/bin/uv"
+          fi
+          (cd "$HERMES_DIR" && "$UV_BIN" sync --locked --no-dev --python 3.12)
+          bun install -g "github:garrytan/gbrain#$GBRAIN_COMMIT"
+
+      - name: Run wire proof against Hermes Agent main
+        run: |
+          HERMES_DIR="$RUNNER_TEMP/hermes-main"
+          node tools/ci/hermes-wire-proof.mjs \
+            --hermes-bin "$HERMES_DIR/.venv/bin/hermes" \
+            --hermes-py "$HERMES_DIR/.venv/bin/python3" \
+            --gbrain-bin "$HOME/.bun/bin/gbrain" \
+            --out hermes-main-drift-receipt.json
+
+      - name: Upload Hermes main drift receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hermes-main-drift-receipt
+          path: hermes-main-drift-receipt.json
+          if-no-files-found: ignore

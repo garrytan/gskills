@@ -1,19 +1,19 @@
-// gskills' own UserPromptSubmit and SessionStart hook for Claude Code and Codex.
-// It prints the pinned block (every turn) or the session-start brief, in the
-// hookSpecificOutput.additionalContext shape both harnesses read. At session
-// start it first saves the user's own skills, within a second, and adds one
-// line about what it saved, held back or couldn't save, then, once a day,
-// looks for new versions of followed sources and names what waits for a yes.
-// Recent session-start briefs and alerts are tracked in a private ledger so
-// recurring wakes stay quiet when nothing is new. It always exits 0 and prints
-// nothing when it cannot deliver a block, so it never blocks a turn; a save or
-// ledger read that fails never stops the brief.
+// gskills' own hook dispatcher for Claude Code, Codex, and Hermes Agent.
+// Claude Code / Codex: UserPromptSubmit, SessionStart, PostToolUse (Skill).
+// Hermes Agent: pre_llm_call (single-pass streamed stdin, compression-epoch
+// pins, zero-LLM lexical routing, owner-only CLI first-turn briefs/mine/follow)
+// and post_tool_call (skill_view activation tracking).
+// Always exits 0 and fails open so a hook issue never blocks a turn; unexpected
+// Hermes hook errors are recorded in a bounded local ring (~/.gskills/logs/hook-errors.jsonl).
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { renderPinned, renderSessionStart, sessionStartSkills } from './render.mjs';
 
 const STDIN_CAP = 256 * 1024;
+const HERMES_CONTEXT_CAP = 9500;
+const HOOK_ERROR_LOG_MAX = 128 * 1024;
 const STDOUT_SLEEP = new Int32Array(new SharedArrayBuffer(4));
 
 function readStdin() {
@@ -57,6 +57,103 @@ function writeStdoutSync(text) {
   return true;
 }
 
+// Bounded local error ring (~/.gskills/logs/hook-errors.jsonl, 128 KiB max, 0600).
+function logHermesHookError(home, event, err) {
+  try {
+    const dir = path.join(home, 'logs');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, 'hook-errors.jsonl');
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (st?.isSymbolicLink()) return;
+    const entry = JSON.stringify({
+      at: new Date().toISOString(),
+      harness: 'hermes',
+      event,
+      error: String(err?.message ?? err).slice(0, 500),
+    }) + '\n';
+    let existing = '';
+    if (st?.isFile()) {
+      existing = fs.readFileSync(file, 'utf8');
+    }
+    let next = existing + entry;
+    if (Buffer.byteLength(next, 'utf8') > HOOK_ERROR_LOG_MAX) {
+      const lines = next.split('\n').filter(Boolean);
+      while (lines.length > 1 && Buffer.byteLength(lines.join('\n') + '\n', 'utf8') > HOOK_ERROR_LOG_MAX) {
+        lines.shift();
+      }
+      next = lines.join('\n') + '\n';
+    }
+    fs.writeFileSync(file, next, { mode: 0o600 });
+    try { fs.chmodSync(file, 0o600); } catch {}
+  } catch {}
+}
+
+// Assemble non-empty Hermes context sections in priority order, hard-capped so
+// the final JSON payload stays <= HERMES_CONTEXT_CAP (9,500 chars, under Hermes's 10k ceiling).
+function packHermesContext(sections) {
+  const kept = [];
+  for (const raw of sections) {
+    if (!raw) continue;
+    const candidate = [...kept, raw].join('\n\n');
+    if (JSON.stringify({ context: candidate }).length <= HERMES_CONTEXT_CAP) {
+      kept.push(raw);
+      continue;
+    }
+    // Try fitting a truncated prefix of the first (highest-priority) section if nothing fit yet
+    if (kept.length === 0) {
+      let hi = raw.length;
+      let lo = 0;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >>> 1;
+        if (JSON.stringify({ context: raw.slice(0, mid) }).length <= HERMES_CONTEXT_CAP) lo = mid;
+        else hi = mid - 1;
+      }
+      if (lo > 0) kept.push(raw.slice(0, lo));
+    }
+    break;
+  }
+  return kept.join('\n\n');
+}
+
+// Positive owner-only allowlist for private first-turn briefs, mine saves, and follow notices on Hermes.
+// Rejects cron, gateway (telegram/discord/slack/web/etc.), delegated subagents, kanban tasks, and non-owner senders by default.
+function allowHermesOwnerBrief(ev, state) {
+  if (ev.firstTurn !== true) return false;
+  if (ev.parentSessionId && ev.parentSessionId.trim() !== '') return false;
+  if (ev.kanbanTaskId && ev.kanbanTaskId.trim() !== '') return false;
+  const platform = (ev.platform ?? '').trim().toLowerCase();
+  const explicitAllow = Array.isArray(state?.harnesses?.hermes?.allow_brief_platforms)
+    ? state.harnesses.hermes.allow_brief_platforms.map((p) => String(p).trim().toLowerCase())
+    : [];
+  const allowedPlatforms = new Set(['cli', ...explicitAllow]);
+  if (!platform || !allowedPlatforms.has(platform)) return false;
+  const senderId = (ev.senderId ?? '').trim();
+  if (senderId) {
+    const ownerSenders = Array.isArray(state?.harnesses?.hermes?.owner_sender_ids)
+      ? state.harnesses.hermes.owner_sender_ids.map((s) => String(s).trim())
+      : [];
+    // On local CLI with no explicit owner list, empty sender_id is standard; a non-empty sender_id must match owner_sender_ids unless platform === 'cli' and no owner list is configured
+    if (ownerSenders.length > 0 && !ownerSenders.includes(senderId)) return false;
+    if (platform !== 'cli' && ownerSenders.length === 0) return false;
+  }
+  return true;
+}
+
+function spawnBackgroundFollowRefresh(home) {
+  try {
+    const cliPath = path.join(home, 'app', 'lib', 'install', 'cli.mjs');
+    if (!fs.existsSync(cliPath)) return;
+    const flags = process.versions.bun ? ['--no-env-file', '--config=' + (process.platform === 'win32' ? 'NUL' : '/dev/null')] : [];
+    const child = spawn(process.execPath, [...flags, cliPath, 'follow', 'fetch'], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, GSKILLS_HOME: home },
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch {}
+}
+
 // The save result for the user's own skills, or null. The save lives with the
 // rest of gskills mine; anything that goes wrong loading or running it is dropped.
 async function mineSave(home, state, cwd = null) {
@@ -81,6 +178,15 @@ async function followDetail(home, harness, started) {
   } catch { return { text: '', notices: [], pendingState: null }; }
 }
 
+async function followCachedDetail(home) {
+  try {
+    const m = await import('../lib/follow/updates.mjs');
+    const env = { ...process.env, GSKILLS_HOME: home };
+    if (typeof m.sessionLookCachedDetail === 'function') return m.sessionLookCachedDetail(env);
+    return { text: '', notices: [], pendingState: null, needsBackgroundRefresh: false };
+  } catch { return { text: '', notices: [], pendingState: null, needsBackgroundRefresh: false }; }
+}
+
 async function restoreFollowNotices(home, notices) {
   if (!notices.length || !fs.statSync(path.join(home, 'state.json'), { throwIfNoEntry: false })?.isFile()) return;
   try {
@@ -94,19 +200,205 @@ async function restoreFollowNotices(home, notices) {
   } catch {}
 }
 
+async function handleHermes(event, home, state) {
+  try {
+    if (event === 'post-tool-call') {
+      const { HERMES_POST_TOOL_FIELDS, HOOK_FIELD_CAP, inspectHermesConfig, readHookFields, recordHermesActivation } = await import('../lib/core/hooks.js');
+      const f = (await readHookFields(process.stdin, HERMES_POST_TOOL_FIELDS, HOOK_FIELD_CAP))?.strings;
+      if (!f) return;
+      if (f.session_id === 'test-session') {
+        writeStdoutSync('{}\n');
+        return;
+      }
+      const installedSet = new Set(Object.keys(state.skills ?? {}));
+      const shadowSet = new Set(state.harnesses?.hermes?.shadowed_skills ?? []);
+      const cfgFile = state.harnesses?.hermes?.config_file;
+      const disabledSet = new Set(cfgFile ? inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills : []);
+      await recordHermesActivation(state.resolver_state_root ?? home, {
+        hookEventName: f.hook_event_name,
+        sessionId: f.session_id,
+        toolName: f.tool_name,
+        skillName: f['tool_input.name'],
+        status: f['extra.status'],
+        result: f['extra.result'],
+      }, { installedSet, shadowSet, disabledSet });
+      return;
+    }
+
+    if (event !== 'pre-llm-call' && event !== 'user-prompt') return;
+
+    const { HERMES_HOOK_FIELDS, HOOK_FIELD_CAP, readHookFields, shouldDeliverHermesPins } = await import('../lib/core/hook-lane.js');
+    const parsed = await readHookFields(process.stdin, HERMES_HOOK_FIELDS, HOOK_FIELD_CAP);
+    if (!parsed) return;
+    const sessionId = parsed.strings.session_id ?? '';
+    // Strict doctor dry-run guard: emit {} and exit 0 with zero side effects
+    if (sessionId === 'test-session') {
+      writeStdoutSync('{}\n');
+      return;
+    }
+
+    const laneEvent = {
+      prompt: parsed.strings['extra.user_message'] ?? '',
+      sessionId: parsed.strings.session_id,
+      cwd: parsed.strings.cwd,
+      history: parsed.counts['extra.conversation_history'],
+      firstTurn: parsed.flags['extra.is_first_turn'],
+      senderId: parsed.strings['extra.sender_id'] ?? '',
+      profile: parsed.strings.profile,
+      parentSessionId: parsed.strings['extra.parent_session_id'],
+      platform: parsed.strings['extra.platform'],
+      kanbanTaskId: parsed.strings['extra.kanban_task_id'],
+      status: parsed.strings['extra.status'],
+    };
+
+    let levels = null;
+    try { levels = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
+
+    // 1. Lexical routing (zero-LLM, single-pass event)
+    let relevant = '';
+    if (state.install_profile) {
+      try {
+        const { routeTurn } = await import('../lib/install/router-hook.mjs');
+        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent });
+      } catch (e) {
+        logHermesHookError(home, event, e);
+      }
+    }
+
+    // 2. Multi-session LRU compression-epoch <pinned_skills> (zero SOUL.md edits in standalone)
+    const stateRoot = state.resolver_state_root ?? home;
+    const pinEpoch = await shouldDeliverHermesPins(stateRoot, sessionId, {
+      isFirstTurn: laneEvent.firstTurn,
+      historyCount: laneEvent.history,
+    });
+    const pinned = pinEpoch.deliver ? renderPinned(state, 'hermes', levels) : '';
+
+    // 3. Owner-only CLI first-turn session_start_brief, mineSave, and cached follow notices
+    let brief = '';
+    let mine = '';
+    let follow = '';
+    let notified = null;
+    let pendingRecords = null;
+    let pendingClearKinds = [];
+    let recordedAtMs = null;
+    let takenFollowNotices = [];
+    let emittedFollow = false;
+
+    if (allowHermesOwnerBrief(laneEvent, state)) {
+      notified = await import('./notified.mjs').catch(() => null);
+      const quietWindowMs = notified ? notified.parseQuietWindowMs(process.env.GSKILLS_NOTIFIED_QUIET_MS) : 0;
+      const ledger = notified ? notified.readLedger(home) : { ok: false, entries: [] };
+      const nowMs = Date.now();
+      const toRecord = [];
+
+      const mineResult = await mineSave(home, state, typeof laneEvent.cwd === 'string' && laneEvent.cwd ? laneEvent.cwd : null);
+      const followRes = await followCachedDetail(home);
+      if (followRes.needsBackgroundRefresh) spawnBackgroundFollowRefresh(home);
+      takenFollowNotices = followRes.notices ?? [];
+
+      try {
+        const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
+        if (state.level >= 2 && notified) {
+          const skills = sessionStartSkills(state, 'hermes');
+          if (skills.length) {
+            const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
+            const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
+            if (prior) {
+              brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior });
+            } else {
+              brief = renderSessionStart(state, 'hermes', levels);
+              toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
+            }
+          } else if (hasPriorBrief) {
+            pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+          }
+        } else {
+          brief = renderSessionStart(state, 'hermes', levels);
+          if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+        }
+      } catch (e) {
+        logHermesHookError(home, event, e);
+      }
+
+      if (mineResult?.line) {
+        const savedCount = (mineResult.saved?.length ?? 0) + (mineResult.tracked_saved?.length ?? 0);
+        const mineHead = savedCount > 0 && notified ? notified.readMineHeadRef(home) : '';
+        const canDedup = savedCount === 0 || Boolean(mineHead);
+        const fp = canDedup && notified ? notified.alertFingerprint('hermes', 'mine', mineHead ? [mineResult.line, mineHead] : mineResult.line) : null;
+        const dup = fp ? notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'mine', fingerprint: fp, nowMs, quietWindowMs }) : null;
+        if (!dup) {
+          mine = '<gskills_mine>\nTell the user this once, alongside your first answer: ' + mineResult.line + '\n</gskills_mine>';
+          if (fp) toRecord.push({ harness: 'hermes', kind: 'mine', fingerprint: fp, summary: notified.mineSummaryKey(mineResult) });
+        }
+      }
+
+      if (followRes.text) {
+        const followPayload = followRes.pendingState ? [followRes.text, followRes.pendingState] : followRes.text;
+        const fp = notified ? notified.alertFingerprint('hermes', 'follow', followPayload) : null;
+        const dup = fp ? notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'follow', fingerprint: fp, nowMs, quietWindowMs }) : null;
+        if (!dup) {
+          follow = '<gskills_follow>\nTell the user this once, alongside your first answer: ' + followRes.text + '\n</gskills_follow>';
+          emittedFollow = true;
+          if (fp) toRecord.push({ harness: 'hermes', kind: 'follow', fingerprint: fp, summary: notified.followSummaryKey() });
+        }
+      }
+
+      if (toRecord.length || pendingClearKinds.length) {
+        pendingRecords = toRecord;
+        recordedAtMs = nowMs;
+      }
+    }
+
+    const context = packHermesContext([relevant, pinned, brief, mine, follow]);
+    if (!context) {
+      // Still commit updated historyCount on repeat turns so later compaction shrink is detected
+      await pinEpoch.commit();
+      if (notified && pendingClearKinds.length) {
+        try { notified.recordNotifications(home, [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: 'hermes' }); } catch {}
+      }
+      return;
+    }
+
+    const delivered = writeStdoutSync(JSON.stringify({ context }) + '\n');
+    if (delivered) {
+      await pinEpoch.commit();
+      if (notified && (pendingRecords?.length || pendingClearKinds.length)) {
+        try { notified.recordNotifications(home, pendingRecords ?? [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: 'hermes' }); } catch {}
+      }
+    } else if (emittedFollow && takenFollowNotices.length) {
+      await restoreFollowNotices(home, takenFollowNotices);
+    }
+  } catch (e) {
+    logHermesHookError(home, event, e);
+  }
+}
+
 async function main() {
   const started = Date.now();
   const args = process.argv.slice(2);
   const event = args[0];
   const harness = args[args.indexOf('--harness') + 1];
-  if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event) || !['claude-code', 'codex'].includes(harness)) return;
+  if (!['user-prompt', 'session-start', 'post-tool-use', 'pre-llm-call', 'post-tool-call'].includes(event) || !['claude-code', 'codex', 'hermes'].includes(harness)) return;
   // Grok Build inherits ~/.claude/settings.json hooks and injects GROK_HOOK_EVENT.
   // Grok Build stays Level 0 in v1, so exit cleanly without touching Claude's ledger or emitting unverified hook output.
-  if (typeof process.env.GROK_HOOK_EVENT === 'string' && process.env.GROK_HOOK_EVENT !== '') return;
+  if (harness !== 'hermes' && typeof process.env.GROK_HOOK_EVENT === 'string' && process.env.GROK_HOOK_EVENT !== '') return;
 
   const home = process.env.GSKILLS_HOME || path.join(process.env.HOME || os.homedir(), '.gskills');
-  const state = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));
+  let state;
+  try {
+    state = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));
+  } catch (e) {
+    if (harness === 'hermes') logHermesHookError(home, event, e);
+    return;
+  }
   if (!state.harnesses?.[harness]) return;
+
+  if (harness === 'hermes') {
+    await handleHermes(event, home, state);
+    return;
+  }
+
+  if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event)) return;
   if (event === 'post-tool-use') {
     if (harness === 'claude-code') {
       const { recordClaudeActivation } = await import('../lib/core/hooks.js');
