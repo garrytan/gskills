@@ -1833,7 +1833,7 @@ describe('automate-workflow CLI & validator', () => {
     };
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(83);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(82);
     expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(129);
 
     const evalLines = fs

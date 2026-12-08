@@ -535,7 +535,7 @@ export function parseCredentialRequirements(
       if (ef === null) {
         envFallback = null;
       } else if (typeof ef === 'string') {
-        if (!ENV_VAR_NAME_RE.test(ef) || looksLikeSecret(ef)) {
+        if (!isPublicEnvName(ef)) {
           problems.push(`${label}.env_fallback must be an uppercase environment variable name`);
           return;
         }
@@ -548,7 +548,7 @@ export function parseCredentialRequirements(
         const seen = new Set<string>();
         const list: string[] = [];
         for (const v of ef) {
-          if (typeof v !== 'string' || !ENV_VAR_NAME_RE.test(v) || looksLikeSecret(v)) {
+          if (!isPublicEnvName(v)) {
             problems.push(`${label}.env_fallback entries must be uppercase environment variable names`);
             return;
           }
@@ -602,8 +602,7 @@ export function parseCredentialRequirements(
       }
     });
   } else if (directEntries.length === 1 && directEntries[0]!.env_fallback === undefined) {
-    const candidates = (opts.skillEnv ?? []).filter((v) => ENV_VAR_NAME_RE.test(v));
-    if (opts.strict && candidates.length !== 1) {
+    if (opts.strict && implicitEnvName(opts.skillEnv) === undefined) {
       problems.push(
         `credentials provider ${JSON.stringify(directEntries[0]!.provider)} omits env_fallback, which requires exactly one unambiguous env: variable`,
       );
@@ -678,6 +677,14 @@ export function aggregateReadiness(items: readonly CredentialGrantReadiness[]): 
   return worstRequiredState(units);
 }
 
+function isPublicEnvName(value: unknown): value is string {
+  return typeof value === 'string' && ENV_VAR_NAME_RE.test(value) && !looksLikeSecret(value);
+}
+
+function implicitEnvName(names?: readonly string[]): string | undefined {
+  return names?.length === 1 && isPublicEnvName(names[0]) ? names[0] : undefined;
+}
+
 function resolveEnvCandidates(
   req: CredentialRequirement,
   allReqs: readonly CredentialRequirement[],
@@ -687,10 +694,8 @@ function resolveEnvCandidates(
   if (typeof req.env_fallback === 'string') return [req.env_fallback];
   if (Array.isArray(req.env_fallback)) return [...req.env_fallback];
   const directCount = allReqs.filter((r) => r.via !== 'gbrain_connector').length;
-  if (directCount === 1 && ctx?.skillEnv && ctx.skillEnv.length === 1 && ENV_VAR_NAME_RE.test(ctx.skillEnv[0]!)) {
-    return [ctx.skillEnv[0]!];
-  }
-  return [];
+  const candidate = directCount === 1 ? implicitEnvName(ctx?.skillEnv) : undefined;
+  return candidate === undefined ? [] : [candidate];
 }
 
 function normalizeScopes(scopes: readonly string[]): string[] {

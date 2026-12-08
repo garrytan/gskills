@@ -46,7 +46,7 @@ The manifest does not describe this tree: a file was added, removed, changed or 
 | `name` | `gskills`. |
 | `version` | The release version from `gskills.json`, or null when it has none. |
 | `commit`, `tag` | The commit and tag the release was built from, or null when not recorded. |
-| `requires.gbrain` | The optional linked GBrain version floor and tag used when linking GBrain or running `--require-gbrain` frontmatter checks. Standalone installs of the 83 `brain_mode: "none"` and `brain_mode: "optional"` skills do not require GBrain. |
+| `requires.gbrain` | The optional linked GBrain version floor and tag used when linking GBrain or running `--require-gbrain` frontmatter checks. Standalone installs of the 82 `brain_mode: "none"` and `brain_mode: "optional"` skills do not require GBrain. |
 | `installer_min` | The oldest installer format an installer must support to install this release: `1` (base), `2` (adds `guard.json`), or `3` (adds `brain-modes.json` for standalone vs. linked-GBrain selection). The current installer supports format **3**. An older installer refuses a newer release with `GSKILLS_RELEASE_INCOMPATIBLE` and asks you to update your checkout. |
 | `payload_digest` | One digest over what an install copies from the release: `skills/`, `sets.json`, `levels.json`, `gskills.json`, `guard.json` and `brain-modes.json`. |
 | `runtime_digest` | One digest over the installer and what it runs: `install.mjs`, `bin/`, `hooks/`, `lib/` and `config/`. |

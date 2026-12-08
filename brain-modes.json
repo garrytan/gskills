@@ -343,7 +343,7 @@
       "brain_mode": "none"
     },
     "task-hygiene": {
-      "brain_mode": "optional"
+      "brain_mode": "required"
     },
     "techmeme": {
       "brain_mode": "optional"

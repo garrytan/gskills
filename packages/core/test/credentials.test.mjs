@@ -56,6 +56,19 @@ test('environment account selection requires an independent binding', async () =
   assert.equal((await provider.checkReadiness(req)).readiness, 'ready');
 });
 
+test('implicit env names receive the same non-secret check as explicit names', async () => {
+  const canary = 'A' + 'KIA' + 'X'.repeat(16);
+  const req = [{ provider: 'demo', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: false }];
+  assert.equal(looksLikeSecret(canary), true);
+  const parsed = parseCredentialRequirements(req, { strict: true, skillEnv: [canary] });
+  assert.ok(parsed.problems.length);
+  assert.ok(!JSON.stringify(parsed.problems).includes(canary));
+  const report = await new EnvCredentialProvider({ env: { [canary]: 'configured' } }).checkReadiness(req, { skillEnv: [canary] });
+  assert.equal(report.readiness, 'missing');
+  assert.equal(report.items[0].env_vars, undefined);
+  assert.ok(!JSON.stringify(report).includes(canary));
+});
+
 test('gateway readiness uses typed authority, response-time expiry and deterministic grant selection', async () => {
   const req = [{ provider: 'demo', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: false }];
   const grant = { id: 'demo:work', provider: 'demo', account: 'work', kind: 'api_key', scopes: ['read'], mutating: false, readiness: 'ready' };
