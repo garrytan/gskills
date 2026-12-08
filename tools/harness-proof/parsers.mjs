@@ -627,11 +627,337 @@ export function parseMuseEvents(rawText, { exitCode = 0, expectedSkill = null } 
   return finalizeParse('muse', state, { exitCode, expectedSkill, malformedLines, empty });
 }
 
+function stripAnsi(s) {
+  return String(s ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+}
+
+/**
+ * Line-by-line stdout parser for `hermes hooks doctor`.
+ * Never trusts exit code 0 alone: fails on any ✗/✘/error marker, non-zero issue
+ * count, unapproved hook warning, empty output, or "No shell hooks configured"
+ * when hooks are expected.
+ */
+export function parseHermesHooksDoctor(stdout, { expectHooks = true } = {}) {
+  const clean = stripAnsi(stdout).replace(/\r\n/g, '\n');
+  const lines = clean.split('\n').map((l) => l.trim()).filter(Boolean);
+  const errors = [];
+  const warnings = [];
+  let passedChecks = 0;
+
+  if (lines.length === 0) {
+    errors.push('empty hermes hooks doctor output');
+  }
+
+  for (const line of lines) {
+    if (expectHooks && /no\s+shell\s+hooks\s+configured/i.test(line)) {
+      errors.push(line);
+      continue;
+    }
+    if (/[✗✘✖]|\b(?:FAIL|FAILED|ERROR)\b/i.test(line)) {
+      errors.push(line);
+      continue;
+    }
+    const issueMatch = /\b([1-9]\d*)\s+(?:issues?|errors?|failures?|problems?)\b/i.exec(line);
+    if (issueMatch) {
+      errors.push(line);
+      continue;
+    }
+    if (/\b(?:not\s+in\s+allowlist|unapproved|revoked|missing\s+script|not\s+executable)\b/i.test(line)) {
+      errors.push(line);
+      continue;
+    }
+    if (/[⚠!]|\bWARN(?:ING)?\b/i.test(line)) {
+      warnings.push(line);
+    }
+    if (/[✓✔]|\b(?:OK|PASS|PASSED|0\s+issues?|all\s+checks\s+passed|approved)\b/i.test(line)) {
+      passedChecks += 1;
+    }
+  }
+
+  if (expectHooks && errors.length === 0 && passedChecks === 0) {
+    errors.push('no passing hook checks observed in hermes hooks doctor output');
+  }
+
+  return {
+    ok: errors.length === 0,
+    code: errors.length === 0 ? null : 'HP_HOOKS_DOCTOR_FAILED',
+    passedChecks,
+    errors,
+    warnings,
+    lines,
+  };
+}
+
+function finiteNonNeg(v) {
+  if (v === undefined || v === null || v === '') return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+function isBrainQueryToolCall(toolName, args) {
+  const t = String(toolName || '').toLowerCase();
+  if (t.includes('gbrain') || t === 'query' || t === 'search' || t === 'get_page' || t === 'recall') {
+    return true;
+  }
+  if (t === 'terminal' || t === 'bash' || t === 'shell' || t === 'run_command') {
+    const cmd = String(args?.command || args?.cmd || '');
+    if (/\bgbrain\s+(?:query|search|get|page|recall|context)\b/i.test(cmd)) return true;
+  }
+  return false;
+}
+
+/**
+ * Strict parser for `hermes chat --oneshot --format stream-json`.
+ *
+ * Explicitly distinguishes:
+ * - malformed_jsonl / empty_stream (HP_EVENT_MALFORMED)
+ * - timeout_incomplete (HP_TIMEOUT_INCOMPLETE)
+ * - missing_result_event (HP_MISSING_RESULT_EVENT)
+ * - unknown_spend_zero_tokens (non-empty response with 0 total tokens -> halts budget accounting)
+ * - max_turns / error / nonzero_exit / completed
+ *
+ * Tracks skill activation strictly from structured tool calls (`skill_view`,
+ * `read_file` on SKILL.md, and active `terminal` commands) whose tool_result
+ * succeeded (never assistant prose).
+ */
+export function parseHermesEvents(rawText, {
+  exitCode = 0,
+  expectedSkill = null,
+  timedOut = false,
+  hookLogText = null,
+} = {}) {
+  const { events, malformedLines, empty } = parseJsonlLines(rawText);
+  const state = {
+    terminalStatus: null,
+    modelObserved: null,
+    skillInvocations: [],
+    skillSources: new Map(),
+    brainQueries: [],
+    durationMs: null,
+    numTurns: 0,
+    tokens: { input: 0, cached_input: 0, cache_read: 0, cache_write: 0, output: 0, total: 0 },
+    costStatus: 'unknown',
+    costUsd: null,
+    hookLatencyMs: null,
+    hookDelivered: false,
+    errors: [],
+  };
+
+  if (hookLogText) {
+    const hLogs = parseJsonlLines(hookLogText);
+    for (const row of hLogs.events) {
+      if (row.harness && row.harness !== 'hermes') continue;
+      if (typeof row.ms === 'number' && Number.isFinite(row.ms)) {
+        state.hookLatencyMs = Math.max(state.hookLatencyMs ?? 0, row.ms);
+      }
+      if (row.injected || row.emitted || row.delivered || (Array.isArray(row.skills) && row.skills.length > 0)) {
+        state.hookDelivered = true;
+      }
+    }
+  }
+
+  // First pass: collect failed tool call IDs so errored skill_view/read_file/brain calls never count.
+  const failedCallIds = new Set();
+  for (const ev of events) {
+    const etype = String(ev.type || '');
+    if (etype === 'tool_result' || etype === 'tool.result' || etype === 'tool_output') {
+      const cid = ev.tool_call_id || ev.call_id || ev.id;
+      const contentStr = typeof ev.output === 'string'
+        ? ev.output
+        : (typeof ev.result === 'string' ? ev.result : (typeof ev.content === 'string' ? ev.content : ''));
+      const errored = Boolean(
+        ev.is_error === true ||
+        ev.error ||
+        ev.ok === false ||
+        (typeof ev.exit_code === 'number' && ev.exit_code !== 0) ||
+        /Skill ['"][^'"]+['"] not found/i.test(contentStr),
+      );
+      if (errored && typeof cid === 'string' && cid) {
+        failedCallIds.add(cid);
+      }
+    }
+  }
+
+  let sawResult = false;
+  let sawError = false;
+  let sawMaxTurns = false;
+  let hasNonEmptyResponse = false;
+  let invalidTokens = false;
+
+  const inspectToolCall = (name, rawArgs, callId) => {
+    if (callId && failedCallIds.has(callId)) return;
+    let args = rawArgs;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { args = { raw: args }; }
+    }
+    args = args && typeof args === 'object' ? args : {};
+    const toolName = String(name || '');
+    const tLower = toolName.toLowerCase();
+
+    if (tLower === 'skill_view') {
+      const sk = args.name || args.skill || args.skill_name;
+      if (typeof sk === 'string' && sk.trim()) {
+        addSkillLoad(state, sk, `hermes:skill_view(${sk.trim()})`);
+      }
+    } else if (tLower === 'read_file' || tLower === 'read' || tLower === 'view_file') {
+      const p = args.path || args.file_path || args.filename;
+      if (typeof p === 'string') {
+        for (const hit of extractSkillPathMatches(p)) {
+          addSkillLoad(state, hit.skill, hit.path);
+        }
+      }
+    } else if (tLower === 'terminal' || tLower === 'bash' || tLower === 'shell' || tLower === 'run_command') {
+      const cmd = args.command || args.cmd;
+      if (typeof cmd === 'string') {
+        for (const hit of extractActiveSkillMatchesFromCommand(cmd)) {
+          addSkillLoad(state, hit.skill, hit.path);
+        }
+      }
+    }
+
+    if (isBrainQueryToolCall(toolName, args)) {
+      state.brainQueries.push(toolName);
+    }
+  };
+
+  for (const ev of events) {
+    const etype = String(ev.type || '');
+    if (typeof ev.model === 'string' && ev.model && !state.modelObserved) {
+      state.modelObserved = ev.model;
+    }
+    if (ev.session && typeof ev.session.model === 'string' && !state.modelObserved) {
+      state.modelObserved = ev.session.model;
+    }
+
+    if (etype === 'tool_call' || etype === 'tool.call' || etype === 'tool_use') {
+      hasNonEmptyResponse = true;
+      state.numTurns += 1;
+      inspectToolCall(ev.name || ev.tool_name || ev.tool, ev.arguments ?? ev.input ?? ev.args, ev.tool_call_id || ev.call_id || ev.id);
+    }
+
+    if (etype === 'assistant' || etype === 'message' || etype === 'text' || etype === 'delta') {
+      const txt = typeof ev.text === 'string' ? ev.text : (typeof ev.content === 'string' ? ev.content : '');
+      if (txt.trim()) hasNonEmptyResponse = true;
+      const toolCalls = Array.isArray(ev.tool_calls) ? ev.tool_calls : (Array.isArray(ev.message?.tool_calls) ? ev.message.tool_calls : []);
+      for (const tc of toolCalls) {
+        hasNonEmptyResponse = true;
+        inspectToolCall(tc.name || tc.function?.name, tc.arguments ?? tc.function?.arguments ?? tc.input, tc.id);
+      }
+      const blocks = Array.isArray(ev.message?.content) ? ev.message.content : (Array.isArray(ev.content) ? ev.content : []);
+      for (const blk of blocks) {
+        if (blk?.type === 'text' && typeof blk.text === 'string' && blk.text.trim()) hasNonEmptyResponse = true;
+        if (blk?.type === 'tool_use') {
+          hasNonEmptyResponse = true;
+          inspectToolCall(blk.name, blk.input, blk.id);
+        }
+      }
+    }
+
+    if (etype === 'error') {
+      sawError = true;
+      const msg = ev.error?.message || ev.message || ev.reason || 'hermes stream error';
+      state.errors.push(String(msg));
+    }
+
+    if (etype === 'result') {
+      sawResult = true;
+      if (typeof ev.model === 'string' && ev.model) state.modelObserved = ev.model;
+      if (typeof ev.duration_ms === 'number' && Number.isFinite(ev.duration_ms)) state.durationMs = ev.duration_ms;
+      if (typeof ev.num_turns === 'number' && Number.isFinite(ev.num_turns)) state.numTurns = ev.num_turns;
+      else if (typeof ev.turns === 'number' && Number.isFinite(ev.turns)) state.numTurns = ev.turns;
+
+      const respStr = typeof ev.response === 'string'
+        ? ev.response
+        : (typeof ev.text === 'string' ? ev.text : (typeof ev.result === 'string' ? ev.result : ''));
+      if (respStr.trim()) hasNonEmptyResponse = true;
+
+      if (typeof ev.total_cost_usd === 'number' && Number.isFinite(ev.total_cost_usd) && ev.total_cost_usd >= 0) {
+        state.costUsd = ev.total_cost_usd;
+        state.costStatus = 'actual';
+      }
+
+      const usage = (ev.tokens && typeof ev.tokens === 'object')
+        ? ev.tokens
+        : ((ev.usage && typeof ev.usage === 'object') ? ev.usage : null);
+      if (usage) {
+        const inp = finiteNonNeg(usage.input ?? usage.input_tokens ?? usage.prompt_tokens);
+        const cRead = finiteNonNeg(usage.cache_read ?? usage.cached_input ?? usage.cache_read_input_tokens ?? usage.cached_tokens);
+        const cWrite = finiteNonNeg(usage.cache_write ?? usage.cache_creation_input_tokens ?? usage.cache_write_input_tokens);
+        const out = finiteNonNeg(usage.output ?? usage.output_tokens ?? usage.completion_tokens);
+        if ([inp, cRead, cWrite, out].some((n) => Number.isNaN(n))) {
+          invalidTokens = true;
+          state.errors.push('non-finite or negative token counts in result event');
+        } else {
+          state.tokens.input = inp;
+          state.tokens.cached_input = cRead;
+          state.tokens.cache_read = cRead;
+          state.tokens.cache_write = cWrite;
+          state.tokens.output = out;
+          state.tokens.total = inp + cRead + cWrite + out;
+        }
+      }
+
+      const stop = String(ev.stop_reason || ev.subtype || ev.status || '').toLowerCase();
+      if (stop.includes('max_turn') || stop.includes('max_iter') || stop.includes('iteration_cap')) {
+        sawMaxTurns = true;
+        state.errors.push(stop || 'max_turns');
+      } else if (ev.is_error === true || ev.error || stop === 'error' || stop === 'failed') {
+        sawError = true;
+        state.errors.push(String(ev.error?.message || ev.error || ev.message || 'hermes result error'));
+      }
+    }
+  }
+
+  let errorCode = null;
+  let spendUnknown = false;
+  if (timedOut) {
+    state.terminalStatus = 'timeout_incomplete';
+    errorCode = 'HP_TIMEOUT_INCOMPLETE';
+    spendUnknown = true;
+    state.errors.push('timed out before Hermes emitted a final result event');
+  } else if (empty || malformedLines.length > 0) {
+    errorCode = 'HP_EVENT_MALFORMED';
+    spendUnknown = true;
+  } else if (!sawResult) {
+    state.terminalStatus = 'missing_result_event';
+    errorCode = 'HP_MISSING_RESULT_EVENT';
+    spendUnknown = true;
+    state.errors.push('Hermes stream ended without a terminal result event');
+  } else if (sawMaxTurns) {
+    state.terminalStatus = 'max_turns';
+  } else if (sawError) {
+    state.terminalStatus = 'error';
+  } else if (invalidTokens) {
+    state.terminalStatus = 'invalid_tokens';
+    errorCode = 'HP_EVENT_MALFORMED';
+    spendUnknown = true;
+  } else if (hasNonEmptyResponse && state.tokens.total === 0) {
+    // Reject tokens.total === 0 on a non-empty response as unknown spend so
+    // conservative budget accounting halts instead of silently charging $0.
+    state.terminalStatus = 'unknown_spend_zero_tokens';
+    errorCode = 'HP_EVENT_MALFORMED';
+    spendUnknown = true;
+    state.errors.push('Hermes returned a non-empty response with 0 total tokens (treated as unknown spend)');
+  } else {
+    state.terminalStatus = 'completed';
+  }
+
+  const base = finalizeParse('hermes', state, { exitCode, expectedSkill, malformedLines, empty });
+  return {
+    ...base,
+    errorCode,
+    spendUnknown,
+    hasNonEmptyResponse,
+    brainQueries: state.brainQueries,
+  };
+}
+
 export function parseHarnessEvents(harness, rawText, opts = {}) {
   const id = normalizeHarnessId(harness);
   if (id === 'claude-code') return parseClaudeEvents(rawText, opts);
   if (id === 'codex') return parseCodexEvents(rawText, opts);
   if (id === 'grok') return parseGrokEvents(rawText, opts);
   if (id === 'muse') return parseMuseEvents(rawText, opts);
+  if (id === 'hermes') return parseHermesEvents(rawText, opts);
   throw new Error(`Unsupported harness parser: ${harness}`);
 }

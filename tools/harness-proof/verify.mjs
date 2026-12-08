@@ -572,6 +572,84 @@ export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBef
   };
 }
 
+export function verifyGbrainPersonalAgent(briefPath, {
+  skillInvocations = [],
+  brainQueries = [],
+  notBeforeMs = null,
+  containRoot = null,
+} = {}) {
+  if (containRoot) {
+    try {
+      const chk = assertContainedNoSymlinks(containRoot, briefPath);
+      if (!chk.exists) return { ok: false, verdict: 'missing', reason: `Expected ${briefPath} not found` };
+    } catch (e) {
+      return { ok: false, verdict: 'symlink_refused', reason: e.message };
+    }
+  }
+  if (!fs.existsSync(briefPath)) {
+    return { ok: false, verdict: 'missing', reason: `Expected ${briefPath} not found` };
+  }
+  const st = fs.lstatSync(briefPath);
+  if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+    return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: 'brief.md is empty or a symlink' };
+  }
+  if (st.size > MAX_ARTIFACT_BYTES) {
+    return { ok: false, verdict: 'oversized', reason: `brief.md exceeds ${MAX_ARTIFACT_BYTES} byte limit` };
+  }
+  if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
+    return { ok: false, verdict: 'stale', reason: 'brief.md predates turn start' };
+  }
+  const raw = fs.readFileSync(briefPath, 'utf8');
+  const trimmed = raw.trim();
+  if (trimmed.length < 40) {
+    return { ok: false, verdict: 'too_short', reason: `brief.md is too short (${trimmed.length} chars)` };
+  }
+  if (!Array.isArray(brainQueries) || brainQueries.length === 0) {
+    return {
+      ok: false,
+      verdict: 'no_brain_query',
+      reason: 'Personal-agent scenario did not execute a real GBrain query tool or command',
+    };
+  }
+  return {
+    ok: true,
+    verdict: 'brain_brief_verified',
+    brainQueriesCount: brainQueries.length,
+    skillInvocations,
+    bytes: st.size,
+    sha256: sha256Hex(raw),
+  };
+}
+
+export function verifyHermesFloorCompat({
+  configPathOutput = '',
+  configYaml = '',
+  expectedSkillsDir = null,
+  expectExternalDirs = true,
+  expectHooks = true,
+} = {}) {
+  const issues = [];
+  const cfgPath = String(configPathOutput || '').trim().split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  if (!cfgPath || !cfgPath.endsWith('config.yaml')) {
+    issues.push(`hermes config path did not resolve a config.yaml path (got: "${cfgPath.slice(0, 80)}")`);
+  }
+  const yamlText = String(configYaml || '');
+  if (expectExternalDirs && (!/^\s*skills\s*:/m.test(yamlText) || !/^\s*external_dirs\s*:/m.test(yamlText))) {
+    issues.push('config.yaml missing skills.external_dirs key');
+  }
+  if (expectExternalDirs && expectedSkillsDir && !yamlText.includes(expectedSkillsDir)) {
+    issues.push(`config.yaml skills.external_dirs missing ${expectedSkillsDir}`);
+  }
+  if (expectHooks && !/^hooks\s*:/m.test(yamlText)) {
+    issues.push('config.yaml missing top-level hooks: section');
+  }
+  return {
+    ok: issues.length === 0,
+    configPath: cfgPath || null,
+    issues,
+  };
+}
+
 // Regex backstops (deliberately omitting over-broad or-* pattern)
 export const SECRET_BACKSTOP_PATTERNS = Object.freeze([
   /\bsk-ant-[A-Za-z0-9_-]{12,}/g,

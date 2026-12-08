@@ -1,6 +1,11 @@
 import { HarnessProofError } from './errors.mjs';
 
-export const CANONICAL_HARNESSES = Object.freeze(['claude-code', 'codex', 'grok', 'muse']);
+export const CANONICAL_HARNESSES = Object.freeze(['claude-code', 'codex', 'grok', 'muse', 'hermes']);
+
+export const HERMES_PINNED_COMMIT = 'f97608f178d1ffeca59860195ab7da295f7c8e5f';
+export const HERMES_PINNED_VERSION = 'v2026.9.24';
+export const HERMES_FLOOR_COMMIT = '3c27eb6234bf91b8ceee9e9071591b31e9b148cb';
+export const HERMES_FLOOR_VERSION = 'v2026.8.3';
 
 export const HARNESS_ALIASES = Object.freeze({
   claude: 'claude-code',
@@ -10,6 +15,8 @@ export const HARNESS_ALIASES = Object.freeze({
   'grok-build': 'grok',
   muse: 'muse',
   'muse-code': 'muse',
+  hermes: 'hermes',
+  'hermes-agent': 'hermes',
 });
 
 export const HARNESS_META = Object.freeze({
@@ -46,6 +53,19 @@ export const HARNESS_META = Object.freeze({
     supportsHardBudgetCap: false,
     nativeAuthEnv: 'META_API_KEY',
   }),
+  hermes: Object.freeze({
+    id: 'hermes',
+    label: 'Hermes Agent',
+    bin: 'hermes',
+    level: 2,
+    supportsHardBudgetCap: false,
+    nativeAuthEnv: 'ANTHROPIC_API_KEY',
+    openRouterAuthEnv: 'OPENROUTER_API_KEY',
+    pinnedCommit: HERMES_PINNED_COMMIT,
+    pinnedVersion: HERMES_PINNED_VERSION,
+    floorCommit: HERMES_FLOOR_COMMIT,
+    floorVersion: HERMES_FLOOR_VERSION,
+  }),
 });
 
 export function normalizeHarnessId(raw) {
@@ -65,9 +85,9 @@ export function parseHarnessList(raw) {
     const id = normalizeHarnessId(t);
     if (!id) {
       throw new HarnessProofError('HP_USAGE', `Unknown harness "${t}".`, {
-        expected: 'auto or comma-separated list of claude-code, codex, grok, muse',
+        expected: 'auto or comma-separated list of claude-code, codex, grok, muse, hermes',
         observed: t,
-        fix: 'Pass --harness auto or --harness claude-code,codex,grok,muse',
+        fix: 'Pass --harness auto or --harness claude-code,codex,grok,muse,hermes',
       });
     }
     if (!seen.has(id)) {
@@ -122,7 +142,26 @@ export const SCENARIOS = Object.freeze({
       return 'Write a 3-line haiku about coffee to ./haiku.txt.';
     },
   }),
+  'gbrain-personal-agent': Object.freeze({
+    id: 'gbrain-personal-agent',
+    expectedSkill: 'meeting-prep',
+    requiresGbrain: true,
+    artifactName: 'brief.md',
+    promptFor() {
+      return 'Prepare a concise meeting prep brief for my upcoming sync with Acme Corp using my personal brain notes, and write it to ./brief.md without sending messages or using the network.';
+    },
+  }),
 });
+
+export function hermesAuthEnvForModel(model) {
+  const m = String(model || '').trim().toLowerCase();
+  if (m.startsWith('openrouter:') || m.startsWith('openrouter/')) return 'OPENROUTER_API_KEY';
+  if (m.startsWith('openai:') || m.startsWith('openai/') || m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) {
+    return 'OPENAI_API_KEY';
+  }
+  if (m.startsWith('google:') || m.startsWith('google/') || m.startsWith('gemini-')) return 'GEMINI_API_KEY';
+  return 'ANTHROPIC_API_KEY';
+}
 
 export function expandScenarios(raw) {
   const val = String(raw || 'qr-code').trim().toLowerCase();
@@ -195,6 +234,7 @@ export function buildLiveInvocation(harness, {
   grokBackend = 'native',
   grokOpenRouterModel = 'x-ai/grok-4.20',
   codexHookTrust = 'bypass',
+  hermesMode = 'default',
 } = {}) {
   const id = normalizeHarnessId(harness);
   if (!id) throw new HarnessProofError('HP_USAGE', `Unknown harness "${harness}".`);
@@ -287,6 +327,36 @@ export function buildLiveInvocation(harness, {
       requestedModel: model || 'default',
       trustMode: 'always_approve',
       supportsHardBudgetCap: false,
+    };
+  }
+  if (id === 'hermes') {
+    const requestedModel = model || 'anthropic:claude-opus-5-5';
+    const authEnvVar = hermesAuthEnvForModel(requestedModel);
+    const args = [
+      'chat',
+      '--oneshot',
+      '--format', 'stream-json',
+      '--max-turns', String(maxTurns),
+      '--model', requestedModel,
+      prompt,
+    ];
+    const trustMode = hermesMode === 'resolver-only'
+      ? 'allowlisted_hooks_resolver_only'
+      : hermesMode === 'gbrain'
+        ? 'gbrain_split_allowlisted_hooks'
+        : 'allowlisted_hooks';
+    return {
+      harness: id,
+      cmd: 'hermes',
+      args,
+      authSteps: [],
+      authEnvVar,
+      backend: authEnvVar === 'OPENROUTER_API_KEY' ? 'live_openrouter' : 'live_native',
+      requestedModel,
+      trustMode,
+      // Hermes has no native dollar cap; budget enforcement is a soft per-runner cap (excluded under --hard-cap).
+      supportsHardBudgetCap: false,
+      budgetCapKind: 'soft_per_runner_cap',
     };
   }
   // muse

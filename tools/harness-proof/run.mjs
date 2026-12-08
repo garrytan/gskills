@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalLookup, priceAtPromptSize } from '../../lib/core/model-pricing.js';
 import { inspectMuseLauncher } from '../../lib/install/muse.mjs';
 import { EXITS, formatErrorEnvelope, HarnessProofError } from './errors.mjs';
-import { parseHarnessEvents, parseMuseEvents } from './parsers.mjs';
+import { parseHarnessEvents, parseHermesHooksDoctor, parseMuseEvents } from './parsers.mjs';
 import { writeProofOutputs } from './render.mjs';
 import {
   BASELINE_QR_URL,
@@ -26,6 +27,8 @@ import {
   sha256Hex,
   STANDARD_SECRET_ENV_NAMES,
   verifyAutomateWorkflow,
+  verifyGbrainPersonalAgent,
+  verifyHermesFloorCompat,
   verifyNegativeControl,
   verifyQrSvg,
 } from './verify.mjs';
@@ -65,12 +68,14 @@ baseline from the installed copy, and verifies clean uninstall.
 Options:
   --offline                         Default $0 verification tier
   --live                            Opt-in containerized live unforced-activation tier
-  --harness, --harnesses <list>     auto (default) or comma-separated: claude-code,codex,grok,muse
-  --scenario <list>                 qr-code (default), automate-workflow, negative-control, or all
+  --harness, --harnesses <list>     auto (default) or comma-separated: claude-code,codex,grok,muse,hermes
+  --scenario <list>                 qr-code (default), automate-workflow, negative-control, gbrain-personal-agent, or all
   --trials <n>                      Trials per (harness, scenario) in --live mode (default: 1)
   --grok-backend native|openrouter  Grok live backend (auto-selects native if XAI_API_KEY set)
   --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.20)
   --codex-hook-trust bypass|default Codex hook approval mode in --live (default: bypass)
+  --hermes-mode default|resolver-only|gbrain  Hermes install/routing mode (default: default)
+  --hermes-floor-smoke              Run offline minimum-floor compatibility check for Hermes v2026.8.3
   --model <harness>=<id>            Override model for one harness (repeatable)
   --max-turns <n>                   Per-trial turn/step cap (default: 12; note: codex exec has no native turn cap)
   --timeout <seconds>               Per-turn timeout in seconds (default: 300)
@@ -99,6 +104,8 @@ export function parseArgs(argv) {
     grokBackend: null,
     grokOpenRouterModel: 'x-ai/grok-4.20',
     codexHookTrust: 'bypass',
+    hermesMode: 'default',
+    hermesFloorSmoke: false,
     models: {},
     maxTurns: 12,
     timeoutSec: 300,
@@ -169,6 +176,18 @@ export function parseArgs(argv) {
         });
       }
       o.codexHookTrust = v;
+    } else if (a === '--hermes-mode') {
+      const v = next().toLowerCase();
+      if (v !== 'default' && v !== 'resolver-only' && v !== 'gbrain') {
+        throw new HarnessProofError('HP_USAGE', `Invalid --hermes-mode "${v}".`, {
+          expected: 'default, resolver-only, or gbrain',
+          observed: v,
+          fix: 'Pass --hermes-mode default, --hermes-mode resolver-only, or --hermes-mode gbrain',
+        });
+      }
+      o.hermesMode = v;
+    } else if (a === '--hermes-floor-smoke') {
+      o.hermesFloorSmoke = true;
     } else if (a === '--model') {
       const spec = next();
       const eq = spec.indexOf('=');
@@ -182,7 +201,7 @@ export function parseArgs(argv) {
       const hid = normalizeHarnessId(spec.slice(0, eq));
       if (!hid) {
         throw new HarnessProofError('HP_USAGE', `Unknown harness in --model "${spec}".`, {
-          expected: 'claude-code, codex, grok, or muse',
+          expected: 'claude-code, codex, grok, muse, or hermes',
           observed: spec.slice(0, eq),
           fix: 'Pass --model <harness>=<model-id>',
         });
@@ -251,6 +270,7 @@ export function buildSandboxEnv(sandboxRoot, {
     GROK_HOME: path.join(sandboxRoot, '.grok'),
     CODEX_HOME: path.join(sandboxRoot, '.codex'),
     CLAUDE_CONFIG_DIR: path.join(sandboxRoot, '.claude'),
+    HERMES_HOME: path.join(sandboxRoot, '.hermes'),
     GSKILLS_HOME: path.join(sandboxRoot, '.gskills'),
     GBRAIN_HOME: sandboxRoot,
     TMPDIR: path.join(sandboxRoot, 'tmp'),
@@ -314,6 +334,7 @@ export function initSandboxDirs(sandboxRoot, { chownRunner = false } = {}) {
     path.join(sandboxRoot, '.grok'),
     path.join(sandboxRoot, '.codex'),
     path.join(sandboxRoot, '.claude'),
+    path.join(sandboxRoot, '.hermes'),
     path.join(sandboxRoot, '.gskills'),
     path.join(sandboxRoot, 'tmp'),
     path.join(sandboxRoot, 'trials'),
@@ -333,6 +354,8 @@ export function scrubTransientAuth(sandboxRoot) {
     path.join('.grok', 'auth.json'),
     path.join('.config', 'muse', 'auth.json'),
     path.join('.claude', '.credentials.json'),
+    path.join('.hermes', '.env'),
+    path.join('.hermes', 'auth.json'),
   ];
   const scrubbed = [];
   const refused = [];
@@ -728,8 +751,88 @@ function getCatalogCount(repoRoot) {
   }
 }
 
-export function estimateUsd(harness, tokens) {
+function isAnthropicModelId(modelId) {
+  const m = String(modelId || '').trim().toLowerCase();
+  return m.startsWith('anthropic:') || m.startsWith('anthropic/') || m.startsWith('claude-');
+}
+
+/**
+ * Normalized per-model cost calculation via packages/core canonical pricing
+ * (`canonicalLookup` + `priceAtPromptSize`). Handles Anthropic's separate
+ * `input` / `cache_read` / `cache_write` token accounting vs OpenAI/Google's
+ * inclusive `input` (`cached_input` subset of `input`).
+ *
+ * Returns `{ ok: false, code: 'HP_UNKNOWN_MODEL_PRICING', usd: null }` when
+ * the model ID is unknown or missing so callers halt conservative spend tracking
+ * instead of silently falling back to a wrong table rate.
+ */
+export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null } = {}) {
+  if (!tokens || typeof tokens !== 'object') {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'missing token usage object' };
+  }
+  const baseRow = canonicalLookup(modelId);
+  if (!baseRow) {
+    return {
+      ok: false,
+      code: 'HP_UNKNOWN_MODEL_PRICING',
+      usd: null,
+      reason: `No canonical pricing entry for model "${modelId || '(none)'}"`,
+    };
+  }
+  const rawIn = Number(tokens.input ?? 0);
+  const rawCacheRead = Number(tokens.cache_read ?? tokens.cached_input ?? 0);
+  const rawCacheWrite = Number(tokens.cache_write ?? 0);
+  const rawOut = Number(tokens.output ?? 0);
+  if ([rawIn, rawCacheRead, rawCacheWrite, rawOut].some((n) => !Number.isFinite(n) || n < 0)) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'non-finite or negative token counts' };
+  }
+
+  const inclusive = typeof inputIncludesCache === 'boolean'
+    ? inputIncludesCache
+    : (typeof tokens.input_includes_cache === 'boolean' ? tokens.input_includes_cache : !isAnthropicModelId(modelId));
+
+  let uncached = 0;
+  let cacheRead = 0;
+  const cacheWrite = rawCacheWrite;
+  if (inclusive) {
+    cacheRead = Math.min(rawIn, rawCacheRead);
+    uncached = Math.max(0, rawIn - cacheRead);
+  } else {
+    uncached = rawIn;
+    cacheRead = rawCacheRead;
+  }
+  const totalPromptTokens = uncached + cacheRead + cacheWrite;
+  if (totalPromptTokens === 0 && rawOut === 0) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'zero total tokens' };
+  }
+
+  const rates = priceAtPromptSize(baseRow, totalPromptTokens);
+  const cacheReadRate = rates.cache_read ?? rates.input;
+  const cacheWriteRate = rates.cache_write ?? rates.input;
+  const usd = (uncached * rates.input + cacheRead * cacheReadRate + cacheWrite * cacheWriteRate + rawOut * rates.output) / 1_000_000;
+  if (!Number.isFinite(usd)) {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'non-finite USD calculation' };
+  }
+  return {
+    ok: true,
+    code: null,
+    usd: Number(usd.toFixed(6)),
+    modelId,
+    promptTokens: totalPromptTokens,
+    longPromptTier: Boolean(baseRow.long_prompt && totalPromptTokens > baseRow.long_prompt.threshold_tokens),
+  };
+}
+
+export function estimateUsd(harness, tokens, modelId = null) {
   if (!tokens || typeof tokens !== 'object') return null;
+  if (harness === 'hermes') {
+    const res = estimateModelUsd(modelId, tokens);
+    return res.ok ? res.usd : null;
+  }
+  if (modelId) {
+    const res = estimateModelUsd(modelId, tokens);
+    if (res.ok) return res.usd;
+  }
   const rates = EST_RATES_PER_MTOK[harness];
   if (!rates) return null;
   const rawIn = Number(tokens.input ?? 0);
@@ -954,6 +1057,22 @@ export function verifyCleanUninstall(sandboxRoot, harness) {
           : Boolean(d?.plugins?.gsk || d?.gsk);
         if (hasGsk) issues.push('muse installed.json still lists plugin gsk');
       } catch { issues.push('muse installed.json invalid JSON'); }
+    }
+  } else if (harness === 'hermes') {
+    const cfgRaw = safeReadContainedText(sandboxRoot, path.join('.hermes', 'config.yaml'));
+    if (cfgRaw) {
+      if (cfgRaw.includes('gskills-hook.mjs')) issues.push('hermes config.yaml still references gskills-hook.mjs');
+      if (cfgRaw.includes('.gskills/skills')) issues.push('hermes config.yaml still lists .gskills/skills');
+    }
+    const allowRaw = safeReadContainedText(sandboxRoot, path.join('.hermes', 'shell-hooks-allowlist.json'));
+    if (allowRaw && allowRaw.includes('gskills-hook.mjs')) {
+      issues.push('hermes shell-hooks-allowlist.json still approves gskills-hook.mjs');
+    }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'skill-index', 'hermes-user'))) {
+      issues.push('.gskills/skill-index/hermes-user still present');
+    }
+    if (fs.existsSync(path.join(sandboxRoot, '.gskills', 'skills'))) {
+      issues.push('.gskills/skills still present');
     }
   }
 
@@ -1203,7 +1322,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
         first ? `No supported harnesses detected (${first.harness}: ${first.reason}).` : 'No supported harnesses detected on PATH.',
         {
           stage: 'detect',
-          expected: 'At least one of claude, codex, grok, muse on PATH (or built Docker image)',
+          expected: 'At least one of claude, codex, grok, muse, hermes on PATH (or built Docker image)',
           observed: missingHarnesses.map((m) => `${m.harness}: ${m.reason}`).join('; ') || 'none found',
           fix: `Install a supported harness CLI or build the proof container: docker build -t ${opts.dockerImage} -f tools/harness-proof/Dockerfile tools/harness-proof`,
           spend,
@@ -1269,7 +1388,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
       try {
         // 1. Exact public installer route (same command users run in README.md)
         const installScript = path.join(repoEffectiveRoot, 'install.mjs');
-        const installRes = await execInstallOrOffline('install', installScript, ['--yes', '--harness', harness], { timeoutMs: 180_000 });
+        const installArgs = ['--yes', '--harness', harness];
+        if (harness === 'hermes' && opts.hermesMode === 'resolver-only') {
+          installArgs.push('--resolver-only');
+        }
+        const installRes = await execInstallOrOffline('install', installScript, installArgs, { timeoutMs: 180_000 });
         checkCancelled();
         fs.writeFileSync(path.join(rawDir, 'logs', `${harness}-install.log`), installRes.stdout + '\n' + installRes.stderr, 'utf8');
         if (installRes.status !== 0) {
@@ -1403,6 +1526,57 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             discoveryNote = `muse offline parse error: ${e.message}`;
           }
           discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
+        } else if (harness === 'hermes') {
+          const cfgRaw = safeReadContainedText(sandboxHostDir, path.join('.hermes', 'config.yaml')) || '';
+          const cfgPathRes = await execInstallOrOffline('hermes-config-path', 'hermes', ['config', 'path'], { timeoutMs: 30_000 });
+          const hooksDocRes = await execInstallOrOffline('hermes-hooks-doctor', 'hermes', ['hooks', 'doctor'], { timeoutMs: 30_000 });
+          const hookScript = path.join(sandboxEffectiveRoot, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+          const hookPayload = JSON.stringify({
+            session_id: 'hp-offline-1',
+            extra: {
+              user_message: SCENARIOS['qr-code'].promptFor('hermes'),
+              platform: 'cli',
+              is_first_turn: true,
+            },
+          }) + '\n';
+          const hookRes = await execInstallOrOffline('hermes-hook', 'bun', [hookScript, 'pre-llm-call', '--harness', 'hermes'], {
+            stdinText: hookPayload,
+            timeoutMs: 30_000,
+          });
+          checkCancelled();
+          fs.writeFileSync(
+            path.join(rawDir, 'logs', 'hermes-offline.log'),
+            [cfgPathRes.stdout, hooksDocRes.stdout + '\n' + hooksDocRes.stderr, hookRes.stdout + '\n' + hookRes.stderr].join('\n---\n'),
+            'utf8',
+          );
+          const hooksDocParsed = parseHermesHooksDoctor(hooksDocRes.stdout, { expectHooks: true });
+          const hasHookInCfg = cfgRaw.includes('gskills-hook.mjs');
+          const hasExtDir = cfgRaw.includes('.gskills/skills');
+          const cfgModeOk = opts.hermesMode === 'resolver-only' ? (!hasExtDir && hasHookInCfg) : (hasExtDir && hasHookInCfg);
+          let qrRanked = false;
+          try {
+            const out = JSON.parse(hookRes.stdout);
+            const ctx = String(out?.system_prompt_suffix || out?.context || out?.content || '');
+            const relIdx = ctx.indexOf('<relevant_skills>');
+            qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
+          } catch {}
+          let floorOk = true;
+          let floorIssues = [];
+          if (opts.hermesFloorSmoke) {
+            const floorRes = verifyHermesFloorCompat({
+              configPathOutput: cfgPathRes.stdout,
+              configYaml: cfgRaw,
+              expectedSkillsDir: opts.hermesMode === 'resolver-only' ? null : '.gskills/skills',
+              expectExternalDirs: opts.hermesMode !== 'resolver-only',
+              expectHooks: true,
+            });
+            floorOk = floorRes.ok;
+            floorIssues = floorRes.issues;
+          }
+          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocParsed.ok && cfgModeOk && hookRes.status === 0 && qrRanked && floorOk;
+          discoveryNote = discoveryOk
+            ? `hermes (${opts.hermesMode}) hooks doctor ok (${hooksDocParsed.passedChecks} checks), hook ${hookRes.durationMs}ms${opts.hermesFloorSmoke ? ', floor compat ok' : ''}`
+            : `hermes offline mismatch (cfgMode=${cfgModeOk}, hooksDoc=${hooksDocParsed.ok ? 'ok' : hooksDocParsed.errors.join(' | ')}, qr=${qrRanked}${floorIssues.length ? ', floor=' + floorIssues.join(' | ') : ''})`;
         }
 
         // 4. Zero-model direct helper baseline from installed skill copy
@@ -1477,8 +1651,26 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           grokBackend: resolvedGrokBackend || 'native',
           grokOpenRouterModel: opts.grokOpenRouterModel,
           codexHookTrust: opts.codexHookTrust,
+          hermesMode: opts.hermesMode,
           model: opts.models[harness] || null,
         });
+
+        // Fail fast before any paid Hermes trial if the requested model has no canonical pricing entry.
+        if (harness === 'hermes' && !opts.hardCap && !canonicalLookup(probeInv.requestedModel)) {
+          await runTrustedUninstall();
+          throw new HarnessProofError(
+            'HP_UNKNOWN_MODEL_PRICING',
+            `Refusing live Hermes run: model "${probeInv.requestedModel}" is missing from canonical pricing.`,
+            {
+              harness,
+              stage: 'budget',
+              expected: 'a model ID present in packages/core/src/util/model-pricing.ts',
+              observed: probeInv.requestedModel,
+              fix: 'Pass --model hermes=<canonical-model-id> (for example anthropic:claude-opus-5-5)',
+              spend,
+            },
+          );
+        }
 
         // --hard-cap skips legs without native dollar caps (still fails if offline checks failed!)
         if (opts.hardCap && !probeInv.supportsHardBudgetCap) {
@@ -1735,9 +1927,10 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               grokBackend: resolvedGrokBackend || 'native',
               grokOpenRouterModel: opts.grokOpenRouterModel,
               codexHookTrust: opts.codexHookTrust,
+              hermesMode: opts.hermesMode,
             });
 
-            const preTrialHookSnapshot = harness === 'codex' ? snapshotCodexHookLog(sandboxHostDir) : null;
+            const preTrialHookSnapshot = (harness === 'codex' || harness === 'hermes') ? snapshotCodexHookLog(sandboxHostDir) : null;
             const turnStartedAtMs = Date.now();
             let liveRes;
             const singleSecretEnv = { [inv.authEnvVar]: authKeyVal };
@@ -1749,7 +1942,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
                 if (inv.authSteps.length > 0) {
                   const authStep = inv.authSteps[0];
                   const safeShellScript = [
-                    'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json; }',
+                    'cleanup() { rm -f /proof-home/.codex/auth.json /proof-home/.grok/auth.json /proof-home/.config/muse/auth.json /proof-home/.claude/.credentials.json /proof-home/.hermes/.env /proof-home/.hermes/auth.json; }',
                     'trap cleanup EXIT',
                     `printf '%s' "$${authStep.stdinEnvVar}" | ${authStep.cmd} ${authStep.args.map(shellEscape).join(' ')} >/dev/null || exit 1`,
                     `${inv.cmd} ${inv.args.map(shellEscape).join(' ')}`,
@@ -1822,7 +2015,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
 
             let hookLogText = '';
             let hookLogRel = null;
-            if (harness === 'codex') {
+            if (harness === 'codex' || harness === 'hermes') {
               hookLogText = readLatestCodexHookLog(sandboxHostDir, { notBeforeMs: turnStartedAtMs, afterSnapshot: preTrialHookSnapshot });
               if (hookLogText) {
                 hookLogRel = path.join('logs', `${trialSlug}.hook.jsonl`);
@@ -1845,10 +2038,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             const baseParsed = parseHarnessEvents(harness, liveRes.stdout, {
               exitCode: liveRes.status,
               expectedSkill: scenario.expectedSkill,
+              timedOut: liveRes.timedOut,
               hookLogText,
             });
             const parsed = liveRes.timedOut
-              ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'timeout' }
+              ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: harness === 'hermes' ? 'timeout_incomplete' : 'timeout' }
               : liveRes.outputOverflow
                 ? { ...baseParsed, ok: false, terminalOk: false, terminalStatus: 'output_overflow' }
                 : liveRes.cancelled
@@ -1872,7 +2066,8 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             // - Native dollar-capped legs (Claude): charge at least full authorized trialCap.
             // - Uncapped legs (Codex, Grok, Muse): any timeout, overflow, cancellation, or
             //   unparseable token usage consumes the remaining budget so no further paid trial runs.
-            const isIncompleteTurn = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled || !parsed.terminalOk;
+            const isIncompleteTurn = liveRes.timedOut || liveRes.outputOverflow || liveRes.cancelled || !parsed.terminalOk || parsed.spendUnknown === true;
+            const pricingModelId = parsed.modelObserved || inv.requestedModel;
             const reportedActualUsd = parsed.costStatus === 'actual' && Number.isFinite(parsed.costUsd) && parsed.costUsd >= 0
               ? parsed.costUsd
               : null;
@@ -1881,8 +2076,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
-              const est = estimateUsd(harness, parsed.tokens);
+              const est = estimateUsd(harness, parsed.tokens, pricingModelId);
               const isUnmeasured = isIncompleteTurn || est === null;
+              if (harness === 'hermes' && !isIncompleteTurn && est === null) {
+                notesList.push(`t${t}: HP_UNKNOWN_MODEL_PRICING (${pricingModelId || 'unknown'})`);
+              }
               if (!isUnmeasured) {
                 spend.estimated_usd += est;
                 scenarioEstUsd += est;
@@ -1916,6 +2114,13 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               });
             } else if (scenarioId === 'automate-workflow') {
               artifactRes = verifyAutomateWorkflow(trialWorkHost, opts.repoRoot, {
+                notBeforeMs: turnStartedAtMs,
+                containRoot: sandboxHostDir,
+              });
+            } else if (scenarioId === 'gbrain-personal-agent') {
+              artifactRes = verifyGbrainPersonalAgent(path.join(trialWorkHost, 'brief.md'), {
+                skillInvocations: parsed.skillInvocations,
+                brainQueries: parsed.brainQueries ?? [],
                 notBeforeMs: turnStartedAtMs,
                 containRoot: sandboxHostDir,
               });
