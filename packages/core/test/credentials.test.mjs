@@ -1125,4 +1125,28 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
     { provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
   ]);
   assert.equal(expRes.items[0].readiness, 'missing');
+
+  // 12. Colon-form OAuth/API scopes like token:read / secret:read / key:read / password:reset are not false-positive secrets
+  for (const s of ['token:read', 'secret:read', 'key:read', 'password:reset', 'api_key:read']) {
+    assert.equal(looksLikeSecret(s), false, s);
+  }
+  for (const bad of ['token:abc123xyz', 'api_key:MySecret1', 'token=read', 'token: read', 'token:"read"']) {
+    assert.equal(looksLikeSecret(bad), true, bad);
+  }
+  const scopeOkGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:a', provider: 'google', account: 'a', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+          { id: 'vault:a', provider: 'vault', account: 'a', kind: 'oauth2', scopes: ['secret:read'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const scopeOkRes = await scopeOkGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(scopeOkRes.readiness, 'ready');
 });

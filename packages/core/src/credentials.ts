@@ -153,6 +153,7 @@ const AUTH_PROSE_WORDS = new Set([
 const INLINE_SECRET_KV_SOURCE = '["\']?\\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\\b["\']?\\s*[:=]\\s*(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
 const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
+const SCOPE_PAIR_RE = /^[a-z][a-z0-9._-]*:[a-z*][a-z._:*\/-]{0,31}$/;
 const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&<>|])/g;
 const NON_SPACE_CONTROL_RE =
   /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
@@ -178,12 +179,12 @@ function hasNonProseBearerOrBasic(value: string): boolean {
 
 function checkSecretSingle(value: string): boolean {
   if (!value) return false;
+  const trimmed = value.trim();
   if (SECRET_PREFIX_RE.test(value)) return true;
   if (URL_USERINFO_RE.test(value)) return true;
   if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
-  if (INLINE_SECRET_KV_TEST_RE.test(value)) return true;
+  if (!SCOPE_PAIR_RE.test(trimmed) && INLINE_SECRET_KV_TEST_RE.test(value)) return true;
   if (hasNonProseBearerOrBasic(value)) return true;
-  const trimmed = value.trim();
   if (trimmed.length >= 32 && !/\s/.test(trimmed) && !/^[a-z0-9_:./-]+$/i.test(trimmed)) {
     const classes =
       Number(/[a-z]/.test(trimmed)) +
