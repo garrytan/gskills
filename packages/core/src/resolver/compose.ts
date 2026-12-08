@@ -588,13 +588,14 @@ function expandSinglePrimary(
   const safeReplacedBy = (depMeta: SkillMeta): string | undefined => {
     const rep = depMeta.rep;
     if (!rep) return undefined;
+    if (hidden?.has(rep) || isRawRefHidden(depMeta, rep)) return undefined;
     const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, undefined, hidden);
     if (boundRep.ok) {
       if (hidden?.has(boundRep.target.meta.id)) return undefined;
       if (others && boundRep.target.meta.aud === 1) return undefined;
       return rep;
     }
-    if (boundRep.hidden || isRawRefHidden(depMeta, rep)) return undefined;
+    if (boundRep.hidden) return undefined;
     return rep;
   };
 
@@ -629,8 +630,9 @@ function expandSinglePrimary(
         const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
         if (bound.hidden) {
           unresolved.push({ from: u, rawRef: '', req: effUntrusted && bound.reason === 'compose_excluded' ? false : edgeReq, reason: bound.reason, hidden: true });
-        } else if (bound.reason === 'compose_missing' && isRawRefHidden(uNode.meta, rawEdge.id)) {
-          unresolved.push({ from: u, rawRef: '', req: effUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        } else if (isRawRefHidden(uNode.meta, rawEdge.id)) {
+          const reason = bound.reason === 'compose_missing' ? 'compose_excluded' : bound.reason;
+          unresolved.push({ from: u, rawRef: '', req: effUntrusted && reason === 'compose_excluded' ? false : edgeReq, reason, hidden: true });
         } else {
           unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
         }

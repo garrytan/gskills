@@ -2430,6 +2430,34 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   assert.ok(!unindexedHiddenOut.block.includes('secret-unindexed'), 'unindexed hidden target must not leak in block');
   assert.ok(!JSON.stringify(unindexedHiddenOut.compose.diagnostics).includes('secret-unindexed'), 'unindexed hidden target must not leak in diagnostics');
 
+  // 6b. Ambiguous suffix match and deprecated replaced_by never leak a raw hidden string
+  const hideLeakJson = join(dir, 'hide-leak.json');
+  writeFileSync(hideLeakJson, JSON.stringify([
+    { id: 'foo:secretleaf', name: 'secretleaf', description: 'Foo leaf.', namespace: 'foo', body: 'F', tok: 100 },
+    { id: 'bar:secretleaf', name: 'secretleaf', description: 'Bar leaf.', namespace: 'bar', body: 'B', tok: 100 },
+    { id: 'amb-leak-parent', name: 'amb-leak-parent', description: 'Ambiguous parent.', triggers: ['zenith qxamb hidden leak'], composes: ['secretleaf'], body: 'P', tok: 100 },
+    { id: 'acme:secretleaf', name: 'secretleaf', description: 'Acme leaf.', namespace: 'acme', body: 'A', tok: 100 },
+    { id: 'acme:dep-old', name: 'dep-old', description: 'Deprecated.', namespace: 'acme', deprecated: true, replacedBy: 'secretleaf', body: 'O', tok: 100 },
+    { id: 'acme:dep-parent', name: 'dep-parent', description: 'Dep parent.', namespace: 'acme', triggers: ['zenith qxdep hidden leak'], composes: ['dep-old'], body: 'DP', tok: 100 },
+  ]));
+  await buildSkillIndex({ catalog: 'hide-leak', fromJson: hideLeakJson, harness: 'claude-code' }, { runtime: host, env: {} });
+  const ambLeakOut = (await resolveSkills(
+    { message: 'zenith qxamb hidden leak', harness: 'claude-code' },
+    { runtime: host, catalogs: ['hide-leak'], hidden: ['secretleaf'], offline: true, env: {} },
+  )).output;
+  assert.equal(ambLeakOut.compose.groups[0].status, 'incomplete_required');
+  assert.ok(!ambLeakOut.block.includes('secretleaf'), 'ambiguous path must not leak raw hidden name in block');
+  assert.ok(!JSON.stringify(ambLeakOut.compose.diagnostics).includes('secretleaf'), 'ambiguous path must not leak raw hidden name in diagnostics');
+
+  const depLeakOut = (await resolveSkills(
+    { message: 'zenith qxdep hidden leak', harness: 'claude-code' },
+    { runtime: host, catalogs: ['hide-leak'], hidden: ['secretleaf'], offline: true, env: {} },
+  )).output;
+  assert.equal(depLeakOut.compose.groups[0].status, 'incomplete_required');
+  assert.equal(depLeakOut.compose.groups[0].reason, 'compose_deprecated');
+  assert.ok(!depLeakOut.block.includes('secretleaf'), 'deprecated replaced_by must not leak raw hidden name in block');
+  assert.ok(!JSON.stringify(depLeakOut.compose.diagnostics).includes('secretleaf'), 'deprecated replaced_by must not leak raw hidden name in diagnostics');
+
   // 7. Ambiguous bare preloaded ID across shadowing catalogs does NOT drop the trusted pointer
   const ambPreOut = (await resolveSkills(
     { message: 'zenith shadow host check', harness: 'codex' },
