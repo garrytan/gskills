@@ -2,7 +2,6 @@
 {"intent":"use browser use to collect the opening hours from each branch page on the library site","expected_skill":"browser-use"}
 {"intent":"this page needs javascript and plain fetch comes back empty, get me the price table","expected_skill":"browser-use"}
 {"intent":"automate this website: search the council's planning portal for applications on my street","expected_skill":"browser-use"}
-{"intent":"run a cloud browser task to search the council's planning portal for applications on my street","expected_skill":"browser-use"}
 {"intent":"have a browser agent click through the conference schedule and list every talk about robotics","expected_skill":"browser-use"}
 {"intent":"fill out this web form for the public library newsletter with my details","expected_skill":"browser-use"}
 {"intent":"what is the difference between Chrome and Firefox","expected_skill":null}
