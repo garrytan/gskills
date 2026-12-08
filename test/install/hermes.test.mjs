@@ -6,7 +6,9 @@ import { planFollow, applyChange } from '../../lib/follow/apply.mjs';
 import { fetchSource } from '../../lib/follow/fetch.mjs';
 import { reviewFetched } from '../../lib/follow/review.mjs';
 import { parseSource } from '../../lib/follow/source.mjs';
-import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
+import { followPaths } from '../../lib/follow/follows.mjs';
+import { addNotices, sessionLookCachedDetail, today } from '../../lib/follow/updates.mjs';
+import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
 import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const HERMES_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
@@ -430,7 +432,7 @@ describe('Hermes Agent native Tier 1 installer', () => {
     });
     expect(applied.status).toBe('done');
     const cfgAfterFollow = fs.readFileSync(path.join(env.HOME, '.hermes', 'config.yaml'), 'utf8');
-    const expectedFollowDir = path.join(env.HOME, '.gskills', 'followed', 'hermes', 'skills');
+    const expectedFollowDir = path.join(env.HOME, '.gskills', 'hermes-followed', 'skills');
     expect(cfgAfterFollow).toContain(expectedFollowDir);
     expect(fs.existsSync(path.join(expectedFollowDir, 'ext-hello', 'SKILL.md'))).toBe(true);
 
@@ -596,5 +598,184 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(un.status).toBe(0);
     expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
     expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+  });
+
+  test('same-profile --config-plan preserves owned hooks/approvals so later uninstall cleans everything', () => {
+    const root = testDir('hermes-config-plan-same');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+
+    const planRes = install(src, ['--harness', 'hermes', '--config-plan', '--yes'], env);
+    expect(planRes.status).toBe(0);
+    const st = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(st.harnesses.hermes.owned.hooks.length).toBeGreaterThanOrEqual(2);
+    expect(st.harnesses.hermes.owned.approvals.length).toBeGreaterThanOrEqual(2);
+
+    const un = uninstallBin(src, ['--yes'], env);
+    expect(un.status).toBe(0);
+    expect(fs.readFileSync(path.join(env.HOME, '.hermes', 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
+    const al = readJson(path.join(env.HOME, '.hermes', 'shell-hooks-allowlist.json'));
+    expect(al.approvals ?? []).toEqual([]);
+  });
+
+  test('user-revoked hook stays revoked across repeated upgrades until --approve-hooks', () => {
+    const root = testDir('hermes-revoke-multi-upgrade');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+
+    // Simulate user revoking pre_llm_call approval from shell-hooks-allowlist.json
+    const alPath = path.join(env.HOME, '.hermes', 'shell-hooks-allowlist.json');
+    const al = readJson(alPath);
+    expect(al.approvals.length).toBe(2);
+    al.approvals = al.approvals.filter((a) => a.event !== 'pre_llm_call');
+    writeJson(alPath, al);
+
+    // Upgrade 1 AND Upgrade 2 must BOTH keep pre_llm_call revoked
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+    const afterU1 = readJson(alPath);
+    expect(afterU1.approvals.some((a) => a.event === 'pre_llm_call')).toBe(false);
+
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+    const afterU2 = readJson(alPath);
+    expect(afterU2.approvals.some((a) => a.event === 'pre_llm_call')).toBe(false);
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.owned.revoked_by_user.some((r) => r.event === 'pre_llm_call')).toBe(true);
+
+    // Explicit --approve-hooks re-approves cleanly
+    expect(install(src, ['--harness', 'hermes', '--approve-hooks', '--yes'], env).status).toBe(0);
+    const afterApprove = readJson(alPath);
+    expect(afterApprove.approvals.some((a) => a.event === 'pre_llm_call')).toBe(true);
+  });
+
+  test('hooks_disabled persists across reinstalls and linked --no-hooks writes zero shell hooks', () => {
+    const root = testDir('hermes-no-hooks-persist');
+    const env = hermesEnv(root, { linked: true });
+    const src = makeHermesSource(root, 'skills-v1');
+
+    // Linked --no-hooks must NOT invoke gbrain setup hermes hooks into config.yaml
+    const r1 = install(src, ['--harness', 'hermes', '--no-hooks', '--yes'], env);
+    expect(r1.status).toBe(0);
+    const cfg1 = fs.readFileSync(path.join(env.HOME, '.hermes', 'config.yaml'), 'utf8');
+    expect(cfg1).toContain(path.join(env.HOME, '.gskills', 'skills'));
+    expect(cfg1).not.toContain('hooks:');
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.hooks_disabled).toBe(true);
+
+    // Reinstall without --no-hooks preserves hooks_disabled: true
+    const r2 = install(src, ['--harness', 'hermes', '--yes'], env);
+    expect(r2.status).toBe(0);
+    expect(fs.readFileSync(path.join(env.HOME, '.hermes', 'config.yaml'), 'utf8')).not.toContain('hooks:');
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.hooks_disabled).toBe(true);
+  });
+
+  test('Codex follow never deletes Hermes followed skills and sessionLookCachedDetail reads daily.day', async () => {
+    const root = testDir('hermes-follow-isolation');
+    const codexStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'codex.mjs');
+    const env = hermesEnv(root, {
+      extraBins: { codex: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(codexStandin) + ' "$@"' },
+    });
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'hermes,codex', '--yes'], env).status).toBe(0);
+
+    // Create two local git skill repos: one followed for hermes, then one followed for codex
+    const mkRepo = (name, skillName) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(path.join(dir, 'skills', skillName), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'skills', skillName, 'SKILL.md'), '---\nname: ' + skillName + '\ndescription: synthetic test skill\n---\n# ' + skillName + '\nUse this skill.\n');
+      run('git', ['init', '-b', 'main'], { ...env, GIT_CONFIG_GLOBAL: '/dev/null' }, { cwd: dir });
+      run('git', ['config', 'user.email', 'test@example.com'], env, { cwd: dir });
+      run('git', ['config', 'user.name', 'Test'], env, { cwd: dir });
+      run('git', ['add', '.'], env, { cwd: dir });
+      run('git', ['commit', '-m', 'init'], env, { cwd: dir });
+      return dir;
+    };
+    const hRepo = mkRepo('repo-h', 'hermes-only-skill');
+    const cRepo = mkRepo('repo-c', 'codex-only-skill');
+
+    const fp = followPaths(env);
+    expect(fp.hermesFollowed).not.toContain(fp.followed + path.sep);
+
+    const sH = parseSource(hRepo);
+    const fH = await fetchSource(sH, { env });
+    const revH = await reviewFetched(fH, sH, { env });
+    const planH = planFollow({ source: sH, fetched: fH, review: revH, opts: { harness: ['hermes'] }, env });
+    await applyChange(env, { key: planH.key, after: { ...planH.record, approved_at: new Date().toISOString() }, kind: 'follow', review_id: planH.review_id, digest: null, identity: planH.record.identity });
+    expect(fs.existsSync(path.join(fp.hermesSkills, 'hermes-only-skill', 'SKILL.md'))).toBe(true);
+
+    // Now follow a Codex source (runs swapIn(stage, fp.followed)) -> Hermes followed dir MUST survive!
+    const sC = parseSource(cRepo);
+    const fC = await fetchSource(sC, { env });
+    const revC = await reviewFetched(fC, sC, { env });
+    const planC = planFollow({ source: sC, fetched: fC, review: revC, opts: { harness: ['codex'] }, env });
+    await applyChange(env, { key: planC.key, after: { ...planC.record, approved_at: new Date().toISOString() }, kind: 'follow', review_id: planC.review_id, digest: null, identity: planC.record.identity });
+    expect(fs.existsSync(path.join(fp.hermesSkills, 'hermes-only-skill', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(fp.codexSkills, 'codex-only-skill', 'SKILL.md'))).toBe(true);
+
+    // daily.day === today() suppresses needsBackgroundRefresh
+    writeJson(fp.daily, { day: today(), at: new Date().toISOString(), left: 0 });
+    const cached = sessionLookCachedDetail(env);
+    expect(cached.needsBackgroundRefresh).toBe(false);
+  });
+
+  test('non-CLI allow_brief_platforms rejects empty sender_id and truncated follow notices are restored', () => {
+    const root = testDir('hermes-hook-safety-regressions');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+
+    const statePath = path.join(env.HOME, '.gskills', 'state.json');
+    const st = readJson(statePath);
+    st.harnesses.hermes.allow_brief_platforms = ['telegram'];
+    st.harnesses.hermes.owner_sender_ids = ['owner-42'];
+    writeJson(statePath, st);
+
+    const hookScript = path.join(env.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const hookEnv = { ...env, GSKILLS_HOME: path.join(env.HOME, '.gskills') };
+
+    // 1. Empty sender_id on non-CLI allowed platform MUST NOT bypass owner_sender_ids
+    const emptySender = run(process.execPath, ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({ event: 'pre_llm_call', session_id: 's-empty', platform: 'telegram', sender_id: '', is_first_turn: true, user_message: 'hi', conversation_history_count: 0 }),
+    });
+    expect(emptySender.status).toBe(0);
+    expect(emptySender.stdout).not.toContain('<gskills_brief>');
+
+    // 2. When follow notice is truncated out by the 9500-char cap, notices.json is restored (never lost!)
+    const fp = followPaths(env);
+    addNotices(fp, ['Important follow notice that must survive truncation']);
+    // Make a huge session-start brief via oversized pinned skill description or huge relevant context?
+    // Set pinned skill note/extra text via huge follow notice + huge brief: packHermesContext keeps earlier sections and drops 'follow'
+    const bigNotice = 'X'.repeat(9400);
+    addNotices(fp, [bigNotice]);
+    const truncRes = run(process.execPath, ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'], hookEnv, {
+      input: JSON.stringify({ event: 'pre_llm_call', session_id: 's-trunc', platform: 'cli', is_first_turn: true, user_message: 'hi', conversation_history_count: 0 }),
+    });
+    expect(truncRes.status).toBe(0);
+    // Because brief fit and the 9400+ char follow section exceeded 9500 chars, follow was dropped and notices MUST be restored!
+    const restored = readJson(fp.notices, null);
+    expect(Array.isArray(restored?.notices)).toBe(true);
+    expect(restored.notices.some((n) => n.includes('Important follow notice'))).toBe(true);
+  });
+
+  test('gbrain-split doctor flags deleted GBrain pre_llm_call hook as mismatch and warns when unapproved', () => {
+    const root = testDir('hermes-split-doctor');
+    const env = hermesEnv(root, { linked: true });
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+
+    // Fresh linked install has GBrain hook unapproved -> ok with HERMES_GBRAIN_HOOK_UNAPPROVED warning
+    const d1 = gskills(['doctor', '--json'], env);
+    expect(d1.status).toBe(0);
+    const j1 = JSON.parse(d1.stdout);
+    expect(j1.doctor.hermes.hooks_wired).toBe(true);
+    expect(j1.doctor.hermes.warnings.some((w) => w.code === 'HERMES_GBRAIN_HOOK_UNAPPROVED')).toBe(true);
+
+    // Strip GBrain hook + marker block from config.yaml -> doctor MUST flag mismatch!
+    const cfgPath = path.join(env.HOME, '.hermes', 'config.yaml');
+    fs.writeFileSync(cfgPath, 'skills:\n  external_dirs:\n    - ' + JSON.stringify(path.join(env.HOME, '.gskills', 'skills')) + '\n', 'utf8');
+    const d2 = gskills(['doctor', '--json'], env);
+    expect(d2.status).toBe(1);
+    const j2 = JSON.parse(d2.stdout);
+    expect(j2.doctor.hermes.status).toBe('mismatch');
+    expect(j2.doctor.hermes.problems.some((p) => p.message.includes('GBrain pre_llm_call hook is missing'))).toBe(true);
   });
 });

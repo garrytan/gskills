@@ -92,11 +92,15 @@ function logHermesHookError(home, event, err) {
 // the final JSON payload stays <= HERMES_CONTEXT_CAP (9,500 chars, under Hermes's 10k ceiling).
 function packHermesContext(sections) {
   const kept = [];
-  for (const raw of sections) {
+  const included = new Set();
+  for (const item of sections) {
+    const key = typeof item === 'string' ? null : item?.key ?? null;
+    const raw = typeof item === 'string' ? item : item?.text ?? '';
     if (!raw) continue;
     const candidate = [...kept, raw].join('\n\n');
     if (JSON.stringify({ context: candidate }).length <= HERMES_CONTEXT_CAP) {
       kept.push(raw);
+      if (key) included.add(key);
       continue;
     }
     // Try fitting a truncated prefix of the first (highest-priority) section if nothing fit yet
@@ -108,11 +112,14 @@ function packHermesContext(sections) {
         if (JSON.stringify({ context: raw.slice(0, mid) }).length <= HERMES_CONTEXT_CAP) lo = mid;
         else hi = mid - 1;
       }
-      if (lo > 0) kept.push(raw.slice(0, lo));
+      if (lo > 0) {
+        kept.push(raw.slice(0, lo));
+        if (key) included.add(key);
+      }
     }
     break;
   }
-  return kept.join('\n\n');
+  return { context: kept.join('\n\n'), included };
 }
 
 // Positive owner-only allowlist for private first-turn briefs, mine saves, and follow notices on Hermes.
@@ -128,13 +135,14 @@ function allowHermesOwnerBrief(ev, state) {
   const allowedPlatforms = new Set(['cli', ...explicitAllow]);
   if (!platform || !allowedPlatforms.has(platform)) return false;
   const senderId = (ev.senderId ?? '').trim();
-  if (senderId) {
-    const ownerSenders = Array.isArray(state?.harnesses?.hermes?.owner_sender_ids)
-      ? state.harnesses.hermes.owner_sender_ids.map((s) => String(s).trim())
-      : [];
-    // On local CLI with no explicit owner list, empty sender_id is standard; a non-empty sender_id must match owner_sender_ids unless platform === 'cli' and no owner list is configured
-    if (ownerSenders.length > 0 && !ownerSenders.includes(senderId)) return false;
-    if (platform !== 'cli' && ownerSenders.length === 0) return false;
+  const ownerSenders = Array.isArray(state?.harnesses?.hermes?.owner_sender_ids)
+    ? state.harnesses.hermes.owner_sender_ids.map((s) => String(s).trim()).filter(Boolean)
+    : [];
+  if (platform !== 'cli') {
+    // Non-CLI platforms always require an explicit owner_sender_ids allowlist AND a matching non-empty sender_id
+    if (ownerSenders.length === 0 || !senderId || !ownerSenders.includes(senderId)) return false;
+  } else if (senderId && ownerSenders.length > 0 && !ownerSenders.includes(senderId)) {
+    return false;
   }
   return true;
 }
@@ -349,10 +357,21 @@ async function handleHermes(event, home, state) {
       }
     }
 
-    const context = packHermesContext([relevant, pinned, brief, mine, follow]);
+    const packed = packHermesContext([
+      { key: 'relevant', text: relevant },
+      { key: 'pinned', text: pinned },
+      { key: 'brief', text: brief },
+      { key: 'mine', text: mine },
+      { key: 'follow', text: follow },
+    ]);
+    const context = packed.context;
+    const deliveredRecords = (pendingRecords ?? []).filter((r) => packed.included.has(r.kind));
     if (!context) {
       // Still commit updated historyCount on repeat turns so later compaction shrink is detected
       await pinEpoch.commit();
+      if (emittedFollow && takenFollowNotices.length) {
+        await restoreFollowNotices(home, takenFollowNotices);
+      }
       if (notified && pendingClearKinds.length) {
         try { notified.recordNotifications(home, [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: 'hermes' }); } catch {}
       }
@@ -362,8 +381,11 @@ async function handleHermes(event, home, state) {
     const delivered = writeStdoutSync(JSON.stringify({ context }) + '\n');
     if (delivered) {
       await pinEpoch.commit();
-      if (notified && (pendingRecords?.length || pendingClearKinds.length)) {
-        try { notified.recordNotifications(home, pendingRecords ?? [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: 'hermes' }); } catch {}
+      if (emittedFollow && !packed.included.has('follow') && takenFollowNotices.length) {
+        await restoreFollowNotices(home, takenFollowNotices);
+      }
+      if (notified && (deliveredRecords.length || pendingClearKinds.length)) {
+        try { notified.recordNotifications(home, deliveredRecords, { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: 'hermes' }); } catch {}
       }
     } else if (emittedFollow && takenFollowNotices.length) {
       await restoreFollowNotices(home, takenFollowNotices);

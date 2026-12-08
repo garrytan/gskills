@@ -105,6 +105,14 @@ else if (args[0] === 'config' && args[1] === 'get') {
     const id = args[3];
     write(pinsFile, pins.filter((x) => x !== id));
   }
+} else if (args[0] === 'skills' && args[1] === 'index' && args[2] === 'build') {
+  const c = args[args.indexOf('--catalog') + 1];
+  const dirs = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === '--dir' && args[i + 1]) dirs.push(args[i + 1]);
+  const skills = dirs.flatMap((d) => names(d));
+  const source = { kind: 'dir', dirs };
+  write(path.join(dir, 'skill-index', c, 'receipt.json'), { catalog: { name: c, skill_count: skills.length, source }, skills });
+  if (args.includes('--json')) console.log(JSON.stringify({ schema_version: 1, catalog: { catalog: c, skill_count: skills.length, source } }));
 } else if (args[0] === 'skills' && args[1] === 'index' && args[2] === 'status') {
   const c = args[args.indexOf('--catalog') + 1];
   const r = read(path.join(dir, 'skill-index', c, 'receipt.json'), null);

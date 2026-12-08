@@ -52,7 +52,7 @@ When GBrain is linked (either before installing gskills or later via `gskills li
 
 ## Following external skill repos
 
-`gskills follow <source> --harness hermes` places reviewed followed skills in `~/.gskills/followed/hermes/skills`, registers that folder in `skills.external_dirs` (and `skills.resolver.per_harness.hermes.dirs` when linked to GBrain), and refreshes the `hermes-user` index. `gskills unfollow <source>` removes the folder cleanly.
+`gskills follow <source> --harness hermes` places reviewed followed skills in `~/.gskills/hermes-followed/skills`, registers that folder in `skills.external_dirs` (and `skills.resolver.per_harness.hermes.dirs` when linked to GBrain), and refreshes the `hermes-user` index. `gskills unfollow <source>` removes the folder cleanly.
 
 ## Editing skills in place (`skill_manage`)
 

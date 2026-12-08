@@ -149,6 +149,33 @@ test('hermes-yaml preserves GBrain turn-rule markers and detects managed overlay
   const m = checkHermesManagedConfig(dir, { env: { HERMES_MANAGED_DIR: managedDir } });
   assert.equal(m.managed, true);
   assert.ok((m.lockedKeys ?? []).includes('hooks.pre_llm_call'));
+
+  // Malformed managed overlay fails CLOSED (never treated as absent)
+  const badManagedDir = join(dir, 'bad-managed');
+  mkdirSync(badManagedDir, { recursive: true });
+  writeFileSync(join(badManagedDir, 'config.yaml'), 'skills: [unclosed\n', 'utf8');
+  assert.equal(checkHermesManagedConfig(dir, { env: { HERMES_MANAGED_DIR: badManagedDir } }).managed, true);
+
+  // Invalid YAML parse error never echoes neighboring credentials/lines
+  const secretInsp = inspectHermesConfigText('api_key: SUPER_SECRET_TOKEN_XYZ\nbad: [unclosed\n', { hermesHome: dir });
+  assert.equal(secretInsp.valid, false);
+  assert.ok(!secretInsp.error.message.includes('SUPER_SECRET_TOKEN_XYZ'), 'error leaked neighboring secret: ' + secretInsp.error.message);
+
+  // skills: null and hooks: ~ headers work cleanly
+  const nullSplice = spliceHermesConfigText('skills: null\nhooks: ~\n', {
+    externalDir: { action: 'add', dir: '/tmp/null-skills' },
+    hooks: { action: 'set', hooks: [{ event: 'pre_llm_call', command: '/usr/bin/bun /a/hooks/gskills-hook.mjs pre-llm-call --harness hermes', timeout: 10 }] },
+  }, { hermesHome: dir });
+  assert.equal(nullSplice.addedExternalDir, true);
+  assert.equal(inspectHermesConfigText(nullSplice.text, { hermesHome: dir }).valid, true);
+
+  // Remove without appDir removes ONLY ownedTuples and leaves another gskills home's hooks untouched
+  const cmdA = 'GSKILLS_HOME=/tmp/gskills-a /usr/bin/bun /tmp/gskills-a/app/hooks/gskills-hook.mjs pre-llm-call --harness hermes';
+  const cmdB = 'GSKILLS_HOME=/tmp/gskills-b /usr/bin/bun /tmp/gskills-b/app/hooks/gskills-hook.mjs pre-llm-call --harness hermes';
+  const twoText = `hooks:\n  pre_llm_call:\n    - command: "${cmdA}"\n      timeout: 10\n    - command: "${cmdB}"\n      timeout: 10\n`;
+  const rem = spliceHermesConfigText(twoText, { hooks: { action: 'remove', ownedTuples: [{ event: 'pre_llm_call', command: cmdA }] } }, { hermesHome: dir });
+  assert.equal(rem.hooksRemoved.length, 1);
+  assert.ok(rem.text.includes('/tmp/gskills-b/app/hooks/gskills-hook.mjs'));
 });
 
 test('hermes-allowlist performs locked RMW in Python flock, respects Hermes schema, and preserves user revocations', (t) => {

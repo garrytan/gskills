@@ -185,17 +185,44 @@ export function checkHermesManagedConfig(
     let st;
     try {
       st = statSync(cfgPath);
-    } catch {
-      continue;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+      return {
+        managed: true,
+        reason: 'managed_overlay',
+        detail: `Managed Hermes policy at ${cfgPath} cannot be read (${code ?? 'error'})`,
+        managedFile: cfgPath,
+      };
     }
-    if (!st.isFile() || st.size > HERMES_CONFIG_MAX_BYTES) continue;
+    if (!st.isFile() || st.size > HERMES_CONFIG_MAX_BYTES) {
+      return {
+        managed: true,
+        reason: 'managed_overlay',
+        detail: `Managed Hermes policy at ${cfgPath} is not a readable regular file within size limit`,
+        managedFile: cfgPath,
+      };
+    }
     let doc: unknown;
     try {
       doc = yaml.load(readFileSync(cfgPath, 'utf8'));
     } catch {
-      continue;
+      return {
+        managed: true,
+        reason: 'managed_overlay',
+        detail: `Managed Hermes policy at ${cfgPath} could not be parsed as YAML`,
+        managedFile: cfgPath,
+      };
     }
-    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) continue;
+    if (doc === null || doc === undefined) continue;
+    if (typeof doc !== 'object' || Array.isArray(doc)) {
+      return {
+        managed: true,
+        reason: 'managed_overlay',
+        detail: `Managed Hermes policy at ${cfgPath} is not a YAML mapping`,
+        managedFile: cfgPath,
+      };
+    }
     const root = doc as Record<string, unknown>;
     const locked: string[] = [];
     const skills = root.skills;
@@ -547,7 +574,16 @@ function parseYamlRootStrict(text: string): Record<string, unknown> {
   try {
     parsed = yaml.load(clean);
   } catch (e) {
-    throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', `Invalid YAML in config.yaml: ${(e as Error).message}`, { cause: (e as Error).message });
+    const ye = e as { reason?: string; mark?: { line?: number; column?: number }; message?: string };
+    const reason = typeof ye?.reason === 'string' && ye.reason.trim()
+      ? ye.reason.trim()
+      : String(ye?.message ?? 'parse error').split('\n')[0]!.trim();
+    const loc = typeof ye?.mark?.line === 'number'
+      ? ` at line ${ye.mark.line + 1}${typeof ye.mark.column === 'number' ? `, column ${ye.mark.column + 1}` : ''}`
+      : '';
+    throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', `Invalid YAML in config.yaml${loc}: ${reason}`, {
+      ...(typeof ye?.mark?.line === 'number' ? { line: ye.mark.line + 1 } : {}),
+    });
   }
   if (parsed === null || parsed === undefined) return {};
   if (typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -824,11 +860,11 @@ export function spliceHermesConfigText(
           throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${headerUnsup} on skills: section.`, { key: 'skills' });
         }
         const headerRestClean = stripInlineComment(skillsSec.headerRest);
-        if (headerRestClean === '{}') {
+        if (headerRestClean === '{}' || headerRestClean === '~' || headerRestClean === 'null') {
           lines.splice(skillsSec.startLine, 1, 'skills:', '  external_dirs:', `    - ${formatYamlScalar(targetDir)}`);
           addedExternalDir = true;
           externalDirValue = targetDir;
-        } else if (headerRestClean && headerRestClean !== '~' && headerRestClean !== 'null') {
+        } else if (headerRestClean) {
           throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', 'Hermes config.yaml "skills" key must be a YAML mapping.', { key: 'skills' });
         } else {
           const { children, childIndent } = scanChildSections(lines, skillsSec);
@@ -984,8 +1020,11 @@ export function spliceHermesConfigText(
     }
 
     const ownedTupleSet = new Set((ops.hooks.ownedTuples ?? []).map((t) => `${t.event}\0${t.command}`));
-    const matchesOwnedHook = (event: string, cmd: string) =>
-      ownedTupleSet.has(`${event}\0${cmd}`) || isGskillsHermesHookCommand(cmd, event, ops.hooks!.appDir);
+    const matchesOwnedHook = (event: string, cmd: string) => {
+      if (ownedTupleSet.has(`${event}\0${cmd}`)) return true;
+      if (ops.hooks!.action === 'remove' && !ops.hooks!.appDir) return false;
+      return isGskillsHermesHookCommand(cmd, event, ops.hooks!.appDir);
+    };
 
     if (ops.hooks.action === 'set') {
       const wanted = ops.hooks.hooks ?? [];
@@ -1017,12 +1056,12 @@ export function spliceHermesConfigText(
             throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${hUnsup} on hooks: section.`, { key: 'hooks' });
           }
           const hRest = stripInlineComment(hooksSec.headerRest);
-          if (hRest === '{}') {
+          if (hRest === '{}' || hRest === '~' || hRest === 'null') {
             lines.splice(hooksSec.startLine, 1, 'hooks:', `  ${ev}:`, ...specs.flatMap((s) => formatHookItemLines(s, 4)));
             for (const s of specs) hooksAdded.push({ event: s.event, command: s.command, matcher: s.matcher, timeout: s.timeout });
             continue;
           }
-          if (hRest && hRest !== '~' && hRest !== 'null') {
+          if (hRest) {
             throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', 'Hermes config.yaml "hooks" key must be a YAML mapping.', { key: 'hooks' });
           }
           const { children, childIndent } = scanChildSections(lines, hooksSec);
