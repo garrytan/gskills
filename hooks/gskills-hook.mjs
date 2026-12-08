@@ -283,12 +283,24 @@ async function handleHermes(event, home, state) {
     let levels = null;
     try { levels = JSON.parse(fs.readFileSync(new URL('../levels.json', import.meta.url), 'utf8')); } catch {}
 
+    // Honor the active Hermes profile's skills.disabled list BEFORE selecting
+    // suggestions, composed dependencies, pins, or session-start briefs.
+    let disabledSet = new Set();
+    try {
+      const cfgFile = state.harnesses?.hermes?.config_file;
+      if (cfgFile) {
+        const { inspectHermesConfig } = await import('../lib/core/hooks.js');
+        disabledSet = new Set(inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills ?? []);
+      }
+    } catch {}
+    const hiddenSkills = disabledSet.size ? [...disabledSet] : null;
+
     // 1. Lexical routing (zero-LLM, single-pass event)
     let relevant = '';
     if (state.install_profile) {
       try {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
-        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent });
+        relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills });
       } catch (e) {
         logHookError(home, 'hermes', event, e);
       }
@@ -300,7 +312,7 @@ async function handleHermes(event, home, state) {
       isFirstTurn: laneEvent.firstTurn,
       historyCount: laneEvent.history,
     });
-    const pinned = pinEpoch.deliver ? renderPinned(state, 'hermes', levels) : '';
+    const pinned = pinEpoch.deliver ? renderPinned(state, 'hermes', levels, { disabledSet }) : '';
 
     // 3. Owner-only CLI first-turn session_start_brief, mineSave, and cached follow notices
     let brief = '';
@@ -328,14 +340,14 @@ async function handleHermes(event, home, state) {
       try {
         const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
         if (state.level >= 2 && notified) {
-          const skills = sessionStartSkills(state, 'hermes');
+          const skills = sessionStartSkills(state, 'hermes', { disabledSet });
           if (skills.length) {
             const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
             const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
             if (prior) {
-              brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior });
+              brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior, disabledSet });
             } else {
-              brief = renderSessionStart(state, 'hermes', levels);
+              brief = renderSessionStart(state, 'hermes', levels, { disabledSet });
               toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
             }
           } else if (hasPriorBrief) {

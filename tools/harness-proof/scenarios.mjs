@@ -144,11 +144,11 @@ export const SCENARIOS = Object.freeze({
   }),
   'gbrain-personal-agent': Object.freeze({
     id: 'gbrain-personal-agent',
-    expectedSkill: 'meeting-prep',
+    expectedSkill: 'briefing',
     requiresGbrain: true,
     artifactName: 'brief.md',
     promptFor() {
-      return 'Prepare a concise meeting prep brief for my upcoming sync with Acme Corp using my personal brain notes, and write it to ./brief.md without sending messages or using the network.';
+      return 'Compile my morning daily briefing from my personal brain notes—including meeting context, active deals, and source citations—and write it to ./brief.md without sending messages or using the network.';
     },
   }),
 });

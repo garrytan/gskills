@@ -596,7 +596,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return [...score.keys()].sort((x, y) => score.get(y)! - score.get(x)! || tie(x, y)).map(d => wordAt.get(d) ?? { doc: d, score: 0, norm: 0 });
     };
 
-    const excluded = new Set([...input.exclude, ...(opts.hidden ?? []), ...(opts.preloaded ?? [])]);
+    const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       for (let k = 0; k < c; k++) if (loaded[k]!.ix.hasId(id, check)) return true;
       return false;
@@ -769,7 +770,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         harness: input.harness,
         others,
         excluded: new Set(input.exclude),
-        hidden: new Set(opts.hidden ?? []),
+        hidden: new Set(hiddenAll),
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,

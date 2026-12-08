@@ -36,6 +36,7 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(HERE, '..', '..');
 const DEFAULT_DOCKER_IMAGE = 'gskills-harness-proof:local';
+const DEFAULT_HERMES_FLOOR_DOCKER_IMAGE = 'gskills-hermes-floor:local';
 const ESTIMATED_TURN_RESERVE_USD = 0.25;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024; // 16 MiB per stream
 
@@ -115,6 +116,7 @@ export function parseArgs(argv) {
     allowUnsandboxed: false,
     dockerMode: 'auto', // 'auto' | 'force' | 'off'
     dockerImage: DEFAULT_DOCKER_IMAGE,
+    explicitDockerImage: false,
     outDir: null,
     htmlPath: null,
     keepSandbox: false,
@@ -230,7 +232,7 @@ export function parseArgs(argv) {
     else if (a === '--allow-unsandboxed') o.allowUnsandboxed = true;
     else if (a === '--docker') o.dockerMode = 'force';
     else if (a === '--no-docker') o.dockerMode = 'off';
-    else if (a === '--docker-image') { o.dockerImage = next(); if (o.dockerMode === 'auto') o.dockerMode = 'force'; }
+    else if (a === '--docker-image') { o.dockerImage = next(); o.explicitDockerImage = true; if (o.dockerMode === 'auto') o.dockerMode = 'force'; }
     else if (a === '--out') o.outDir = path.resolve(next());
     else if (a === '--html') o.htmlPath = path.resolve(next());
     else if (a === '--keep-sandbox') o.keepSandbox = true;
@@ -245,6 +247,9 @@ export function parseArgs(argv) {
         fix: 'Run: node tools/harness-proof/run.mjs --help',
       });
     }
+  }
+  if (o.hermesFloorSmoke && !o.explicitDockerImage) {
+    o.dockerImage = DEFAULT_HERMES_FLOOR_DOCKER_IMAGE;
   }
   return o;
 }
@@ -1386,6 +1391,73 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
       };
 
       try {
+        // Enforce GBrain prerequisites BEFORE any install or paid live turn:
+        // never silently run standalone and stamp a gbrain-split receipt.
+        const needsGbrainScenario = opts.scenarios.some((sid) => Boolean(SCENARIOS[sid]?.requiresGbrain));
+        const needsGbrainMode = harness === 'hermes' && opts.hermesMode === 'gbrain';
+        if (needsGbrainScenario && !needsGbrainMode) {
+          throw new HarnessProofError(
+            'HP_GBRAIN_REQUIRED',
+            `Scenario requires a GBrain-linked Hermes profile (${opts.scenarios.filter((sid) => SCENARIOS[sid]?.requiresGbrain).join(', ')}).`,
+            {
+              harness,
+              stage: 'detect',
+              expected: '--harness hermes --hermes-mode gbrain with a configured sandbox GBrain',
+              observed: `harness=${harness}, hermesMode=${opts.hermesMode}`,
+              fix: 'Install GBrain on PATH and re-run with --harness hermes --hermes-mode gbrain',
+              spend,
+            },
+          );
+        }
+        if (needsGbrainMode) {
+          const gbCheck = await execInstallOrOffline('gbrain-version', 'gbrain', ['--version'], { timeoutMs: 15_000 });
+          if (gbCheck.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: gbrain CLI is not installed or unavailable in this sandbox.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'working gbrain binary on PATH (or inside proof container)',
+                observed: (gbCheck.stderr || gbCheck.stdout || `exit ${gbCheck.status}`).trim().slice(0, 140),
+                fix: 'Install GBrain (>=0.60.781.0) in the execution environment before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
+          const gbInit = await execInstallOrOffline('gbrain-init', 'gbrain', ['init', '--pglite', '--no-embedding'], { timeoutMs: 60_000 });
+          const gbCfg = safeReadContainedText(sandboxHostDir, path.join('.gbrain', 'config.json'));
+          if (gbInit.status !== 0 || !gbCfg) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: failed to initialize isolated sandbox GBrain database.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'initialized $GBRAIN_HOME/.gbrain/config.json',
+                observed: (gbInit.stderr || gbInit.stdout || `exit ${gbInit.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain init --pglite --no-embedding works in this environment',
+                spend,
+              },
+            );
+          }
+          const gbSetup = await execInstallOrOffline('gbrain-setup-hermes', 'gbrain', ['setup', 'hermes'], { timeoutMs: 60_000 });
+          if (gbSetup.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: gbrain setup hermes failed in sandbox.',
+              {
+                harness,
+                stage: 'detect',
+                expected: 'gbrain setup hermes exit 0 writing # gbrain:turn-rule:begin',
+                observed: (gbSetup.stderr || gbSetup.stdout || `exit ${gbSetup.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain setup hermes works cleanly before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
+        }
+
         // 1. Exact public installer route (same command users run in README.md)
         const installScript = path.join(repoEffectiveRoot, 'install.mjs');
         const installArgs = ['--yes', '--harness', harness];
@@ -1551,19 +1623,37 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           );
           const hooksDocParsed = parseHermesHooksDoctor(hooksDocRes.stdout, { expectHooks: true });
           const hasHookInCfg = cfgRaw.includes('gskills-hook.mjs');
+          const hasGbrainMarker = cfgRaw.includes('# gbrain:turn-rule:begin');
           const hasExtDir = cfgRaw.includes('.gskills/skills');
-          const cfgModeOk = opts.hermesMode === 'resolver-only' ? (!hasExtDir && hasHookInCfg) : (hasExtDir && hasHookInCfg);
-          let qrRanked = false;
-          try {
-            const out = JSON.parse(hookRes.stdout);
-            const ctx = String(out?.system_prompt_suffix || out?.context || out?.content || '');
-            const relIdx = ctx.indexOf('<relevant_skills>');
-            qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
-          } catch {}
+          let gbrainSplitStateOk = true;
+          if (opts.hermesMode === 'gbrain') {
+            try {
+              const stRaw = safeReadContainedText(sandboxHostDir, path.join('.gskills', 'state.json'));
+              const stDoc = stRaw ? JSON.parse(stRaw) : null;
+              gbrainSplitStateOk = stDoc?.harnesses?.hermes?.gbrain_coexistence === 'gbrain-split';
+            } catch {
+              gbrainSplitStateOk = false;
+            }
+          }
+          const cfgModeOk = opts.hermesMode === 'resolver-only'
+            ? (!hasExtDir && hasHookInCfg)
+            : opts.hermesMode === 'gbrain'
+              ? (hasExtDir && hasGbrainMarker && !hasHookInCfg && gbrainSplitStateOk)
+              : (hasExtDir && hasHookInCfg);
+          let qrRanked = opts.hermesMode === 'gbrain';
+          if (opts.hermesMode !== 'gbrain') {
+            try {
+              const out = JSON.parse(hookRes.stdout);
+              const ctx = String(out?.system_prompt_suffix || out?.context || out?.content || '');
+              const relIdx = ctx.indexOf('<relevant_skills>');
+              qrRanked = relIdx >= 0 ? ctx.slice(relIdx).includes('qr-code') : ctx.includes('qr-code');
+            } catch {}
+          }
           let floorOk = true;
           let floorIssues = [];
           if (opts.hermesFloorSmoke) {
             const floorRes = verifyHermesFloorCompat({
+              versionOutput: cliVersion,
               configPathOutput: cfgPathRes.stdout,
               configYaml: cfgRaw,
               expectedSkillsDir: opts.hermesMode === 'resolver-only' ? null : '.gskills/skills',
@@ -1573,7 +1663,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             floorOk = floorRes.ok;
             floorIssues = floorRes.issues;
           }
-          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocParsed.ok && cfgModeOk && hookRes.status === 0 && qrRanked && floorOk;
+          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocParsed.ok && cfgModeOk && (opts.hermesMode === 'gbrain' || hookRes.status === 0) && qrRanked && floorOk;
           discoveryNote = discoveryOk
             ? `hermes (${opts.hermesMode}) hooks doctor ok (${hooksDocParsed.passedChecks} checks), hook ${hookRes.durationMs}ms${opts.hermesFloorSmoke ? ', floor compat ok' : ''}`
             : `hermes offline mismatch (cfgMode=${cfgModeOk}, hooksDoc=${hooksDocParsed.ok ? 'ok' : hooksDocParsed.errors.join(' | ')}, qr=${qrRanked}${floorIssues.length ? ', floor=' + floorIssues.join(' | ') : ''})`;

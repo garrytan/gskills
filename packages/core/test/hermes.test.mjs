@@ -556,6 +556,12 @@ test('hermes path-routed block rendering emits path: + read_file load line insid
   assert.ok(outPath.block.includes('path: '));
   assert.ok(outPath.block.includes('qr-code/SKILL.md'));
   assert.ok(estimateTokens(outPath.block) <= BLOCK_TOKEN_CAP);
+
+  // Disabled skills in runtime.hiddenSkills MUST be excluded BEFORE routing in resolver-only mode
+  const rtDisabled = { ...rtPath, hiddenSkills: ['qr-code'] };
+  const outDisabled = (await resolveSkills({ message: 'make a qr code', harness: 'hermes' }, { runtime: rtDisabled, catalogs: ['hermes-user'], offline: true, env: {} })).output;
+  assert.equal(outDisabled.suggestions.some((s) => s.id === 'qr-code'), false);
+  assert.equal(outDisabled.block.includes('qr-code'), false);
 });
 
 test('recordHermesActivation tracks read_file inside installed skillRoots and ignores outside/traversal/error reads', async (t) => {

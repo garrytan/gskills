@@ -622,6 +622,8 @@ export function verifyGbrainPersonalAgent(briefPath, {
 }
 
 export function verifyHermesFloorCompat({
+  versionOutput = '',
+  expectedFloorVersion = '2026.8.3',
   configPathOutput = '',
   configYaml = '',
   expectedSkillsDir = null,
@@ -629,6 +631,11 @@ export function verifyHermesFloorCompat({
   expectHooks = true,
 } = {}) {
   const issues = [];
+  const verClean = String(versionOutput || '').trim();
+  const floorCore = String(expectedFloorVersion || '2026.8.3').replace(/^v/i, '');
+  if (!verClean || !verClean.includes(floorCore)) {
+    issues.push(`observed Hermes version "${verClean.slice(0, 80) || '(empty)'}" does not match declared minimum floor ${floorCore}`);
+  }
   const cfgPath = String(configPathOutput || '').trim().split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
   if (!cfgPath || !cfgPath.endsWith('config.yaml')) {
     issues.push(`hermes config path did not resolve a config.yaml path (got: "${cfgPath.slice(0, 80)}")`);
@@ -645,6 +652,8 @@ export function verifyHermesFloorCompat({
   }
   return {
     ok: issues.length === 0,
+    observedVersion: verClean || null,
+    expectedFloorVersion: floorCore,
     configPath: cfgPath || null,
     issues,
   };

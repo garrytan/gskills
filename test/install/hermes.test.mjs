@@ -11,7 +11,7 @@ import { addNotices, sessionLookCachedDetail, today } from '../../lib/follow/upd
 import { gskillsPaths, readJson, which, writeJson } from '../../lib/install/util.mjs';
 import { installHermes, rollbackHermesStructural } from '../../lib/install/hermes.mjs';
 import { Gbrain } from '../../lib/install/gbrain.mjs';
-import { inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
+import { editHermesConfigFile, inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
 import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const HERMES_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
@@ -1540,5 +1540,141 @@ describe('Hermes Agent native Tier 1 installer', () => {
     // Verify tx was journaled with fallback hooks BEFORE allowlist threw, AND hooks were rolled back from config.yaml
     expect(txLog.some((tx) => tx.after?.gbrain_coexistence === 'gbrain-fallback' && (tx.after?.hooks?.length ?? 0) >= 2)).toBe(true);
     expect(inspectHermesConfig(cfgFb, { hermesHome: homeFb, env, appDir: paths.app }).hooks.length).toBe(0);
+  });
+
+  test('Red-team fixes: skills.disabled filters resolver-only suggestions/pins/briefs, and followedDir restores on both inline and upgrade rollback', () => {
+    const root = testDir('hermes-rt-fixes');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    fs.mkdirSync(path.join(src, 'skills', 'habit-pin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'skills', 'habit-pin', 'SKILL.md'),
+      '---\nname: habit-pin\ndescription: Always check live state before acting.\nproactive: always-on\n---\n# habit-pin\n',
+    );
+    fs.mkdirSync(path.join(src, 'skills', 'daily-check'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'skills', 'daily-check', 'SKILL.md'),
+      '---\nname: daily-check\ndescription: Run a concise session-start check.\nproactive: session-start\n---\n# daily-check\n',
+    );
+    const bm = readJson(path.join(src, 'brain-modes.json'));
+    bm.skills['habit-pin'] = { brain_mode: 'none' };
+    bm.skills['daily-check'] = { brain_mode: 'none' };
+    writeJson(path.join(src, 'brain-modes.json'), bm);
+
+    // 1. Install in --resolver-only --level 2 and disable fixture-plain-helper, habit-pin, and daily-check in config.yaml
+    const rInst = install(src, ['--harness', 'hermes', '--resolver-only', '--level', '2', '--yes'], env);
+    expect(rInst.status).toBe(0);
+    const cfgPath = path.join(env.HOME, '.hermes', 'config.yaml');
+    const skillName = 'fixture-plain-helper';
+    fs.writeFileSync(
+      cfgPath,
+      'skills:\n  external_dirs: []\n  disabled:\n    - ' + skillName + '\n    - habit-pin\n    - daily-check\n' + fs.readFileSync(cfgPath, 'utf8'),
+    );
+
+    const hookScript = path.join(env.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const hookRes = run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'],
+      env,
+      {
+        input: JSON.stringify({
+          event: 'pre_llm_call',
+          session_id: 'rt-disabled-1',
+          extra: {
+            user_message: 'Please run ' + skillName + ' to format a table right now',
+            is_first_turn: true,
+            platform: 'cli',
+            conversation_history: [],
+          },
+        }),
+      },
+    );
+    expect(hookRes.status).toBe(0);
+    const ctx = hookRes.stdout.trim() ? (JSON.parse(hookRes.stdout).context ?? '') : '';
+    expect(ctx).not.toContain(skillName);
+    expect(ctx).not.toContain('habit-pin');
+    expect(ctx).not.toContain('daily-check');
+    expect(ctx).toContain('<session_start_brief>');
+    expect(ctx).toContain('fixture-since-last-time');
+
+    // 2. Native install with followed_dir transitioning to --resolver-only:
+    //    (a) Inline allowlist failure rollback restores BOTH paths.skills and followed_dir with side='none'
+    //    (b) Explicit upgrade rollback (rollbackHermesStructural) restores BOTH paths.skills and followed_dir
+    const root2 = testDir('hermes-rt-followed-rb');
+    const env2 = hermesEnv(root2);
+    const paths2 = gskillsPaths(env2);
+    fs.mkdirSync(paths2.skills, { recursive: true });
+    fs.mkdirSync(path.join(paths2.app, 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(paths2.app, 'hooks', 'gskills-hook.mjs'), '// stub\n', { mode: 0o755 });
+    const followedDir = path.join(paths2.gskills, 'hermes-followed', 'skills');
+    fs.mkdirSync(followedDir, { recursive: true });
+    const hHome = path.join(env2.HOME, '.hermes');
+    fs.mkdirSync(hHome, { recursive: true });
+    const hCfg = path.join(hHome, 'config.yaml');
+    const hAl = path.join(hHome, 'shell-hooks-allowlist.json');
+    const hBin = which('hermes', env2);
+    const bunBin = bun();
+    const target = { home: hHome, profile: 'default', configFile: hCfg, allowlistFile: hAl };
+
+    const init = installHermes(paths2, { target, bun: bunBin, stateRoot: paths2.gskills, standalone: true, env: env2, hermesBin: hBin });
+    // Add followedDir into config.yaml and mark it owned in priorRec
+    editHermesConfigFile(hCfg, { externalDir: { action: 'add', dir: followedDir } }, { hermesHome: hHome, env: env2 });
+    const priorRec = {
+      ...init.record,
+      owned: { ...init.record.owned, followed_dir_added: true, followed_dir_value: followedDir },
+    };
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
+
+    // (a) Simulate allowlist write failure by making allowlist a directory
+    fs.rmSync(hAl, { force: true });
+    fs.mkdirSync(hAl, { recursive: true });
+    let inlineErr = null;
+    try {
+      installHermes(paths2, {
+        target,
+        bun: bunBin,
+        stateRoot: paths2.gskills,
+        standalone: true,
+        priorState: { harnesses: { hermes: priorRec } },
+        resolverOnly: true,
+        followedDir,
+        followedDirOwned: true,
+        env: env2,
+        hermesBin: hBin,
+      });
+    } catch (e) {
+      inlineErr = e;
+    }
+    expect(inlineErr).toBeTruthy();
+    expect(inlineErr.side).toBe('none');
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(paths2.skills);
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
+
+    // (b) Restore valid allowlist, complete transition to --resolver-only, then run explicit upgrade rollback
+    fs.rmSync(hAl, { recursive: true, force: true });
+    fs.writeFileSync(hAl, JSON.stringify({ approvals: init.record.owned.approvals }), 'utf8');
+    let latestTx = null;
+    installHermes(paths2, {
+      target,
+      bun: bunBin,
+      stateRoot: paths2.gskills,
+      standalone: true,
+      priorState: { harnesses: { hermes: priorRec } },
+      resolverOnly: true,
+      followedDir,
+      followedDirOwned: true,
+      env: env2,
+      hermesBin: hBin,
+      onTxUpdate: (tx) => { latestTx = structuredClone(tx); },
+    });
+    expect(fs.readFileSync(hCfg, 'utf8')).not.toContain(paths2.skills);
+    expect(fs.readFileSync(hCfg, 'utf8')).not.toContain(followedDir);
+    expect(latestTx?.after?.followed_dir_removed).toBe(true);
+    expect(latestTx?.after?.followed_dir_removed_value).toBe(followedDir);
+
+    const rb = rollbackHermesStructural(paths2, latestTx, { env: env2 });
+    expect(rb.rolledBack).toBe(true);
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(paths2.skills);
+    expect(fs.readFileSync(hCfg, 'utf8')).toContain(followedDir);
   });
 });

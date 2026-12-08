@@ -26,17 +26,18 @@ function skillLine(s, { skillsDir = null, includePath = false } = {}) {
   return '- id: ' + quoted(s.id) + (s.line ? ' when: ' + quoted(s.line) : '') + (skillPath ? ' path: ' + quoted(skillPath) : '');
 }
 
-// Only skills whose SKILL.md is on disk reach the model: a name that cannot be
-// loaded is never shown.
-function present(state, list) {
+// Only skills whose SKILL.md is on disk (and not disabled by the harness) reach
+// the model: a disabled or missing skill is never shown.
+function present(state, list, disabledSet = null) {
   return (list ?? []).filter((s) => {
+    if (disabledSet && (disabledSet.has(s.name) || disabledSet.has(s.id))) return false;
     try { return fs.statSync(path.join(state.skills_dir, s.name, 'SKILL.md')).isFile(); } catch { return false; }
   });
 }
 
-export function sessionStartSkills(state, harness) {
+export function sessionStartSkills(state, harness, opts = null) {
   if (!state?.level) return [];
-  return present(state, state.session_start?.[harness]);
+  return present(state, state.session_start?.[harness], opts?.disabledSet ?? null);
 }
 
 function alreadyNotifiedIntro(prior) {
@@ -48,9 +49,9 @@ function alreadyNotifiedIntro(prior) {
   return 'Already briefed earlier today' + (stamp ? ' (' + stamp + ')' : '') + ' for these skills: stay quiet and skip repeating the brief unless something new changed since then:';
 }
 
-export function renderPinned(state, harness, levels) {
+export function renderPinned(state, harness, levels, opts = null) {
   if (!state?.level) return '';
-  const pins = present(state, state.pins?.[harness]);
+  const pins = present(state, state.pins?.[harness], opts?.disabledSet ?? null);
   const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.');
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;
@@ -65,7 +66,7 @@ export function renderPinned(state, harness, levels) {
 }
 
 export function renderSessionStart(state, harness, levels, opts = null) {
-  const skills = sessionStartSkills(state, harness);
+  const skills = sessionStartSkills(state, harness, opts);
   if (!skills.length) return '';
   const name = levels?.levels?.[String(state.level)]?.name;
   const pathRouted = harness === 'hermes' && Boolean(state?.harnesses?.hermes?.resolver_only);

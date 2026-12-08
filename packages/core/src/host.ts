@@ -23,6 +23,7 @@ export interface HostRuntimeData {
   readonly hostId: string;
   readonly hermesActivationObservable?: boolean;
   readonly hermesPathRouted?: boolean;
+  readonly hiddenSkills?: readonly string[];
   readonly hostVersion: string;
   readonly hostCommit?: string | null;
   readonly rebuildCommandPrefix: readonly string[];

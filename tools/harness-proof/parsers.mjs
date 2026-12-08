@@ -733,6 +733,7 @@ export function parseHermesEvents(rawText, {
     skillInvocations: [],
     skillSources: new Map(),
     brainQueries: [],
+    unconfirmedToolCalls: [],
     durationMs: null,
     numTurns: 0,
     tokens: { input: 0, cached_input: 0, cache_read: 0, cache_write: 0, output: 0, total: 0 },
@@ -756,12 +757,15 @@ export function parseHermesEvents(rawText, {
     }
   }
 
-  // First pass: collect failed tool call IDs so errored skill_view/read_file/brain calls never count.
-  const failedCallIds = new Set();
+  // First pass: positively index every tool_result by tool_call_id.
+  // A tool_call earns recall or brain-query credit ONLY when joined by ID to an
+  // explicit, non-errored tool_result (unconfirmed or missing results never count).
+  const callResults = new Map();
   for (const ev of events) {
     const etype = String(ev.type || '');
     if (etype === 'tool_result' || etype === 'tool.result' || etype === 'tool_output') {
       const cid = ev.tool_call_id || ev.call_id || ev.id;
+      if (typeof cid !== 'string' || !cid) continue;
       const contentStr = typeof ev.output === 'string'
         ? ev.output
         : (typeof ev.result === 'string' ? ev.result : (typeof ev.content === 'string' ? ev.content : ''));
@@ -772,9 +776,7 @@ export function parseHermesEvents(rawText, {
         (typeof ev.exit_code === 'number' && ev.exit_code !== 0) ||
         /Skill ['"][^'"]+['"] not found/i.test(contentStr),
       );
-      if (errored && typeof cid === 'string' && cid) {
-        failedCallIds.add(cid);
-      }
+      callResults.set(cid, { ok: !errored, output: contentStr });
     }
   }
 
@@ -785,13 +787,17 @@ export function parseHermesEvents(rawText, {
   let invalidTokens = false;
 
   const inspectToolCall = (name, rawArgs, callId) => {
-    if (callId && failedCallIds.has(callId)) return;
+    const toolName = String(name || '');
+    const res = typeof callId === 'string' && callId ? callResults.get(callId) : null;
+    if (!res || !res.ok) {
+      if (!res) state.unconfirmedToolCalls.push({ name: toolName, id: callId || null });
+      return;
+    }
     let args = rawArgs;
     if (typeof args === 'string') {
       try { args = JSON.parse(args); } catch { args = { raw: args }; }
     }
     args = args && typeof args === 'object' ? args : {};
-    const toolName = String(name || '');
     const tLower = toolName.toLowerCase();
 
     if (tLower === 'skill_view') {
@@ -949,6 +955,7 @@ export function parseHermesEvents(rawText, {
     spendUnknown,
     hasNonEmptyResponse,
     brainQueries: state.brainQueries,
+    unconfirmedToolCalls: state.unconfirmedToolCalls,
   };
 }
 

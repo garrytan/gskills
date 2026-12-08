@@ -10,6 +10,7 @@ export const HP_CODES = Object.freeze({
   HP_USAGE: { exit: EXITS.usage, stage: 'cli' },
   HP_SANDBOX_REQUIRED: { exit: EXITS.usage, stage: 'sandbox' },
   HP_HARNESS_MISSING: { exit: EXITS.fail, stage: 'detect' },
+  HP_GBRAIN_REQUIRED: { exit: EXITS.fail, stage: 'detect' },
   HP_MUSE_COLD_LAUNCHER: { exit: EXITS.fail, stage: 'detect' },
   HP_AUTH_MISSING: { exit: EXITS.partial, stage: 'auth' },
   HP_LIVE_SKIPPED: { exit: EXITS.partial, stage: 'live' },
