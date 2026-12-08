@@ -10,6 +10,7 @@ import {
   isSkillResolverEntry,
   SKILL_RESOLVER_MARKER,
 } from './lane-identity.js';
+import { isHermesApprovalMtimeFresh, type HermesApprovalRecord } from './hermes-allowlist.js';
 import { shellWords } from './shell-words.js';
 import type { LaneHarness } from '../resolver/hook-lane.js';
 export const LANE_PAYLOAD_CHARS_DEFAULT = 4000;
@@ -116,6 +117,7 @@ export async function scanRouterCarriers(
               if (Array.isArray(al?.approvals)) {
                 for (const item of al.approvals) {
                   if (item && typeof item === 'object' && (item as Record<string, unknown>).event === 'pre_llm_call' && typeof (item as Record<string, unknown>).command === 'string') {
+                    if (!isHermesApprovalMtimeFresh(item as HermesApprovalRecord, env)) continue;
                     approvedCommands.add((item as Record<string, unknown>).command as string);
                   }
                 }

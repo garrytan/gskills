@@ -1,14 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -175,7 +178,7 @@ export function checkHermesManagedConfig(
   } else {
     const override = (env.HERMES_MANAGED_DIR ?? '').trim();
     if (override) candidateDirs = [override];
-    else if (env.GSKILLS_IGNORE_SYSTEM_HERMES_MANAGED === '1' || env.PYTEST_CURRENT_TEST) candidateDirs = [];
+    else if (env.GSKILLS_IGNORE_SYSTEM_HERMES_MANAGED === '1') candidateDirs = [];
     else candidateDirs = ['/etc/hermes'];
   }
 
@@ -384,7 +387,7 @@ function scanTopSections(lines: readonly string[]): {
     }
     const ind = leadingSpaces(line);
     if (ind === 0) {
-      const kv = /^([A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s*):(.*)$/.exec(line);
+      const kv = /^(<<|[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s*):(.*)$/.exec(line);
       if (kv) {
         const key = unquoteKey(kv[1]!);
         if (sections.has(key)) {
@@ -849,6 +852,13 @@ export function spliceHermesConfigText(
 
     if (ops.externalDir.action === 'add') {
       snippetParts.push(`skills:\n  external_dirs:\n    - ${formatYamlScalar(targetDir)}`);
+      if (scanned.sections.has('<<') && !skillsSec) {
+        throw new HermesYamlError(
+          'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+          'Refusing to append skills: into a config.yaml containing a root YAML merge key ("<<"); use --config-plan.',
+          { key: '<<' },
+        );
+      }
       if (!skillsSec) {
         if (lines.length > 0 && lines[lines.length - 1]!.trim() !== '') lines.push('');
         lines.push('skills:', '  external_dirs:', `    - ${formatYamlScalar(targetDir)}`);
@@ -1052,6 +1062,13 @@ export function spliceHermesConfigText(
         for (const [ev, specs] of byEvent) {
           const curScan = scanTopSections(lines);
           let hooksSec = curScan.sections.get('hooks');
+          if (curScan.sections.has('<<') && !hooksSec) {
+            throw new HermesYamlError(
+              'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+              'Refusing to append hooks: into a config.yaml containing a root YAML merge key ("<<"); use --config-plan.',
+              { key: '<<' },
+            );
+          }
           if (!hooksSec) {
             if (lines.length > 0 && lines[lines.length - 1]!.trim() !== '') lines.push('');
             lines.push('hooks:', `  ${ev}:`, ...specs.flatMap((s) => formatHookItemLines(s, 4)));
@@ -1328,7 +1345,7 @@ export function editHermesConfigFile(
       throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', `${configPath} changed into a symbolic link or non-regular file during edit.`);
     }
     const nowHash = nowStat ? sha256(readFileSync(configPath)) : null;
-    if (nowHash !== beforeHash || (beforeStat && nowStat && (nowStat.ino !== beforeStat.ino || nowStat.size !== beforeStat.size))) {
+    if (nowHash !== beforeHash || (beforeStat && nowStat && (nowStat.ino !== beforeStat.ino || nowStat.size !== beforeStat.size || nowStat.mode !== beforeStat.mode))) {
       if (attempt < maxRetries) continue;
       throw new HermesYamlError(
         'GSKILLS_HERMES_CONFIG_CONFLICT',
@@ -1342,9 +1359,19 @@ export function editHermesConfigFile(
     const mode = beforeStat ? beforeStat.mode & 0o777 : 0o600;
     const tmp = join(dir, `.config.yaml.gskills-tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
     try {
-      writeFileSync(tmp, spliced.text, { flag: 'wx', mode });
+      const fd = openSync(tmp, 'wx', mode);
+      try {
+        writeSync(fd, spliced.text, null, 'utf8');
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       try { chmodSync(tmp, mode); } catch { /* best-effort on non-POSIX */ }
       renameSync(tmp, configPath);
+      try {
+        const dirFd = openSync(dir, 'r');
+        try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+      } catch { /* best-effort directory fsync */ }
     } catch (e) {
       rmSync(tmp, { force: true });
       throw e;

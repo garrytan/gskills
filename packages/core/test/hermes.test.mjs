@@ -193,6 +193,17 @@ test('hermes-yaml preserves GBrain turn-rule markers and detects managed overlay
   const ldPreload = 'hooks:\n  pre_llm_call:\n    - command: "env LD_PRELOAD=/tmp/x.so GSKILLS_HOME=/tmp/g /usr/bin/bun /tmp/g/app/hooks/gskills-hook.mjs pre-llm-call --harness hermes"\n';
   const ldInsp = inspectHermesConfigText(ldPreload, { hermesHome: dir });
   assert.equal(ldInsp.hooks[0].isGskills, false);
+
+  // Root-level YAML merge <<: *base supplying skills/hooks is refused instead of shadowing inherited settings
+  const rootMergeYaml = 'base: &b\n  skills:\n    disabled: [foo]\n  hooks:\n    pre_tool_call:\n      - command: "echo guard"\n<<: *b\n';
+  assert.throws(
+    () => spliceHermesConfigText(rootMergeYaml, { externalDir: { action: 'add', dir: '/tmp/gskills-skills' } }, { hermesHome: dir }),
+    (err) => err?.code === 'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+  );
+  assert.throws(
+    () => spliceHermesConfigText(rootMergeYaml, { hooks: { action: 'set', hooks: [{ event: 'pre_llm_call', command: cmdA, timeout: 10 }] } }, { hermesHome: dir }),
+    (err) => err?.code === 'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+  );
 });
 
 test('hermes-allowlist performs locked RMW in Python flock, respects Hermes schema, and preserves user revocations', (t) => {

@@ -54,6 +54,8 @@ export interface HermesAllowlistUpdateOps {
   isUpgrade?: boolean;
   /** Explicit user consent to re-approve a previously revoked hook. */
   forceApprove?: boolean;
+  /** Rollback helper: if any of these tuples are missing inside the held lock, treat that event as user-revoked and do not re-approve it. */
+  respectLiveRevocationsOf?: readonly HermesApprovalTuple[];
   /** Preview without mutating disk. */
   dryRun?: boolean;
 }
@@ -358,6 +360,12 @@ try:
         prune_set = {(t["event"], t["command"]) for t in req.get("pruneApprovals", [])}
         want_list = req.get("approvals", [])
         want_set = {(t["event"], t["command"]) for t in want_list}
+        respect_live = req.get("respectLiveRevocationsOf") or []
+        revoked_after_events = set()
+        for rt in respect_live:
+            rev, rcmd = rt["event"], rt["command"]
+            if not any(matches(e, rev, rcmd) for e in initial_approvals):
+                revoked_after_events.add(rev)
 
         # Prune stale gskills approvals that are no longer desired
         if prune_set:
@@ -373,6 +381,9 @@ try:
         now_iso = utc_now_iso()
         for t in want_list:
             ev, cmd = t["event"], t["command"]
+            if ev in revoked_after_events:
+                revoked_by_user.append({"event": ev, "command": cmd})
+                continue
             idx = next((i for i, e in enumerate(approvals) if matches(e, ev, cmd)), None)
             mtime_now = script_mtime_iso(cmd)
             if idx is not None:
@@ -488,6 +499,7 @@ export function updateHermesAllowlist(
     removeApprovals: ops.removeApprovals ?? [],
     isUpgrade: Boolean(ops.isUpgrade),
     forceApprove: Boolean(ops.forceApprove),
+    respectLiveRevocationsOf: ops.respectLiveRevocationsOf ?? [],
     dryRun: Boolean(ops.dryRun),
   });
 
