@@ -161,18 +161,42 @@ export function parseRef(ref) {
   if (hasNonPathScheme(s)) {
     return { error: "unsupported URI scheme (" + s.slice(0, s.indexOf(":") + 1) + "); give a local path or supported repository URL" };
   }
-  const rawCandidate = md ? decodeSegments(s) : s;
-  const baseForLine = md ? rawCandidate.split("#")[0].split("?")[0] : rawCandidate;
+  if (md) {
+    const hashIdx = s.indexOf("#");
+    const qIdx = s.indexOf("?");
+    const cutAt = [hashIdx, qIdx].filter((i) => i >= 0).sort((a, b) => a - b)[0];
+    const beforeFrag = cutAt === undefined ? s : s.slice(0, cutAt);
+    const decodedBase = decodeSegments(beforeFrag);
+    const lineMatch = decodedBase.match(/:(\d+)(?::\d+)?$/);
+    const hashAnchor = hashIdx >= 0 ? /^#L?(\d+)/.exec(s.slice(hashIdx)) : null;
+    const cleanPath = decodedBase.replace(/:(\d+)(:\d+)?$/, "");
+    return {
+      path: cleanPath,
+      rawPath: cleanPath,
+      repo: null,
+      host: null,
+      line: lineMatch ? Number(lineMatch[1]) : hashAnchor ? Number(hashAnchor[1]) : null,
+      via: "link",
+      fromLink: true,
+    };
+  }
+  const lastSlash = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  const hashInBase = s.indexOf("#", lastSlash + 1);
+  const qInBase = s.indexOf("?", lastSlash + 1);
+  const tailCut = [hashInBase, qInBase].filter((i) => i >= 0).sort((a, b) => a - b)[0];
+  const baseForLine = tailCut === undefined ? s : s.slice(0, tailCut);
   const lineMatch = baseForLine.match(/:(\d+)(?::\d+)?$/);
+  const hashAnchor = hashInBase >= 0 ? /^#L?(\d+)/.exec(s.slice(hashInBase)) : null;
   const cleanPath = baseForLine.replace(/:(\d+)(:\d+)?$/, "");
+  const rawPath = s.replace(/:(\d+)(:\d+)?$/, "");
   return {
     path: cleanPath,
-    rawPath: rawCandidate.replace(/:(\d+)(:\d+)?$/, ""),
+    rawPath,
     repo: null,
     host: null,
-    line: lineMatch ? Number(lineMatch[1]) : null,
-    via: md ? "link" : "path",
-    fromLink: Boolean(md),
+    line: lineMatch ? Number(lineMatch[1]) : hashAnchor ? Number(hashAnchor[1]) : null,
+    via: "path",
+    fromLink: false,
   };
 }
 

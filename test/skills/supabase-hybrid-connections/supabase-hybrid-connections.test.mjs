@@ -203,5 +203,27 @@ describe("supabase-hybrid-connections Loop 3 regression guards", () => {
     expect(parsedMulti.probes[0].label).toBe("GBRAIN_DATABASE_URL");
     expect(parsedMulti.probes[1].label).toBe("GBRAIN_DIRECT_DATABASE_URL");
     expect(multiProbe.stdout).not.toContain(canary);
+
+    // Fix #4: separatePools multiplies by pooler_roles and rejects missing active lane pool size
+    const splitRoles = budget({
+      max_connections: 100,
+      transaction_pooler_pool_size: 25,
+      pooler_roles: 3,
+      pooler_client_limit: 200,
+      reserved: 10,
+      processes: [{ name: "web", count: 1, pool: 10, lane: "transaction-pool", direct: 0 }],
+    });
+    expect(splitRoles.pooler_server_connections).toBe(75);
+    expect(splitRoles.fits).toBe(false);
+
+    const missingTxPool = budget({
+      max_connections: 100,
+      session_pooler_pool_size: 10,
+      pooler_client_limit: 200,
+      reserved: 10,
+      processes: [{ name: "web", count: 1, pool: 10, lane: "transaction-pool", direct: 0 }],
+    });
+    expect(missingTxPool.fits).toBe(false);
+    expect(missingTxPool.problems.join(" ")).toContain("transaction_pooler_pool_size");
   });
 });

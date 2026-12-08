@@ -215,5 +215,19 @@ describe("outbound-link-unwrap URI, Bitbucket, containment, and stdin checks", (
     expect(parseRef("[doc](<docs/my file.md>)")).toMatchObject({ path: "docs/my file.md", via: "link" });
     expect(main(["unwrap", "--bogus"])).toBe(2);
     expect(main(["unwrap", "--stdin", "--json"], { readStdin: () => "   \n" })).toBe(1);
+
+    // Fix #9: split #/? before decoding on links (%23 preserved), and bare README.md#installation resolves existing README.md
+    const pLink = parseRef("[source](src/C%23/Program.cs#L10)");
+    expect(pLink).toMatchObject({ path: "src/C#/Program.cs", line: 10, via: "link" });
+    const fragDir = mkdtempSync(join(tmpdir(), "unwrap-frag-"));
+    try {
+      writeFileSync(join(fragDir, "README.md"), "# Hi\n");
+      const u = unwrap("README.md#installation", { cwd: fragDir, roots: {} });
+      expect(u.ok).toBe(true);
+      expect(u.path).toBe(join(fragDir, "README.md"));
+      expect(u.exists).toBe(true);
+    } finally {
+      rmSync(fragDir, { recursive: true, force: true });
+    }
   });
 });

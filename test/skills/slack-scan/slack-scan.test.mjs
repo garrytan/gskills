@@ -276,5 +276,39 @@ describe("slack-scan Loop 3 regression guards", () => {
     const badFile = join(e.GSKILLS_HOME, "bad-pages.json");
     writeFileSync(badFile, JSON.stringify([{ slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "not-a-date" }]));
     expect(call(["pages", "--pages-file", badFile], { env: e }).code).toBe(1);
+
+    // Fix #7: exact origin/main legacy key with mention + link matches on default documented key->check flow
+    const eLeg = env();
+    const mentionLink = "<@U123> can you review <https://example.com/doc|the doc> today?";
+    const v1Key = legacyItemKey("C1", mentionLink);
+    expect(call(["dismiss", v1Key], { env: eLeg }).code).toBe(0);
+    const docKey = call(["key", "C1"], { env: eLeg, readStdin: () => mentionLink }).out[0];
+    expect(JSON.parse(call(["check", docKey], { env: eLeg }).out[0])[docKey]).toBe(true);
+
+    // Fix #6: sub-millisecond timestamp precision & quiet-day complete:true with limit rows all older than cursor
+    const eSub = env();
+    expect(call(["done", "--until", "2026-03-10T12:00:00.123100Z", "--after-slug", "slack/C9/2026-03-10"], { env: eSub }).code).toBe(0);
+    const subFile = join(eSub.GSKILLS_HOME, "sub-ms.json");
+    writeFileSync(subFile, JSON.stringify({
+      complete: true,
+      pages: [
+        { slug: "slack/C1/2026-03-10", title: "#later-sub-ms", updated_at: "2026-03-10T12:00:00.123900Z" },
+      ],
+    }));
+    const subOut = JSON.parse(call(["pages", "--pages-file", subFile], { env: eSub }).out[0]);
+    expect(subOut.pages.map((p) => p.slug)).toEqual(["slack/C1/2026-03-10"]);
+
+    const quietFile = join(eSub.GSKILLS_HOME, "quiet.json");
+    writeFileSync(quietFile, JSON.stringify({
+      complete: true,
+      limit: 2,
+      pages: [
+        { slug: "slack/C1/2026-03-01", title: "#old1", updated_at: "2026-03-01T10:00:00Z" },
+        { slug: "slack/C2/2026-03-01", title: "#old2", updated_at: "2026-03-01T11:00:00Z" },
+      ],
+    }));
+    const quietRes = call(["pages", "--pages-file", quietFile], { env: eSub });
+    expect(quietRes.code).toBe(0);
+    expect(JSON.parse(quietRes.out[0]).pages).toEqual([]);
   });
 });

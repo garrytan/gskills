@@ -140,9 +140,10 @@ export function extractHours(text) {
     for (const d of covered) if (!days[d].includes(entry)) days[d].push(entry);
   });
 
+  const explicitDays = new Set(DAYS.filter((d) => days[d].length > 0));
   for (const entry of deferredDaily) {
     for (const d of DAYS) {
-      if (days[d].length === 0) days[d].push(entry);
+      if (!explicitDays.has(d) && !days[d].includes(entry)) days[d].push(entry);
     }
   }
 
@@ -197,6 +198,7 @@ export async function lookupHours(url, { fetchImpl, lookup, render = null, allow
   let finalUrl = page.url || url;
   let found = page.ok ? extractHours(page.text) : null;
   let renderedText = null;
+  let renderedUrlUnverified = false;
   let blockedRequests;
   if (!allowRender && page.ok && !hasMappedWeekday(found) && (found.exceptionLines.length > 0 || found.hoursLines.length > 0)) {
     return {
@@ -233,6 +235,7 @@ export async function lookupHours(url, { fetchImpl, lookup, render = null, allow
         };
       }
       if (r.url) finalUrl = r.url;
+      else renderedUrlUnverified = true;
       renderedText = htmlToText(r.html || "");
       const wall = detectBlock({ status: 200, body: r.html || "", minTextChars: 50 });
       if (wall && wall.reason !== "no-readable-text") {
@@ -269,6 +272,7 @@ export async function lookupHours(url, { fetchImpl, lookup, render = null, allow
     url: sanitizeCitationUrl(finalUrl),
     source,
     scheduleComplete: found.missingDays.length === 0,
+    ...(renderedUrlUnverified ? { rendered_url_unverified: true } : {}),
     ...(blockedRequests ? { blockedRequests } : {}),
     ...found,
     ...(dumpText && source === "rendered" ? { pageText: String(renderedText || "").slice(0, 4000) } : {}),

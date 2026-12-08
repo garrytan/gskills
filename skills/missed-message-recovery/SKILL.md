@@ -102,25 +102,31 @@ function userText(obj) {
   if (raw.some((b) => b && (b.type === "tool_result" || b.type === "tool_use"))) return null;
   return raw.map((b) => (typeof b === "string" ? b : (typeof b?.text === "string" ? b.text : ""))).filter(Boolean).join(" ");
 }
+const files = [];
 function walk(d) {
   if (!fs.existsSync(d)) return;
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, e.name);
     if (e.isDirectory()) walk(p);
     else if (e.name.endsWith(".jsonl")) {
-      const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
-      lines.forEach((l, i) => {
-        if (!l.trim()) return;
-        try {
-          const txt = userText(JSON.parse(l));
-          if (txt && txt.toLowerCase().includes(needle)) hits.push({ file: p, line: i + 1, preview: txt.slice(0, 160) });
-        } catch {}
-      });
+      try { const st = fs.statSync(p); if (st.size <= 64 * 1024 * 1024) files.push({ p, mtimeMs: st.mtimeMs }); } catch {}
     }
   }
 }
 for (const r of roots) walk(r);
-console.log(JSON.stringify({ ok: true, hits: hits.slice(0, 20) }));
+files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+for (const { p } of files) {
+  const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!l.trim()) continue;
+    try {
+      const txt = userText(JSON.parse(l));
+      if (txt && txt.toLowerCase().includes(needle)) hits.push({ file: p, line: i + 1, preview: txt.slice(0, 160) });
+    } catch {}
+  }
+}
+console.log(JSON.stringify({ ok: true, hits: hits.slice(0, 20), truncated: hits.length > 20, total_hits: hits.length }));
 ' "<path-to-needle-file>"
 ```
 

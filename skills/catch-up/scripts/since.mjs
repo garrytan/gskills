@@ -4,7 +4,8 @@
 // changed in the brain since then, and whether the weekly look-back is due.
 // It only reads GBrain. The one thing it writes is its own small state file.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,9 +37,26 @@ function readJson(path) {
 
 export function writeState(path, data) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = path + "." + process.pid + ".tmp";
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+  const tmp = path + "." + process.pid + "." + randomBytes(4).toString("hex") + ".tmp";
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   renameSync(tmp, path);
+}
+
+function withStateLock(path, writeErr, fn) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const lock = path + ".lock";
+  let held = false;
+  for (let i = 0; i < 40 && !held; i++) {
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); held = true; } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let stale = false;
+      try { stale = Date.now() - statSync(lock).mtimeMs > 60_000; } catch {}
+      if (stale) { writeErr("stale catch-up state lock (" + lock + "); remove it if no catch-up process is running"); return 1; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  if (!held) { writeErr("another catch-up process holds " + lock + "; try again"); return 1; }
+  try { return fn(); } finally { rmSync(lock, { force: true }); }
 }
 
 export function localDate(ms, timeZone) {
@@ -215,7 +233,7 @@ export function since({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().res
 }
 
 export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = Date.now(), env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
-  const opt = { peek: false, weeklyDone: false, markSeen: false, at: null, tz: undefined };
+  const opt = { peek: false, weeklyDone: false, markSeen: false, at: null, peekToken: null, tz: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--peek") opt.peek = true;
@@ -225,12 +243,16 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
       const val = argv[++i];
       if (!val || val.startsWith("-")) { writeErr("missing value for --at"); return 2; }
       opt.at = val;
+    } else if (a === "--peek-token") {
+      const val = argv[++i];
+      if (!val || val.startsWith("-")) { writeErr("missing value for --peek-token"); return 2; }
+      opt.peekToken = val;
     } else if (a === "--tz") {
       const val = argv[++i];
       if (!val || val.startsWith("-")) { writeErr("missing value for --tz"); return 2; }
       opt.tz = val;
     } else if (a === "-h" || a === "--help") {
-      write("usage: since.mjs [--peek] [--tz <IANA zone>] | since.mjs --mark-seen [--at <ISO-8601>] | since.mjs --weekly-done [--tz <IANA zone>]");
+      write("usage: since.mjs [--peek] [--tz <IANA zone>] | since.mjs --mark-seen [--peek-token <token> | --at <ISO-8601>] | since.mjs --weekly-done [--tz <IANA zone>]");
       return 0;
     } else {
       writeErr("unknown option: " + a);
@@ -240,61 +262,128 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
   const modes = [opt.peek, opt.markSeen, opt.weeklyDone].filter(Boolean).length;
   if (modes > 1) { writeErr("conflicting mode flags: use at most one of --peek, --mark-seen, --weekly-done"); return 2; }
   if (opt.at !== null && !opt.markSeen) { writeErr("--at requires --mark-seen"); return 2; }
+  if (opt.peekToken !== null && !opt.markSeen) { writeErr("--peek-token requires --mark-seen"); return 2; }
+  if (opt.at !== null && opt.peekToken !== null) { writeErr("conflicting flags: use either --at or --peek-token, not both"); return 2; }
   const timeZone = opt.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   try { new Intl.DateTimeFormat("en-US", { timeZone }); } catch { writeErr("not a time zone: " + opt.tz); return 2; }
   const path = join(gskillsHome(env), "skill-state", "catch-up.json");
-  const peekPath = join(gskillsHome(env), "skill-state", "catch-up.peek.json");
-  const prev = readJson(path) ?? {};
+  const peekPath = join(gskillsHome(env), "skill-state", "catch-up.peeks.json");
+  const readPeeks = () => {
+    const raw = readJson(peekPath);
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  };
   if (opt.weeklyDone) {
-    try { writeState(path, { ...prev, last_weekly_week: isoWeek(nowMs, timeZone) }); }
-    catch (e) { writeErr("could not write state: " + e.message); return 1; }
-    write("weekly look-back recorded for " + isoWeek(nowMs, timeZone));
-    return 0;
+    return withStateLock(path, writeErr, () => {
+      const prev = readJson(path) ?? {};
+      try { writeState(path, { ...prev, last_weekly_week: isoWeek(nowMs, timeZone) }); }
+      catch (e) { writeErr("could not write state: " + e.message); return 1; }
+      write("weekly look-back recorded for " + isoWeek(nowMs, timeZone));
+      return 0;
+    });
   }
   if (opt.markSeen) {
-    let stamp = null;
     if (opt.at !== null) {
       if (!STRICT_ISO.test(opt.at)) { writeErr("invalid or future --at timestamp (expected ISO-8601): " + opt.at); return 2; }
       const ms = Date.parse(opt.at);
       if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_MS) { writeErr("invalid or future --at timestamp: " + opt.at); return 2; }
-      stamp = new Date(ms).toISOString();
-    } else {
-      const pending = readJson(peekPath);
-      if (pending && typeof pending === "object") {
-        if (typeof pending.mark_seen_at === "string" && STRICT_ISO.test(pending.mark_seen_at) && !Number.isNaN(Date.parse(pending.mark_seen_at))) {
-          stamp = new Date(Date.parse(pending.mark_seen_at)).toISOString();
-        } else {
-          writeErr("refusing to advance watermark: last --peek had changed.status=" + (pending.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
-          return 1;
-        }
-      } else {
-        const lastMs = Date.parse(prev.last_seen ?? "");
-        const fromMs = Number.isNaN(lastMs) ? nowMs - DAY : lastMs;
-        const ch = changes(new Date(fromMs).toISOString(), run);
-        if (ch.status !== "read") {
-          writeErr("refusing to advance watermark: change list is " + ch.status + "; pass --at <ISO-8601> to override explicitly");
-          return 1;
-        }
-        stamp = new Date(nowMs).toISOString();
-      }
+      const stamp = new Date(ms).toISOString();
+      return withStateLock(path, writeErr, () => {
+        const prev = readJson(path) ?? {};
+        try {
+          writeState(path, { ...prev, last_seen: stamp });
+          rmSync(peekPath, { force: true });
+        } catch (e) { writeErr("could not write state: " + e.message); return 1; }
+        write("visit recorded at " + stamp);
+        return 0;
+      });
     }
-    try {
-      writeState(path, { ...prev, last_seen: stamp });
-      rmSync(peekPath, { force: true });
-    } catch (e) { writeErr("could not write state: " + e.message); return 1; }
-    write("visit recorded at " + stamp);
-    return 0;
+    return withStateLock(path, writeErr, () => {
+      const prev = readJson(path) ?? {};
+      const peeks = readPeeks();
+      let stamp = null;
+      if (opt.peekToken !== null) {
+        const rec = peeks[opt.peekToken];
+        if (!rec || typeof rec !== "object") {
+          writeErr("unknown or already-acknowledged --peek-token: " + opt.peekToken);
+          return 1;
+        }
+        if (typeof rec.mark_seen_at !== "string" || !STRICT_ISO.test(rec.mark_seen_at) || Number.isNaN(Date.parse(rec.mark_seen_at))) {
+          writeErr("refusing to advance watermark: peek " + opt.peekToken + " had changed.status=" + (rec.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
+          return 1;
+        }
+        stamp = new Date(Date.parse(rec.mark_seen_at)).toISOString();
+        delete peeks[opt.peekToken];
+      } else {
+        const entries = Object.entries(peeks).filter(([, v]) => v && typeof v === "object");
+        if (entries.length > 0) {
+          const sorted = entries.sort(([, a], [, b]) => (Date.parse(a.peeked_at || "") || 0) - (Date.parse(b.peeked_at || "") || 0));
+          const latest = sorted[sorted.length - 1][1];
+          if (typeof latest.mark_seen_at !== "string" || !STRICT_ISO.test(latest.mark_seen_at) || Number.isNaN(Date.parse(latest.mark_seen_at))) {
+            writeErr("refusing to advance watermark: last --peek had changed.status=" + (latest.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
+            return 1;
+          }
+          // Under concurrent peeks without --peek-token, acknowledge only the earliest valid pending peek so a newer undelivered session is never skipped.
+          const [chosenKey, chosenRec] = sorted.find(([, v]) => typeof v.mark_seen_at === "string" && STRICT_ISO.test(v.mark_seen_at) && !Number.isNaN(Date.parse(v.mark_seen_at)));
+          stamp = new Date(Date.parse(chosenRec.mark_seen_at)).toISOString();
+          delete peeks[chosenKey];
+        } else {
+          const lastMs = Date.parse(prev.last_seen ?? "");
+          const fromMs = Number.isNaN(lastMs) ? nowMs - DAY : lastMs;
+          const ch = changes(new Date(fromMs).toISOString(), run);
+          if (ch.status !== "read") {
+            writeErr("refusing to advance watermark: change list is " + ch.status + "; pass --at <ISO-8601> to override explicitly");
+            return 1;
+          }
+          stamp = new Date(nowMs).toISOString();
+        }
+      }
+      const prevMs = Date.parse(prev.last_seen ?? "");
+      const finalStamp = !Number.isNaN(prevMs) && prevMs > Date.parse(stamp) ? new Date(prevMs).toISOString() : stamp;
+      try {
+        writeState(path, { ...prev, last_seen: finalStamp });
+        if (Object.keys(peeks).length > 0) writeState(peekPath, peeks);
+        else rmSync(peekPath, { force: true });
+      } catch (e) { writeErr("could not write state: " + e.message); return 1; }
+      write("visit recorded at " + finalStamp);
+      return 0;
+    });
   }
   const r = since({ nowMs, timeZone, env, run });
-  write(JSON.stringify(r, null, 2));
   if (opt.peek) {
-    try { writeState(peekPath, { mark_seen_at: r.mark_seen_at, changed_status: r.changed.status, peeked_at: r.now }); }
-    catch {}
-  } else if (r.mark_seen_at) {
-    try {
-      writeState(path, { ...prev, last_seen: r.mark_seen_at });
-      rmSync(peekPath, { force: true });
-    } catch (e) { writeErr("could not write state: " + e.message); return 1; }
+    const peekToken = randomBytes(8).toString("hex");
+    const out = { ...r, peek_token: peekToken };
+    const lockRc = withStateLock(path, writeErr, () => {
+      const peeks = readPeeks();
+      if (r.mark_seen_at) {
+        // A clean peek supersedes older failed/capped null receipts.
+        for (const [k, v] of Object.entries(peeks)) if (!v || v.mark_seen_at == null) delete peeks[k];
+      }
+      peeks[peekToken] = { mark_seen_at: r.mark_seen_at, changed_status: r.changed.status, peeked_at: r.now };
+      const keys = Object.keys(peeks);
+      if (keys.length > 16) {
+        keys.sort((a, b) => (Date.parse(peeks[a]?.peeked_at || "") || 0) - (Date.parse(peeks[b]?.peeked_at || "") || 0));
+        for (const k of keys.slice(0, keys.length - 16)) delete peeks[k];
+      }
+      try { writeState(peekPath, peeks); } catch (e) { writeErr("could not record peek receipt: " + e.message); return 1; }
+      return 0;
+    });
+    write(JSON.stringify(out, null, 2));
+    if (lockRc !== 0) return lockRc;
+    return r.gbrain === "not-installed" || r.all_unreadable ? 1 : 0;
+  }
+  write(JSON.stringify(r, null, 2));
+  if (r.mark_seen_at) {
+    const lockRc = withStateLock(path, writeErr, () => {
+      const prev = readJson(path) ?? {};
+      const prevMs = Date.parse(prev.last_seen ?? "");
+      const finalStamp = !Number.isNaN(prevMs) && prevMs > Date.parse(r.mark_seen_at) ? new Date(prevMs).toISOString() : r.mark_seen_at;
+      try {
+        writeState(path, { ...prev, last_seen: finalStamp });
+        rmSync(peekPath, { force: true });
+      } catch (e) { writeErr("could not write state: " + e.message); return 1; }
+      return 0;
+    });
+    if (lockRc !== 0) return lockRc;
   }
   return r.gbrain === "not-installed" || r.all_unreadable ? 1 : 0;
 }

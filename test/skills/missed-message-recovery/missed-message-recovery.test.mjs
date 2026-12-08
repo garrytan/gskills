@@ -31,10 +31,13 @@ describe("missed-message-recovery", () => {
       const out = JSON.parse(r.stdout);
       expect(out.ok).toBe(true);
       expect(out.hits).toHaveLength(2);
-      expect(out.hits[0].line).toBe(4);
-      expect(out.hits[0].preview).toContain("Please check needle-word");
-      expect(out.hits[1].line).toBe(5);
-      expect(out.hits[1].preview).toContain("Codex rollout needle-word");
+      expect(out.truncated).toBe(false);
+      expect(out.total_hits).toBe(2);
+      // Reverse line order returns the most recent turn in the session first
+      expect(out.hits[0].line).toBe(5);
+      expect(out.hits[0].preview).toContain("Codex rollout needle-word");
+      expect(out.hits[1].line).toBe(4);
+      expect(out.hits[1].preview).toContain("Please check needle-word");
 
       // Empty needle returns zero hits instead of matching every turn
       writeFileSync(needleFile, "   \n", "utf8");

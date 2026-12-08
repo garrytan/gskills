@@ -238,5 +238,20 @@ describe("catch-up since.mjs", () => {
     expect(main(["--peek"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
     expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 300_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
     expect(JSON.parse(readFileSync(stateFile, "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
+
+    // Fix #5: concurrent peeks — session A peeks at T1, session B peeks at T2 > T1; A acknowledging does NOT commit B's newer T2 or drop B's token
+    const dir2 = trackedTempDir("gskills-cu-conc-");
+    const stateFile2 = join(dir2, "skill-state", "catch-up.json");
+    const out2 = [], err2 = [];
+    expect(main(["--peek"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir2 }, write: (s) => out2.push(s), writeErr: (s) => err2.push(s) })).toBe(0);
+    const tokA = JSON.parse(out2.at(-1)).peek_token;
+    expect(main(["--peek"], { run: brain().run, nowMs: NOW + 600_000, env: { GSKILLS_HOME: dir2 }, write: (s) => out2.push(s), writeErr: (s) => err2.push(s) })).toBe(0);
+    const tokB = JSON.parse(out2.at(-1)).peek_token;
+    expect(tokA).not.toBe(tokB);
+    expect(main(["--mark-seen", "--peek-token", tokA], { run: brain().run, nowMs: NOW + 700_000, env: { GSKILLS_HOME: dir2 }, write: (s) => out2.push(s), writeErr: (s) => err2.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(stateFile2, "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
+    // Session B's token still succeeds monotonically
+    expect(main(["--mark-seen", "--peek-token", tokB], { run: brain().run, nowMs: NOW + 800_000, env: { GSKILLS_HOME: dir2 }, write: (s) => out2.push(s), writeErr: (s) => err2.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(stateFile2, "utf8")).last_seen).toBe("2026-03-10T14:10:00.000Z");
   });
 });

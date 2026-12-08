@@ -5,20 +5,39 @@
 // waiting, which saves it to the user's history and writes every installed copy, after keeping a backup of the live
 // copy. Otherwise it runs offline safety checks and swaps the folder in under the install lock with rollback.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 let policyLineRules = null;
+let policyNormalise = (s) => s;
 try {
   const mod = await import("../../../lib/content-policy.mjs");
   if (typeof mod.lineRules === "function") policyLineRules = mod.lineRules;
+  if (typeof mod.normalise === "function") policyNormalise = mod.normalise;
 } catch {}
+
+function scanPolicyRules(text) {
+  const rules = new Set();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    for (const hit of policyLineRules(policyNormalise(line), { actions: true }) ?? []) {
+      const rule = typeof hit === "string" ? hit : hit?.rule;
+      if (rule) rules.add(rule);
+    }
+  }
+  return rules;
+}
 
 function defaultAuditLayer1(liveDir, mergedDir) {
   const findings = [];
+  if (!policyLineRules) {
+    return {
+      ok: false,
+      findings: [{ kind: "structural_violation", severity: "high", file: "*", detail: "content policy module (lib/content-policy.mjs) unavailable; refusing legacy swap" }],
+    };
+  }
   const baseFiles = files(liveDir, false);
   const candFiles = files(mergedDir, false);
   for (const [rel, sig] of candFiles) {
@@ -31,13 +50,13 @@ function defaultAuditLayer1(liveDir, mergedDir) {
       findings.push({ kind: "structural_violation", file: rel, detail: "candidate adds or modifies binary file " + rel });
       continue;
     }
-    if (policyLineRules && isText(p) && baseFiles.get(rel) !== sig) {
+    if (isText(p) && baseFiles.get(rel) !== sig) {
       const text = readFileSync(p, "utf8");
       const baseText = baseFiles.has(rel) && isText(join(liveDir, rel)) ? readFileSync(join(liveDir, rel), "utf8") : "";
-      const baseHits = new Set((policyLineRules(baseText) ?? []).map((h) => h.rule));
-      for (const h of policyLineRules(text) ?? []) {
-        if (!baseHits.has(h.rule) && h.action === "refuse") {
-          findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: h.rule, detail: "new content-policy violation: " + h.rule });
+      const baseHits = scanPolicyRules(baseText);
+      for (const rule of scanPolicyRules(text)) {
+        if (!baseHits.has(rule)) {
+          findings.push({ kind: "structural_violation", severity: "high", file: rel, rule, detail: "new content-policy violation: " + rule });
         }
       }
     }
@@ -135,10 +154,18 @@ export function writeSidecar(merged, theirs) {
   const note = sidecar(merged);
   const toward = digest(theirs, false);
   const treeDig = gskillsTreeDigest(theirs);
-  const tmp = note + ".new-" + process.pid;
-  writeFileSync(tmp, JSON.stringify({ theirs: toward, tree_digest: treeDig }) + "\n", { mode: 0o600 });
-  renameSync(tmp, note);
-  return { ok: true, sidecar: note, toward, tree_digest: treeDig };
+  const tmp = note + ".new-" + process.pid + "-" + randomBytes(6).toString("hex");
+  let createdTmp = false;
+  try {
+    writeFileSync(tmp, JSON.stringify({ theirs: toward, tree_digest: treeDig }) + "\n", { mode: 0o600, flag: "wx" });
+    createdTmp = true;
+    renameSync(tmp, note);
+    createdTmp = false;
+    return { ok: true, sidecar: note, toward, tree_digest: treeDig };
+  } catch (e) {
+    if (createdTmp) rmSync(tmp, { force: true });
+    return { ok: false, error: e?.message || String(e) };
+  }
 }
 
 export function mergeSkill(mine, base, theirs, out, { git = gitRun, strictBase = false } = {}) {
@@ -171,12 +198,22 @@ export function mergeSkill(mine, base, theirs, out, { git = gitRun, strictBase =
   };
   const note = sidecar(out);
   if (lstatSync(note, { throwIfNoEntry: false })) return { ok: false, error: note + " already exists; remove it or pick a new output folder" };
-  mkdirSync(out, { recursive: true, mode: 0o700 });
-  const tmp = note + ".new-" + process.pid;
+  mkdirSync(dirname(resolve(out)), { recursive: true });
+  let createdOut = false;
+  let createdTmp = false;
+  let createdNote = false;
+  try {
+    mkdirSync(out, { mode: 0o700 });
+    createdOut = true;
+  } catch (e) {
+    if (e?.code === "EEXIST") return { ok: false, error: "the output folder " + out + " already exists; pick a new one" };
+    return { ok: false, error: e?.message || String(e) };
+  }
+  const tmp = note + ".new-" + process.pid + "-" + randomBytes(6).toString("hex");
   const cleanupFailure = () => {
-    rmSync(out, { recursive: true, force: true });
-    rmSync(note, { force: true });
-    rmSync(tmp, { force: true });
+    if (createdTmp) rmSync(tmp, { force: true });
+    if (createdNote) rmSync(note, { force: true });
+    if (createdOut) rmSync(out, { recursive: true, force: true });
   };
   try {
     for (const rel of names) {
@@ -234,8 +271,19 @@ export function mergeSkill(mine, base, theirs, out, { git = gitRun, strictBase =
       (r.status === 0 ? result.merged : result.conflicts).push(rel + (r.status === 0 ? "" : " (" + r.status + " conflict block" + (r.status > 1 ? "s" : "") + " marked <<<<<<< yours / >>>>>>> new)"));
     }
     result.clean = result.conflicts.length === 0;
-    writeFileSync(tmp, JSON.stringify({ theirs: result.toward, tree_digest: result.tree_digest, conflicted_files: result.conflicts.map((c) => c.split(" ")[0]) }) + "\n", { mode: 0o600 });
-    renameSync(tmp, note);
+    writeFileSync(tmp, JSON.stringify({ theirs: result.toward, tree_digest: result.tree_digest, conflicted_files: result.conflicts.map((c) => c.split(" ")[0]) }) + "\n", { mode: 0o600, flag: "wx" });
+    createdTmp = true;
+    try {
+      linkSync(tmp, note);
+      createdNote = true;
+      rmSync(tmp, { force: true });
+      createdTmp = false;
+    } catch (e) {
+      if (e?.code === "EEXIST") throw new Error(note + " already exists; remove it or pick a new output folder");
+      renameSync(tmp, note);
+      createdNote = true;
+      createdTmp = false;
+    }
     return result;
   } catch (e) {
     cleanupFailure();

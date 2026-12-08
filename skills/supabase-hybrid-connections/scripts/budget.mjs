@@ -115,11 +115,13 @@ export function budget(inv) {
   const poolerServerSlots = onPooler === 0
     ? 0
     : separatePools
-      ? (used["session-pool"] > 0 ? sessionPoolSize : 0) + (used["transaction-pool"] > 0 ? txPoolSize : 0)
+      ? ((used["session-pool"] > 0 ? sessionPoolSize : 0) + (used["transaction-pool"] > 0 ? txPoolSize : 0)) * roles
       : poolSize * roles;
   if (!maxConn) problems.push("max_connections is missing, so the database side can't be checked");
   else if (used.direct + poolerServerSlots + reserved > maxConn * target) problems.push("database: direct connections (" + used.direct + ") + pooler server connections (" + poolerServerSlots + ") + reserved (" + reserved + ") exceed " + Math.round(target * 100) + "% of max_connections (" + maxConn + ")");
   if (onPooler && !separatePools && !poolSize) problems.push("pooler_pool_size is missing, so the pooler can't be checked");
+  if (separatePools && used["session-pool"] > 0 && !sessionPoolSize) problems.push("session_pooler_pool_size is missing or zero while session-pool traffic is active");
+  if (separatePools && used["transaction-pool"] > 0 && !txPoolSize) problems.push("transaction_pooler_pool_size is missing or zero while transaction-pool traffic is active");
   if (onPooler && !clientLimit) problems.push("pooler_client_limit is missing, so the pooler's client count can't be checked");
   if (sessionPoolSize && used["session-pool"] > sessionPoolSize) problems.push("session pooler: " + used["session-pool"] + " sessions each hold a server connection and exceed the pool size (" + sessionPoolSize + ")");
   if (!separatePools && poolSize && used["session-pool"] > 0 && used["transaction-pool"] > 0 && used["session-pool"] >= poolSize) {

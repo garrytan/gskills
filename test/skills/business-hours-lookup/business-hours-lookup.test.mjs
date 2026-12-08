@@ -211,5 +211,20 @@ describe("business-hours-lookup", () => {
     });
     expect(r2.ok).toBe(false);
     expect(r2.unconfirmed).toBe(true);
+
+    // Fix #8: multiple Daily intervals apply to every non-overridden day, and missing rendered r.url sets rendered_url_unverified: true
+    const multiDaily = extractHours("Daily 9am-noon\nDaily 2pm-7pm\nClosed Mondays");
+    expect(multiDaily.days.monday).toEqual(["Closed Mondays"]);
+    expect(multiDaily.days.tuesday).toEqual(["Daily 9am-noon", "Daily 2pm-7pm"]);
+    expect(multiDaily.missingDays).toEqual([]);
+
+    const rRend = await lookupHours("https://venue.example.org/spa", {
+      fetchImpl: async () => ({ ok: true, status: 200, url: "https://venue.example.org/spa", headers: { get: () => "text/html" }, text: async () => "<html><body><div id='app'></div></body></html>" }),
+      lookup: publicLookup,
+      allowRender: true,
+      render: async () => ({ ok: true, html: "<html><body><p>Daily 9:00 AM - 5:00 PM</p></body></html>" }),
+    });
+    expect(rRend.ok).toBe(true);
+    expect(rRend.rendered_url_unverified).toBe(true);
   });
 });

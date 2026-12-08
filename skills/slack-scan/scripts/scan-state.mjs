@@ -49,18 +49,48 @@ export function itemKey(channel, text, { id = null, anchor = null } = {}) {
   return createHash("sha256").update(ch + anchorPart + "\n" + words).digest("hex").slice(0, 16);
 }
 
-export function legacyItemKey(channel, text, { anchor = null } = {}) {
+export function legacyItemKey(channel, text) {
   const ch = String(channel).trim();
-  const words = String(text).replace(/<[^>]*>/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const anchorPart = anchor && String(anchor).trim() ? "\nanchor:" + String(anchor).trim() : "";
-  return createHash("sha256").update(ch + anchorPart + "\n" + words).digest("hex").slice(0, 16);
+  const words = String(text)
+    .replace(/<[@#!]([A-Za-z0-9]+)[^>]*>/g, " $1 ")
+    .replace(/<[^>]*>/g, " ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return createHash("sha256").update(ch + "\n" + words).digest("hex").slice(0, 16);
 }
 
 export function itemKeys(channel, text, { id = null, anchor = null } = {}) {
   const primary = itemKey(channel, text, { id, anchor });
   if (id && String(id).trim()) return [primary];
-  const legacy = legacyItemKey(channel, text, { anchor });
+  const legacy = legacyItemKey(channel, text);
   return legacy === primary ? [primary] : [primary, legacy];
+}
+
+export function parsePreciseIso(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  const m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$/i.exec(s);
+  if (!m) {
+    const ms = Date.parse(s.replace(/(\.\d{3})\d+/, "$1"));
+    return Number.isNaN(ms) ? null : { ms, subNs: 0 };
+  }
+  const frac = (m[2] || "").slice(0, 9).padEnd(9, "0");
+  const tz = m[3] || "Z";
+  const baseMs = Date.parse(m[1].replace(" ", "T") + "." + frac.slice(0, 3) + tz);
+  if (Number.isNaN(baseMs)) return null;
+  return { ms: baseMs, subNs: Number(frac.slice(3)) };
+}
+
+function cmpPreciseIso(a, b) {
+  if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
+  if (a.subNs !== b.subNs) return a.subNs < b.subNs ? -1 : 1;
+  return 0;
+}
+
+function cmpAscii(a, b) {
+  const sa = String(a ?? ""), sb = String(b ?? "");
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
 function validEntry(entry) {
@@ -165,10 +195,22 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
       // Explicit composite form (--id <slot> --file <file>) combines slot id with body hash so same-minute messages never collide.
       id = id + "|" + createHash("sha256").update(text.trim()).digest("hex").slice(0, 8);
     }
+    const keys = itemKeys(channel, text, { id, anchor });
     if (withLegacy) {
-      write(itemKeys(channel, text, { id, anchor }).join(","));
+      write(keys.join(","));
     } else {
-      write(itemKey(channel, text, { id, anchor }));
+      let chosen = keys[0];
+      if (keys.length > 1) {
+        try {
+          const st = load(statePath(env, scope));
+          const active = new Set([
+            ...st.dismissed.filter((d) => nowMs - Date.parse(d.at) < KEEP_DISMISSED_DAYS * DAY),
+            ...st.shown.filter((d) => nowMs - Date.parse(d.at) < KEEP_SHOWN_DAYS * DAY),
+          ].map((d) => d.key));
+          if (!active.has(keys[0]) && active.has(keys[1])) chosen = keys[1];
+        } catch {}
+      }
+      write(chosen);
     }
     return 0;
   }
@@ -213,26 +255,26 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
         rows = parsed;
       }
       if (Array.isArray(rows)) {
+        const sinceTs = parsePreciseIso(since);
         for (const p of rows) {
           const ts = p?.updated_at_iso ?? p?.updated_at;
-          if (!ts || Number.isNaN(Date.parse(String(ts)))) {
+          if (!ts || !parsePreciseIso(String(ts))) {
             write(JSON.stringify({ ok: false, problem: "every row in --pages-file must carry a valid updated_at timestamp; refusing to advance cursor on unparseable timestamps" }));
             return 1;
           }
         }
-        const sinceMs = Date.parse(since);
         rows = rows
           .filter((p) => {
-            const ms = Date.parse(String(p.updated_at_iso ?? p.updated_at));
-            if (ms > sinceMs) return true;
-            if (ms === sinceMs && state.last_slug && typeof p.slug === "string") return p.slug > state.last_slug;
-            return !state.last_slug && ms >= sinceMs;
+            const pTs = parsePreciseIso(String(p.updated_at_iso ?? p.updated_at));
+            const cmp = cmpPreciseIso(pTs, sinceTs);
+            if (cmp > 0) return true;
+            if (cmp === 0 && state.last_slug && typeof p.slug === "string") return cmpAscii(p.slug, state.last_slug) > 0;
+            return !state.last_slug && cmp >= 0;
           })
           .sort((a, b) => {
-            const ta = Date.parse(String(a.updated_at_iso ?? a.updated_at));
-            const tb = Date.parse(String(b.updated_at_iso ?? b.updated_at));
-            if (ta !== tb) return ta - tb;
-            return String(a?.slug ?? "").localeCompare(String(b?.slug ?? ""));
+            const cmp = cmpPreciseIso(parsePreciseIso(String(a.updated_at_iso ?? a.updated_at)), parsePreciseIso(String(b.updated_at_iso ?? b.updated_at)));
+            if (cmp !== 0) return cmp;
+            return cmpAscii(a?.slug ?? "", b?.slug ?? "");
           })
           .slice(0, 100);
       }
@@ -245,16 +287,16 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
     const last = rows[rows.length - 1];
     const lastTs = last?.updated_at_iso ?? last?.updated_at ?? null;
     const hitLimit = fileMeta
-      ? fileMeta.complete === false || (fileMeta.limit != null && fileMeta.rawCount >= fileMeta.limit) || rows.length >= 100
+      ? (fileMeta.complete === false || (fileMeta.complete !== true && fileMeta.limit != null && fileMeta.rawCount >= fileMeta.limit) || rows.length >= 100)
       : rows.length >= 100;
-    if (hitLimit && (!lastTs || typeof last?.slug !== "string" || !last.slug)) {
+    if (hitLimit && rows.length > 0 && (!lastTs || typeof last?.slug !== "string" || !last.slug)) {
       write(JSON.stringify({ ok: false, problem: "capped batch is missing continuation timestamp or slug on the last row; refusing to emit cursor" }));
       return 1;
     }
     let nextArgs = null;
     let completeness = undefined;
     if (fileMeta) {
-      if (hitLimit) {
+      if (hitLimit && rows.length > 0) {
         nextArgs = ["--until", String(lastTs), "--after-slug", String(last.slug)];
         completeness = "truncated";
       } else if (fileMeta.complete === true) {
@@ -262,9 +304,9 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
         nextArgs = until ? ["--until", until] : null;
         completeness = "complete";
       } else {
-        // Completeness unknown for raw --pages-file arrays: advance at most to max returned row, never to wall-clock now.
+        // Completeness unknown or empty filtered window: advance at most to max returned row, never to wall-clock now.
         nextArgs = lastTs && typeof last?.slug === "string" && last.slug ? ["--until", String(lastTs), "--after-slug", String(last.slug)] : null;
-        completeness = "unknown";
+        completeness = hitLimit ? "truncated" : "unknown";
       }
     } else {
       nextArgs = hitLimit ? ["--until", String(lastTs), "--after-slug", String(last.slug)] : ["--until", new Date(nowMs).toISOString()];
@@ -337,14 +379,17 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
       else if (rest[i] === "--after-slug") { slug = rest[++i]; if (!slug || slug.startsWith("-")) { write("--after-slug requires a slug"); return 2; } }
       else { write("unknown option for done: " + rest[i]); return 2; }
     }
-    const ms = Date.parse(String(until ?? "").replace(/(\.\d{3})\d+/, "$1"));
-    if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_MS) { write("done needs --until <time>, the value the pages command printed"); return 2; }
+    const untilTs = parsePreciseIso(String(until ?? ""));
+    if (!untilTs || untilTs.ms > nowMs + CLOCK_SKEW_MS) { write("done needs --until <time>, the value the pages command printed"); return 2; }
     if (state.last_scan) {
-      const prevMs = Date.parse(String(state.last_scan).replace(/(\.\d{3})\d+/, "$1"));
-      if (ms < prevMs) { write("refusing backwards cursor move: --until (" + until + ") is earlier than current cursor (" + state.last_scan + ")"); return 2; }
-      if (ms === prevMs && state.last_slug && slug && slug < state.last_slug) {
-        write("refusing backwards cursor slug: --after-slug (" + slug + ") precedes current (" + state.last_slug + ")");
-        return 2;
+      const prevTs = parsePreciseIso(String(state.last_scan));
+      if (prevTs) {
+        const cmp = cmpPreciseIso(untilTs, prevTs);
+        if (cmp < 0) { write("refusing backwards cursor move: --until (" + until + ") is earlier than current cursor (" + state.last_scan + ")"); return 2; }
+        if (cmp === 0 && state.last_slug && slug && cmpAscii(slug, state.last_slug) < 0) {
+          write("refusing backwards cursor slug: --after-slug (" + slug + ") precedes current (" + state.last_slug + ")");
+          return 2;
+        }
       }
     }
     const { last_slug, ...rest_ } = state;
