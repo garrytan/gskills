@@ -30,20 +30,29 @@ function isSecretParam(k, v) {
 
 export function hasLoginUrl(text) {
   const s = String(text).replace(/\bmailto:\S+/gi, "");
-  for (const m of s.matchAll(/\b([a-z][a-z0-9+.-]*):\/\/((?:[^\s)<>"'`\/]*\[[^\]\s]+\][^\s)<>"'\]`]*|[^\s)<>"'\]`]+))/gi)) {
-    const scheme = m[1];
-    const clean = m[0].replace(/[.,;:!?'")\]`]+$/, "");
-    const authority = m[2].replace(/[.,;:!?'")\]`]+$/, "").split(/[/?#]/, 1)[0];
+  for (const m of s.matchAll(/(?:\b([a-z][a-z0-9+.-]*):)?\/\/((?:[^\s)<>"'`\/]*\[[^\]\s]+\][^\s)<>"'\]`]*|[^\s)<>"'\]`]+))/gi)) {
+    const scheme = m[1] || "";
+    const rawTarget = m[2].replace(/[.,;:!?'"\)\]`]+$/, "");
+    const clean = (scheme ? m[0] : "https://" + m[2]).replace(/[.,;:!?'"\)\]`]+$/, "");
+    const authority = rawTarget.split(/[/?#]/, 1)[0];
+    const rest = rawTarget.slice(authority.length);
     const at = authority.lastIndexOf("@");
     if (at > 0) {
       let user = authority.slice(0, at);
       try { user = decodeURIComponent(user); } catch {}
-      if (!/^(ssh|git|git\+ssh|sftp)$/i.test(scheme) || !/^[\w.-]+$/.test(user)) return true;
+      if (scheme) {
+        if (!/^(ssh|git|git\+ssh|sftp)$/i.test(scheme) || !/^[\w.-]+$/.test(user)) return true;
+      } else if (user.includes(":") || rest.startsWith("/")) {
+        return true;
+      }
     }
     try {
       const u = new URL(clean);
-      if (u.username || u.password) {
+      if (scheme && (u.username || u.password)) {
         if (!/^(ssh|git|git\+ssh|sftp)$/i.test(scheme) || u.password || !/^[\w.-]+$/.test(decodeURIComponent(u.username))) return true;
+      }
+      if (!scheme && (u.password || (u.username && rest.startsWith("/")))) {
+        return true;
       }
       const pairs = [...u.searchParams, ...(u.hash.includes("=") ? new URLSearchParams(u.hash.slice(1)) : [])];
       if (pairs.some(([k, v]) => isSecretParam(k, v))) return true;

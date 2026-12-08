@@ -210,6 +210,11 @@ export function saveReceipt(r, out, { print = (s) => console.error(s), allowStde
 
 const USAGE = "usage: bakeoff.mjs <task.md> [--models id,id,...] [--prices prices.json] [--max-dollars N] [--max-output-tokens N] [--answer-tokens N] [--judge-tokens N] [--out receipt.json] [--stderr-fallback] [--yes]";
 
+export function formatFailure(r, receipt = null) {
+  const status = (xs, key) => xs?.map((x) => ({ model: x[key], status: (x.text && !x.truncated) || x.scores ? "ok" : x.refused ? "declined" : x.error }));
+  return { error: r.error, message: r.message, missingKeys: r.missingKeys, plan: r.plan, answers: status(r.answers, "id"), judgments: status(r.judgments, "judge"), receipt: receipt ?? undefined };
+}
+
 async function main(argv) {
   if (argv.includes("--help") || argv.includes("-h")) { console.log(USAGE); return 0; }
   const opt = { modelIds: [] };
@@ -237,8 +242,7 @@ async function main(argv) {
   const r = await bakeoff({ ...opt, task: taskText });
   const receipt = opt.out && (r.ok || r.answers) ? saveReceipt(r, opt.out, { allowStderrDump: Boolean(opt.allowStderrDump) }) : null;
   if (!r.ok) {
-    const status = (xs, key) => xs?.map((x) => ({ model: x[key], status: x.text && !x.truncated ? "ok" : x.refused ? "declined" : x.error }));
-    console.log(JSON.stringify({ error: r.error, message: r.message, missingKeys: r.missingKeys, plan: r.plan, answers: status(r.answers, "id"), judgments: status(r.judgments, "judge"), receipt: receipt ?? undefined }, null, 2));
+    console.log(JSON.stringify(formatFailure(r, receipt), null, 2));
     return r.needsYes ? 3 : 1;
   }
   console.log(render(r));

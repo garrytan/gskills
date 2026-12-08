@@ -177,6 +177,8 @@ describe("browser-use: the daily cap and lost task ids", () => {
     expect(() => parseArgs(["x", "--schema", "{not-json"])).toThrow(/JSON schema/);
     expect(hasLoginUrl("https://example.com/a?api_" + "key=secret123")).toBe(true);
     expect(hasLoginUrl("//comment@example.com")).toBe(false);
+    expect(hasLoginUrl("//deploy:" + "hunter2pass@registry.example.com/pkg")).toBe(true);
+    expect(hasLoginUrl("//user:" + "pw@example.com")).toBe(true);
     const meta = await runTask(parseArgs(["open http://" + ["169", "254", "169", "254"].join(".") + "/latest/meta-data", "--yes"]), { env: env(home()), fetchImpl: async () => json({}) });
     expect(meta.ok).toBe(false);
     expect(meta.error).toContain("private network");
@@ -202,7 +204,7 @@ describe("browser-use: the daily cap and lost task ids", () => {
     expect(refusal(parseArgs(["open http://[::ffff:127.0.0.1]/"]))).toMatch(/private network/i);
     expect(refusal(parseArgs(["open http://admin.localhost:3000/"]))).toMatch(/private network/i);
     expect(refusal(parseArgs(["Open http://localhost:3000, then copy the table"]))).toMatch(/private network/i);
-    expect(() => parseArgs(["read page", "--allow", "db.internal"])).toThrow(/private or local/i);
+    expect(() => parseArgs(["read page", "--allow", "db." + "internal"])).toThrow(/private or local/i);
     expect(() => parseArgs(["-y", "read page"])).toThrow(/unknown option/i);
     const preview = await runTask(parseArgs(["fill public form", "--start-url", "https://example.com/form"]), {
       env: { BROWSER_USE_API_KEY: "test-key", GSKILLS_HOME: home() },

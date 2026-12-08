@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILTER_REPO_BUILD, checkFilterRepo, parseRules, scanRepo, unsafeSource } from "../../../skills/git-history-scrub/scripts/scrub.mjs";
+import { FILTER_REPO_BUILD, checkFilterRepo, parseRules, run as runScrub, scanRefNames, scanRepo, unsafeSource } from "../../../skills/git-history-scrub/scripts/scrub.mjs";
 
 const X = join(import.meta.dir, "../../../skills/git-history-scrub/scripts/scrub.mjs");
 const NEEDLE = "synthetic-leaked-value-0001";
@@ -112,5 +113,56 @@ describe("git-history-scrub", () => {
     const moved = run("push", "--work", w, "--yes");
     expect(moved.status).toBe(2);
     expect(moved.stderr).toMatch(/remote changed/);
+  });
+
+  test("plain-git scanRefNames, refFilter scoping, and verify state/diagnostic guards work without git-filter-repo", async () => {
+    const base = mkdtempSync(join(tmpdir(), "scrub-plain-"));
+    const workSrc = join(base, "src");
+    g(base, "init", "-q", workSrc);
+    writeFileSync(join(workSrc, "clean.txt"), "hello\n");
+    g(workSrc, "add", ".");
+    g(workSrc, "commit", "-qm", "clean initial commit");
+    // Add an object reachable only from refs/notes/extra carrying NEEDLE
+    const secretBlob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: workSrc, input: "token=" + NEEDLE + "\n", encoding: "utf8" }).trim();
+    const headSha = g(workSrc, "rev-parse", "HEAD").trim();
+    g(workSrc, "update-ref", "refs/notes/extra", secretBlob);
+    const bare = join(base, "bare.git");
+    g(base, "clone", "-q", "--mirror", workSrc, bare);
+    const rulesFile = join(base, "rules.txt");
+    writeFileSync(rulesFile, NEEDLE + "==>REDACTED\n", { mode: 0o600 });
+    chmodSync(rulesFile, 0o600);
+    const { rules } = parseRules(readFileSync(rulesFile, "utf8"));
+
+    // refFilter scopes out refs/notes/extra while full scan finds it
+    const fullHits = await scanRepo(bare, rules);
+    const btHits = await scanRepo(bare, rules, { refFilter: ["--branches", "--tags"] });
+    expect(fullHits[0].objects).toBeGreaterThan(0);
+    expect(btHits[0].objects).toBe(0);
+
+    // scanRefNames flags a secret embedded in a branch ref name
+    const namedBare = join(base, "named.git");
+    g(base, "clone", "-q", "--mirror", bare, namedBare);
+    g(base, "--git-dir", namedBare, "update-ref", "refs/heads/feat-" + NEEDLE, headSha);
+    expect(scanRefNames(namedBare, rules)).toEqual([{ rule: 1, refs: 1 }]);
+
+    // verify guards: rules fingerprint mismatch, alternate --source without --diagnostic, and --diagnostic host_only_refs_note + ok=false
+    const wdir = join(base, "work");
+    mkdirSync(wdir, { mode: 0o700 });
+    writeFileSync(join(wdir, ".gskills-scrub"), "work folder of git-history-scrub\n", { mode: 0o600 });
+    const otherRules = join(base, "other-rules.txt");
+    writeFileSync(otherRules, "different-value==>REDACTED\n", { mode: 0o600 });
+    chmodSync(otherRules, 0o600);
+    const rulesSha = createHash("sha256").update(rules.map((r) => r.literal + "==>" + r.replacement).sort().join("\n")).digest("hex");
+    writeFileSync(join(wdir, "state.json"), JSON.stringify({ source: bare, rules_sha256: rulesSha, clean: true }), { mode: 0o600 });
+
+    await expect(runScrub("verify", { rules: otherRules, work: wdir })).rejects.toThrow(/does not match/);
+    await expect(runScrub("verify", { rules: rulesFile, work: wdir, source: namedBare })).rejects.toThrow(/differs from the rewritten remote/);
+
+    const diag = await runScrub("verify", { rules: rulesFile, work: wdir, diagnostic: true });
+    expect(diag.ok).toBe(false);
+    expect(diag.diagnostic).toBe(true);
+    expect(diag.clean).toBe(false);
+    expect(diag.branches_and_tags_clean).toBe(true);
+    expect(diag.host_only_refs_note).toMatch(/outside refs\/heads/);
   });
 });

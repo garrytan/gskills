@@ -178,5 +178,5 @@ line. Don't merge it yourself unless the owner asked you to.
 ## Hardening notes
 
 - **Scope & anti-triggers:** Standalone (`git`, Node.js 20.11+, host CLI such as `gh`/`glab`, optional `gitleaks` 8.19+ or repo secret scanner). Not for triaging/rebuilding outside PRs (`asi-open-source`), setting up git worktrees (`repo-dev`), or planning behaviour-preserving structural refactors (`refactor`).
-- **Pre-push hygiene:** Always work on a topic branch (never push directly to the default branch). `node <this skill's folder>/scripts/prepush.mjs` checks every outgoing commit for credential-bearing URLs and prints diff tier (`small` vs `large`), failing closed on unsafe remote URLs or dirty/unverified state.
+- **Pre-push hygiene:** Always work on a topic branch (never push directly to the default branch). `node <this skill's folder>/scripts/prepush.mjs` checks outgoing diffs, commit messages, and the branch name for credential-bearing URLs or secret query parameters, warns on built output, blocks pushes from the default branch, and prints diff tier (`small` vs `large`); check `git status` before pushing to verify clean working-tree state.
 - **Evidence before merge:** State the exact verification command run, what passed, and any unverified paths in the PR summary; never fabricate test results or bypass repository-specific shipping rules.

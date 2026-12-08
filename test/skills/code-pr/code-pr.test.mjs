@@ -128,8 +128,10 @@ describe("code-pr: logins the history scan used to miss", () => {
     expect(scrubRepo({ base, cwd: dir }).ok).toBe(false);
   });
 
-  test("ignores plain // comments with @ and blocks secret query tokens while failing with exitCode 2 on bad base refs", () => {
+  test("ignores plain // comments with @ and blocks protocol-relative logins and secret query tokens while failing with exitCode 2 on bad base refs", () => {
     expect(scrub({ diff: diffOf("src/a.js", ["//me@example.com fix later"]) }).ok).toBe(true);
+    expect(scrub({ diff: diffOf("src/a.js", ["const reg = '//deploy:" + "hunter2pass@registry.example.com/pkg';"]) }).ok).toBe(false);
+    expect(scrub({ diff: diffOf("src/a.js", ["const u = '//u" + ":pw@example.com';"]) }).ok).toBe(false);
     expect(scrub({ diff: diffOf("src/a.js", ["const u = 'https://example.com/dl?to" + "ken=abc123';"]) }).ok).toBe(false);
     const { dir } = repo();
     let caught;

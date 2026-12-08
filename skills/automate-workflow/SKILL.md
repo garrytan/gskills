@@ -238,5 +238,5 @@ with zero live external side effects and record a `first_dry_run` entry in
 ## Hardening notes
 
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use when designing or scaffolding a reusable event-driven workflow skill; not for auditing existing cron schedules (`cronify`), diagnosing failed cron runs (`cron-doctor`), or adding precheck gates to existing jobs (`cron-script-first`).
-- **Structured tier reporting & schema parity:** `node <this skill's folder>/scripts/automate.mjs` returns `effective_tier` in its JSON output and validates against `references/spec-schema.md` (including `inquiry-104` and tier-upgrade rationale) and `references/harness-triggers.md`.
+- **Structured tier reporting & schema parity:** `node <this skill's folder>/scripts/automate.mjs` returns `effective_tier` in its JSON output and validates against `references/spec-schema.md` (including tier-upgrade rationale and trigger fields) and `references/harness-triggers.md`.
 - **Safe defaults:** Require explicit user confirmation before activating recurring schedules or external write actions, keep generated scripts deterministic-first before LLM steps, and fail closed on unknown flags or invalid spec schemas.

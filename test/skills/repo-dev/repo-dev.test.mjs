@@ -201,6 +201,16 @@ describe("repo-dev: hooks and ignored files", () => {
     expect(setupSaw.trim().split(" ")[1]).toBe(String(w.port));
   });
 
+  test("refuses kept ignored files before running the archive teardown hook", () => {
+    const src = origin();
+    const root = mkdtempSync(join(tmpdir(), "rd-root-"));
+    const w = create({ repo: src, task: "precheck", root, setup: false });
+    writeFileSync(join(w.workspace, ".setup-ran"), "keep-me\n");
+    expect(() => remove({ workspace: w.workspace, archive: true })).toThrow(/files git ignores/);
+    expect(existsSync(join(root, "archive-ran"))).toBe(false);
+    expect(existsSync(w.workspace)).toBe(true);
+  });
+
   test("the skill never tells the agent to push ignored files to get a workspace removed", () => {
     const text = readFileSync(fileURLToPath(new URL("../../../skills/repo-dev/SKILL.md", import.meta.url)), "utf8");
     expect(text).not.toMatch(/Push them, or ask/);

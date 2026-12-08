@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregate, bakeoff, judgePrompt, labels, parseScores, plan, saveReceipt, DIMENSIONS } from "../../../skills/model-bakeoff/scripts/bakeoff.mjs";
+import { aggregate, bakeoff, formatFailure, judgePrompt, labels, parseScores, plan, saveReceipt, DIMENSIONS } from "../../../skills/model-bakeoff/scripts/bakeoff.mjs";
 
 const roster = { a: { id: "a", provider: "anthropic" }, b: { id: "b", provider: "openai" }, c: { id: "c", provider: "google" } };
 const pick = (id) => { if (!roster[id]) throw new Error("no model " + id); return roster[id]; };
@@ -98,5 +98,16 @@ describe("model-bakeoff: the adjusted leaderboard", () => {
     expect(by.a.raw).toBeGreaterThan(by.b.raw);
     expect(r.board.map((x) => x.id)).toEqual(["b", "c", "a"]);
     expect(by.c.adjusted).toBe(7);
+  });
+
+  test("failure report marks scoring judges ok when fewer than two judges succeed", () => {
+    const out = formatFailure({
+      ok: false,
+      error: "fewer than two judges returned usable scores",
+      answers: [{ id: "a", text: "hi" }, { id: "b", text: "cut", truncated: true, error: "truncated" }],
+      judgments: [{ judge: "a", scores: { A: { mean: 8 } } }, { judge: "b", error: "unparseable" }],
+    });
+    expect(out.answers).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "truncated" }]);
+    expect(out.judgments).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "unparseable" }]);
   });
 });

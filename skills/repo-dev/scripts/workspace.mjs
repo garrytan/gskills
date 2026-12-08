@@ -200,16 +200,18 @@ export function remove({ workspace, force = false, deleteIgnored = false, archiv
   }
   const teardown = hook(dir, "archive");
   if (teardown && !archive && !skipArchive) throw new Error(dir + " has a teardown step (" + teardown + "); pass --archive to run it first, or --skip-archive to remove the workspace without it");
-  // Run teardown BEFORE checking ignored files so archive can clean up .env / local databases it owns.
+  const ignoredBefore = listKeptIgnored(dir);
+  if (!force && !deleteIgnored && ignoredBefore.length) {
+    throw new Error("kept " + dir + ": it holds files git ignores, which removing it would delete: " + ignoredBefore.slice(0, 10).join(", ") + (ignoredBefore.length > 10 ? " and " + (ignoredBefore.length - 10) + " more" : "") + "; move them out, or pass --delete-ignored (or --force) to delete them too");
+  }
   const ran = archive ? runHook(dir, "archive", { WORKSPACE_NAME: basename(dir), PORT: String(portFor(basename(dir))) }) : null;
-  // Re-verify tracked/untracked state after teardown so --delete-ignored never discards changes created by archive.
   if (!force && ran) {
     const postDirty = git(["status", "--porcelain", "-z"], dir);
-    if (postDirty) throw new Error("kept " + dir + ": the archive hook left uncommitted or untracked changes; inspect them or pass --force to discard");
-  }
-  const ignored = listKeptIgnored(dir);
-  if (!force && !deleteIgnored && ignored.length) {
-    throw new Error("kept " + dir + ": it holds files git ignores, which removing it would delete: " + ignored.slice(0, 10).join(", ") + (ignored.length > 10 ? " and " + (ignored.length - 10) + " more" : "") + "; move them out, or pass --delete-ignored (or --force) to delete them too");
+    if (postDirty) throw new Error("kept " + dir + ": the archive hook left uncommitted or untracked changes; inspect them or rerun with --skip-archive --force to discard");
+    const ignoredAfter = listKeptIgnored(dir);
+    if (!deleteIgnored && ignoredAfter.length) {
+      throw new Error("kept " + dir + ": the archive hook left files git ignores: " + ignoredAfter.slice(0, 10).join(", ") + (ignoredAfter.length > 10 ? " and " + (ignoredAfter.length - 10) + " more" : "") + "; move them out, or rerun with --skip-archive --delete-ignored (or --force) so the archive hook does not run twice");
+    }
   }
   git(["worktree", "remove", ...(force || deleteIgnored ? ["--force"] : []), dir], common);
   git(["worktree", "prune"], common);

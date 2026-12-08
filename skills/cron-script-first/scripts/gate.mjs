@@ -88,6 +88,25 @@ function readState(path) {
   } catch { return {}; }
 }
 
+function reclaimIfStale(lock, maxAgeMs = 30000) {
+  const reclaim = lock + ".reclaim";
+  let rfd = null;
+  try {
+    rfd = openSync(reclaim, "wx", 0o600);
+  } catch (e) {
+    if (e.code === "EEXIST") {
+      try { if (Date.now() - statSync(reclaim).mtimeMs > maxAgeMs) rmSync(reclaim, { force: true }); } catch {}
+    }
+    return;
+  }
+  try {
+    if (Date.now() - statSync(lock).mtimeMs > maxAgeMs) rmSync(lock, { force: true });
+  } catch {} finally {
+    closeSync(rfd);
+    rmSync(reclaim, { force: true });
+  }
+}
+
 function withStateLock(path, mutator) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const lock = path + ".lock";
@@ -95,7 +114,7 @@ function withStateLock(path, mutator) {
   for (let i = 0; i < 40; i++) {
     try { fd = openSync(lock, "wx", 0o600); break; } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 30000) rmSync(lock, { force: true }); } catch {}
+      try { if (Date.now() - statSync(lock).mtimeMs > 30000) reclaimIfStale(lock, 30000); } catch {}
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }

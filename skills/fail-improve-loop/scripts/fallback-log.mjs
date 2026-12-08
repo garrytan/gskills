@@ -44,13 +44,32 @@ function folder(dir, skill) {
   return join(resolvedDir, skill);
 }
 
+function reclaimIfStale(lock, maxAgeMs = 30000) {
+  const reclaim = lock + ".reclaim";
+  let rfd = null;
+  try {
+    rfd = openSync(reclaim, "wx", 0o600);
+  } catch (e) {
+    if (e.code === "EEXIST") {
+      try { if (Date.now() - statSync(reclaim).mtimeMs > maxAgeMs) rmSync(reclaim, { force: true }); } catch {}
+    }
+    return;
+  }
+  try {
+    if (Date.now() - statSync(lock).mtimeMs > maxAgeMs) rmSync(lock, { force: true });
+  } catch {} finally {
+    closeSync(rfd);
+    rmSync(reclaim, { force: true });
+  }
+}
+
 function withSkillLock(skillDir, fn, { attempts = 40 } = {}) {
   const lock = join(skillDir, ".calls.lock");
   let fd = null;
   for (let i = 0; i < attempts; i++) {
     try { fd = openSync(lock, "wx", 0o600); break; } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 30000) rmSync(lock, { force: true }); } catch {}
+      try { if (Date.now() - statSync(lock).mtimeMs > 30000) reclaimIfStale(lock, 30000); } catch {}
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }
@@ -67,11 +86,10 @@ function append(dir, skill, file, rec, { failOpen = false } = {}) {
   validateSkill(skill);
   try {
     const sd = folder(dir, skill);
-    // Cap append lock attempts to 3 (~75ms max) so a stale lock never stalls production hot paths;
-    // prune uses the full 40 attempts.
+    // Allow up to ~500ms on fail-open appends so normal prune rewrites do not drop lines, while still failing open if deadlocked.
     withSkillLock(sd, () => {
       appendFileSync(join(sd, file), JSON.stringify(rec) + "\n", { mode: 0o600 });
-    }, { attempts: failOpen ? 3 : 40 });
+    }, { attempts: failOpen ? 20 : 40 });
   } catch (err) {
     if (!failOpen) throw err;
     if (!ioWarned) {
