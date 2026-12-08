@@ -1,5 +1,6 @@
-// Routing eval fixtures for skills/exec-output-discipline. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"the command returned nothing but echo works","expected_skill":"exec-output-discipline"}
-{"intent":"the output got cut off halfway","expected_skill":"exec-output-discipline"}
-{"intent":"exec output is truncated on long loops","expected_skill":"exec-output-discipline"}
-{"intent":"the long command came back empty, is the shell broken","expected_skill":"exec-output-discipline"}
+{"intent":"the shell command returned empty output and I need to debug silent shell command","expected_skill":"exec-output-discipline"}
+{"intent":"stdout was truncated and output got cut off halfway on that build","expected_skill":"exec-output-discipline"}
+{"intent":"safely inspect large command output from an API response without leaking tokens","expected_skill":"exec-output-discipline"}
+{"intent":"this bash pipeline failed silently with no error lines","expected_skill":"exec-output-discipline"}
+{"intent":"I keep hitting the same tool error in a loop, help me break the retry loop","expected_skill":"tool-loop-breaker"}
+{"intent":"what is the atomic number of carbon","expected_skill":null}

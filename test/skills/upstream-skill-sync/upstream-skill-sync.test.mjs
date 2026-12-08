@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { applyMerge, checkSkill, findCopies, mergeSkill } from "../../../skills/upstream-skill-sync/scripts/merge.mjs";
+import { applyMerge, checkSkill, digestSkill, findCopies, gskillsTreeDigest, mergeSkill } from "../../../skills/upstream-skill-sync/scripts/merge.mjs";
 
 const SK = (body) => "---\nname: shed\ndescription: lend tools\n---\n\n" + body;
 function tree(root, name, files) {
@@ -383,4 +383,155 @@ describe("upstream-skill-sync: with the history of the user's own skills", () =>
     expect(readFileSync(join(a.backup, "SKILL.md"), "utf8")).toBe(MINE);
   });
 });
+
+describe("upstream-skill-sync input validation and security guards", () => {
+  test("rejects traversal and invalid skill slugs in findCopies and applyMerge", () => {
+    const g = mkdtempSync(join(tmpdir(), "uss-slug-"));
+    try {
+      expect(findCopies("../etc/passwd", { gskills: g }).ok).toBe(false);
+      expect(findCopies("foo/bar", { gskills: g }).ok).toBe(false);
+      expect(applyMerge("../app/skills/foo", g, "abc", { gskills: g }).ok).toBe(false);
+    } finally {
+      rmSync(g, { recursive: true, force: true });
+    }
+  });
+
+  test("strictBase rejects mistyped base paths while --no-base surfaces upstream-only files as .new conflicts", () => {
+    const r = mkdtempSync(join(tmpdir(), "uss-nb-"));
+    try {
+      const mine = tree(r, "mine", { "SKILL.md": MINE });
+      const theirs = tree(r, "new", { "SKILL.md": V2, "extra.md": "upstream only\n" });
+      expect(mergeSkill(join(r, "missing"), "--no-base", theirs, join(r, "o1")).ok).toBe(false);
+      expect(mergeSkill(mine, join(r, "typo-base"), theirs, join(r, "o2"), { strictBase: true }).ok).toBe(false);
+      const nb = mergeSkill(mine, "--no-base", theirs, join(r, "o3"), { strictBase: true });
+      expect(nb.ok).toBe(true);
+      expect(nb.yours_digest).toBe(digestSkill(mine).yours_digest);
+      expect(nb.conflicts.some((c) => c.startsWith("extra.md"))).toBe(true);
+      expect(existsSync(join(r, "o3", "extra.md.new"))).toBe(true);
+      expect(existsSync(join(r, "o3", "extra.md"))).toBe(false);
+    } finally {
+      rmSync(r, { recursive: true, force: true });
+    }
+  });
+
+  test("checkSkill allows Markdown setext underlines and CRLF frontmatter while catching real conflict markers in secondary files", () => {
+    const r = mkdtempSync(join(tmpdir(), "uss-chk-"));
+    try {
+      const setextAndCrlf = tree(r, "ok", { "SKILL.md": "---\r\nname: ok\r\ndescription: fine\r\n---\r\nHeading\r\n=======\r\n" });
+      expect(checkSkill(setextAndCrlf).ok).toBe(true);
+      const conflictSub = tree(r, "bad", { "SKILL.md": MINE, "scripts/a.mjs": "<<<<<<< yours\na\n=======\nb\n>>>>>>> new\n" });
+      expect(checkSkill(conflictSub).problems.some((p) => p.includes("scripts/a.mjs"))).toBe(true);
+    } finally {
+      rmSync(r, { recursive: true, force: true });
+    }
+  });
+
+  test("applyMerge fails closed without a valid sidecar, supports writeSidecar for hand-rebuilt merges, and hints on stale lock PID", async () => {
+    const { writeSidecar, main } = await import("../../../skills/upstream-skill-sync/scripts/merge.mjs");
+    const g = mkdtempSync(join(tmpdir(), "uss-sidecar-"));
+    try {
+      const live = tree(g, "skills/shed", { "SKILL.md": MINE });
+      const theirs = tree(g, "app/skills/shed", { "SKILL.md": V2 });
+      const manual = tree(g, "manual", { "SKILL.md": V2 });
+      const dig = digestSkill(live).yours_digest;
+      const missingSc = applyMerge("shed", manual, dig, { gskills: g });
+      expect(missingSc.ok).toBe(false);
+      expect(missingSc.error).toContain("missing merge sidecar");
+
+      const sc = writeSidecar(manual, theirs);
+      expect(sc.ok).toBe(true);
+      writeFileSync(join(g, "install.lock"), "999999\n");
+      const stale = applyMerge("shed", manual, dig, { gskills: g });
+      expect(stale.ok).toBe(false);
+      expect(stale.error).toContain("no longer running");
+      rmSync(join(g, "install.lock"), { force: true });
+
+      const ok = applyMerge("shed", manual, dig, { gskills: g });
+      expect(ok.ok).toBe(true);
+      expect(main(["find", "shed", "--checkout"])).toBe(2);
+      expect(main(["--help"])).toBe(0);
+    } finally {
+      rmSync(g, { recursive: true, force: true });
+    }
+  });
+
+  test("Loop 3 regressions: ignores .DS_Store, strips fenced blocks/#anchors/placeholders in checkSkill, cleans up on merge-file failure, preserves restrictive mode on take-new, translates --toward to treeDigest & forwards --author-model", () => {
+    const r = mkdtempSync(join(tmpdir(), "uss-l3-"));
+    try {
+      // .DS_Store ignored in digests and merges
+      const a = tree(r, "a", { "SKILL.md": V1, ".DS_Store": "junk" });
+      const b = tree(r, "b", { "SKILL.md": V1 });
+      expect(digestSkill(a).yours_digest).toBe(digestSkill(b).yours_digest);
+      expect(gskillsTreeDigest(a)).toBe(gskillsTreeDigest(b));
+
+      // checkSkill strips fenced code blocks, #anchor/?query, ignores <placeholder>, rejects traversal
+      const ck = tree(r, "ck", {
+        "SKILL.md": "---\nname: ck\ndescription: test\n---\n\n```bash\nnode scripts/nonexistent.mjs\n```\nSee [helper](scripts/real.mjs#top) and `scripts/<placeholder>.mjs`.\n",
+        "scripts/real.mjs": "// ok\n",
+      });
+      expect(checkSkill(ck)).toEqual({ ok: true, problems: [] });
+      const esc = tree(r, "esc", {
+        "SKILL.md": "---\nname: esc\ndescription: test\n---\nSee (scripts/../../etc/passwd).\n",
+      });
+      expect(checkSkill(esc).ok).toBe(false);
+
+      // Preserve restrictive local mode (0600) on take-new branch
+      const base = tree(r, "mbase", { "SKILL.md": V1, "notes.txt": "v1\n" });
+      const mine = tree(r, "mmine", { "SKILL.md": V1, "notes.txt": "v1\n" });
+      const theirs = tree(r, "mnew", { "SKILL.md": V1, "notes.txt": "v2\n" });
+      chmodSync(join(mine, "notes.txt"), 0o600);
+      chmodSync(join(theirs, "notes.txt"), 0o644);
+      const outDir = join(r, "mout");
+      const mr = mergeSkill(mine, base, theirs, outDir);
+      expect(mr.ok).toBe(true);
+      expect(statSync(join(outDir, "notes.txt")).mode & 0o777).toBe(0o600);
+
+      // Cleanup partial out + sidecar when git merge-file fails (exit 128)
+      const mine2 = tree(r, "m2", { "SKILL.md": MINE });
+      const theirs2 = tree(r, "t2", { "SKILL.md": V2 });
+      const failOut = join(r, "fail-out");
+      const fr = mergeSkill(mine2, base, theirs2, failOut, { git: () => ({ status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal") }) });
+      expect(fr.ok).toBe(false);
+      expect(existsSync(failOut)).toBe(false);
+      expect(existsSync(failOut + ".gskills-merge.json")).toBe(false);
+
+      // apply --toward translates mergeDigest to treeDigest and forwards --author-model when pending mine update exists
+      const g = join(r, "gskills-home");
+      tree(g, "skills/shed", { "SKILL.md": MINE });
+      tree(g, "app/skills/shed", { "SKILL.md": V2 });
+      tree(g, "app/lib/install", { "cli.mjs": "// stub\n" });
+      mkdirSync(join(g, "mine", ".git"), { recursive: true });
+      const manual = tree(r, "manual", { "SKILL.md": V2 });
+      const expectedTreeDigest = gskillsTreeDigest(join(g, "app", "skills", "shed"));
+      let capturedArgs = null;
+      const fakeGit = (args) => {
+        if (args.includes("show-ref")) return { status: 0, stdout: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", stderr: "" };
+        if (args.includes("rev-parse")) return { status: 0, stdout: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n", stderr: "" };
+        return { status: 1, stdout: "", stderr: "" };
+      };
+      const fakeRun = (_bin, args) => {
+        capturedArgs = args;
+        return { status: 0, stdout: JSON.stringify({ applied: [{ skill: "shed", commit: "cccc" }] }) + "\n", stderr: "" };
+      };
+      const mergeDig = mergeSkill(join(g, "skills", "shed"), base, join(g, "app", "skills", "shed"), join(r, "tmp-m")).toward;
+      const appRes = applyMerge("shed", manual, digestSkill(join(g, "skills", "shed")).yours_digest, {
+        gskills: g,
+        git: fakeGit,
+        run: fakeRun,
+        toward: mergeDig,
+        authorModel: "google/gemini-4-neon",
+      });
+      expect(appRes.ok).toBe(true);
+      const tIdx = capturedArgs.indexOf("--toward");
+      expect(tIdx).toBeGreaterThan(-1);
+      expect(capturedArgs[tIdx + 1]).toBe(expectedTreeDigest);
+      const aIdx = capturedArgs.indexOf("--author-model");
+      expect(aIdx).toBeGreaterThan(-1);
+      expect(capturedArgs[aIdx + 1]).toBe("google/gemini-4-neon");
+    } finally {
+      rmSync(r, { recursive: true, force: true });
+    }
+  });
+});
+
 

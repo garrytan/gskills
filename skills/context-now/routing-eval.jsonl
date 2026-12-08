@@ -1,6 +1,7 @@
-// Routing eval fixtures for skills/context-now. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"how long until my next meeting?","expected_skill":"context-now"}
-{"intent":"am I late for the Acme call?","expected_skill":"context-now"}
-{"intent":"what's next on my calendar","expected_skill":"context-now"}
-{"intent":"when is my next call today","expected_skill":"context-now"}
-{"intent":"what time zone is Tokyo in","expected_skill":null}
+{"intent":"what is the current local date and time","expected_skill":"context-now"}
+{"intent":"what's next on my calendar today and when is my next calendar meeting","expected_skill":"context-now"}
+{"intent":"am I late for my next meeting or how long until my next calendar call","expected_skill":"context-now"}
+{"intent":"do I have free time before my next meeting this afternoon","expected_skill":"context-now"}
+{"intent":"verify opening hours for the downtown bookstore on Sunday","expected_skill":"business-hours-lookup"}
+{"intent":"catch me up since I was last here on who is waiting on me","expected_skill":"catch-up"}
+{"intent":"what is the chemical symbol for potassium","expected_skill":null}

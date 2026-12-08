@@ -5,41 +5,92 @@
 // source writes; it never talks to Slack.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { readEnv } from "../../../lib/env.mjs";
+import { fileURLToPath } from "node:url";
 
 const DAY = 86_400_000;
+const CLOCK_SKEW_MS = 60_000;
 const shellWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
 const KEEP_DISMISSED_DAYS = 60;
 const KEEP_SHOWN_DAYS = 14;
+const HEX16 = /^[a-f0-9]{16}$/;
 
 function defaultRun(cmd, args) {
   try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
   catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
 }
 
-export const statePath = (env = process.env) => join(readEnv("GSKILLS_HOME", { env }) ?? join(homedir(), ".gskills"), "skill-state", "slack-scan.json");
+export const statePath = (env = process.env, scope = null) => {
+  const home = (env === process.env ? process.env.GSKILLS_HOME : env?.GSKILLS_HOME)?.trim() || join(homedir(), ".gskills");
+  if (scope != null) {
+    const raw = String(scope).trim();
+    if (!raw) throw new Error("--scope cannot be empty");
+    const slug = raw.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 32);
+    const hash = createHash("sha256").update(raw).digest("hex").slice(0, 12);
+    const suffix = slug ? slug + "-" + hash : hash;
+    return join(home, "skill-state", "slack-scan-" + suffix + ".json");
+  }
+  return join(home, "skill-state", "slack-scan.json");
+};
 
-export function itemKey(channel, text) {
-  const words = String(text).replace(/<[@#!]([A-Za-z0-9]+)[^>]*>/g, " $1 ").replace(/<[^>]*>/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return createHash("sha256").update(String(channel).trim() + "\n" + words).digest("hex").slice(0, 16);
+export function itemKey(channel, text, { id = null, anchor = null } = {}) {
+  const ch = String(channel).trim();
+  if (id && String(id).trim()) {
+    return createHash("sha256").update(ch + "\nid:" + String(id).trim()).digest("hex").slice(0, 16);
+  }
+  const preserved = String(text)
+    .replace(/<[@#!]([A-Za-z0-9]+)[^>]*>/g, " $1 ")
+    .replace(/<(https?:\/\/[^|>]+)(?:\|([^>]*))?>/gi, " $1 $2 ")
+    .replace(/<[^>]*>/g, " ");
+  const words = preserved.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const anchorPart = anchor && String(anchor).trim() ? "\nanchor:" + String(anchor).trim() : "";
+  return createHash("sha256").update(ch + anchorPart + "\n" + words).digest("hex").slice(0, 16);
 }
 
-// A state file that exists but can't be parsed is an error, never an empty
-// state: overwriting it would forget every dismissal.
+function validEntry(entry) {
+  return Boolean(
+    entry &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    typeof entry.key === "string" &&
+    HEX16.test(entry.key) &&
+    typeof entry.at === "string" &&
+    !Number.isNaN(Date.parse(entry.at))
+  );
+}
+
+// A state file that exists but can't be parsed or has an invalid schema is an
+// error, never an empty state: overwriting it would forget every dismissal.
 export function load(path) {
   if (!existsSync(path)) return { last_scan: null, dismissed: [], shown: [] };
   const s = JSON.parse(readFileSync(path, "utf8"));
-  return { last_scan: s.last_scan ?? null, ...(typeof s.last_slug === "string" ? { last_slug: s.last_slug } : {}), dismissed: Array.isArray(s.dismissed) ? s.dismissed : [], shown: Array.isArray(s.shown) ? s.shown : [] };
+  if (!s || typeof s !== "object" || Array.isArray(s)) throw new Error("state must be a JSON object");
+  if (s.last_scan !== undefined && s.last_scan !== null) {
+    if (typeof s.last_scan !== "string" || Number.isNaN(Date.parse(s.last_scan.replace(/(\.\d{3})\d+/, "$1")))) {
+      throw new Error("invalid last_scan");
+    }
+  }
+  if (s.last_slug !== undefined && typeof s.last_slug !== "string") throw new Error("invalid last_slug");
+  if (s.dismissed !== undefined && !Array.isArray(s.dismissed)) throw new Error("dismissed must be an array");
+  if (s.shown !== undefined && !Array.isArray(s.shown)) throw new Error("shown must be an array");
+  const dismissed = s.dismissed ?? [];
+  const shown = s.shown ?? [];
+  if (dismissed.some((e) => !validEntry(e))) throw new Error("invalid dismissed entry");
+  if (shown.some((e) => !validEntry(e))) throw new Error("invalid shown entry");
+  return {
+    last_scan: s.last_scan ?? null,
+    ...(typeof s.last_slug === "string" ? { last_slug: s.last_slug } : {}),
+    dismissed,
+    shown,
+  };
 }
 
 export function save(path, state, nowMs) {
   const kept = state.dismissed.filter((d) => nowMs - Date.parse(d.at) < KEEP_DISMISSED_DAYS * DAY);
   const shown = (state.shown ?? []).filter((d) => nowMs - Date.parse(d.at) < KEEP_SHOWN_DAYS * DAY);
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = path + "." + process.pid + ".tmp";
   writeFileSync(tmp, JSON.stringify({ ...state, dismissed: kept, shown }, null, 2) + "\n", { mode: 0o600 });
   renameSync(tmp, path);
@@ -48,11 +99,11 @@ export function save(path, state, nowMs) {
 // dismiss, shown and done read, change and write the state file, so two at
 // once could lose an update; each holds a lock file from its read to its write.
 function locked(path, write, fn) {
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const lock = path + ".lock";
   let held = false;
   for (let i = 0; i < 40 && !held; i++) {
-    try { writeFileSync(lock, String(process.pid), { flag: "wx" }); held = true; } catch (e) {
+    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); held = true; } catch (e) {
       if (e.code !== "EEXIST") throw e;
       let stale = false;
       try { stale = Date.now() - statSync(lock).mtimeMs > 60_000; } catch {}
@@ -64,73 +115,179 @@ function locked(path, write, fn) {
   try { return fn(); } finally { rmSync(lock, { force: true }); }
 }
 
+const USAGE = "usage: scan-state.mjs [--scope <id>] pages [--pages-file <json>] | key <channel-id> [--id <native-id|slug|ordinal>] [--anchor <anchor>] [--file <file>] | check <key>... | shown <key>... | dismiss <key>... [--why <reason>] | done --until <time> [--after-slug <slug>]";
+
 export function main(argv = process.argv.slice(2), { run = defaultRun, env = process.env, nowMs = Date.now(), write = (s) => process.stdout.write(s + "\n"), readStdin = () => readFileSync(0, "utf8") } = {}) {
-  const [cmd, ...rest] = argv;
-  if (cmd === "key") {
-    const file = rest[1] === "--file" ? rest[2] : null;
-    if (!(rest.length === 1 || (rest.length === 3 && file))) { write("usage: scan-state.mjs key <channel-id> --file <file holding the message text>"); return 2; }
-    let text;
-    try { text = file ? readFileSync(file, "utf8") : readStdin(); } catch { write("could not read the message text"); return 1; }
-    write(itemKey(rest[0], text));
+  if (argv.includes("-h") || argv.includes("--help")) {
+    write(USAGE);
     return 0;
   }
-  const path = statePath(env);
-  const step = () => withState(cmd, rest, path, { run, nowMs, write });
+  const args = [...argv];
+  let scope = null;
+  const si = args.indexOf("--scope");
+  if (si >= 0) {
+    scope = args[si + 1];
+    if (!scope || !String(scope).trim() || scope.startsWith("-")) { write("--scope requires a non-empty workspace or brain identifier"); return 2; }
+    args.splice(si, 2);
+  }
+  const [cmd, ...rest] = args;
+  if (cmd === "key") {
+    let channel = null, file = null, id = null, anchor = null;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--file") { file = rest[++i]; if (!file || file.startsWith("-")) { write(USAGE); return 2; } }
+      else if (rest[i] === "--id") { id = rest[++i]; if (!id || id.startsWith("-")) { write(USAGE); return 2; } }
+      else if (rest[i] === "--anchor") { anchor = rest[++i]; if (!anchor || anchor.startsWith("-")) { write(USAGE); return 2; } }
+      else if (!rest[i].startsWith("-") && !channel) channel = rest[i];
+      else { write(USAGE); return 2; }
+    }
+    if (!channel) { write(USAGE); return 2; }
+    let text = "";
+    if (!id) {
+      try { text = file ? readFileSync(file, "utf8") : readStdin(); } catch { write("could not read the message text"); return 1; }
+      if (!String(text).trim()) { write("message text cannot be empty when --id is omitted (pass --file or pipe text on stdin)"); return 2; }
+    } else if (file) {
+      try { text = readFileSync(file, "utf8"); } catch { write("could not read the message text"); return 1; }
+      // Combine id with body hash when both --id and --file are supplied so same-minute messages never collide.
+      id = id + "|" + createHash("sha256").update(text.trim()).digest("hex").slice(0, 8);
+    }
+    write(itemKey(channel, text, { id, anchor }));
+    return 0;
+  }
+  let path;
+  try { path = statePath(env, scope); } catch (e) { write(e.message); return 2; }
+  const step = () => withState(cmd, rest, path, { run, nowMs, write, scope });
   return ["dismiss", "shown", "done"].includes(cmd) ? locked(path, write, step) : step();
 }
 
-function withState(cmd, rest, path, { run, nowMs, write }) {
+function withState(cmd, rest, path, { run, nowMs, write, scope }) {
   let state;
-  try { state = load(path); } catch { write(JSON.stringify({ ok: false, problem: "the state file exists but can't be read; fix or move it, nothing was changed", path })); return 1; }
+  try { state = load(path); } catch { write(JSON.stringify({ ok: false, problem: "the state file exists but can't be read or has an invalid schema; fix or move it, nothing was changed", path })); return 1; }
   const live = state.dismissed.filter((d) => nowMs - Date.parse(d.at) < KEEP_DISMISSED_DAYS * DAY);
+  const scopeFlag = scope ? " --scope " + shellWord(scope) : "";
   if (cmd === "pages") {
+    let pagesFile = null;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--pages-file") {
+        pagesFile = rest[++i];
+        if (!pagesFile || pagesFile.startsWith("-")) { write("--pages-file requires a path"); return 2; }
+      } else {
+        write("unknown option for pages: " + rest[i]);
+        return 2;
+      }
+    }
     const since = state.last_scan ?? new Date(nowMs - DAY).toISOString();
-    const r = run("gbrain", ["list", "--type", "slack", "--updated-after", since, ...(state.last_slug ? ["--updated-after-slug", state.last_slug] : []), "--sort", "updated_asc", "--limit", "100", "--json"]);
     let rows = null;
-    try { rows = r.code === 0 ? JSON.parse(r.out) : null; } catch {}
-    if (!Array.isArray(rows)) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "GBrain could not list Slack pages" })); return 1; }
+    if (pagesFile) {
+      try { rows = JSON.parse(readFileSync(pagesFile, "utf8")); } catch { write(JSON.stringify({ ok: false, problem: "could not read valid JSON from --pages-file" })); return 1; }
+      if (Array.isArray(rows)) {
+        const sinceMs = Date.parse(since);
+        rows = rows
+          .filter((p) => {
+            const ts = p?.updated_at_iso ?? p?.updated_at;
+            const ms = ts ? Date.parse(String(ts)) : NaN;
+            if (Number.isNaN(ms)) return true;
+            if (ms > sinceMs) return true;
+            if (ms === sinceMs && state.last_slug && typeof p.slug === "string") return p.slug > state.last_slug;
+            return !state.last_slug && ms >= sinceMs;
+          })
+          .sort((a, b) => {
+            const ta = Date.parse(String(a?.updated_at_iso ?? a?.updated_at ?? "")) || 0;
+            const tb = Date.parse(String(b?.updated_at_iso ?? b?.updated_at ?? "")) || 0;
+            if (ta !== tb) return ta - tb;
+            return String(a?.slug ?? "").localeCompare(String(b?.slug ?? ""));
+          })
+          .slice(0, 100);
+      }
+    } else {
+      const r = run("gbrain", ["list", "--type", "slack", "--updated-after", since, ...(state.last_slug ? ["--updated-after-slug", state.last_slug] : []), "--sort", "updated_asc", "--limit", "100", "--json"]);
+      try { rows = r.code === 0 ? JSON.parse(r.out) : null; } catch {}
+      if (!Array.isArray(rows)) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "GBrain could not list Slack pages" })); return 1; }
+    }
+    if (!Array.isArray(rows)) { write(JSON.stringify({ ok: false, problem: "pages list must be a JSON array" })); return 1; }
     const last = rows[rows.length - 1];
-    const full = rows.length >= 100 && !!(last?.updated_at_iso ?? last?.updated_at);
-    const next = full ? "--until " + shellWord(String(last.updated_at_iso ?? last.updated_at)) + " --after-slug " + shellWord(String(last.slug)) : "--until " + new Date(nowMs).toISOString();
-    const pages = rows.map((p) => { const m = /^slack\/([^/]+)\/(\d{4}-\d{2}-\d{2})/.exec(p.slug); return { slug: p.slug, channel: m?.[1] ?? null, day: m?.[2] ?? null, title: p.title }; });
-    write(JSON.stringify({ ok: true, since, first_scan: !state.last_scan, ...(full ? { truncated: true } : {}), pages, dismissed: live.length, after_delivery: "node " + shellWord(fileURLToPath(import.meta.url)) + " done " + next }, null, 2));
+    const lastTs = last?.updated_at_iso ?? last?.updated_at ?? null;
+    if (rows.length >= 100 && (!lastTs || typeof last?.slug !== "string" || !last.slug)) {
+      write(JSON.stringify({ ok: false, problem: "capped 100-row batch is missing continuation timestamp or slug on the last row; refusing to emit cursor" }));
+      return 1;
+    }
+    const full = rows.length >= 100;
+    const nextArgs = full ? ["--until", String(lastTs), "--after-slug", String(last.slug)] : ["--until", new Date(nowMs).toISOString()];
+    const nextCmd = nextArgs.map((v, i) => (i % 2 === 0 ? v : shellWord(v))).join(" ");
+    const pages = rows.map((p) => {
+      const m = /^slack\/([^/]+)\/(\d{4}-\d{2}-\d{2})/.exec(p.slug ?? "");
+      const updated = p.updated_at_iso ?? p.updated_at ?? null;
+      return { slug: p.slug, channel: m?.[1] ?? null, day: m?.[2] ?? null, title: p.title, ...(updated ? { updated_at: String(updated) } : {}) };
+    });
+    write(JSON.stringify({ ok: true, since, first_scan: !state.last_scan, ...(full ? { truncated: true } : {}), pages, dismissed: live.length, state_path: path, after_delivery: "node " + shellWord(fileURLToPath(import.meta.url)) + scopeFlag + " done " + nextCmd, after_delivery_args: [...(scope ? ["--scope", scope] : []), "done", ...nextArgs] }, null, 2));
     return 0;
   }
   if (cmd === "check") {
+    if (!rest.length || rest.some((k) => !HEX16.test(k))) { write("check needs 16-hex keys from: scan-state.mjs key <channel-id>"); return 2; }
     const set = new Set([...live, ...state.shown.filter((d) => nowMs - Date.parse(d.at) < KEEP_SHOWN_DAYS * DAY)].map((d) => d.key));
     write(JSON.stringify(Object.fromEntries(rest.map((k) => [k, set.has(k)]))));
     return 0;
   }
   if (cmd === "dismiss") {
-    const key = rest[0];
-    if (!/^[a-f0-9]{16}$/.test(key ?? "")) { write("dismiss needs a key from: scan-state.mjs key <channel> <text>"); return 2; }
-    const why = rest.indexOf("--why") >= 0 ? String(rest[rest.indexOf("--why") + 1] ?? "").slice(0, 200) : "";
-    const dismissed = state.dismissed.filter((d) => d.key !== key);
-    dismissed.push({ key, at: new Date(nowMs).toISOString(), ...(why ? { why } : {}) });
+    const keys = [];
+    let why = "";
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--why") {
+        const v = rest[++i];
+        if (!v || v.startsWith("-")) { write("--why requires a non-empty reason"); return 2; }
+        why = String(v).slice(0, 200);
+      } else if (rest[i].startsWith("-")) {
+        write("unknown option for dismiss: " + rest[i]);
+        return 2;
+      } else {
+        keys.push(rest[i]);
+      }
+    }
+    if (!keys.length || keys.some((k) => !HEX16.test(k))) { write("dismiss needs one or more 16-hex keys from: scan-state.mjs key"); return 2; }
+    const at = new Date(nowMs).toISOString();
+    const keySet = new Set(keys);
+    const dismissed = state.dismissed.filter((d) => !keySet.has(d.key));
+    for (const key of keys) dismissed.push({ key, at, ...(why ? { why } : {}) });
     save(path, { ...state, dismissed }, nowMs);
-    write("dismissed " + key);
+    write("dismissed " + keys.join(" "));
     return 0;
   }
   if (cmd === "shown") {
-    if (!rest.length || rest.some((k) => !/^[a-f0-9]{16}$/.test(k))) { write("shown needs the keys of the items the digest raised"); return 2; }
+    if (!rest.length || rest.some((k) => !HEX16.test(k))) { write("shown needs the keys of the items the digest raised"); return 2; }
     const at = new Date(nowMs).toISOString();
     save(path, { ...state, shown: [...state.shown.filter((d) => !rest.includes(d.key)), ...rest.map((key) => ({ key, at }))] }, nowMs);
     write("recorded " + rest.length + " shown");
     return 0;
   }
   if (cmd === "done") {
-    const at = (flag) => { const i = rest.indexOf(flag); return i >= 0 ? rest[i + 1] : undefined; };
-    const until = at("--until"), slug = at("--after-slug");
+    let until = undefined, slug = undefined;
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--until") { until = rest[++i]; if (!until || until.startsWith("-")) { write("--until requires a timestamp"); return 2; } }
+      else if (rest[i] === "--after-slug") { slug = rest[++i]; if (!slug || slug.startsWith("-")) { write("--after-slug requires a slug"); return 2; } }
+      else { write("unknown option for done: " + rest[i]); return 2; }
+    }
     const ms = Date.parse(String(until ?? "").replace(/(\.\d{3})\d+/, "$1"));
-    if (Number.isNaN(ms) || ms > nowMs) { write("done needs --until <time>, the value the pages command printed"); return 2; }
+    if (Number.isNaN(ms) || ms > nowMs + CLOCK_SKEW_MS) { write("done needs --until <time>, the value the pages command printed"); return 2; }
+    if (state.last_scan) {
+      const prevMs = Date.parse(String(state.last_scan).replace(/(\.\d{3})\d+/, "$1"));
+      if (ms < prevMs) { write("refusing backwards cursor move: --until (" + until + ") is earlier than current cursor (" + state.last_scan + ")"); return 2; }
+      if (ms === prevMs && state.last_slug && slug && slug < state.last_slug) {
+        write("refusing backwards cursor slug: --after-slug (" + slug + ") precedes current (" + state.last_slug + ")");
+        return 2;
+      }
+    }
     const { last_slug, ...rest_ } = state;
     save(path, { ...rest_, last_scan: until, ...(slug ? { last_slug: slug } : {}) }, nowMs);
     write("scan recorded up to " + until + (slug ? " after " + slug : ""));
     return 0;
   }
 
-  write("usage: scan-state.mjs pages | key <channel-id> --file <file> | check <key>... | shown <key>... | dismiss <key> [--why <reason>] | done --until <time> [--after-slug <slug>]");
-  return cmd === "-h" || cmd === "--help" ? 0 : 2;
+  write(USAGE);
+  return 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) process.exitCode = main();
+function isMain() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+}
+
+if (isMain()) process.exitCode = main();

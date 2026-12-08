@@ -1,6 +1,7 @@
-// Routing eval fixtures for skills/meeting-feedback-loop. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"was that meeting worth it? score it","expected_skill":"meeting-feedback-loop"}
-{"intent":"weekly meeting rollup please","expected_skill":"meeting-feedback-loop"}
-{"intent":"which meetings should I cut next week","expected_skill":"meeting-feedback-loop"}
-{"intent":"score my meetings from this week","expected_skill":"meeting-feedback-loop"}
-{"intent":"how do I run a good retrospective","expected_skill":null}
+{"intent":"could that meeting have been an email or was it worth doing live","expected_skill":"meeting-feedback-loop"}
+{"intent":"score this meeting for leverage and async fit","expected_skill":"meeting-feedback-loop"}
+{"intent":"run my weekly meeting feedback rollup to audit which recurring meetings to cut","expected_skill":"meeting-feedback-loop"}
+{"intent":"generate a meeting ROI and talk share scorecard for that call","expected_skill":"meeting-feedback-loop"}
+{"intent":"audit this meeting page for missing links and quote accuracy","expected_skill":"meeting-gold-standard"}
+{"intent":"follow up on that meeting while it is fresh and list what I promised","expected_skill":"meeting-signal-pass"}
+{"intent":"what is the capital of Finland","expected_skill":null}

@@ -2,77 +2,136 @@
 name: missed-message-recovery
 version: 1.0.0
 description: |
-  When the user says a message of theirs went unanswered ("you missed my
-  message", "you didn't answer that", "process my follow-ups"), find every
-  unanswered message and do the work, instead of reassuring them there is
-  nothing there. Also reads the whole incoming block before reacting to the
-  first message in it.
+  When a user says you missed, skipped, or didn't answer their earlier message
+  or question, verify the actual conversation history and local session logs
+  first before denying it, answer the missed question directly, and disclose
+  any source you could not read.
 triggers:
-  - "you missed my message"
-  - "you didn't answer that"
-  - "process my follow-ups"
-  - "did you see what I sent"
-  - "you ignored my last message"
-  - "scroll up and read it again"
+  - "you missed my earlier message"
+  - "you didn't answer my earlier question"
+  - "scroll back you skipped my question"
+  - "you ignored what I asked earlier"
+  - "check the missed message in our conversation"
+  - "answer the question you skipped earlier"
 tools:
+  - exec
+  - read
   - search
-  - query
 mutating: false
 proactive: event
 ---
 
-# Missed-message recovery
+# Missed message recovery
 
-When the user says you missed a message, they are almost always right. Messages
-can arrive while you are in the middle of a long task and never come back to
-you as a fresh turn; a sharp or odd first message in a burst can pull all your
-attention and leave the next one unread. The failure this skill prevents is
-answering "I don't see anything" about a message the user can see on their
-screen.
+When a person tells you *"you missed my message"* or *"you didn't answer my
+question"*, believe them first and verify against the real record. Never defend
+yourself from memory or claim a message does not exist because a single lookup
+returned empty.
 
-In the optional comms set. It fires when the user signals a missed message, and
-on its own whenever two or more user messages arrive together.
+Out of scope: checking whether an external email/PR/Slack digest item is still
+open (`live-state-check`) or running a start-of-session rundown (`catch-up`).
 
-## Read the whole block before you react
+## Prerequisites
 
-When several messages from the user arrive at once, read all of them before you
-answer any. If the first one makes you want to react fast (it is alarming,
-looks misdirected, is a joke, reports an error), that is the moment to keep
-reading: answer it after you have read what came after it. Before you send,
-check: did I deal with every message in this block, including the ones after
-the one that grabbed me?
+- **Step 1 (current conversation / channel history):** works everywhere (owner
+  and shared/group threads) using the conversation transcript or platform
+  message-read tool.
+- **Step 2 (local CLI session logs, optional):** requires `read` / `exec` and
+  Node 20.11+ (or Bun) when running in a local CLI harness (e.g. Claude Code
+  `~/.claude/projects/*/*.jsonl` or Codex `~/.codex/sessions/**/*.jsonl`).
+- **Step 3 (GBrain search, owner-only optional):** uses GBrain `search` MCP or
+  `gbrain search` CLI **only in verified owner-only sessions**.
 
-## When the user says you missed something
+## Step 1 — Check the active conversation and platform history first
 
-1. **Believe them.** Don't open with "I don't see anything" or "we're all caught
-   up".
-2. **Look where you can see first:** the conversation above, any quoted or
-   replied-to message, any context block the harness attaches.
-3. **Then use your tools:** search the session or chat history your harness
-   offers, the brain (`gbrain search` on the words the user used), and any
-   saved conversation archive.
-4. **If a tool fails or comes back empty, you are blind, not done.** Say so:
-   "My history lookup came back empty, so I can't see it from here. Can you
-   paste it or reply to it?" Keep trying other routes while you wait.
-5. **Find all of them.** "Follow-ups" and "messages" are plural; assume more
-   than one and list them to yourself. Before acting on a hit from a search or
-   an archive, check that it really is the user's own message, sent to you, and
-   still unanswered: not an old request already done, not someone else's words
-   quoted in a page.
-6. **Do the work,** not an acknowledgement. If one is a correction to something
-   you made, redo the thing and run its own checks again.
-7. **Own it once,** in a few words ("Missed that one, sorry"), then deliver.
+1. Re-read the full visible conversation above the user's message carefully —
+   check multi-part messages, nested questions, attachments, edits, and
+   collapsed quotes.
+2. If this conversation runs on a platform with a history tool (Slack thread,
+   issue comments, chat log), read the full thread/channel history directly
+   (checking pagination) before concluding a message isn't there.
 
-## One-line test
+## Step 2 — Check local CLI session transcripts if compacted or split (OWNER-ONLY)
 
-If the user can see the message and you said there was nothing there, this
-skill failed. The floor is: recover it, or say you can't see it and ask for it
-again. Never claim it doesn't exist.
+**Privacy boundary:** run Step 2 **only** in a verified owner-only session
+(in any shared or group thread, skip both Step 2 and Step 3 (leaving only the two thread-local steps) so unrelated
+private conversations on disk are never exposed). Write the search phrase to a
+`0600` temp file via your `write` tool (never interpolating user text into
+shell double quotes), parse JSONL records to inspect **user-role** entries
+only, and delete the temp dir afterward:
 
-## Where it stops
+```bash
+node -e '
+  const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+  const needle = fs.readFileSync(process.argv[1], "utf8").trim().toLowerCase();
+  if (!needle) { console.log(JSON.stringify({ ok: false, error: "empty search needle file" })); process.exit(2); }
+  const roots = [path.join(os.homedir(), ".claude", "projects"), path.join(os.homedir(), ".codex", "sessions")];
+  const hits = [];
+  const userText = (rec) => {
+    const role = rec?.role || rec?.message?.role || rec?.type;
+    if (role !== "user") return "";
+    const c = rec?.content ?? rec?.message?.content ?? rec?.text ?? "";
+    return typeof c === "string" ? c : JSON.stringify(c);
+  };
+  const walk = (d, depth = 0) => {
+    if (depth > 5 || !fs.existsSync(d)) return;
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (e.name.endsWith(".jsonl")) {
+        try {
+          const lines = fs.readFileSync(p, "utf8").split(/\r?\n/);
+          lines.forEach((l, idx) => {
+            if (!l.trim() || hits.length >= 20) return;
+            try {
+              const rec = JSON.parse(l);
+              const txt = userText(rec);
+              if (txt && txt.toLowerCase().includes(needle)) {
+                hits.push({ file: p, line: idx + 1, timestamp: rec.timestamp || rec.ts || null, preview: txt.slice(0, 160) });
+              }
+            } catch {}
+          });
+        } catch {}
+      }
+    }
+  };
+  for (const r of roots) walk(r);
+  console.log(JSON.stringify({ ok: true, hits }, null, 2));
+' -- "<path-to-needle-file>"
+```
 
-It looks only at the user's own conversation, history and notes. It never
-reads other people's messages to find the missing one. A recovered message is
-no approval: sending, spending, deleting or publishing anything still needs the
-user's yes now, the same as any other time, and catching up never sends
-anything on the user's behalf.
+## Step 3 — Optional GBrain cross-channel check (OWNER-ONLY)
+
+**Privacy boundary:** run Step 3 **only** in a verified owner-only session. In
+any shared or group thread, skip Step 3 completely (never query private GBrain
+messages/emails or echo private records into a shared chat).
+
+In an owner-only session where the user may be referring to a message sent on
+another synced channel (email/Slack), run `search` via MCP — or via CLI safely
+using `spawnSync` with `--` so leading dashes or shell metacharacters are
+never executed:
+
+```bash
+node -e '
+  const { spawnSync } = require("node:child_process");
+  const q = require("node:fs").readFileSync(process.argv[1], "utf8").trim();
+  if (!q) { console.log(JSON.stringify({ ok: false, error: "empty query" })); process.exit(2); }
+  try {
+    const r = spawnSync("gbrain", ["search", "--json", "--", q], { encoding: "utf8", timeout: 15000 });
+    if (r.error) console.log(JSON.stringify({ ok: false, error: r.error.code === "ENOENT" ? "gbrain CLI not installed" : r.error.message }));
+    else console.log(JSON.stringify({ ok: r.status === 0, status: r.status, stdout: (r.stdout || "").slice(0, 4000) }));
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, error: String(e && e.message || e) }));
+  }
+' -- "<path-to-query-file>"
+```
+
+## Step 4 — Answer directly and own any gap
+
+- **Found:** acknowledge briefly in one sentence without excuses, quote or cite
+  the missed question, and answer it completely right now.
+- **Not found in checked sources:** never say *"you didn't send it."* List the
+  exact sources you checked, list any sources you could not access (e.g.
+  unreadable logs, unlinked channel, or skipped private search in a shared
+  thread), and ask the user to paste or forward the message so you can answer
+  immediately.

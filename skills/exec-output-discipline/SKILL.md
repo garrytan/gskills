@@ -2,19 +2,18 @@
 name: exec-output-discipline
 version: 1.0.0
 description: |
-  Keep big command output out of the tool result. Send anything that could
-  run past a screen (loops, tables, logs, API responses, find, du, git log)
-  to a file and read a bounded slice. When a long command comes back empty or
-  cut off while short ones work, the output was truncated: the shell is fine,
-  so don't blame it, don't retry the same command, and don't report the task
-  as blocked.
+  Prevent silent empty output, truncated stdout, broken shell pipelines, and
+  accidental secret leaks when running shell commands that inspect files, logs,
+  or APIs. Always captures noisy output to a private temp file, verifies exit
+  status and byte count, inspects structure or allowlisted fields first, and
+  cleans up.
 triggers:
-  - "the command returned nothing"
-  - "output got cut off"
-  - "exec output is truncated"
-  - "the shell seems broken"
-  - "long command came back empty"
-  - "too much output"
+  - "command returned empty output"
+  - "stdout was truncated"
+  - "debug silent shell command"
+  - "safely inspect large command output"
+  - "output got cut off halfway"
+  - "pipeline failed silently"
 tools:
   - exec
   - read
@@ -22,85 +21,158 @@ mutating: false
 proactive: event
 ---
 
-# Exec output discipline: write it to a file, read a slice
+# Exec output discipline
 
-Tool results have a size budget. When a command prints more than that, the
-result is cut short, and a cut-short result can look empty or failed. That
-invites the wrong diagnosis: "the shell is dead", "the restart broke it",
-"the process crashed". A dead shell doesn't kill only the long commands.
+Shell harnesses frequently truncate large stdout, swallow stderr, or return
+blank output when a pipeline fails silently. Worse, blindly running `head` or
+unwrapped `JSON.parse` on an API response or log file can spill tokens straight
+into the conversation transcript. This skill enforces capture-first,
+metadata-first shell execution. (For repeated failing API/tool retry loops, use
+`tool-loop-breaker`.)
 
-Apply this to your own commands without being asked.
+## Prerequisites
 
-## The signature of truncation
+- **POSIX `sh` / `bash`** (using `bash` for `PIPESTATUS`) with `mktemp`,
+  `wc`, `tail`, `cut`, `tr`. On Windows without Git Bash or WSL, use the
+  portable Node `spawnSync` pattern below instead of POSIX commands.
+- **Pattern 3 (HTTP/JSON inspection):** requires `curl` plus either `node` or
+  `jq`.
 
-- `echo ok` works.
-- Loops, tables and long pipelines come back empty or with a "truncated"
-  notice.
-- It looks intermittent: short commands always work, long ones never do.
+## Core rules
 
-That is a size limit, not a broken tool.
+1. **Capture to a private temp file (`umask 077`)** with an explicit
+   `|| exit 1` guard on `mktemp`, and remove it on `EXIT` (or use the
+   keep-file variant below when passing a path to a later tool call, then `rm`
+   it explicitly once done).
+2. **Always print exit status and byte count** (`tr -d ' '` strips macOS `wc`
+   padding) so empty output is distinguishable from failure.
+3. **Metadata and structure first — never dump raw unknown bodies or logs.**
+   For APIs, unknown files, or logs that may contain credentials, inspect
+   counts, HTTP status, and JSON keys/shapes (Patterns 3 & 4) BEFORE printing
+   any raw lines. Use raw line previews (Patterns 1 & 2) **only** for known-safe
+   build/test output, bounded by **both** line count and byte count.
 
-## The rule
+## Diagnosis order when a command returned empty or cut-off output
 
-Never print large output into the tool result. Write it to a file, then read
-what you need.
+1. Check exit status and whether stderr was redirected or a pipeline swallowed
+   an upstream error.
+2. Re-run with **metadata-only capture** (Pattern 4, or Pattern 3 for HTTP
+   APIs) first to check byte/line counts and structure safely.
+3. Only if the source is known not to contain secrets (e.g. compiler/test
+   stdout), inspect a byte-bounded tail with Pattern 1 or Pattern 2.
+
+## Pattern 1 — Known-safe build/test command (bounded lines AND bytes)
+
+Use only for commands known not to emit secrets/tokens:
 
 ```bash
-OUT=$(mktemp "${TMPDIR:-/tmp}/out.XXXXXX")
-some-command > "$OUT" 2>&1; echo "exit=$? bytes=$(wc -c < "$OUT")"; tail -40 "$OUT" | cut -c1-300
+umask 077
+OUT=$(mktemp "${TMPDIR:-/tmp}/exec-out.XXXXXX") || exit 1
+trap 'rm -f "$OUT"' EXIT
+set +e
+<known-safe command> >"$OUT" 2>&1
+rc=$?
+set -e
+bytes=$(wc -c <"$OUT" | tr -d ' ')
+lines=$(wc -l <"$OUT" | tr -d ' ')
+printf 'exit=%s bytes=%s lines=%s\n' "$rc" "$bytes" "$lines"
+tail -n 40 "$OUT" | cut -c1-400 | tail -c 4096
+exit "$rc"
 ```
 
-`mktemp` makes a new private file each time, so you never overwrite earlier
-output or write through someone else's link. `cut -c1-300` caps each line, so
-one enormous line (minified JSON, a base64 blob) can't flood the result.
-Output can contain secrets (a token in a config dump, a key in an error):
-read what you need and don't repeat a secret to the user.
+(Keep-file variant for a follow-up call: omit `trap`, print `file=$OUT`,
+inspect via `read` or Pattern 4, then run `rm -f "<exact-file>"`.)
 
-It applies to anything that could pass a screen of text: loops over more than
-a handful of items, per-day or per-item counts, `ps`, `du`, `find` and
-`git log` without limits, scripts that print tables, and API responses.
-
-## Patterns
+## Pattern 2 — Multi-stage pipeline (captures EVERY stage's stderr + `PIPESTATUS`)
 
 ```bash
-# A loop: write to a file, then read the end
-for f in data/*.csv; do wc -l "$f"; done > "$OUT" 2>&1; tail -40 "$OUT"
-
-# A pipeline: keep the first command's exit status
-set -o pipefail; producer | consumer > "$OUT" 2>&1; echo "exit=$?"
-
-# Counts: summarise in code, print only the summary
-python3 -c "import json; d = json.load(open('big.json')); print(len(d['items']))"
-
-# An API response: cap the bytes
-curl -s "https://api.example.com/items" | head -c 2000
-
-# Search the file instead of reading all of it
-grep -n "ERROR" "$OUT" | head -20
+bash -c '
+  umask 077
+  OUT=$(mktemp "${TMPDIR:-/tmp}/exec-pipe.XXXXXX") || exit 1
+  trap "rm -f \"$OUT\"" EXIT
+  exec 3>"$OUT"
+  <producer> 2>&3 | <consumer> >&3 2>&3
+  ps=("${PIPESTATUS[@]}")
+  exec 3>&-
+  bytes=$(wc -c <"$OUT" | tr -d " ")
+  printf "pipestatus=%s bytes=%s\n" "${ps[*]}" "$bytes"
+  tail -n 30 "$OUT" | cut -c1-400 | tail -c 4096
+  for s in "${ps[@]}"; do [ "$s" -ne 0 ] && exit "$s"; done
+  exit 0
+'
 ```
 
-For a command that runs a long time, use your harness's background mode and
-read its log file in slices; don't wait on it in the foreground.
+## Pattern 3 — Unknown or sensitive JSON API response (keys & shape only, zero raw leaks)
 
-## When a result comes back empty
+Never let an uncaught `JSON.parse` SyntaxError print raw response lines to
+stderr. Check transport (`curl_exit`), HTTP status (`http >= 400` is an error
+even when `curl_exit=0`), and JSON parse status separately:
 
-Go in order and stop at the first step that explains it:
+```bash
+umask 077
+OUT=$(mktemp "${TMPDIR:-/tmp}/exec-api.XXXXXX") || exit 1
+trap 'rm -f "$OUT"' EXIT
+set +e
+http=$(curl -sS --connect-timeout 10 --max-time 30 -o "$OUT" -w '%{http_code}' "<url>")
+curl_rc=$?
+set -e
+bytes=$(wc -c <"$OUT" | tr -d ' ')
+printf 'curl_exit=%s http=%s bytes=%s\n' "$curl_rc" "$http" "$bytes"
+[ "$curl_rc" -ne 0 ] && exit "$curl_rc"
+node -e '
+  const fs = require("node:fs");
+  const raw = fs.readFileSync(process.argv[1], "utf8");
+  const trimmed = raw.trimStart();
+  const firstByteClass = trimmed[0] === "{" ? "{" : trimmed[0] === "[" ? "[" : trimmed[0] === "<" ? "<" : trimmed.length ? "other" : "empty";
+  try {
+    const v = JSON.parse(raw);
+    const out = Array.isArray(v)
+      ? { validJson: true, type: "array", length: v.length, firstKeys: v[0] && typeof v[0] === "object" ? Object.keys(v[0]).slice(0, 20) : [] }
+      : v && typeof v === "object"
+        ? { validJson: true, type: "object", keys: Object.keys(v).slice(0, 30) }
+        : { validJson: true, type: typeof v };
+    console.log(JSON.stringify(out));
+  } catch {
+    console.log(JSON.stringify({ validJson: false, bytes: Buffer.byteLength(raw), firstByteClass }));
+    process.exit(1);
+  }
+' "$OUT"
+parse_rc=$?
+[ "$parse_rc" -ne 0 ] && exit "$parse_rc"
+[ "$http" -ge 400 ] 2>/dev/null && exit 1
+exit 0
+```
 
-1. Look at what you already have: the exit status, any truncation notice, and
-   the output file if the command wrote one. Often the answer is there.
-2. Run `echo ok`. If it works, the tool is fine and the problem is size.
-3. Only for a command that just reads (a listing, a count, a search, a
-   status): run it again into a file and check the file's size with
-   `wc -c`. A big file behind an empty tool result settles it. Don't rerun a
-   command that writes, sends, deletes or charges to diagnose it; read its
-   log or the end state instead.
-4. Only then look at permissions, the process or the machine.
+**Equivalent `jq` shape inspector** (never prints raw body on parse error):
 
-## Don't
+```bash
+jq -c 'if type=="array" then {validJson:true,type:"array",length:length,firstKeys:(.[0]|if type=="object" then keys else [] end)} elif type=="object" then {validJson:true,type:"object",keys:keys} else {validJson:true,type:type} end' "$OUT" 2>/dev/null || { printf '{"validJson":false,"bytes":%s}\n' "$bytes"; exit 1; }
+```
 
-- Diagnose "the tool is broken" after a long command came back empty.
-- Blame something that happened recently (a restart, a deploy) without
-  evidence linking it to the symptom.
-- Retry the same oversized command and hope.
-- Tell the user a task is blocked when it was one `tail -40` away from done.
-- Miss that an earlier run already succeeded because its result was long.
+## Pattern 4 — Unknown log or file metadata first (default for unknown sources)
+
+```bash
+umask 077
+OUT=$(mktemp "${TMPDIR:-/tmp}/exec-meta.XXXXXX") || exit 1
+trap 'rm -f "$OUT"' EXIT
+set +e
+<command> >"$OUT" 2>&1
+rc=$?
+set -e
+bytes=$(wc -c <"$OUT" | tr -d ' ')
+lines=$(wc -l <"$OUT" | tr -d ' ')
+printf 'exit=%s bytes=%s lines=%s\n' "$rc" "$bytes" "$lines"
+# Count safe error categories without dumping secret values:
+grep -icE '(error|fail|exception|timeout|denied)' "$OUT" | awk '{print "error_lines=" $1}'
+exit "$rc"
+```
+
+## Cross-platform Node capture (Windows without Git Bash/WSL)
+
+```js
+// node -e "<snippet>" -- <cmd> <arg...>
+const { spawnSync } = require("node:child_process");
+const r = spawnSync(process.argv[1], process.argv.slice(2), { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+const buf = String(r.stdout || "") + String(r.stderr || "");
+console.log(JSON.stringify({ status: r.status, bytes: Buffer.byteLength(buf), lines: buf ? buf.split(/\r?\n/).length : 0 }));
+```

@@ -1,5 +1,7 @@
-// Routing eval fixtures for skills/progressive-batch. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"run it on all 20,000 photos","expected_skill":"progressive-batch"}
-{"intent":"backfill everything in the notes folder with tags","expected_skill":"progressive-batch"}
-{"intent":"bulk import the customer spreadsheet into the database","expected_skill":"progressive-batch"}
-{"intent":"process the whole archive of scanned letters","expected_skill":"progressive-batch"}
+{"intent":"backfill 30000 customer records safely through a paid API without blowing the bill","expected_skill":"progressive-batch"}
+{"intent":"process 5000 scanned PDF files in safe batches with a checkpoint before scaling up","expected_skill":"progressive-batch"}
+{"intent":"bulk update 12000 database items safely and ramp up with a progressive batch ladder","expected_skill":"progressive-batch"}
+{"intent":"run this migration across 8000 rows safely with checkpoints and cost estimates","expected_skill":"progressive-batch"}
+{"intent":"write a precap before we start this multi-file refactor","expected_skill":"precap"}
+{"intent":"what is the capital of Sweden","expected_skill":null}
+{"intent":"convert 30 degrees Celsius to Fahrenheit","expected_skill":null}

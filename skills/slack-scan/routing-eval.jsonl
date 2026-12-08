@@ -1,6 +1,6 @@
-// Routing eval fixtures for skills/slack-scan. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"slack digest for this morning","expected_skill":"slack-scan"}
-{"intent":"anything in slack for me since yesterday?","expected_skill":"slack-scan"}
-{"intent":"scan my slack channels for things that need me","expected_skill":"slack-scan"}
-{"intent":"what's new in the team channels since Friday","expected_skill":"slack-scan"}
-{"intent":"how do I create a Slack channel","expected_skill":null}
+{"intent":"run my slack digest and scan my synced slack channels","expected_skill":"slack-scan"}
+{"intent":"triage recent slack digest items and check what needs my attention","expected_skill":"slack-scan"}
+{"intent":"give me a slack channel digest since last scan","expected_skill":"slack-scan"}
+{"intent":"did anything important happen in slack today","expected_skill":"slack-scan"}
+{"intent":"catch me up since I was last here on who is waiting on me","expected_skill":"catch-up"}
+{"intent":"what is the capital of Croatia","expected_skill":null}

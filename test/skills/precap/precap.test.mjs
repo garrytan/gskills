@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drift, parseStatusZ, template, validate } from "../../../skills/precap/scripts/precap.mjs";
+import { drift, main, parseStatusZ, template, validate } from "../../../skills/precap/scripts/precap.mjs";
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "precap-test-"));
@@ -129,5 +129,87 @@ describe("precap", () => {
     expect(r.pending).toEqual([]);
     expect(r.outOfScope).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("precap validation, rename drift, and --base security checks", () => {
+  test("rejects leading-dash --base injection, allows git refs/backtick code, supports --check and --stdin, rejects malformed footprint/forks, and tracks both rename endpoints", () => {
+    const dir = repo();
+    try {
+      const pFile = join(dir, "PRECAP.md");
+      writeFileSync(pFile, good());
+      // Leading-dash --base must exit 2 and never write an output file
+      expect(main(["drift", pFile, "--base", "--output=" + join(dir, "pwned")])).toBe(2);
+      expect(existsSync(join(dir, "pwned"))).toBe(false);
+      // Unknown drift flag must exit 2
+      expect(main(["drift", pFile, "--bogus"])).toBe(2);
+
+      // Malformed footprint row & empty Decided by must fail validation
+      const badFp = good().replace("- `src/greet.js` (new)", "- `src/greet.js` (new)\n- `src/untagged.js`");
+      expect(validate(badFp, { cwd: dir }).ok).toBe(false);
+      const badFork = good().replace("- Wording. Decided by: you", "- Wording. Decided by:   ");
+      expect(validate(badFork, { cwd: dir }).ok).toBe(false);
+
+      // Backticked <string> type parameter is exempt from placeholder error; --check mode downgrades shrunk lines to notes
+      const withGeneric = good()
+        .replace("The app printed hello.", "The app printed `Array<string>` cleanly.")
+        .replace("src/app.js:1-3", "src/app.js:1-99");
+      expect(validate(withGeneric, { cwd: dir }).ok).toBe(false);
+      expect(validate(withGeneric, { cwd: dir, checkMode: true }).ok).toBe(true);
+
+      // Stdin validate mode works without a file on disk
+      expect(main(["validate", "--stdin", "--workdir", dir, "--json"], { readStdin: () => good() })).toBe(0);
+
+      // parseStatusZ includeRenameOld includes both new and old paths for renames, only new for copies
+      expect(parseStatusZ("R  src/new.js\0src/old.js\0C  src/copy.js\0src/orig.js\0", { includeRenameOld: true })).toEqual(["src/new.js", "src/old.js", "src/copy.js"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("allows verbatim TODO/<tag> in Task, struck-through citations, none forks/assumptions, and rejects empty End state or Verification", () => {
+    const dir = repo();
+    const revised = good()
+      .replace('"add a greeting" means the app prints hello.', '"remove TODO and <span> tags" means cleaning templates.')
+      .replace("   Grounded in: `src/app.js:1-3`", "   Grounded in: ~~`src/deleted.js:1`~~ `src/app.js:1-3`")
+      .replace("- Wording. Decided by: you", "- none")
+      .replace("- [verified] node is installed.", "- none");
+    const r = validate(revised, { cwd: dir });
+    expect(r.errors).toEqual([]);
+    expect(r.ok).toBe(true);
+
+    const emptyEnd = good().replace("The app printed hello.\n", "");
+    expect(validate(emptyEnd, { cwd: dir }).errors.some((e) => e.message.includes("## End state"))).toBe(true);
+    const emptyVerify = good().replace("- `node src/app.js`\n", "");
+    expect(validate(emptyVerify, { cwd: dir }).errors.some((e) => e.message.includes("## Verification"))).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+
+  test("Loop 3 regressions: external XDG PRECAP.md --workdir & path subcommand, fenced code placeholder ignore, deleted check, workdir containment, JSON exit 2", () => {
+    const dir = repo();
+    const stateRoot = mkdtempSync(join(tmpdir(), "precap-xdg-"));
+    try {
+      const extFile = join(stateRoot, "PRECAP.md");
+      writeFileSync(extFile, good() + "\n```ts\nconst x: Array<string> = []; // TODO inside fence\n```\n");
+      // External file with relative Workdir: . works when --workdir points to repo
+      expect(main(["validate", extFile, "--workdir", dir, "--json"])).toBe(0);
+      expect(main(["drift", extFile, "--workdir", dir, "--json"])).toBe(0);
+      // Plan-mode deleted missing file errors; checkMode demotes to note
+      const delMissing = good().replace("- `src/greet.js` (new)", "- `src/gone.js` (deleted)");
+      expect(validate(delMissing, { cwd: dir }).ok).toBe(false);
+      expect(validate(delMissing, { cwd: dir, checkMode: true }).ok).toBe(true);
+      // Traversal outside Workdir errors
+      const esc = good().replace("- `src/greet.js` (new)", "- `../outside.txt` (new)");
+      expect(validate(esc, { cwd: dir }).ok).toBe(false);
+      // path subcommand runs cleanly
+      expect(main(["path", "my-job", "--workdir", dir])).toBe(0);
+      // drift returns verdict
+      const d = drift(good(), { cwd: dir, touched: ["src/app.js"] });
+      expect(d.verdict).toBe("on path");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(stateRoot, { recursive: true, force: true });
+    }
   });
 });

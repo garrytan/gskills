@@ -1,6 +1,7 @@
-// Routing eval fixtures for skills/meeting-gold-standard. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"audit this meeting page before I share it","expected_skill":"meeting-gold-standard"}
-{"intent":"check the meeting notes for mistakes","expected_skill":"meeting-gold-standard"}
-{"intent":"did the transcript get the speakers right on the Acme call?","expected_skill":"meeting-gold-standard"}
-{"intent":"is this meeting page right? the quotes look off","expected_skill":"meeting-gold-standard"}
-{"intent":"transcribe this voice memo","expected_skill":null}
+{"intent":"audit this meeting page against the quality bar","expected_skill":"meeting-gold-standard"}
+{"intent":"run meeting gold standard audit and verify meeting quotes and speakers","expected_skill":"meeting-gold-standard"}
+{"intent":"check if this meeting note has wrong speakers or unverified quotes","expected_skill":"meeting-gold-standard"}
+{"intent":"grade this meeting page for missing links and attendee mismatches","expected_skill":"meeting-gold-standard"}
+{"intent":"follow up on that meeting while it is fresh and extract commitments","expected_skill":"meeting-signal-pass"}
+{"intent":"could that meeting have been an email, score this meeting for leverage","expected_skill":"meeting-feedback-loop"}
+{"intent":"what is the chemical formula for table salt","expected_skill":null}

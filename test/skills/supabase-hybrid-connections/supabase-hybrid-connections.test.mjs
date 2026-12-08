@@ -106,3 +106,89 @@ describe("supabase-hybrid-connections: a gap never reads as fits", () => {
     expect(b.problems).toEqual(expect.arrayContaining(["serve count is missing", "jobs pool is missing"]));
   });
 });
+
+describe("supabase-hybrid-connections strict validation and starvation checks", () => {
+  test("rejects missing processes, missing reserved, booleans, session-pool without client limit, pooler starvation, and bad lane URLs", () => {
+    expect(lane("not a url")).toBe("unknown");
+    expect(lane("http://example.com/db")).toBe("unknown");
+    expect(budget({ max_connections: 60, reserved: 10 }).fits).toBe(false);
+    expect(budget({ max_connections: 60, reserved: 10, processes: [{ name: "serve", count: false, pool: 10 }] }).fits).toBe(false);
+    expect(budget({ max_connections: 100, pooler_pool_size: 15, reserved: 10, processes: [{ name: "serve", count: 1, pool: 10, lane: "session-pool" }] }).fits).toBe(false);
+    const starved = budget({
+      max_connections: 100,
+      pooler_pool_size: 10,
+      pooler_client_limit: 200,
+      reserved: 10,
+      processes: [{ name: "serve", count: 1, pool: 10, lane: "transaction-pool", direct: 10, direct_lane: "session-pool" }],
+    });
+    expect(starved.fits).toBe(false);
+    expect(starved.problems.join(" ")).toContain("leaving no server connections");
+  });
+
+  test("rejects arrays/floats, rejects transaction-pool direct_lane, scopes GBrain pool floor, guards --redact-env names, and fails closed on ambiguous @/# URLs", () => {
+    const base = { max_connections: 100, pooler_pool_size: 20, pooler_client_limit: 200, reserved: 10 };
+    expect(budget({ ...base, processes: [{ name: "worker", count: [], pool: 10 }] }).fits).toBe(false);
+    expect(budget({ ...base, processes: [{ name: "worker", count: 0.5, pool: 10 }] }).fits).toBe(false);
+    const badCtrl = budget({ ...base, processes: [{ name: "gbrain serve", count: 1, pool: 10, direct: 3, direct_lane: "transaction-pool" }] });
+    expect(badCtrl.fits).toBe(false);
+    expect(badCtrl.problems.join(" ")).toContain("cannot use transaction-pool");
+
+    // Non-GBrain long-running Postgres worker with pool 3 passes cleanly
+    const nonGbrain = budget({ ...base, processes: [{ name: "bullmq worker", long_running: true, count: 2, pool: 3, direct: 1 }] });
+    expect(nonGbrain.fits).toBe(true);
+
+    // Ambiguous @ or # in password fails closed without leaking fragments
+    expect(redact("postgres://me:p@ss/w#rd@host:5432/app")).toBe("<unparseable url>");
+  });
+});
+
+describe("supabase-hybrid-connections Loop 3 regression guards", () => {
+  test("never leaks passwords to stdout/stderr on malformed --probe-env DSN, rejects blank strings, enforces unbypassable GBrain floor, and fixes zero-pooler/separate-pooler accounting", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { fileURLToPath } = await import("node:url");
+    const BUDGET = fileURLToPath(new URL("../../../skills/supabase-hybrid-connections/scripts/budget.mjs", import.meta.url));
+
+    // Canary password-leak test on malformed DSN with unencoded '#'
+    const canary = "CANARY_SECRET_P#SS_999";
+    const badDsn = "postgresql://postgres:" + canary + "@db.abcdefghij.supabase.co:5432/postgres";
+    const probe = spawnSync("node", [BUDGET, "--probe-env", "GBRAIN_DATABASE_URL"], {
+      env: { PATH: process.env.PATH, GBRAIN_DATABASE_URL: badDsn },
+      encoding: "utf8",
+    });
+    expect(probe.status).toBe(2);
+    expect(probe.stdout).not.toContain(canary);
+    expect(probe.stderr).not.toContain(canary);
+
+    // Blank strings rejected by intNum
+    const base = { max_connections: 100, pooler_pool_size: 20, pooler_client_limit: 200, reserved: 10 };
+    expect(budget({ ...base, processes: [{ name: "serve", count: "", pool: 10 }] }).fits).toBe(false);
+    expect(budget({ ...base, processes: [{ name: "serve", count: 1, pool: "   " }] }).fits).toBe(false);
+
+    // Unbypassable GBrain pool floor >= 6 even when min_pool < 6 is passed
+    const gbrainLow = budget({ ...base, processes: [{ name: "gbrain serve", count: 1, pool: 3, min_pool: 2 }] });
+    expect(gbrainLow.fits).toBe(false);
+    expect(gbrainLow.problems.join(" ")).toContain("at least 6");
+
+    // Zero pooler traffic does not charge pooler server slots against max_connections
+    const directOnly = budget({
+      max_connections: 60,
+      pooler_pool_size: 20,
+      reserved: 10,
+      processes: [{ name: "worker", count: 1, pool: 10, lane: "direct" }],
+    });
+    expect(directOnly.fits).toBe(true);
+    expect(directOnly.pooler_server_connections).toBe(0);
+
+    // Separate session_pooler_pool_size + transaction_pooler_pool_size accounting
+    const split = budget({
+      max_connections: 100,
+      session_pooler_pool_size: 10,
+      transaction_pooler_pool_size: 15,
+      pooler_client_limit: 200,
+      reserved: 10,
+      processes: [{ name: "gbrain serve", count: 1, pool: 10, lane: "transaction-pool", direct: 3, direct_lane: "session-pool" }],
+    });
+    expect(split.fits).toBe(true);
+    expect(split.pooler_server_connections).toBe(25);
+  });
+});

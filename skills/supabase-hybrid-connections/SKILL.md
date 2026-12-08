@@ -2,25 +2,26 @@
 name: supabase-hybrid-connections
 version: 1.0.0
 description: |
-  Fix GBrain or agent workers that stall on a Supabase database: pool
-  timeouts, "too many clients", locks that expire, health checks that hang
-  while Postgres looks fine. Counts every connection every process can open
-  against the real limits, sends ordinary queries through the transaction
-  pooler and keeps a small direct lane for locks, migrations and health
-  checks, then proves the change with a load test before raising
-  concurrency.
+  Diagnose and budget Supabase PostgreSQL connection pools across direct
+  (:5432), Supavisor session pooler (:5432), and transaction pooler (:6543)
+  lanes when GBrain or Postgres workers hit pool timeouts, max_connections
+  exhaustion, expired locks, or stalled health checks. Counts every process
+  pool and role multiplier against real limits and proves routing under load
+  before raising concurrency.
 triggers:
   - "supabase connection pool timeouts"
-  - "too many clients on supabase"
-  - "gbrain workers stall on the database"
-  - "should gbrain use the direct connection or the pooler"
-  - "size the gbrain connection pools"
-  - "supavisor 6543 or 5432"
+  - "supabase max_connections pooler exhausted"
+  - "gbrain supabase pooler 6543 vs direct 5432"
+  - "size gbrain supabase connection pools"
+  - "supavisor 6543 vs 5432 connection budget"
+  - "supabase pooler client limit exhausted"
 tools:
   - exec
   - read
+  - write
 mutating: true
 proactive: on-request
+audience: owner
 credentials:
   - provider: supabase_postgres
     kind: api_key
@@ -36,161 +37,203 @@ credentials:
 
 # Supabase hybrid connections
 
-Supabase gives you three ways in, and they behave differently:
+Supabase exposes four endpoints across three lane behaviors:
 
 - **Direct** (`db.<project>.supabase.co:5432`): a real Postgres session per
   connection. Session features work (advisory locks, `SET`, `LISTEN`,
   temporary tables). Each connection uses one of `max_connections`.
-- **Session pooler** (`*.pooler.supabase.com:5432`): also one server
-  connection per client session; the fallback when the machine can't reach
-  the direct address (it is IPv6-only on most plans).
-- **Transaction pooler** (`*.pooler.supabase.com:6543`): a server connection
-  is lent for one transaction at a time, so many clients share few
-  connections. Session state does not survive between transactions, and
-  named prepared statements need turning off (GBrain does this on port 6543).
+- **Session pooler** (`*.pooler.supabase.com:5432`): one server connection per
+  client session; the fallback when the host cannot reach IPv6-only direct.
+- **Transaction pooler — shared** (`*.pooler.supabase.com:6543`) and
+  **dedicated PgBouncer** (`db.<project>.supabase.co:6543`): lends a server
+  connection per transaction so high client counts share compact server slots. Session
+  state does not survive between transactions and named prepared statements
+  must be disabled (GBrain does this on port 6543). Note: dedicated pooler
+  limits are set separately from shared Supavisor limits—use the actual active
+  pooler's `pooler_pool_size` and `pooler_client_limit` in Step 3.
 
-The usual answer for a long-running agent is both: ordinary, bursty queries
-through the transaction pooler, and a small, capped direct lane for the
-work that must never wait behind them: lock renewals, queue claims, health
-checks, migrations. A bigger database raises the ceiling but doesn't stop a
-burst of ordinary queries from starving the lock that keeps a worker alive.
+The usual design for long-running workers is hybrid: ordinary bursty queries
+through the transaction pooler, plus a small, capped direct (or session-pool)
+lane for control work that must never wait behind bursts—lock renewals, queue
+claims, worker heartbeats, and migrations. A bigger database raises the ceiling
+but will not stop an ordinary-query burst from starving a lock renewal.
 
-GBrain already works this way: an ordinary pool (`GBRAIN_POOL_SIZE`, 10 by
-default, and never below 6 for a long-running process such as `gbrain
-serve`, `gbrain autopilot` or `gbrain jobs work`) plus a direct pool
-(`GBRAIN_DIRECT_DATABASE_URL`, `GBRAIN_DIRECT_POOL_SIZE`) whose size follows
-the command: up to 3 for long-running commands, 1 for a command that owns
-writes or takes a lease (`sync`, `put`, `import`, …), none for the rest.
-When no direct URL is set and the main URL is a Supabase pooler address,
-GBrain derives the direct route on the pooler's session port (5432), so that
-lane counts against the pooler, not the database. Its pool-sizing
-section in `docs/ENGINES.md` is the reference; this skill is the procedure
-for applying it to a real deployment.
+GBrain implements this split: an ordinary pool (`GBRAIN_POOL_SIZE`, default
+10, never below 6 for long-running GBrain processes such as `gbrain serve`,
+`gbrain autopilot`, or `gbrain jobs work`) plus a direct pool
+(`GBRAIN_DIRECT_DATABASE_URL`, `GBRAIN_DIRECT_POOL_SIZE`: up to 3 for
+long-running commands, 1 for write/lease commands like `sync`/`put`/`import`,
+none for read-only ones). **Important:** GBrain's HTTP health endpoint
+(`/health?deep=1`) runs on the **ordinary pool** (so its latency detects
+transaction-pooler pressure), whereas lock renewals and worker heartbeats use
+the **small direct lane**. When no direct URL is set and the main URL uses a
+Supabase pooler host, GBrain derives the direct route on the pooler's session
+port (5432), counting against the pooler rather than direct `max_connections`.
+See the GBrain repository's `docs/ENGINES.md` for reference defaults; this
+skill is the operational procedure. (For query-plan tuning or host CPU limits rather than connection-pool
+starvation, address those before changing pool routing.)
+
+## Prerequisites
+
+- **Node 20.11+ (or Bun):** `<this skill's folder>/scripts/budget.mjs` is
+  self-contained (Node built-ins only) and runs standalone for any Postgres
+  inventory from any working directory. Catalog metadata marks
+  `brain_mode: required` because Steps 1 and 6 include GBrain CLI health checks.
+- **GBrain CLI** (for GBrain deployments: `gbrain engine status`, `gbrain jobs`)
+  and **`psql`** on the runtime host for Step 2 probes.
+- **Owner-only (`audience: owner`):** changing live DB routing or restarting
+  services requires the deployment owner's explicit approval.
 
 ## 1. Inventory, read only
 
-Write down, without printing any password:
+Collect without ever printing a password or raw connection string:
 
-- The plan's compute size and `max_connections` (`show max_connections;`),
-  and the pooler's pool size and client limit (Database settings page).
-- Every URL in use, reduced to its lane. Pass the variable's name, never its
-  value, so the address stays out of command lines and logs:
-  `node <this skill's folder>/scripts/budget.mjs --redact-env DATABASE_URL GBRAIN_DIRECT_DATABASE_URL`
-  prints scheme, host, port and database with the password and project id
-  removed, and the lane.
-- Every process that opens a pool, and how many copies can run at once:
-  `gbrain serve`, `gbrain jobs work`, `gbrain autopilot`, `gbrain sync
-  --watch`, cron jobs, one-off imports (and their `--workers`), a second
-  machine, a deploy that overlaps the old one.
-- Each one's pool size, direct pool size and which lane each uses, after
-  GBrain's defaults (above) are applied.
-- Any work that needs a session: advisory session locks, `LISTEN`, `SET`
-  outside a transaction, temporary tables, `COPY`, DDL.
+- **Discover the effective GBrain route first** (GBrain honors
+  `GBRAIN_DATABASE_URL` ahead of `DATABASE_URL`, ignores cwd `.env` for
+  `DATABASE_URL`, and otherwise reads `database_url` from
+  `~/.gbrain/config.json`): run `gbrain engine status --json` (or
+  `gbrain doctor`, which redact secrets; never dump raw service environments —
+  inspect systemd/launchd unit env **names only**, e.g.
+  `systemctl show -p Environment <unit> | tr ' ' '\n' | cut -d= -f1`) and
+  redact DSNs by **variable name only** (never pass expanded URLs):
 
-## 2. Prove each address works from where the process runs
+```bash
+node "<this skill's folder>/scripts/budget.mjs" --redact-env GBRAIN_DATABASE_URL DATABASE_URL GBRAIN_DIRECT_DATABASE_URL
+```
 
-From the same machine or container, with a short timeout: DNS, connect,
-log in, `select 1` and its latency. An old belief that "direct doesn't
-work here" is not evidence; test it. If direct really can't be reached, the
-session pooler carries the small lane instead.
+- Collect compute tier's `max_connections`, active pooler `pooler_pool_size`
+  (or separate `session_pooler_pool_size` and `transaction_pooler_pool_size`
+  when session and transaction poolers are configured independently),
+  **`pooler_roles`** (exact number of active database roles sharing the pooler
+  — never leave implicit because Supavisor allocates `pooler_pool_size` per
+  role), `pooler_client_limit`, and Supabase `reserved` count from Database
+  settings.
+- List every process that opens a pool and peak simultaneous copies (including
+  overlapping deploys, cron jobs, secondary machines, and `--workers` on
+  imports), plus each process's ordinary pool, direct pool, and lane.
+- List any work requiring session state (`LISTEN`, `SET`, temp tables, session
+  advisory locks, `COPY`, DDL).
 
-## 3. Count the budget
+## 2. Prove each address works from the runtime host
 
-Put the inventory in a JSON file and run the calculator:
+From the actual machine or container where workers run, verify DNS, TLS/login,
+`max_connections`, and `select 1` latency using `budget.mjs --probe-env` or
+`--probe-config`. **Never** run an unguarded inline `new URL(raw)` (Node's
+uncaught `ERR_INVALID_URL` prints `input: "<raw DSN with password>"` to
+stderr) and never put a password-bearing DSN in `psql` argv. `budget.mjs`
+uses its fail-closed parser, strips IPv6 brackets from `PGHOST`, omits ORM
+query parameters, passes credentials only through `PG*` env vars, and prints
+the redacted lane plus `latency_ms`:
+
+```bash
+# Probe a named env var (exits 2 cleanly without echoing any URL/password on parse failure):
+node "<this skill's folder>/scripts/budget.mjs" --probe-env GBRAIN_DATABASE_URL
+
+# Probe ~/.gbrain/config.json database_url directly when no env var is set:
+node "<this skill's folder>/scripts/budget.mjs" --probe-config
+```
+
+Re-run `--probe-env` with `DATABASE_URL` or `GBRAIN_DIRECT_DATABASE_URL` as
+applicable.
+Do not assume "direct doesn't work here"—test it. If direct IPv6 truly fails,
+route the small control lane over the session pooler
+(`"direct_lane": "session-pool"`), never over `transaction-pool`.
+
+## 3. Run the connection budget
+
+Write a JSON inventory and check it with `budget.mjs`. Each `import_workers`
+entry adds **2 ordinary-lane connections** per worker (so total ordinary-lane
+connections for a row are `count * (pool + import_workers * 2)`):
 
 ```json
 {
-  "max_connections": 60, "pooler_client_limit": 200, "pooler_pool_size": 15, "reserved": 10,
+  "max_connections": 60,
+  "pooler_client_limit": 200,
+  "pooler_pool_size": 15,
+  "pooler_roles": 1,
+  "reserved": 10,
+  "target_share": 0.7,
   "processes": [
-    { "name": "gbrain serve", "count": 1, "pool": 10, "lane": "transaction-pool", "direct": 3 },
-    { "name": "gbrain jobs work", "count": 2, "pool": 6, "lane": "transaction-pool", "direct": 3 },
+    { "name": "gbrain serve", "count": 1, "pool": 10, "lane": "transaction-pool", "direct": 3, "direct_lane": "direct" },
+    { "name": "gbrain jobs work", "count": 2, "pool": 6, "lane": "transaction-pool", "direct": 3, "direct_lane": "session-pool" },
     { "name": "nightly sync", "count": 1, "pool": 2, "lane": "transaction-pool", "direct": 1, "import_workers": 4 }
   ]
 }
 ```
 
 ```bash
-node <this skill's folder>/scripts/budget.mjs inventory.json   # exit 1 when it doesn't fit
+node "<this skill's folder>/scripts/budget.mjs" inventory.json   # exit 0 = fits, exit 1 = over budget / invalid design, exit 2 = unreadable/bad CLI
 ```
 
-It multiplies each pool by the number of copies (plus two per import
-worker), adds the pooler's own server connections (the pool size applies to
-each database role that connects through the pooler, so set
-`"pooler_roles"` when more than one does) and the connections
-Supabase keeps for itself (`reserved`), and keeps the three lanes apart. It
-flags a plan above 70% of `max_connections`, session-pooler sessions over
-the pooler's pool size (each holds a server connection), pooler clients over
-the client limit, a long-running process with a pool under 6, a direct pool
-bigger than the small lane needs, and any missing limit or value that isn't a
-number, so a gap never reads as "fits". Set `"long_running": true` on a
-process whose name doesn't say so. One quiet snapshot of
-`pg_stat_activity` is not the peak; use the busiest hour you can see.
+`budget.mjs` enforces strict nonnegative whole integers (rejecting arrays,
+objects, booleans, and fractional counts), requires `processes`, `reserved`,
+`max_connections`, and pooler limits whenever a pooler lane is used, rejects
+`direct_lane: "transaction-pool"` when `direct > 0`, rejects blank strings, enforces an unbypassable `pool >= 6` floor on
+long-running GBrain processes (`min_pool` cannot lower it; non-GBrain Postgres
+workers with `"gbrain": false` or non-GBrain names are not forced to 6), flags
+direct pools over 3, counts `pooler_roles`, and catches session-pool +
+transaction-pool starvation. Use peak-hour counts, not one quiet `pg_stat_activity` read.
 
 ## 4. Route by what the work needs
 
 | Work | Lane | Why |
 |---|---|---|
-| Reads, writes, search, short queue updates, bursty agent traffic | transaction pooler | short transactions, no session state, shares few connections |
-| Lock renewals, queue claims, worker heartbeats | direct (or session pooler), capped at about 3 per process | must never wait behind a burst |
-| Migrations, DDL, `COPY`, bulk maintenance | direct, one at a time | needs a session and a long timeout |
-| Anything using `LISTEN`, `SET`, temporary tables, session advisory locks | direct or session pooler | breaks on a transaction pooler |
+| Reads, writes, search, short queue updates, HTTP `/health?deep=1`, bursty traffic | transaction pooler (6543) | short transactions, no session state, shares few connections; health latency surfaces pool pressure |
+| Lock renewals, queue claims, worker heartbeats | direct (5432) or session pooler (5432), capped at `<= 3`/process | must never wait behind a burst |
+| Migrations, DDL, `COPY`, bulk maintenance | direct (5432), one at a time | needs session + long timeout |
+| `LISTEN`, `SET`, temp tables, session advisory locks | direct or session pooler (5432) | breaks on transaction pooler |
 
-Direct is not where heavy work goes to be fast. Keep it small and paced.
+## 5. Propose the smallest change (ask before changing live config or restarting)
 
-## 5. Make the smallest change
+Editing service files, platform env vars, or Supabase pooler settings persists
+and can immediately trigger a managed-platform redeploy. **Show the exact ordered changes with each undo step first, and wait for the
+deployment owner's explicit approval (`audience: owner`) before editing any
+live deployment setting or restarting any service:**
 
-1. Remove a stale setting that turns off a direct lane that now works
-   (`GBRAIN_DISABLE_DIRECT_POOL=1`, an old override in a launcher script).
+1. Remove a stale override blocking a verified working direct lane
+   (`GBRAIN_DISABLE_DIRECT_POOL=1`).
 2. Use the project's own pooler address rather than a shared one.
-3. Move only the session and control work to the small lane.
-4. Lower `GBRAIN_POOL_SIZE` on one-shot commands, never below 6 on a
-   long-running process; if it still doesn't fit, run fewer long-running
-   processes (one shared `gbrain serve --http` instead of one per agent
-   session) or raise the pooler's limit. `GBRAIN_MAX_CONNECTIONS` caps a
-   sync's workers.
-5. Leave worker concurrency where it is for the first test, and change one
-   thing at a time.
-
-Change settings where the deployment really reads them (its service file,
-its platform's environment settings), say which restart applies them, and
-ask before restarting anything.
+3. Route only session/control work onto the small direct/session lane.
+4. Lower `GBRAIN_POOL_SIZE` on one-shot commands (never below 6 on a
+   long-running GBrain process); if still over budget, consolidate long-running
+   processes (one shared `gbrain serve --http`) or raise limits.
+   `GBRAIN_MAX_CONNECTIONS` caps a sync's workers.
+5. Keep worker concurrency unchanged for the first test; change one variable at
+   a time.
 
 ## 6. Prove it under load before raising concurrency
 
-Watch an hour of normal peak first; that costs nothing extra. Sending
-synthetic jobs to production writes data and can call paid model providers,
-so ask before doing it, prefer a staging copy, and keep it to the smallest
-batch that shows the effect (about 100 jobs). Before,
-during and after, record: jobs finished per minute; waiting, failed and
-stuck jobs; lock renewal failures; health check latency; connections per
-process (`pg_stat_activity` by `application_name`); pool wait timeouts;
-query latency at p50 and p95; the oldest open transaction.
+Observe an hour of normal peak first (zero extra cost). Because synthetic jobs
+against production can write data and call paid models, ask before running
+synthetic load, prefer staging, and cap at ~100 jobs. Record before, during,
+and after using concrete queries (passing credentials via env as in Step 2):
 
-GBrain's HTTP health endpoint runs on the ordinary pool, so its latency
-shows ordinary-pool pressure; lock renewals and heartbeats show the direct
-lane. It passes when work keeps flowing, lock renewals and health checks stay
-healthy during bursts, the connection count levels off below the budget,
-and everything returns to normal afterwards. Only then raise concurrency,
-one step at a time, repeating the same test.
+- **Connections by client & oldest open transaction (SQL):**
+  `select application_name, state, count(*) from pg_stat_activity group by 1, 2 order by 3 desc;`
+  and `select pid, application_name, now() - xact_start as age, state from pg_stat_activity where xact_start is not null order by age desc limit 10;`
+- **Queue depth & job throughput (GBrain):** `gbrain jobs status --json` (or `gbrain jobs list --json`) for jobs/min, waiting, failed, stuck jobs, and lock renewal failures.
+- **Ordinary-pool health latency (GBrain):** `curl -fsS -w ' time=%{time_total}s\n' "http://127.0.0.1:<port>/health?deep=1"` (inspecting pool diagnostic codes and p50/p95 latency).
+
+Raise concurrency only one step at a time after all metrics hold cleanly below
+budget.
 
 ## Symptoms
 
 | You see | Usually | Check | Fix |
 |---|---|---|---|
 | worker alive, claims nothing, pool timeouts | control work queues behind ordinary work | pool wait time, renewal failures | give control work the small direct lane |
-| direct works by hand, the service never uses it | an old setting disables it | the service's effective environment | remove the setting where it is defined |
-| connections near the limit | pool size times copies was never counted | step 3 | smaller pools or fewer copies |
-| fine at concurrency 1, stalls at 2 | long transactions hold the pool | oldest transaction, wait time | shorten them, pace the fan-out |
-| odd bugs only through the pooler | session features over 6543 | the table in step 4 | move that work to a session lane |
+| direct works by hand, service never uses it | stale env override disables it | effective service env | remove override where defined (on approval) |
+| connections near limit | `pool * copies` wasn't summed | Step 3 | smaller pools or fewer copies |
+| fine at concurrency 1, stalls at 2 | long transactions hold pool | oldest `xact_start`, wait time | shorten transactions, pace fan-out |
+| odd bugs only via pooler | session features over 6543 | Step 4 table | move session work to 5432 |
 
 ## Report
 
-1. The recommended routing in one paragraph.
-2. Evidence: which addresses work, `max_connections`, peak use, the
-   calculator's output.
-3. A routing table: work, lane, pool cap, reason.
-4. The exact changes, in order, each with how to undo it.
-5. The load test and its result.
-6. What is still uncertain.
+1. Recommended routing in one paragraph.
+2. Evidence: verified redacted addresses, `max_connections`, peak use, `budget.mjs` output.
+3. Routing table (work, lane, pool cap, reason).
+4. Exact ordered changes, each with its undo step.
+5. Load test and result.
+6. What remains uncertain.
 
-Never print a password or a full connection string.
+Never print a password or full connection string.

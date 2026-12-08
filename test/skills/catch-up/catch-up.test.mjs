@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+const _cleanupDirs = [];
+const trackedTempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); _cleanupDirs.push(d); return d; };
+afterAll(() => { for (const d of _cleanupDirs) rmSync(d, { recursive: true, force: true }); });
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, statSync, symlinkSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { since, main, isoWeek } from "../../../skills/catch-up/scripts/since.mjs";
 
@@ -27,7 +31,7 @@ function brain({ waiting, list, calendar = [], fail = new Set() } = {}) {
 }
 
 function home(state, install) {
-  const dir = mkdtempSync(join(tmpdir(), "gskills-"));
+  const dir = trackedTempDir("gskills-");
   if (install) writeFileSync(join(dir, "state.json"), JSON.stringify(install));
   if (state) { mkdirSync(join(dir, "skill-state")); writeFileSync(join(dir, "skill-state", "catch-up.json"), JSON.stringify(state)); }
   return dir;
@@ -47,7 +51,7 @@ describe("catch-up since.mjs", () => {
     const { run, calls } = brain({ waiting: WAITING, list: [{ slug: "people/sam-example", title: "Sam Example", type: "person" }, { slug: "emails/2026/03/a", title: "Re: venue", type: "email" }] });
     const r = since({ nowMs: NOW, timeZone: "America/New_York", env: { GSKILLS_HOME: dir }, run });
     expect(r).toMatchObject({ level: 3, first_run: true, last_seen: null, weekly_due: true, week: "2026-W11" });
-    expect(r.waiting.groups[0]).toEqual({ counterparty: "Sam Example", loop_count: 1, nearest_due_at: "2026-03-11T00:00:00Z", loops: [{ id: 7, loop_type: "unanswered_inbound", summary: "asked for the venue list", due_at: null, deep_link: "https://mail.example.com/t/1" }], context: "big" });
+    expect(r.waiting.groups[0]).toEqual({ counterparty: "Sam Example", loop_count: 1, nearest_due_at: "2026-03-11T00:00:00Z", loops: [{ id: 7, loop_type: "unanswered_inbound", summary: "asked for the venue list", due_at: null, deep_link: "https://mail.example.com/t/1", page_slug: "emails/x" }], context: "big" });
     expect(r.changed).toEqual({ status: "read", synced: { emails: 1 }, pages: [{ slug: "people/sam-example", title: "Sam Example", type: "person" }], other_pages: 0 });
     expect(calls.find((c) => c[1] === "list")).toContain("2026-03-09T14:00:00.000Z");
   });
@@ -127,5 +131,96 @@ describe("catch-up since.mjs", () => {
     expect(since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: dayFails }).calendar.status).toBe("partial");
     const firstFails = (cmd, args) => (args[0] === "find" ? envelope : base(cmd, args));
     expect(since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: firstFails }).calendar.status).toBe("unreadable");
+  });
+
+  test("--mark-seen records the visit explicitly, --tz requires a value, and missing gbrain CLI exits 1", () => {
+    const dir = home();
+    const out = [];
+    expect(main(["--tz"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) })).toBe(2);
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "skill-state", "catch-up.json"), "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
+    const missingCode = main(["--peek"], { run: brain({ fail: new Set(["waiting", "list", "find"]) }).run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) });
+    expect(missingCode).toBe(1);
+    expect(JSON.parse(out.at(-1)).gbrain).toBe("not-installed");
+  });
+
+  test("100 rows stays read while 500-row cap reports more, and multi-day all-day events span today and tomorrow", () => {
+    const dir = home();
+    const list100 = Array.from({ length: 100 }, (_, i) => ({ slug: "notes/p" + i, title: "P" + i, type: "note" }));
+    const list500 = Array.from({ length: 500 }, (_, i) => ({ slug: "notes/p" + i, title: "P" + i, type: "note" }));
+    const multiDay = { slug: "calendar/2026/03/2026-03-09-conf-abcd", title: "Conf", fm: { start: "2026-03-09", end: "2026-03-12", all_day: true } };
+    const r100 = since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: brain({ list: list100, calendar: [multiDay] }).run });
+    expect(r100.changed.status).toBe("read");
+    expect(r100.changed.returned).toBeUndefined();
+    expect(r100.calendar.today.map((e) => e.title)).toEqual(["Conf"]);
+    expect(r100.calendar.today[0].minutes_until).toBeNull();
+    expect(r100.calendar.tomorrow.map((e) => e.title)).toEqual(["Conf"]);
+    const r500 = since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: brain({ list: list500 }).run });
+    expect(r500.changed.status).toBe("more");
+    expect(r500.changed.returned).toBe(500);
+  });
+
+  test("yesterday same-day all-day events do not leak into today, overnight timed events stay visible, and --mark-seen --at validates watermarks", () => {
+    const dir = home();
+    const yestAllDay = { slug: "calendar/2026/03/2026-03-09-yest-abcd", title: "Yesterday", fm: { start: "2026-03-09", all_day: true } };
+    const overnight = cal("2026-03-09", "Overnight deploy", "2026-03-09T23:00:00Z", "2026-03-10T02:00:00Z");
+    const r = since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: brain({ calendar: [yestAllDay, overnight] }).run });
+    expect(r.calendar.today.map((e) => e.title)).toEqual(["Overnight deploy"]);
+    expect(r.calendar.tomorrow).toEqual([]);
+    expect(r.mark_seen_at).toBe("2026-03-10T14:00:00.000Z");
+
+    const err = [];
+    const out = [];
+    expect(main(["--mark-seen", "--at", "2026-03-10T13:55:00.000Z"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "skill-state", "catch-up.json"), "utf8")).last_seen).toBe("2026-03-10T13:55:00.000Z");
+    expect(main(["--mark-seen", "--at", "2026-03-10T15:00:00.000Z"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(2);
+    expect(err.at(-1)).toContain("invalid or future");
+  });
+
+  test("running since.mjs through a symlink invokes the CLI", () => {
+    const dir = trackedTempDir("gskills-sym-");
+    try {
+      const link = join(dir, "since.mjs");
+      symlinkSync(resolve(import.meta.dir, "../../../skills/catch-up/scripts/since.mjs"), link);
+      const out = execFileSync(process.execPath, [link, "--help"], { encoding: "utf8" });
+      expect(out).toContain("usage: since.mjs");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Loop 3 regressions: --tz support, multi-day carry-in, waiting refused/non-array, changed status more, conflicting flags", () => {
+    const dir = trackedTempDir("gskills-cu-l3-");
+    const err = [];
+    const out = [];
+    // Conflicting mode flags exit 2
+    expect(main(["--peek", "--mark-seen"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(2);
+    // Invalid --tz exits 2
+    expect(main(["--peek", "--tz", "Mars/Olympus"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(2);
+    // --at with --peek exits 2
+    expect(main(["--peek", "--at", "2026-03-10T12:00:00Z"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(2);
+    // 500-row cap sets changed.status = "more" and mark_seen_at = null
+    const manyPages = Array.from({ length: 500 }, (_, i) => ({ slug: "notes/p" + i, title: "P" + i, updated_at: "2026-03-10T13:00:00Z" }));
+    const b500 = brain({
+      waiting: { ok: false, error: { problem: "index locked", fix: "retry later" } },
+      list: manyPages,
+    });
+    const r = since({ run: b500.run, nowMs: NOW, env: { GSKILLS_HOME: dir }, peek: true, timeZone: "America/Los_Angeles" });
+    expect(r.time_zone).toBe("America/Los_Angeles");
+    expect(r.waiting.status).toBe("refused");
+    expect(r.waiting.problem).toBe("index locked");
+    expect(r.changed.status).toBe("more");
+    expect(r.mark_seen_at).toBeNull();
+    // Carry-in multi-day event spanning NOW
+    const bCarry = brain({
+      waiting: { ok: true, groups: [] },
+      list: [],
+      calendar: [
+        cal("2026-03-08", "Board Retreat", "2026-03-08T09:00:00Z", "2026-03-11T17:00:00Z"),
+      ],
+    });
+    const rc = since({ run: bCarry.run, nowMs: NOW, env: { GSKILLS_HOME: dir }, peek: true, timeZone: "UTC" });
+    expect(rc.calendar.carry_in_lookback_days).toBe(7);
+    expect(rc.calendar.today.some((e) => e.title === "Board Retreat" && e.in_progress === true)).toBe(true);
   });
 });

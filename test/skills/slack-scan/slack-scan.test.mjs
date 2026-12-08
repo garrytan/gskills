@@ -149,3 +149,92 @@ describe("slack-scan: the after_delivery command", () => {
     expect(JSON.parse(readFileSync(statePath(e), "utf8")).last_scan).toBe("2026-03-10T14:00:00.000Z");
   });
 });
+
+describe("slack-scan link identity, schema validation, and clock skew", () => {
+  test("preserves Slack link URLs in keys, supports --id and --scope, fails closed on wrong-shaped state, and tolerates minor clock skew", () => {
+    expect(itemKey("C1", "Please approve <https://example.com/pr/1|this>")).not.toBe(
+      itemKey("C1", "Please approve <https://example.com/pr/2|this>")
+    );
+    const e = env();
+    const k1 = call(["key", "C1", "--id", "1710000001.000100"], { env: e }).out[0];
+    const k2 = call(["key", "C1", "--id", "1710000002.000200"], { env: e }).out[0];
+    expect(k1).not.toBe(k2);
+    expect(call(["check", "not-hex"], { env: e }).code).toBe(2);
+    expect(call(["done", "--until", new Date(NOW + 5000).toISOString()], { env: e }).code).toBe(0);
+    writeFileSync(statePath(e), JSON.stringify({ last_scan: null, dismissed: "corrupt", shown: [] }));
+    expect(call(["dismiss", k1], { env: e }).code).toBe(1);
+    expect(readFileSync(statePath(e), "utf8")).toContain("corrupt");
+  });
+
+  test("isolates distinct punctuation scopes, supports --anchor text hashing, rejects invalid entry timestamps, and emits after_delivery_args", () => {
+    const e = env();
+    expect(statePath(e, "team:a")).not.toBe(statePath(e, "team/a"));
+    expect(statePath(e, "???")).not.toBe(statePath(e));
+    expect(call(["--scope", "   ", "pages"], { env: e }).code).toBe(2);
+
+    expect(itemKey("C1", "Can you approve this?", { anchor: "2026-03-10 9:00 AM|Alex" })).not.toBe(
+      itemKey("C1", "Can you approve this?", { anchor: "2026-03-11 9:00 AM|Alex" })
+    );
+
+    const kValid = itemKey("C1", "x", { id: "slack/C1/2026-03-10|9:00 AM|Alex" });
+    call(["shown", kValid], { env: e });
+    writeFileSync(statePath(e), JSON.stringify({ last_scan: "2026-03-10T10:00:00Z", dismissed: [{ key: kValid, at: "not-a-date" }], shown: [] }));
+    expect(call(["shown", kValid], { env: e }).code).toBe(1);
+
+    const e2 = env();
+    const out = JSON.parse(call(["pages"], { env: e2, run: () => ({ code: 0, out: "[]" }) }).out[0]);
+    expect(Array.isArray(out.after_delivery_args)).toBe(true);
+    expect(out.after_delivery_args[0]).toBe("done");
+  });
+});
+
+describe("slack-scan Loop 3 regression guards", () => {
+  test("handles --help before state load, --pages-file with updated_at, capped-100 refusal, body-hashed --id, multi-key dismiss, empty-key rejection, and monotonic done", () => {
+    const e = env();
+    // --help succeeds even when state file is corrupt
+    mkdirSync(dirname(statePath(e)), { recursive: true });
+    writeFileSync(statePath(e), "{not-valid-json");
+    expect(call(["--help"], { env: e }).code).toBe(0);
+
+    // --pages-file MCP-only mode filters by since and sorts ascending by (updated_at, slug)
+    const e2 = env();
+    const pagesFile = join(e2.GSKILLS_HOME, "pages.json");
+    writeFileSync(pagesFile, JSON.stringify([
+      { slug: "slack/C1/2026-03-01", title: "#old", updated_at: "2026-03-01T10:00:00.000Z" },
+      { slug: "slack/C1/2026-03-10", title: "#ops-late", updated_at: "2026-03-10T12:00:00.000Z" },
+      { slug: "slack/C1/2026-03-09", title: "#ops-early", updated_at: "2026-03-09T18:00:00.000Z" },
+    ]));
+    const pRes = call(["pages", "--pages-file", pagesFile], { env: e2 });
+    expect(pRes.code).toBe(0);
+    const pJson = JSON.parse(pRes.out[0]);
+    expect(pJson.pages.map((p) => p.slug)).toEqual(["slack/C1/2026-03-09", "slack/C1/2026-03-10"]);
+    expect(pJson.pages[1].updated_at).toBe("2026-03-10T12:00:00.000Z");
+
+    // Capped-100 pages missing updated_at on last row fails closed (exit 1)
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ slug: "slack/C1/2026-03-" + String(i + 1).padStart(2, "0"), title: "#ops" }));
+    const capRes = call(["pages"], { env: e2, run: () => ({ code: 0, out: JSON.stringify(hundred) }) });
+    expect(capRes.code).toBe(1);
+    expect(JSON.parse(capRes.out[0]).ok).toBe(false);
+
+    // Empty / punctuation-only key text exits 2
+    expect(call(["key", "C1", "!!!   "], { env: e2 }).code).toBe(2);
+
+    // --id combined with --file hashes body too so same-minute messages differ
+    const f1 = join(e2.GSKILLS_HOME, "m1.txt");
+    const f2 = join(e2.GSKILLS_HOME, "m2.txt");
+    writeFileSync(f1, "First urgent message");
+    writeFileSync(f2, "Second distinct message");
+    const kA = call(["key", "C1", "--id", "1710000001.000100", "--file", f1], { env: e2 }).out[0];
+    const kB = call(["key", "C1", "--id", "1710000001.000100", "--file", f2], { env: e2 }).out[0];
+    expect(kA).not.toBe(kB);
+
+    // Multi-key dismiss works and missing --why value exits 2
+    expect(call(["dismiss", kA, kB, "--why"], { env: e2 }).code).toBe(2);
+    expect(call(["dismiss", kA, kB, "--why", "handled"], { env: e2 }).code).toBe(0);
+    expect(JSON.parse(call(["check", kA, kB], { env: e2 }).out[0])).toEqual({ [kA]: true, [kB]: true });
+
+    // done is monotonic and rejects backwards cursor
+    expect(call(["done", "--until", "2026-03-10T13:00:00.000Z"], { env: e2 }).code).toBe(0);
+    expect(call(["done", "--until", "2026-03-10T12:00:00.000Z"], { env: e2 }).code).toBe(2);
+  });
+});

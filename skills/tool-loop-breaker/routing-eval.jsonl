@@ -1,5 +1,6 @@
-// Routing eval fixtures for skills/tool-loop-breaker. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"you ran the same command twice and got the same error, stop retrying","expected_skill":"tool-loop-breaker"}
-{"intent":"stop retrying the same command and show me the exact argument you sent","expected_skill":"tool-loop-breaker"}
-{"intent":"it failed again the same way, what did the tool actually receive","expected_skill":"tool-loop-breaker"}
-{"intent":"you're stuck in a loop on this file write, break out of it","expected_skill":"tool-loop-breaker"}
+{"intent":"your tool call failed twice in a retry loop with the same error","expected_skill":"tool-loop-breaker"}
+{"intent":"it failed again the same way, stop retrying the same failing command","expected_skill":"tool-loop-breaker"}
+{"intent":"you're stuck in a retry loop, break out of this tool retry loop","expected_skill":"tool-loop-breaker"}
+{"intent":"stop retrying the same failing tool call and inspect raw bytes","expected_skill":"tool-loop-breaker"}
+{"intent":"the shell command returned empty output and stdout was truncated","expected_skill":"exec-output-discipline"}
+{"intent":"what is the freezing point of water in Celsius","expected_skill":null}

@@ -5,27 +5,22 @@ description: |
   Prepare the user for a meeting with people outside their circle: an
   interview they are giving or running, a podcast, panel or fireside, a
   partner, customer or investor call, a dinner. Reads what the brain already
-  holds, fills gaps from public sources, and writes a crux-first brief: who
-  each person is, why they matter now, what to ask, what to land, and how a
-  host is likely to steer the conversation.
+  holds, fills gaps from professional public sources, lints a crux-first brief
+  with dated numbers, and asks before saving a private prep page.
 triggers:
-  - "interview prep"
-  - "meeting prep brief"
-  - "prep me for my podcast"
-  - "prep me for the panel"
-  - "how will the host steer me"
-  - "dinner prep"
-  - "who is at my table"
+  - "prep me for my interview with"
+  - "prep me for my call with"
+  - "investor call prep brief"
+  - "customer call prep brief"
+  - "prep brief for my dinner guests"
+  - "meeting prep brief for my call"
 tools:
   - exec
+  - web_search
   - search
   - query
   - get_page
   - put_page
-  - edit_page
-  - append_page
-  - web_search
-  - web_fetch
 mutating: true
 proactive: on-request
 audience: owner
@@ -42,142 +37,120 @@ credentials:
     env_fallback: null
 ---
 
-# Interview and meeting prep
+# Interview prep
 
-A good prep brief is a judgment, not a biography. It tells the user, in the
-first line, who this is, why they are meeting now, and the one thing to do or
-find out. Everything else supports that line.
+A great prep brief fits on one screen, answers *why this person matters today*,
+and hands the user specific questions to ask—never a Wikipedia dump or undated
+numbers.
 
-Use it when the user names an upcoming meeting, interview, podcast, panel or
-event, or forwards an invite. If the user has connected their calendar to the
-agent (for example through GBrain's Google integration with their own
-credentials), you may notice an upcoming meeting with outside people and offer
-to prep it.
+## Boundaries with sibling skills
 
-## Where it stops
+- Use `interview-prep` for **general meeting, call, customer, investor,
+  dinner, or guest preparation**.
+- Hand off **hosting an on-stage fireside, panel, or show as moderator** to
+  `stage-interview-prep`.
+- Do not load this skill for coding/job-interview practice, bare guest-list
+  lookups (`query`), quick since-last-visit summaries (`catch-up`), or
+  post-meeting transcript audits (`meeting-gold-standard`).
 
-- Research only what people publish about their work: their own site, posts,
-  talks, papers, company pages, news coverage, and what the user's own notes,
-  mail and calendar already hold. Work only from what people publish under their own
-  name. Do not buy data about people from data vendors, and do not dig into
-  anyone's private life.
-- Never contact anyone. Requests for pre-reads, intros or logistics are drafts
-  for the user to send.
-- Offer a private prep entry for the user's own calendar as a draft (title,
-  time, notes) they can add. The calendar connector the README sets up is
-  read-only, so write the entry yourself only when they asked for it and a
-  calendar tool that can write is connected.
+## Prerequisites and availability
 
-## 1. Gather
+- **Node 20.11+ (or Bun):** `<this skill's folder>/scripts/brief-lint.mjs` is
+  self-contained and runs from any working directory.
+- **Linked GBrain install:** this skill is marked `brain_mode: required` in
+  `brain-modes.json` (it reads private brain notes via `search`/`query`/`get_page`
+  and can save private `prep/` pages via `put_page`). If GBrain tools are
+  unavailable in a session, draft and lint from public professional sources
+  only and keep the brief in chat.
 
-1. **The meeting.** Title, time, place or link, who invited whom, the stated
-   purpose. If the invite and the email thread disagree about what the meeting
-   is, trust the thread and say so in the crux.
-2. **The brain first.** `gbrain search` and `gbrain get` for each person and
-   company: past meetings, promises made in either direction, open loops, who
-   introduced them. Note what the user has already said or promised.
-3. **Public sources for the gaps.** Current role and what they shipped, recent
-   talks, posts and interviews, company news with dates. Keep the URL for
-   every fact.
-4. **Who is in the room.** For a dinner, panel or event, everyone the user sits
-   with or meets one-to-one is mandatory; add the five or so other attendees
-   most worth meeting.
+## Step 0 — Audience, privacy, and anti-profiling gate (BEFORE any lookup)
 
-## 2. One brain page per person the user will meet
+- **Owner-only for private history:** read private GBrain notes/emails and
+  include `HISTORY` / `WATCH` sections **only** in a verified owner-only
+  session. In any shared or group conversation, refuse reading private GBrain
+  history and offer either a public-sources-only brief or a private handoff.
+- **Never leak private brain context into `web_search`:** search queries sent
+  to public search engines may contain ONLY the person's public name, company,
+  or public role—never private deal terms, internal email details, or brain
+  notes.
+- **Anti-profiling rule for private individuals:** for dinner guests, customers,
+  or private individuals, use only what the owner's brain already holds plus
+  professional public facts (bio, company site, public talks/articles). Never
+  scrape people-search sites, data brokers, or private personal life (home
+  address, family, health, personal contacts).
 
-For a new person, create `people/<slug>` with `put_page`. For an existing
-page, read it first and add or update only these two sections with
-`edit_page` or `append_page`; never replace the whole page. Each section is
-about 500 characters:
+## Step 1 — Gather context
 
-- **Why they matter to you:** built on two or three hard facts (numbers, named
-  products, firsts), then one sentence on why that matters to the user now.
-- **What to ask:** two or three questions, each tied to a fact above, written
-  to draw out something the user does not already know. Do not presuppose the
-  answer ("Have you stopped a pilot? What blocked it?", not "Which pilot did
-  you kill?").
+1. **Brain first (owner-only sessions):** `search` / `query` / `get_page` for
+   prior emails, meetings, deals, and person/company pages.
+2. **Public professional gaps:** use `web_search` with public-only query terms
+   to get recent news, launches, talks, or metrics.
+3. **Date every metric:** every dollar amount, percentage, user/subscriber/
+   customer/headcount/employee count, multiplier (`10x`), or ranking (`#1`,
+   `ranked #3`) MUST carry a concrete date in the **same sentence or clause**
+   (e.g. `$12M ARR (Q3 2025)`, `500 employees (Dec 2025)`). Never use vague
+   dates like `as of now` or fake slash dates like `24/7/365`.
 
-Facts about someone else (a co-founder, an employer) need their own source.
-Keep a source's own words for what a company does. Commercial angles are
-hypotheses until a source says otherwise. When two dated notes disagree,
-prefer the newer one if its source is as good, and say which you used. Saving
-to the brain can cost money. GBrain's fact extraction is on by default: when
-GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set
-up), each page you write or change can start a paid model call that reads the
-new text. `gbrain config set facts.extraction_enabled false` turns it off for
-the whole brain. So before the first save in a session, tell the user that and
-ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a
-page that already exists, append to it (`append_page`) instead of replacing
-it, unless this skill says otherwise.
+## Step 2 — Draft the brief in the exact schema
 
-Person pages hold only professional, sourced facts. Promises, relationship
-history, logistics and anything learned in confidence go on the prep page, not
-the person page.
+Start line 1 with `CRUX:` (three filled parts separated by `·`). Required
+sections (write `none` if nothing applies): `CRUX`, `ASK`, `DO`, `WHEN`,
+`PEOPLE`, `NOW`, `QUESTIONS`, `TAKE`. Optional sections: `HISTORY`, `WATCH`,
+`LINKS`.
 
-## 3. The brief
+- Every `PEOPLE` entry (unless `none`) MUST be a `-` bullet with `→` (or `->`)
+  followed by a concrete question ending in `?`.
+- Every `QUESTIONS` entry (unless `none`) MUST be a numbered question ending
+  in `?`.
 
-Save the long version to the brain (`prep/<date>-<slug>`) and give the user
-the short version. Give saved prep briefs canonical frontmatter `type: analysis`,
-`subtype: prep`, and link expected guests with ordinary wikilinks
-(`[[people/alice-example]]`) in `PEOPLE:` — do not use `type: meeting` or an
-`attendees:` roster on a pre-meeting brief, because attendance is recorded only
-after the meeting actually happens (Section 5 below). When the brief holds anything shared in confidence, private
-logistics or promises, write `visibility: private` in the prep page's
-frontmatter, following GBrain's page-privacy convention, so only the user's own
-agents can read it. Never send the brief to anyone else; sharing it is the
-user's call.
+## Step 3 — Run the mandatory lint gate (`brief-lint.mjs`)
 
-```text
-CRUX: <who> · <why now> · <the one thing to do, decide or probe>
-ASK: "<their ask, quoted>" (source, date)   or   ASK: none stated (inferred: ...)
-DO: <one or two concrete moves>
-WHEN: <day, time, timezone> · <place or link> · <others present> · <how it was booked>
-PEOPLE:
-- <Name>, <role>: <why, one hard fact> → <the question to ask>
-NOW: <dated facts: metrics with as-of dates, recent launch, last interaction>
-HISTORY: <prior meetings, promises in either direction, dated>
-QUESTIONS:
-1. <tied to a fact above>
-WATCH: <open loops, sensitivities, unverified claims, things not to repeat>
-TAKE: <one or two sentences: your read, and the one thing to probe>
-LINKS: <brain pages, long brief, sources>
-```
+Do not present the brief until `brief-lint.mjs` exits `0` with `"ok": true`.
+Exit codes: `0` pass (or `--help`), `1` lint defects (fix and re-run), `2`
+usage error, `3` unreadable file.
 
-By meeting type, add to the long brief and compress into a line or two above:
-
-- **Hiring interview (the user is hiring):** career arc with what they shipped,
-  signals worth probing, the role's scope.
-- **Interview the user is giving, podcast, panel:** audience, format and
-  length, the host's angle, the two points the user must land, and the host's
-  usual moves (below).
-- **Partner, customer, investor:** what they want, what the user wants, and the
-  decision the user is being asked to make.
-
-## 4. How a host steers (podcasts, interviews, panels)
-
-From two to four of the host's recent public interviews (transcripts, show
-notes, or the user's own recordings), name their recurring moves: the opener
-they always use, the follow-up that pins a guest down, the topic they steer
-toward, the gotcha format. For each, give a one-line counter the user can use.
-Cite the episode for each move.
-
-## 5. Check before handing it over
+**POSIX (bash / zsh / sh):**
 
 ```bash
-node skills/interview-prep/scripts/brief-lint.mjs prep-brief.txt
+node "<this skill's folder>/scripts/brief-lint.mjs" --stdin <<'BRIEF_EOF'
+CRUX: Alex Example, host of a weekly tech show · booked for the AI tooling episode · land the two product points
+...
+BRIEF_EOF
 ```
 
-The lint fails when the first line is not a crux with three filled parts, a
-required section is empty (write `none` when there truly is nothing), a person
-in PEOPLE has no question, or a number has no date. It reports section and line
-numbers, not the brief's text. Fix and re-run. Mark
-anything you could not confirm `(unverified)`, and put anything learned in
-confidence under WATCH with "don't cite".
+**Windows PowerShell:**
 
-## After the meeting
+```powershell
+@'
+CRUX: Alex Example, host of a weekly tech show · booked for the AI tooling episode · land the two product points
+...
+'@ | node "<this skill's folder>/scripts/brief-lint.mjs" --stdin
+```
 
-Offer to log what happened: a meeting page (`type: meeting` with `attendees:`
-YAML wikilinks `- "[[people/alice-example]]"` and link-only `## Attendees`
-bullets or an inline `**Attendees:**` line, never trailing roles on the link
-line) plus decisions, promises made by each side with dates, and follow-ups on
-each person's brain page.
+Or pass a saved file path directly in any shell:
+`node "<this skill's folder>/scripts/brief-lint.mjs" "<brief.txt>"`.
+
+## Step 4 — Present and optionally save a private prep page
+
+1. Present the linted brief in owner-only chat (or public-only version in a
+   shared chat).
+2. Offer to save to `prep/<YYYY-MM-DD>-<slug>` via `put_page` — **ask once
+   before saving** and save only on explicit yes. Disclose when asking that
+   saving to GBrain can run paid fact extraction when a chat-model key is
+   configured (`gbrain config set facts.extraction_enabled false` disables it
+   globally).
+3. When saving, use canonical `gbrain-base-v2` frontmatter (`type: analysis`
+   with `subtype: prep`) and ordinary body wikilinks:
+
+```yaml
+---
+type: analysis
+subtype: prep
+visibility: private
+date: 2026-04-12
+---
+```
+
+Link people in the body as `[[people/<slug>]]`. Immediately read the saved page
+back with `get_page` to verify `visibility: private`; if private storage cannot
+be confirmed, keep the brief in owner-only chat instead of writing.
