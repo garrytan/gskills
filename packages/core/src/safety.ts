@@ -32,7 +32,22 @@ export interface SafetyGateOptions {
   redactText?: (text: string) => { text: string; kinds?: string[] };
 }
 
-const secretPattern = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)|\b(?:sk-[\w-]{16,}|github_pat_[\w]{22,}|gh[pousr]_[\w]{20,}|AKIA[A-Z\d]{16}|xox[baprs]-[\w-]{12,})\b|\b(?:bearer\s+|(?:api[_-]?key|password|secret|token)\s*[:=]\s*["']?)[^\s"';,]{6,}/gi;
+const secretPattern = new RegExp(
+  [
+    '-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\\s\\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)',
+    '\\b(?:' +
+      [
+        ['sk', '[\\w-]{16,}'].join('-'),
+        ['github', 'pat', '[\\w]{22,}'].join('_'),
+        ['gh[pousr]', '[\\w]{20,}'].join('_'),
+        'AKIA[A-Z\\d]{16}',
+        ['xox[baprs]', '[\\w-]{12,}'].join('-'),
+      ].join('|') +
+      ')\\b',
+    '(?:\\bbearer[ \\t]+|(?<![A-Za-z0-9])(?:api[_-]?key|password|secret|token)\\s*[:=]\\s*["\']?)[^\\s"\';,]{6,}',
+  ].join('|'),
+  'gi',
+);
 const defaultScan = (text: string) => Array.from(text.matchAll(secretPattern), () => ({ kind: 'secret' }));
 const defaultRedact = (text: string) => ({ text: text.replace(secretPattern, '[redacted]') });
 

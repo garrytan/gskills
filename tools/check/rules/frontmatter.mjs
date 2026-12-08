@@ -3,9 +3,11 @@ import { join, delimiter } from "node:path";
 import { spawnSync } from "node:child_process";
 import { finding, parseFrontmatter, skillDirs } from "../lib.mjs";
 import { SHARED } from "../../../lib/install/gbrain.mjs";
+import { lockedUpstreamSkills } from "./page-types.mjs";
+import { looksLikeSecret, looksLikeSecretScope, parseCredentialRequirements } from "../../../lib/core/credentials.js";
 
 export const id = "frontmatter";
-export const description = "every skill has a SKILL.md whose frontmatter parses, names its folder, describes itself, marks every session-start skill audience: owner, and passes GBrain's own frontmatter validator";
+export const description = "every skill has a SKILL.md whose frontmatter parses, names its folder, describes itself, declares mutating (for unlocked gskills-owned skills), validates credentials, marks every session-start skill audience: owner, and passes GBrain's own frontmatter validator";
 
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const ENV = /^[A-Z][A-Z0-9_]*$/;
@@ -18,8 +20,18 @@ export function findGbrain(options) {
   return null;
 }
 
+function scanObjectForSecrets(value, inScopes = false) {
+  if (typeof value === "string") return inScopes ? looksLikeSecretScope(value) : looksLikeSecret(value);
+  if (Array.isArray(value)) return value.some((v) => scanObjectForSecrets(v, inScopes));
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(([k, v]) => looksLikeSecret(k) || scanObjectForSecrets(v, k === "scopes"));
+  }
+  return false;
+}
+
 export function run(ctx) {
   const out = [];
+  const locked = lockedUpstreamSkills(ctx);
   const skillsRoot = join(ctx.root, "skills");
   if (existsSync(skillsRoot)) {
     for (const e of readdirSync(skillsRoot)) {
@@ -42,14 +54,31 @@ export function run(ctx) {
       if (data.name !== dir) out.push(finding(id, rel, at("name"), "name " + JSON.stringify(data.name) + " does not match its folder " + JSON.stringify(dir)));
     }
     if (typeof data.description !== "string" || data.description.trim().length < 20) out.push(finding(id, rel, at("description"), "frontmatter needs a description of at least 20 characters"));
-    else if (data.description.length > 1024) out.push(finding(id, rel, at("description"), "description is longer than 1024 characters"));
+    else if (data.description.trim().length > 1024) out.push(finding(id, rel, at("description"), "description is " + data.description.trim().length + " characters (maximum 1024)"));
     if ("triggers" in data) {
-      if (!Array.isArray(data.triggers) || !data.triggers.length || data.triggers.some((t) => typeof t !== "string" || !t.trim())) out.push(finding(id, rel, at("triggers"), "triggers must be a non-empty list of phrases"));
+      if (!Array.isArray(data.triggers) || data.triggers.length === 0 || data.triggers.some((t) => typeof t !== "string" || !t.trim())) out.push(finding(id, rel, at("triggers"), "triggers must be a non-empty list of non-empty strings"));
       else if (new Set(data.triggers.map((t) => t.toLowerCase())).size !== data.triggers.length) out.push(finding(id, rel, at("triggers"), "triggers has duplicates"));
+    }
+    if (!locked.has(dir)) {
+      if (!("mutating" in data) || typeof data.mutating !== "boolean") {
+        out.push(finding(id, rel, at("mutating"), "frontmatter needs a boolean mutating field"));
+      }
+    } else if ("mutating" in data && typeof data.mutating !== "boolean") {
+      out.push(finding(id, rel, at("mutating"), "mutating must be a boolean"));
     }
     if (data.proactive === "session-start" && data.audience !== "owner") out.push(finding(id, rel, at("proactive"), "a session-start skill reads the owner's own data, so it needs audience: owner"));
     if ("audience" in data && data.audience !== "owner") out.push(finding(id, rel, at("audience"), "audience must be owner when it is set"));
-    if ("env" in data && data.env !== null && (!Array.isArray(data.env) || data.env.some((v) => !ENV.test(v)))) out.push(finding(id, rel, at("env"), "env must be a list of environment variable names in upper case"));
+    if ("env" in data && data.env !== null && (!Array.isArray(data.env) || data.env.some((v) => typeof v !== "string" || !ENV.test(v)))) out.push(finding(id, rel, at("env"), "env must be a list of environment variable names in upper case"));
+    if ("credentials" in data && data.credentials !== null) {
+      if (scanObjectForSecrets(data.credentials)) {
+        out.push(finding(id, rel, at("credentials"), "credentials must never contain secret-like literal values"));
+      }
+      const { problems } = parseCredentialRequirements(data.credentials, {
+        skillEnv: Array.isArray(data.env) ? data.env.filter((v) => typeof v === "string") : [],
+        strict: true,
+      });
+      for (const p of problems) out.push(finding(id, rel, at("credentials"), p));
+    }
   }
   const gbrain = findGbrain(ctx.options);
   if (!gbrain) {

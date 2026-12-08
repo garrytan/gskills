@@ -26,6 +26,16 @@ env:
   - BROWSER_USE_API_KEY
   - GSKILLS_BROWSER
   - GSKILLS_HOME
+credentials:
+  - provider: browser_use
+    kind: api_key
+    scopes:
+      - browser:run
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: BROWSER_USE_API_KEY
 ---
 
 # Browser tasks, lightest tool first

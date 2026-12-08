@@ -29,6 +29,17 @@ tools:
 mutating: true
 proactive: on-request
 audience: owner
+credentials:
+  - provider: google
+    kind: oauth2
+    scopes:
+      - gmail:readonly
+      - calendar:readonly
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Interview and meeting prep

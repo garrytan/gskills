@@ -19,10 +19,13 @@ export type ResolverErrorCode =
   | 'skill_resolver_internal'
   | 'skill_catalog_unknown'
   | 'skill_resolve_no_input'
-  | 'skill_resolve_invalid_input';
+  | 'skill_resolve_invalid_input'
+  | 'credential_invalid_requirement'
+  | 'credential_backend_unavailable'
+  | 'credential_provider_error';
 
 /** Caller mistakes: the CLI exits 2 with the agent-protocol refusal. */
-export const USAGE_CODES: ReadonlySet<ResolverErrorCode> = new Set(['skill_catalog_unknown', 'skill_resolve_no_input', 'skill_resolve_invalid_input', 'skill_source_invalid']);
+export const USAGE_CODES: ReadonlySet<ResolverErrorCode> = new Set(['skill_catalog_unknown', 'skill_resolve_no_input', 'skill_resolve_invalid_input', 'skill_source_invalid', 'credential_invalid_requirement']);
 
 export interface ResolverFix {
   /** What to do, one sentence. */

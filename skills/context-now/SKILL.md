@@ -21,6 +21,16 @@ mutating: false
 proactive: always-on
 pin-line: Before saying anything about the time, the date or what is next, read the clock and the calendar.
 audience: owner
+credentials:
+  - provider: google
+    kind: oauth2
+    scopes:
+      - calendar:readonly
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Read the clock first

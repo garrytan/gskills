@@ -65,6 +65,18 @@ test("a missing env file is reported, not thrown", () => {
   expect(loadEnvFile(join(tmpdir(), "no-such-gskills-env-file"), { env: {} }).found).toBe(false);
 });
 
+test("requireEnv names the skill and active backend without shell-history export traps", () => {
+  let err;
+  try { requireEnv("EXA_API_KEY", { env: {}, skill: "exa", backend: "env" }); } catch (e) { err = e; }
+  expect(err).toBeInstanceOf(MissingEnvError);
+  expect(err.skill).toBe("exa");
+  expect(err.backend).toBe("env");
+  expect(err.message).toContain("exa");
+  expect(err.message).toContain("EXA_API_KEY");
+  expect(err.message).toContain("backend: env");
+  expect(err.message).not.toMatch(/export\s+EXA_API_KEY=/);
+});
+
 test("the loader never prints a value", () => {
   const env = { DEMO_KEY: VALUE };
   quiet(() => {

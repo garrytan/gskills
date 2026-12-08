@@ -1,48 +1,48 @@
 [
   {
-    "id": "B:SKILL:0023",
+    "id": "B:SKILL:0033",
     "file": "SKILL.md",
     "text": "Most combinations of two ideas are a Venn diagram: \"A and B both say hardship makes you stronger\". This skill aims for the rare combination that says something neither source says, and that only lands because of something the user has actually seen. It leans on GBrain's own gbrain brainstorm and gbrain lsd commands for retrieval and judging, and adds a strict quality gate on top.",
     "text_sha256": "edbe88e523416c75ff0a5967a1cd858d27d04b79f461b75f649ad79aafbfc64e"
   },
   {
-    "id": "B:SKILL:0028",
+    "id": "B:SKILL:0038",
     "file": "SKILL.md",
     "text": "The user's own experience: their originals, reflections, project retrospectives, meeting notes and journal pages. Only the user's own material: never another person's private notes or voice.",
     "text_sha256": "1ee097b46fdb9a265487aec1082823f632937783298351f7dd3e543bb337f58c"
   },
   {
-    "id": "B:SKILL:0037",
+    "id": "B:SKILL:0047",
     "file": "SKILL.md",
     "text": "brainstorm stays close to the question and cites heavily (far-bank default 6, saves to wiki/ideas/<date>-brainstorm-<slug>.md unless --no-save is passed); lsd (Lateral Synaptic Drift) reaches for distant and forgotten pages (far-bank default 12, close-set 2, stale-bias, inverted judge that rejects overly obvious ideas and requires inverting an implicit axiom) and is ephemeral by default — pass --save only if you want GBrain to persist wiki/ideas/<date>-lsd-<slug>.md. Both send the question and the matched pages to the model GBrain is configured with, and each run is a paid call. So ask before every run: say which command, what it sends and to which model, the rough cost per run that gbrain brainstorm --help or gbrain lsd --help gives, and the --max-usd cap you will pass (1 suits most runs; default is 5, legacy spelling --max-cost), and run it only on a yes. A standing yes the user already gave for this kind of run, with its cap, counts as asking; anything above that cap needs a new yes. Pass --yes only after the user approves the run. Other verified options: --limit N, --max-far-set N (default 50), --strict-budget (abort past 5x estimate), --judge-model MODEL, and --list-runs / --resume RUN_ID to resume an interrupted run. Run the gate below over what they return. The full path below makes no paid call of its own.",
     "text_sha256": "e9cf9470792b55f0e6a9068ac2a45b195c0b58f0744f063ce5aa1fb40ee9a7bf"
   },
   {
-    "id": "B:SKILL:0042",
+    "id": "B:SKILL:0052",
     "file": "SKILL.md",
     "text": "Generate ten or more candidates. For each: \"What does this combination say that none of the sources says alone? What mechanism does it reveal?\"",
     "text_sha256": "5857948b7e31db30549ee30cdcc07d2e0a272f0ae65a2004248584023c6d397f"
   },
   {
-    "id": "B:SKILL:0049",
+    "id": "B:SKILL:0059",
     "file": "SKILL.md",
     "text": "Pass. A survivor must pass all four:",
     "text_sha256": "8483c9112fb6100694ce87acfecc9a078f854861dc082121203e92476ea66afd"
   },
   {
-    "id": "B:SKILL:0054",
+    "id": "B:SKILL:0064",
     "file": "SKILL.md",
     "text": "Write up each survivor (usually 2 to 4 of 10 or more): the insight in plain words, one line on the mechanism, and the source pages.",
     "text_sha256": "a13a7a1b0214159246ce13020e84159cea303ef152de0937668576ca347a8433"
   },
   {
-    "id": "B:SKILL:0060",
+    "id": "B:SKILL:0070",
     "file": "SKILL.md",
     "text": "Passed: \"When a customer's current alternative is nothing at all, the usual adoption playbook stops applying. They don't need references or a finished product; they need it to work at all. In a market where the bar is zero, ship before you polish.\" Mechanism: acute pain makes cautious buyers act like early adopters. Sources: two concept pages and one project retrospective.",
     "text_sha256": "4ac94b956a852984c3aa85d179588ca20304c823502eeb23f38d0443bef75d3f"
   },
   {
-    "id": "B:SKILL:0064",
+    "id": "B:SKILL:0074",
     "file": "SKILL.md",
     "text": "Save each survivor as ideas/<slug>.md with type: concept, subtype: idea, origin: brainstorm-lsd and links to its source pages, and add a back-link from each source page. Commit through GBrain's usual path. Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise. Turning an insight into a post or a message is a separate step the user starts; this skill never publishes anything.",
     "text_sha256": "84eb8188f08d3be9fe15c01c823e1cd648fe3b9f7ca2c18323994cbf435a16f5"

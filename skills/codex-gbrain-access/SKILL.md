@@ -20,6 +20,15 @@ tools:
   - read
 mutating: true
 proactive: on-request
+credentials:
+  - provider: gbrain_remote
+    kind: bearer
+    scopes:
+      - mcp:scoped
+    mutating: true
+    offline_capable: false
+    via: direct
+    env_fallback: GBRAIN_REMOTE_TOKEN
 ---
 
 # Connect Codex to a remote GBrain

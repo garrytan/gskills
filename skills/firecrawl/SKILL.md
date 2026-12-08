@@ -22,6 +22,15 @@ mutating: false
 proactive: on-request
 env:
   - FIRECRAWL_API_KEY
+credentials:
+  - provider: firecrawl
+    kind: api_key
+    scopes:
+      - scrape:read
+    mutating: false
+    offline_capable: true
+    via: direct
+    env_fallback: FIRECRAWL_API_KEY
 ---
 
 # Firecrawl: pages to clean Markdown
