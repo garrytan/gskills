@@ -493,6 +493,7 @@ function expandSinglePrimary(
   opts: ExpandComposeOptions,
   loadedBodyIds: ReadonlySet<string>,
   turnBodyTokensUsed: number,
+  boundRecordById: ReadonlyMap<string, string>,
 ): SingleGroupExpansion {
   const { loaded, config, harness, others, excluded, hidden, preloaded, namesOnly, depLast, check } = opts;
   const rootCatalog = loaded[cand.c]!;
@@ -505,6 +506,7 @@ function expandSinglePrimary(
     summary: rootMeta.summary,
     ...(rootMeta.path ? { path: rootMeta.path } : {}),
     namesOnly: rootNamesOnly,
+    recordKey: `${cand.c}:${cand.doc}`,
   };
 
   if (!rootMeta.cmp?.length) {
@@ -653,6 +655,16 @@ function expandSinglePrimary(
             detail: `downgraded cross-source edge (${restrictingProv} -> ${vTrust.provider}) from required to optional`,
           });
         }
+      }
+
+      // Guard against same-ID cross-catalog record collision: if another catalog/doc record with
+      // the exact same skill ID is already selected in this turn, fail safe as compose_ambiguous
+      // rather than silently merging required_by onto an unrelated or untrusted record.
+      const targetRecKey = `${target.c}:${target.doc}`;
+      const existingBoundRec = boundRecordById.get(vId);
+      if (existingBoundRec && existingBoundRec !== targetRecKey) {
+        unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_ambiguous' });
+        continue;
       }
 
       const isPreloaded = Boolean(preloaded?.has(vId));
@@ -995,6 +1007,7 @@ function expandSinglePrimary(
       ...(cm.sections && !childNamesOnly ? { sections: cm.sections } : {}),
       ...(cm.role && !childNamesOnly ? { role: cm.role } : {}),
       ...(compactDep ? { compactDep: true } : {}),
+      recordKey: `${cm.c}:${cm.doc}`,
     };
   };
 
@@ -1040,6 +1053,11 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
   const childMetaById = new Map<string, ExpandedChildMeta>();
   const legacyChildren: { c: number; parent: string }[] = [];
   const loadedBodyIds = new Set<string>();
+  const boundRecordById = new Map<string, string>();
+  for (const cand of opts.picked) {
+    const m = opts.loaded[cand.c]!.ix.meta(cand.doc);
+    if (!boundRecordById.has(m.id)) boundRecordById.set(m.id, `${cand.c}:${cand.doc}`);
+  }
   let bodyTokensEstimated = 0;
   let hadComposeActivity = false;
   let timedOut = false;
@@ -1056,7 +1074,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
       continue;
     }
     try {
-      const res = expandSinglePrimary(cand, opts, loadedBodyIds, bodyTokensEstimated);
+      const res = expandSinglePrimary(cand, opts, loadedBodyIds, bodyTokensEstimated, boundRecordById);
       if (res.hadActivity) hadComposeActivity = true;
       if (res.group) groups.push(res.group);
       groupReports.push(res.report);
@@ -1065,6 +1083,7 @@ export function expandComposedSkills(opts: ExpandComposeOptions): ExpandComposeR
       for (const id of res.admittedBodyIds) loadedBodyIds.add(id);
       bodyTokensEstimated += res.bodyTokensDelta;
       for (const cm of res.children) {
+        if (!boundRecordById.has(cm.meta.id)) boundRecordById.set(cm.meta.id, `${cm.c}:${cm.doc}`);
         const existing = childMetaById.get(cm.meta.id);
         if (!existing) {
           childMetaById.set(cm.meta.id, { ...cm, composedFor: [...cm.composedFor], ...(cm.sections ? { sections: [...cm.sections] } : {}) });
@@ -1302,6 +1321,7 @@ export async function resolveClaudeSkillActivation(
       harness: 'claude-code',
       others,
       excluded: new Set(),
+      preloaded: alreadyActivated,
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,
       beforeExpandPrimary: opts.beforeExpand,

@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { readBounded, readHead, writeFileDurable } from './fsutil.js';
+import { parseComposes, type SkillCompose } from './composes-schema.js';
 import { catalogFile, skillIndexRoot, validCatalogName } from './paths.js';
 import type { HostRuntimeData } from '../host.js';
 import type { BuildReceipt } from './build.js';
@@ -87,50 +88,24 @@ export function dirFingerprintSlice(home: string, name: string, cursor: number, 
   } catch { return { changed: true, next: 0 }; }
 }
 
-function cleanHashText(s: string): string {
-  return s.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function canonicalizeComposesForHash(raw: unknown): unknown {
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  const out: { skill: string; mode: string; sections?: string[]; role?: string }[] = [];
-  for (const item of raw) {
-    if (typeof item === 'string') {
-      const skill = item.trim();
-      if (skill) out.push({ skill, mode: 'required' });
-    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-      const o = item as Record<string, unknown>;
-      const skill = typeof o.skill === 'string' ? o.skill.trim() : '';
-      if (!skill) continue;
-      const mode = o.mode === 'optional' ? 'optional' : 'required';
-      const entry: { skill: string; mode: string; sections?: string[]; role?: string } = { skill, mode };
-      if (Array.isArray(o.sections) && o.sections.length > 0) {
-        const seen = new Set<string>();
-        const secs: string[] = [];
-        for (const x of o.sections) {
-          if (typeof x !== 'string') continue;
-          const cleaned = cleanHashText(x);
-          if (cleaned && !seen.has(cleaned)) {
-            seen.add(cleaned);
-            secs.push(cleaned);
-          }
-        }
-        if (secs.length > 0) entry.sections = secs;
-      }
-      if (typeof o.role === 'string') {
-        const role = cleanHashText(o.role);
-        if (role) entry.role = role;
-      }
-      out.push(entry);
+export function bundledContentHash(skills: readonly SkillRecord[]): string {
+  const validSkills: SkillRecord[] = [];
+  const normalized: (SkillCompose[] | null)[] = [];
+  for (const s of skills) {
+    const raw = s as SkillRecord & { composesProblems?: string[] };
+    if (Array.isArray(raw.composesProblems) && raw.composesProblems.length > 0) continue;
+    if (Object.hasOwn(s, 'composes') && s.composes !== undefined) {
+      const parsed = parseComposes(s.composes);
+      if (parsed.problems.length > 0) continue;
+      validSkills.push(s);
+      normalized.push(parsed.composes.length > 0 ? parsed.composes : null);
+    } else {
+      validSkills.push(s);
+      normalized.push(null);
     }
   }
-  return out.length > 0 ? out : null;
-}
-
-export function bundledContentHash(skills: readonly SkillRecord[]): string {
-  const normalized = skills.map(s => canonicalizeComposesForHash(s.composes));
   const hasComposes = normalized.some(c => c !== null);
-  const rows = skills.map((s, idx) => [s.name, createHash('sha256').update(JSON.stringify([
+  const rows = validSkills.map((s, idx) => [s.name, createHash('sha256').update(JSON.stringify([
     s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing,
     ...(hasComposes ? [normalized[idx], s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : []),
   ])).digest('hex')]);

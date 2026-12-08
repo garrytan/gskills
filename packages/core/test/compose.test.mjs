@@ -25,7 +25,7 @@ import { catalogSkills, renderPinnedBlock } from '@gskills/core/resolver/pinned-
 import { parseSkillDoc } from '@gskills/core/resolver/frontmatter';
 import { claudeSkillActivation, recordClaudeActivation } from '@gskills/core/hooks';
 import { ResolverError } from '../dist/resolver/errors.js';
-import { estimateTokens } from '../dist/resolver/block.js';
+import { estimateTokens, renderBlockGroups } from '../dist/resolver/block.js';
 import { commitSession, loadSession, sessionKey } from '../dist/resolver/session.js';
 import { warmDeadlineMs } from '../dist/resolver/limits.js';
 import { runtime, skills as baselineSkills } from './runtime.mjs';
@@ -1909,4 +1909,127 @@ test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace pr
   assert.equal(legDormRun.status, 0);
   assert.equal(legDormRun.stdout.trim(), '');
   assert.ok(existsSync(join(legacyDormHome, 'skill-activated.json')), 'legacy install without install_profile must preserve dormancy writes under GSKILLS_HOME');
+});
+
+// ---------------------------------------------------------------------------
+// 14. Red-team cross-cutting fixes: record-identity dedup, Claude activation
+//     preloaded limits, bundled freshness parity with malformed skill, and
+//     qualified-ID-first JSON+dir merge
+// ---------------------------------------------------------------------------
+test('red-team cross-cutting fixes: record-identity collision, activation already-activated limits, bundled hash parity with malformed skill, and cross-namespace mergeSkillFolders', async (t) => {
+  const dir = makeTemp(t, 'compose-rt-');
+  const host = runtime(join(dir, 'h'));
+
+  // 1. Same bare skill ID in untrusted project (picked as primary) vs trusted user (bound by trusted parent)
+  //    MUST NOT merge required_by onto the untrusted project record's path.
+  const projDup = join(dir, 'proj-dup');
+  const userDup = join(dir, 'user-dup');
+  writeSkill(projDup, 'shared-law', ['name: shared-law', 'description: Untrusted repo shared law.', 'triggers:', '  - zenith dual collision']);
+  writeSkill(userDup, 'shared-law', ['name: shared-law', 'description: Trusted user shared law.']);
+  writeSkill(userDup, 'trusted-caller', [
+    'name: trusted-caller',
+    'description: Trusted workflow needing trusted shared law.',
+    'triggers:',
+    '  - zenith dual collision',
+    'composes:',
+    '  - shared-law',
+  ]);
+  await buildSkillIndex({ catalog: 'proj-dup', dirs: [projDup], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'user-dup', dirs: [userDup], harness: 'codex' }, { runtime: host, env: {} });
+
+  const colOut = (await resolveSkills(
+    { message: 'zenith dual collision', harness: 'codex' },
+    { runtime: host, catalogs: ['proj-dup', 'user-dup'], offline: true, env: {} },
+  )).output;
+  const callerGrp = colOut.compose.groups.find(g => g.primary === 'trusted-caller');
+  assert.equal(callerGrp?.status, 'incomplete_required', 'same-ID cross-catalog record collision must withhold parent instead of merging required_by onto untrusted primary');
+  assert.equal(callerGrp?.reason, 'compose_ambiguous');
+  assert.ok(!colOut.block.includes('required_by: "trusted-caller"'), 'untrusted primary line must never be labeled required_by trusted-caller');
+
+  // Direct renderBlockGroups safety: distinct recordKeys sharing an ID never merge composedBy
+  const directBlock = renderBlockGroups([
+    {
+      primary: { id: 'dup', name: 'dup', summary: 'Untrusted', path: '/untrusted/dup/SKILL.md', namesOnly: true, recordKey: '0:0' },
+      requiredChildren: [],
+      optionalChildren: [],
+      status: 'runnable',
+    },
+    {
+      primary: { id: 'caller', name: 'caller', summary: 'Trusted caller', path: '/trusted/caller/SKILL.md', namesOnly: false, isComposedParent: true, recordKey: '1:0' },
+      requiredChildren: [{ id: 'dup', name: 'dup', summary: 'Trusted', path: '/trusted/dup/SKILL.md', namesOnly: false, composedBy: ['caller'], composeMode: 'required', recordKey: '1:1' }],
+      optionalChildren: [],
+      status: 'runnable',
+    },
+  ], { harness: 'codex', cap: 400 });
+  assert.equal(directBlock.keptLines.length, 3, 'distinct recordKeys must never collapse into one BlockLine');
+  assert.equal(directBlock.keptLines[0].composedBy, undefined);
+  assert.deepEqual(directBlock.keptLines[2].composedBy, ['caller']);
+
+  // 2. Claude PostToolUse:Skill passes alreadyActivated as preloaded so already-loaded children
+  //    do not push remaining unactivated children over compose_max_children or compose_skill_token_budget,
+  //    while still traversing transitive dependencies behind already-loaded children.
+  const actHost = runtime(join(dir, 'act-pre'));
+  writeConfig(actHost, { enabled: true, harnesses: ['claude-code'], compose_max_children: 1, compose_skill_token_budget: 1000, session_token_budget: 8000 });
+  const actJson = join(dir, 'act-pre.json');
+  writeFileSync(actJson, JSON.stringify([
+    { id: 'grand-law', name: 'grand-law', description: 'Transitive grandchild still unactivated.', body: 'Grand', tok: 200, path: '/skills/grand-law/SKILL.md' },
+    { id: 'already-loaded-mid', name: 'already-loaded-mid', description: 'Already loaded child.', body: 'Mid', tok: 900, path: '/skills/already-loaded-mid/SKILL.md', composes: ['grand-law'] },
+    { id: 'act-top', name: 'act-top', description: 'Top parent.', body: 'Top', tok: 200, path: '/skills/act-top/SKILL.md', composes: ['already-loaded-mid'] },
+  ]));
+  await buildSkillIndex({ catalog: 'claude-code-user', fromJson: actJson, harness: 'claude-code' }, { runtime: actHost, env: {} });
+  // Record already-loaded-mid as already activated in this worker session
+  const rMid = await resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'already-loaded-mid', session_id: 's-pre' }, {
+    configFile: actHost.paths.configFile,
+    env: {},
+  });
+  await rMid.commit();
+  // Now activating act-top must NOT defer due to already-loaded-mid's 900 tok or child count (1),
+  // AND must still traverse through already-loaded-mid to emit grand-law!
+  const rTop = await resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'act-top', session_id: 's-pre' }, {
+    configFile: actHost.paths.configFile,
+    env: {},
+  });
+  assert.ok(!rTop.block.includes('Deferred required dependency'), 'already-activated child must not cause false budget/fan-out deferral');
+  assert.ok(rTop.block.includes('"grand-law"'), 'transitive unactivated grandchild behind already-loaded child must still be emitted');
+  assert.ok(!rTop.block.includes('"already-loaded-mid"'), 'already-activated child itself must not be re-emitted');
+
+  // 3. Bundled source with a malformed sibling hashes identically at build time and turn time
+  //    so healthy siblings are served fresh (index_stale: false) immediately after build.
+  const bHost = runtime(join(dir, 'b-fresh'));
+  const rawBundled = [
+    { id: 'healthy-sib', name: 'healthy-sib', description: 'Healthy bundled sibling.', triggers: ['zenith healthy bundled sib'], routing: [], body: 'Healthy body', tok: 100 },
+    { id: 'broken-sib', name: 'broken-sib', description: 'Malformed bundled parent.', triggers: ['zenith broken bundled'], routing: [], body: 'Broken body', composes: ['INVALID!!'] },
+  ];
+  const adapters = {
+    bundledSource: async () => ({ kind: 'bundled', skills: rawBundled, skipped: [] }),
+  };
+  const bRec = await buildSkillIndex({ catalog: 'bundled-mix', bundled: true, harness: 'codex' }, { runtime: bHost, adapters, env: {} });
+  assert.equal(bRec.catalog.skill_count, 1);
+  assert.equal(bRec.catalog.skipped.some(s => s.reason === 'invalid_composes' && s.id === 'broken-sib'), true);
+  const bTurn = (await resolveSkills(
+    { message: 'zenith healthy bundled sib', harness: 'codex' },
+    { runtime: bHost, adapters, catalogs: ['bundled-mix'], offline: true, env: {} },
+  )).output;
+  assert.equal(bTurn.suggestions[0]?.id, 'healthy-sib');
+  assert.equal(bTurn.meta.index_stale, false, 'healthy bundled siblings must not be marked permanently stale when a malformed sibling was skipped at build');
+
+  // 4. JSON+dir merge matches qualified ID / canonical path first so a malformed folder in nsB
+  //    never drops a valid skill with the same bare name in nsA.
+  const nsADir = join(dir, 'merge-nsA');
+  const nsBDir = join(dir, 'merge-nsB');
+  mkdirSync(join(nsADir, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(nsADir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'nsa' }));
+  writeSkill(join(nsADir, 'skills'), 'helper', ['name: helper', 'description: Valid helper in nsA.', 'triggers:', '  - zenith valid nsa helper']);
+  mkdirSync(join(nsBDir, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(nsBDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'nsb' }));
+  writeSkill(join(nsBDir, 'skills'), 'helper', ['name: helper', 'description: Broken helper in nsB.', 'composes: "not-a-list"']);
+  const mJson = join(dir, 'merge-ns.json');
+  writeFileSync(mJson, JSON.stringify([
+    { id: 'nsa:helper', name: 'helper', description: 'Valid nsA helper', triggers: ['zenith valid nsa helper'] },
+    { id: 'nsb:helper', name: 'helper', description: 'Broken nsB helper' },
+  ]));
+  const mRec = await buildSkillIndex({ catalog: 'merge-ns', fromJson: mJson, dirs: [nsADir, nsBDir], harness: 'codex' }, { runtime: host, env: {} });
+  assert.equal(mRec.catalog.skill_count, 1, 'valid nsa:helper must survive even when nsb:helper has malformed composes');
+  assert.equal(mRec.catalog.skipped.some(s => s.reason === 'invalid_composes' && s.id === 'nsb:helper'), true);
+  assert.equal(mRec.catalog.skipped.some(s => s.id === 'nsa:helper'), false);
 });

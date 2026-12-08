@@ -831,8 +831,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
 
       const pickedById = new Map(picked.map(x => [x.id, x]));
+      const pickedByKey = new Map(picked.map(x => [`${x.c}:${x.doc}`, x]));
       suggestions = rg.keptLines.map(line => {
-        const primary = pickedById.get(line.id);
+        const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
         if (primary) {
           keptPrimaryIds.push(primary.id);
           return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
@@ -858,7 +859,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       });
 
       const depLinesText = rg.keptLines
-        .filter(l => !pickedById.has(l.id))
+        .filter(l => !(l.recordKey ? pickedByKey.has(l.recordKey) : pickedById.has(l.id)))
         .map(l => suggestionLine(l, input.harness))
         .join('\n');
       const composeBlockTokens = depLinesText ? Math.min(rg.tokens, estimateTokens(depLinesText)) : 0;

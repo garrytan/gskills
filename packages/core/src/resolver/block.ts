@@ -92,6 +92,8 @@ export interface BlockLine {
   isComposedParent?: boolean;
   /** Non-runnable / deferred dependency annotation attached to a parent line. */
   incompleteRequired?: IncompleteAnnotation;
+  /** Bound catalog/document identity (`<catalogIndex>:<doc>`) preventing cross-record merge. */
+  recordKey?: string;
 }
 
 export interface BlockGroup {
@@ -206,18 +208,19 @@ export function renderBlock(lines: readonly BlockLine[], opts: { harness?: strin
 }
 
 function flattenBlockGroups(groups: readonly BlockGroup[], includeOptional: boolean): { lines: BlockLine[]; droppedOptionalIds: string[] } {
-  const byId = new Map<string, BlockLine>();
+  const byKey = new Map<string, BlockLine>();
   const order: string[] = [];
   const droppedOptionalIds: string[] = [];
   const mergeLine = (line: BlockLine, isPrimary: boolean) => {
-    const existing = byId.get(line.id);
+    const key = line.recordKey ? `${line.id}\0${line.recordKey}` : line.id;
+    const existing = byKey.get(key);
     if (!existing) {
-      byId.set(line.id, {
+      byKey.set(key, {
         ...line,
         ...(line.composedBy ? { composedBy: [...line.composedBy] } : {}),
         ...(line.sections ? { sections: [...line.sections] } : {}),
       });
-      order.push(line.id);
+      order.push(key);
       return;
     }
     if (isPrimary) {
@@ -250,7 +253,7 @@ function flattenBlockGroups(groups: readonly BlockGroup[], includeOptional: bool
       for (const c of g.optionalChildren) droppedOptionalIds.push(c.id);
     }
   }
-  return { lines: order.map(id => byId.get(id)!), droppedOptionalIds };
+  return { lines: order.map(k => byKey.get(k)!), droppedOptionalIds };
 }
 
 function composedLoadLine(

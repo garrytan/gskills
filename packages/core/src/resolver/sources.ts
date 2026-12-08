@@ -687,32 +687,92 @@ export function readJsonSource(text: string): SourceRead {
  * the list does not name are left out.
  */
 export function mergeSkillFolders(json: SourceRead, folders: SourceRead): SourceRead {
-  const byName = new Map<string, SkillRecord>();
-  for (const s of folders.skills) {
-    if (!byName.has(s.name)) byName.set(s.name, s);
-    if (!byName.has(s.id)) byName.set(s.id, s);
-    const dirName = s.path ? basename(dirname(s.path)) : undefined;
-    if (dirName && !byName.has(dirName)) byName.set(dirName, s);
+  const canonPath = (p: string | undefined): string | undefined => {
+    if (!p) return undefined;
+    try { return realpathSync(p); } catch { return p; }
+  };
+  const nsOf = (id: string | undefined): string | undefined => {
+    if (!id) return undefined;
+    const c = id.indexOf(':');
+    return c > 0 ? id.slice(0, c) : undefined;
+  };
+  const bareOf = (id: string): string => {
+    const c = id.indexOf(':');
+    return c > 0 ? id.slice(c + 1) : id;
+  };
+
+  const validByPath = new Map<string, SkillRecord>();
+  const validById = new Map<string, SkillRecord>();
+  const invalidByPath = new Map<string, SkippedSkill>();
+  const invalidById = new Map<string, SkippedSkill>();
+  type BareEntry = { kind: 'valid'; rec: SkillRecord; ns?: string } | { kind: 'invalid'; rec: SkippedSkill; ns?: string };
+  const bareMap = new Map<string, BareEntry[]>();
+  const addBare = (key: string | undefined, entry: BareEntry) => {
+    if (!key) return;
+    let list = bareMap.get(key);
+    if (!list) { list = []; bareMap.set(key, list); }
+    list.push(entry);
+  };
+
+  for (const f of folders.skills) {
+    const cp = canonPath(f.path);
+    if (cp && !validByPath.has(cp)) validByPath.set(cp, f);
+    if (!validById.has(f.id)) validById.set(f.id, f);
+    const entry: BareEntry = { kind: 'valid', rec: f, ns: f.namespace ?? nsOf(f.id) };
+    const dirName = f.path ? basename(dirname(f.path)) : undefined;
+    for (const k of new Set([f.name, bareOf(f.id), dirName].filter((x): x is string => Boolean(x)))) addBare(k, entry);
   }
-  const invalidByName = new Map<string, SkippedSkill>();
   for (const k of folders.skipped) {
     if (k.reason !== 'invalid_composes') continue;
-    if (k.id) {
-      if (!invalidByName.has(k.id)) invalidByName.set(k.id, k);
-      const colon = k.id.indexOf(':');
-      if (colon > 0) {
-        const bare = k.id.slice(colon + 1);
-        if (!invalidByName.has(bare)) invalidByName.set(bare, k);
-      }
-    }
+    const cp = canonPath(k.path);
+    if (cp && !invalidByPath.has(cp)) invalidByPath.set(cp, k);
+    if (k.id && !invalidById.has(k.id)) invalidById.set(k.id, k);
+    const entry: BareEntry = { kind: 'invalid', rec: k, ns: nsOf(k.id) };
     const dirName = k.path ? basename(dirname(k.path)) : undefined;
-    if (dirName && !invalidByName.has(dirName)) invalidByName.set(dirName, k);
+    const keys = new Set([k.id ? bareOf(k.id) : undefined, dirName].filter((x): x is string => Boolean(x)));
+    for (const bk of keys) addBare(bk, entry);
   }
+
   const skipped: SkippedSkill[] = [...json.skipped];
   const skills: SkillRecord[] = [];
   for (const s of json.skills) {
-    const bareId = s.id.includes(':') ? s.id.slice(s.id.indexOf(':') + 1) : s.id;
-    const bad = invalidByName.get(s.name) ?? invalidByName.get(s.id) ?? invalidByName.get(bareId);
+    let f: SkillRecord | undefined;
+    let bad: SkippedSkill | undefined;
+
+    // 1. Canonical path match first (exact file identity).
+    const sp = canonPath(s.path);
+    if (sp && validByPath.has(sp)) f = validByPath.get(sp);
+    else if (sp && invalidByPath.has(sp)) bad = invalidByPath.get(sp);
+    // 2. Qualified / exact ID match next across valid and invalid folder records.
+    else if (validById.has(s.id)) f = validById.get(s.id);
+    else if (invalidById.has(s.id)) bad = invalidById.get(s.id);
+    // 3. Bare fallback only when unambiguous (never letting an invalid folder in another namespace drop a valid skill).
+    else {
+      const sNs = s.namespace ?? nsOf(s.id);
+      const bareKeys = new Set([s.name, !sNs ? s.id : undefined].filter((x): x is string => Boolean(x)));
+      for (const bk of bareKeys) {
+        const raw = bareMap.get(bk);
+        if (!raw?.length) continue;
+        const compat = sNs ? raw.filter(e => !e.ns || e.ns === sNs) : raw;
+        if (compat.length === 1) {
+          if (compat[0]!.kind === 'invalid') bad = compat[0]!.rec;
+          else f = compat[0]!.rec;
+          break;
+        }
+        if (compat.length > 1) {
+          if (compat.every(e => e.kind === 'valid')) {
+            f = (compat[0]! as { kind: 'valid'; rec: SkillRecord }).rec;
+            break;
+          }
+          if (compat.every(e => e.kind === 'invalid')) {
+            bad = (compat[0]! as { kind: 'invalid'; rec: SkippedSkill }).rec;
+            break;
+          }
+          // Mixed valid + invalid bare collision across distinct folders/namespaces: do not drop an unrelated valid skill.
+        }
+      }
+    }
+
     if (bad) {
       skipped.push({
         reason: 'invalid_composes',
@@ -722,7 +782,6 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       });
       continue;
     }
-    const f = byName.get(s.name) ?? byName.get(s.id) ?? byName.get(bareId);
     if (!f) {
       skills.push(s);
       continue;
