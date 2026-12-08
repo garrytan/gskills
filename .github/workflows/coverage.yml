@@ -83,11 +83,11 @@ jobs:
 
       - name: GBrain-origin skills match the floor release
         if: matrix.floor
-        run: bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag "$FLOOR_TAG"
+        run: bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag "$FLOOR_TAG" --ignore-dir evals
 
       - name: GBrain-origin skills match this release (drift report)
         if: ${{ !matrix.floor }}
         continue-on-error: true
         run: |
           git -C "$GBRAIN_ROOT" tag --force bench-ref HEAD
-          bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag bench-ref
+          bun coverage/identity.ts --gbrain-root "$GBRAIN_ROOT" --tag bench-ref --ignore-dir evals

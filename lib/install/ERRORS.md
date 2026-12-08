@@ -517,7 +517,7 @@ The release tag exists, and there is no `manifest/<tag>` tag with its manifest, 
 
 ## gskills_release_incompatible
 
-The release's manifest needs a newer installer than the one you ran. Run `git pull` in your gskills checkout, then the same command again.
+The release's manifest needs a newer installer than the one you ran. Run `git pull` in your gskills checkout, then re-run `install.mjs --release <tag>` preserving any `--origin`, `--expect-commit`, and `--expect-manifest` pins you passed.
 
 ## gskills_release_not_a_checkout
 
