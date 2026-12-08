@@ -8,7 +8,7 @@
 //   Exit 1 = assertion fail (stdout JSON { ok: false, code, ... }; fail-fast at 0 LLM calls)
 //   Exit 2 / signal / timeout / malformed JSON = incomplete:precheck_error (parent synthesizes
 //            an exit-2 JSON record + redacted diagnostic trace path, never miscounted as scored fail).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -155,7 +155,7 @@ function killProcessGroup(pid: number | undefined): void {
  * crashes, kills, timeouts, or invalid JSON output synthesize exit 2 (incomplete:precheck_error)
  * with a redacted diagnostic trace file.
  */
-export async function runPrecheck(options: {
+export interface RunPrecheckOptions {
   precheckPath: string;
   skill: string;
   mode: PrecheckMode;
@@ -165,59 +165,197 @@ export async function runPrecheck(options: {
   traceDir?: string;
   parentEnv?: Record<string, string | undefined>;
   nodeBin?: string;
-}): Promise<PrecheckRunResult> {
-  const deadlineMs = options.timeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS;
-  const traceDir = options.traceDir ?? join(tmpdir(), "gskills-precheck-traces");
-  const taskId = options.mode === "grade" ? (options.gradeInput?.id ?? null) : null;
-  const scriptPath = resolve(options.precheckPath);
+}
 
-  const synthesizeError = (detail: {
+function synthesizePrecheckError(
+  ctx: { skill: string; mode: PrecheckMode; taskId: string | null; deadlineMs: number; traceDir: string },
+  detail: {
     reason: string;
     timedOut: boolean;
     observedExit: number | null;
     observedSignal: string | null;
     stdout: string;
     stderr: string;
-  }): PrecheckRunResult => {
-    const tracePath = writeDiagnosticTrace(traceDir, {
-      skill: options.skill,
-      mode: options.mode,
-      taskId,
-      deadlineMs,
-      timedOut: detail.timedOut,
-      observedExit: detail.observedExit,
-      observedSignal: detail.observedSignal,
-      reason: detail.reason,
-      stdout: detail.stdout,
-      stderr: detail.stderr,
-    });
-    const record: PrecheckRecord = {
-      ok: false,
-      code: "E_PRECHECK_ERROR",
-      outcome_state: "incomplete:precheck_error",
-      skill: options.skill,
-      task_id: taskId,
-      mode: options.mode,
-      assertion: "precheck_process",
-      message: detail.reason,
-      fix: "Inspect " + tracePath + " and ensure evals/precheck.mjs exits 0 or 1 with one JSON object on stdout within " + deadlineMs + "ms.",
-      deadline_ms: deadlineMs,
-      timed_out: detail.timedOut,
-      observed_exit: detail.observedExit,
-      observed_signal: detail.observedSignal,
-      trace_path: tracePath,
-    };
-    return {
-      ok: false,
-      exitCode: 2,
-      outcomeState: "incomplete:precheck_error",
-      record,
-      stderr: "E_PRECHECK_ERROR " + options.skill + " (" + options.mode + "): " + detail.reason + " (trace: " + tracePath + ")",
-    };
+  },
+): PrecheckRunResult {
+  const tracePath = writeDiagnosticTrace(ctx.traceDir, {
+    skill: ctx.skill,
+    mode: ctx.mode,
+    taskId: ctx.taskId,
+    deadlineMs: ctx.deadlineMs,
+    timedOut: detail.timedOut,
+    observedExit: detail.observedExit,
+    observedSignal: detail.observedSignal,
+    reason: detail.reason,
+    stdout: detail.stdout,
+    stderr: detail.stderr,
+  });
+  const record: PrecheckRecord = {
+    ok: false,
+    code: "E_PRECHECK_ERROR",
+    outcome_state: "incomplete:precheck_error",
+    skill: ctx.skill,
+    task_id: ctx.taskId,
+    mode: ctx.mode,
+    assertion: "precheck_process",
+    message: detail.reason,
+    fix: "Inspect " + tracePath + " and ensure evals/precheck.mjs exits 0 or 1 with one JSON object on stdout within " + ctx.deadlineMs + "ms.",
+    deadline_ms: ctx.deadlineMs,
+    timed_out: detail.timedOut,
+    observed_exit: detail.observedExit,
+    observed_signal: detail.observedSignal,
+    trace_path: tracePath,
   };
+  return {
+    ok: false,
+    exitCode: 2,
+    outcomeState: "incomplete:precheck_error",
+    record,
+    stderr: "E_PRECHECK_ERROR " + ctx.skill + " (" + ctx.mode + "): " + detail.reason + " (trace: " + tracePath + ")",
+  };
+}
+
+function interpretPrecheckOutcome(
+  ctx: { skill: string; mode: PrecheckMode; taskId: string | null; deadlineMs: number; traceDir: string },
+  outcome: { timedOut: boolean; code: number | null; signal: string | null; stdout: string; stderr: string },
+): PrecheckRunResult {
+  if (outcome.timedOut) {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs timed out after " + ctx.deadlineMs + "ms (mode=" + ctx.mode + (ctx.taskId ? ", task=" + ctx.taskId : "") + ")",
+      timedOut: true,
+      observedExit: outcome.code,
+      observedSignal: outcome.signal,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+    });
+  }
+  if (outcome.signal !== null) {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs terminated by signal " + outcome.signal + " (mode=" + ctx.mode + (ctx.taskId ? ", task=" + ctx.taskId : "") + ")",
+      timedOut: false,
+      observedExit: outcome.code,
+      observedSignal: outcome.signal,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+    });
+  }
+  if (outcome.code === 2 || (outcome.code !== 0 && outcome.code !== 1)) {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs exited with code " + String(outcome.code) + " (mode=" + ctx.mode + (ctx.taskId ? ", task=" + ctx.taskId : "") + ")",
+      timedOut: false,
+      observedExit: outcome.code,
+      observedSignal: null,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+    });
+  }
+  const parsed = parseSingleJson(outcome.stdout);
+  if (!parsed || typeof parsed.ok !== "boolean") {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs exited " + String(outcome.code) + " without a valid JSON object containing boolean ok on stdout",
+      timedOut: false,
+      observedExit: outcome.code,
+      observedSignal: null,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+    });
+  }
+  const expectedOk = outcome.code === 0;
+  if (parsed.ok !== expectedOk) {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs exit code (" + String(outcome.code) + ") contradicted stdout ok=" + String(parsed.ok),
+      timedOut: false,
+      observedExit: outcome.code,
+      observedSignal: null,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+    });
+  }
+  const record: PrecheckRecord = {
+    ok: expectedOk,
+    code: typeof parsed.code === "string" && parsed.code.trim() ? parsed.code.trim() : expectedOk ? "OK" : "E_PRECHECK_ASSERT",
+    outcome_state: expectedOk ? "pass" : "fail",
+    skill: typeof parsed.skill === "string" && parsed.skill.trim() ? parsed.skill.trim() : ctx.skill,
+    task_id: typeof parsed.task_id === "string" ? parsed.task_id : ctx.taskId,
+    mode: ctx.mode,
+    assertion: typeof parsed.assertion === "string" && parsed.assertion.trim() ? parsed.assertion.trim() : ctx.mode,
+    message: typeof parsed.message === "string" ? parsed.message : expectedOk ? "passed" : "assertion failed",
+    fix: typeof parsed.fix === "string" ? parsed.fix : null,
+  };
+  return {
+    ok: expectedOk,
+    exitCode: expectedOk ? 0 : 1,
+    outcomeState: expectedOk ? "pass" : "fail",
+    record,
+    stderr: outcome.stderr.trim(),
+  };
+}
+
+/** Synchronous twin of runPrecheck for inline grading inside gstack-evals' synchronous sandbox.step("check"). */
+export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult {
+  const deadlineMs = options.timeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS;
+  const traceDir = options.traceDir ?? join(tmpdir(), "gskills-precheck-traces");
+  const taskId = options.mode === "grade" ? (options.gradeInput?.id ?? null) : null;
+  const scriptPath = resolve(options.precheckPath);
+  const ctx = { skill: options.skill, mode: options.mode, taskId, deadlineMs, traceDir };
 
   if (!existsSync(scriptPath)) {
-    return synthesizeError({
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck.mjs not found at " + scriptPath,
+      timedOut: false,
+      observedExit: null,
+      observedSignal: null,
+      stdout: "",
+      stderr: "",
+    });
+  }
+
+  const args = options.mode === "static"
+    ? [scriptPath, "static", resolve(options.skillDir ?? join(scriptPath, "..", ".."))]
+    : [scriptPath, "grade"];
+  const input = options.mode === "grade" ? JSON.stringify(options.gradeInput ?? {}) + "\n" : "";
+
+  const r = spawnSync(options.nodeBin ?? "node", args, {
+    env: precheckEnv(options.parentEnv),
+    input,
+    encoding: "utf8",
+    timeout: deadlineMs,
+    maxBuffer: MAX_CAPTURE_BYTES,
+    killSignal: "SIGKILL",
+  });
+
+  const stdout = String(r.stdout ?? "");
+  const stderr = String(r.stderr ?? "");
+  const errCode = (r.error as NodeJS.ErrnoException | undefined)?.code;
+  const timedOut = errCode === "ETIMEDOUT";
+  if (r.error && !timedOut) {
+    return synthesizePrecheckError(ctx, {
+      reason: "failed to launch precheck.mjs: " + r.error.message,
+      timedOut: false,
+      observedExit: r.status,
+      observedSignal: r.signal,
+      stdout,
+      stderr,
+    });
+  }
+  return interpretPrecheckOutcome(ctx, {
+    timedOut,
+    code: r.status,
+    signal: r.signal,
+    stdout,
+    stderr,
+  });
+}
+
+export async function runPrecheck(options: RunPrecheckOptions): Promise<PrecheckRunResult> {
+  const deadlineMs = options.timeoutMs ?? DEFAULT_PRECHECK_TIMEOUT_MS;
+  const traceDir = options.traceDir ?? join(tmpdir(), "gskills-precheck-traces");
+  const taskId = options.mode === "grade" ? (options.gradeInput?.id ?? null) : null;
+  const scriptPath = resolve(options.precheckPath);
+  const ctx = { skill: options.skill, mode: options.mode, taskId, deadlineMs, traceDir };
+
+  if (!existsSync(scriptPath)) {
+    return synthesizePrecheckError(ctx, {
       reason: "precheck.mjs not found at " + scriptPath,
       timedOut: false,
       observedExit: null,
@@ -274,7 +412,7 @@ export async function runPrecheck(options: {
 
     child.on("error", (err) => {
       killProcessGroup(child.pid);
-      finish(synthesizeError({
+      finish(synthesizePrecheckError(ctx, {
         reason: "failed to launch precheck.mjs: " + err.message,
         timedOut,
         observedExit: null,
@@ -285,84 +423,8 @@ export async function runPrecheck(options: {
     });
 
     child.on("close", (code, signal) => {
-      // Ensure any lingering descendants in the child process group are cleaned up.
       killProcessGroup(child.pid);
-
-      if (timedOut) {
-        return finish(synthesizeError({
-          reason: "precheck.mjs timed out after " + deadlineMs + "ms (mode=" + options.mode + (taskId ? ", task=" + taskId : "") + ")",
-          timedOut: true,
-          observedExit: code,
-          observedSignal: signal,
-          stdout,
-          stderr,
-        }));
-      }
-
-      if (signal !== null) {
-        return finish(synthesizeError({
-          reason: "precheck.mjs terminated by signal " + signal + " (mode=" + options.mode + (taskId ? ", task=" + taskId : "") + ")",
-          timedOut: false,
-          observedExit: code,
-          observedSignal: signal,
-          stdout,
-          stderr,
-        }));
-      }
-
-      if (code === 2 || (code !== 0 && code !== 1)) {
-        return finish(synthesizeError({
-          reason: "precheck.mjs exited with code " + String(code) + " (mode=" + options.mode + (taskId ? ", task=" + taskId : "") + ")",
-          timedOut: false,
-          observedExit: code,
-          observedSignal: null,
-          stdout,
-          stderr,
-        }));
-      }
-
-      const parsed = parseSingleJson(stdout);
-      if (!parsed || typeof parsed.ok !== "boolean") {
-        return finish(synthesizeError({
-          reason: "precheck.mjs exited " + String(code) + " without a valid JSON object containing boolean ok on stdout",
-          timedOut: false,
-          observedExit: code,
-          observedSignal: null,
-          stdout,
-          stderr,
-        }));
-      }
-
-      const expectedOk = code === 0;
-      if (parsed.ok !== expectedOk) {
-        return finish(synthesizeError({
-          reason: "precheck.mjs exit code (" + String(code) + ") contradicted stdout ok=" + String(parsed.ok),
-          timedOut: false,
-          observedExit: code,
-          observedSignal: null,
-          stdout,
-          stderr,
-        }));
-      }
-
-      const record: PrecheckRecord = {
-        ok: expectedOk,
-        code: typeof parsed.code === "string" && parsed.code.trim() ? parsed.code.trim() : expectedOk ? "OK" : "E_PRECHECK_ASSERT",
-        outcome_state: expectedOk ? "pass" : "fail",
-        skill: typeof parsed.skill === "string" && parsed.skill.trim() ? parsed.skill.trim() : options.skill,
-        task_id: typeof parsed.task_id === "string" ? parsed.task_id : taskId,
-        mode: options.mode,
-        assertion: typeof parsed.assertion === "string" && parsed.assertion.trim() ? parsed.assertion.trim() : options.mode,
-        message: typeof parsed.message === "string" ? parsed.message : expectedOk ? "passed" : "assertion failed",
-        fix: typeof parsed.fix === "string" ? parsed.fix : null,
-      };
-      finish({
-        ok: expectedOk,
-        exitCode: expectedOk ? 0 : 1,
-        outcomeState: expectedOk ? "pass" : "fail",
-        record,
-        stderr: stderr.trim(),
-      });
+      finish(interpretPrecheckOutcome(ctx, { timedOut, code, signal, stdout, stderr }));
     });
 
     if (options.mode === "grade") {

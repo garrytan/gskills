@@ -24,6 +24,7 @@ import {
 import { readPlainOrZstd, toolResults } from "../../runner/src/record.ts";
 import {
   applyPublicPrecheckGrading,
+  archiveWorkspaceDir,
   buildArmOfferingConfigs,
   finalizeEarlyStopRecords,
   findTerminalResumeReasons,
@@ -616,8 +617,8 @@ describe("7-lever cost-engineering runner primitives", () => {
     }
   });
 
-  test("precheck snapshots <cellDir>/work/<taskId> before trial cleanup and passes real workspace path to precheck.mjs", async () => {
-    const out = mkdtempSync(join(tmpdir(), "gskills-work-snap-"));
+  test("inline step('check') grades precheck.mjs against live <cellDir>/grade (exit 0/1/2) and archives control workspaces", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-inline-check-"));
     try {
       const precheckPath = join(out, "precheck.mjs");
       writeFileSync(
@@ -627,16 +628,19 @@ describe("7-lever cost-engineering runner primitives", () => {
           'import { join } from "node:path";',
           'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
           'const input = JSON.parse(raw);',
-          'if (!input.path || !existsSync(join(input.path, "deliverable.txt"))) { console.log(JSON.stringify({ ok: false })); process.exit(1); }',
+          'if (input.output.includes("TRIGGER_CRASH")) { process.exit(2); }',
+          'if (!input.path || !existsSync(join(input.path, "deliverable.txt"))) { console.log(JSON.stringify({ ok: false, message: "missing deliverable" })); process.exit(1); }',
           'const text = readFileSync(join(input.path, "deliverable.txt"), "utf8");',
-          'if (!text.includes("DELIVERABLE_OK")) process.exit(1);',
+          'if (!text.includes("DELIVERABLE_OK")) { console.log(JSON.stringify({ ok: false, message: "bad deliverable" })); process.exit(1); }',
           'console.log(JSON.stringify({ ok: true }));',
           'process.exit(0);',
         ].join("\n") + "\n",
       );
-      const cellDir = join(out, "runs", "claude-opus-5-5", "before", "t-file", "r1-t0");
-      const workDir = join(cellDir, "work", "t-file");
-      mkdirSync(workDir, { recursive: true });
+      const cellDir = join(out, "runs", "claude-opus-5-5", "none", "t-file", "r1-t0");
+      const gradeDir = join(cellDir, "grade");
+      mkdirSync(gradeDir, { recursive: true });
+      writeFileSync(join(gradeDir, "deliverable.txt"), "DELIVERABLE_OK\n");
+      writeFileSync(join(cellDir, "delta.json"), JSON.stringify({ added: ["deliverable.txt"], changed: [], deleted: [] }));
       const stagedPack = {
         skill: "qr-code",
         precheckPath,
@@ -651,50 +655,221 @@ describe("7-lever cost-engineering runner primitives", () => {
           return { micros: 0, allowance_stops: 0, lost_answers: 0 };
         },
         sandbox() {
-          return {};
+          return {
+            step: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }),
+          };
         },
         driver() {
           return {
             env: {},
-            async run() {
-              writeFileSync(join(workDir, "deliverable.txt"), "DELIVERABLE_OK\n");
-              return { termination: { kind: "completed" }, turns: ["Done."] };
+            async run(_s: any, task: any) {
+              return { termination: { kind: "completed" }, turns: [task.reply ?? "Done."] };
             },
           };
         },
       };
 
-      const { rig } = wrapRigForEarlyStop(innerRig, { out, plannedTrials: 1, fullK: true, stagedPack, skill: "qr-code" });
-      const drv = rig.driver({ proxy: { token: "tok1" }, out: join(cellDir, "host") });
-      await drv.run({}, { id: "t-file" }, 1000);
-
-      rmSync(workDir, { recursive: true, force: true });
-      expect(existsSync(workDir)).toBe(false);
-      expect(existsSync(join(cellDir, "precheck-work", "t-file", "deliverable.txt"))).toBe(true);
-
-      const rec = {
-        model: "claude-opus-5-5",
-        arm: "before",
-        task_id: "t-file",
-        round: 1,
-        trial: 0,
-        termination: { kind: "completed" },
-        outcome_state: "pass",
-        check: true,
-        turns: ["Done."],
-      };
-      const graded = await applyPublicPrecheckGrading({
-        records: [rec],
+      const { rig, archivedControlWorkspaces } = wrapRigForEarlyStop(innerRig, {
+        out,
+        plannedTrials: 1,
+        fullK: true,
         stagedPack,
         skill: "qr-code",
-        out,
-        parentEnv: process.env,
+        controlArms: new Set(["none"]),
       });
-      expect(graded).toEqual({ checked: 1, passed: 1, failed: 0, errored: 0 });
-      expect(rec.outcome_state).toBe("pass");
-      expect(snapshotWorkForPrecheck(join(out, "nonexistent"), "t-file")).toBeNull();
+      const drv = rig.driver({ proxy: { token: "tok1" }, out: join(cellDir, "host") });
+      await drv.run({}, { id: "t-file", reply: "Done." }, 1000);
+      const sb = rig.sandbox("none", false, "claude-opus-5-5");
+
+      // Exit 0 on valid deliverable + archived control workspace captured.
+      const passRes = sb.step("check", "true", "t-file", { work: gradeDir });
+      expect(passRes.exitCode).toBe(0);
+      const archive = archivedControlWorkspaces.get(cellDir);
+      expect(archive?.truncated).toBe(false);
+      expect(Buffer.from(archive!.files["deliverable.txt"]!, "base64").toString("utf8")).toContain("DELIVERABLE_OK");
+
+      // Exit 1 when deliverable fails assertion.
+      writeFileSync(join(gradeDir, "deliverable.txt"), "WRONG\n");
+      const failRes = sb.step("check", "true", "t-file", { work: gradeDir });
+      expect(failRes.exitCode).toBe(1);
+
+      // Exit 2 propagates as exitCode 2 so upstream judgeCheck maps it to E_VERIFIER (incomplete:precheck_error).
+      await drv.run({}, { id: "t-file", reply: "TRIGGER_CRASH" }, 1000);
+      const errRes = sb.step("check", "true", "t-file", { work: gradeDir });
+      expect(errRes.exitCode).toBe(2);
+
+      // Standalone snapshotWorkForPrecheck & applyPublicPrecheckGrading still work for direct callers.
+      const workDir = join(cellDir, "work", "t-file");
+      mkdirSync(workDir, { recursive: true });
+      writeFileSync(join(workDir, "deliverable.txt"), "DELIVERABLE_OK\n");
+      expect(snapshotWorkForPrecheck(cellDir, "t-file")).toBe(join(cellDir, "precheck-work", "t-file"));
+      rmSync(workDir, { recursive: true, force: true });
+      const rec = { model: "claude-opus-5-5", arm: "none", task_id: "t-file", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", check: true, turns: ["Done."] };
+      expect(await applyPublicPrecheckGrading({ records: [rec], stagedPack, skill: "qr-code", out, parentEnv: process.env })).toEqual({ checked: 1, passed: 1, failed: 0, errored: 0 });
     } finally {
       rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("control cache keeps graded verdict on unchanged grading_key, regrades from workspace_archive on precheck change, and fails closed on truncated/missing archive or artifacts drift", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-ctrl-grade-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      const out1 = join(dir, "out1");
+      const out2 = join(dir, "out2");
+      const gradeDir = join(out1, "runs", "claude-opus-5-5", "none", "t-file", "r1-t0", "grade");
+      mkdirSync(armHome, { recursive: true });
+      mkdirSync(gradeDir, { recursive: true });
+      writeFileSync(join(gradeDir, "deliverable.txt"), "TOKEN_V1\n");
+
+      const precheckV1 = join(dir, "precheck-v1.mjs");
+      const precheckV2 = join(dir, "precheck-v2.mjs");
+      const makePrecheck = (needle: string) =>
+        [
+          'import { existsSync, readFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
+          'const input = JSON.parse(raw);',
+          'if (!input.path || !existsSync(join(input.path, "deliverable.txt"))) { console.log(JSON.stringify({ ok: false })); process.exit(1); }',
+          'const txt = readFileSync(join(input.path, "deliverable.txt"), "utf8");',
+          'const ok = txt.includes(' + JSON.stringify(needle) + ');',
+          'console.log(JSON.stringify({ ok }));',
+          'process.exit(ok ? 0 : 1);',
+        ].join("\n") + "\n";
+      writeFileSync(precheckV1, makePrecheck("TOKEN_V1"));
+      writeFileSync(precheckV2, makePrecheck("TOKEN_V2"));
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const task = { id: "t-file", prompt: "write deliverable", check: "true" };
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            name: "none",
+            home: armHome,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["core"], seed: "default" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "claude-opus-5-5",
+        precheckSha: "precheck-sha-v1",
+        artifactsKeyPart: null as Record<string, unknown> | null,
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const cellDir = join(out1, "runs", "claude-opus-5-5", "none", "t-file", "r1-t0");
+      const archived = new Map([[cellDir, archiveWorkspaceDir(gradeDir)]]);
+      const cellSessionKey = keyForCell("claude-opus-5-5", "none", task);
+
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: [
+          {
+            cell: { model: "claude-opus-5-5", arm: "none", task: "t-file", round: 1, trial: 0 },
+            key: cellSessionKey,
+            record: { model: "claude-opus-5-5", arm: "none", task_id: "t-file", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", check: true, turns: ["Done."] },
+            delta: { added: ["deliverable.txt"], changed: [], deleted: [] },
+            judge_key: null,
+          },
+        ],
+        taskById: new Map([[task.id, task]]),
+        archivedControlWorkspaces: archived,
+        out: out1,
+      });
+
+      // Remove out1 completely to prove run 2 never depends on run 1's workspace directory.
+      rmSync(out1, { recursive: true, force: true });
+
+      // 1. Same grading_key (precheck V1) -> HIT, keeps cached pass verdict with zero regrading.
+      const stagedV1 = { skill: "qr-code", precheckPath: precheckV1, rawTasks: [task] } as any;
+      const hitSame = hydrateControlCacheReuse({ ctx: baseCtx, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf, stagedPack: stagedV1, out: out2 });
+      expect(hitSame.hits).toBe(1);
+      expect(hitSame.regraded).toBe(0);
+      expect(hitSame.reuse.get("claude-opus-5-5:none:t-file:1:0")!.record.outcome_state).toBe("pass");
+
+      // 2. Changed precheck_sha (precheck V2 requiring TOKEN_V2) -> HIT + regraded against restored archive -> fail!
+      const stagedV2 = { skill: "qr-code", precheckPath: precheckV2, rawTasks: [task] } as any;
+      const hitRegraded = hydrateControlCacheReuse({ ctx: { ...baseCtx, precheckSha: "precheck-sha-v2" }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf, stagedPack: stagedV2, out: out2 });
+      expect(hitRegraded.hits).toBe(1);
+      expect(hitRegraded.regraded).toBe(1);
+      expect(hitRegraded.reuse.get("claude-opus-5-5:none:t-file:1:0")!.record.outcome_state).toBe("fail");
+      expect(hitRegraded.reuse.get("claude-opus-5-5:none:t-file:1:0")!.record.check).toBe(false);
+
+      // 3. Non-default artifact bounds -> MISS (matches upstream keyOf so fresh runs never hit E_CACHE_STALE).
+      const missArtifacts = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, artifactsKeyPart: { max_tool_output_bytes: 131072, artifact_max_bytes: 16777216, zstd_level: 3, compress: true, preview_bytes: 0 } },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: stagedV1,
+        out: out2,
+      });
+      expect(missArtifacts.hits).toBe(0);
+
+      // 4. Truncated archive under changed precheck_sha -> fails closed to cache MISS (never path: null).
+      const truncCache = join(dir, "trunc-cache");
+      const truncCtx = { ...baseCtx, cacheDir: truncCache };
+      persistControlCacheEntries({
+        ctx: truncCtx,
+        journalEntries: [
+          {
+            cell: { model: "claude-opus-5-5", arm: "none", task: "t-file", round: 1, trial: 0 },
+            key: cellSessionKey,
+            record: { model: "claude-opus-5-5", arm: "none", task_id: "t-file", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", check: true, turns: ["Done."] },
+            delta: null,
+            judge_key: null,
+          },
+        ],
+        taskById: new Map([[task.id, task]]),
+        archivedControlWorkspaces: new Map([[cellDir, { files: {}, truncated: true, dropped: 1 }]]),
+        out: out1,
+      });
+      const missTrunc = hydrateControlCacheReuse({ ctx: { ...truncCtx, precheckSha: "precheck-sha-v2" }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf, stagedPack: stagedV2, out: out2 });
+      expect(missTrunc.hits).toBe(0);
+      expect(missTrunc.misses).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("purgeControlCache deletes only verified shard/entry JSON files and refuses dirs with unrelated files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-safe-purge-"));
+    try {
+      const mode = resolveControlCacheMode({ custody: false });
+      const key = controlSessionCacheKey(baseSessionKeyInput());
+      writeControlCache(dir, { session_key: key, grading_key: "g1", payload: { ok: true } }, mode);
+      const unrelated = join(dir, "important.txt");
+      writeFileSync(unrelated, "do not delete\n");
+
+      expect(() => purgeControlCache(dir)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+      // Unrelated file AND cache file must both remain intact after refusal.
+      expect(existsSync(unrelated)).toBe(true);
+      expect(readControlCache(dir, key, mode).status).toBe("hit");
+
+      // CLI cache purge also exits 2 cleanly without deleting anything.
+      expect(await main(["cache", "purge", "--cache-dir", dir], { PATH: process.env.PATH })).toBe(2);
+      expect(existsSync(unrelated)).toBe(true);
+
+      // Once unrelated file is removed, purge succeeds cleanly.
+      rmSync(unrelated);
+      const res = purgeControlCache(dir);
+      expect(res.purged_files).toBe(1);
+      expect(readControlCache(dir, key, mode).status).toBe("miss");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

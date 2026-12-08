@@ -966,10 +966,17 @@ function offlineCache(argv: string[], env: Env): number {
     else return usage("unknown cache purge option " + a);
   }
   const dir = cacheDir ? resolve(cacheDir) : controlCacheDir(env);
-  const res = purgeControlCache(dir);
-  if (json) console.log(JSON.stringify({ ok: true, ...res }, null, 2));
-  else io.out("ok purged " + res.purged_files + " control-cache file(s) under " + res.cache_dir);
-  return 0;
+  try {
+    const res = purgeControlCache(dir);
+    if (json) console.log(JSON.stringify({ ok: true, ...res }, null, 2));
+    else io.out("ok purged " + res.purged_files + " control-cache file(s) under " + res.cache_dir);
+    return 0;
+  } catch (err) {
+    const message = String((err as Error)?.message ?? err);
+    if (json) console.log(JSON.stringify({ ok: false, code: "E_CONTROL_CACHE_UNSAFE", message }, null, 2));
+    else io.err(message);
+    return 2;
+  }
 }
 
 export async function main(argv: string[], env: Env = process.env): Promise<number> {

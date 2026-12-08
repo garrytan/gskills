@@ -6,8 +6,9 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ArmBuild, ArmKind } from "./arms.ts";
 import type { StagedPublicEvalPack } from "./co-located.ts";
@@ -23,7 +24,7 @@ import {
 } from "./control-cache.ts";
 import { replaceFile } from "./custody.ts";
 import { evaluateEarlyStop, isTrialOutcomeState, type TrialOutcomeState } from "./escalation.ts";
-import { runPrecheck } from "./precheck.ts";
+import { runPrecheck, runPrecheckSync } from "./precheck.ts";
 import { load, PIN, REPO } from "./runner.ts";
 
 type Env = Record<string, string | undefined>;
@@ -263,16 +264,73 @@ function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
   return null;
 }
 
-function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
-  const workDir = resolveCellWorkDir(cellDir, taskId);
-  const deltaPath = join(cellDir, "delta.json");
-  let delta: any = null;
-  if (existsSync(deltaPath)) {
+export interface WorkspaceArchive {
+  files: Record<string, string>;
+  truncated: boolean;
+  dropped: number;
+}
+
+const ARCHIVE_MAX_FILES = 200;
+const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Archives a bounded control-arm workspace tree as base64 strings so a future control-cache hit
+ * under a changed precheck.mjs can re-grade against real workspace files at $0 LLM spend.
+ * Any cap hit or unreadable file marks truncated: true so re-grading fails closed to a cache miss.
+ */
+export function archiveWorkspaceDir(workDir: string): WorkspaceArchive {
+  const files: Record<string, string> = {};
+  let truncated = false;
+  let dropped = 0;
+  let fileCount = 0;
+  let byteCount = 0;
+  if (!existsSync(workDir)) return { files, truncated: false, dropped: 0 };
+  const walk = (rel: string, depth: number) => {
+    if (depth > 10) {
+      truncated = true;
+      dropped++;
+      return;
+    }
+    const cur = rel ? join(workDir, rel) : workDir;
+    let entries;
     try {
-      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
-    } catch {}
-  }
-  if (!workDir) return { workDir: null, output: "", delta };
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      truncated = true;
+      dropped++;
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      const abs = join(workDir, nextRel);
+      if (entry.isDirectory()) {
+        walk(nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = statSync(abs);
+          if (fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
+            truncated = true;
+            dropped++;
+            continue;
+          }
+          const buf = readFileSync(abs);
+          files[nextRel.split(sep).join("/")] = buf.toString("base64");
+          fileCount++;
+          byteCount += buf.length;
+        } catch {
+          truncated = true;
+          dropped++;
+        }
+      }
+    }
+  };
+  walk("", 0);
+  return { files, truncated, dropped };
+}
+
+function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
   const chunks: string[] = [];
   let budget = 256 * 1024;
   let rels: string[] = [];
@@ -296,7 +354,20 @@ function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: s
       chunks.push(slice);
     } catch {}
   }
-  return { workDir, output: chunks.join("\n\n"), delta };
+  return chunks.join("\n\n");
+}
+
+function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
+  const workDir = resolveCellWorkDir(cellDir, taskId);
+  const deltaPath = join(cellDir, "delta.json");
+  let delta: any = null;
+  if (existsSync(deltaPath)) {
+    try {
+      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
+    } catch {}
+  }
+  if (!workDir) return { workDir: null, output: "", delta };
+  return { workDir, output: readWorkspaceOutputFromDir(workDir, delta), delta };
 }
 
 async function gradeSingleRecordWithPrecheck(options: {
@@ -416,6 +487,7 @@ export interface ControlCacheContext {
   entries?: Readonly<Record<string, any>>;
   parentEnv?: Env;
   armOfferingKeys?: ReadonlyMap<string, Record<string, unknown>>;
+  artifactsKeyPart?: Record<string, unknown> | null;
 }
 
 export function buildControlCacheKeyForCell(
@@ -444,6 +516,7 @@ export function buildControlCacheKeyForCell(
         env_values_sha: envValuesSha,
         timeout_s: ctx.timeoutS ?? null,
         offering: armOfferingKey,
+        artifacts: ctx.artifactsKeyPart ?? null,
       }),
     ),
     model_id: cell.model,
@@ -471,7 +544,66 @@ export function buildControlCacheKeyForCell(
   return { sessionKey, gradingKey };
 }
 
-/** Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read). */
+function regradeArchivedControlRecord(options: {
+  rec: any;
+  delta: any;
+  archive: WorkspaceArchive;
+  rawTask: Record<string, unknown>;
+  stagedPack: StagedPublicEvalPack;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+}): void {
+  const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
+  try {
+    for (const [rel, b64] of Object.entries(options.archive.files)) {
+      const cleanRel = rel.replace(/^\/+/, "");
+      if (!cleanRel || cleanRel.includes("..")) continue;
+      const dst = join(scratch, cleanRel);
+      mkdirSync(dirname(dst), { recursive: true });
+      writeFileSync(dst, Buffer.from(b64, "base64"));
+    }
+    const wsOutput = readWorkspaceOutputFromDir(scratch, options.delta);
+    const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";
+    const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
+    const res = runPrecheckSync({
+      precheckPath: options.stagedPack.precheckPath,
+      skill: options.skill,
+      mode: "grade",
+      gradeInput: {
+        id: String(options.rawTask.id ?? options.rec.task_id),
+        path: scratch,
+        output,
+        task: options.rawTask,
+        meta: { arm: options.rec.arm, model: options.rec.model, trial: options.rec.trial, delta: options.delta, regraded_from_cache: true },
+      },
+      traceDir: join(options.out, "diagnostics", "precheck"),
+      parentEnv: options.parentEnv,
+    });
+    if (res.exitCode === 0) {
+      options.rec.termination = { kind: "completed" };
+      options.rec.check = true;
+      options.rec.outcome_state = "pass";
+    } else if (res.exitCode === 1) {
+      options.rec.termination = { kind: "completed" };
+      options.rec.check = false;
+      options.rec.outcome_state = "fail";
+    } else {
+      options.rec.check = null;
+      options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
+      options.rec.outcome_state = "incomplete:precheck_error";
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read).
+ * Preserves the cached precheck verdict when grading_key is unchanged; when precheck changed on a staged pack,
+ * regrades using the non-truncated workspace_archive at $0 LLM spend, or falls back to a clean miss rather than
+ * degrading to path: null.
+ */
 export function hydrateControlCacheReuse(options: {
   ctx: ControlCacheContext;
   models: readonly string[];
@@ -480,10 +612,13 @@ export function hydrateControlCacheReuse(options: {
   existingReuse: Map<string, any>;
   keyForCell: (model: string, armName: string, task: any) => any;
   cellIdOf: (cell: { model: string; arm: string; task: string; round: 1 | 2; trial: number }) => string;
-}): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean } {
+  stagedPack?: StagedPublicEvalPack | null;
+  out?: string;
+  parentEnv?: Env;
+}): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean; regraded: number } {
   const reuse = new Map(options.existingReuse);
   if (!options.ctx.mode.read) {
-    return { reuse, hits: 0, misses: 0, bypassed: true };
+    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0 };
   }
   const repoDir = options.ctx.repoDir ?? REPO;
   const sharedShas = {
@@ -491,8 +626,10 @@ export function hydrateControlCacheReuse(options: {
     sharedFilesSha: computeSharedInputsSha(repoDir),
     runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
   };
+  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
   let hits = 0;
   let misses = 0;
+  let regraded = 0;
   for (const [armName, kind] of Object.entries(options.ctx.names)) {
     if (!CONTROL_ARM_KINDS.has(kind)) continue;
     for (const model of options.models) {
@@ -501,12 +638,14 @@ export function hydrateControlCacheReuse(options: {
           const cell = { model, arm: armName, task: task.id, round: 1 as const, trial };
           const id = options.cellIdOf(cell);
           if (reuse.has(id)) continue;
-          const { sessionKey } = buildControlCacheKeyForCell(options.ctx, { model, arm: armName, task, round: 1, trial }, sharedShas);
-          const read = readControlCache<{ record: any; delta: any; judge_key: string | null; upstream_key?: unknown }>(
-            options.ctx.cacheDir,
-            sessionKey,
-            options.ctx.mode,
-          );
+          const { sessionKey, gradingKey } = buildControlCacheKeyForCell(options.ctx, { model, arm: armName, task, round: 1, trial }, sharedShas);
+          const read = readControlCache<{
+            record: any;
+            delta: any;
+            judge_key: string | null;
+            upstream_key?: unknown;
+            workspace_archive?: WorkspaceArchive | null;
+          }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
           if (read.status === "hit" && read.entry?.payload?.record) {
             const currentUpstreamKey = options.keyForCell(model, armName, task);
             const storedUpstreamKey = read.entry.payload.upstream_key;
@@ -514,11 +653,31 @@ export function hydrateControlCacheReuse(options: {
               misses++;
               continue;
             }
+            const clonedRecord = structuredClone(read.entry.payload.record);
+            if (options.stagedPack && read.entry.grading_key !== gradingKey) {
+              const archive = read.entry.payload.workspace_archive;
+              const rawTask = rawTaskById.get(task.id);
+              if (!archive || archive.truncated || !rawTask) {
+                misses++;
+                continue;
+              }
+              regradeArchivedControlRecord({
+                rec: clonedRecord,
+                delta: read.entry.payload.delta ?? null,
+                archive,
+                rawTask: rawTask as unknown as Record<string, unknown>,
+                stagedPack: options.stagedPack,
+                skill: options.ctx.skill,
+                out: options.out ?? tmpdir(),
+                parentEnv: options.parentEnv ?? process.env,
+              });
+              regraded++;
+            }
             hits++;
             reuse.set(id, {
               cell,
               key: currentUpstreamKey,
-              record: structuredClone(read.entry.payload.record),
+              record: clonedRecord,
               delta: read.entry.payload.delta ?? null,
               judge_key: read.entry.payload.judge_key ?? null,
             });
@@ -529,7 +688,7 @@ export function hydrateControlCacheReuse(options: {
       }
     }
   }
-  return { reuse, hits, misses, bypassed: false };
+  return { reuse, hits, misses, bypassed: false, regraded };
 }
 
 /** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
@@ -537,6 +696,8 @@ export function persistControlCacheEntries(options: {
   ctx: ControlCacheContext;
   journalEntries: readonly any[];
   taskById: ReadonlyMap<string, any>;
+  archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
+  out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
   const repoDir = options.ctx.repoDir ?? REPO;
@@ -561,6 +722,10 @@ export function persistControlCacheEntries(options: {
       { model: cell.model, arm: cell.arm, task, round: cell.round ?? 1, trial: cell.trial ?? 0 },
       sharedShas,
     );
+    const cellDir = options.out
+      ? join(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
+      : null;
+    const workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
     const written = writeControlCache(
       options.ctx.cacheDir,
       {
@@ -571,6 +736,7 @@ export function persistControlCacheEntries(options: {
           delta: entry.delta ?? null,
           judge_key: entry.judge_key ?? null,
           upstream_key: entry.key ?? null,
+          ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
         },
       },
       options.ctx.mode,
@@ -617,18 +783,27 @@ function readObservedEntries(out: string, model: string, arm: string, task: stri
  */
 export function wrapRigForEarlyStop(
   rig: any,
-  options: { out: string; plannedTrials: number; fullK: boolean; stagedPack?: StagedPublicEvalPack | null; skill?: string; parentEnv?: Env },
-): { rig: any; skippedCells: SkippedCellKey[] } {
+  options: {
+    out: string;
+    plannedTrials: number;
+    fullK: boolean;
+    stagedPack?: StagedPublicEvalPack | null;
+    skill?: string;
+    parentEnv?: Env;
+    controlArms?: ReadonlySet<string>;
+  },
+): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive> } {
   const skippedCells: SkippedCellKey[] = [];
+  const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
-  const captureWorkForPrecheck = Boolean(options.stagedPack);
-  if (!earlyStopEnabled && !captureWorkForPrecheck) {
-    return { rig, skippedCells };
+  const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
+  if (!earlyStopEnabled && !inlinePrecheckEnabled) {
+    return { rig, skippedCells, archivedControlWorkspaces };
   }
   const skippedMeterIds = new Set<string>();
   const skippedTokens = new Set<string>();
   const skippedDirs = new Set<string>();
-  const precheckStateCache = new Map<string, TrialOutcomeState>();
+  const capturedReplies = new Map<string, string>();
   const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
 
   const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
@@ -641,30 +816,10 @@ export function wrapRigForEarlyStop(
     if (!prior.length) return false;
     const observed: TrialOutcomeState[] = [];
     for (const item of prior) {
-      let st = item.record?.outcome_state;
-      if (options.stagedPack && options.skill && item.record?.termination?.kind === "completed") {
-        const cacheKey = JSON.stringify([cell.model, cell.arm, cell.task, round, item.trial]);
-        let graded = precheckStateCache.get(cacheKey);
-        if (!graded) {
-          const rawTask = rawTaskById.get(cell.task);
-          if (rawTask) {
-            const cloned = structuredClone(item.record);
-            const verdict = await gradeSingleRecordWithPrecheck({
-              rec: cloned,
-              rawTask: rawTask as unknown as Record<string, unknown>,
-              precheckPath: options.stagedPack.precheckPath,
-              skill: options.skill,
-              out: options.out,
-              parentEnv: options.parentEnv ?? process.env,
-            });
-            graded = verdict === "fail" ? "fail" : verdict === "error" ? "incomplete:precheck_error" : (isTrialOutcomeState(st) ? st : "pass");
-            precheckStateCache.set(cacheKey, graded);
-          }
-        }
-        if (graded) st = graded;
-      }
+      const st = item.record?.outcome_state;
       // Only a completed trial graded fail verifies a fail; arm_failure maps to outcome_state "fail" in upstream
-      // trialState but verified nothing, so it must never trigger skipped_math.
+      // trialState but verified nothing, so it must never trigger skipped_math. Inline step("check") grading
+      // already folded precheck verdicts into outcome_state before cells.ndjson was written.
       if (isTrialOutcomeState(st) && !(st === "fail" && item.record?.termination?.kind !== "completed")) {
         observed.push(st);
       }
@@ -674,18 +829,60 @@ export function wrapRigForEarlyStop(
     return ev.stop && ev.states.includes("skipped_math");
   };
 
-  const wrapSandbox = (sb: any) => {
-    if (!sb || !earlyStopEnabled) return sb;
+  const wrapSandbox = (sb: any, meta: { arm: string; calibration: boolean; model?: string }) => {
+    if (!sb) return sb;
     return {
       ...sb,
       step(kind: string, cmd: string, taskId: string, stepOpts: any) {
-        if (stepOpts?.work && skippedDirs.has(dirname(dirname(stepOpts.work)))) {
+        if (earlyStopEnabled && stepOpts?.work && skippedDirs.has(dirname(dirname(stepOpts.work)))) {
           return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+        }
+        if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
+          const rawTask = rawTaskById.get(taskId);
+          if (rawTask) {
+            if (cmd.trim() !== "true") {
+              const baseRes = sb.step(kind, cmd, taskId, stepOpts);
+              if (baseRes.exitCode !== 0) return baseRes;
+            }
+            const gradeDir = String(stepOpts?.work ?? "");
+            const cellDir = gradeDir ? dirname(gradeDir) : "";
+            const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
+            let delta: any = null;
+            if (deltaPath && existsSync(deltaPath)) {
+              try {
+                delta = JSON.parse(readFileSync(deltaPath, "utf8"));
+              } catch {}
+            }
+            if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
+              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir));
+            }
+            const wsOutput = gradeDir && existsSync(gradeDir) ? readWorkspaceOutputFromDir(gradeDir, delta) : "";
+            const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
+            const output = [reply.trim(), wsOutput.trim()].filter(Boolean).join("\n\n");
+            const res = runPrecheckSync({
+              precheckPath: options.stagedPack.precheckPath,
+              skill: options.skill,
+              mode: "grade",
+              gradeInput: {
+                id: String(rawTask.id ?? taskId),
+                path: gradeDir && existsSync(gradeDir) ? gradeDir : null,
+                output,
+                task: rawTask as unknown as Record<string, unknown>,
+                meta: { arm: meta.arm, model: meta.model ?? null, delta },
+              },
+              traceDir: join(options.out, "diagnostics", "precheck"),
+              parentEnv: options.parentEnv ?? process.env,
+            });
+            if (res.exitCode === 0) return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            if (res.exitCode === 1) return { exitCode: 1, stdout: "", stderr: res.record.message || res.stderr, timedOut: false };
+            // Exit 2 maps via upstream judgeCheck to { kind: "error" } -> termination { kind: "missing", code: "E_VERIFIER" } -> incomplete:precheck_error.
+            return { exitCode: 2, stdout: "", stderr: res.stderr || res.record.message || "precheck error", timedOut: false };
+          }
         }
         return sb.step(kind, cmd, taskId, stepOpts);
       },
       agent(taskId: string, agentOpts: any) {
-        if (agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
+        if (earlyStopEnabled && agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
           return {
             exec() {
               return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
@@ -722,7 +919,7 @@ export function wrapRigForEarlyStop(
       return await rig.finalize(meterId);
     },
     sandbox(arm: string, calibration: boolean, model?: string) {
-      return wrapSandbox(rig.sandbox(arm, calibration, model));
+      return wrapSandbox(rig.sandbox(arm, calibration, model), { arm, calibration, model });
     },
     driver(driverOpts: any) {
       if (earlyStopEnabled && driverOpts?.proxy?.token && skippedTokens.has(driverOpts.proxy.token)) {
@@ -751,14 +948,15 @@ export function wrapRigForEarlyStop(
         };
       }
       const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
-      if (!baseDriver || !captureWorkForPrecheck || !driverOpts?.out) return baseDriver;
+      if (!baseDriver || !inlinePrecheckEnabled || !driverOpts?.out) return baseDriver;
       const cellDir = dirname(driverOpts.out);
       return {
         ...baseDriver,
         async run(session: any, task: any, timeoutMs: number) {
           const outcome = await baseDriver.run(session, task, timeoutMs);
-          if (outcome?.termination?.kind === "completed" && task?.id) {
-            snapshotWorkForPrecheck(cellDir, String(task.id));
+          if (outcome?.termination?.kind === "completed") {
+            const reply = Array.isArray(outcome.turns) && outcome.turns.length ? String(outcome.turns.at(-1) ?? "") : "";
+            capturedReplies.set(cellDir, reply);
           }
           return outcome;
         },
@@ -766,7 +964,7 @@ export function wrapRigForEarlyStop(
     },
   };
 
-  return { rig: wrappedRig, skippedCells };
+  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces };
 }
 
 /**
@@ -864,7 +1062,7 @@ export async function runManagedRealHost(options: {
     { openLocalLedger, STAGE_STOP_SCOPE },
     { journaledStop, settleLease },
     { LedgerError },
-    { DEFAULT_MAX_TOOL_OUTPUT_BYTES },
+    { DEFAULT_ARTIFACT_MAX_BYTES, DEFAULT_MAX_TOOL_OUTPUT_BYTES, DEFAULT_ZSTD_LEVEL, resolveArtifactBounds },
     { DEFAULT_OFFERING_TIMEOUT_MS, DEFAULT_OFFERING_TOP_K, DEFAULT_RESOLVER_MODE, loadLocalSkillIndex, normalizeSlug, serializeLocalSkillIndex },
     { recoverRun },
     { isReasonCode },
@@ -961,14 +1159,20 @@ export async function runManagedRealHost(options: {
     return 2;
   }
 
+  const controlArms = new Set<string>(
+    Object.entries(options.names)
+      .filter(([, kind]) => CONTROL_ARM_KINDS.has(kind))
+      .map(([armName]) => armName),
+  );
   const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
-  const { rig, skippedCells } = wrapRigForEarlyStop(rigWithDriver, {
+  const { rig, skippedCells, archivedControlWorkspaces } = wrapRigForEarlyStop(rigWithDriver, {
     out,
     plannedTrials: call.trials,
     fullK: options.fullK,
     stagedPack: options.stagedPack,
     skill: options.skill,
     parentEnv: env,
+    controlArms,
   });
 
   const record = {
@@ -998,6 +1202,21 @@ export async function runManagedRealHost(options: {
     maxToolOutputBytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
     ...(call.artifactMaxBytes != null ? { artifactMaxBytes: call.artifactMaxBytes } : {}),
   };
+  const resolvedArtifactBounds = resolveArtifactBounds(artifacts);
+  const artifactsKeyPart =
+    resolvedArtifactBounds.maxToolOutputBytes !== DEFAULT_MAX_TOOL_OUTPUT_BYTES ||
+    resolvedArtifactBounds.artifactMaxBytes !== DEFAULT_ARTIFACT_MAX_BYTES ||
+    resolvedArtifactBounds.zstdLevel !== DEFAULT_ZSTD_LEVEL ||
+    resolvedArtifactBounds.compress !== true ||
+    resolvedArtifactBounds.previewBytes !== 0
+      ? {
+          max_tool_output_bytes: resolvedArtifactBounds.maxToolOutputBytes,
+          artifact_max_bytes: resolvedArtifactBounds.artifactMaxBytes,
+          zstd_level: resolvedArtifactBounds.zstdLevel,
+          compress: resolvedArtifactBounds.compress,
+          preview_bytes: resolvedArtifactBounds.previewBytes,
+        }
+      : undefined;
   const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
   const offeringKeyByArm = new Map<string, Record<string, unknown>>();
   if (offering) {
@@ -1048,6 +1267,7 @@ export async function runManagedRealHost(options: {
     entries,
     parentEnv: process.env,
     armOfferingKeys: offeringKeyByArm,
+    artifactsKeyPart: artifactsKeyPart ?? null,
   };
   const hydrated = hydrateControlCacheReuse({
     ctx: cacheCtx,
@@ -1056,6 +1276,9 @@ export async function runManagedRealHost(options: {
     trials: call.trials,
     existingReuse,
     cellIdOf: cellId,
+    stagedPack: options.stagedPack,
+    out,
+    parentEnv: env,
     keyForCell: (model, armName, task) => {
       const entry = entries[task.id];
       const { judge: _r, ...agentEntry } = entry ?? {};
@@ -1075,6 +1298,7 @@ export async function runManagedRealHost(options: {
         ...(hasCaps ? { output_caps: caps } : {}),
         ...(resolvedMode.mode !== DEFAULT_RESOLVER_MODE ? { resolver_mode: resolvedMode.mode } : {}),
         ...(armOfferingKey ? { offering: armOfferingKey } : {}),
+        ...(artifactsKeyPart ? { artifacts: artifactsKeyPart } : {}),
       });
     },
   });
@@ -1131,49 +1355,17 @@ export async function runManagedRealHost(options: {
     return exit;
   }
 
-  if (options.stagedPack) {
-    try {
-      await applyPublicPrecheckGrading({
-        records: run.input.records,
-        stagedPack: options.stagedPack,
-        skill: options.skill,
-        out,
-        parentEnv: env,
-        saveRecord,
-      });
-    } finally {
-      for (const rec of run.input.records) {
-        if (!rec) continue;
-        const snap = join(
-          out,
-          "runs",
-          String(rec.model).replaceAll("/", "_"),
-          String(rec.arm),
-          String(rec.task_id),
-          "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
-          "precheck-work",
-        );
-        if (existsSync(snap)) rmSync(snap, { recursive: true, force: true });
-      }
-    }
-  }
-
+  // Inline step("check") grading already wrote authoritative precheck verdicts into round-1/round-2
+  // records, cells.ndjson, and trial.json before rerunPlan ran; reused control cells keep their cached
+  // or archive-regraded verdicts without missing-workspace degradation.
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
-  const finalRecByCell = new Map<string, any>();
-  for (const rec of run.input.records) {
-    if (!rec) continue;
-    finalRecByCell.set(JSON.stringify([rec.model, rec.arm, rec.task_id, rec.round ?? 1, rec.trial ?? 0]), rec);
-  }
-  const freshJournal = [...readJournal(out).values()].filter((entry: any) => {
-    const c = entry?.cell;
-    if (!c) return false;
-    const fin = finalRecByCell.get(JSON.stringify([c.model, c.arm, c.task, c.round ?? 1, c.trial ?? 0]));
-    return !fin || fin.termination?.kind === "completed";
-  });
+  const freshJournal = [...readJournal(out).values()];
   const persisted = persistControlCacheEntries({
     ctx: cacheCtx,
     journalEntries: freshJournal,
     taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+    archivedControlWorkspaces,
+    out,
   });
   replaceFile(
     join(out, "gskills-control-cache.json"),

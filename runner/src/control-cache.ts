@@ -8,9 +8,10 @@
 //   shared cache storage or CI artifacts.
 // - Splits session replay key from grading provenance key so judge/precheck updates never discard
 //   valid cached control-arm transcripts.
-// - Verifies receipt SHA-256 integrity on every replay, logging explicit hit/miss/corrupt/bypassed status.
+// - Checks payload SHA-256 on every replay to detect accidental corruption or torn writes on a trusted cache store
+//   (not cryptographic authenticity against an untrusted shared directory), logging explicit hit/miss/corrupt/bypassed status.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { replaceFile } from "./custody.ts";
 import { baseDir, REPO } from "./runner.ts";
@@ -309,19 +310,39 @@ export function writeControlCache<T = Record<string, unknown>>(
   return { written: true, path: file, reason: "wrote verified control cache entry", entry };
 }
 
-/** Purges all cached control receipts under cacheDir offline. */
+const SHARD_DIR_RE = /^[0-9a-f]{2}$/;
+const ENTRY_FILE_RE = /^[0-9a-f]{64}\.json$/;
+
+/**
+ * Purges verified control-cache entries (<2-hex>/<64-hex>.json) and empty 2-hex shard dirs under cacheDir.
+ * Refuses without deleting anything if cacheDir is not a directory or contains any unrelated file or directory.
+ */
 export function purgeControlCache(cacheDir: string): { purged_files: number; cache_dir: string } {
   const dir = resolve(cacheDir);
   if (!existsSync(dir)) return { purged_files: 0, cache_dir: dir };
-  let count = 0;
-  const countJson = (d: string) => {
-    for (const entry of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, entry.name);
-      if (entry.isDirectory()) countJson(p);
-      else if (entry.name.endsWith(".json")) count++;
+  const rootStat = lstatSync(dir);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge non-directory cache path " + dir);
+  }
+  const filesToDelete: string[] = [];
+  const shardDirs: string[] = [];
+  for (const shard of readdirSync(dir, { withFileTypes: true })) {
+    const shardPath = join(dir, shard.name);
+    if (shard.isSymbolicLink() || !shard.isDirectory() || !SHARD_DIR_RE.test(shard.name)) {
+      throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + shardPath);
     }
-  };
-  countJson(dir);
-  rmSync(dir, { recursive: true, force: true });
-  return { purged_files: count, cache_dir: dir };
+    shardDirs.push(shardPath);
+    for (const item of readdirSync(shardPath, { withFileTypes: true })) {
+      const itemPath = join(shardPath, item.name);
+      if (item.isSymbolicLink() || !item.isFile() || !ENTRY_FILE_RE.test(item.name) || !item.name.startsWith(shard.name)) {
+        throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + itemPath);
+      }
+      filesToDelete.push(itemPath);
+    }
+  }
+  for (const file of filesToDelete) rmSync(file, { force: true });
+  for (const shardPath of shardDirs) {
+    if (readdirSync(shardPath).length === 0) rmdirSync(shardPath);
+  }
+  return { purged_files: filesToDelete.length, cache_dir: dir };
 }
