@@ -126,3 +126,33 @@ describe("recall", () => {
     for (const scheme of ["bearer", "BEARER", "Bearer"]) expect(mask("Authorization: " + scheme + " " + token)).not.toContain(token);
   });
 });
+
+test("loop2: preserves non-secret author/max_tokens/cache_key, masks space-separated CLI secret flags, and reports limit_reached", () => {
+  expect(mask("author: Jane Doe; max_tokens=2000; cache_key=v2; pwd=/work")).toBe("author: Jane Doe; max_tokens=2000; cache_key=v2; pwd=/work");
+  const cliLine = mask("curl -H \"Authorization: supersecretval\" --api-key myrawapikey12345 --token tok999888777 https://example.com");
+  expect(cliLine).not.toContain("supersecretval");
+  expect(cliLine).not.toContain("myrawapikey12345");
+  expect(cliLine).not.toContain("tok999888777");
+  const roots = setup();
+  const limited = search(["4f2c9ab"], { roots, limit: 1 });
+  expect(limited.hits.length).toBe(1);
+  expect(limited.limit_reached).toBe(true);
+});
+
+test("loop3: streaming UTF-8 preserves multibyte across 64KB chunks, redacts nested JSON tool args, keeps row_key/s3_key, rejects home --dir, and counts invalid timestamps", async () => {
+  const { validateExtraDir } = await import("../../../skills/recall/scripts/sessions.mjs");
+  expect(mask("row_key=abc123; s3_key=bucket/obj; idempotency_key=req_9")).toBe("row_key=abc123; s3_key=bucket/obj; idempotency_key=req_9");
+  const nested = mask(JSON.stringify({ command: "curl -u admin:pass --password mysecretval99 https://example.com" }));
+  expect(nested).not.toContain("mysecretval99");
+  expect(() => validateExtraDir("/")).toThrow(/subdirectory/);
+  const root = mkdtempSync(join(tmpdir(), "rec-l3-"));
+  const pad = "a".repeat(65500);
+  const emoji = "🚀café";
+  writeFileSync(join(root, "big.jsonl"), [
+    JSON.stringify({ type: "user", timestamp: "2026-11-20T10:00:00Z", message: { role: "user", content: pad + emoji } }),
+    JSON.stringify({ type: "user", timestamp: "not-a-date", message: { role: "user", content: "bad timestamp line" } }),
+  ].join("\n"));
+  const r = search([emoji], { roots: [{ harness: "custom", dir: root }], sinceMs: Date.parse("2026-11-01T00:00:00Z") });
+  expect(r.hits.length).toBe(1);
+  expect(r.undated_skipped).toBe(1);
+});

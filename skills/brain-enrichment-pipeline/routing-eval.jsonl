@@ -1,5 +1,9 @@
-// Routing eval fixtures for skills/brain-enrichment-pipeline. Each positive intent contains at least one trigger phrase.
-{"intent":"Process the backlog from today's research into the brain enrichment pipeline.","expected_skill":"brain-enrichment-pipeline"}
+// Routing eval fixtures for skills/brain-enrichment-pipeline. Negatives reject software issue backlogs, security API audit logs, and single-item enrichment skills.
+{"intent":"Process the enrichment backlog from today's research into my brain pages.","expected_skill":"brain-enrichment-pipeline"}
+{"intent":"Enrich from the backlog we captured during this week's searches.","expected_skill":"brain-enrichment-pipeline"}
 {"intent":"Log this for enrichment: the search said Acme raised a seed round.","expected_skill":"brain-enrichment-pipeline"}
-{"intent":"How big is the enrichment backlog right now?","expected_skill":"brain-enrichment-pipeline"}
+{"intent":"How big is the brain enrichment pipeline backlog right now?","expected_skill":"brain-enrichment-pipeline"}
+{"intent":"Process the backlog of GitHub issues for the next sprint.","expected_skill":null}
+{"intent":"Generate an API audit log report for our auth service.","expected_skill":null}
+{"intent":"Someone I don't know sent me this LinkedIn message, is it worth my time?","expected_skill":"message-enrichment","ambiguous_with":["brain-enrichment-pipeline"]}
 {"intent":"search the web for the weather tomorrow","expected_skill":null}

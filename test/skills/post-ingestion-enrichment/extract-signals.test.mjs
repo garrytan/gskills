@@ -242,3 +242,40 @@ test("a refused, cut-off or empty reply uses up one of the tries", async () => {
     expect(calls).toBe(MAX_TRIES);
   }
 });
+
+test("loop2: parses block YAML aliases, excludes private concepts under --skip-private, uses article frontmatter date, and masks secrets in prompt", async () => {
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "block-alias.md"), "---\ntitle: Block Alias\naliases:\n  - Multi Line Alias\n---\n# Block Alias\n");
+  writeFileSync(join(dir, "concepts", "secret-concept.md"), "---\ntitle: Private Thesis\nvisibility: private\n---\n# Private Thesis\n");
+  const { index, titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(index.get("multi-line-alias")).toBe("concepts/block-alias.md");
+  expect(titles).not.toContain("Private Thesis");
+  writeFileSync(join(dir, "sources", "articles", "dated.md"), "---\ntitle: Old Essay\ndate: 2019-03-04\nvisibility: world\n---\nJordan Lee discussed sk-" + "A".repeat(24) + ".");
+  const work = mkdtempSync(join(tmpdir(), "work-l2-"));
+  let seenPrompt = "";
+  await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: async (_r, p) => { seenPrompt = p; return { ok: true, text: reply }; }, now: new Date("2026-12-07T12:00:00Z") }));
+  expect(seenPrompt).not.toContain("Private Thesis");
+  expect(seenPrompt).toContain("[redacted-secret]");
+  expect(readFileSync(join(dir, "people", "jordan-lee.md"), "utf8")).toContain("**2019-03-04** | Discussed in [Old Essay]");
+});
+
+test("loop3: fail-closed concept visibility under --skip-private, strips YAML comments, dry-run reports privateRewrites, and --limit rejects non-integers", async () => {
+  const { parseArgs } = await import("../../../skills/post-ingestion-enrichment/scripts/extract-signals.mjs");
+  expect(() => parseArgs(["--all", "--limit", "0.5"])).toThrow(/positive integer/);
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "unmarked.md"), "---\ntitle: Unmarked Internal Concept\n---\n# Unmarked\n");
+  writeFileSync(join(dir, "concepts", "world-concept.md"), "---\ntitle: Public Concept\nvisibility: world # ok\n---\n# Public\n");
+  const { titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(titles).toContain("Public Concept");
+  expect(titles).not.toContain("Unmarked Internal Concept");
+  const work = mkdtempSync(join(tmpdir(), "work-l3-"));
+  let outStr = "";
+  const origLog = console.log; console.log = (s) => { outStr = s; };
+  try {
+    expect(await main(["--brain", dir, "--all", "--skip-private", "--dry-run", "--work", work], { ask: fakeAsk(reply) })).toBe(0);
+  } finally { console.log = origLog; }
+  const dry = JSON.parse(outStr);
+  expect(dry.dryRun).toBe(true);
+  expect(typeof dry.privateRewrites).toBe("number");
+  expect(dry.conceptTitlesSent).toBe(1);
+});

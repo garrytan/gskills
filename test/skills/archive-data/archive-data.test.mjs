@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { archive, fileHash, gitWork, list, plan, protectedPaths, readManifest, refusal, remove } from "../../../skills/archive-data/scripts/archive.mjs";
+import { archive, fileHash, gitWork, list, parseCliArgs, plan, protectedPaths, readManifest, refusal, remove } from "../../../skills/archive-data/scripts/archive.mjs";
 import { fakeRestic } from "./fake-restic.mjs";
 
 let root, shed;
@@ -291,6 +291,55 @@ describe("archive-data: removing safely", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain("already exists");
     expect(readFileSync(join(shed, "a.txt"), "utf8")).toBe("hello");
+  });
+
+  test("refuses paths inside a local restic repository or cache at plan and remove", async () => {
+    const repoSub = join(root, "repo", "data");
+    const cacheDir = join(root, "cache");
+    const cacheSub = join(cacheDir, "sub");
+    mkdirSync(repoSub, { recursive: true });
+    mkdirSync(cacheSub, { recursive: true });
+    writeFileSync(join(repoSub, "blob"), "data");
+    writeFileSync(join(cacheSub, "idx"), "idx");
+    process.env.RESTIC_CACHE_DIR = cacheDir;
+    const pRepo = plan({ path: repoSub, id: "in-repo" });
+    expect(pRepo.ok).toBe(false);
+    expect(pRepo.error).toContain("inside");
+    const pCache = plan({ path: cacheSub, id: "in-cache" });
+    expect(pCache.ok).toBe(false);
+    expect(pCache.error).toContain("inside");
+    const fake = fakeRestic();
+    await archive({ path: shed, id: "shed-in-repo", run: true }, { run: fake.run });
+    process.env.RESTIC_REPOSITORY = join(root, "data");
+    const rem = await remove({ id: "shed-in-repo" }, { run: fake.run });
+    expect(rem.ok).toBe(false);
+    expect(rem.error).toContain("inside");
+    expect(existsSync(join(shed, "a.txt"))).toBe(true);
+  });
+
+  test("gitWork detects an enclosing dirty git repository for a subfolder or single file", () => {
+    const subFile = join(shed, "a.txt");
+    const run = (cmd, args) => {
+      if (cmd !== "git") return { code: 0, stdout: "", stderr: "" };
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: join(root, "data") + "\n", stderr: "" };
+      if (args.includes("symbolic-ref")) return { code: 0, stdout: "refs/heads/main\n", stderr: "" };
+      if (args.includes("--porcelain")) return { code: 0, stdout: " M shed/a.txt\n", stderr: "" };
+      if (args.includes("log")) return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const fileRes = gitWork(subFile, run);
+    expect(fileRes.length).toBe(1);
+    expect(fileRes[0]).toMatchObject({ uncommitted: 1 });
+    const dirRes = gitWork(shed, run);
+    expect(dirRes.length).toBe(1);
+    expect(dirRes[0]).toMatchObject({ uncommitted: 1 });
+  });
+
+  test("parseCliArgs rejects missing or flag-shaped values", () => {
+    expect(() => parseCliArgs(["--remove"])).toThrow(/requires a value/);
+    expect(() => parseCliArgs(["--path", shed, "--protect", "--run"])).toThrow(/requires a value/);
+    expect(() => parseCliArgs(["--protect"])).toThrow(/requires a value/);
+    expect(parseCliArgs(["--path", shed, "--run"])).toMatchObject({ path: shed, run: true });
   });
 });
 

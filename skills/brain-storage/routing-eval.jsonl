@@ -1,5 +1,9 @@
-// Routing eval fixtures for skills/brain-storage. Each positive intent contains at least one trigger phrase.
-{"intent":"Which storage tier should a 2 GB workshop recording go in?","expected_skill":"brain-storage"}
-{"intent":"Do a bucket upload of the contract PDFs to my s3 bucket and note the keys.","expected_skill":"brain-storage"}
-{"intent":"My git repo too big now; what should move to database-only, and how does restore-only work?","expected_skill":"brain-storage"}
+// Routing eval fixtures for skills/brain-storage. Adversarial rows separate archive-data, git-history-scrub, and general cloud S3 coding.
+{"intent":"Which brain storage tier should a 120 MB workshop recording go in?","expected_skill":"brain-storage"}
+{"intent":"Upload brain media to bucket for my meeting notes and record the storage_path.","expected_skill":"brain-storage"}
+{"intent":"My notes repo too big now; what should move to gbrain db-only tier and how does restore-only brain pages work?","expected_skill":"brain-storage"}
+{"intent":"Evict brain storage cache down to 2 GB.","expected_skill":"brain-storage"}
+{"intent":"Archive this 40 GB raw video folder off my laptop to restic cold storage and delete the local copy.","expected_skill":"archive-data","ambiguous_with":["brain-storage"]}
+{"intent":"Scrub a giant binary from my git commit history so git push works.","expected_skill":"git-history-scrub","ambiguous_with":["brain-storage"]}
+{"intent":"Write a Node.js Lambda handler that uploads user avatars to an S3 bucket.","expected_skill":null}
 {"intent":"how big is a gigabyte?","expected_skill":null}

@@ -92,3 +92,41 @@ test("a folder skipped on a later crawl keeps its earlier progress", async () =>
   const merged = merge({ files: [{ path: "locked/a.txt", status: "written" }, { path: "gone.txt", status: "written" }] }, { files: [], skipped: [{ path: "locked", reason: "unreadable" }] });
   expect(merged.map((f) => f.path)).toEqual(["locked/a.txt"]);
 });
+
+test("loop2: enforces 0700/0600 modes, validates --tier, handles --help, and classifies .enex", async () => {
+  const { statSync } = await import("node:fs");
+  expect(classify("notes.enex")).toEqual({ kind: "text", tier: 1 });
+  expect(await main(["--help"])).toBe(0);
+  expect(await main(["next", "--manifest", "/nonexistent", "--tier", "abc"])).toBe(2);
+  const root = fixture();
+  const out = join(mkdtempSync(join(tmpdir(), "work-perm-")), "sub");
+  const log = console.log; console.log = () => {};
+  try { expect(await main([root, "--out", out])).toBe(0); } finally { console.log = log; }
+  expect(statSync(out).mode & 0o777).toBe(0o700);
+  expect(statSync(join(out, "manifest.json")).mode & 0o777).toBe(0o600);
+});
+
+test("loop3: --exclude prunes subtrees, PERSONAL uses word boundaries, overlapping --out is refused, and symlink-replaced dirs are retired", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { classify, crawl, merge, main } = await import("../../../skills/file-archive-ingestion/scripts/crawl.mjs");
+  expect(classify("newsletter.pdf").tier).toBe(2);
+  expect(classify("release-notes.txt").tier).toBe(2);
+  expect(classify("diary.md").tier).toBe(1);
+  const root = mkdtempSync(join(tmpdir(), "fai-l3-"));
+  const out = mkdtempSync(join(tmpdir(), "fai-l3-out-"));
+  try {
+    mkdirSync(join(root, "Taxes"), { recursive: true });
+    mkdirSync(join(root, "Docs"), { recursive: true });
+    writeFileSync(join(root, "Taxes", "w2.pdf"), "secret");
+    writeFileSync(join(root, "Docs", "plan.md"), "hello");
+    const c = await crawl(root, { excludes: ["Taxes"] });
+    expect(c.files.map((f) => f.path)).toEqual(["Docs/plan.md"]);
+    expect(c.skipped.some((s) => s.path === "Taxes" && s.reason === "excluded")).toBe(true);
+    expect(await main([root, "--out", root])).toBe(2);
+    const prev = { files: [{ path: "old/a.md", status: "pending", size: 5, modified: "x" }] };
+    const cur = { files: [], skipped: [{ path: "old", reason: "symlink" }] };
+    expect(merge(prev, cur)).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(out, { recursive: true, force: true }); }
+});

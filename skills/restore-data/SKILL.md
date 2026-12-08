@@ -3,18 +3,20 @@ name: restore-data
 version: 1.0.0
 description: |
   Restore a folder or file from the user's restic backup repository back
-  onto this machine: recover an old project that was archived to free
-  space, found by its id or by plain words ("the old shed project"). Checks
-  free space, downloads it into a staging folder, verifies every file,
-  folder and link against the checksums recorded when it was archived, and
-  only then puts it in place, where it was or in a folder the user names.
-  Never writes over anything. Dry run by default.
+  onto this machine: recover an old project that archive-data archived to free
+  space, found by its id or by plain words ("garden shed prototype"). Checks
+  free space, downloads into a staging folder, verifies every file, folder and
+  link against the archive checksums, and publishes without overwriting
+  anything. Dry run by default. Only handles items archive-data recorded in its
+  restic manifest; not for archiving new folders (use archive-data), brain
+  storage recovery (use brain-storage), offline web copies (use web-archive),
+  or ingesting archives into notes (use file-archive-ingestion).
 triggers:
   - "bring back the archived folder"
-  - "restore something I archived"
-  - "unarchive that project"
-  - "where did my archived files go"
-  - "get the old project back from the archive"
+  - "restore a folder I archived to free space"
+  - "unarchive that backed-up project"
+  - "get the old project back from restic archive"
+  - "find where my archived folder went"
 tools:
   - exec
   - read
@@ -23,61 +25,60 @@ proactive: on-request
 env:
   - GSKILLS_HOME
   - GSKILLS_ARCHIVE_MANIFEST
+  - RESTIC_REPOSITORY
+  - RESTIC_REPOSITORY_FILE
+  - RESTIC_PASSWORD_FILE
+  - RESTIC_PASSWORD
+  - RESTIC_PASSWORD_COMMAND
 ---
 
 # Restore data
 
-Works on items archive-data recorded. It needs the same restic settings in
-the environment (`RESTIC_REPOSITORY` or `RESTIC_REPOSITORY_FILE`,
-`RESTIC_PASSWORD_FILE`, and the storage keys); restic reads them, the
-script only passes them on.
+Restores folders and files that `archive-data` recorded in the user's restic manifest (`~/.gskills/archive/manifest.jsonl` or `GSKILLS_ARCHIVE_MANIFEST`).
+
+## What it needs
+
+- Node.js 20.11+ (`statfsSync`), `restic` on `PATH` (`restic version`), and a POSIX filesystem (macOS or standard Unix-like hosts; mode-bit verification and hard-link claims require POSIX semantics and will not match on exFAT/FAT32 or native Windows paths).
+- An existing archive manifest created by `archive-data` (`~/.gskills/archive/manifest.jsonl` or `GSKILLS_ARCHIVE_MANIFEST`) and restic credentials (`RESTIC_REPOSITORY` or `RESTIC_REPOSITORY_FILE`, plus `RESTIC_PASSWORD_FILE`, `RESTIC_PASSWORD`, or `RESTIC_PASSWORD_COMMAND`). Never print or log passwords or repository secrets.
+- Works without GBrain; do not run `gbrain` commands during restore.
+
+## Workflow (dry run first, never overwrite)
+
+1. **Inspect or plan (dry run, reads manifest only):**
 
 ```bash
-R=<this skill's folder>/scripts/restore.mjs
-node $R the old shed project                   # dry run: what matched, size, target, space
-node $R --id <id> --run                        # back to where it was
-node $R --id <id> --to <empty folder> --run    # somewhere else
-node $R --list                                 # everything archived
+# List every archived item in the manifest (shows verified and verifiable flags)
+node <this skill's folder>/scripts/restore.mjs --list
+
+# Plan by plain words or exact --id (dry run — restores nothing)
+node <this skill's folder>/scripts/restore.mjs "garden shed prototype"
+node <this skill's folder>/scripts/restore.mjs --id shed-prototype [--to <parent-dir>]
 ```
 
-## How it decides
+   - `--to <parent-dir>` is the **parent directory** into which `<basename>` is restored (for example `--to ~/scratch` restores `shed` to `~/scratch/shed`). Passing a file or dangling symlink to `--to` fails closed.
+   - Check `verifiable`, `restic_configured`, and `warnings` in the dry-run JSON before asking the user to run live. Records without `verified: true` (whether `false` or omitted) refuse restore unless the user explicitly approves `--allow-unverified`. Records missing `tree_sha256` or `listing` cannot be verified and are stopped by the CLI before downloading.
+   - If the original path already exists (`status: "exists"`), ask the user for a new parent folder via `--to` — never delete or overwrite an existing target.
 
-- Words are matched against each item's id, title, aliases and original
-  path. Only an item that matches every word counts as found.
-- **Not found** (exit 2): nothing matches well enough. It lists the closest
-  ids, if any. Say so plainly and offer those; never guess.
-- **Several match** (exit 3): ask which one, then rerun with `--id`.
-- **Only some words match** (exit 3): it lists the candidate ids and stops.
-  Confirm the item with the user, then rerun with `--id`.
-- **Already there**: if anything exists at the target, even a broken
-  symlink, it stops. Restore into another folder with `--to`, or let the
-  user move the existing copy first.
-- **Not enough space**: it needs the item's size plus 5% and 1 GiB spare. A
-  record with no numeric size is refused, since the space can't be checked.
+2. **Ask the user once, then run live:** show the item `id`, `title`, `snapshot`, `target`, size (`bytes`), `required_bytes` vs `available_bytes`, and note that downloading from a remote/object-store restic repository can incur egress fees. Wait for explicit approval, then run with `--run`:
 
-## What it does
+```bash
+node <this skill's folder>/scripts/restore.mjs --id shed-prototype [--to <parent-dir>] --run
+```
 
-1. Restores the item and its listing from the snapshot into a hidden
-   staging folder next to the target.
-2. Checks the listing against the tree digest recorded at archive time,
-   then every restored entry against the listing: type, symlink target,
-   permission bits of files and folders, and size and sha256 of every file. A record without a tree digest is
-   never called verified.
-3. On any mismatch it stops, moves nothing and leaves the staged copy for
-   inspection, saying where it is.
-4. Claims the target without ever replacing anything: it fills a hidden
-   folder beside the target (readable only by the user while it fills),
-   gives it the permission bits it was archived with, claims the target by
-   creating an empty folder there, and renames the hidden folder onto that
-   claim in one step, or hard-links the single file. Both fail if something
-   got there first. So a restore stopped part way never leaves a partial
-   folder at the target, and a retry works. A restore that stops with an
-   error after the claim removes it; one killed in that instant can leave an
-   empty folder at the target, which a retry reports: delete it and retry. Then it adds the restore to the
-   record. If something appeared at the target
-   during the restore, it stops and leaves the checked copy in the staging
-   folder. If a move fails part way, it moves everything back into staging,
-   removes the hidden folder and says the staged copy is complete.
+### Exit codes
 
-Report the item, where it went and how many files were checked, and nothing
-from inside the files.
+- **Exit `0`:** dry-run `status: "ready"`, `--list` succeeded, `--help`, or `--run` verified and published (`ok: true`; if `status: "restored-unrecorded"`, files were published safely but writing the manifest receipt failed — do not re-run restore).
+- **Exit `1`:** failure (`exists`, `no-space`, invalid snapshot ID, unverified record without `--allow-unverified`, missing `tree_sha256`/`listing`, malformed manifest JSONL, restic error, checksum mismatch, or publication error). Any staged copy left for inspection is reported in `staged`.
+- **Exit `2`:** invalid CLI flags/arguments (including empty `--to ""` or `--id ""`) or `not-found` (lists closest `candidates` if any; if `manifest_missing: true`, report the exact `manifest` path).
+- **Exit `3`:** `ambiguous` or `partial` — show `candidates` and ask which `--id` to restore.
+- **Exit `4`:** `elsewhere` (manifest record has no restic snapshot, so this script cannot restore it).
+
+## Verification & safe publication
+
+1. Validates manifest JSONL, `SAFE_ID` on `item.id`, strict alphanumeric snapshot ID format (no leading `-`, blocking restic flag injection), and strict containment inside the hidden staging directory beside the target.
+2. Verifies the listing SHA-256 against `tree_sha256`, then checks every file, directory, symlink target, permission mode, size, and file SHA-256 against the listing (handling read-only directories safely without losing mode bits).
+3. On any mismatch or I/O error, moves nothing and keeps the staged copy for inspection.
+4. Publishes without overwriting: single files claim the target with a hard link; directories populate a hidden sibling directory, restore archived mode and root mtime, claim the target path via `mkdir`, and swap into place with `rename` (rolling moved entries back to staging if publication fails).
+5. Appends a `0600` receipt line to the manifest.
+
+Report the item ID, destination path, file count verified, and any error or staged path — never print contents from inside restored files.

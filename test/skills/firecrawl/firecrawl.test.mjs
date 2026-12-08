@@ -76,3 +76,21 @@ describe("firecrawl", () => {
     expect(out).toEqual({ ok: false, status: 429, error: "rate limited" });
   });
 });
+
+test("loop2: rejects *_token URLs, Tailscale hosts, unsupported per-command flags, and extra scrape URLs", () => {
+  expect(() => req(["scrape", "https://example.com/a?auth_token=secret"])).toThrow(/signed links/);
+  expect(() => req(["scrape", "https://box." + "example-net.ts" + ".net/app"])).toThrow(/private or local/);
+  expect(() => req(["scrape", "https://example.com/a", "https://example.com/b"])).toThrow(/exactly one URL/);
+  expect(() => req(["scrape", "https://example.com/a", "--limit", "5"])).toThrow(/not valid with scrape/);
+  expect(parseArgs(["--help"]).command).toBe("help");
+});
+
+test("loop3: preflight & cancel build cleanly, hash-routed SPAs & secret search queries are refused, and non-JSON 429 preserves retryAfter", async () => {
+  const { buildRequest, call } = await import("../../../skills/firecrawl/scripts/firecrawl.mjs");
+  expect(buildRequest("preflight", { positional: ["https://example.com/docs"] })).toMatchObject({ local: true, command: "preflight" });
+  expect(buildRequest("cancel", { positional: ["job-12345678"] })).toEqual({ method: "DELETE", path: "/crawl/job-12345678" });
+  expect(buildRequest("scrape", { positional: ["https://app.example.com/#/dashboard"] }).body.url).toBe("https://app.example.com/");
+  expect(() => buildRequest("search", { positional: ["site:box.internal secrets"] })).toThrow(/private or internal/);
+  const r429 = await call({ method: "GET", path: "/crawl/job-12345678" }, { env: { FIRECRAWL_API_KEY: "k" }, fetchImpl: async () => new Response("rate limited", { status: 429, headers: { "retry-after": "15" } }) });
+  expect(r429).toMatchObject({ ok: false, status: 429, retryAfter: "15" });
+});

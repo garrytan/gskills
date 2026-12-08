@@ -1,50 +1,62 @@
 [
   {
-    "id": "B:SKILL:0023",
+    "id": "B:SKILL:0042",
     "file": "SKILL.md",
-    "text": "A good plan page is self-contained: paste it into a coding agent with the repository open and it can start the pull request without asking what you meant. This skill writes that page into the user's notes, so plans live next to the meetings, decisions and research that led to them.",
-    "text_sha256": "c4db0973f616b5abaa719c6e2a00d67ce7bbee5591073429d1db029b1edb197b"
+    "text": "Linked GBrain via MCP tools (list_pages, search, query, get_page, put_page, edit_page) or local gbrain CLI (BRAIN_DIR=\"${BRAIN_DIR:-$(gbrain config get sync.repo_path)}\"). If neither brain write route is available, deliver the verified spec in chat or write to a user-named local file path instead of failing silently.",
+    "text_sha256": "432ff7da064aa1393978a8e974a16792dabc05587ddc35bc8355a244b41f62e7"
   },
   {
-    "id": "B:SKILL:0031",
+    "id": "B:SKILL:0048",
     "file": "SKILL.md",
-    "text": "Read the target repository: its README, its agent instructions file (CLAUDE.md, AGENTS.md), the files the feature touches, and its test layout. Every file path in the plan must exist, or be marked as new.",
-    "text_sha256": "92cf102429041290ac7d4e5e5be52fc38e30655c817214e3d07f150bd6f43b93"
+    "text": "Before writing, check BOTH fuzzy search (search / gbrain search) AND exact target existence (get_page on SLUG, or [ -e \"$BRAIN_DIR/$SLUG.md\" ] locally) so an existing plan is never overwritten unseen:",
+    "text_sha256": "1703319cc69d6a6cba719e54c6c1bcd13ecb74a2035ad6a6e5896a13f976e536"
   },
   {
-    "id": "B:SKILL:0052",
+    "id": "B:SKILL:0049",
     "file": "SKILL.md",
-    "text": "Problem: a concrete failing case (commands, output, inputs), the root cause with links to the source files, and who is affected and how often.",
-    "text_sha256": "4204be6ce61795ad015b767eb728b296d4ee159bc6b0e52918489db9910d0459"
+    "text": "Minor update to an active plan: revise sections in place (edit_page or local edit) after user approval and bump updated: YYYY-MM-DD (git keeps history).",
+    "text_sha256": "223b0af796805601edd96900f83517d12c8da3a56b7e4a2d09b6bc9bb0d2a612"
   },
   {
-    "id": "B:SKILL:0055",
+    "id": "B:SKILL:0050",
     "file": "SKILL.md",
-    "text": "Phases: separately shippable pull requests, each with scope, files touched, what must pass before merge, and how to roll it back without losing data.",
-    "text_sha256": "f9fe8d1b1d11468b3829b24be9de488f2dc295004ebf0e1bc2ba93fafeb24208"
+    "text": "Major redesign or new direction: choose a fresh unused slug (get_page confirms absent), write with put_page, and list the previous slug under supersedes:.",
+    "text_sha256": "0567136d7143638f248513d0ba083b06fbd76a4ab34c346eb767e2539cf207e2"
+  },
+  {
+    "id": "B:SKILL:0054",
+    "file": "SKILL.md",
+    "text": "Read the target repository: its README, agent instructions (CLAUDE.md, AGENTS.md), files the feature touches, and test layout. Every file path in the plan must exist, or be explicitly marked (new).",
+    "text_sha256": "f4293f2fc8975c861bb2ef3915b1789a0dbc020790481febb4884c9fb9308fff"
   },
   {
     "id": "B:SKILL:0056",
     "file": "SKILL.md",
-    "text": "Tests: specific inputs and expected outputs, the numbers to measure, the acceptance bar, and what must not get worse. Follow the repository's existing test patterns.",
-    "text_sha256": "afd9a7ec2b9ec3f32fd66b9df1ff18a5dea8aa0fc22f6227fadd97be94347624"
+    "text": "Keep private notes out of the pasteable PR brief: summarize engineering requirements cleanly in sections 1–8 without copying private contact info, credentials, or confidential meeting quotes into the spec body; keep internal brain links in section 9 (References) so pasting sections 1–8 into a coding agent or public PR never leaks private brain content.",
+    "text_sha256": "7102d069898db209793a339a9a41b3e9d0b069b4261b6bae41adc6769e6ff762"
   },
   {
-    "id": "B:SKILL:0063",
+    "id": "B:SKILL:0076",
     "file": "SKILL.md",
-    "text": "No placeholder text left in the page. A section that does not apply says so in one line.",
-    "text_sha256": "96627363bfd4f1bf8931dd424c846dbee28e5056c5928b1822385be3aaa7442d"
+    "text": "Problem: a concrete failing case (commands, output, inputs), root cause with links to source files, and who is affected and how often.",
+    "text_sha256": "676f052ec2ed98e571946fd9e1cf3b539db18ef9178a2929490ade366298126e"
   },
   {
-    "id": "B:SKILL:0066",
+    "id": "B:SKILL:0103",
     "file": "SKILL.md",
-    "text": "Write for a smart developer who has never seen the project.",
-    "text_sha256": "9595a46489f6f3e4b41638c85bc2ca841052794995bd0b3bd81a07582cf76ebc"
+    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI, or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. Before the first save in a session, tell the user that and ask once; after a yes, save without asking again (a yes that starts a routine covers that routine's saves; if nobody is there to answer, don't save and report the draft instead).",
+    "text_sha256": "f2b3ae6ff0a8d8f7db3e3db38b2ef49af19d198dfe093820c390179e29fdbde8"
   },
   {
-    "id": "B:SKILL:0070",
+    "id": "B:SKILL:0106",
     "file": "SKILL.md",
-    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
-    "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+    "text": "MCP host: after confirming exact slug status with get_page, write new plans with put_page (or revise an existing plan in place with edit_page; never append a duplicate set of the nine sections).",
+    "text_sha256": "290da02cdcde16ddbc8b8cfd323182680c7e482ec0e8505eeaa3c8be4ab8e2c0"
+  },
+  {
+    "id": "B:SKILL:0107",
+    "file": "SKILL.md",
+    "text": "Local GBrain CLI host: normalize SLUG, validate it stays strictly under $BRAIN_DIR/projects/ (no ..), create parent directories, write $BRAIN_DIR/$SLUG.md, commit only that file, and sync without embeddings:",
+    "text_sha256": "f9ff43063339cb50c09b2dd4588c7f40350b4c2098167146aea7869793064575"
   }
 ]

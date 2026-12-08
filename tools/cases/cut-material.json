@@ -144,53 +144,113 @@
       ]
     },
     "file-archive-ingestion": {
-      "skill_md_sha256": "0596ac401375f7941f0fe0951e4409fa6909cf5c5c8256f0c9ba15a36dacb9da",
+      "skill_md_sha256": "f63f8eb5494173bdf0188285d1279a2408e60f3ed8fb4db7666f51881d112657",
       "material": [
         {
-          "line": 63,
-          "text": "Point the crawler at a folder on disk (for a cloud account, use its desktop sync folder or an export the user downloaded). ",
-          "why": "the sentence that says where to point scripts/crawl.mjs"
+          "lines": "49",
+          "why": "Node.js stdlib note for scripts/crawl.mjs"
         },
         {
-          "lines": "65-67",
+          "line": 70,
+          "text": "Point the crawler at a local folder (desktop sync folder or downloaded export). ",
+          "why": "introduces scripts/crawl.mjs input"
+        },
+        {
+          "lines": "72-80",
           "why": "the code block that runs scripts/crawl.mjs"
         }
       ],
       "kept_references": [
         {
-          "line": 69,
-          "why": "contract line 69: what crawl.mjs writes, starting \"It writes\", with its flags --max-mb and --max-depth"
+          "line": 51,
+          "why": "contract line 51: private scratch workspace --out 0700/0600 permissions"
+        },
+        {
+          "line": 65,
+          "why": "contract line 65: Scope confirms --exclude <relpath> folders"
+        },
+        {
+          "line": 70,
+          "why": "contract line 70: repeatable --exclude flags persisted in manifest.json"
+        },
+        {
+          "line": 82,
+          "why": "contract line 82: manifest status lifecycle naming mark and next --status"
+        },
+        {
+          "line": 88,
+          "why": "exit code 2 table row mentioning --out"
+        },
+        {
+          "line": 90,
+          "why": "contract line 90: crawler behavior naming --max-mb"
+        },
+        {
+          "line": 91,
+          "why": "contract line 91: nested archives naming --out"
+        },
+        {
+          "line": 123,
+          "why": "contract line 123: unsupported binary formats naming --error"
+        },
+        {
+          "line": 127,
+          "why": "contract line 127: quarantine secret screen naming --error"
+        },
+        {
+          "line": 137,
+          "why": "contract line 137: batch classification mentioning next --tier 1 --status extracted --limit 20"
+        },
+        {
+          "line": 143,
+          "why": "stage 6 MCP host mentions --page in passing"
+        },
+        {
+          "line": 144,
+          "why": "stage 6 local GBrain CLI host mentions --page in passing"
+        },
+        {
+          "line": 145,
+          "why": "stage 6 local drafts fallback mentions --page in passing"
         }
       ]
     },
     "brain-librarian": {
-      "skill_md_sha256": "ead5d2d44b514451481e8ea5eeef461ed2074c550626aaaeeaf14191063e2ccc",
+      "skill_md_sha256": "eb281d5609ae388ab47d61b1cf587422adfe43eb04bb5f986325d926de53b10b",
       "material": [
         {
-          "lines": "30-35",
+          "lines": "35",
+          "why": "Node.js and scripts/librarian.mjs layout requirement"
+        },
+        {
+          "lines": "40-48",
           "why": "the code block that runs scripts/librarian.mjs"
         }
       ],
       "kept_references": [
         {
-          "line": 28,
+          "line": 38,
           "why": "heading \"Run it\"; every heading is kept"
         },
         {
-          "line": 37,
-          "why": "contract line 37: the script's flags and exit codes, starting \"It reads\""
+          "line": 50,
+          "why": "contract line 50: the script flags (--brain, --json, --sample, --limit, --all, --fix, --only, --taxonomy, --page) and exit codes"
         },
         {
-          "line": 41,
-          "why": "contract line 41: \"With --fix it commits exactly those Markdown files\""
+          "line": 54,
+          "why": "contract line 54: uncommitted notes check naming --fix --only in passing"
         },
         {
-          "line": 42,
-          "why": "numbered check 2 describes the sync the agent can run itself and names --fix in passing"
+          "line": 55,
+          "why": "numbered check 2 describes the sync and names --fix in passing"
         },
         {
-          "line": 43,
-          "why": "numbered check 3 names --taxonomy in passing"
+          "line": 56,
+          "why": "numbered check 3 names --taxonomy and --all in passing"
+        },
+        {
+          "line": 73,
+          "why": "contract line 73: approval rule naming --fix --only"
         }
       ]
     }

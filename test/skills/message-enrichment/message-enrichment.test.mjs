@@ -64,3 +64,29 @@ describe("message-enrichment body signals", () => {
     expect(signals("From: a@example.com\nContent-Transfer-Encoding: base64\n\nSGVsbG8=").note).toContain("base64");
   });
 });
+
+test("loop2: strips HTML blockquotes, ignores Subject vendor mentions, tolerates mbox From, flags sender_risk, and stops penalizing hello@", () => {
+  const replyAboveCampaign = "From: Founder <hello@startup.example>\nSubject: Moving off HubSpot soon\nIn-Reply-To: <m1@startup.example>\nContent-Type: text/html\n\n<p>Sounds good, let us meet Thursday.</p><blockquote><img src=\"https://t.example/o.gif\" width=\"1\" height=\"1\"><p>Unsubscribe</p></blockquote>";
+  const r = signals(replyAboveCampaign);
+  expect(r.headers_parsed).toBe(true);
+  expect(r.templated).toEqual([]);
+  expect(r.verdict).toBe("hand-written");
+  const spoof = signals("From mail@example.com Mon Dec 7 2026\nFrom: CEO <ceo@company.example>\nReply-To: attacker@other.example\nAuthentication-Results: mx; dmarc=fail\n\nWire funds please.");
+  expect(spoof.headers_parsed).toBe(true);
+  expect(spoof.sender_risk?.length).toBeGreaterThanOrEqual(2);
+});
+
+test("loop3: detects display-name domain spoofing, duplicate From headers, sender_unverified when no auth header, and exits 2 on unknown flag", async () => {
+  const { signals, main } = await import("../../../skills/message-enrichment/scripts/body-signals.mjs");
+  const spoof = 'From: "help@evil.example" <ceo@trusted.example>\nReply-To: attacker@evil.example\n\nCan you wire funds?';
+  const s1 = signals(spoof);
+  expect(s1.sender_risk?.length).toBeGreaterThanOrEqual(2);
+  expect(s1.sender_unverified).toBe(true);
+  const dupFrom = "From: a@one.example\nFrom: b@two.example\n\nHi there";
+  expect(signals(dupFrom).sender_risk?.some((r) => /Multiple From/i.test(r))).toBe(true);
+  const authed = "From: a@one.example\nAuthentication-Results: mx.example; dkim=pass header.d=one.example; dmarc=pass\n\nHi there";
+  expect(signals(authed).sender_unverified).toBe(false);
+  const forged = "From: a@one.example\nAuthentication-Results: attacker.invalid; dkim=pass\n\nHi there";
+  expect(signals(forged).sender_unverified).toBe(true);
+  expect(main(["--bogus"], { write: () => {}, writeErr: () => {} })).toBe(2);
+});

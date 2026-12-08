@@ -3,19 +3,19 @@ name: archive-data
 version: 1.0.0
 description: |
   Free disk space without losing anything: move a folder or file off this
-  machine into the user's own restic repository (an S3-compatible bucket,
-  a B2 bucket, an SFTP server or an external disk), prove it with a full
-  test restore that checks every file, folder and link against a listing
-  taken at backup time, record where it went, and delete the local copy
-  only in a separate step after the proof passed and the user says yes.
-  Dry run by default.
+  machine into the user's own restic repository (S3-compatible bucket, B2,
+  SFTP, or external disk), prove it with a full test restore entry by entry,
+  record where it went, and delete the local copy only in a separate step
+  after proof passes and the user says yes. Dry run by default. Not for
+  finding or restoring archived files (use restore-data), sharing notes as a
+  zip (use brain-export), ingesting local archives into notes (use
+  file-archive-ingestion), or archiving web pages (use web-archive).
 triggers:
   - "archive this folder off the machine"
   - "free disk space by archiving"
   - "move this to cold storage"
   - "back up and then delete this folder"
   - "archive old projects to my bucket"
-  - "what have I archived"
 tools:
   - exec
   - read
@@ -25,6 +25,7 @@ env:
   - GSKILLS_HOME
   - GSKILLS_ARCHIVE_MANIFEST
   - GSKILLS_ARCHIVE_PROTECT
+  - GSKILLS_ARCHIVE_STAGE_DIR
   - RESTIC_REPOSITORY
   - RESTIC_REPOSITORY_FILE
   - RESTIC_PASSWORD_FILE
@@ -37,112 +38,49 @@ env:
 
 # Archive data
 
-Every archived item ends up in one place you can find again, with a
-checksum for every file, and is only deleted locally after a full test
-restore matched it entry for entry. Bring it back with the `restore-data`
-skill.
+Every archived item ends up in one restic repository you can verify and recover from, and is only deleted locally after a full test restore matched it entry for entry. To search or restore archived items later, use `restore-data`.
 
 ## What it needs
 
-- [restic](https://restic.net) on the machine (`restic version`), and a
-  repository the user owns. The script reads restic's settings from the
-  environment and never prints them: `RESTIC_REPOSITORY` (or
-  `RESTIC_REPOSITORY_FILE`) and `RESTIC_PASSWORD_FILE` (or
-  `RESTIC_PASSWORD` / `RESTIC_PASSWORD_COMMAND`). restic itself also
-  reads the storage service's keys (for S3 or B2, `AWS_ACCESS_KEY_ID` and
-  `AWS_SECRET_ACCESS_KEY`, or `B2_ACCOUNT_ID` and `B2_ACCOUNT_KEY`).
-- If the user has no repository yet, help them make one with
-  `restic init`, and tell them plainly to keep the password somewhere safe
-  off this machine: without it nothing can be restored.
-- Free space for one more copy of the item while it is verified (steps 2
-  and 3).
-- Optional: `GSKILLS_ARCHIVE_PROTECT`, a colon-separated list of extra
-  folders that must never be archived (a live database, a brain repo). Or
-  pass `--protect <folder>`; the list given at archive time is saved in the
-  record and checked again at removal, together with any `--protect` given
-  then.
+- Node.js 20.11+, [restic](https://restic.net) (`restic version`), and `git` (for dirty/unpushed repo checks), plus a repository the user owns.
+- **GBrain note:** `scripts/archive.mjs` itself uses only Node, `restic`, and `git` (no GBrain dependency). Note that repository metadata currently classifies this skill as `brain_mode: required` due to the optional GBrain recording note at the end.
+- restic configuration in the environment (never printed by the script): `RESTIC_REPOSITORY` (or `RESTIC_REPOSITORY_FILE`) and `RESTIC_PASSWORD_FILE` (or `RESTIC_PASSWORD` / `RESTIC_PASSWORD_COMMAND`), plus cloud credentials if using a bucket (`~/.aws`, `AWS_SHARED_CREDENTIALS_FILE`, or `GOOGLE_APPLICATION_CREDENTIALS`). **If no repository exists yet, stop**: show the destination class, remind the user to keep the repository password off this machine, and get separate explicit approval before running `restic init`.
+- **Staging disk space:** Both `--run` and `--remove` run a full test restore into `--stage-dir` / `GSKILLS_ARCHIVE_STAGE_DIR` (default `$GSKILLS_HOME/archive`), then delete the staging copy. The dry run reports `stage_dir` and `stage_free_bytes`, and `verify()` refuses before restoring if free space is smaller than the archive size. Point `--stage-dir` or `GSKILLS_ARCHIVE_STAGE_DIR` to a larger volume without moving `GSKILLS_HOME` so `manifest.jsonl` and `listings/` stay put.
+- **Optional overrides:** `GSKILLS_ARCHIVE_MANIFEST` (default `$GSKILLS_HOME/archive/manifest.jsonl`) and `GSKILLS_ARCHIVE_PROTECT` (colon-separated extra protected folders; `--protect <folder>` also persists protection on the record).
 
 ## Steps
 
 ```bash
-A=<this skill's folder>/scripts/archive.mjs
-node $A --path <folder or file> --id <short-id> --title "<plain title>" \
-  --alias "<words the user will use to ask for it>" --reason "<why>"     # 1. dry run
-node $A ... --run                                                         # 2. archive and verify
-node $A --remove <short-id>                                               # 3. only after the user says yes
-node $A --list                                                            # what is archived
+A="<this skill's folder>/scripts/archive.mjs"
+# 1. Dry run (read-only plan; reports bytes, stage_free_bytes, git status, repo kind)
+node "$A" --path <folder or file> --id <short-id> --title "<plain title>" \
+  --alias "<words the user will use to ask for it>" --reason "<why>" [--stage-dir <vol>]
+# 2. Archive and verify (repeat exact step 1 flags plus --run after user approves plan)
+node "$A" --path <folder or file> --id <short-id> --title "<plain title>" \
+  --alias "<words the user will use to ask for it>" --reason "<why>" [--stage-dir <vol>] --run
+# 3. Delete local copy (only after verified --run AND a separate explicit yes)
+node "$A" --remove <short-id> [--stage-dir <vol>]
+# Inspect local archive manifest (use restore-data to search/restore archived items)
+node "$A" --list
 ```
 
-1. **Dry run first, always.** It refuses the root, the home folder itself,
-   system folders, `~/.ssh`, `~/.config`, the harness and brain folders, the
-   gskills folder and the manifest's folder, anything on the protect list,
-   and anything that contains one of them, comparing real paths with
-   symlinks resolved. It also refuses a folder that holds
-   `RESTIC_PASSWORD_FILE`, `RESTIC_REPOSITORY_FILE`, a local repository,
-   `RESTIC_CACHE_DIR`, the program `RESTIC_PASSWORD_COMMAND` runs, `~/.aws`
-   (or `AWS_SHARED_CREDENTIALS_FILE`) or `GOOGLE_APPLICATION_CREDENTIALS`:
-   deleting it would lose the way into the archive. If the password command
-   reads a file of its own, check that it isn't inside the folder either. It
-   reports the file count, the size, the repository kind (s3, b2, sftp,
-   local, rest or other; never its address) and any git repository inside
-   that would block removal. Show the user the plan.
-2. **Archive and verify.** `--run` writes a listing of every entry (type,
-   link target for symlinks, size and sha256 for files, permission bits for
-   files and folders including the top one, one JSON record per line), backs the item and the listing up as one restic snapshot tagged
-   `gskills-archive` and `id=<id>`, and hashes the source again. If
-   anything changed during the backup it stops. Then it runs `restic
-   check`, restores the whole snapshot into a fresh staging folder under
-   `$GSKILLS_HOME/archive/` (`~/.gskills` unless `GSKILLS_HOME` is set), and
-   compares every restored entry with the listing.
-   This full test restore downloads the whole archive once and needs that
-   much free space for a moment; the staging folder is deleted afterwards.
-   The record goes into `$GSKILLS_HOME/archive/manifest.jsonl`. `--run` never
-   deletes anything, and any failure leaves the local copy untouched and an
-   unverified record, which `--list` marks `"unverified": true`; run it
-   again with the same `--id` to replace it. An id with a verified record
-   can't be reused.
-3. **Delete only on a yes, as its own step.** Ask the user, naming the
-   folder and its size. `--remove <id>` deletes it only if the record is
-   verified, the path is still not protected (by the saved and current
-   lists) and still holds none of restic's files above, `restic snapshots`
-   still lists the recorded snapshot for that path, every git repository
-   inside is checked clean (no uncommitted or unpushed work, no detached
-   HEAD, no bare repository, and no git error), a fresh `restic check` and
-   full test restore of the snapshot still match the listing, and nothing in
-   the folder changed since (every file is hashed again, then the folder is
-   listed again and every path, type, size, modification time and
-   permission must be the same). It then renames the folder aside, checks the
-   listing once more and deletes only that renamed copy, so a file written to
-   the original path at the last moment lands in a new folder that is kept.
-   So `--remove` downloads the archive once more to prove it before deleting,
-   and needs that much free space for a moment. Push git work or make a `git bundle` first.
+1. **Dry run and upload approval (always first).** The script resolves symlinks and refuses protected, system, home, harness, and credential folders (`~/.ssh`, `~/.gnupg`, `~/.config`, `~/.claude`, `~/.codex`, `~/.agents`, `~/.gbrain`, `~/.gskills`, `~/.aws`, `$GSKILLS_HOME`, manifest dir, `--protect` / `GSKILLS_ARCHIVE_PROTECT`) and anything overlapping restic lifelines (`RESTIC_PASSWORD_FILE`, `RESTIC_REPOSITORY_FILE`, local repo, `RESTIC_CACHE_DIR`, `RESTIC_PASSWORD_COMMAND` binary, cloud credentials). Pass the user's brain repo via `--protect` if outside `~/.gbrain`. Show the plan (`path`, `files`, logical `bytes`, `stage_dir`/`stage_free_bytes`, non-secret `repository` kind + `repo_fingerprint`, any dirty/unpushed git repos, and note that full test-restore verification downloads the archive once during `--run` and again during `--remove`, which may incur cloud egress fees) and **wait for explicit yes** before `--run`.
+2. **Archive and verify (`--run`).** Writes an entry-by-entry JSONL listing (type, symlink target, size, sha256, mode), backs up item + listing as one snapshot (`gskills-archive`, `id=<id>`), re-hashes source, checks free staging space, runs `restic check`, restores the full snapshot into the staging folder, compares every entry, and removes the staging folder. `--run` never deletes local data: backup failures write no manifest row; verification failures write `verified: false` (`unverified: true` in `--list`) so rerunning the same `--id` replaces it (a verified `--id` cannot be reused).
+3. **Delete local copy (`--remove <id>`, separate explicit yes).** Ask again naming the resolved path and logical size (step 1 approval covers upload only). `--remove` re-checks verified status, protection/lifeline guards, `restic snapshots`, clean enclosing/nested git repos (no dirty, unpushed, detached, or bare repos), staging free space, a fresh `restic check` + full test restore, and source immutability, then atomically renames aside, re-verifies, and removes only the renamed copy. **Git blocker note:** creating a `git bundle` is only an extra backup and does **not** clear `archive.mjs`'s unpushed/dirty repo refusal — either commit and push the work (or remove an unneeded nested `.git` only if the user explicitly wants that), or leave the source folder in place. `bytes_freed` reports logical archived bytes (sparse/hard-linked files may release less physical space).
 
-For a big folder, run step 2 in the background and check back. Pass
-`--limit-upload <KiB/s>` with `--run` to cap the upload speed (the script
-hands it to `restic backup`) if the user asks.
+For large folders, run step 2 in the background and pass `--limit-upload <KiB/s>` if requested.
 
 ## Rules
 
-- Never print, log or record a key, password or repository address. The
-  script reports only the repository kind and a short error class (such as
-  `network`, `wrong password`, `repository locked`), never restic's own
-  messages.
-- The manifest and listings are readable only by the user (files 0600,
-  folders 0700).
-- Don't run two archives at once against the same repository.
-- Offer to save a short brain page for each archived item (title, aliases,
-  where it is, size, date), so the user can find it by asking. Saving to the
-  brain can cost money. GBrain's fact extraction is on by default: when GBrain
-  has a key for a chat model (Anthropic, OpenAI or a provider you set up),
-  each page you write or change can start a paid model call that reads the new
-  text. `gbrain config set facts.extraction_enabled false` turns it off for
-  the whole brain. Say so when you ask.
+- Never print, log, or record a key, password, or repository address. Never run two archives concurrently against the same repository.
+- Manifest and listings are owner-only (`0600` files, `0700` folders).
+- **Optional brain record (when GBrain is linked):** Offer to save a short brain page recording the archived item (title, aliases, repository kind, size, date). Saving to the brain can cost money: GBrain's fact extraction is on by default when a chat-model key is configured (`gbrain config set facts.extraction_enabled false` disables it for the whole brain). Before the first save in a session, tell the user that and ask once; after a yes, save without asking again (if nobody is there to answer, don't save and report what you would have saved).
 
 ## Report
 
 ```
-Archived: <id> "<title>" from <path> (<files> files, <size>)
-Snapshot: <snapshot id> in <repository kind>; verified by a full test restore of every entry
-Local copy: kept | removed (freed <size>)
+Archived: <id> "<title>" from <path> (<files> files, <logical size>)
+Snapshot: <snapshot id> in <repository kind> (<repo_fingerprint>); verified by a full test restore of every entry
+Local copy: kept | removed (logical size <size>)
 Bring it back: restore-data, "<alias>"
 ```

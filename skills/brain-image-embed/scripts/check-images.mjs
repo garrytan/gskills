@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { checkTarget, pinnedFetch } from "../../../lib/fetch-page.mjs";
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|heic|bmp|tiff?)(?:[?#].*)?$/i;
+const EXPIRING = /[?&](X-Amz-Expires|X-Amz-Signature|Expires|Signature)=/i;
 const WEAK_ALT = /^(?:image|img|photo|picture|screenshot|pic|figure)?\s*\d*$/i;
+const FULL_LINK_LABEL = /^(?:open|view|full|original|high[- ]?res)/i;
+const BUCKET_KEY_REF = /(?:full[- ]?size\s+(?:archive\s+)?key|bucket\s+key)\s*:\s*`?[^\s`]+`?/i;
 
 export function scan(text) {
   const embeds = [];
@@ -21,17 +24,37 @@ export function scan(text) {
       (m[1] ? embeds : links).push(item);
     }
   });
-  return { embeds, links };
+  return { embeds, links, lines };
 }
 
-export function check(text, pagePath) {
-  const { embeds, links } = scan(text);
+export function check(text, pagePath, { checkFullLinks = false } = {}) {
+  const { embeds, links, lines } = scan(text);
   const shown = new Set(embeds.map((e) => e.url));
+  const embedLines = new Set(embeds.map((e) => e.line));
+  const linkedUrls = new Set(links.map((l) => l.url));
+  const companionLinks = new Set();
+  const fullLinkLines = new Set();
+  for (const l of links) {
+    if (FULL_LINK_LABEL.test(l.text.trim()) && (embedLines.has(l.line - 1) || embedLines.has(l.line - 2))) {
+      companionLinks.add(l);
+      fullLinkLines.add(l.line);
+    }
+  }
+  const keyRefLines = new Set();
+  lines.forEach((line, i) => {
+    if (BUCKET_KEY_REF.test(line)) keyRefLines.add(i + 1);
+  });
   const findings = [];
-  for (const l of links) if (IMAGE.test(l.url) && !shown.has(l.url)) findings.push({ line: l.line, rule: "bare-link", url: l.url, fix: "embed it inline with ![description](url), then keep the link under it for the full size" });
+  for (const l of links) {
+    if (IMAGE.test(l.url) && !shown.has(l.url) && !companionLinks.has(l)) findings.push({ line: l.line, rule: "bare-link", url: l.url, fix: "embed it inline with ![description](url), then keep the link under it for the full size" });
+    if ((IMAGE.test(l.url) || companionLinks.has(l)) && EXPIRING.test(l.url)) findings.push({ line: l.line, rule: "expiring-link", url: l.url, fix: "use a repository path or a stable link; signed links stop working" });
+  }
   for (const e of embeds) {
     if (WEAK_ALT.test(e.text.trim())) findings.push({ line: e.line, rule: "weak-alt", url: e.url, fix: "describe what the image shows" });
-    if (/[?&](X-Amz-Expires|X-Amz-Signature|Expires|Signature)=/i.test(e.url)) findings.push({ line: e.line, rule: "expiring-link", url: e.url, fix: "use a repository path or a stable link; signed links stop working" });
+    if (EXPIRING.test(e.url)) findings.push({ line: e.line, rule: "expiring-link", url: e.url, fix: "use a repository path or a stable link; signed links stop working" });
+    if (checkFullLinks && !linkedUrls.has(e.url) && !fullLinkLines.has(e.line + 1) && !fullLinkLines.has(e.line + 2) && !keyRefLines.has(e.line + 1) && !keyRefLines.has(e.line + 2)) {
+      findings.push({ line: e.line, rule: "missing-full-link", url: e.url, fix: "add a companion full-size link ([Open full image](url)) or Full-size key: `<key>` right below the embed" });
+    }
     if (!/^[a-z][a-z0-9+.-]*:/i.test(e.url) && pagePath) {
       let local = null;
       try { local = resolve(dirname(pagePath), decodeURIComponent(e.url.split(/[?#]/)[0])); } catch { findings.push({ line: e.line, rule: "bad-path", url: e.url, fix: "the path has a broken percent escape" }); continue; }
@@ -45,11 +68,14 @@ const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.\d+\.\d
 export const publicUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) && !PRIVATE_HOST.test(x.hostname); } catch { return false; } };
 const hasLogin = (u) => { try { const x = new URL(u); return !!(x.username || x.password); } catch { return false; } };
 
-async function fetchPublic(url, fetchFor, method, timeoutMs, lookup) {
+async function fetchPublic(url, fetchFor, method, timeoutMs, lookup, { allowHosts = null, requireHttps = false } = {}) {
   for (let hops = 0; hops < 5; hops++) {
     if (hasLogin(url)) return { status: 0, login: true };
     if (!publicUrl(url)) return { status: 0, blocked: true };
-    const target = await checkTarget(new URL(url), lookup, AbortSignal.timeout(timeoutMs));
+    const parsed = new URL(url);
+    if (requireHttps && parsed.protocol !== "https:") return { status: 0, nonHttps: true };
+    if (allowHosts && !allowHosts.has(parsed.hostname.toLowerCase())) return { status: 0, unapprovedHost: parsed.hostname.toLowerCase() };
+    const target = await checkTarget(parsed, lookup, AbortSignal.timeout(timeoutMs));
     if (target.error) return { status: 0 };
     if (!target.addresses) return { status: 0, blocked: true };
     const res = await fetchFor(target.addresses)(url, { method, signal: AbortSignal.timeout(timeoutMs) });
@@ -61,22 +87,61 @@ async function fetchPublic(url, fetchFor, method, timeoutMs, lookup) {
   return { status: 0 };
 }
 
-export async function checkUrls(text, { fetchFor = pinnedFetch, timeoutMs = 15000, lookup = dnsLookup } = {}) {
+export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, overwrite = false, allowHosts = null, fetchFor = pinnedFetch, timeoutMs = 20000, lookup = dnsLookup } = {}) {
+  if (!overwrite && existsSync(dest)) return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
+  let startHost;
+  try { startHost = new URL(url).hostname.toLowerCase(); } catch { return { ok: false, error: "invalid image URL" }; }
+  const hosts = allowHosts ? new Set([...allowHosts].map((h) => h.toLowerCase())) : new Set([startHost]);
+  const res = await fetchPublic(url, fetchFor, "GET", timeoutMs, lookup, { allowHosts: hosts, requireHttps: true });
+  if (res.login) return { ok: false, error: "refused URL or redirect carrying a login" };
+  if (res.nonHttps) return { ok: false, error: "refused non-HTTPS URL or redirect" };
+  if (res.blocked) return { ok: false, error: "refused private or local network address" };
+  if (res.unapprovedHost) return { ok: false, error: "refused redirect to unapproved host " + res.unapprovedHost + "; approve that host explicitly with --allow-hosts" };
+  if (res.status < 200 || res.status >= 300) { await res.body?.cancel(); return { ok: false, error: "HTTP " + res.status }; }
+  const type = res.headers?.get?.("content-type") || "";
+  if (!/^image\//i.test(type)) { await res.body?.cancel(); return { ok: false, error: "response is not an image (" + (type.split(";")[0] || "no content-type") + ")" }; }
+  const len = Number(res.headers?.get?.("content-length") || 0);
+  if (len > maxBytes) { await res.body?.cancel(); return { ok: false, error: "image exceeds max size (" + maxBytes + " bytes)" }; }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res.body || []) {
+    total += chunk.length;
+    if (total > maxBytes) return { ok: false, error: "image exceeds max size (" + maxBytes + " bytes)" };
+    chunks.push(chunk);
+  }
+  const buf = Buffer.concat(chunks);
+  mkdirSync(dirname(resolve(dest)), { recursive: true });
+  const tmp = dest + ".tmp-" + process.pid;
+  writeFileSync(tmp, buf);
+  renameSync(tmp, dest);
+  return { ok: true, path: dest, bytes: buf.length, contentType: type.split(";")[0] };
+}
+
+export async function checkUrls(text, { fetchFor = pinnedFetch, timeoutMs = 15000, lookup = dnsLookup, allowHosts = null } = {}) {
+  const hostSet = allowHosts ? new Set([...allowHosts].map((h) => h.toLowerCase())) : null;
   const findings = [];
   const seen = new Set();
-  for (const e of scan(text).embeds) {
+  const { embeds, links } = scan(text);
+  const embedLines = new Set(embeds.map((e) => e.line));
+  const companion = links.filter((l) => FULL_LINK_LABEL.test(l.text.trim()) && (embedLines.has(l.line - 1) || embedLines.has(l.line - 2)));
+  for (const e of [...embeds, ...companion]) {
     if (!/^https?:/i.test(e.url) || seen.has(e.url)) continue;
     seen.add(e.url);
     let status = 0;
     try {
-      let res = await fetchPublic(e.url, fetchFor, "HEAD", timeoutMs, lookup);
-      if (res.status === 405) res = await fetchPublic(e.url, fetchFor, "GET", timeoutMs, lookup);
+      let res = await fetchPublic(e.url, fetchFor, "HEAD", timeoutMs, lookup, { allowHosts: hostSet });
+      if (res.status === 405) res = await fetchPublic(e.url, fetchFor, "GET", timeoutMs, lookup, { allowHosts: hostSet });
       if (res.login) { findings.push({ line: e.line, rule: "login-in-link", url: e.url, fix: "the link or a redirect carries a login, which is never sent; use a public link" }); continue; }
       if (res.blocked) { findings.push({ line: e.line, rule: "private-address", url: e.url, fix: "the link or a redirect points at a local or private network address, which is not checked" }); continue; }
+      if (res.unapprovedHost) { findings.push({ line: e.line, rule: "unapproved-redirect", url: e.url, fix: "redirect crossed onto unapproved host " + res.unapprovedHost + "; approve it with --allow-hosts or re-host locally" }); continue; }
       status = res.status;
       await res.body?.cancel();
       const type = res.headers?.get?.("content-type") || "";
-      if (status >= 200 && status < 300 && type && !/^image\//i.test(type)) { findings.push({ line: e.line, rule: "not-an-image", url: e.url, status, fix: "the link answers with " + type.split(";")[0] + ", not an image (a login page?)" }); continue; }
+      if (status === 204 || (status >= 200 && status < 300 && (!type || !/^image\//i.test(type)))) {
+        const shownType = type ? type.split(";")[0] : "no content-type";
+        findings.push({ line: e.line, rule: "not-an-image", url: e.url, status, fix: "the link answers with " + shownType + ", not an image (a login page or empty response?)" });
+        continue;
+      }
     } catch { status = 0; }
     if (status < 200 || status >= 300) findings.push({ line: e.line, rule: "broken", url: e.url, status, fix: "the image does not load; re-host it" });
   }
@@ -84,15 +149,41 @@ export async function checkUrls(text, { fetchFor = pinnedFetch, timeoutMs = 1500
 }
 
 export async function main(argv = process.argv.slice(2)) {
-  const pages = argv.filter((a) => !a.startsWith("--"));
-  const json = argv.includes("--json");
-  if (!pages.length) { console.error("usage: check-images.mjs <page.md> [more pages] [--check-urls] [--json]"); return 2; }
+  if (argv[0] === "download") {
+    const rest = argv.slice(1);
+    let maxMb = 10, overwrite = false, allowHosts = null;
+    const pos = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--overwrite") overwrite = true;
+      else if (a === "--max-mb") { maxMb = Number(rest[++i]); if (!Number.isFinite(maxMb) || maxMb <= 0) { console.error("--max-mb must be a positive number"); return 2; } }
+      else if (a === "--allow-hosts") { const v = rest[++i]; if (!v || v.startsWith("--")) { console.error("--allow-hosts requires a comma-separated host list"); return 2; } allowHosts = v.split(",").map((s) => s.trim()).filter(Boolean); }
+      else if (a.startsWith("--")) { console.error("unknown option " + a); return 2; }
+      else pos.push(a);
+    }
+    if (pos.length !== 2) { console.error("usage: check-images.mjs download <https-url> <dest-file> [--max-mb 10] [--allow-hosts h1,h2] [--overwrite]"); return 2; }
+    const r = await downloadImage(pos[0], pos[1], { maxBytes: Math.round(maxMb * 1024 * 1024), overwrite, allowHosts });
+    console.log(JSON.stringify(r, null, 2));
+    return r.ok ? 0 : 1;
+  }
+  let allowHosts = null, checkUrlsFlag = false, json = false, checkFullLinks = false;
+  const pages = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--check-urls") checkUrlsFlag = true;
+    else if (a === "--json") json = true;
+    else if (a === "--check-full-links") checkFullLinks = true;
+    else if (a === "--allow-hosts") { const v = argv[++i]; if (!v || v.startsWith("--")) { console.error("--allow-hosts requires a comma-separated host list"); return 2; } allowHosts = v.split(",").map((s) => s.trim()).filter(Boolean); }
+    else if (a.startsWith("--")) { console.error("unknown option " + a); return 2; }
+    else pages.push(a);
+  }
+  if (!pages.length) { console.error("usage: check-images.mjs <page.md> [more pages] [--check-urls] [--allow-hosts h1,h2] [--check-full-links] [--json] | download <https-url> <dest>"); return 2; }
   const all = [];
   for (const p of pages) {
     if (!existsSync(p)) { all.push({ page: p, line: 0, rule: "no-page", url: "", fix: "page not found" }); continue; }
     const text = readFileSync(p, "utf8");
-    const r = check(text, p);
-    const more = argv.includes("--check-urls") ? await checkUrls(text) : [];
+    const r = check(text, p, { checkFullLinks });
+    const more = checkUrlsFlag ? await checkUrls(text, { allowHosts }) : [];
     for (const f of [...r.findings, ...more]) all.push({ page: p, ...f });
   }
   for (const f of all) {

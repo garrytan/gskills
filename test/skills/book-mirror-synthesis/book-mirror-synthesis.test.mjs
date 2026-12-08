@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { check, sections } from "../../../skills/book-mirror-synthesis/scripts/check.mjs";
+import { check, extractTitle, parseArgs, sections } from "../../../skills/book-mirror-synthesis/scripts/check.mjs";
 
 const para = (n) => Array.from({ length: n }, (_, i) => "word" + (i % 7)).join(" ");
 const doc = (counts, extra = "") => "---\ntype: media\nsubtype: book\n---\n# What Example Book tells you about your life\n\n" + counts.map((c, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para(c) + "\n").join("\n---\n\n") + extra;
@@ -38,6 +38,29 @@ describe("book-mirror-synthesis", () => {
     const md = doc(Array(10).fill(240)) + "\n```markdown\n## 11. Example heading\n```\n";
     expect(check(md).problems).toEqual([]);
   });
+
+  test("a YAML frontmatter comment cannot satisfy or hijack the # title", () => {
+    const md = "---\n# frontmatter comment\ntype: media\n---\n" + Array.from({ length: 10 }, (_, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para(240) + "\n").join("\n");
+    expect(check(md).problems).toContain("missing the # title line");
+    expect(extractTitle(md)).toBe(null);
+    const withTitle = md.replace("---\n## 1.", "---\n# Real Title\n\n## 1.");
+    expect(extractTitle(withTitle)).toBe("Real Title");
+  });
+
+  test("parseArgs accepts --pdf in any position and rejects bad flags", () => {
+    expect(parseArgs(["--pdf", "/tmp/out.pdf", "/tmp/synthesis.md"])).toEqual({ file: "/tmp/synthesis.md", pdf: "/tmp/out.pdf", requireFooters: false, overwrite: false });
+    expect(parseArgs(["/tmp/synthesis.md", "--require-footers", "--pdf", "/tmp/out.pdf"])).toEqual({ file: "/tmp/synthesis.md", pdf: "/tmp/out.pdf", requireFooters: true, overwrite: false });
+    expect(() => parseArgs(["--pdf", "not-a-pdf", "/tmp/synthesis.md"])).toThrow(/\.pdf/);
+    expect(() => parseArgs(["--unknown", "/tmp/synthesis.md"])).toThrow(/unknown option/);
+  });
+
+  test("unnumbered trailing ## headings and missing chapter footers are caught", () => {
+    const withTrailing = doc(Array(10).fill(240)) + "\n## Appendix\n\nExtra words here.\n";
+    expect(check(withTrailing).problems.some((p) => p.includes("not numbered") || p.includes("found 11"))).toBe(true);
+    expect(check(doc(Array(10).fill(240)), { requireFooters: true }).problems.length).toBe(10);
+    const withFooters = "---\ntype: media\n---\n# Title\n\n" + Array.from({ length: 10 }, (_, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para(220) + "\n\nChapters 1, 3\n").join("\n");
+    expect(check(withFooters, { requireFooters: true }).problems).toEqual([]);
+  });
 });
 
 describe("book-mirror-synthesis: saving never overwrites a page", () => {
@@ -47,4 +70,11 @@ describe("book-mirror-synthesis: saving never overwrites a page", () => {
     expect(save).toMatch(/Check that dated slug with `get_page` too/);
     expect(save).toMatch(/Never\s+`put_page` onto a slug that already exists/);
   });
+});
+
+test("accepts Oxford-comma, bold, and em-dash chapter footers", () => {
+  const para = Array.from({ length: 185 }, (_, i) => "word" + i).join(" ");
+  const footers = ["Chapters 2, 5, and 9", "**Chapters 1, 4, 8**", "Chapters 2—5", "Chapter 3 & Chapter 7", "Chapters 1, 2, 3", "Chapters 4, 5, and 6", "Chapters 7-9", "*Chapters 1, 10*", "Chapter 6", "Chapters 1, 8, and 12"];
+  const md = "# Title\n\n" + footers.map((f, i) => "## " + (i + 1) + ". Pattern " + (i + 1) + "\n\n" + para + "\n\n" + f).join("\n\n");
+  expect(check(md, { requireFooters: true }).ok).toBe(true);
 });

@@ -233,3 +233,49 @@ describe("restore-data: an interrupted move", () => {
     expect(readdirSync(join(root, "data")).filter((n) => n.startsWith("."))).toEqual([]);
   });
 });
+
+test("loop1: keeps single-char tokens, expands intent stop words, and restores read-only archived directory cleanly", async () => {
+  const items = [{ id: "phase-1-shed", title: "Phase 1 Shed", path: "/d/shed" }];
+  expect(find("unarchive phase 1 shed", items)).toMatchObject({ status: "found", item: { id: "phase-1-shed" } });
+  const ro = join(root, "data", "ro-dir");
+  mkdirSync(ro);
+  writeFileSync(join(ro, "doc.txt"), "read only dir file");
+  chmodSync(ro, 0o500);
+  try {
+    await archive({ path: ro, id: "ro-dir", run: true }, { run: fake.run });
+    await remove({ id: "ro-dir" }, { run: fake.run });
+  } finally { if (existsSync(ro)) try { chmodSync(ro, 0o700); } catch {} }
+  const r = await restore({ id: "ro-dir", run: true }, { run: fake.run, free: plenty });
+  expect(r).toMatchObject({ ok: true, files_verified: 1, restored_to: ro });
+  expect(readFileSync(join(ro, "doc.txt"), "utf8")).toBe("read only dir file");
+  chmodSync(ro, 0o700);
+});
+
+test("loop2: STOP handles backup nouns, parseArgs rejects empty --to, malformed manifest and verified:false fail closed, and stageSubpath blocks traversal", async () => {
+  const { parseArgs, stageSubpath } = await import("../../../skills/restore-data/scripts/restore.mjs");
+  expect(find("restore garden shed from my restic backup", [{ id: "shed-prototype", title: "Garden shed prototype", path: "/d/shed" }])).toMatchObject({ status: "found", item: { id: "shed-prototype" } });
+  expect(() => parseArgs(["--id", "x", "--to", ""])).toThrow(/non-empty/);
+  expect(() => stageSubpath("/tmp/stage", "../../../etc/passwd")).toThrow(/escapes/);
+  const items = readManifest().map((r) => ({ ...r, verified: false }));
+  expect(plan({ id: "shed-prototype" }, { items, free: plenty })).toMatchObject({ ok: false, status: "failed", error: expect.stringContaining("verified: false") });
+  expect(plan({ id: "shed-prototype", allowUnverified: true }, { items, free: plenty })).toMatchObject({ ok: true, required_bytes: expect.any(Number), available_bytes: expect.any(Number) });
+  const badMan = join(root, "bad-manifest.jsonl");
+  writeFileSync(badMan, "{not json\n");
+  expect(plan({ id: "shed-prototype" }, { manifestFile: badMan, free: plenty })).toMatchObject({ ok: false, status: "failed", invalid_lines: [1] });
+  const missingMan = join(root, "does-not-exist.jsonl");
+  expect(plan({ id: "shed-prototype" }, { manifestFile: missingMan, free: plenty })).toMatchObject({ ok: false, status: "not-found", manifest_missing: true });
+});
+
+test("loop3: blocks flag-like snapshot ids, rejects unknown verified state & dangling --to symlink, expands STOP words, and warns on missing tree_sha256", () => {
+  const items = readManifest();
+  const badSnap = items.map((r) => ({ ...r, snapshot: "--password-command=evil" }));
+  expect(plan({ id: "shed-prototype" }, { items: badSnap, free: plenty })).toMatchObject({ ok: false, status: "failed", error: expect.stringContaining("invalid restic snapshot") });
+  const unkVer = items.map((r) => { const c = { ...r }; delete c.verified; return c; });
+  expect(plan({ id: "shed-prototype" }, { items: unkVer, free: plenty })).toMatchObject({ ok: false, status: "failed", error: expect.stringContaining("verified: true") });
+  const noDigest = items.map((r) => ({ ...r, tree_sha256: undefined }));
+  expect(plan({ id: "shed-prototype" }, { items: noDigest, free: plenty })).toMatchObject({ ok: true, verifiable: false });
+  const dangling = join(root, "dangling-to");
+  symlinkSync(join(root, "nonexistent-target"), dangling);
+  expect(plan({ id: "shed-prototype", to: dangling }, { items, free: plenty })).toMatchObject({ ok: false, status: "failed", error: expect.stringContaining("dangling symlink") });
+  expect(find("find where my archived shed project went", items)).toMatchObject({ status: "found", item: { id: "shed-prototype" } });
+});

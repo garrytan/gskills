@@ -1,6 +1,9 @@
-// Routing eval fixtures for skills/newsletter-crawler. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"crawl this newsletter https://example.com/issues/42","expected_skill":"newsletter-crawler"}
-{"intent":"read the links in this newsletter and tell me which matter","expected_skill":"newsletter-crawler"}
-{"intent":"summarize every article in this newsletter issue","expected_skill":"newsletter-crawler"}
-{"intent":"what's worth reading in this newsletter I got today","expected_skill":"newsletter-crawler"}
-{"intent":"unsubscribe me from nothing, just say hi","expected_skill":null}
+// Routing eval fixtures for skills/newsletter-crawler. Negatives separate message-enrichment, blog-ingest (whole blog archive), firecrawl (JS scraping), and writing a newsletter.
+{"intent":"Crawl this newsletter email and summarize the linked articles worth reading.","expected_skill":"newsletter-crawler"}
+{"intent":"Extract links from newsletter.eml and read the top articles in this digest.","expected_skill":"newsletter-crawler"}
+{"intent":"Read this newsletter roundup issue at https://digest.example.com/issue-42 and rank the best pieces.","expected_skill":"newsletter-crawler"}
+{"intent":"Triage this personal email from a founder and draft a reply.","expected_skill":"message-enrichment","ambiguous_with":["newsletter-crawler"]}
+{"intent":"Backfill the entire RSS archive of this author's blog into my GBrain notes.","expected_skill":"blog-ingest","ambiguous_with":["newsletter-crawler"]}
+{"intent":"Scrape this JavaScript-rendered single-page docs app with Firecrawl.","expected_skill":"firecrawl","ambiguous_with":["newsletter-crawler"]}
+{"intent":"Write my weekly newsletter draft for Friday's send.","expected_skill":null}
+{"intent":"Draft a cold outreach email to a prospect.","expected_skill":null}

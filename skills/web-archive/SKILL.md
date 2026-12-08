@@ -4,78 +4,56 @@ version: 1.0.0
 description: |
   Save a lasting copy of a web page before it changes or disappears: one
   self-contained HTML file with its styles and images inlined, a screenshot,
-  and a receipt with the capture time and a SHA-256 hash so you can later show
-  the copy was not edited. Works on one URL, a list, or a file of URLs.
+  and a receipt with the capture time and a SHA-256 checksum to detect later
+  changes. Works on one URL, a list, or a file of URLs. Not for historical
+  Wayback lookups, image-only captures (use web-screenshot), archiving local
+  folders (use archive-data), or converting local files to styled HTML (use
+  single-page-html).
 triggers:
-  - "archive this page"
-  - "save a copy of this page"
+  - "archive this web page"
+  - "save a lasting copy of this url"
   - "archive these links"
   - "preserve this web page"
   - "snapshot this url before it changes"
-  - "web archive"
 tools:
   - exec
+  - read
+  - append_page
 mutating: true
+writes_pages: true
 proactive: on-request
 env:
   - GSKILLS_BROWSER
+  - GSKILLS_MONOLITH
 ---
 
 # Web archive: a lasting, checkable copy of a page
 
-Pages change and links rot. When the user cites a page, relies on a statement,
-pricing page, policy or announcement, or says "save this", make a copy that
-still opens years from now and can be checked for tampering.
+Pages change and links rot. When the user asks to preserve a URL (terms, pricing, policy, announcement) — or gives a standing instruction to archive sources — capture a passive offline HTML file, a screenshot, and a SHA-256 receipt. When a user merely cites a URL without asking to archive it, offer first rather than fetching or writing files automatically.
 
-Archiving the user's own source material is reversible and cheap, so when a
-conversation leans on a page that looks likely to change (terms, prices, a
-statement, a job post), offer to archive it, or just do it when the user has
-asked you to keep sources.
+## What it needs
 
-## What you get, per URL
+- Node.js 20.11+ and the intact skill layout (`<this skill's folder>/scripts/archive.mjs` imports `lib/fetch-page.mjs` and `lib/browser.mjs`).
+- Optional `monolith` (`brew install monolith` or `cargo install monolith`, or set `GSKILLS_MONOLITH`) for single-file asset inlining, plus local headless Chrome/Chromium/Edge (`GSKILLS_BROWSER` if not on PATH) for screenshots and client-rendered pages. Without `monolith`, the script saves rendered HTML (marked `partial: true`; external assets are blocked by the offline CSP, and `note` says whether a screenshot was captured).
+- Works locally for HTML/PNG/receipt archival with zero GBrain runtime dependency; `append_page` is only needed if the user also wants the receipt recorded on a GBrain page.
 
-| File | What it is |
-|---|---|
-| `<slug>.html` | the page as one file, with CSS, images and fonts inlined, made by [monolith](https://github.com/Y2Z/monolith) |
-| `<slug>.png` | a screenshot from your local headless browser |
-| `<slug>.meta.json` | URL, capture time (UTC), byte sizes, SHA-256 of each file, the tools used; `blockedRequests` lists any page resources refused because they pointed inside your machine or network, and `partial: true` marks a copy with refused resources or no screenshot |
-
-## Setup
-
-Install monolith once (`cargo install monolith`, `brew install monolith`, or a
-release binary from its project page). Have Chrome, Chromium or Edge installed
-for the screenshot, or set `GSKILLS_BROWSER` to its path. Without monolith the
-script saves the browser-rendered HTML instead and says so in the receipt
-(images stay as links, so it is a weaker copy).
-
-## Run it
+## Run
 
 ```bash
-node skills/web-archive/scripts/archive.mjs https://example.com/terms
-node skills/web-archive/scripts/archive.mjs https://example.com/a https://example.com/b --out archive/2026-q1
-node skills/web-archive/scripts/archive.mjs --file urls.txt --no-js
+# One URL or several (passive --no-js offline HTML is the CLI default)
+node <this skill's folder>/scripts/archive.mjs https://example.com/terms --out ./web-archive
+
+# From a file (one URL per line, # comments and blank lines skipped)
+node <this skill's folder>/scripts/archive.mjs --file urls.txt --out ./web-archive [--yes]
 ```
 
-Default output folder is `./web-archive/`. `--no-js` strips scripts from the
-copy and adds a Content-Security-Policy tag at the top of the page that tells
-the browser not to run scripts, plugins or frames. Keep scripts only when the
-page needs them to show its content.
+- **Passive default (`--no-js`):** strips `<script>` blocks, inline `on*` handlers, `srcdoc`, `javascript:` links, and `<meta http-equiv="refresh">` tags, and injects a strict offline CSP so reopening the saved HTML cannot execute scripts or trigger automatic remote requests. Pass `--keep-js` **only after getting explicit user approval** (it keeps live page scripts and marks `scripts: "kept"`).
+- **Cross-site redirects:** preflight refuses cross-domain redirects (such as shortlinks) for safety and returns `redirectTo` in the JSON error; inspect the target domain with the user and re-run on the resolved URL if intended.
+- **Batch cap:** batches over 50 URLs require user confirmation and `--yes`. Each URL runs in its own error boundary.
+- **Exit codes:** `0` all URLs archived (or `--help`), `1` one or more URLs failed or were skipped (inspect per-URL JSON `ok`/`skipped`), `2` usage error, empty `--file`/`--out`, unknown flag, unreadable `--file`, or `>50` URLs without `--yes`.
 
-## Rules
+## Rules & verification
 
-- Before archiving, the script makes one plain request. If the page asks for a
-  login, payment, a subscription or shows an automated-visitor check, it skips
-  that URL and records why. Archive only what anyone can read.
-- After archiving, file the receipt where it will be found: append the archive
-  path and hash to the brain page that cites the URL (`append_page`), so the
-  claim and its evidence stay together. Saving to the brain can cost money.
-  GBrain's fact extraction is on by default: when GBrain has a key for a chat
-  model (Anthropic, OpenAI or a provider you set up), each page you write or
-  change can start a paid model call that reads the new text. `gbrain config
-  set facts.extraction_enabled false` turns it off for the whole brain. So
-  before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save:
-  list what you would have saved in your report. To add to a page that already
-  exists, append to it (`append_page`) instead of replacing it, unless this
-  skill says otherwise.
-- To check a copy later: `sha256sum <slug>.html` and compare with the receipt.
-- Archives can be large. Ask before archiving more than about 50 pages.
+- **Public pages only & secret hygiene:** refuses URLs carrying `user:pass@`, strips `monolith`'s source-URL metadata comment, sanitizes existing and injected `<base href>` tags (stripping credentials, queries, and fragments), redacts secret/sharing query parameters from receipts, stdout, and error text, routes `monolith` and browser requests through the internal-address guard, checks monolith, plain HTML, and rendered SPA DOM for access walls or 429/error pages, and fails closed if a script-shell SPA cannot render.
+- **Checksum verification:** compare later with `sha256sum <slug>.html` (POSIX), `shasum -a 256 <slug>.html` (macOS), or `Get-FileHash <slug>.html` (Windows). For stronger tamper evidence beyond a local sidecar receipt, record the SHA-256 outside the archive folder (in a brain page or version control).
+- **Optional brain filing:** if the user has GBrain linked and wants the receipt recorded alongside the citing note, append the local archive path and SHA-256 with `append_page`. Saving to the brain can cost money: GBrain's fact extraction is on by default when a chat-model key is configured (`gbrain config set facts.extraction_enabled false` disables it). Tell the user and ask once per session before the first brain write (standing routines cover their own saves; if unattended with no consent, report what you would have saved instead).
