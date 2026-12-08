@@ -1,0 +1,45 @@
+{
+  "hn": [
+    {
+      "title": "Zero-dependency local SQL engine adds Arrow streaming",
+      "url": "https://example.com/posts/arrow-streaming?utm_source=hn",
+      "published_at": "2026-12-04T15:30:00Z",
+      "author": "builder_a",
+      "engagement": 310
+    },
+    {
+      "title": "Benchmarks for embedded columnar storage on laptops",
+      "url": "https://example.com/posts/columnar-laptop-bench",
+      "published_at": "2026-11-28T09:00:00Z",
+      "author": "builder_b",
+      "engagement": 185
+    }
+  ],
+  "github": [
+    {
+      "title": "northstar/arrow-stream — Zero-dependency local SQL engine adds Arrow streaming",
+      "url": "https://example.com/posts/arrow-streaming?ref=github",
+      "published_at": "2026-12-04T14:00:00Z",
+      "author": "northstar",
+      "engagement": 1450
+    }
+  ],
+  "bluesky": [
+    {
+      "title": "New embedded columnar benchmarks on local laptops look compelling",
+      "url": "https://bsky.app/profile/example.bsky.social/post/3lbx001",
+      "published_at": "2026-12-02T18:20:00Z",
+      "author": "example.bsky.social",
+      "engagement": 64
+    }
+  ],
+  "arxiv": [
+    {
+      "title": "Vectorized Query Execution Over Compressed Local Column Stores",
+      "url": "https://arxiv.org/abs/2611.09876",
+      "published_at": "2026-11-22T00:00:00Z",
+      "author": "Research Group",
+      "engagement": null
+    }
+  ]
+}

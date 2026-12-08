@@ -1,0 +1,78 @@
+{
+  "currency": "USD",
+  "fixed_monthly_cost": 18000,
+  "tiers": [
+    {
+      "id": "starter",
+      "name": "Starter",
+      "price_monthly": 49,
+      "price_annual": 490,
+      "variable_cost_monthly": 8,
+      "cac": 220,
+      "monthly_churn_rate": 0.035,
+      "included_units": 5,
+      "overage_unit_price": 12,
+      "active_customers": 260,
+      "claimed": {
+        "gross_margin_pct": 83.67,
+        "ltv": 1171.43,
+        "ltv_cac": 5.32,
+        "payback_months": 5.37
+      }
+    },
+    {
+      "id": "growth",
+      "name": "Growth",
+      "price_monthly": 149,
+      "price_annual": 1490,
+      "variable_cost_monthly": 22,
+      "cac": 680,
+      "monthly_churn_rate": 0.024,
+      "expansion_rate_monthly": 0.006,
+      "included_units": 20,
+      "overage_unit_price": 9,
+      "active_customers": 140
+    },
+    {
+      "id": "scale",
+      "name": "Scale",
+      "price_monthly": 449,
+      "price_annual": 4490,
+      "variable_cost_monthly": 65,
+      "cac": 2100,
+      "monthly_churn_rate": 0.015,
+      "expansion_rate_monthly": 0.008,
+      "included_units": 75,
+      "overage_unit_price": 7,
+      "active_customers": 45
+    }
+  ],
+  "cohorts": [
+    {
+      "id": "2026-Q1-self-serve",
+      "cac": 220,
+      "arpu_monthly": 68,
+      "gross_margin_pct": 83,
+      "monthly_retention": [
+        1,
+        0.94,
+        0.9,
+        0.87,
+        0.84,
+        0.82,
+        0.8,
+        0.78,
+        0.76,
+        0.75,
+        0.74,
+        0.73,
+        0.72,
+        0.71,
+        0.7,
+        0.69,
+        0.68,
+        0.67
+      ]
+    }
+  ]
+}

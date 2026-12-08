@@ -1,0 +1,174 @@
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { copyLib } from "../../../lib/install/shared.mjs";
+import { scanSkillDir } from "../../../lib/skill-threat-rules.mjs";
+import { EXIT_CODES } from "../../../lib/skill-cli.mjs";
+import { auditLandingPage } from "../../../skills/landing-page-cro/scripts/cro-audit.mjs";
+
+const REPO = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const SCRIPT = join(REPO, "skills/landing-page-cro/scripts/cro-audit.mjs");
+const HELLO = join(REPO, "skills/landing-page-cro/examples/hello-landing.html");
+const SKILL_DIR = join(REPO, "skills/landing-page-cro");
+
+function runCliProc(args, opts = {}) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...opts,
+  });
+}
+
+describe("landing-page-cro", () => {
+  test("clean landing page example exits 0 with score 100", () => {
+    const res = runCliProc([HELLO, "--json"]);
+    expect(res.status).toBe(EXIT_CODES.OK);
+    expect(res.stderr).toBe("");
+    const data = JSON.parse(res.stdout);
+    expect(data.ok).toBe(true);
+    expect(data.score).toBe(100);
+    expect(data.findings).toEqual([]);
+    expect(data.metrics.hero_ctas.length).toBeGreaterThan(0);
+    expect(data.metrics.social_proof_signals.length).toBeGreaterThan(0);
+  });
+
+  test("--selftest --json exits 0", () => {
+    const res = runCliProc(["--selftest", "--json"]);
+    expect(res.status).toBe(EXIT_CODES.OK);
+    const data = JSON.parse(res.stdout);
+    expect(data.ok).toBe(true);
+    expect(data.failed).toBe(0);
+  });
+
+  test("catches zoom lockout, competing CTAs, high reading grade, wall of text, and buzzwords", () => {
+    const wall = "Our enterprise platform provides comprehensive orchestration capabilities for distributed organizations seeking operational visibility across departments. ".repeat(12);
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <script src="/blocking.js"></script>
+</head>
+<body>
+  <section class="hero">
+    <h1>This is an overly verbose headline with way too many unnecessary words that slows down scanning immediately</h1>
+    <h1>Second competing H1</h1>
+    <a class="btn" href="#a">Start trial</a>
+    <a class="btn" href="#b">Book demo</a>
+    <a class="btn" href="#c">Learn more</a>
+    <a class="btn" href="#d">Download guide</a>
+    <img src="/hero.png">
+  </section>
+  <section>
+    <p>${wall}</p>
+    <p>We leverage synergy and paradigm-shifting revolutionary world-class cutting-edge holistic best-in-class solutions seamlessly.</p>
+  </section>
+</body>
+</html>`;
+    const r = auditLandingPage(html);
+    const ids = new Set(r.findings.map((f) => f.rule_id));
+    expect(ids.has("cro/multiple-h1")).toBe(true);
+    expect(ids.has("cro/long-headline")).toBe(true);
+    expect(ids.has("cro/competing-hero-ctas")).toBe(true);
+    expect(ids.has("cro/vague-cta-copy")).toBe(true);
+    expect(ids.has("cro/zoom-disabled-viewport")).toBe(true);
+    expect(ids.has("cro/render-blocking-head-script")).toBe(true);
+    expect(ids.has("cro/hero-image-missing-alt")).toBe(true);
+    expect(ids.has("cro/wall-of-text")).toBe(true);
+    expect(ids.has("cro/buzzword-heavy-copy")).toBe(true);
+    expect(ids.has("cro/high-reading-grade")).toBe(true);
+    expect(r.score).toBeLessThan(60);
+  });
+
+  test("form friction distinguishes labeled vs unlabeled fields and early high-friction fields", () => {
+    const html = `<!doctype html>
+<html lang="en">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo</title></head>
+<body>
+  <section class="hero">
+    <h1>Ship faster builds</h1>
+    <a class="btn" href="#f">Start free trial</a>
+    <p>Trusted by 500+ teams. No credit card required.</p>
+  </section>
+  <form id="f">
+    <label for="e">Email</label><input id="e" name="email" type="email">
+    <label>Name <input name="name" type="text" autocomplete="name"></label>
+    <input name="phone" type="tel" required>
+    <input aria-label="Company" name="company" type="text" autocomplete="organization">
+    <input aria-label="Role" name="role" type="text">
+    <button type="submit">Request demo</button>
+  </form>
+</body>
+</html>`;
+    const r = auditLandingPage(html);
+    const ids = new Set(r.findings.map((f) => f.rule_id));
+    expect(ids.has("cro/high-form-friction")).toBe(true);
+    expect(ids.has("cro/unlabeled-form-field")).toBe(true);
+    expect(ids.has("cro/missing-autocomplete")).toBe(true);
+    expect(ids.has("cro/high-friction-field-early")).toBe(true);
+    expect(r.metrics.forms[0].visible_fields).toBe(5);
+    expect(r.metrics.forms[0].unlabeled_fields).toBe(1);
+  });
+
+  test("supports --config, --disable, --fail-on, --out no-clobber, and stderr error JSON", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cro-cli-"));
+    try {
+      const htmlPath = join(dir, "warn.html");
+      writeFileSync(
+        htmlPath,
+        `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page</title></head>
+<body><section class="hero"><h1>Ship clear updates</h1><a class="btn" href="#s">Start free trial</a><p>Trusted by 900+ teams. Cancel anytime.</p></section></body></html>`,
+      );
+      // Missing html[lang] -> low warning -> exit 3
+      const r3 = runCliProc([htmlPath, "--json"]);
+      expect(r3.status).toBe(EXIT_CODES.WARNINGS);
+
+      const r5 = runCliProc([htmlPath, "--fail-on", "low", "--json"]);
+      expect(r5.status).toBe(EXIT_CODES.FINDINGS);
+
+      const r0 = runCliProc([htmlPath, "--disable", "cro/missing-html-lang", "--json"]);
+      expect(r0.status).toBe(EXIT_CODES.OK);
+
+      const outPath = join(dir, "audit.json");
+      writeFileSync(outPath, "keep-me\n");
+      const clobber = runCliProc([HELLO, "--json", "--out", outPath]);
+      expect(clobber.status).toBe(EXIT_CODES.USAGE);
+      expect(clobber.stdout).toBe("");
+      expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_CRO_DEST_EXISTS");
+
+      const usageErr = runCliProc(["--json"]);
+      expect(usageErr.status).toBe(EXIT_CODES.USAGE);
+      expect(usageErr.stdout).toBe("");
+      const env = JSON.parse(usageErr.stderr).error;
+      expect(env.code).toBe("GSKILLS_CRO_USAGE");
+      expect(env.docs).toBe("skills/landing-page-cro/ERRORS.md#gskills_cro_usage");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("relocated isolated install via copyLib + skill threat scan + <= 80 lines SKILL.md", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cro-reloc-"));
+    try {
+      copyLib(REPO, join(dir, "lib"));
+      cpSync(SKILL_DIR, join(dir, "skills/landing-page-cro"), { recursive: true });
+      expect(existsSync(join(dir, "lib/install"))).toBe(false);
+      const r = spawnSync(process.execPath, [join(dir, "skills/landing-page-cro/scripts/cro-audit.mjs"), "--selftest", "--json"], {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      expect(r.status).toBe(0);
+      expect(JSON.parse(r.stdout).ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const lines = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8").trimEnd().split("\n").length;
+    expect(lines).toBeLessThanOrEqual(80);
+    const scan = scanSkillDir(SKILL_DIR);
+    expect(scan.exit_code).toBe(0);
+    expect(scan.findings).toEqual([]);
+  });
+});
