@@ -1,29 +1,52 @@
 # gskills-eval: test a skill on a real agent, the way people install it
 
-`gskills-eval` runs one gskills skill through [gstack-evals](https://github.com/garrytan/gstack-evals)' `skill-eval` on a
-real Claude Code or Codex CLI session. Each arm is a real install: a named GBrain release and a named gskills commit put
-into a throwaway home folder with a small invented brain, the same way a person would set them up. The runner itself is
-pinned (`pin.json`), and nothing runs from a checkout that differs from the pin.
+`gskills-eval` runs two workflows for gskills skills:
+
+1. **Offline Layer-1 authoring and checks (`$0`, zero API keys, works before `fetch`):** `init`, `check`, `check-keys`, and
+   `cache purge` scaffold and validate co-located `skills/<skill>/evals/` suites, including a deterministic planted-bug
+   `selftest` on `evals/precheck.mjs` inside a strict allowlist-only child environment.
+2. **Real-agent behavioral evaluation (Layers 2–3):** runs one gskills skill through
+   [gstack-evals](https://github.com/garrytan/gstack-evals)' `skill-eval` on a real Claude Code or Codex CLI session. Each
+   arm is a real install: a named GBrain release and a named gskills commit put into a throwaway home folder with a small
+   invented brain, installing the skill's owning set from `sets.json` (default plus its optional set when needed), the same
+   way a person would set them up. The runner itself is pinned (`pin.json`), and nothing runs from a checkout that differs
+   from the pin.
 
 ## Arms
 
 | Arm | What is installed | The runner calls it |
 |---|---|---|
 | `untouched` | GBrain alone, with its default setup | `none` |
-| `full` | GBrain plus gskills' default set (with GBrain's own copy masked when the call has an `edited` arm or `--mask-gbrain`) | `before` |
+| `full` | GBrain plus gskills' default set and, for an optional-set skill, the skill's owning set from `sets.json` (with GBrain's own copy masked when the call has an `edited` arm or `--mask-gbrain`) | `before` |
 | `told` | `full` (with GBrain's own copy masked when the call has an `edited` arm or `--mask-gbrain`), plus a line telling the agent to use the skill: on Codex a GBrain pin it sees at session start, on Claude Code the first entry of gskills' pinned block, which it sees on every turn | `told` |
 | `target-absent` | `full` with the skill removed from gskills and masked out of GBrain (files, manifest, resolver table and GBrain's embedded copy) | `after` |
 | `edited` | `full` with the skill replaced by a folder you name (`--edited <dir>`) and GBrain's own copy masked | `after` (then `target-absent` is `absent`) |
 | `unmasked` | `target-absent` without the masking: a negative control that must fail the reach check | `unmasked` |
 
-Before anything is spent, the reach check asks GBrain's resolver and `gbrain bundled-skill` inside each arm whether the
-skill can be found. An arm that removes the skill but can still reach it stops the call with `CALIBRATION_NONE_LEAK`. The
-runner's calibration sessions then check the same thing from the agent's side.
+Before anything is spent, `armMismatchProblems` checks that every arm holding the target skill installed it (failing with
+`E_ARM_MISMATCH` instead of silently running a missing optional-set skill), and the reach check asks GBrain's resolver and
+`gbrain bundled-skill` inside each arm whether the skill can be found. An arm that removes the skill but can still reach it
+stops the call with `CALIBRATION_NONE_LEAK`. The runner's calibration sessions then check the same thing from the agent's side.
 
 ## Run it
 
-You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude Code, `OPENAI_API_KEY` for Codex and the user simulator, and a
-ledger line item approved with `gstack-evals ledger init` (the runner's docs/budget-ledger.md).
+### Offline Layer-1 commands (zero API keys, before `fetch`)
+
+Try the co-located eval scaffold and keyless planted-bug check on a real skill such as `qr-code`:
+
+```bash
+./runner/bin/gskills-eval init --skill qr-code       # scaffold skills/qr-code/evals/ (manifest, precheck.mjs, smoke task, fixture)
+./runner/bin/gskills-eval check --skill qr-code      # validate schema, hygiene, static/grade modes, and planted-bug selftest ($0)
+./runner/bin/gskills-eval check --all                # run offline checks across every skill with skills/<skill>/evals/
+./runner/bin/gskills-eval check-keys --tier 1        # fail closed (E_EVAL_KEYS_MISSING) if required provider keys are unset
+./runner/bin/gskills-eval cache purge                # clear cached public control-arm receipts
+```
+
+### Live behavioral runs (Layers 2–3)
+
+You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude models, `OPENROUTER_API_KEY` for Gemini 4 Carbon, Gemini 4 Neon,
+Particle 1, and calibration judges, `OPENAI_API_KEY` for GPT-6.2 Astra and the `gpt-6-luna` user simulator, and a ledger
+line item approved with `gstack-evals ledger init` (the runner's `docs/budget-ledger.md`).
 
 ```bash
 ./runner/bin/gskills-eval fetch                      # the pinned runner, checked against the pin, then its locked dependencies
@@ -37,8 +60,38 @@ ledger line item approved with `gstack-evals ledger init` (the runner's docs/bud
 ```
 
 `--arms` defaults to `untouched,full,told,target-absent`. `--gbrain` defaults to the release `gskills.json` requires, and
-`--gskills` to `HEAD`; name a commit for runs you want to compare. Every other flag goes to the runner unchanged
-(`--tasks-only`, `--calibrate`, `--smoke`, `--out` and so on).
+`--gskills` to `HEAD`; name a commit for runs you want to compare. When `--tasks` is omitted outside `--custody`, the
+runner loads public co-located `skills/<skill>/evals/tasks/*.json` directly (custody mode always requires an explicit
+`--tasks` path and never reads public `skills/<skill>/evals/`).
+
+### Roster, judges, and 7-lever cost controls
+
+`runner/policy.json` defines the active two-tier 6-model + `particle-1` roster (with `gpt-6.2-sol` retired and refused on
+every role, even under `--smoke`):
+
+| Role / Tier | Models | Live list price (in / out / cached per 1M tok, 2026-12-08) | Notes |
+|---|---|---|---|
+| **Tier 1 workhorses** | `claude-opus-5-5` | `$4.00 / $20.00 / $0.20` | Direct Anthropic API |
+| **Tier 1 workhorses** | `google/gemini-4-carbon` | `$4.00 / $20.00 / $0.20` | OpenRouter pinned to `google-vertex` (`allow_fallbacks: false`) |
+| **Tier 1 workhorses** | `google/gemini-4-neon` | `$3.00 / $15.00 / $0.15` | OpenRouter pinned to `google-vertex`; default caps `28,672` output tokens/call, `80,000`/session |
+| **Tier 1 low-cost primary** | `particle-ai/particle-1` | `$0.07 / $0.50 / $0.03` | OpenRouter low-cost primary |
+| **Tier 2 heavyweights (`<= 38` escalated)** | `claude-fable-5-2` | `$8.00 / $40.00 / $0.20` | Full subject role (no `smoke_only`), escalated on safety/flagship/usage×uncertainty |
+| **Tier 2 heavyweights (`<= 38` escalated)** | `gpt-6.2-astra` | `$8.00 / $40.00 / $0.40` | Direct OpenAI API |
+| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.2-astra` | See above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra judges Anthropic/Google/Particle |
+| **Calibration judges (4-family panel)** | `x-ai/grok-4.7`, `meta/muse-spark-1.3`, `deepseek/deepseek-v4-pro` | `$2.00/$6.00`, `$1.25/$4.25`, `$1.30/$2.60` | `x-ai/grok-4.7` and `meta/muse-spark-1.3` preferred ahead of `deepseek/deepseek-v4-pro`; zero self-family votes |
+| **User simulator** | `gpt-6-luna` | `$0.10 / $0.50 / $0.01` | Scripted/interactive user turns |
+
+Seven cost-engineering levers and forwarded runner flags:
+
+- `--tier 1|2|all` / `--models <csv>`: select Tier 1, Tier 2, all 6 active subjects, or an explicit comma list (fails closed with `E_MODEL_POLICY` on retired models or `E_JUDGE_POLICY` on self-family/Google judges).
+- `--stage <name>`: split a multi-stage funnel (such as `stage0`, `tier1`, `tier2`) across one shared atomic SQLite budget ledger item (`GSTACK_EVALS_STAGE`).
+- `--max-output-tokens <n>` / `--session-output-cap <n>`: bound verbose output models (Neon defaults to `28672` / `80000`; caps stop cleanly with `E_OUTPUT_CAP`).
+- `--full-k` (default) / `--early-stop`: runs all `k` trials by default so paired per-task means stay unbiased. Pass `--early-stop` for fast sequential `pass^k` screening (skips trials 2–`k` at `$0` only on verified scored `fail` outcomes, never on `incomplete:*`, `budget_exhausted`, or `ambiguous_send`), and pass `--resume --full-k` to complete skipped slots later.
+- `--no-control-cache` / `--refresh-control`: bypass or refresh the durable public control-arm cache (`GSKILLS_CONTROL_CACHE_DIR`, default `<state>/cache/control`, keyed on full arm/catalog/policy/task closure). Under `--custody`, control caching is unconditionally disabled.
+- `--resolver-mode static|keyword|none`, `--max-tool-output-bytes <n>`, `--artifact-max-bytes <n>`: `keyword` builds arm-scoped `LocalSkillIndex` configs (with `forbiddenSlugs` on masked controls) for resolver offering telemetry; `vector` and `hybrid` fail closed before arm builds until an embedding provider is configured. Artifact bounds compress transcripts to `.jsonl.zst`, which `record` reads transparently. Managed runs also emit `gskills-control-cache.json` and `gskills-early-stop.json`.
+- `--require-keys`: fail closed at preflight with `E_EVAL_KEYS_MISSING` before Docker builds or trials when any required API key is unset.
+
+Every other runner flag goes through unchanged (`--tasks-only`, `--calibrate`, `--smoke`, `--out`, `--judge-model`, and so on).
 
 `runner/proof/tasks/` holds invented plumbing tasks for three skills: `atom-keep-delete` and `citation-gate` (both run
 scripts) and `daily-task-prep` (text only, and a skill GBrain also ships, so it exercises the masking). They exist to prove
@@ -173,16 +226,45 @@ For tasks that must not leave one folder (a sealed task set, say), add three fla
 
 ## Cost
 
-The runner reserves every session at its full allowance before it starts: $7.04 for a Claude Opus 5.5 session and about
-$6.90 for GPT-6.2 Sol. One arm-balanced round is every task in every arm, so a call with 2 tasks and 4 arms needs a spend
+The runner reserves every session at its full allowance before it starts: $7.04 for a Claude Opus 5.5 session
+(`$4/$20` per 1M tokens), matching `google/gemini-4-carbon` (`$4/$20`), with lower reservations for
+`google/gemini-4-neon` (`$3/$15`, capped at `28,672` output tokens/call and `80,000`/session) and
+`particle-ai/particle-1` (`$0.07/$0.50`), and higher reservations for Tier 2 heavyweights `claude-fable-5-2`
+(`$8/$40`) and `gpt-6.2-astra` (`$8/$40`). One
+arm-balanced round is every task in every arm, so a call with 2 tasks and 4 arms needs a spend
 cap and a ledger line item of at least $56.32 (2 × 4 × $7.04), and the example above, 3 tasks in the 4 default arms,
-needs at least $84.48. Each line item funds one run only, and the dry run prints the whole worst case, rerun stage and
-calibration sessions included. Real spend is usually a small fraction of that reservation. Plan budgets for both.
+needs at least $84.48. Each line item funds one run only (or one multi-stage funnel sharing `--stage`), and the dry run
+prints the whole worst case, rerun stage and calibration sessions included. Real spend is usually a small fraction of that
+reservation. Plan budgets for both.
+
+## Stop codes
+
+| Code | Meaning |
+|---|---|
+| `E_EVAL_MANIFEST_MISSING` / `E_EVAL_MANIFEST_INVALID` / `E_EVAL_TASK_INVALID` | Co-located `evals/manifest.json` or task JSON is missing or failed schema validation. |
+| `E_EVAL_HYGIENE` / `E_EVAL_FIXTURE_CAP` / `E_EVAL_EDGE_UNCOVERED` | Symlink, `SKILL.md` fixture, fixture byte-cap breach, or uncovered `RESEARCH.md` `EC-*` edge under `skills/<skill>/evals/`. |
+| `E_EVAL_SKILL_NOT_FOUND` / `E_EVAL_EXISTS` / `E_EVAL_ROUTING_INVALID` | `init` or `check` named a skill with no `skills/<skill>/SKILL.md`, `init` would overwrite existing eval files without `--force`, or a `routing-eval.jsonl` line is not valid JSON. |
+| `E_PRECHECK_ASSERT` | The scaffolded `evals/precheck.mjs` found a failed assertion (exit 1), as opposed to a could-not-run error (`E_PRECHECK_ERROR`, exit 2). |
+| `E_SELFTEST_VACUOUS` | `evals/precheck.mjs` passed a planted-bug mutant (vacuous grader). |
+| `E_PRECHECK_ERROR` | `evals/precheck.mjs` crashed, was killed by a signal, exceeded its process-group timeout, or emitted invalid JSON (parent always synthesizes structured exit-2 JSON with `outcome_state: "incomplete:precheck_error"` and a redacted `trace_path`). |
+| `E_CONTROL_CACHE_CORRUPT` | Cached control-arm receipt failed JSON or SHA-256 content-digest verification and was rejected as corrupt. |
+| `E_EVAL_KEYS_MISSING` | Required API key env vars for the selected models/judges are unset (`check-keys` or `--require-keys`). |
+| `E_MODEL_POLICY` | Selected subject model is retired (`gpt-6.2-sol`, `gpt-6.1-sol`) or outside `runner/policy.json`. |
+| `E_JUDGE_POLICY` | Judge violates non-Google production judging or cross-family independence (self-family judge). |
+| `E_ARM_MISMATCH` | A built arm that should hold `--skill` did not install it (for example missing optional set), or an absent arm still contains it. |
+| `E_OUTPUT_CAP` | A session hit its `--max-output-tokens` or `--session-output-cap` budget (`cap_stop`, never early-stopped as a scored fail). |
+| `E_STAGE_OPEN` | Another stage already holds an open reservation on the same ledger item. |
+| `E_CONTROL_CACHE_UNSAFE` | `cache purge` refused a cache path that is not a directory or holds entries that are not control-cache receipts. |
+| `E_CUSTODY_PATH` / `E_CUSTODY_LEDGER` / `E_CUSTODY_TASK_ID` / `E_CUSTODY_MIRROR` / `E_CUSTODY_DOCKER` / `E_CUSTODY_CLEANUP` | Custody boundary, ledger, task-id, mirror, daemon lock, or Docker cleanup violations. |
+| `E_SENDS_OVER` / `E_OVER_BUDGET` / `E_EGRESS_OPEN` | Custody send-cap, spend-cap, or network egress stops. |
+| `E_OUT_USED` / `E_NOT_RESUMABLE` / `E_RUN_CHANGED` / `E_BUSY` / `E_STALE_TAKEOVER` | Out-folder, resume integrity, or state-lock stops. |
+| `CALIBRATION_NONE_LEAK` / `CALIBRATION_ORIGINAL_LEAK` / `CALIBRATION_SKILL` / `UNCOVERED_GATE_REMOVAL` | Pre-spend reachability, masking, or uncovered safety-gate stops. |
 
 ## Known limits
 
-- Codex runs interactive tasks only on the models its pinned version offers `request_user_input_async`; GPT-6.2 Sol is
-  not one of them at the pinned runner, so an interactive task on Codex with Sol stops at preflight (`E_INTERACTIVE_HOST`).
+- `gpt-6.2-sol` and `gpt-6.1-sol` are retired and refused across all eval subject and judge roles in `runner/policy.json`.
+- Codex runs interactive tasks only on the models its pinned version offers `request_user_input_async`; an unsupported
+  model stops at preflight (`E_INTERACTIVE_HOST`).
 - On Claude Code a question in a task with no scripted replies ends the session as a missing cell, so interactive tasks
   carry `user.replies` in `tasks.ext.json`. Persona tasks are refused on a real host.
 - Arms are about 0.6 GB of home and 0.7 GB of image each, and a real call wants 20 GB free.

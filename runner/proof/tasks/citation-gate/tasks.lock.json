@@ -10,7 +10,7 @@
   },
   "policy": {
     "file": "policy.json",
-    "sha256": "03d297137e6691eaada250cb6014f0aafd3ada2ffeda78c4118b1c3cfdf10665"
+    "sha256": "48013780b50b81312243d44a1d279809819199510ded93c4f9d8b03622a61a38"
   },
   "skill": {
     "name": "citation-gate",

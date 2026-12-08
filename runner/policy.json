@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "gskills skill-eval policy",
-  "source": "gskills' own model policy (runner/README.md, Models), not gstack-evals' default. Subjects: Claude Opus 5.5 on Claude Code, GPT-6.2 Sol on Codex CLI, Gemini 4 Neon via OpenRouter pinned to google-vertex on Claude Code (needs a runner pin carrying its price row and Vertex routing before it can run), and particle-1 on Claude Code as the low-cost primary. GPT-6.2 Astra and Claude Fable 5.2 are named for later confirmation checks; Fable 5.2 needs --smoke or a rung, and has no price row in the pinned runner yet, so it cannot run until one lands. gpt-6.1-sol runs only with --smoke, for plumbing that publishes no number. The judge always comes from another family than the subjects: GPT-6.2 Astra for Claude and particle-1 subjects, Claude Opus 5.5 for GPT subjects, and either Claude Opus 5.5 or GPT-6.2 Astra for Gemini 4 Neon. gpt-6-luna answers the user simulator's free-form questions.",
+  "source": "gskills two-tier 6-model + particle-1 evaluation policy (runner/README.md). Tier 1 workhorses: claude-opus-5-5, google/gemini-4-carbon (Vertex-pinned via OpenRouter), capped google/gemini-4-neon (28,672 per-call / 80,000 per-session output caps, Vertex-pinned via OpenRouter), and particle-ai/particle-1 (low-cost primary). Tier 2 heavyweights (<= 38 escalated hard or flagship skills): claude-fable-5-2 and gpt-6.2-astra. Production judges are strictly non-Google and cross-family: claude-opus-5-5 (for Google, OpenAI, and Particle subjects) and gpt-6.2-astra (for Anthropic, Google, and Particle subjects). Four-family calibration panels seat x-ai/grok-4.7 and meta/muse-spark-1.3 ahead of deepseek/deepseek-v4-pro with zero self-family votes and zero Google judging Google rows. gpt-6.2-sol is retired and hard-refused across all eval roles. gpt-6-luna serves the user simulator.",
   "models": {
     "claude-opus-5-5": {
       "provider": "anthropic",
@@ -11,8 +11,8 @@
         "adjudicator"
       ]
     },
-    "gpt-6.2-sol": {
-      "provider": "openai",
+    "google/gemini-4-carbon": {
+      "provider": "openrouter",
       "roles": [
         "subject"
       ]
@@ -29,6 +29,14 @@
         "subject"
       ]
     },
+    "claude-fable-5-2": {
+      "provider": "anthropic",
+      "roles": [
+        "subject",
+        "judge",
+        "adjudicator"
+      ]
+    },
     "gpt-6.2-astra": {
       "provider": "openai",
       "roles": [
@@ -37,32 +45,46 @@
         "adjudicator"
       ]
     },
-    "claude-fable-5-2": {
-      "provider": "anthropic",
+    "x-ai/grok-4.7": {
+      "provider": "openrouter",
       "roles": [
-        "subject"
-      ],
-      "smoke_only": true
+        "judge",
+        "adjudicator"
+      ]
     },
-    "gpt-6.1-sol": {
-      "provider": "openai",
+    "meta/muse-spark-1.3": {
+      "provider": "openrouter",
       "roles": [
-        "subject"
-      ],
-      "smoke_only": true
+        "judge",
+        "adjudicator"
+      ]
+    },
+    "deepseek/deepseek-v4-pro": {
+      "provider": "openrouter",
+      "roles": [
+        "judge",
+        "adjudicator"
+      ]
     },
     "gpt-6-luna": {
       "provider": "openai",
       "roles": [
         "usersim"
       ]
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai",
+      "roles": [
+        "subject"
+      ],
+      "refused_because": "retired from gskills evals; use google/gemini-4-carbon (Tier 1) or gpt-6.2-astra (Tier 2)"
     }
   },
   "defaults": {
     "judge": {
       "anthropic": "gpt-6.2-astra",
       "openai": "claude-opus-5-5",
-      "openrouter": "gpt-6.2-astra"
+      "openrouter": "claude-opus-5-5"
     },
     "adjudicator": {
       "anthropic": "gpt-6.2-astra",
