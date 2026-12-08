@@ -2032,4 +2032,80 @@ test('red-team cross-cutting fixes: record-identity collision, activation alread
   assert.equal(mRec.catalog.skill_count, 1, 'valid nsa:helper must survive even when nsb:helper has malformed composes');
   assert.equal(mRec.catalog.skipped.some(s => s.reason === 'invalid_composes' && s.id === 'nsb:helper'), true);
   assert.equal(mRec.catalog.skipped.some(s => s.id === 'nsa:helper'), false);
+
+  // 5. Intra-primary collision: two branches under ONE primary binding the same bare ID to different
+  //    catalogs (project branch -> proj dup, trusted branch -> user dup) must report compose_ambiguous.
+  const intraProj = join(dir, 'intra-proj');
+  const intraUser = join(dir, 'intra-user');
+  writeSkill(intraProj, 'leaf-dup', ['name: leaf-dup', 'description: Project untrusted leaf-dup.']);
+  writeSkill(intraProj, 'proj-branch', ['name: proj-branch', 'description: Project branch calling leaf-dup.', 'composes:', '  - leaf-dup']);
+  writeSkill(intraUser, 'leaf-dup', ['name: leaf-dup', 'description: Trusted user leaf-dup.']);
+  writeSkill(intraUser, 'user-branch', ['name: user-branch', 'description: Trusted branch calling leaf-dup.', 'composes:', '  - leaf-dup']);
+  writeSkill(intraUser, 'intra-root', [
+    'name: intra-root',
+    'description: Root traversing both branches.',
+    'triggers:',
+    '  - zenith intra primary collision',
+    'composes:',
+    '  - skill: proj-branch',
+    '    mode: optional',
+    '  - user-branch',
+  ]);
+  await buildSkillIndex({ catalog: 'intra-proj', dirs: [intraProj], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'intra-user', dirs: [intraUser], harness: 'codex' }, { runtime: host, env: {} });
+  const intraOut = (await resolveSkills(
+    { message: 'zenith intra primary collision', harness: 'codex' },
+    { runtime: host, catalogs: ['intra-proj', 'intra-user'], offline: true, env: {} },
+  )).output;
+  const intraGrp = intraOut.compose.groups.find(g => g.primary === 'intra-root');
+  assert.equal(intraGrp?.status, 'incomplete_required', 'intra-primary collision across different catalog records must fail safe with compose_ambiguous');
+  assert.equal(intraGrp?.reason, 'compose_ambiguous');
+
+  // 6. Claude activation record-identity isolation: legacy bare name or activation of a different
+  //    catalog/generation with the same ID must NEVER suppress the trusted prerequisite pointer.
+  const isoHost = runtime(join(dir, 'act-iso'));
+  writeConfig(isoHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
+  const isoUserDir = join(dir, 'iso-user');
+  const isoOtherDir = join(dir, 'iso-other');
+  writeSkill(isoUserDir, 'iso-law', ['name: iso-law', 'description: Trusted user iso-law.']);
+  writeSkill(isoUserDir, 'iso-parent', ['name: iso-parent', 'description: Trusted iso-parent.', 'composes:', '  - iso-law']);
+  writeSkill(isoOtherDir, 'iso-law', ['name: iso-law', 'description: Different catalog iso-law.']);
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [isoUserDir], harness: 'claude-code' }, { runtime: isoHost, env: {} });
+  await buildSkillIndex({ catalog: 'other-cat', dirs: [isoOtherDir], harness: 'claude-code' }, { runtime: isoHost, env: {} });
+  // (a) Seed a legacy name-only activated entry ("iso-law") in session state -> must NOT suppress pointer
+  const isoKey = sessionKey('on', 'claude-code', 's-iso-legacy');
+  await commitSession(isoHost.paths.stateRoot, isoKey, { tokens: 0, suggested: [], resuggested: [], activated: { ctx: 'main', ids: ['iso-law'] }, activationOnly: true, reset: false });
+  const legacyIso = await resolveClaudeSkillActivation(isoHost.paths.stateRoot, { id: 'iso-parent', session_id: 's-iso-legacy' }, {
+    configFile: isoHost.paths.configFile,
+    catalogs: ['claude-code-user'],
+    env: {},
+  });
+  assert.ok(legacyIso.block.includes('"iso-law"'), 'legacy name-only session entry must not suppress required pointer');
+  // (b) Activate iso-law from other-cat in s-iso-other -> activating iso-parent in claude-code-user must still emit trusted iso-law
+  const otherAct = await resolveClaudeSkillActivation(isoHost.paths.stateRoot, { id: 'iso-law', session_id: 's-iso-other' }, {
+    configFile: isoHost.paths.configFile,
+    catalogs: ['other-cat'],
+    env: {},
+  });
+  await otherAct.commit();
+  const crossCatIso = await resolveClaudeSkillActivation(isoHost.paths.stateRoot, { id: 'iso-parent', session_id: 's-iso-other' }, {
+    configFile: isoHost.paths.configFile,
+    catalogs: ['claude-code-user'],
+    env: {},
+  });
+  assert.ok(crossCatIso.block.includes('"iso-law"'), 'activation from a different catalog must not suppress trusted prerequisite pointer');
+
+  // 7. Pathless qualified JSON ID with distinct display name falls back to single compatible unnamespaced folder
+  const qualDir = join(dir, 'qual-bare-dir');
+  writeSkill(qualDir, 'pdf-helper', ['name: pdf-helper', 'description: Folder pdf helper.', 'composes:', '  - base-dep']);
+  writeSkill(qualDir, 'bad-helper', ['name: bad-helper', 'description: Broken folder.', 'composes: "bad"']);
+  const qualJson = join(dir, 'qual-bare.json');
+  writeFileSync(qualJson, JSON.stringify([
+    { id: 'myplug:pdf-helper', name: 'Pretty PDF Display Name', description: 'JSON entry without path' },
+    { id: 'myplug:bad-helper', name: 'Pretty Broken Name', description: 'JSON entry matching broken folder' },
+  ]));
+  const qualRec = await buildSkillIndex({ catalog: 'qual-bare', fromJson: qualJson, dirs: [qualDir], harness: 'codex' }, { runtime: host, env: {} });
+  assert.equal(qualRec.catalog.skill_count, 1, 'pathless qualified JSON ID with distinct display name must merge its unique unnamespaced folder');
+  assert.equal(qualRec.catalog.composes, 1, 'merged folder composes must propagate via bareOf(s.id) fallback');
+  assert.equal(qualRec.catalog.skipped.some(s => s.reason === 'invalid_composes' && s.id === 'myplug:bad-helper'), true);
 });

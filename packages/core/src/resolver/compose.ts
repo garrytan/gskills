@@ -176,6 +176,8 @@ export interface ExpandComposeOptions {
   excluded: ReadonlySet<string>;
   hidden?: ReadonlySet<string>;
   preloaded?: ReadonlySet<string>;
+  /** Optional record-level preloaded predicate (used by Claude activation to verify exact catalog/generation/doc identity). */
+  preloadedMatch?: (target: { catalog: ComposeCatalogView; doc: number; meta: SkillMeta }) => boolean;
   namesOnly: boolean;
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
@@ -667,7 +669,7 @@ function expandSinglePrimary(
         continue;
       }
 
-      const isPreloaded = Boolean(preloaded?.has(vId));
+      const isPreloaded = opts.preloadedMatch ? opts.preloadedMatch(target) : Boolean(preloaded?.has(vId));
       // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
       if (!isPreloaded && excluded.has(vId)) {
         unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_excluded' });
@@ -684,6 +686,10 @@ function expandSinglePrimary(
 
       const existing = nodes.get(vId);
       if (existing) {
+        if (existing.c !== target.c || existing.doc !== target.doc) {
+          unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_ambiguous' });
+          continue;
+        }
         // Already discovered at shortest depth <= uNode.depth + 1 (also captures back-edges from depth === maxDepth).
         uEdges.push({ from: u, to: vId, req: edgeReq, ...(edgeSections ? { sections: edgeSections } : {}), ...(edgeRole ? { role: edgeRole } : {}) });
         continue;
@@ -1285,12 +1291,27 @@ export async function resolveClaudeSkillActivation(
       }
     }
 
+    const activationRecordToken = (target: { catalog: ComposeCatalogView; doc: number; meta: SkillMeta }): string => {
+      const gen = target.catalog.receipt.build.generation ?? 0;
+      const key = JSON.stringify([
+        target.catalog.name,
+        target.catalog.receipt.catalog.catalog_hash,
+        gen,
+        target.doc,
+        target.meta.id,
+        target.meta.path ?? '',
+      ]);
+      return `rec:${createHash('sha256').update(key).digest('hex')}`;
+    };
+
     // Locate activated skill by exact id, else gsk:<id> when invoked with bare slug.
     let found: BoundTarget | null = findExactInLoaded(opened, event.id, check);
     if (!found && !event.id.includes(':')) {
       found = findExactInLoaded(opened, `gsk:${event.id}`, check);
     }
-    const activatedIds = found && found.meta.id !== event.id ? [event.id, found.meta.id] : [event.id];
+    // Store exact catalog/generation/doc identity rather than bare names so a prior activation
+    // from another catalog, stale generation, or legacy name-only entry never suppresses a prerequisite.
+    const activatedIds = found ? [activationRecordToken(found)] : [];
     const recordCommit = (tokens: number) => async () =>
       key ? commitSession(stateRoot, key, { tokens, suggested: [], resuggested: [], activated: { ctx: workerCtx, ids: activatedIds }, activationOnly: true, reset: false }) : false;
     const finalizeBlock = async (block: string, tokens: number, diagnostics: ComposeDiagnostic[]): Promise<ClaudeActivationResult> => {
@@ -1321,7 +1342,7 @@ export async function resolveClaudeSkillActivation(
       harness: 'claude-code',
       others,
       excluded: new Set(),
-      preloaded: alreadyActivated,
+      preloadedMatch: (target) => alreadyActivated.has(activationRecordToken(target)),
       namesOnly: found.catalog.receipt.catalog.hints === 'names_only',
       check,
       beforeExpandPrimary: opts.beforeExpand,
@@ -1368,8 +1389,8 @@ export async function resolveClaudeSkillActivation(
       return await finalizeBlock(guardBlock, tokens, exp.diagnostics);
     }
 
-    // Filter out ONLY children actually activated in this worker context.
-    const unactivated = grp.requiredChildren.filter(c => !alreadyActivated.has(c.id));
+    // Already-activated records matching exact catalog/generation/doc identity were excluded via preloadedMatch.
+    const unactivated = grp.requiredChildren;
     if (unactivated.length === 0) {
       return { block: '', tokens: 0, skipped: 'already_activated', diagnostics: exp.diagnostics, commit: recordCommit(0) };
     }

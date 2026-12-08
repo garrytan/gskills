@@ -749,7 +749,7 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
     // 3. Bare fallback only when unambiguous (never letting an invalid folder in another namespace drop a valid skill).
     else {
       const sNs = s.namespace ?? nsOf(s.id);
-      const bareKeys = new Set([s.name, !sNs ? s.id : undefined].filter((x): x is string => Boolean(x)));
+      const bareKeys = new Set([s.name, bareOf(s.id)].filter((x): x is string => Boolean(x)));
       for (const bk of bareKeys) {
         const raw = bareMap.get(bk);
         if (!raw?.length) continue;
