@@ -156,7 +156,7 @@ export function scanSelection(rootDir, targets) {
     }
     const buf = readFileSync(abs);
     const fileFindings = checkFiles([{ path: rel, data: buf }]);
-    if (fileFindings.length) privacy_findings.push(...fileFindings);
+    for (const f of fileFindings) privacy_findings.push(f);
     const isText = TEXT_EXTS.has(ext) && !buf.includes(0);
     if (!isText) {
       binary_files.push(rel);

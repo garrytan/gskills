@@ -91,6 +91,7 @@ async function fetchPublic(url, fetchFor, method, timeoutMs, lookup, { allowHost
 const EXT_FORMATS = new Map([
   [".png", "png"], [".jpg", "jpeg"], [".jpeg", "jpeg"], [".gif", "gif"],
   [".webp", "webp"], [".svg", "svg"], [".bmp", "bmp"], [".avif", "avif"], [".heic", "heic"],
+  [".tif", "tiff"], [".tiff", "tiff"],
 ]);
 
 export function detectImageFormat(buf) {
@@ -108,6 +109,7 @@ export function detectImageFormat(buf) {
     if (brand.startsWith("hei") || brand === "mif1") return "heic";
   }
   if (buf.length >= 6 && buf[0] === 0x42 && buf[1] === 0x4d) return "bmp";
+  if (buf.length >= 4 && ((buf[0] === 0x49 && buf[1] === 0x49 && (buf[2] === 0x2a || buf[2] === 0x2b) && buf[3] === 0x00) || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && (buf[3] === 0x2a || buf[3] === 0x2b)))) return "tiff";
   const head = buf.subarray(0, Math.min(buf.length, 512)).toString("utf8").trimStart();
   if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(head)) return "svg";
   return null;

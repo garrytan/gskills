@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { classify, crawl, merge, summarize, main } from "../../../skills/file-archive-ingestion/scripts/crawl.mjs";
@@ -170,6 +170,25 @@ test("review fixes: --exclude supports globs, unpacked inside work dir succeeds,
     expect(byPath.get("notes/keep.md")?.page).toBe("notes/keep");
     expect(byPath.get("notes/second.md")?.status).toBe("written");
     expect(byPath.get("notes/second.md")?.page).toBe("notes/second");
+
+    // Stale lock takeover: an old .lock file is atomically reclaimed without hanging
+    const lockPath = manifestPath + ".lock";
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, ts: 1 }) + "\n");
+    const oldTime = new Date(Date.now() - 120_000);
+    utimesSync(lockPath, oldTime, oldTime);
+    expect(await main([unpacked, "--out", work])).toBe(0);
+    expect(existsSync(lockPath)).toBe(false);
+
+    // Corrupt manifest during crawl returns clean exit code 1 (caught lock error)
+    writeFileSync(manifestPath, "{broken json");
+    expect(await main([unpacked, "--out", work])).toBe(1);
+
+    // Restoring manifest with an added exclude drops matching files when re-crawling without CLI --exclude
+    const seeded = { crawledAt: new Date().toISOString(), source: "t", root: unpacked, excludes: ["*.secret", "private/**", "notes/second.md"], stats: {}, skipped: {}, files: [] };
+    writeFileSync(manifestPath, JSON.stringify(seeded));
+    expect(await main([unpacked, "--out", work])).toBe(0);
+    const rescan = JSON.parse(readFileSync(manifestPath, "utf8"));
+    expect(rescan.files.map((f) => f.path)).toEqual(["notes/keep.md"]);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, scanSelection } from "../../../skills/brain-export/scripts/export-check.mjs";
@@ -26,10 +26,16 @@ describe("brain-export export-check", () => {
       expect(restricted.private_markers.length).toBe(1);
       expect(main(["--root", root, "--strict", "notes/restricted.md"])).toBe(1);
 
+      const huge = join(root, "notes", "huge.txt");
+      writeFileSync(huge, "");
+      truncateSync(huge, 11 * 1024 * 1024);
+
       const folder = scanSelection(root, ["notes"]);
       expect(folder.needs_review).toBe(true);
       expect(folder.skipped_symlinks).toContain("notes/escape.md");
       expect(folder.binary_files).toContain("notes/blob.bin");
+      expect(folder.oversized_files.some((e) => e.file === "notes/huge.txt" && e.bytes === 11 * 1024 * 1024)).toBe(true);
+      expect(main(["--root", root, "--strict", "notes/huge.txt"])).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });

@@ -370,4 +370,21 @@ describe("archive-data: strict manifest consistency with restore-data", () => {
     expect(rem.error).toContain("malformed JSON");
     expect(existsSync(shed)).toBe(true);
   });
+
+  test("archive and remove insert a newline before appending when manifest lacks a trailing newline", async () => {
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { readManifestStrict } = await import("../../../skills/archive-data/scripts/archive.mjs");
+    const { run } = fakeRestic();
+    const res1 = await archive({ path: shed, id: "no-nl-1", run: true }, { run });
+    expect(res1.ok).toBe(true);
+    const mf = readManifestStrict().file;
+    writeFileSync(mf, readFileSync(mf, "utf8").replace(/\n+$/, ""));
+    const res2 = await archive({ path: shed, id: "no-nl-2", run: true }, { run });
+    expect(res2.ok).toBe(true);
+    expect(readManifestStrict().invalidLines).toEqual([]);
+    writeFileSync(mf, readFileSync(mf, "utf8").replace(/\n+$/, ""));
+    const rem = await remove({ id: "no-nl-2" }, { run });
+    expect(rem.ok).toBe(true);
+    expect(readManifestStrict().invalidLines).toEqual([]);
+  });
 });

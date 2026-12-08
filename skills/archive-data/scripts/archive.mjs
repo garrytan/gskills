@@ -174,6 +174,15 @@ export function readManifest(file = manifestPath()) {
   return readManifestStrict(file).items;
 }
 
+export function appendManifestRecord(record, file = manifestPath(), opts) {
+  let prefix = "";
+  if (existsSync(file)) {
+    const cur = readFileSync(file, "utf8");
+    if (cur.length > 0 && !cur.endsWith("\n")) prefix = "\n";
+  }
+  appendFileSync(file, prefix + JSON.stringify(record) + "\n", opts);
+}
+
 export const list = () => readManifest().map((r) => (r.verified ? r : { ...r, unverified: true }));
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
@@ -220,7 +229,7 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   const v = after.digest !== before.digest ? { ok: false, error: "the source changed during the backup; archive it again when nothing is writing to it" } : await verify({ snapshot, path: p.path, listFile, want: before, stageDir: opts.stageDir, bytes: p.bytes }, { run });
   const record = { id: p.id, title: opts.title || p.id, aliases: opts.aliases || [], reason: opts.reason || "", path: p.path, host: hostname(), files: p.files, bytes: p.bytes, tree_sha256: before.digest, listing: listFile, protect: (opts.protect || []).map((x) => resolve(x)), snapshot, repository: p.repository, archived_at: now().toISOString(), verified: v.ok, removed: false };
   mkdirSync(dirname(manifestPath()), { recursive: true, mode: 0o700 });
-  appendFileSync(manifestPath(), JSON.stringify(record) + "\n", { mode: 0o600 });
+  appendManifestRecord(record, manifestPath(), { mode: 0o600 });
   if (!v.ok) return { ...record, ok: false, error: "verification failed: " + v.error + "; the local copy is untouched" };
   return { ...record, ok: true, note: "verified; once the user says yes, delete the local copy with --remove " + p.id };
 }
@@ -286,7 +295,7 @@ export async function remove({ id, protect = [], stageDir }, { run = sh, now = (
   const mw = (d) => { try { const st = lstatSync(d); if (st.isDirectory()) { chmodSync(d, (st.mode & 0o7777) | 0o700); for (const n of readdirSync(d)) mw(join(d, n)); } } catch {} };
   mw(aside);
   rm(aside, { recursive: true, force: true });
-  appendFileSync(manifestPath(), JSON.stringify({ id, removed: true, removed_at: now().toISOString() }) + "\n");
+  appendManifestRecord({ id, removed: true, removed_at: now().toISOString() });
   return { ok: true, id, removed: true, path: rec.path, bytes_freed: rec.bytes };
 }
 

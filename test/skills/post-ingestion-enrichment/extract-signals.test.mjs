@@ -281,11 +281,19 @@ test("loop3: fail-closed concept visibility under --skip-private, strips YAML co
   expect(dry.conceptTitlesSent).toBe(1);
 });
 
-test("review fix: persists pending.json before marking article processed in state.json", async () => {
-  const { readFileSync } = await import("node:fs");
-  const src = readFileSync("skills/post-ingestion-enrichment/scripts/extract-signals.mjs", "utf8");
-  const loopIdx = src.indexOf("state.processed[f.rel] = f.hash;");
-  expect(loopIdx).toBeGreaterThan(0);
-  const before = src.slice(loopIdx - 120, loopIdx);
-  expect(before).toContain("writeJson(pendingPath, pending);");
+test("review fix: persists new-concepts-pending.json even if writing state.json fails mid-run", async () => {
+  const dir = brain();
+  const work = mkdtempSync(join(tmpdir(), "work-order-"));
+  const statePath = join(work, "state.json");
+  const pendingPath = join(work, "new-concepts-pending.json");
+  const failingAsk = async (...args) => {
+    const out = await fakeAsk(reply)(...args);
+    mkdirSync(statePath, { recursive: true });
+    writeFileSync(join(statePath, "block"), "force-rename-failure");
+    return out;
+  };
+  await expect(main(["--brain", dir, "--all", "--work", work], { ask: failingAsk })).rejects.toThrow();
+  const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
+  expect(pending.length).toBeGreaterThan(0);
+  expect(pending.some((p) => p.slug === "liquidity-cliffs")).toBe(true);
 });

@@ -186,6 +186,19 @@ test("review fixes: downloadImage validates magic bytes/extension and uses atomi
     expect(raced.ok).toBe(false);
     expect(raced.error).toContain("refusing to overwrite");
     expect(readFileSync(dest, "utf8")).toBe("existing-owner-file");
+
+    const tiffLe = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    const tiffBe = Buffer.from([0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08]);
+    const bigTiff = Buffer.from([0x49, 0x49, 0x2b, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    expect(detectImageFormat(tiffLe)).toBe("tiff");
+    expect(detectImageFormat(tiffBe)).toBe("tiff");
+    expect(detectImageFormat(bigTiff)).toBe("tiff");
+    const tiffFetch = () => async () => new Response(tiffLe, { status: 200, headers: { "content-type": "image/tiff" } });
+    const tiffOk = await downloadImage("https://cdn.example.com/scan.tiff", join(dir, "scan.tiff"), { fetchFor: tiffFetch, lookup });
+    expect(tiffOk.ok).toBe(true);
+    const tiffMis = await downloadImage("https://cdn.example.com/scan.tiff", join(dir, "scan.png"), { fetchFor: tiffFetch, lookup });
+    expect(tiffMis.ok).toBe(false);
+    expect(tiffMis.error).toContain("does not match destination extension");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

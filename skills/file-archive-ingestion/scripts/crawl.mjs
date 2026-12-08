@@ -253,7 +253,7 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
+async function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
   const lockPath = manifestPath + ".lock";
   const deadline = Date.now() + timeoutMs;
   let acquired = false;
@@ -263,19 +263,47 @@ function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 
       acquired = true;
     } catch (e) {
       if (!e || e.code !== "EEXIST") throw e;
+      let cleared = false;
       try {
-        const st = statSync(lockPath);
-        if (Date.now() - st.mtimeMs > staleMs) {
-          try { unlinkSync(lockPath); } catch {}
-          continue;
+        const st = lstatSync(lockPath);
+        if (st.isFile() && Date.now() - st.mtimeMs > staleMs) {
+          const reapPath = lockPath + ".reap";
+          let gotReap = false;
+          try {
+            writeFileSync(reapPath, String(process.pid) + "\n", { mode: 0o600, flag: "wx" });
+            gotReap = true;
+          } catch (re) {
+            if (re && re.code === "EEXIST") {
+              try {
+                const rst = lstatSync(reapPath);
+                if (rst.isFile() && Date.now() - rst.mtimeMs > staleMs) unlinkSync(reapPath);
+              } catch {}
+            }
+          }
+          if (gotReap) {
+            try {
+              const cur = lstatSync(lockPath);
+              if (cur.isFile() && Date.now() - cur.mtimeMs > staleMs) {
+                unlinkSync(lockPath);
+                cleared = true;
+              }
+            } catch (ue) {
+              if (ue && ue.code === "ENOENT") cleared = true;
+            } finally {
+              try { unlinkSync(reapPath); } catch {}
+            }
+          }
         }
-      } catch {}
+      } catch (se) {
+        if (se && se.code === "ENOENT") cleared = true;
+      }
+      if (cleared) continue;
       if (Date.now() >= deadline) throw new Error("timed out waiting for manifest lock at " + lockPath);
       sleepSync(15);
     }
   }
   try {
-    return fn();
+    return await fn();
   } finally {
     try { unlinkSync(lockPath); } catch {}
   }
@@ -305,7 +333,7 @@ export async function main(argv = process.argv.slice(2)) {
     const rel = a.positional[0];
     if (!rel || !a.manifest || !existsSync(a.manifest) || !a.status) { console.error("usage: node crawl.mjs mark <rel-path> --manifest <manifest.json> --status <status> [--page <slug>] [--error <msg>]"); return 2; }
     try {
-      const out = withManifestLock(a.manifest, () => {
+      const out = await withManifestLock(a.manifest, () => {
         const m = readManifestJson(a.manifest);
         const updated = markEntry(m, rel, { status: a.status, page: a.page, error: a.error });
         writeManifest(a.manifest, m);
@@ -356,19 +384,29 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (initialPrev && initialPrev.root !== rootReal && initialPrev.root !== resolve(a.root)) { console.error("this work folder belongs to another archive (" + initialPrev.root + "); use a new --out"); return 2; }
   const excludes = [...new Set([...(initialPrev?.excludes || []), ...a.excludes].map(normExclude).filter(Boolean))];
+  const crawlOpts = { maxDepth: a.maxDepth, maxHashBytes: a.maxMb * 1024 * 1024, excludeDir: within(outReal, rootReal) ? outReal : null };
   let current;
-  try { current = await crawl(rootReal, { maxDepth: a.maxDepth, maxHashBytes: a.maxMb * 1024 * 1024, excludeDir: within(outReal, rootReal) ? outReal : null, excludes }); } catch (e) { console.error(e.message); return 1; }
-  const statsOut = withManifestLock(manifestPath, () => {
-    const latestPrev = existsSync(manifestPath) ? readManifestJson(manifestPath) : null;
-    if (latestPrev && latestPrev.root !== rootReal && latestPrev.root !== resolve(a.root)) {
-      throw new Error("this work folder belongs to another archive (" + latestPrev.root + "); use a new --out");
-    }
-    const mergedExcludes = [...new Set([...(latestPrev?.excludes || []), ...excludes].map(normExclude).filter(Boolean))];
-    const files = merge(latestPrev, current);
-    const manifest = { crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes: mergedExcludes, stats: summarize(files), skipped: current.skipped, files };
-    writeManifest(manifestPath, manifest);
-    return { manifest: manifestPath, excludes: mergedExcludes, ...manifest.stats };
-  });
+  try { current = await crawl(rootReal, { ...crawlOpts, excludes }); } catch (e) { console.error(e.message); return 1; }
+  let statsOut;
+  try {
+    statsOut = await withManifestLock(manifestPath, async () => {
+      const latestPrev = existsSync(manifestPath) ? readManifestJson(manifestPath) : null;
+      if (latestPrev && latestPrev.root !== rootReal && latestPrev.root !== resolve(a.root)) {
+        throw new Error("this work folder belongs to another archive (" + latestPrev.root + "); use a new --out");
+      }
+      const mergedExcludes = [...new Set([...(latestPrev?.excludes || []), ...excludes].map(normExclude).filter(Boolean))];
+      const scanned = mergedExcludes.length !== excludes.length
+        ? await crawl(rootReal, { ...crawlOpts, excludes: mergedExcludes })
+        : current;
+      const files = merge(latestPrev, scanned);
+      const manifest = { crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes: mergedExcludes, stats: summarize(files), skipped: scanned.skipped, files };
+      writeManifest(manifestPath, manifest);
+      return { manifest: manifestPath, excludes: mergedExcludes, ...manifest.stats };
+    });
+  } catch (e) {
+    console.error(e.message);
+    return /could not parse manifest|timed out waiting for manifest lock|could not list archive root/.test(e.message) ? 1 : 2;
+  }
   console.log(JSON.stringify(statsOut));
   return 0;
 }
