@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { carriedPoints, changeGate, isNonRoutingSkillSidecar, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { materialize } from '../../bench/lib/topology.ts';
 import { candidateProblems, gate, unqualified } from '../../bench/gate.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
@@ -355,5 +356,32 @@ describe('routing-gate sidecar exemption (isNonRoutingSkillSidecar and --no-rena
     expect(movedEval.length).toBe(1);
     expect(movedEval[0]).toContain('GATE_RUN_STALE');
     expect(movedEval[0]).toContain('skills/a/SKILL.md');
+  });
+
+  test('materialize excludes skills/<slug>/evals/ (including nested evals/tmp/SKILL.md) while keeping SKILL.md and RESEARCH.md', () => {
+    const base = mkdtempSync(join(tmpdir(), 'gskills-topo-evals-'));
+    const gbrainSkills = join(base, 'gbrain-skills');
+    const gskills = join(base, 'gskills');
+    const outRoot = join(base, 'out');
+    mkdirSync(join(gbrainSkills, 'kept'), { recursive: true });
+    writeFileSync(join(gbrainSkills, 'kept', 'SKILL.md'), '---\nname: kept\ndescription: kept skill\n---\n# kept\n');
+    mkdirSync(join(gskills, 'demo', 'evals', 'tmp'), { recursive: true });
+    writeFileSync(join(gskills, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: demo skill\n---\n# demo\n');
+    writeFileSync(join(gskills, 'demo', 'RESEARCH.md'), '# Research\n');
+    writeFileSync(join(gskills, 'demo', 'evals', 'precheck.mjs'), '// eval only\n');
+    writeFileSync(join(gskills, 'demo', 'evals', 'tmp', 'SKILL.md'), '---\nname: leaked\n---\n');
+
+    materialize(outRoot, { harness: 'codex', gstack: false }, {
+      gbrainSkills,
+      gbrainKeep: ['kept'],
+      gskills: [gskills],
+      gskillsPlugin: 'gsk',
+    });
+
+    const staged = join(outRoot, 'home', '.gskills', 'skills', 'demo');
+    expect(existsSync(join(staged, 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(staged, 'RESEARCH.md'))).toBe(true);
+    expect(existsSync(join(staged, 'evals'))).toBe(false);
+    expect(existsSync(join(staged, 'evals', 'tmp', 'SKILL.md'))).toBe(false);
   });
 });

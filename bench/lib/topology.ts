@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { listSkills } from './skills.ts';
 
@@ -87,7 +87,15 @@ function copySkills(from: string, to: string, only?: Set<string>) {
   mkdirSync(to, { recursive: true });
   for (const s of listSkills(from)) {
     if (only && !only.has(s.folder)) continue;
-    cpSync(join(from, s.folder), join(to, s.folder), { recursive: true, dereference: true });
+    const skillSrc = join(from, s.folder);
+    const evalsDir = join(skillSrc, 'evals');
+    const evalsLst = lstatSync(evalsDir, { throwIfNoEntry: false });
+    const skipEvals = Boolean(evalsLst && (evalsLst.isSymbolicLink() || statSync(evalsDir, { throwIfNoEntry: false })?.isDirectory()));
+    cpSync(skillSrc, join(to, s.folder), {
+      recursive: true,
+      dereference: true,
+      ...(skipEvals ? { filter: (src) => src !== evalsDir && !src.startsWith(`${evalsDir}/`) && !src.startsWith(`${evalsDir}\\`) } : {}),
+    });
   }
 }
 

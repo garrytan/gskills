@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildManifest, dirSource, INSTALLER_FORMAT, MANIFEST_NAME, manifestDigest, manifestText } from '../../lib/install/manifest.mjs';
 import { prepareMerges, save as mineSave } from '../../lib/install/mine.mjs';
-import { buildPluginBundle, computeBundleVersion } from '../../lib/install/plugin-bundle.mjs';
+import { buildPluginBundle, computeBundleVersion, populatePluginFolder, validateSkillSymlinks } from '../../lib/install/plugin-bundle.mjs';
 import { checkoutIdentity, doctor, installedDigest } from '../../lib/install/receipt.mjs';
 import { DEFAULT_ORIGIN, fetchRelease, releaseInstallCommand } from '../../lib/install/release.mjs';
 import { planSkills, sourceSkills, writeDiff } from '../../lib/install/skills.mjs';
@@ -145,23 +145,33 @@ describe('all 7 repo-side evals/ isolation sites preserve user-side edits', () =
     expect(hermesHealth.external_dirs_present).toBe(true);
     expect(hermesHealth.skill_drift ?? []).toEqual([]);
 
-    // 4. Grok & Muse plugin-bundle builder strips evals/ even if a source directory contains evals/ directly.
-    const directSources = new Map([['fixture-plain-helper', path.join(evalSrc, 'skills', 'fixture-plain-helper')]]);
-    const cleanSources = new Map([['fixture-plain-helper', path.join(cleanSrc, 'skills', 'fixture-plain-helper')]]);
-    const vWithEvals = computeBundleVersion(paths, ['fixture-plain-helper'], '1.0.0', directSources);
-    const vClean = computeBundleVersion(paths, ['fixture-plain-helper'], '1.0.0', cleanSources);
-    expect(vWithEvals).toBe(vClean);
+    // 4. plugin-bundle.mjs builds from user-side installed paths.skills (already stripped at the repo boundary)
+    //    so repo evals/ never enters Grok/Muse/Claude bundles, while shared config/lib trees stay symlink-validated.
+    const vInstalled = computeBundleVersion(paths, ['fixture-plain-helper'], '1.0.0');
+    const cleanPathsRoot = testDir('evals-clean-bundle-compare');
+    const cleanEnv = makeEnv(cleanPathsRoot);
+    const cleanPaths = gskillsPaths(cleanEnv);
+    expect(install(cleanSrc, ['--yes', '--harness', 'codex'], cleanEnv).status).toBe(0);
+    const vClean = computeBundleVersion(cleanPaths, ['fixture-plain-helper'], '1.0.0');
+    expect(vInstalled).toBe(vClean);
     for (const harness of ['grok', 'muse']) {
       const bundle = buildPluginBundle(paths, {
         harness,
         names: ['fixture-plain-helper'],
-        sources: directSources,
-        version: vWithEvals,
-        allowedRoots: [paths.gskills, evalSrc],
+        sources: new Map([['fixture-plain-helper', path.join(paths.skills, 'fixture-plain-helper')]]),
+        version: vInstalled,
+        allowedRoots: [paths.gskills],
       });
       expect(fs.existsSync(path.join(bundle.dir, 'skills', 'fixture-plain-helper', 'RESEARCH.md'))).toBe(true);
       expect(fs.existsSync(path.join(bundle.dir, 'skills', 'fixture-plain-helper', 'evals'))).toBe(false);
     }
+    // Symlink validation must NEVER skip evals/ under shared config/lib trees or user skills.
+    const outsideSecret = path.join(root, 'outside-secret.txt');
+    fs.writeFileSync(outsideSecret, 'outside\n');
+    fs.mkdirSync(path.join(paths.config, 'evals'), { recursive: true });
+    fs.symlinkSync(outsideSecret, path.join(paths.config, 'evals', 'escape.txt'));
+    expect(() => validateSkillSymlinks(paths.config, [paths.gskills], 'config', 'grok')).toThrow(/points outside allowed gskills roots/);
+    fs.rmSync(path.join(paths.config, 'evals'), { recursive: true, force: true });
 
     // 5. writeDiff excludes repo evals/ so upgrade diffs never show evals/ as upstream additions.
     fs.appendFileSync(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'), '\nlocal user edit\n');
@@ -203,11 +213,27 @@ describe('all 7 repo-side evals/ isolation sites preserve user-side edits', () =
     expect(install(v1, ['--yes', '--harness', 'codex'], env).status).toBe(0);
     const beforeDigest = installedDigest(path.join(paths.skills, 'fixture-plain-helper'));
 
+    const beforeBundleVersion = computeBundleVersion(paths, ['fixture-plain-helper'], '1.0.0');
+
     // User creates their own evals/ directory inside ~/.gskills/skills/fixture-plain-helper/.
     const userEvalFile = path.join(paths.skills, 'fixture-plain-helper', 'evals', 'my-custom-notes.md');
     fs.mkdirSync(path.dirname(userEvalFile), { recursive: true });
     fs.writeFileSync(userEvalFile, '# My local notes\n');
     expect(installedDigest(path.join(paths.skills, 'fixture-plain-helper'))).not.toBe(beforeDigest);
+    // Plugin bundles (Claude Code, Grok, Muse) preserve user-created evals/ and reflect edits in computeBundleVersion.
+    const afterBundleVersion = computeBundleVersion(paths, ['fixture-plain-helper'], '1.0.0');
+    expect(afterBundleVersion).not.toBe(beforeBundleVersion);
+    const claudeStage = path.join(root, 'claude-stage');
+    populatePluginFolder(claudeStage, paths, ['fixture-plain-helper'], afterBundleVersion, { harness: 'claude-code', validateLinks: false });
+    expect(fs.existsSync(path.join(claudeStage, 'skills', 'fixture-plain-helper', 'evals', 'my-custom-notes.md'))).toBe(true);
+    const grokBundle = buildPluginBundle(paths, {
+      harness: 'grok',
+      names: ['fixture-plain-helper'],
+      sources: new Map([['fixture-plain-helper', path.join(paths.skills, 'fixture-plain-helper')]]),
+      version: afterBundleVersion,
+      allowedRoots: [paths.gskills],
+    });
+    expect(fs.existsSync(path.join(grokBundle.dir, 'skills', 'fixture-plain-helper', 'evals', 'my-custom-notes.md'))).toBe(true);
 
     // planSkills must detect the local edit (keep on same upstream, conflict on changed upstream) rather than silently overwriting.
     const state = readJson(paths.state);

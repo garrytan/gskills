@@ -1,11 +1,12 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { basename, dirname, join, normalize, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, normalize, relative, resolve, sep } from "node:path";
 import { finding, lineOf } from "../lib.mjs";
 import { isPrivateHostname, scanOutboundText } from "../../research/hygiene.mjs";
 import { validateResearchDoc } from "../../research/schema.mjs";
 
 export const id = "eval-and-research-hygiene";
-export const description = "no evals/ references leak into installed docs or manifests, RESEARCH.md lives at skills/<slug>/RESEARCH.md outside references/ and passes schema checks, evals/ stays clean of secrets and private host data, and evals/precheck.mjs follows the offline dual-mode contract";
+export const description = "no evals/ references leak into installed docs, scripts, or manifests, RESEARCH.md lives at skills/<slug>/RESEARCH.md outside references/ and passes schema checks, evals/ stays clean of symlinks, secrets, and private host data, and evals/precheck.mjs plus its local imports follow the offline dual-mode contract";
 
 export const CODE_EVAL_REF_LEAK = "GSKILLS_CHECK_EVAL_REF_LEAK";
 export const CODE_RESEARCH_PLACEMENT = "GSKILLS_CHECK_RESEARCH_PLACEMENT";
@@ -24,7 +25,9 @@ const INSTALLED_ROOT_MANIFESTS = new Set([
   "brain-modes.json",
 ]);
 
-const EXPLICIT_EVAL_REF_RE = /(?:skills\/[^/\s"'\x60)]+\/evals\/|(?:^|[\s"'\x60(])\.\/evals\/|(?:^|[\s"'\x60(./])evals\/(?:precheck\.mjs|manifest\.json|tasks\/|fixtures\/))/;
+const SHIPPED_SCRIPT_RE = /\.(?:m?js|cjs|m?ts|cts|py|sh)$/i;
+const JS_FILE_RE = /\.(?:m?js|cjs)$/i;
+const EXPLICIT_EVAL_REF_RE = /(?:skills\/[^/\s"'\x60)]+\/evals\/|(?:^|[\s"'\x60(])\.{1,2}\/evals\/|(?:^|[\s"'\x60(./])evals\/(?:precheck\.mjs|manifest\.json|tasks\/|fixtures\/))/;
 const URL_RE = /https?:\/\/[^\s"'\x60<>\)\]]+/gi;
 const BARE_PRIVATE_HOST_RE = /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]+)*\.(?:ts\.net|internal)\b/i;
 const CREDENTIAL_PATH_RE = /(?:~|\/(?:Users|home)\/[A-Za-z][\w.-]*)\/\.(?:ssh|aws|gnupg|netrc|kube)(?:\/|\b)/;
@@ -55,6 +58,7 @@ const PAID_API_KEY_RE = /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GO
 const NETWORK_API_RE = /\b(?:globalThis\s*\.\s*fetch|fetch\s*\(|WebSocket\b|XMLHttpRequest\b)/;
 const NETWORK_CLI_RE = /(?:(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'\x60](?:curl|wget)["'\x60]|(?:exec|execSync)\s*\(\s*["'\x60][^"'\x60]*\b(?:curl|wget)\b)/;
 const DYNAMIC_EVAL_RE = /\b(?:eval\s*\(|new\s+Function\s*\()/;
+const COMPUTED_DYNAMIC_IMPORT_RE = /(?<![.\w$])(?:import|require)\s*\(\s*(?!["'\x60][^"'\x60\n$]*["'\x60]\s*\))/g;
 
 function stripMarkdownCode(text) {
   return text
@@ -132,6 +136,52 @@ function isEvalRepoPath(repoRel) {
   return /^skills\/[^/]+\/evals(?:\/|$)/.test(norm) && !norm.startsWith("skills/conventions/");
 }
 
+function isInsideRepoRoot(root, absPath) {
+  const rel = relative(resolve(root), resolve(absPath));
+  return rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !rel.startsWith("/"));
+}
+
+// Walk skills/<slug>/evals and research-doc locations directly on disk without
+// following links, because tools/check/lib.mjs listFiles() omits symlinks.
+function scanSidecarSymlinks(root, slug, out) {
+  const skillDir = join(root, "skills", slug);
+  const skillDirsToCheck = ["", "references", "sections"];
+  for (const subDir of skillDirsToCheck) {
+    const absDir = subDir ? join(skillDir, subDir) : skillDir;
+    const st = lstatSync(absDir, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.toLowerCase() === "research.md" && entry.isSymbolicLink()) {
+        const rel = subDir ? `skills/${slug}/${subDir}/${entry.name}` : `skills/${slug}/${entry.name}`;
+        out.push(finding(id, rel, 0, CODE_RESEARCH_PLACEMENT + ": research doc must not be a symbolic link"));
+      }
+    }
+  }
+
+  const evalsRel = "skills/" + slug + "/evals";
+  const evalsAbs = join(root, evalsRel);
+  const evalsStat = lstatSync(evalsAbs, { throwIfNoEntry: false });
+  if (!evalsStat) return;
+  if (evalsStat.isSymbolicLink()) {
+    out.push(finding(id, evalsRel, 0, CODE_EVAL_SYMLINK + ": skills/" + slug + "/evals must not be a symbolic link"));
+    return;
+  }
+  if (!evalsStat.isDirectory()) return;
+
+  const walk = (absDir, relDir) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const childRel = relDir + "/" + entry.name;
+      const childAbs = join(absDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        out.push(finding(id, childRel, 0, CODE_EVAL_SYMLINK + ": symbolic link is forbidden inside skills/<slug>/evals/"));
+      } else if (entry.isDirectory()) {
+        walk(childAbs, childRel);
+      }
+    }
+  };
+  walk(evalsAbs, evalsRel);
+}
+
 function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
   const stripped = stripMarkdownCode(raw);
   const strippedLines = stripped.split(/\r?\n/);
@@ -149,7 +199,7 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
       const resolved = (p.startsWith("/") ? normalize(p.slice(1)) : normalize(join(dirname(rel), p))).split(sep).join("/");
       if (isEvalRepoPath(resolved)) {
         reportedLines.add(i + 1);
-        out.push(finding(id, rel, i + 1, CODE_EVAL_REF_LEAK + ": installed skill doc links to non-distributed evals/ path (" + t + ")"));
+        out.push(finding(id, rel, i + 1, CODE_EVAL_REF_LEAK + ": installed skill doc links to non-distributed evals/ path (" + resolved + ")"));
       }
     }
   });
@@ -158,6 +208,49 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
     if (reportedLines.has(i + 1)) return;
     if (EXPLICIT_EVAL_REF_RE.test(line)) {
       out.push(finding(id, rel, i + 1, CODE_EVAL_REF_LEAK + ": installed skill doc references non-distributed evals/ content; evals/ is never installed on user machines"));
+    }
+  });
+}
+
+function extractStaticImports(code) {
+  const specs = [];
+  const importPatterns = [
+    /\b(?:import|export)\s[^;]*?\sfrom\s*["'\x60]([^"'\x60]+)["'\x60]/g,
+    /\bimport\s*["'\x60]([^"'\x60]+)["'\x60]/g,
+    /\bimport\s*\(\s*["'\x60]([^"'\x60]+)["'\x60]\s*\)/g,
+    /\brequire\s*\(\s*["'\x60]([^"'\x60]+)["'\x60]\s*\)/g,
+  ];
+  for (const re of importPatterns) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(code))) {
+      specs.push({ spec: m[1], line: lineOf(code, m.index) });
+    }
+  }
+  return specs;
+}
+
+function checkInstalledSkillScriptForEvalLeaks(rel, raw, out) {
+  const isJsLike = /\.(?:m?js|cjs|m?ts|cts)$/i.test(rel);
+  const code = isJsLike ? stripJsComments(raw) : raw;
+  const reportedLines = new Set();
+
+  if (isJsLike) {
+    for (const { spec, line } of extractStaticImports(code)) {
+      if (!spec.startsWith("./") && !spec.startsWith("../")) continue;
+      const cleaned = spec.split("#")[0].split("?")[0];
+      const resolved = normalize(join(dirname(rel), cleaned)).split(sep).join("/");
+      if (isEvalRepoPath(resolved)) {
+        reportedLines.add(line);
+        out.push(finding(id, rel, line, CODE_EVAL_REF_LEAK + ": installed skill script imports non-distributed evals/ path (" + resolved + ")"));
+      }
+    }
+  }
+
+  code.split(/\r?\n/).forEach((line, i) => {
+    if (reportedLines.has(i + 1)) return;
+    if (EXPLICIT_EVAL_REF_RE.test(line)) {
+      out.push(finding(id, rel, i + 1, CODE_EVAL_REF_LEAK + ": installed skill script references non-distributed evals/ content; evals/ is never installed on user machines"));
     }
   });
 }
@@ -199,31 +292,40 @@ function checkEvalFileHygiene(ctx, rel, out) {
     out.push(finding(id, rel, 0, CODE_EVAL_FIXTURE_SKILL_MD + ": eval files and fixtures must never be named SKILL.md (rename so skill discovery tools never index them)"));
   }
 
-  const text = ctx.text(rel);
-  if (text == null) {
-    const raw = readFileSync(join(ctx.root, rel)).toString("latin1");
+  const buf = readFileSync(join(ctx.root, rel));
+  const isBinary = buf.includes(0);
+  const isStructuredJson = /^skills\/[^/]+\/evals\/(?:manifest\.json|tasks\/[^/]+\.json)$/.test(rel);
+
+  if (isBinary) {
+    if (isStructuredJson) {
+      out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": must be a readable UTF-8 JSON object"));
+    }
+    const raw = buf.toString("latin1");
     raw.split(/\r?\n/).forEach((line, i) => {
       const scan = scanOutboundText(line);
       if (!scan.ok) {
         for (const f of scan.findings) {
-          if (f.kind === "secret" || f.kind === "sealed-data") {
-            out.push(finding(id, rel, i + 1, CODE_EVAL_HYGIENE + ": binary eval file contains " + f.label));
-          }
+          out.push(finding(id, rel, i + 1, CODE_EVAL_HYGIENE + ": binary eval file contains " + f.label));
         }
       }
     });
     return;
   }
 
-  if (/^skills\/[^/]+\/evals\/(?:manifest\.json|tasks\/[^/]+\.json)$/.test(rel)) {
+  // Decode UTF-8 in full even for files > 2 MiB where ctx.text(rel) returns null,
+  // so large text fixtures never bypass credential, private-host, or JSON checks.
+  const text = ctx.text(rel) ?? buf.toString("utf8");
+
+  if (isStructuredJson) {
+    let parseOk = false;
     let parsed;
     try {
       parsed = JSON.parse(text);
-    } catch (e) {
-      out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": invalid JSON (" + e.message + ")"));
-      parsed = null;
+      parseOk = true;
+    } catch {
+      out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": invalid JSON"));
     }
-    if (parsed !== null && (typeof parsed !== "object" || Array.isArray(parsed))) {
+    if (parseOk && (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))) {
       out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": expected a JSON object"));
     }
   }
@@ -245,7 +347,7 @@ function checkEvalFileHygiene(ctx, rel, out) {
         if (u.username || u.password) {
           out.push(finding(id, rel, ln, CODE_EVAL_HYGIENE + ": eval URL contains embedded credentials"));
         } else if (isPrivateHostname(u.hostname)) {
-          out.push(finding(id, rel, ln, CODE_EVAL_HYGIENE + ": eval URL targets a private, loopback, or tailnet host (" + u.hostname + "); use example.com or RFC 5737 test hosts"));
+          out.push(finding(id, rel, ln, CODE_EVAL_HYGIENE + ": eval URL targets a private, loopback, or tailnet host; use example.com or RFC 5737 test hosts"));
         }
       } catch {
         // Ignore non-URL template snippets such as https://<host>/...
@@ -260,53 +362,93 @@ function checkEvalFileHygiene(ctx, rel, out) {
   });
 }
 
-function checkPrecheckContract(rel, text, out) {
+function checkJsSyntax(absPath, rel, out) {
+  if (!JS_FILE_RE.test(rel)) return;
+  const res = spawnSync("node", ["--check", absPath], { encoding: "utf8" });
+  if (res.error) {
+    out.push(finding(id, rel, 1, CODE_EVAL_PRECHECK + ": failed to run node --check on precheck module"));
+  } else if (res.status !== 0) {
+    out.push(finding(id, rel, 1, CODE_EVAL_PRECHECK + ": precheck module failed JavaScript syntax check (node --check)"));
+  }
+}
+
+function checkPrecheckModuleOffline(ctx, rel, text, visited, out, isEntry) {
+  const normRel = normalize(rel).split(sep).join("/");
+  if (visited.has(normRel)) return;
+  visited.add(normRel);
+
+  const absPath = join(ctx.root, normRel);
+  checkJsSyntax(absPath, normRel, out);
+
   const code = stripJsComments(text);
 
-  const importPatterns = [
-    /\b(?:import|export)\s[^;]*?\sfrom\s*["'\x60]([^"'\x60]+)["'\x60]/g,
-    /\bimport\s*["'\x60]([^"'\x60]+)["'\x60]/g,
-    /\bimport\s*\(\s*["'\x60]([^"'\x60]+)["'\x60]\s*\)/g,
-    /\brequire\s*\(\s*["'\x60]([^"'\x60]+)["'\x60]\s*\)/g,
-  ];
-  for (const re of importPatterns) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(code))) {
-      const spec = m[1];
-      const ln = lineOf(code, m.index);
-      if (FORBIDDEN_PRECHECK_MODULES.has(spec)) {
-        out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must be strictly offline and may not import network module " + JSON.stringify(spec)));
-      } else if (!spec.startsWith("node:") && !spec.startsWith("./") && !spec.startsWith("../")) {
-        out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must be self-contained (node:* built-ins or relative imports only; found " + JSON.stringify(spec) + ")"));
+  COMPUTED_DYNAMIC_IMPORT_RE.lastIndex = 0;
+  let dyn;
+  while ((dyn = COMPUTED_DYNAMIC_IMPORT_RE.exec(code))) {
+    out.push(finding(id, normRel, lineOf(code, dyn.index), CODE_EVAL_PRECHECK + ": precheck module must use static string specifiers for import()/require()"));
+  }
+
+  for (const { spec, line } of extractStaticImports(code)) {
+    if (FORBIDDEN_PRECHECK_MODULES.has(spec)) {
+      out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck.mjs must be strictly offline and may not import network module " + JSON.stringify(spec)));
+    } else if (spec.startsWith("node:")) {
+      // Allowed offline Node built-in.
+    } else if (spec.startsWith("./") || spec.startsWith("../")) {
+      const cleaned = spec.split("#")[0].split("?")[0];
+      const targetAbs = resolve(dirname(absPath), cleaned);
+      if (!isInsideRepoRoot(ctx.root, targetAbs)) {
+        out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": relative import escapes repository root"));
+        continue;
       }
+      const targetRel = relative(resolve(ctx.root), targetAbs).split(sep).join("/");
+      if (isSymlinkPath(ctx.root, targetRel)) {
+        out.push(finding(id, normRel, line, CODE_EVAL_SYMLINK + ": precheck relative import target must not be a symbolic link (" + targetRel + ")"));
+        continue;
+      }
+      const st = lstatSync(targetAbs, { throwIfNoEntry: false });
+      if (!st || !st.isFile()) {
+        out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck relative import target not found (" + targetRel + ")"));
+        continue;
+      }
+      if (/\.(?:m?js|cjs|m?ts|cts)$/i.test(targetRel)) {
+        const targetBuf = readFileSync(targetAbs);
+        if (targetBuf.includes(0)) {
+          out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck relative import target is not readable UTF-8 source (" + targetRel + ")"));
+        } else {
+          checkPrecheckModuleOffline(ctx, targetRel, targetBuf.toString("utf8"), visited, out, false);
+        }
+      }
+    } else {
+      out.push(finding(id, normRel, line, CODE_EVAL_PRECHECK + ": precheck.mjs must be self-contained (node:* built-ins or relative imports only; found " + JSON.stringify(spec) + ")"));
     }
   }
 
   code.split(/\r?\n/).forEach((line, i) => {
     const ln = i + 1;
     if (NETWORK_API_RE.test(line)) {
-      out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not invoke network APIs (fetch, WebSocket, XMLHttpRequest)"));
+      out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not invoke network APIs (fetch, WebSocket, XMLHttpRequest)"));
     }
     if (NETWORK_CLI_RE.test(line)) {
-      out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not invoke curl or wget"));
+      out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not invoke curl or wget"));
     }
     if (PAID_API_KEY_RE.test(line)) {
-      out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must remain a $0 deterministic grader and must not read paid model/search API keys"));
+      out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must remain a $0 deterministic grader and must not read paid model/search API keys"));
     }
     if (DYNAMIC_EVAL_RE.test(line)) {
-      out.push(finding(id, rel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not use eval() or new Function()"));
+      out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not use eval() or new Function()"));
     }
   });
 
-  const hasStaticMode = /["'\x60]static["'\x60]/.test(code);
-  const hasGradeMode = /["'\x60]grade["'\x60]/.test(code);
-  const hasJsonOut = /\bJSON\.stringify\b/.test(code);
-  if (!hasStaticMode || !hasGradeMode) {
-    out.push(finding(id, rel, 1, CODE_EVAL_PRECHECK + ': precheck.mjs must implement the dual-mode offline contract ("static" and "grade" modes)'));
-  }
-  if (!hasJsonOut) {
-    out.push(finding(id, rel, 1, CODE_EVAL_PRECHECK + ": precheck.mjs must emit structured JSON via JSON.stringify"));
+  if (isEntry) {
+    const hasStaticMode = /["'\x60]static["'\x60]/.test(code);
+    const hasGradeMode = /["'\x60]grade["'\x60]/.test(code);
+    const hasJsonOut = /\bJSON\.stringify\b/.test(code);
+    if (!hasStaticMode || !hasGradeMode) {
+      out.push(finding(id, normRel, 1, CODE_EVAL_PRECHECK + ': precheck.mjs must implement the dual-mode offline contract ("static" and "grade" modes)'));
+    }
+    if (!hasJsonOut) {
+      out.push(finding(id, normRel, 1, CODE_EVAL_PRECHECK + ": precheck.mjs must emit structured JSON via JSON.stringify"));
+    }
   }
 }
 
@@ -320,13 +462,8 @@ export function run(ctx) {
     if (m) skillSlugs.add(m[1]);
   }
 
-  // Catch an empty or dangling symlinked skills/<slug>/evals directory on disk.
   for (const slug of [...skillSlugs].sort()) {
-    const evalsRel = "skills/" + slug + "/evals";
-    const st = lstatSync(join(ctx.root, evalsRel), { throwIfNoEntry: false });
-    if (st?.isSymbolicLink()) {
-      out.push(finding(id, evalsRel, 0, CODE_EVAL_SYMLINK + ": skills/" + slug + "/evals must not be a symbolic link"));
-    }
+    scanSidecarSymlinks(ctx.root, slug, out);
   }
 
   for (const rel of ctx.files) {
@@ -344,8 +481,12 @@ export function run(ctx) {
     if (sub.startsWith("evals/")) {
       checkEvalFileHygiene(ctx, rel, out);
       if (sub === "evals/precheck.mjs") {
-        const text = ctx.text(rel);
-        if (text != null) checkPrecheckContract(rel, text, out);
+        const buf = readFileSync(join(ctx.root, rel));
+        if (buf.includes(0)) {
+          out.push(finding(id, rel, 1, CODE_EVAL_PRECHECK + ": precheck.mjs must be readable UTF-8 JavaScript"));
+        } else {
+          checkPrecheckModuleOffline(ctx, rel, buf.toString("utf8"), new Set(), out, true);
+        }
       }
       continue;
     }
@@ -385,6 +526,9 @@ export function run(ctx) {
     if (/\.mdx?$/i.test(sub)) {
       const raw = ctx.text(rel);
       if (raw != null) checkInstalledSkillDocForEvalLeaks(rel, raw, out);
+    } else if (SHIPPED_SCRIPT_RE.test(sub)) {
+      const raw = ctx.text(rel);
+      if (raw != null) checkInstalledSkillScriptForEvalLeaks(rel, raw, out);
     }
   }
 
