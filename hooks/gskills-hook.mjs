@@ -207,6 +207,80 @@ async function followCachedDetail(home) {
   } catch { return { text: '', notices: [], pendingState: null, needsBackgroundRefresh: false }; }
 }
 
+function quoteShellArg(s) {
+  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(s) ? s : "'" + String(s).replace(/'/g, "'\\''") + "'";
+}
+
+function syncHomeCommand(home, sub) {
+  const def = path.join(process.env.HOME || os.homedir(), '.gskills');
+  return path.resolve(home) === path.resolve(def)
+    ? 'gskills ' + sub
+    : 'GSKILLS_HOME=' + quoteShellArg(home) + ' gskills ' + sub;
+}
+
+// O(1) read of $GSKILLS_HOME/sync/state.json for low-noise SessionStart / pre_llm_call
+// pending-queue and staleness pointers. Zero network, suppressed under GSKILLS_SYNC_CHILD=1.
+function syncNoticeDetail(home, nowMs = Date.now()) {
+  if (process.env.GSKILLS_SYNC_CHILD === '1') return null;
+  const stateFile = path.join(home, 'sync', 'state.json');
+  let lst;
+  try { lst = fs.lstatSync(stateFile, { throwIfNoEntry: false }); } catch { return null; }
+  if (!lst || lst.isSymbolicLink() || !lst.isFile() || lst.size > 256 * 1024) return null;
+  let syncState;
+  try { syncState = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return null; }
+  if (!syncState || typeof syncState !== 'object' || Array.isArray(syncState)) return null;
+
+  const queue = Array.isArray(syncState.pending_queue) ? syncState.pending_queue : [];
+  const staged = queue.filter((q) => q && q.status === 'staged');
+  const pending = queue.filter((q) => q && q.status !== 'staged');
+  const failures = Number(syncState.consecutive_failures) || 0;
+  const intervalHours = Number(syncState.config?.interval_hours) || 6;
+  const lastSuccessMs = syncState.last_success_at ? Date.parse(syncState.last_success_at) : NaN;
+  const maxGapMs = 2 * intervalHours * 3600 * 1000;
+  const gapStale = Boolean(syncState.schedule?.enabled && Number.isFinite(lastSuccessMs) && (nowMs - lastSuccessMs) > maxGapMs);
+
+  if (staged.length > 0) {
+    const syncId = typeof staged[0]?.sync_id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(staged[0].sync_id)
+      ? staged[0].sync_id
+      : syncState.last_sync_id;
+    const cmd = syncId ? syncHomeCommand(home, 'sync apply ' + syncId) : syncHomeCommand(home, 'sync status');
+    return {
+      status: 'staged',
+      count: staged.length,
+      fingerprintPayload: ['staged', staged.length, syncId ?? '', syncState.revision ?? 0],
+      line: 'gskills sync has ' + staged.length + ' verified staged merge' + (staged.length === 1 ? '' : 's') + ' ready to apply: ' + cmd,
+    };
+  }
+  if (pending.length > 0) {
+    const agentCount = pending.filter((q) => !q.human_only).length;
+    const cmd = agentCount > 0 ? syncHomeCommand(home, 'sync --context') : syncHomeCommand(home, 'sync status');
+    return {
+      status: 'pending',
+      count: pending.length,
+      fingerprintPayload: ['pending', pending.length, agentCount, syncState.last_sync_id ?? '', syncState.revision ?? 0],
+      line: 'gskills sync has ' + pending.length + ' pending item' + (pending.length === 1 ? '' : 's') + ' (' + agentCount + ' agent-resolvable): ' + cmd,
+    };
+  }
+  if (failures >= 3) {
+    return {
+      status: 'failing',
+      count: failures,
+      fingerprintPayload: ['failing', failures, syncState.last_status ?? ''],
+      line: 'gskills scheduled sync failed ' + failures + ' consecutive times; inspect with: ' + syncHomeCommand(home, 'sync status'),
+    };
+  }
+  if (gapStale) {
+    const ageHours = Math.max(1, Math.floor((nowMs - lastSuccessMs) / 3600_000));
+    return {
+      status: 'stale',
+      count: ageHours,
+      fingerprintPayload: ['stale', Math.floor(ageHours / Math.max(1, intervalHours)), syncState.last_success_at ?? ''],
+      line: 'gskills scheduled sync has not succeeded in ' + ageHours + 'h (expected every ' + intervalHours + 'h); inspect with: ' + syncHomeCommand(home, 'sync status'),
+    };
+  }
+  return { status: 'clean', count: 0, line: null };
+}
+
 async function restoreFollowNotices(home, notices) {
   if (!notices.length || !fs.statSync(path.join(home, 'state.json'), { throwIfNoEntry: false })?.isFile()) return;
   try {
@@ -398,10 +472,11 @@ async function handleHermes(event, home, state) {
       });
     const pinned = !suppressRouting && pinEpoch.deliver ? renderPinned(state, 'hermes', levels, { disabledSet: hiddenSet }) : '';
 
-    // 3. Owner-only CLI first-turn session_start_brief, mineSave, and cached follow notices
+    // 3. Owner-only CLI first-turn session_start_brief, mineSave, cached follow, and sync notices
     let brief = '';
     let mine = '';
     let follow = '';
+    let syncMsg = '';
     let notified = null;
     let pendingRecords = null;
     let pendingClearKinds = [];
@@ -470,6 +545,18 @@ async function handleHermes(event, home, state) {
         }
       }
 
+      const syncRes = syncNoticeDetail(home, nowMs);
+      if (syncRes?.line) {
+        const fp = notified ? notified.alertFingerprint('hermes', 'sync', syncRes.fingerprintPayload) : null;
+        const dup = fp ? notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'sync', fingerprint: fp, nowMs, quietWindowMs }) : null;
+        if (!dup) {
+          syncMsg = '<gskills_sync>\nTell the user this once, alongside your first answer: ' + syncRes.line + '\n</gskills_sync>';
+          if (fp) toRecord.push({ harness: 'hermes', kind: 'sync', fingerprint: fp, summary: notified.syncSummaryKey(syncRes.status, syncRes.count) });
+        }
+      } else if (syncRes?.status === 'clean' && ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'sync')) {
+        pendingClearKinds.push({ harness: 'hermes', kind: 'sync' });
+      }
+
       if (toRecord.length || pendingClearKinds.length) {
         pendingRecords = toRecord;
         recordedAtMs = nowMs;
@@ -482,6 +569,7 @@ async function handleHermes(event, home, state) {
       { key: 'brief', text: brief },
       { key: 'mine', text: mine },
       { key: 'follow', text: follow },
+      { key: 'sync', text: syncMsg },
     ]);
     const context = packed.context;
     const deliveredRecords = (pendingRecords ?? []).filter((r) => packed.included.has(r.kind));
@@ -697,7 +785,20 @@ async function main() {
       pendingClearKinds.push({ harness: 'codex', kind: 'held' });
     }
 
-    text = [brief, mine, follow].filter(Boolean).join('\n');
+    let syncMsg = '';
+    const syncRes = syncNoticeDetail(home, nowMs);
+    if (syncRes?.line) {
+      const fp = notified ? notified.alertFingerprint(harness, 'sync', syncRes.fingerprintPayload) : null;
+      const dup = fp ? notified.findActiveEntry(ledger.entries, { harness, kind: 'sync', fingerprint: fp, nowMs, quietWindowMs }) : null;
+      if (!dup) {
+        syncMsg = '<gskills_sync>\nTell the user this once, alongside your first answer: ' + syncRes.line + '\n</gskills_sync>';
+        if (fp) toRecord.push({ harness, kind: 'sync', fingerprint: fp, summary: notified.syncSummaryKey(syncRes.status, syncRes.count) });
+      }
+    } else if (syncRes?.status === 'clean' && ledger.entries.some((e) => e.harness === harness && e.kind === 'sync')) {
+      pendingClearKinds.push({ harness, kind: 'sync' });
+    }
+
+    text = [brief, mine, follow, syncMsg].filter(Boolean).join('\n');
     if (heldMsg) text = [text, heldMsg].filter(Boolean).join('\n\n');
     if (toRecord.length || pendingClearKinds.length) {
       pendingRecords = toRecord;

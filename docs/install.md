@@ -233,6 +233,27 @@ It also lists, from your install's receipt, any skills kept after a release move
 
 `gskills updates --json` prints one line: `{"updates": {"schema_version", "status", "reason", "checked_at", "origin", "installed", "stable", "upgrade", "kept_after_move"}}`, where `kept_after_move` lists each kept skill as `{"name", "from", "to", "release"}`. If the repository can't be reached, the command exits non-zero with `GSKILLS_RELEASE_FETCH_FAILED`. An install made before this command existed answers `Unknown command`. Treat that as "unknown", never as up to date.
 
+## Automatic sync & upgrading existing homes
+
+`install.mjs` automatically registers a recurring 6-hour OS schedule (`launchd`, `systemd --user` with linger, or account-locked `crontab`) unless you pass `--no-schedule` / `--no-auto-update` or set `GSKILLS_AUTO_UPDATE=off`.
+
+To sync on demand, inspect origins, or manage the schedule:
+
+```bash
+gskills sync --check        # read-only update check (exit 10 when an update is available)
+gskills sync                # deterministic zero-LLM update (Stage 1)
+gskills sync schedule off   # remove recurring schedule
+gskills origin show         # inspect effective update origin and precedence
+```
+
+If an older install predates `gskills sync`, bootstrap it in place without losing your sets, pins, or skill edits:
+
+```bash
+if [ -d ~/gskills/.git ]; then git -C ~/gskills pull --ff-only; else git clone https://github.com/garrytan/gskills.git ~/gskills; fi && ~/gskills/install.mjs --yes
+```
+
+See [Automatic sync and OS scheduling](sync.md) for full details on channels (`stable` vs `main`), Stage-2 `--context`/`--dispatch`, OpenClaw index controls, and local skill discovery.
+
 ## Upgrade GBrain
 
 ```bash

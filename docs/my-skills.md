@@ -201,6 +201,15 @@ gskills mine lint --json                # structured JSON output
 | `1` | One or more errors found (broken local link, path/symlink escape, symlink/FIFO refusal, missing `SKILL.md`, or load-check safety refusal), or `gskills` is not installed when linting the store with no folder path. |
 | `2` | Usage error (unknown flag, extra arguments, or skill/folder not found). |
 
+## Local-only skills on OpenClaw & host root healing
+
+On OpenClaw installs, `gskills mine add <folder-or-file.md> --local-only` is supported for adopting local skills directly without pushing or syncing them:
+
+- Accepts either a skill folder (`<slug>/SKILL.md`) or a flat `.md` file with `--local-only`.
+- Writes real depth-1 `<slug>/SKILL.md` directories (never symlinks) and normalizes missing/multiline YAML `description:` fields into single-line YAML scalars (and maps `depends_on:` to `composes:`).
+- Never writes loose files into `$GSKILLS_HOME/mine` (stores history strictly via git plumbing under `refs/gskills/local/<skill>`) and never restarts the OpenClaw gateway.
+- Run `gskills mine host refresh --rebind` to explicitly rebind host capture if your OpenClaw state path moved; `gskills sync` automatically heals stale host roots when they point at the same real OpenClaw install.
+
 ## Error codes
 
 See [ERRORS.md](../lib/install/ERRORS.md) for every `GSKILLS_MINE_*` error code, exit status, and recovery step.

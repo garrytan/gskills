@@ -1,0 +1,243 @@
+name: release-train
+
+on:
+  schedule:
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify and compute candidate release without pushing tags"
+        type: boolean
+        default: true
+      promote_stable:
+        description: "Advance refs/tags/stable to the newly cut verified tag"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  plan-and-verify:
+    name: verify candidate release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      needs_release: ${{ steps.plan.outputs.needs_release }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
+      next_tag: ${{ steps.plan.outputs.next_tag }}
+      runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: bun
+        with:
+          bun-version: 1.4.4
+
+      - name: Determine candidate tag and runtime delta
+        id: plan
+        run: |
+          HEAD_SHA="$(git rev-parse HEAD)"
+          STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          if [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
+            echo "needs_release=false" >> "$GITHUB_OUTPUT"
+            echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
+            echo "stable already points to main ($HEAD_SHA); nothing to cut."
+            exit 0
+          fi
+
+          NEXT_TAG="$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            const raw = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
+            const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
+              .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; })
+              .filter(Boolean)
+              .sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]));
+            const last = parsed.length ? parsed[parsed.length - 1] : [1, 0, 0];
+            process.stdout.write("v" + last[0] + "." + last[1] + "." + (last[2] + 1));
+          ')"
+
+          RUNTIME_CHANGED="$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { buildManifest, dirSource } from "./lib/install/manifest.mjs";
+            const head = process.argv[1];
+            const stableSha = process.argv[2];
+            if (!stableSha) { process.stdout.write("true"); process.exit(0); }
+            const tagsRaw = execFileSync("git", ["tag", "--points-at", stableSha, "--list", "v*"], { encoding: "utf8" });
+            const stableVersionTag = tagsRaw.split("\n").map((s) => s.trim()).filter((t) => /^v\d+\.\d+\.\d+$/.test(t)).sort().pop();
+            if (!stableVersionTag) { process.stdout.write("true"); process.exit(0); }
+            let prevRuntimeDigest = null;
+            try {
+              const prevManifestText = execFileSync("git", ["cat-file", "-p", "refs/tags/manifest/" + stableVersionTag], { encoding: "utf8" });
+              prevRuntimeDigest = JSON.parse(prevManifestText)?.runtime_digest ?? null;
+            } catch {}
+            const nextManifest = buildManifest(dirSource(process.cwd(), { tracked: true }), { commit: head, tag: null, checks: null });
+            const changed = !prevRuntimeDigest || prevRuntimeDigest !== nextManifest.runtime_digest;
+            process.stdout.write(changed ? "true" : "false");
+          ' "$HEAD_SHA" "$STABLE_SHA")"
+
+          echo "needs_release=true" >> "$GITHUB_OUTPUT"
+          echo "next_tag=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+          echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
+          echo "Candidate $NEXT_TAG at $HEAD_SHA (runtime_changed=$RUNTIME_CHANGED)"
+
+      - name: Choose GBrain stable commit
+        if: steps.plan.outputs.needs_release == 'true'
+        id: gbrain
+        run: |
+          commit="$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { pickCommit } from "./tools/check/rules/action-pins.mjs";
+            let commit = null;
+            for (let attempt = 0; attempt < 3 && !commit; attempt++) {
+              try {
+                const out = execFileSync("git", ["ls-remote", "https://github.com/garrytan/gbrain.git", "refs/tags/stable^{}", "refs/tags/stable"], { encoding: "utf8", timeout: 30_000 });
+                commit = pickCommit(out, "stable");
+              } catch {}
+            }
+            if (!commit) { console.error("GBrain stable names no commit"); process.exit(1); }
+            process.stdout.write(commit);
+          ')"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "cache=gbrain-$RUNNER_OS-$RUNNER_ARCH-bun-${{ steps.bun.outputs.bun-version }}-$commit-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore GBrain
+        if: steps.plan.outputs.needs_release == 'true'
+        id: gbrain-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain.outputs.cache }}
+
+      - name: Install GBrain
+        if: steps.plan.outputs.needs_release == 'true'
+        run: |
+          if [ "${{ steps.gbrain-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              bun install -g "github:garrytan/gbrain#${{ steps.gbrain.outputs.commit }}" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: Save GBrain cache
+        if: steps.plan.outputs.needs_release == 'true' && steps.gbrain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/global
+            ~/.bun/bin/gbrain
+          key: ${{ steps.gbrain-cache.outputs.cache-primary-key }}
+
+      - name: Run full release checks and build manifest
+        if: steps.plan.outputs.needs_release == 'true'
+        id: manifest
+        run: |
+          export GBRAIN_HOME="$RUNNER_TEMP/gbrain-home"
+          gbrain init --pglite --no-embedding
+          node tools/check/run.mjs --release
+          bun test test/install/release.test.mjs test/install/sync.test.mjs test/install/schedule.test.mjs test/install/sync-dispatch.test.mjs test/install/sync-discovery.test.mjs
+          OUT_DIR="$RUNNER_TEMP/release-out"
+          node tools/release/manifest.mjs build \
+            --commit "${{ steps.plan.outputs.head_sha }}" \
+            --tag "${{ steps.plan.outputs.next_tag }}" \
+            --out "$OUT_DIR"
+          SHA="$(sha256sum "$OUT_DIR/gskills-manifest.json" | awk '{print $1}')"
+          echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
+
+  publish-payload-release:
+    name: publish payload-only release
+    needs: plan-and-verify
+    if: >-
+      needs.plan-and-verify.outputs.needs_release == 'true' &&
+      needs.plan-and-verify.outputs.runtime_changed == 'false' &&
+      (github.event_name == 'schedule' || inputs.dry_run != true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan-and-verify.outputs.head_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Tag verified payload release and manifest blob
+        env:
+          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
+        run: |
+          OUT_DIR="$RUNNER_TEMP/release-pub"
+          node tools/release/manifest.mjs build --no-checks --commit "$HEAD_SHA" --tag "$NEXT_TAG" --out "$OUT_DIR"
+          BLOB_SHA="$(git hash-object -w "$OUT_DIR/gskills-manifest.json")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
+          git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
+          git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          if [ "$PROMOTE_STABLE" = "true" ]; then
+            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+            git push --force origin refs/tags/stable
+          fi
+
+  publish-runtime-release:
+    name: publish runtime-changing release (approval gated)
+    needs: plan-and-verify
+    if: >-
+      needs.plan-and-verify.outputs.needs_release == 'true' &&
+      needs.plan-and-verify.outputs.runtime_changed == 'true' &&
+      (github.event_name == 'schedule' || inputs.dry_run != true)
+    environment: release-train-runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan-and-verify.outputs.head_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Tag verified runtime release and manifest blob
+        env:
+          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
+        run: |
+          OUT_DIR="$RUNNER_TEMP/release-pub"
+          node tools/release/manifest.mjs build --no-checks --commit "$HEAD_SHA" --tag "$NEXT_TAG" --out "$OUT_DIR"
+          BLOB_SHA="$(git hash-object -w "$OUT_DIR/gskills-manifest.json")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
+          git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
+          git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          if [ "$PROMOTE_STABLE" = "true" ]; then
+            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+            git push --force origin refs/tags/stable
+          fi
