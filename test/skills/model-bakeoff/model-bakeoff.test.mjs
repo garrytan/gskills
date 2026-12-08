@@ -115,8 +115,46 @@ describe("model-bakeoff: the adjusted leaderboard", () => {
     const dir = mkdtempSync(join(tmpdir(), "bake-bad-roster-"));
     const badRoster = join(dir, "roster.json");
     writeFileSync(badRoster, "{not-valid-json");
-    const res = await bakeoff({ task: "Write a checklist.", env: { GSKILLS_BAKEOFF_ROSTER: badRoster } });
+    const res = await bakeoff({ task: "Write a checklist.", env: { GSKILLS_MODELS_FILE: badRoster } });
     expect(res.ok).toBe(false);
-    expect(res.error).toBeTruthy();
+    expect(res.error).toMatch(/JSON|Unexpected/i);
+  });
+
+  test("default askModel path forwards resolvedRoster without ReferenceError", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bake-ask-real-"));
+    const rosterFile = join(dir, "roster.json");
+    writeFileSync(rosterFile, JSON.stringify({
+      models: {
+        "model-a": { provider: "openai", label: "Model A" },
+        "model-b": { provider: "openai", label: "Model B" },
+      },
+      roles: {},
+      panel: ["model-a", "model-b"],
+    }));
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async (_url, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body || "{}"));
+      const text = JSON.stringify(body?.input || body?.messages || "");
+      const content = text.includes("blind panel")
+        ? JSON.stringify({ scores: [
+            { label: "A", instruction_fidelity: 8, reasoning: 8, voice_fit: 8, specificity: 8, judgment: 8, note: "ok" },
+            { label: "B", instruction_fidelity: 7, reasoning: 7, voice_fit: 7, specificity: 7, judgment: 7, note: "ok" },
+          ] })
+        : "Concrete checklist item 1.";
+      return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: content }] }] }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+      const res = await bakeoff({
+        task: "Write a checklist.",
+        confirmed: true,
+        env: { GSKILLS_MODELS_FILE: rosterFile, OPENAI_API_KEY: ["test", "key", "only"].join("-") },
+      });
+      expect(calls).toBe(4);
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

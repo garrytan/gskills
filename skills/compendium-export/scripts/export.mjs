@@ -489,10 +489,21 @@ export async function exportCompendium(dir, { out, title, includeSources = false
     if (errors.length) return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors };
     const pubLock = base + ".export.lock";
     let lockFd = null;
+    const reclaimLock = pubLock + ".reclaim";
     for (let attempt = 0; attempt < 40; attempt++) {
       try { lockFd = openSync(pubLock, "wx", 0o600); break; } catch (e) {
         if (e.code !== "EEXIST") throw e;
-        try { if (Date.now() - statSync(pubLock).mtimeMs > 30000) rmSync(pubLock, { force: true }); } catch {}
+        try {
+          if (Date.now() - statSync(pubLock).mtimeMs > 30000) {
+            let rfd = null;
+            try {
+              rfd = openSync(reclaimLock, "wx", 0o600);
+              if (Date.now() - statSync(pubLock).mtimeMs > 30000) rmSync(pubLock, { force: true });
+            } catch {} finally {
+              if (rfd !== null) { try { closeSync(rfd); } catch {} rmSync(reclaimLock, { force: true }); }
+            }
+          }
+        } catch {}
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
       }
     }

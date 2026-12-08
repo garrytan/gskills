@@ -188,7 +188,8 @@ export function renderHtml(oldBlocks, newBlocks, rows, { oldLabel = "Before", ne
     "td{vertical-align:top;padding:8px 10px;border-bottom:1px solid #e4e4e4;white-space:pre-wrap;overflow-wrap:anywhere}" +
     "td:first-child{border-right:1px solid #ddd}tr.same td{color:#444}tr.del td:first-child{background:#fff5f5}tr.add td:last-child{background:#f2fbf4}" +
     "td.empty{background:#fafafa}del{background:#ffd6d6;color:#7a1111;text-decoration:line-through}ins{background:#ccf2d5;color:#0e5a24;text-decoration:none}" +
-    "</style><h1>" + esc(title) + '</h1><p class="meta">' + esc(summary) + "</p><table><thead><tr><th>" + esc(oldLabel) + "</th><th>" + esc(newLabel) + "</th></tr></thead><tbody>\n" + body + "\n</tbody></table>";
+    ".toggle{font:10pt system-ui,sans-serif;margin-left:14px;cursor:pointer}body.only-changes tr.same{display:none}@media print{.toggle{display:none}}" +
+    "</style><h1>" + esc(title) + '</h1><p class="meta">' + esc(summary) + '<label class="toggle"><input type="checkbox" onchange="document.body.classList.toggle(\'only-changes\',this.checked)"> Show changes only</label></p><table><thead><tr><th>' + esc(oldLabel) + "</th><th>" + esc(newLabel) + "</th></tr></thead><tbody>\n" + body + "\n</tbody></table>";
 }
 
 export async function buildDiff({ oldPath, newPath, out, oldLabel, newLabel, title, pdf = false, pdfOnly = false, noSandbox = false, print = null }) {

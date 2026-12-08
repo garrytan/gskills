@@ -82,5 +82,6 @@ describe("redline-diff", () => {
     const hugeA = Array.from({ length: 2100 }, (_, i) => "alpha " + i);
     const hugeB = Array.from({ length: 2100 }, (_, i) => "beta " + i);
     expect(() => align(hugeA, hugeB)).toThrow(/too large/);
+    expect(readFileSync(join(dir, "out2", "diff.html"), "utf8")).toContain("only-changes");
   });
 });
