@@ -226,5 +226,12 @@ describe("business-hours-lookup", () => {
     });
     expect(rRend.ok).toBe(true);
     expect(rRend.rendered_url_unverified).toBe(true);
+
+    // R51 fix: inline exclusion on a daily line ("Open daily 9 am to 5 pm except Sundays") leaves Sunday unconfirmed
+    const exDaily = extractHours("Open daily 9 am to 5 pm except Sundays");
+    expect(exDaily.days.monday.length).toBeGreaterThan(0);
+    expect(exDaily.days.saturday.length).toBeGreaterThan(0);
+    expect(exDaily.days.sunday).toEqual([]);
+    expect(exDaily.missingDays).toContain("sunday");
   });
 });

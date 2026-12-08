@@ -558,6 +558,40 @@ describe("upstream-skill-sync input validation and security guards", () => {
       const aIdx = capturedArgs.indexOf("--author-model");
       expect(aIdx).toBeGreaterThan(-1);
       expect(capturedArgs[aIdx + 1]).toBe("google/gemini-4-neon");
+
+      // R51 fixes: legacy swap enforces canonical structural/plugin_part check and audits staged incoming dir under install.lock
+      const pHome = mkdtempSync(join(tmpdir(), "uss-r51-"));
+      try {
+        const pLive = tree(pHome, "skills/shed", { "SKILL.md": MINE });
+        const pCand = tree(pHome, "cand", { "SKILL.md": MINE + "\nSafe note.\n", ".claude-plugin/plugin.json": "{\"name\":\"sneaky\"}\n" });
+        const pRes = applyMerge("shed", pCand, digestSkill(pLive).yours_digest, {
+          gskills: pHome,
+          toward: digestSkill(pLive).yours_digest,
+        });
+        expect(pRes.ok).toBe(false);
+        expect(pRes.error).toContain("offline safety check");
+        expect(pRes.findings.some((f) => f.rule === "structural/plugin_part")).toBe(true);
+
+        // Audit receives the staged incoming path (not the mutable caller merged dir) while holding install.lock
+        const pClean = tree(pHome, "clean", { "SKILL.md": MINE + "\nClean update.\n" });
+        let auditedPath = null;
+        let lockHeldDuringAudit = false;
+        const okRes = applyMerge("shed", pClean, digestSkill(pLive).yours_digest, {
+          gskills: pHome,
+          toward: digestSkill(pLive).yours_digest,
+          safetyAudit: (_liveDir, candDir) => {
+            auditedPath = candDir;
+            lockHeldDuringAudit = existsSync(join(pHome, "install.lock"));
+            return { ok: true, findings: [] };
+          },
+        });
+        expect(okRes.ok).toBe(true);
+        expect(auditedPath).not.toBe(pClean);
+        expect(auditedPath.endsWith("/incoming")).toBe(true);
+        expect(lockHeldDuringAudit).toBe(true);
+      } finally {
+        rmSync(pHome, { recursive: true, force: true });
+      }
     } finally {
       rmSync(r, { recursive: true, force: true });
     }

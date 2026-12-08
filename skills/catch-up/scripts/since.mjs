@@ -225,8 +225,8 @@ export function since({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().res
       tomorrow: cal.events.filter((e) => onLocalDay(e, tomorrow)).map(({ day, end_day, ...e }) => e),
     },
     changed: stripCode(ch),
-    // Never advance the seen watermark when the change list was unreadable or capped at 500 ("more").
-    mark_seen_at: !missingCli && ch.status === "read" ? nowIso : null,
+    // Hold the seen watermark back only when GBrain is missing or the change list was unreadable (advance on "read" and "more" to match origin/main and prevent permanent >=500-row deadlocks).
+    mark_seen_at: !missingCli && ch.status !== "unreadable" ? nowIso : null,
     weekly_due: prev.last_weekly_week !== weekNow,
     week: weekNow,
   };
@@ -315,22 +315,23 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
         delete peeks[opt.peekToken];
       } else {
         const entries = Object.entries(peeks).filter(([, v]) => v && typeof v === "object");
-        if (entries.length > 0) {
-          const sorted = entries.sort(([, a], [, b]) => (Date.parse(a.peeked_at || "") || 0) - (Date.parse(b.peeked_at || "") || 0));
-          const latest = sorted[sorted.length - 1][1];
-          if (typeof latest.mark_seen_at !== "string" || !STRICT_ISO.test(latest.mark_seen_at) || Number.isNaN(Date.parse(latest.mark_seen_at))) {
-            writeErr("refusing to advance watermark: last --peek had changed.status=" + (latest.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
+        if (entries.length > 1) {
+          writeErr("refusing ambiguous tokenless --mark-seen: " + entries.length + " pending --peek sessions exist; pass --peek-token <token> from your delivered brief or --at <ISO-8601>");
+          return 1;
+        }
+        if (entries.length === 1) {
+          const [chosenKey, chosenRec] = entries[0];
+          if (typeof chosenRec.mark_seen_at !== "string" || !STRICT_ISO.test(chosenRec.mark_seen_at) || Number.isNaN(Date.parse(chosenRec.mark_seen_at))) {
+            writeErr("refusing to advance watermark: last --peek had changed.status=" + (chosenRec.changed_status || "unreadable") + " (mark_seen_at is null); pass --at <ISO-8601> to override explicitly");
             return 1;
           }
-          // Under concurrent peeks without --peek-token, acknowledge only the earliest valid pending peek so a newer undelivered session is never skipped.
-          const [chosenKey, chosenRec] = sorted.find(([, v]) => typeof v.mark_seen_at === "string" && STRICT_ISO.test(v.mark_seen_at) && !Number.isNaN(Date.parse(v.mark_seen_at)));
           stamp = new Date(Date.parse(chosenRec.mark_seen_at)).toISOString();
           delete peeks[chosenKey];
         } else {
           const lastMs = Date.parse(prev.last_seen ?? "");
           const fromMs = Number.isNaN(lastMs) ? nowMs - DAY : lastMs;
           const ch = changes(new Date(fromMs).toISOString(), run);
-          if (ch.status !== "read") {
+          if (ch.status === "unreadable") {
             writeErr("refusing to advance watermark: change list is " + ch.status + "; pass --at <ISO-8601> to override explicitly");
             return 1;
           }
@@ -354,10 +355,6 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
     const out = { ...r, peek_token: peekToken };
     const lockRc = withStateLock(path, writeErr, () => {
       const peeks = readPeeks();
-      if (r.mark_seen_at) {
-        // A clean peek supersedes older failed/capped null receipts.
-        for (const [k, v] of Object.entries(peeks)) if (!v || v.mark_seen_at == null) delete peeks[k];
-      }
       peeks[peekToken] = { mark_seen_at: r.mark_seen_at, changed_status: r.changed.status, peeked_at: r.now };
       const keys = Object.keys(peeks);
       if (keys.length > 16) {

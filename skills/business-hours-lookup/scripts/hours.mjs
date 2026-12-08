@@ -133,17 +133,36 @@ export function extractHours(text) {
     if (/\bweekends?\b/i.test(line)) covered = [...new Set([...covered, "saturday", "sunday"])];
     const isDaily = /\b(daily|every day|7 days a week|seven days a week)\b/i.test(line);
     if (isDaily) {
-      // Any daily phrase carrying a real opening interval is deferred so explicit per-day overrides (e.g. Closed Mondays) still win.
-      deferredDaily.push(entry);
+      const excluded = new Set();
+      for (const m of entry.matchAll(/\b(?:except(?:\s+on)?|excluding|excl\.?|closed(?:\s+on)?|off(?:\s+on)?)\s+([^.;()]+)/gi)) {
+        const clause = m[1];
+        for (const dm of clause.matchAll(DAY_TOKEN_RE)) {
+          const dayName = dayOf(dm[1]);
+          if (dayName) excluded.add(dayName);
+        }
+        const exRange = clause.match(DAY_RANGE_RE);
+        if (exRange) {
+          const a = DAYS.indexOf(dayOf(exRange[1]));
+          const b = DAYS.indexOf(dayOf(exRange[2]));
+          if (a >= 0 && b >= 0) {
+            const span = a <= b ? DAYS.slice(a, b + 1) : [...DAYS.slice(a), ...DAYS.slice(0, b + 1)];
+            for (const d of span) excluded.add(d);
+          }
+        }
+        if (/\bweekdays?\b/i.test(clause)) for (const d of DAYS.slice(0, 5)) excluded.add(d);
+        if (/\bweekends?\b/i.test(clause)) { excluded.add("saturday"); excluded.add("sunday"); }
+      }
+      // Any daily phrase carrying a real opening interval is deferred so explicit per-day overrides and inline exclusions win.
+      deferredDaily.push({ entry, excluded });
       return;
     }
     for (const d of covered) if (!days[d].includes(entry)) days[d].push(entry);
   });
 
   const explicitDays = new Set(DAYS.filter((d) => days[d].length > 0));
-  for (const entry of deferredDaily) {
+  for (const { entry, excluded } of deferredDaily) {
     for (const d of DAYS) {
-      if (!explicitDays.has(d) && !days[d].includes(entry)) days[d].push(entry);
+      if (!explicitDays.has(d) && !excluded.has(d) && !days[d].includes(entry)) days[d].push(entry);
     }
   }
 

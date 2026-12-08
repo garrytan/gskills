@@ -133,34 +133,57 @@ export function budget(inv) {
   return { rows, on_database: used.direct, on_session_pooler: used["session-pool"], on_transaction_pooler: used["transaction-pool"], pooler_server_connections: poolerServerSlots, reserved, max_connections: maxConn, pooler_pool_size: poolSize, pooler_roles: roles, pooler_client_limit: clientLimit, fits: problems.length === 0, problems };
 }
 
-export function probeUrl(raw, label, { run = spawnSync } = {}) {
+export function probeUrl(raw, label, { run = spawnSync, env: baseEnv = process.env } = {}) {
   const u = parsePostgresUrl(raw);
   if (!u) return { ok: false, parseError: true, label, error: label + " is not a parseable postgres URL (percent-encode reserved characters like # or / in the password)" };
-  let user = "", pass = "";
+  let user = "", pass = "", db = "postgres";
   try {
     user = decodeURIComponent(u.username || "");
     pass = decodeURIComponent(u.password || "");
+    db = decodeURIComponent((u.pathname || "/postgres").slice(1)) || "postgres";
   } catch {
     return { ok: false, parseError: true, label, error: label + " has invalid percent-encoding in credentials" };
   }
   const host = u.hostname.replace(/^\[|\]$/g, "");
+  const port = u.port || "5432";
+  const sslmode = u.searchParams.get("sslmode") || "require";
+  const hostaddr = u.searchParams.get("hostaddr");
+  const ALLOWED_PARAMS = new Set(["sslmode", "hostaddr", "connect_timeout", "pgbouncer", "application_name", "schema"]);
+  for (const key of u.searchParams.keys()) {
+    if (!ALLOWED_PARAMS.has(key.toLowerCase())) {
+      return { ok: false, parseError: true, label, error: label + " contains unsupported connection query parameter: " + key };
+    }
+  }
+  const fields = [host, port, db, user, pass, sslmode, ...(hostaddr != null ? [hostaddr] : [])];
+  if (fields.some((v) => /[\0\r\n]/.test(String(v)))) {
+    return { ok: false, parseError: true, label, error: label + " contains disallowed control or null characters in connection parameters" };
+  }
+  const cleanEnv = {};
+  for (const [k, v] of Object.entries(baseEnv || {})) {
+    if (!/^PG/i.test(k) && v !== undefined) cleanEnv[k] = v;
+  }
+  cleanEnv.PGHOST = host;
+  cleanEnv.PGPORT = port;
+  cleanEnv.PGDATABASE = db;
+  cleanEnv.PGUSER = user;
+  cleanEnv.PGPASSWORD = pass;
+  cleanEnv.PGSSLMODE = sslmode;
+  cleanEnv.PGCONNECT_TIMEOUT = u.searchParams.get("connect_timeout") || "10";
+  if (hostaddr) cleanEnv.PGHOSTADDR = hostaddr;
   const t0 = Date.now();
-  const r = run("psql", ["-v", "ON_ERROR_STOP=1", "-tA", "-c", "select 1"], {
-    env: {
-      ...process.env,
-      PGHOST: host,
-      PGPORT: u.port || "5432",
-      PGDATABASE: (u.pathname || "/postgres").slice(1) || "postgres",
-      PGUSER: user,
-      PGPASSWORD: pass,
-      PGSSLMODE: u.searchParams.get("sslmode") || "require",
-      PGCONNECT_TIMEOUT: "10",
-    },
-    encoding: "utf8",
-    timeout: 15000,
-  });
+  let r;
+  try {
+    r = run("psql", ["-v", "ON_ERROR_STOP=1", "-tA", "-c", "select 1"], {
+      env: cleanEnv,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+  } catch (e) {
+    const latency_ms = Date.now() - t0;
+    return { ok: false, label, redacted: redact(raw), lane: lane(raw), latency_ms, error: e?.code === "ENOENT" ? "psql not installed" : "psql invocation failed (" + (e?.code || "error") + ")" };
+  }
   const latency_ms = Date.now() - t0;
-  if (r.error) return { ok: false, label, redacted: redact(raw), lane: lane(raw), latency_ms, error: r.error.code === "ENOENT" ? "psql not installed" : r.error.message };
+  if (r.error) return { ok: false, label, redacted: redact(raw), lane: lane(raw), latency_ms, error: r.error.code === "ENOENT" ? "psql not installed" : "psql invocation failed (" + (r.error.code || "error") + ")" };
   return { ok: r.status === 0, label, redacted: redact(raw), lane: lane(raw), status: r.status, latency_ms, result: (r.stdout || "").trim() || null };
 }
 

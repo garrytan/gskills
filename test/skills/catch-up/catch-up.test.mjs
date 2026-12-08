@@ -210,7 +210,7 @@ describe("catch-up since.mjs", () => {
     expect(r.waiting.status).toBe("refused");
     expect(r.waiting.problem).toBe("index locked");
     expect(r.changed.status).toBe("more");
-    expect(r.mark_seen_at).toBeNull();
+    expect(r.mark_seen_at).toBe(new Date(NOW).toISOString());
     // Carry-in multi-day event spanning NOW
     const bCarry = brain({
       waiting: { ok: true, groups: [] },
@@ -224,20 +224,37 @@ describe("catch-up since.mjs", () => {
     expect(rc.calendar.today.some((e) => e.title === "Board Retreat" && e.in_progress === true)).toBe(true);
   });
 
-  test("review fix: --mark-seen commits peek timestamp and refuses when last --peek was capped or unreadable", () => {
+  test("review fix: --mark-seen advances across 500-row 'more' cycles, holds back on 'unreadable', and never lets a clean peek drop another session's null receipt", () => {
     const dir = trackedTempDir("gskills-cu-r1-");
     const stateFile = join(dir, "skill-state", "catch-up.json");
     const err = [];
     const out = [];
     const manyPages = Array.from({ length: 500 }, (_, i) => ({ slug: "notes/p" + i, title: "P" + i, updated_at: "2026-03-10T13:00:00Z" }));
-    // Peek capped at 500 -> mark_seen_at is null -> subsequent --mark-seen MUST refuse (exit 1) and leave state untouched
+    // Two consecutive 500-row ('more') peek -> --mark-seen cycles advance cleanly without wedging
     expect(main(["--peek"], { run: brain({ list: manyPages }).run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
-    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 60_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(1);
-    expect(err.at(-1)).toContain("refusing to advance watermark");
-    // Clean peek at NOW -> later --mark-seen at NOW + 5min commits NOW (peek time), not NOW + 5min
-    expect(main(["--peek"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
-    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 300_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(main(["--mark-seen"], { run: brain({ list: manyPages }).run, nowMs: NOW + 60_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
     expect(JSON.parse(readFileSync(stateFile, "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
+    expect(main(["--peek"], { run: brain({ list: manyPages }).run, nowMs: NOW + 86_400_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(main(["--mark-seen"], { run: brain({ list: manyPages }).run, nowMs: NOW + 86_460_000, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(stateFile, "utf8")).last_seen).toBe("2026-03-11T14:00:00.000Z");
+
+    // Unreadable change list -> mark_seen_at is null -> --mark-seen refuses (exit 1)
+    const dirU = trackedTempDir("gskills-cu-unr-");
+    const outU = [], errU = [];
+    const badListRun = (cmd, args) => args[0] === "list" ? { code: 1, out: "", err: "boom" } : brain().run(cmd, args);
+    expect(main(["--peek"], { run: badListRun, nowMs: NOW, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(0);
+    const tokBad = JSON.parse(outU.at(-1)).peek_token;
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 60_000, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(1);
+    expect(errU.at(-1)).toContain("refusing to advance watermark");
+    // Session B runs a clean peek while Session A's unreadable receipt still exists -> tokenless --mark-seen refuses as ambiguous instead of consuming B's receipt
+    expect(main(["--peek"], { run: brain().run, nowMs: NOW + 120_000, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(0);
+    const tokGood = JSON.parse(outU.at(-1)).peek_token;
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW + 180_000, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(1);
+    expect(errU.at(-1)).toContain("ambiguous tokenless --mark-seen");
+    // Session A's own token still refuses; Session B's own token succeeds
+    expect(main(["--mark-seen", "--peek-token", tokBad], { run: brain().run, nowMs: NOW + 180_000, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(1);
+    expect(main(["--mark-seen", "--peek-token", tokGood], { run: brain().run, nowMs: NOW + 180_000, env: { GSKILLS_HOME: dirU }, write: (s) => outU.push(s), writeErr: (s) => errU.push(s) })).toBe(0);
+    expect(JSON.parse(readFileSync(join(dirU, "skill-state", "catch-up.json"), "utf8")).last_seen).toBe("2026-03-10T14:02:00.000Z");
 
     // Fix #5: concurrent peeks — session A peeks at T1, session B peeks at T2 > T1; A acknowledging does NOT commit B's newer T2 or drop B's token
     const dir2 = trackedTempDir("gskills-cu-conc-");

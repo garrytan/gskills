@@ -251,14 +251,26 @@ describe("slack-scan Loop 3 regression guards", () => {
     const checked = JSON.parse(call(["check", pair], { env: e }).out[0]);
     expect(checked[currentKey]).toBe(true);
 
-    // Raw --pages-file array never jumps cursor to wall-clock NOW; advances at most to max returned row
+    // Raw/partial --pages-file without order=updated_asc or complete=true refuses emitting cursor so newest-N exports cannot skip older unread pages
     const rawFile = join(e.GSKILLS_HOME, "raw-pages.json");
     writeFileSync(rawFile, JSON.stringify([
       { slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "2026-03-10T11:00:00.000Z" },
     ]));
     const rawOut = JSON.parse(call(["pages", "--pages-file", rawFile], { env: e }).out[0]);
     expect(rawOut.completeness).toBe("unknown");
-    expect(rawOut.after_delivery_args).toEqual(["done", "--until", "2026-03-10T11:00:00.000Z", "--after-slug", "slack/C1/2026-03-10"]);
+    expect(rawOut.after_delivery_args).toBeNull();
+    expect(rawOut.cursor_blocked).toContain("order=updated_asc");
+
+    // Partial --pages-file WITH order=updated_asc emits contiguous continuation cursor
+    const ascFile = join(e.GSKILLS_HOME, "asc-pages.json");
+    writeFileSync(ascFile, JSON.stringify({
+      complete: false,
+      order: "updated_asc",
+      pages: [{ slug: "slack/C1/2026-03-10", title: "#ops", updated_at: "2026-03-10T11:00:00.000Z" }],
+    }));
+    const ascOut = JSON.parse(call(["pages", "--pages-file", ascFile], { env: e }).out[0]);
+    expect(ascOut.completeness).toBe("truncated");
+    expect(ascOut.after_delivery_args).toEqual(["done", "--until", "2026-03-10T11:00:00.000Z", "--after-slug", "slack/C1/2026-03-10"]);
 
     // Envelope with complete: true and fetched_at uses fetched_at cleanly
     const envFile = join(e.GSKILLS_HOME, "env-pages.json");

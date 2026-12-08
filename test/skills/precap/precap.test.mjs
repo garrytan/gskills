@@ -199,9 +199,21 @@ describe("precap validation, rename drift, and --base security checks", () => {
       const delMissing = good().replace("- `src/greet.js` (new)", "- `src/gone.js` (deleted)");
       expect(validate(delMissing, { cwd: dir }).ok).toBe(false);
       expect(validate(delMissing, { cwd: dir, checkMode: true }).ok).toBe(true);
-      // Traversal outside Workdir errors
+      // Traversal outside Workdir errors (both lexical .. and symlink escaping Workdir)
       const esc = good().replace("- `src/greet.js` (new)", "- `../outside.txt` (new)");
       expect(validate(esc, { cwd: dir }).ok).toBe(false);
+      const extDir = mkdtempSync(join(tmpdir(), "precap-ext-"));
+      try {
+        writeFileSync(join(extDir, "secret.txt"), "external\n");
+        const { symlinkSync } = require("node:fs");
+        symlinkSync(extDir, join(dir, "ext-link"));
+        const symFp = good().replace("- `src/greet.js` (new)", "- `ext-link/new-file.txt` (new)");
+        expect(validate(symFp, { cwd: dir }).ok).toBe(false);
+        const symCite = good("ext-link/secret.txt:1");
+        expect(validate(symCite, { cwd: dir }).ok).toBe(false);
+      } finally {
+        rmSync(extDir, { recursive: true, force: true });
+      }
       // path subcommand runs cleanly
       expect(main(["path", "my-job", "--workdir", dir])).toBe(0);
       // drift returns verdict

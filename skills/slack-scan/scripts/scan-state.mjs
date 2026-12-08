@@ -247,11 +247,12 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
           complete: typeof parsed.complete === "boolean" ? parsed.complete : null,
           limit: Number.isInteger(parsed.limit) && parsed.limit > 0 ? parsed.limit : null,
           fetchedAt: typeof parsed.fetched_at === "string" && !Number.isNaN(Date.parse(parsed.fetched_at)) ? parsed.fetched_at : null,
+          order: typeof parsed.order === "string" ? parsed.order.toLowerCase() : null,
           rawCount: parsed.pages.length,
         };
         rows = parsed.pages;
       } else if (Array.isArray(parsed)) {
-        fileMeta = { complete: null, limit: null, fetchedAt: null, rawCount: parsed.length };
+        fileMeta = { complete: null, limit: null, fetchedAt: null, order: null, rawCount: parsed.length };
         rows = parsed;
       }
       if (Array.isArray(rows)) {
@@ -295,18 +296,26 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
     }
     let nextArgs = null;
     let completeness = undefined;
+    let cursorBlocked = null;
     if (fileMeta) {
-      if (hitLimit && rows.length > 0) {
-        nextArgs = ["--until", String(lastTs), "--after-slug", String(last.slug)];
-        completeness = "truncated";
-      } else if (fileMeta.complete === true) {
-        const until = fileMeta.fetchedAt ?? (lastTs ? String(lastTs) : null);
-        nextArgs = until ? ["--until", until] : null;
-        completeness = "complete";
-      } else {
-        // Completeness unknown or empty filtered window: advance at most to max returned row, never to wall-clock now.
+      const oldestFirst = fileMeta.order === "updated_asc" || fileMeta.order === "asc";
+      if (fileMeta.complete === true) {
+        if (rows.length >= 100) {
+          nextArgs = ["--until", String(lastTs), "--after-slug", String(last.slug)];
+          completeness = "truncated";
+        } else {
+          const until = fileMeta.fetchedAt ?? (lastTs ? String(lastTs) : null);
+          nextArgs = until ? ["--until", until] : null;
+          completeness = "complete";
+        }
+      } else if (oldestFirst && rows.length > 0) {
         nextArgs = lastTs && typeof last?.slug === "string" && last.slug ? ["--until", String(lastTs), "--after-slug", String(last.slug)] : null;
         completeness = hitLimit ? "truncated" : "unknown";
+      } else {
+        // Partial or unknown-completeness export without guaranteed oldest-first contiguity: refuse advancing cursor so omitted older unread pages are never skipped.
+        nextArgs = null;
+        completeness = hitLimit ? "truncated" : "unknown";
+        cursorBlocked = "refusing to emit cursor for partial/unverified --pages-file without order=updated_asc or complete=true (could skip omitted older pages)";
       }
     } else {
       nextArgs = hitLimit ? ["--until", String(lastTs), "--after-slug", String(last.slug)] : ["--until", new Date(nowMs).toISOString()];
@@ -323,6 +332,7 @@ function withState(cmd, rest, path, { run, nowMs, write, scope }) {
       first_scan: !state.last_scan,
       ...(hitLimit ? { truncated: true } : {}),
       ...(completeness ? { completeness } : {}),
+      ...(cursorBlocked ? { cursor_blocked: cursorBlocked } : {}),
       pages,
       dismissed: live.length,
       state_path: path,

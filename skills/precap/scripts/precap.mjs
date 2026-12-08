@@ -136,9 +136,26 @@ function checkCitation(raw, workdir, { checkMode = false } = {}) {
 const PLACEHOLDER = /<[a-z][^<>]*>|\bTODO\b|\bTBD\b|\bFIXME\b/i;
 const TASK_TEMPLATE_PLACEHOLDER = /<the request, quoted word for word/i;
 
+function resolveNearestReal(p) {
+  const abs = resolve(p);
+  const tail = [];
+  let cur = abs;
+  while (true) {
+    try {
+      const real = realpathSync(cur);
+      return tail.length ? join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return abs;
+      tail.push(cur.slice(parent.endsWith(sep) ? parent.length : parent.length + 1));
+      cur = parent;
+    }
+  }
+}
+
 function insideDir(root, target) {
-  const r = resolve(root);
-  const t = resolve(target);
+  const r = resolveNearestReal(root);
+  const t = resolveNearestReal(target);
   return t === r || t.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 

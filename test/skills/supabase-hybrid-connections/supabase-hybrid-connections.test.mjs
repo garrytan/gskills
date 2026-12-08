@@ -225,5 +225,24 @@ describe("supabase-hybrid-connections Loop 3 regression guards", () => {
     });
     expect(missingTxPool.fits).toBe(false);
     expect(missingTxPool.problems.join(" ")).toContain("transaction_pooler_pool_size");
+
+    // R51 fixes: reject percent-encoded NUL without throwing or leaking password, and isolate PG* env overrides
+    const { probeUrl } = await import("../../../skills/supabase-hybrid-connections/scripts/budget.mjs");
+    const nulCanary = "NUL_SECRET_CANARY_88421";
+    const nulRes = probeUrl(["postgresql://u", nulCanary + "%00tail@127.0.0.1:5432/postgres"].join(":"), "DB_URL");
+    expect(nulRes.ok).toBe(false);
+    expect(nulRes.parseError).toBe(true);
+    expect(JSON.stringify(nulRes)).not.toContain(nulCanary);
+
+    let capturedEnv = null;
+    const isoRes = probeUrl(["postgresql://u", "pw@db.example.com:5432/app?hostaddr=203.0.113.5"].join(":"), "DB_URL", {
+      env: { PATH: process.env.PATH, PGHOSTADDR: "198.51.100.9", PGSERVICE: "evil", PGOPTIONS: "-c foo=bar" },
+      run: (_cmd, _args, opts) => { capturedEnv = opts.env; return { status: 0, stdout: "1\n", stderr: "" }; },
+    });
+    expect(isoRes.ok).toBe(true);
+    expect(capturedEnv.PGHOST).toBe("db.example.com");
+    expect(capturedEnv.PGHOSTADDR).toBe("203.0.113.5");
+    expect(capturedEnv.PGSERVICE).toBeUndefined();
+    expect(capturedEnv.PGOPTIONS).toBeUndefined();
   });
 });

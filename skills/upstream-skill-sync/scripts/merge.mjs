@@ -13,11 +13,29 @@ import { fileURLToPath } from "node:url";
 
 let policyLineRules = null;
 let policyNormalise = (s) => s;
+let privacyCheckBytes = null;
+let loadReadFrontmatter = null;
 try {
   const mod = await import("../../../lib/content-policy.mjs");
   if (typeof mod.lineRules === "function") policyLineRules = mod.lineRules;
   if (typeof mod.normalise === "function") policyNormalise = mod.normalise;
 } catch {}
+try {
+  const pMod = await import("../../../lib/privacy-check.mjs");
+  if (typeof pMod.checkBytes === "function") privacyCheckBytes = pMod.checkBytes;
+} catch {}
+try {
+  const lMod = await import("../../../lib/load-check.mjs");
+  if (typeof lMod.readFrontmatter === "function") loadReadFrontmatter = lMod.readFrontmatter;
+} catch {}
+
+const PLUGIN_PART = /^(?:\.mcp\.json|hooks\/|\.claude-plugin\/)|\/(?:\.mcp\.json|hooks\/|\.claude-plugin\/)|.+?\/SKILL\.md$/i;
+const HIDDEN_CHARS = /[\u061c\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069]/;
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/;
+const INLINE_CMD_LINE = /(?:^|\s)!\x60[^\x60]+\x60/;
+const FENCED_CMD_LINE = /^\x60{3}!\S*/;
+const MARKDOWN_EXT = /\.(?:md|markdown|mdx|txt)$/i;
+const REFUSED_FM_KEYS = new Set(["hooks", "context", "agent", "background", "shell", "pin-line"]);
 
 function scanPolicyRules(text) {
   const rules = new Set();
@@ -32,31 +50,69 @@ function scanPolicyRules(text) {
 
 function defaultAuditLayer1(liveDir, mergedDir) {
   const findings = [];
-  if (!policyLineRules) {
+  if (!policyLineRules || !privacyCheckBytes || !loadReadFrontmatter) {
     return {
       ok: false,
-      findings: [{ kind: "structural_violation", severity: "high", file: "*", detail: "content policy module (lib/content-policy.mjs) unavailable; refusing legacy swap" }],
+      findings: [{ kind: "structural_violation", severity: "high", file: "*", detail: "offline safety modules (lib/content-policy.mjs, lib/privacy-check.mjs, lib/load-check.mjs) unavailable; refusing legacy swap" }],
     };
   }
   const baseFiles = files(liveDir, false);
   const candFiles = files(mergedDir, false);
+  if (!candFiles.has("SKILL.md") || candFiles.get("SKILL.md").startsWith("link:")) {
+    findings.push({ kind: "structural_violation", severity: "high", file: "SKILL.md", rule: "structural/missing_skill_entrypoint", detail: "candidate is missing a regular SKILL.md entrypoint" });
+  }
   for (const [rel, sig] of candFiles) {
     if (sig.startsWith("link:")) {
-      findings.push({ kind: "structural_violation", file: rel, detail: "candidate introduces symlink " + rel });
+      findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: "structural/odd_entry", detail: "candidate introduces symlink " + rel });
+      continue;
+    }
+    if (!baseFiles.has(rel) && PLUGIN_PART.test(rel)) {
+      findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: "structural/plugin_part", detail: "candidate adds disallowed plugin or nested skill file: " + rel });
       continue;
     }
     const p = join(mergedDir, rel);
     if (!isText(p) && baseFiles.get(rel) !== sig) {
-      findings.push({ kind: "structural_violation", file: rel, detail: "candidate adds or modifies binary file " + rel });
+      findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: "structural/binary_file_changed", detail: "candidate adds or modifies binary file " + rel });
       continue;
     }
     if (isText(p) && baseFiles.get(rel) !== sig) {
-      const text = readFileSync(p, "utf8");
-      const baseText = baseFiles.has(rel) && isText(join(liveDir, rel)) ? readFileSync(join(liveDir, rel), "utf8") : "";
+      const rawBuf = readFileSync(p);
+      const text = rawBuf.toString("utf8");
+      const basePath = join(liveDir, rel);
+      const hasBaseText = baseFiles.has(rel) && isText(basePath);
+      const baseBuf = hasBaseText ? readFileSync(basePath) : Buffer.alloc(0);
+      const baseText = baseBuf.toString("utf8");
+      const baseLines = new Set(baseText.split(/\r?\n/));
+      for (const line of text.split(/\r?\n/)) {
+        if (baseLines.has(line)) continue;
+        if (HIDDEN_CHARS.test(line) || CONTROL_CHARS.test(line)) {
+          findings.push({ kind: "risk_added", severity: "high", file: rel, rule: "hidden_instruction/hidden_chars", detail: "candidate adds hidden or control characters in " + rel });
+          break;
+        }
+        if (MARKDOWN_EXT.test(rel) && (INLINE_CMD_LINE.test(line) || FENCED_CMD_LINE.test(line))) {
+          findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: "structural/inline_command", detail: "candidate adds inline command execution syntax in " + rel });
+          break;
+        }
+      }
+      const basePriv = new Set((privacyCheckBytes(baseBuf, rel) ?? []).map((h) => h.rule));
+      for (const h of privacyCheckBytes(rawBuf, rel) ?? []) {
+        if (!basePriv.has(h.rule)) {
+          findings.push({ kind: "risk_added", severity: "high", file: rel, rule: "privacy/" + h.rule, detail: "candidate introduces privacy finding: " + h.rule });
+        }
+      }
       const baseHits = scanPolicyRules(baseText);
       for (const rule of scanPolicyRules(text)) {
         if (!baseHits.has(rule)) {
           findings.push({ kind: "structural_violation", severity: "high", file: rel, rule, detail: "new content-policy violation: " + rule });
+        }
+      }
+      if (rel === "SKILL.md") {
+        const baseFm = hasBaseText ? loadReadFrontmatter(baseText)?.fields ?? {} : {};
+        const candFm = loadReadFrontmatter(text)?.fields ?? {};
+        for (const k of Object.keys(candFm)) {
+          if (REFUSED_FM_KEYS.has(k) && !Object.prototype.hasOwnProperty.call(baseFm, k)) {
+            findings.push({ kind: "structural_violation", severity: "high", file: rel, rule: "structural/refused_frontmatter_key", detail: "candidate adds disallowed frontmatter key: " + k });
+          }
         }
       }
     }
@@ -520,14 +576,6 @@ export function applyMerge(name, merged, expected, { gskills = home(), run = spa
     return { ok: false, error: err ? err.code + ": " + err.message : "gskills mine merge " + name + " --apply did not apply it (exit " + r.status + "): " + String(r.stderr || r.stdout).trim().slice(0, 500), ...(err ? { fix: err.fix } : {}) };
   }
 
-  if (typeof safetyAudit === "function") {
-    const l1 = safetyAudit(live, merged);
-    const blocking = (l1?.findings ?? []).filter((f) => f.kind === "structural_violation" || f.severity === "high" || f.severity === "critical");
-    if (blocking.length) {
-      return { ok: false, error: "legacy swap blocked by offline safety check", findings: blocking };
-    }
-  }
-
   const lock = join(gskills, "install.lock");
   try {
     writeFileSync(lock, process.pid + "\n", { flag: "wx", mode: 0o600 });
@@ -550,9 +598,38 @@ export function applyMerge(name, merged, expected, { gskills = home(), run = spa
     if (!upstreamMatches()) return { ok: false, error: "gskills installed a newer version of " + name + " after this folder was merged; merge again from it" };
     if (digest(live) !== expected) return { ok: false, error: "your copy at " + live + " changed after the merge was computed; merge again from it" };
     const dir = backup(gskills, name);
-    cpSync(merged, join(dir, "incoming"), { recursive: true });
+    const incoming = join(dir, "incoming");
+    try {
+      // Stage candidate privately under the lock with verbatimSymlinks before running checkSkill + safetyAudit so caller mutations cannot race the swap.
+      cpSync(merged, incoming, { recursive: true, verbatimSymlinks: true });
+      const stagedCheck = checkSkill(incoming);
+      if (!stagedCheck.ok) {
+        rmSync(dir, { recursive: true, force: true });
+        return { ok: false, error: "the staged merged folder fails the check", problems: stagedCheck.problems };
+      }
+      if (typeof safetyAudit === "function") {
+        const l1 = safetyAudit(live, incoming);
+        const blocking = (l1?.findings ?? []).filter((f) => f.kind === "structural_violation" || f.kind === "risk_added" || f.severity === "high" || f.severity === "critical");
+        if (blocking.length) {
+          rmSync(dir, { recursive: true, force: true });
+          return { ok: false, error: "legacy swap blocked by offline safety check", findings: blocking };
+        }
+      }
+    } catch (e) {
+      rmSync(dir, { recursive: true, force: true });
+      throw e;
+    }
     renameSync(live, join(dir, name));
-    try { renameSync(join(dir, "incoming"), live); } catch (e) { renameSync(join(dir, name), live); throw e; }
+    try {
+      renameSync(incoming, live);
+    } catch (e) {
+      try {
+        renameSync(join(dir, name), live);
+      } catch (rbErr) {
+        return { ok: false, error: "swap and rollback failed: " + (e?.message || String(e)) + " (rollback: " + (rbErr?.message || String(rbErr)) + ")", backup: join(dir, name), incoming };
+      }
+      throw e;
+    }
     rmSync(join(gskills, "upgrade-diffs", name + ".patch"), { force: true });
     return { ok: true, live, backup: join(dir, name), legacy_swap: true };
   } finally {
