@@ -1,0 +1,347 @@
+{
+  "unit": "px",
+  "font": "Arial",
+  "slides": [
+    {
+      "background": "FFFFFF",
+      "elements": [
+        {
+          "type": "rect",
+          "name": "top bar",
+          "x": 0,
+          "y": 0,
+          "w": 1200,
+          "h": 10,
+          "fill": "D94E1F",
+          "bleed": true
+        },
+        {
+          "type": "text",
+          "name": "title",
+          "role": "title",
+          "x": 60,
+          "y": 48,
+          "w": 1080,
+          "h": 60,
+          "size": 46,
+          "bold": true,
+          "color": "111111",
+          "text": "New accounts file 38% fewer support tickets"
+        },
+        {
+          "type": "roundRect",
+          "name": "card 1",
+          "x": 60,
+          "y": 144,
+          "w": 340,
+          "h": 280,
+          "radius": 12,
+          "fill": "F4F4F4"
+        },
+        {
+          "type": "text",
+          "name": "number 1",
+          "role": "kpi",
+          "x": 84,
+          "y": 184,
+          "w": 292,
+          "h": 104,
+          "size": 92,
+          "bold": true,
+          "color": "D94E1F",
+          "text": "38%"
+        },
+        {
+          "type": "text",
+          "name": "label 1",
+          "role": "body-dense",
+          "x": 84,
+          "y": 304,
+          "w": 292,
+          "h": 76,
+          "size": 28,
+          "color": "333333",
+          "text": "fewer tickets per new account"
+        },
+        {
+          "type": "roundRect",
+          "name": "card 2",
+          "x": 430,
+          "y": 144,
+          "w": 340,
+          "h": 280,
+          "radius": 12,
+          "fill": "F4F4F4"
+        },
+        {
+          "type": "text",
+          "name": "number 2",
+          "role": "kpi",
+          "x": 454,
+          "y": 184,
+          "w": 292,
+          "h": 104,
+          "size": 92,
+          "bold": true,
+          "color": "111111",
+          "text": "4 min"
+        },
+        {
+          "type": "text",
+          "name": "label 2",
+          "role": "body-dense",
+          "x": 454,
+          "y": 304,
+          "w": 292,
+          "h": 76,
+          "size": 28,
+          "color": "333333",
+          "text": "median time to a first report"
+        },
+        {
+          "type": "roundRect",
+          "name": "card 3",
+          "x": 800,
+          "y": 144,
+          "w": 340,
+          "h": 280,
+          "radius": 12,
+          "fill": "F4F4F4"
+        },
+        {
+          "type": "text",
+          "name": "number 3",
+          "role": "kpi",
+          "x": 824,
+          "y": 184,
+          "w": 292,
+          "h": 104,
+          "size": 92,
+          "bold": true,
+          "color": "111111",
+          "text": "92%"
+        },
+        {
+          "type": "text",
+          "name": "label 3",
+          "role": "body-dense",
+          "x": 824,
+          "y": 304,
+          "w": 292,
+          "h": 76,
+          "size": 28,
+          "color": "333333",
+          "text": "finish setup in one sitting"
+        },
+        {
+          "type": "text",
+          "name": "so what",
+          "role": "body",
+          "x": 60,
+          "y": 468,
+          "w": 1080,
+          "h": 60,
+          "size": 36,
+          "color": "111111",
+          "text": "Next: move the remaining sign-ups to the new onboarding flow."
+        },
+        {
+          "type": "line",
+          "name": "footer rule",
+          "x1": 60,
+          "y1": 600,
+          "x2": 1140,
+          "y2": 600,
+          "color": "BFBFBF",
+          "width": 1
+        },
+        {
+          "type": "text",
+          "name": "source",
+          "role": "caption",
+          "x": 60,
+          "y": 612,
+          "w": 1080,
+          "h": 26,
+          "size": 19,
+          "color": "595959",
+          "text": "Source: support desk, accounts opened January to March 2026, first 30 days."
+        }
+      ]
+    },
+    {
+      "background": "FFFFFF",
+      "elements": [
+        {
+          "type": "rect",
+          "name": "top bar",
+          "x": 0,
+          "y": 0,
+          "w": 1200,
+          "h": 10,
+          "fill": "D94E1F",
+          "bleed": true
+        },
+        {
+          "type": "text",
+          "name": "title",
+          "role": "title",
+          "x": 60,
+          "y": 48,
+          "w": 1080,
+          "h": 60,
+          "size": 46,
+          "bold": true,
+          "color": "111111",
+          "text": "Tickets fell on every plan, most on Starter"
+        },
+        {
+          "type": "text",
+          "name": "table caption",
+          "role": "label",
+          "x": 60,
+          "y": 124,
+          "w": 1080,
+          "h": 32,
+          "size": 24,
+          "color": "595959",
+          "text": "Tickets per new account in the first 30 days"
+        },
+        {
+          "type": "table",
+          "name": "by plan",
+          "x": 60,
+          "y": 166,
+          "colWidths": [
+            420,
+            220,
+            220,
+            220
+          ],
+          "rowHeight": 60,
+          "size": 30,
+          "color": "111111",
+          "rows": [
+            [
+              "Plan",
+              {
+                "text": "Before",
+                "align": "right"
+              },
+              {
+                "text": "After",
+                "align": "right"
+              },
+              {
+                "text": "Change",
+                "align": "right"
+              }
+            ],
+            [
+              "Starter",
+              {
+                "text": "1.9",
+                "align": "right"
+              },
+              {
+                "text": "1.1",
+                "align": "right"
+              },
+              {
+                "text": "-42%",
+                "align": "right",
+                "color": "D94E1F",
+                "bold": true
+              }
+            ],
+            [
+              "Team",
+              {
+                "text": "2.6",
+                "align": "right"
+              },
+              {
+                "text": "1.7",
+                "align": "right"
+              },
+              {
+                "text": "-35%",
+                "align": "right"
+              }
+            ],
+            [
+              "Business",
+              {
+                "text": "3.4",
+                "align": "right"
+              },
+              {
+                "text": "2.2",
+                "align": "right"
+              },
+              {
+                "text": "-35%",
+                "align": "right"
+              }
+            ],
+            [
+              {
+                "text": "All new accounts",
+                "bold": true
+              },
+              {
+                "text": "2.6",
+                "align": "right",
+                "bold": true
+              },
+              {
+                "text": "1.6",
+                "align": "right",
+                "bold": true
+              },
+              {
+                "text": "-38%",
+                "align": "right",
+                "bold": true
+              }
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "name": "so what",
+          "role": "body",
+          "x": 60,
+          "y": 496,
+          "w": 1080,
+          "h": 60,
+          "size": 34,
+          "color": "111111",
+          "text": "Guided setup works on every plan: make it the default."
+        },
+        {
+          "type": "line",
+          "name": "footer rule",
+          "x1": 60,
+          "y1": 600,
+          "x2": 1140,
+          "y2": 600,
+          "color": "BFBFBF",
+          "width": 1
+        },
+        {
+          "type": "text",
+          "name": "source",
+          "role": "caption",
+          "x": 60,
+          "y": 612,
+          "w": 1080,
+          "h": 26,
+          "size": 19,
+          "color": "595959",
+          "text": "Source: support desk, accounts opened January to March 2026, first 30 days."
+        }
+      ]
+    }
+  ]
+}
