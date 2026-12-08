@@ -109,7 +109,7 @@ A dry run or a check exits 0 when every skill would load, 4 (partial) when some 
 
 ```
 gskills follow <source> [--ref <ref>] [--path <folder>] [--auth gh] [--only <skill>] [--skip <skill>]
-                        [--replace <skill>] [--as <name>] [--harness claude-code,codex] [--json]
+                        [--replace <skill>] [--as <name>] [--harness claude-code,codex,hermes] [--json]
 gskills follow <source> ... --confirm <digest>
 ```
 
