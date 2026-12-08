@@ -721,6 +721,18 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
       yours_mode_sha256: parsedDigest.yours_digest,
       theirs_sha256: parsedDigest.tree_digest,
     }));
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue.push({
+        item_id: 'merge_clash:' + skillName,
+        skill: skillName,
+        kind: 'merge_clash',
+        human_only: false,
+        sync_id: fakeSyncId,
+        theirs_sha256: parsedDigest.tree_digest,
+        attempts: 0,
+      });
+      return s;
+    });
     // Edit ONLY the secondary workspace copy (canonical paths.skills/<skill> stays untouched!).
     fs.appendFileSync(path.join(secDir, 'SKILL.md'), '\nSecondary workspace local edit.\n');
     const secDrift = gskillsJson(['sync', 'apply', fakeSyncId, '--skill', skillName], env);
@@ -906,6 +918,47 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(freshSyncState.config.origin).toBeNull();
     expect(freshSyncState.rollback_hold).toBeNull();
     expect(freshSyncState.pending_queue).toEqual([]);
+
+    // 13. syncVerifyCommand clears resolved clean_merge_waiting items when mine no longer reports pending_merge.
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue.push({
+        item_id: 'clean_merge_waiting:' + installedSkillName,
+        skill: installedSkillName,
+        kind: 'clean_merge_waiting',
+        human_only: false,
+        sync_id: 'sync-clean-wait',
+        attempts: 0,
+      });
+      return s;
+    });
+    const verClean = gskillsJson(['sync', '--verify'], env);
+    expect(verClean.status, verClean.out).toBe(0);
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting')).toBe(false);
+
+    // 14. sync --check on stable enforces --expect-commit and --expect-manifest mismatches.
+    const stableBadCommit = gskillsJson(['sync', '--check', '--channel', 'stable', '--expect-commit', v1.commit], env);
+    expect(stableBadCommit.status, stableBadCommit.out).toBe(1);
+    expect(stableBadCommit.err.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
+    const stableBadManifest = gskillsJson(['sync', '--check', '--channel', 'stable', '--expect-manifest', 'b'.repeat(64)], env);
+    expect(stableBadManifest.status, stableBadManifest.out).toBe(1);
+    expect(stableBadManifest.err.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
+
+    // 15. Symlinked --dir in sync submit is rejected with GSKILLS_USAGE, and sync apply refuses superseded evidence without an active queue entry (exit 7).
+    const symTarget = path.join(root, 'real-cand');
+    const symLink = path.join(root, 'sym-cand');
+    fs.cpSync(path.join(paths.skills, installedSkillName), symTarget, { recursive: true });
+    fs.symlinkSync(symTarget, symLink);
+    const evOnlyId = 'sync-sym-test';
+    const evOnlyDir = path.join(sp.evidenceDir, evOnlyId, installedSkillName);
+    fs.mkdirSync(evOnlyDir, { recursive: true });
+    fs.writeFileSync(path.join(evOnlyDir, 'evidence.json'), JSON.stringify({ schema_version: 1, skill: installedSkillName }));
+    const subSym = gskillsJson(['sync', 'submit', evOnlyId, '--skill', installedSkillName, '--dir', symLink], env);
+    expect(subSym.status, subSym.out).toBe(2);
+    expect(subSym.err.code).toBe('GSKILLS_USAGE');
+
+    const applyNoQueue = gskillsJson(['sync', 'apply', evOnlyId, '--skill', installedSkillName], env);
+    expect(applyNoQueue.status, applyNoQueue.out).toBe(7);
+    expect(applyNoQueue.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
   });
 
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
