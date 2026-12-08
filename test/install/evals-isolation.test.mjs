@@ -420,5 +420,44 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
     expect(localRes.status).toBe(1);
     expect(jsonError(localRes)).toMatchObject({ code: 'GSKILLS_RELEASE_INCOMPATIBLE', context: { expected: 4, actual: 5 } });
     expect(fs.existsSync(home(env))).toBe(false);
+
+    for (const missingField of ['schema_version', 'installer_min']) {
+      const partial = { ...JSON.parse(v4.text) };
+      delete partial[missingField];
+      const partialDir = makeSource(root, 'skills-v1', { name: 'missing-' + missingField });
+      fs.writeFileSync(path.join(partialDir, MANIFEST_NAME), manifestText(partial));
+      const res = install(partialDir, ['--yes', '--harness', 'codex', '--json'], env);
+      expect(res.status).toBe(1);
+      expect(jsonError(res).code).toBe('GSKILLS_RELEASE_INCOMPATIBLE');
+    }
+  });
+
+  test('symlinked repo skills/<slug>/evals is excluded consistently by copy filters (with or without dereference) and hashTree', () => {
+    const root = testDir('evals-symlink-consistency');
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'nope\n');
+    const skillsRoot = path.join(root, 'skills');
+    const skillDir = path.join(skillsRoot, 'demo');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: demo\n---\n# Demo\n');
+    fs.symlinkSync(outside, path.join(skillDir, 'evals'));
+
+    const destDeref = path.join(root, 'dest-deref');
+    fs.cpSync(skillDir, destDeref, { recursive: true, dereference: true, filter: repoSkillCopyFilter(skillDir) });
+    expect(fs.existsSync(path.join(destDeref, 'evals'))).toBe(false);
+    expect(treeDigest(hashTree(skillDir, { excludeTopDirs: EXCLUDED_REPO_SKILL_DIRS }))).toBe(treeDigest(hashTree(destDeref)));
+
+    const destRuntime = path.join(root, 'dest-runtime');
+    fs.cpSync(skillsRoot, destRuntime, { recursive: true, filter: repoSkillsTreeCopyFilter(skillsRoot) });
+    expect(fs.lstatSync(path.join(destRuntime, 'demo', 'evals'), { throwIfNoEntry: false })).toBeUndefined();
+
+    const fileSkill = path.join(skillsRoot, 'regular');
+    fs.mkdirSync(fileSkill, { recursive: true });
+    fs.writeFileSync(path.join(fileSkill, 'SKILL.md'), '---\nname: regular\n---\n');
+    fs.writeFileSync(path.join(fileSkill, 'evals'), 'plain file\n');
+    const destRegular = path.join(root, 'dest-regular');
+    fs.cpSync(fileSkill, destRegular, { recursive: true, filter: repoSkillCopyFilter(fileSkill) });
+    expect(fs.readFileSync(path.join(destRegular, 'evals'), 'utf8')).toBe('plain file\n');
   });
 });

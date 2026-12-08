@@ -82,12 +82,18 @@ describe("eval-and-research-hygiene rule", () => {
     const findings = run({
       "skills/demo/SKILL.md": skill("demo", "", "# Demo\n\nSee [checks](evals/precheck.mjs?token=" + secretQuery + ") and run `./evals/tasks/t01.json` or `skills/demo/evals/manifest.json`.\n"),
       "skills/demo/scripts/run.mjs": "import cfg from '../evals/manifest.json' with { type: 'json' };\nconsole.log(cfg);\n",
+      "skills/demo/scripts/joined.mjs": "import { join } from 'node:path';\nconst p = join(import.meta.dirname, '..', 'evals', 'manifest.json');\nconsole.log(p);\n",
+      "skills/demo/scripts/run.sh": "#!/bin/sh\ncat ../evals/manifest.json\n",
+      "skills/demo/scripts/huge.mjs": "// " + "x".repeat(2_100_000) + "\nimport cfg from '../evals/manifest.json' with { type: 'json' };\nconsole.log(cfg);\n",
       "sets.json": JSON.stringify({ sets: { default: { description: "Base", skills: ["demo", "evals"] } } }) + "\n",
     }, RULE);
     const msgs = findings.map((f) => f.message);
     expect(msgs.some((m) => m.includes(CODE_EVAL_REF_LEAK) && m.includes("skills/demo/evals/precheck.mjs"))).toBe(true);
     expect(msgs.some((m) => m.includes(secretQuery))).toBe(false);
-    expect(msgs.some((m) => m.includes(CODE_EVAL_REF_LEAK) && m.includes("installed skill script imports"))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/demo/scripts/run.mjs" && f.message.includes(CODE_EVAL_REF_LEAK))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/demo/scripts/joined.mjs" && f.message.includes(CODE_EVAL_REF_LEAK))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/demo/scripts/run.sh" && f.message.includes(CODE_EVAL_REF_LEAK))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/demo/scripts/huge.mjs" && f.message.includes(CODE_EVAL_REF_LEAK))).toBe(true);
     expect(msgs.some((m) => m.includes(CODE_EVAL_REF_LEAK) && m.includes("evals/ entry"))).toBe(true);
   });
 
@@ -140,6 +146,9 @@ describe("eval-and-research-hygiene rule", () => {
     symlinkSync(join(root, "outside", "target.txt"), join(root, "skills/nestedlink/evals/precheck.mjs"));
     symlinkSync(join(root, "outside", "target.txt"), join(root, "skills/nestedlink/RESEARCH.md"));
     writeFileSync(join(root, "skills/nestedlink/evals/manifest.json"), Buffer.from("{\x00}\n" + signedUrl + "\n"));
+    const fakePem = seed("-----BEGIN ", "RSA ", "PRIVATE KEY-----");
+    writeFileSync(join(root, "skills/nestedlink/evals/fixtures/utf16-url.csv"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("url\n" + signedUrl + "\n", "utf16le")]));
+    writeFileSync(join(root, "skills/nestedlink/evals/fixtures/utf16-key.txt"), Buffer.from(fakePem + "\n", "utf16le"));
 
     const findings = check(root, { only: [RULE] }).findings;
     const has = (code) => findings.some((f) => f.message.includes(code));
@@ -153,6 +162,8 @@ describe("eval-and-research-hygiene rule", () => {
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/manifest.json" && f.message.includes(CODE_EVAL_SCHEMA))).toBe(true);
     expect(findings.some((f) => f.path === "skills/demo/evals/fixtures/oversized.txt" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/manifest.json" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/nestedlink/evals/fixtures/utf16-url.csv" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/nestedlink/evals/fixtures/utf16-key.txt" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
     expect(findings.every((f) => !f.message.includes(secretInBadJson))).toBe(true);
     expect(findings.every((f) => !f.message.includes("tail1234"))).toBe(true);
     const hygieneMsgs = findings.filter((f) => f.message.includes(CODE_EVAL_HYGIENE)).map((f) => f.message);
@@ -160,9 +171,11 @@ describe("eval-and-research-hygiene rule", () => {
   });
 
   test("enforces the offline dual-mode contract on skills/<slug>/evals/precheck.mjs", () => {
+    const secretSpecTok = seed("signed_import_tok_", "9876543210");
     const badPrecheck = [
       "import https from 'node:https';",
-      "import axios from 'axios';",
+      "import dns from 'node:dns/promises';",
+      "import remote from 'https://example.com/lib.mjs?token=" + secretSpecTok + "';",
       "import { spawnSync } from 'node:child_process';",
       "const key = process.env." + seed("OPENAI_", "API_KEY") + ";",
       "await fetch('https://example.com');",
@@ -175,8 +188,10 @@ describe("eval-and-research-hygiene rule", () => {
       "skills/demo/evals/precheck.mjs": badPrecheck,
     }, RULE);
     const msgs = findings.filter((f) => f.message.includes(CODE_EVAL_PRECHECK)).map((f) => f.message);
-    expect(msgs.some((m) => m.includes("node:https"))).toBe(true);
-    expect(msgs.some((m) => m.includes("axios"))).toBe(true);
+    expect(msgs.some((m) => m.includes("(https)"))).toBe(true);
+    expect(msgs.some((m) => m.includes("(dns)"))).toBe(true);
+    expect(msgs.some((m) => m.includes("self-contained"))).toBe(true);
+    expect(findings.every((f) => !f.message.includes(secretSpecTok))).toBe(true);
     expect(msgs.some((m) => m.includes("network APIs"))).toBe(true);
     expect(msgs.some((m) => m.includes("curl or wget"))).toBe(true);
     expect(msgs.some((m) => m.includes("paid model/search API keys"))).toBe(true);
@@ -184,22 +199,45 @@ describe("eval-and-research-hygiene rule", () => {
     expect(msgs.some((m) => m.includes("dual-mode offline contract"))).toBe(true);
     expect(msgs.some((m) => m.includes("JSON.stringify"))).toBe(true);
 
+    const cleanRel = run({
+      "skills/okrel/SKILL.md": skill("okrel"),
+      "skills/okrel/evals/weights.json": "{\"w\":1}\n",
+      "skills/okrel/evals/cjs-helper.cjs": "const w = require('./weights');\nmodule.exports = w;\n",
+      "skills/okrel/evals/cycle-a.mjs": "import { b } from './cycle-b.mjs';\nexport const a = b;\n",
+      "skills/okrel/evals/cycle-b.mjs": "import { a } from './cycle-a.mjs';\nexport const b = a;\n",
+      "skills/okrel/evals/precheck.mjs": [
+        "import { a } from './cycle-a.mjs';",
+        "const mod = await import( './cjs-helper.cjs' );",
+        "const mode = process.argv[2] === 'static' ? 'static' : 'grade';",
+        "console.log(JSON.stringify({ mode, a, mod }));",
+        "",
+      ].join("\n"),
+    }, RULE);
+    expect(cleanRel).toEqual([]);
+
     const syntaxAndHelper = run({
+      "tools/unhashed-scorer.mjs": "export const score = 1;\n",
       "skills/demo/SKILL.md": skill("demo"),
       "skills/demo/evals/helper.mjs": "import https from 'node:https';\nexport function ping() { return fetch('https://example.com'); }\n",
       "skills/demo/evals/precheck.mjs": [
         "import { ping } from './helper.mjs';",
+        "import { score } from '../../../tools/unhashed-scorer.mjs';",
+        "import missing from './missing.mjs';",
+        "import escaped from '../../../../outside.mjs';",
         "const dyn = 'node:http';",
         "await import(dyn);",
         "const mode = 'static'; const other = 'grade';",
-        "console.log(JSON.stringify({ mode, other, ping }));",
+        "console.log(JSON.stringify({ mode, other, ping, score, missing, escaped }));",
         "",
       ].join("\n"),
       "skills/broken/SKILL.md": skill("broken"),
       "skills/broken/evals/precheck.mjs": "const s = 'unterminated\n'; const m = 'static' + 'grade'; JSON.stringify(m);\n",
     }, RULE);
-    expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/helper.mjs" && f.message.includes("node:https"))).toBe(true);
+    expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/helper.mjs" && f.message.includes("(https)"))).toBe(true);
     expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/helper.mjs" && f.message.includes("network APIs"))).toBe(true);
+    expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/precheck.mjs" && f.message.includes("evaluated_digest hashed roots"))).toBe(true);
+    expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/precheck.mjs" && f.message.includes("target not found"))).toBe(true);
+    expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/precheck.mjs" && f.message.includes("escapes repository root"))).toBe(true);
     expect(syntaxAndHelper.some((f) => f.path === "skills/demo/evals/precheck.mjs" && f.message.includes("static string specifiers"))).toBe(true);
     expect(syntaxAndHelper.some((f) => f.path === "skills/broken/evals/precheck.mjs" && f.message.includes("syntax check"))).toBe(true);
   });
