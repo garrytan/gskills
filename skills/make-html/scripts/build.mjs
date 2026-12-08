@@ -16,10 +16,10 @@ export function wrapPage(title, body, css) {
 }
 
 const SENSITIVE_QUERY_KEYS = new Set([
-  "access_token", "refresh_token", "id_token", "auth_token", "session_token", "bearer_token", "api_token",
-  "token", "secret", "client_secret", "api_key", "apikey", "sig", "signature", "password", "passwd", "pwd",
-  "x_amz_signature", "x_amz_credential", "x_amz_security_token",
-  "x_goog_signature", "x_goog_credential", "x_goog_security_token",
+  "accesstoken", "refreshtoken", "idtoken", "authtoken", "sessiontoken", "bearertoken", "apitoken",
+  "token", "secret", "clientsecret", "apikey", "sig", "signature", "password", "passwd", "pwd",
+  "xamzsignature", "xamzcredential", "xamzsecuritytoken",
+  "xgoogsignature", "xgoogcredential", "xgoogsecuritytoken",
 ]);
 
 function carriesQuerySecret(tail) {
@@ -28,7 +28,7 @@ function carriesQuerySecret(tail) {
   for (const part of tail.slice(idx + 1).split(/[&?#]/)) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim().toLowerCase().replace(/-/g, "_");
+    const key = part.slice(0, eq).trim().toLowerCase().replace(/[_-]/g, "");
     const val = part.slice(eq + 1).trim();
     if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
   }

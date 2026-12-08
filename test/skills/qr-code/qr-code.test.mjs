@@ -188,6 +188,10 @@ describe("qr-code licence notice", () => {
     expect(() => parseArgs(["https://example.com/r?access_token=abc123"])).toThrow(/secret token/);
     expect(() => parseArgs(["https://example.com/r?X-Amz-Signature=deadbeef"])).toThrow(/secret token/);
     expect(() => parseArgs(["https://example.com/r#token=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?accessToken=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?clientSecret=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?idToken=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?sig=deadbeef"])).toThrow(/secret token/);
     expect(parseArgs(["https://example.com/r?page=1&sort=asc"]).data).toBe("https://example.com/r?page=1&sort=asc");
   });
 });

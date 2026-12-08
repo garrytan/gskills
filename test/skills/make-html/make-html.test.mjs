@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildHtml, hasLoginUrl, prepareMarkdown, wrapPage } from "../../../skills/make-html/scripts/build.mjs";
 import { checkHtml } from "../../../skills/make-html/scripts/check.mjs";
 
@@ -190,14 +192,33 @@ describe("make-html: an opening block of labels", () => {
     expect(errs).toContain("legacy background");
     expect(errs).toContain("external script");
     expect(errs).toContain("external network request");
-    const svgBad = wrapPage("T", '<svg><rect fill="url(https://evil.example/p.svg#g)" filter="url(https://evil.example/f.svg#x)"/></svg>', "@media print {}");
+    const svgBad = wrapPage("T", '<svg><rect fill="url(https://evil.example/p.svg#g)" filter="url(https://evil.example/f.svg#x)"/><rect fill=url(https://evil.example/u.svg#a) mask="url(https://evil.example/m.svg#m)" clip-path="url(https://evil.example/c.svg#c)" marker-end="url(https://evil.example/k.svg#k)"/></svg>', "@media print {}");
     const svgErrs = checkHtml(svgBad).errors.map((e) => e.message).join("\n");
     expect(svgErrs).toContain("https://evil.example/p.svg#g");
     expect(svgErrs).toContain("https://evil.example/f.svg#x");
+    expect(svgErrs).toContain("https://evil.example/u.svg#a");
+    expect(svgErrs).toContain("https://evil.example/m.svg#m");
+    expect(svgErrs).toContain("https://evil.example/c.svg#c");
+    expect(svgErrs).toContain("https://evil.example/k.svg#k");
     const pw = ["p", "w"].join("");
     expect(hasLoginUrl("```\ngit clone https://deploy:" + pw + "@git.example.com/repo\n```")).toBe(true);
     expect(hasLoginUrl("https://files.example.com/r.pdf?X-Amz-Signature=abc123&access_token=zzz")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?accessToken=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?clientSecret=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?sessionToken=abc")).toBe(true);
     expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
     expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
+
+    const checkScript = fileURLToPath(new URL("../../../skills/make-html/scripts/check.mjs", import.meta.url));
+    const cliDir = mkdtempSync(join(tmpdir(), "mh-cli-"));
+    const badPath = join(cliDir, "bad.html");
+    const warnPath = join(cliDir, "warn.html");
+    const okPath = join(cliDir, "ok.html");
+    writeFileSync(badPath, wrapPage("T", '<img src="https://evil.example/a.png">', "@media print {}"));
+    writeFileSync(warnPath, wrapPage("T", "<p>TODO</p>", ""));
+    writeFileSync(okPath, wrapPage("T", "<p>Clean page</p>", "@media print {}"));
+    expect(spawnSync("node", [checkScript, badPath]).status).toBe(3);
+    expect(spawnSync("node", [checkScript, warnPath]).status).toBe(0);
+    expect(spawnSync("node", [checkScript, okPath]).status).toBe(0);
   });
 });
