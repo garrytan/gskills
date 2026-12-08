@@ -480,6 +480,7 @@ describe('Uninstall, rollback, hooks, and Hermes hook allowlist mtime integratio
     const binFilePaths = gskillsPaths(binFileEnv);
     fs.writeFileSync(path.join(binFileHome, 'bin'), 'user file\n');
     expect(syncLauncherKind(binFilePaths)).toBe('missing');
+    expect(writeRollbackStubLauncher(binFilePaths, { backend: 'cron' }, binFileEnv)).toBe(false);
     expect(removeSchedule(binFilePaths, null, binFileEnv, { platform: 'linux', runner: fakeRunner }).ok).toBe(true);
     expect(fs.readFileSync(path.join(binFileHome, 'bin'), 'utf8')).toBe('user file\n');
 
