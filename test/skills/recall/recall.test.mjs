@@ -177,3 +177,58 @@ test("review fix: masks plain *_KEY, *_AUTH, SECRET_* and camelCase key assignme
   }
   expect(mask("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice")).toBe("row_key=abc123; cache_key=xyz999; primary_key=id_1; author=alice");
 });
+
+test("review fix: masks credential assignments nested inside benign quoted command and config fields", () => {
+  const pw = ["opaque", "value123"].join("");
+  const key = ["mysecret", "9876"].join("");
+  const tok = ["opaque", "tok456"].join("");
+  const dbAssign = ["DB_PASS", "WORD="].join("") + pw;
+  const apiAssign = ["API_", "KEY="].join("") + '"' + key + '"';
+  const tokAssign = ["tok", "en="].join("") + tok;
+
+  const cmdOut = mask('command: "' + dbAssign + '"');
+  expect(cmdOut).toBe('command: "' + ["DB_PASS", "WORD=[hidden]"].join("") + '"');
+  expect(cmdOut).not.toContain(pw);
+
+  const cfgOut = mask("config: '" + apiAssign + " " + dbAssign + "'");
+  expect(cfgOut).not.toContain(key);
+  expect(cfgOut).not.toContain(pw);
+  expect(cfgOut).toContain('"[hidden]"');
+
+  const escOut = mask('command: "' + ["DB_PASS", "WORD="].join("") + '\\"' + pw + '\\""');
+  expect(escOut).not.toContain(pw);
+  expect(escOut).toContain('\\"[hidden]\\"');
+
+  const dblEscOut = mask('command: "' + ["DB_PASS", "WORD="].join("") + '\\"pre\\\\\\"' + pw + '\\""');
+  expect(dblEscOut).not.toContain(pw);
+  expect(dblEscOut).toContain('\\"[hidden]\\"');
+
+  const benignWrap = mask('author: "' + tokAssign + '"');
+  expect(benignWrap).not.toContain(tok);
+  expect(benignWrap).toContain("[hidden]");
+
+  const urlWrap = mask('url: "https://example.com?' + ["api_", "key="].join("") + key + '"');
+  expect(urlWrap).not.toContain(key);
+  expect(urlWrap).toContain("[hidden]");
+
+  expect(mask('command: "echo hello; max_tokens=2000; cache_key=v2"')).toBe('command: "echo hello; max_tokens=2000; cache_key=v2"');
+
+  const root = mkdtempSync(join(tmpdir(), "rec-quoted-"));
+  const file = join(root, "sess.jsonl");
+  writeFileSync(file, JSON.stringify({
+    type: "user",
+    timestamp: "2026-11-20T10:00:00Z",
+    message: { role: "user", content: 'deploymarker command: "' + dbAssign + '"' },
+  }) + "\n");
+  const roots = [{ harness: "custom", dir: root }];
+  const found = search(["deploymarker"], { roots });
+  expect(found.hits.length).toBe(1);
+  expect(found.hits[0].snippet).not.toContain(pw);
+  expect(found.hits[0].snippet).toContain("[hidden]");
+  const shown = show(file, 1, { roots });
+  expect(shown[0].text).not.toContain(pw);
+  expect(shown[0].text).toContain("[hidden]");
+  const promptRows = prompts(file, { roots });
+  expect(promptRows[0].text).not.toContain(pw);
+  expect(promptRows[0].text).toContain("[hidden]");
+});

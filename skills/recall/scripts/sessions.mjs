@@ -17,7 +17,8 @@ const CLI_CONFIG_SECRET = /(\bconfigure\s+set\s+(?:aws_secret_access_key|aws_ses
 const CLI_HEADER_SECRET = /((?:^|\s)(?:-H|--header)\s+["'](?:authorization|x-api-key|api-key|x-auth-token|cookie)\s*:\s*)([^"'\n]+)(["'])/gi;
 const BENIGN_KEY = /^(?:author|authority|max[_-]?tokens|min[_-]?tokens|total[_-]?tokens|prompt[_-]?tokens|completion[_-]?tokens|input[_-]?tokens|output[_-]?tokens|token[_-]?count|token[_-]?limit|tokenizer|cache[_-]?key|primary[_-]?key|foreign[_-]?key|sort[_-]?key|partition[_-]?key|sharding[_-]?key|hot[_-]?key|row[_-]?key|s3[_-]?key|object[_-]?key|routing[_-]?key|lookup[_-]?key|idempotency[_-]?key|keyboard|monkey|turkey|donkey|jockey|pwd|cwd|keyframe|keynote|keyword|keywords|keystone)$/i;
 const SENSITIVE_KEY = /(?:key|token|secret|passw(?:or)?d|passwd|passphrase|credential|auth|cookie|session[_-]?id|(?:^|[_.-])(?:sid|pat|pass)(?:$|[_.-]))/i;
-const ASSIGNED = /\b([A-Za-z_][A-Za-z0-9_.-]*)(['"]?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;}]{4,})/g;
+const ASSIGNED_KEY = /\b([A-Za-z_][A-Za-z0-9_.-]*)((?:\\?['"])?\s*[:=]\s*)/g;
+const ASSIGNED_VAL = /\\"(?:\\\\\\"|\\\\|\\[^"\\\n]|[^"\\\n])*\\"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s"',;}]{4,}/y;
 const SYSTEM_TAG = /^<(?:system-reminder|local-command|command-name|command-message|task-notification|teammate-message|environment_context|permissions|INSTRUCTIONS)\b/i;
 const VALID_ROLES = new Set(["user", "assistant", "tool"]);
 
@@ -27,8 +28,32 @@ function isSecretKeyName(name) {
   return SENSITIVE_KEY.test(norm);
 }
 
+function maskAssigned(text) {
+  ASSIGNED_KEY.lastIndex = 0;
+  let out = "";
+  let cursor = 0;
+  let m;
+  while ((m = ASSIGNED_KEY.exec(text)) !== null) {
+    if (!isSecretKeyName(m[1])) continue;
+    const valStart = ASSIGNED_KEY.lastIndex;
+    ASSIGNED_VAL.lastIndex = valStart;
+    const vm = ASSIGNED_VAL.exec(text);
+    if (!vm) continue;
+    const value = vm[0];
+    const replacement = value.startsWith('\\"')
+      ? '\\"[hidden]\\"'
+      : /^["']/.test(value)
+        ? value[0] + "[hidden]" + value[0]
+        : "[hidden]";
+    out += text.slice(cursor, valStart) + replacement;
+    cursor = valStart + value.length;
+    ASSIGNED_KEY.lastIndex = cursor;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+
 function maskLeaf(text) {
-  return String(text)
+  const masked = String(text)
     .replace(PRIVATE_KEY, "[private key hidden]")
     .replace(URL_LOGIN, "$1[login hidden]@")
     .replace(CLI_HEADER_SECRET, "$1[hidden]$3")
@@ -36,9 +61,8 @@ function maskLeaf(text) {
     .replace(CLI_CONFIG_SECRET, "$1[hidden]")
     .replace(CLI_SHORT_PASS, "$1[hidden]")
     .replace(BEARER, "$1 [hidden]")
-    .replace(CLI_FLAG_SECRET, (all, flag, sp, value) => flag + sp + (/^["']/.test(value) ? value[0] + "[hidden]" + value[0] : "[hidden]"))
-    .replace(ASSIGNED, (all, name, sepStr, value) => (isSecretKeyName(name) ? name + sepStr + (/^["']/.test(value) ? value[0] + "[hidden]" + value[0] : "[hidden]") : all))
-    .replace(SECRET, (m) => m.slice(0, 4) + "…[hidden]");
+    .replace(CLI_FLAG_SECRET, (all, flag, sp, value) => flag + sp + (/^["']/.test(value) ? value[0] + "[hidden]" + value[0] : "[hidden]"));
+  return maskAssigned(masked).replace(SECRET, (m) => m.slice(0, 4) + "…[hidden]");
 }
 
 function maskJsonNode(node) {
