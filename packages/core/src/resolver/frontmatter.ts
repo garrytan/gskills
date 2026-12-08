@@ -225,8 +225,11 @@ export function parseSkillDoc(input: string): SkillDoc {
       fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
     } catch (err) {
       fm = null;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (err instanceof YamlLimitError || /duplicated mapping key/i.test(msg)) fmRejectedByLimit = true;
+      const reason =
+        err && typeof err === 'object' && typeof (err as { reason?: unknown }).reason === 'string'
+          ? (err as { reason: string }).reason
+          : '';
+      if (err instanceof YamlLimitError || /duplicated mapping key/i.test(reason)) fmRejectedByLimit = true;
     }
   }
   const bodyText = m ? text.slice(m[0].length) : text;

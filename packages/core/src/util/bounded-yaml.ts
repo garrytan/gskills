@@ -74,11 +74,13 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
 
   let anchorRejected: YamlMark | null = null;
   let value: unknown;
+  const jsYamlMaxDepth = Number.isFinite(maxDepth) ? Math.max(maxDepth + 1, 100) : 512;
   try {
-    value = load(text, {
+    const loadOpts = {
       schema: opts.schema,
       json: opts.json,
-      listener(_eventType, state) {
+      maxDepth: jsYamlMaxDepth,
+      listener(_eventType: unknown, state: State) {
         if (!rejectAliases || anchorRejected) return;
         const anchors = (state as StateWithAnchors).anchorMap;
         if (anchors && Object.keys(anchors).length > 0) {
@@ -89,14 +91,20 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
           throw new YamlAliasBoundError(anchorRejected);
         }
       },
-    });
+    };
+    value = load(text, loadOpts as Parameters<typeof load>[1]);
   } catch (err) {
     if (err instanceof YamlLimitError) throw err;
-    const msg = err instanceof Error ? err.message : String(err);
-    if (err instanceof RangeError || /nesting exceeded maxDepth|maximum call stack|stack size exceeded|call stack/i.test(msg)) {
+    const reason =
+      err && typeof err === 'object' && typeof (err as { reason?: unknown }).reason === 'string'
+        ? (err as { reason: string }).reason
+        : '';
+    const depthDiag = reason || (err instanceof RangeError ? err.message : '');
+    if (err instanceof RangeError || /nesting exceeded maxDepth|maximum call stack|stack size exceeded/i.test(depthDiag)) {
+      const limitLabel = Number.isFinite(maxDepth) ? maxDepth : jsYamlMaxDepth;
       throw new YamlLimitError(
         'yaml_depth_limit',
-        `YAML nesting depth exceeds the maximum of ${maxDepth}`,
+        `YAML nesting depth exceeds the maximum of ${limitLabel}`,
         { line: 0, column: 0 },
       );
     }

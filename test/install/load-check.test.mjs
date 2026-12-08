@@ -54,12 +54,15 @@ describe('what Claude Code would run', () => {
 
 describe('frontmatter', () => {
   const refusedKeys = Object.entries(KEYS).filter(([k, d]) => d.claude === 'refused' && k !== 'allowed-tools').map(([k]) => k);
-  test('bundled: true with root skill dir still warns on explicit broken links', async () => {
-    const dir = testDir('bundled-root-broken-ref');
-    fs.writeFileSync(path.join(dir, 'SKILL.md'), FM() + 'See [missing](./missing.md).\n');
-    const res = await reviewFolder(dir, { bundled: true });
-    expect(res.skills[0].verdict).toBe('loads');
-    expect(res.skills[0].may_not_work.some((m) => m.target.endsWith('missing.md'))).toBe(true);
+  test('bundled: true with root skill dir still warns on explicit broken links', () => {
+    const rootMd = FM() + 'See [missing](./missing.md).\n';
+    const rootRes = checkSkill(
+      { name: 'demo', dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: rootMd.length }] },
+      { bytes: new Map([['SKILL.md', Buffer.from(rootMd)]]), bundled: true },
+    );
+    expect(rootRes.bundled).toBe(true);
+    expect(rootRes.verdict).toBe('loads');
+    expect(rootRes.may_not_work.some((m) => m.target.endsWith('missing.md'))).toBe(true);
   });
 
   test('bundled: true permits gskills pin-line and level while still refusing non-gskills keys and inline commands', async () => {

@@ -9,6 +9,7 @@ import {
   PROVIDER_SLUG_RE,
   aggregateReadiness,
   looksLikeSecret,
+  looksLikeSecretScope,
   parseCredentialRequirements,
   scrubCredentialCause,
 } from '@gskills/core/credentials';
@@ -525,11 +526,13 @@ test('strict validation never echoes unknown secret key, checks duplicate provid
     { strict: true },
   );
   assert.ok(dupGroup.problems.some((p) => p.includes('duplicate provider')));
-  const dupReport = await new EnvCredentialProvider({ env: { OPENAI_API_KEY: 'k1' } }).checkReadiness([
-    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
-    { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'llm', any_of_min: 2, env_fallback: 'OPENAI_API_KEY' },
-  ]);
-  assert.equal(dupReport.readiness, 'missing');
+  assert.equal(
+    aggregateReadiness([
+      { grant_id: 'openai:default', provider: 'openai', account: 'default', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, optional: false, via: 'direct', any_of_group: 'llm', any_of_min: 2, readiness: 'ready', location: 'local_env', checked_at: '2026-12-07T00:00:00.000Z' },
+      { grant_id: 'openai:alt', provider: 'openai', account: 'alt', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, optional: false, via: 'direct', any_of_group: 'llm', any_of_min: 2, readiness: 'ready', location: 'local_env', checked_at: '2026-12-07T00:00:00.000Z' },
+    ]),
+    'missing',
+  );
 
   // Direct JS caller passing raw secret in env_fallback or missing scopes throws CredentialError without echoing secret
   const envProv = new EnvCredentialProvider({ env: {} });
@@ -1393,4 +1396,168 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
 
   const safetyEnvAssign = assessSkillSafetyDiff('Safe baseline.', 'Safe baseline.\n' + ['EXA_API', '_KEY=live_exa_val_998877'].join(''));
   assert.equal(safetyEnvAssign.safe, false);
+});
+
+test('seal8 hardening: linear slash scrubbing, signed URLs, composite capability checks, duplicate grant IDs, scope normalization, group invariants, and bounded-yaml reason check', async () => {
+  // 1. Linear-time scrubCredentialCause on long slash runs
+  const t0 = Date.now();
+  scrubCredentialCause('/'.repeat(100_000) + '#');
+  scrubCredentialCause('a/'.repeat(50_000) + '#');
+  assert.ok(Date.now() - t0 < 500, 'scrubCredentialCause must stay linear on slash runs');
+
+  // 2. Signed URL query params, fragments, single-token URL creds, dot-delimited & whitespace-preceded secrets
+  const signedCause = 'fetch failed https://storage.example.com/obj?X-Amz-Signature=opaqueSig998877&X-Amz-Expires=300';
+  const scrubbedSigned = scrubCredentialCause(signedCause);
+  assert.equal(scrubbedSigned.includes('opaqueSig998877'), false, scrubbedSigned);
+  assert.ok(scrubbedSigned.includes('https://storage.example.com/obj?[REDACTED]'), scrubbedSigned);
+
+  const fragCause = 'redirect https://auth.example.com/cb#access_token=fragSecret998877';
+  assert.equal(scrubCredentialCause(fragCause).includes('fragSecret998877'), false);
+
+  const unprefixedTok = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0';
+  assert.equal(looksLikeSecret('default ' + unprefixedTok), true);
+  assert.equal(looksLikeSecretScope('search:read ' + unprefixedTok), true);
+  assert.equal(looksLikeSecret('https://' + unprefixedTok + '@github.com/org/repo'), true);
+  assert.equal(scrubCredentialCause('err https://' + unprefixedTok + '@github.com/org/repo').includes(unprefixedTok), false);
+  assert.equal(scrubCredentialCause('err v1.' + unprefixedTok + '.sig').includes(unprefixedTok), false);
+
+  // 3. CompositeCredentialProvider rejects child ready for wrong account / read-only / missing scopes / wrong kind / unattested metadata
+  const buggyChild = {
+    name: 'buggy-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'buggy-child',
+        authoritative: true,
+        readiness: 'ready',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        cause: 'signed https://vault.example.com/p?sig=syntheticOpaqueSignature123',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':personal',
+          provider: r.provider,
+          account: 'personal',
+          kind: r.kind,
+          scopes: ['gmail:readonly'],
+          mutating: false,
+          offline_capable: false,
+          optional: false,
+          via: r.via ?? 'gbrain_connector',
+          readiness: 'ready',
+          location: 'gateway',
+          checked_at: '2026-12-07T00:00:00.000Z',
+        })),
+      };
+    },
+  };
+  const compBuggy = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: {} }),
+    connectorProvider: buggyChild,
+  });
+  const wrongAcctRes = await compBuggy.checkReadiness(
+    [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { accountByProvider: { google: 'work' } },
+  );
+  assert.equal(wrongAcctRes.readiness, 'missing');
+  assert.equal(wrongAcctRes.items[0].readiness, 'missing');
+  assert.equal(wrongAcctRes.items[0].account, 'work');
+  assert.equal(wrongAcctRes.items[0].grant_id, 'google:work');
+  assert.equal(JSON.stringify(wrongAcctRes).includes('syntheticOpaqueSignature123'), false);
+
+  // Same account but read-only / missing scopes -> missing
+  const readOnlyRes = await compBuggy.checkReadiness(
+    [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { accountByProvider: { google: 'personal' } },
+  );
+  assert.equal(readOnlyRes.readiness, 'missing');
+  assert.equal(readOnlyRes.items[0].readiness, 'missing');
+
+  // 4. GBrainCliCredentialProvider: duplicate grant ID keeps highest grant_generation and never resurrects superseded ready gen 1
+  const supersededGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready', grant_generation: 1 },
+          { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'missing', grant_generation: 2 },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const supersededRes = await supersededGbrain.checkReadiness(
+    [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { accountByProvider: { google: 'work' } },
+  );
+  assert.equal(supersededRes.readiness, 'missing');
+  assert.equal(supersededRes.items[0].grant_generation, 2);
+
+  // Conflicting duplicate grant ID without distinct grant_generation fails closed as backend_unavailable
+  const conflictGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready', grant_generation: 2 },
+          { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'missing', grant_generation: 2 },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const conflictRes = await conflictGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(conflictRes.readiness, 'backend_unavailable');
+
+  // 5. Providers normalize ANSI/control characters in req.scopes consistently
+  const ansiReq = [
+    { provider: 'google', kind: 'oauth2', scopes: ['\u001b[31mgmail:readonly\u001b[0m'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ];
+  const envAnsi = await new EnvCredentialProvider({ env: {} }).checkReadiness(ansiReq);
+  assert.deepEqual(envAnsi.items[0].scopes, ['gmail:readonly']);
+  const gbrainAnsi = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:default', provider: 'google', account: 'default', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const gbrainAnsiRes = await gbrainAnsi.checkReadiness(ansiReq);
+  assert.equal(gbrainAnsiRes.readiness, 'ready');
+
+  // 6. validateRequirementsOrThrow enforces cross-entry any_of_group and gbrain_connector invariants
+  const envProv = new EnvCredentialProvider({ env: { OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'y' } });
+  await assert.rejects(
+    () => envProv.checkReadiness([
+      { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'g', any_of_min: 2, optional: false, env_fallback: 'OPENAI_API_KEY' },
+      { provider: 'anthropic', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'g', any_of_min: 2, optional: true, env_fallback: 'ANTHROPIC_API_KEY' },
+    ]),
+    (err) => err instanceof CredentialError && err.code === 'credential_invalid_requirement',
+  );
+  await assert.rejects(
+    () => envProv.checkReadiness([
+      { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'g', env_fallback: 'OPENAI_API_KEY' },
+      { provider: 'openai', kind: 'api_key', scopes: ['models:invoke'], mutating: false, offline_capable: false, any_of_group: 'g', env_fallback: 'OPENAI_API_KEY' },
+    ]),
+    (err) => err instanceof CredentialError && err.code === 'credential_invalid_requirement',
+  );
+  await assert.rejects(
+    () => envProv.checkReadiness([
+      { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: 'GOOGLE_TOKEN' },
+    ]),
+    (err) => err instanceof CredentialError && err.code === 'credential_invalid_requirement',
+  );
+
+  // 7. loadBoundedYaml inspects err.reason rather than YAML source snippets, and supports maxDepth > 100
+  assert.throws(
+    () => loadBoundedYaml('desc: "unterminated call stack'),
+    (err) => !(err instanceof YamlLimitError),
+  );
+  const syntaxCallStackDoc = parseSkillDoc('---\ndesc: "unterminated call stack\n---\nBody');
+  assert.equal(syntaxCallStackDoc.modelInvocable, true);
+  assert.ok(Array.isArray(loadBoundedYaml('['.repeat(105) + ']'.repeat(105), { maxDepth: 200 })));
 });

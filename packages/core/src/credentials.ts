@@ -130,8 +130,12 @@ const SECRET_PREFIX_RE = new RegExp(
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
-const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]*:[^/\s@]+@/i;
-const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]*:[^/\s@]+@/gi;
+const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/(?:[^/\s@:]*:[^/\s@]+|[^/\s@]{24,})@/i;
+const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@]+@/gi;
+const URL_QUERY_OR_FRAG_GLOBAL_RE =
+  /((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"()[\]{}<>?#]+)([?#])[^\s'"()[\]{}<>]+/gi;
+const URL_QUERY_SECRET_RE =
+  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"()[\]{}<>?]+\?(?:[^\s'"()[\]{}<>#]*&)?(?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|signature|sig|token|access_token|id_token|refresh_token|api_key|apikey|key|secret|auth|password|passwd|sas|se|sp|sv)=/i;
 const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const AUTH_HEADER_SCHEME_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'gi');
 const AUTH_HEADER_SCHEME_TEST_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'i');
@@ -155,7 +159,8 @@ const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
 const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
 const SAFE_CRED_SCOPE_RE =
   /^(?:token|key|secret|api_key|bearer):(?:read|readonly|write|list|get|create|update|delete|manage|rotate|revoke|invoke|admin|all|\*)$/;
-const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/_-]{34,}(?:={1,2})?)(?=$|[\s'"\])},;?&<>|.:!=])/g;
+const HIGH_ENTROPY_SPAN_RE = /[A-Za-z0-9+/_-]{34,}(?:={1,2})?/g;
+const MAX_SCRUB_INPUT_CHARS = 4096;
 const EMAIL_OR_GRANT_ID_RE =
   /^(?:[a-z][a-z0-9_-]{0,47}:)?(?:[A-Za-z0-9._-]{1,64}\/)?[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/;
 const NON_SPACE_CONTROL_RE =
@@ -208,7 +213,7 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
   if (!value) return false;
   const trimmed = value.trim();
   if (SECRET_PREFIX_RE.test(value)) return true;
-  if (value.includes('://') && URL_USERINFO_RE.test(value)) return true;
+  if (value.includes('://') && (URL_USERINFO_RE.test(value) || URL_QUERY_SECRET_RE.test(value))) return true;
   if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
   if (!(allowCredScopeSyntax && SAFE_CRED_SCOPE_RE.test(trimmed)) && INLINE_SECRET_KV_TEST_RE.test(value)) {
     return true;
@@ -228,9 +233,13 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
     return /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /[0-9]/.test(seg);
   };
   if (isHighEntropySegment(trimmed)) return true;
-  if (trimmed.length >= 40 && (trimmed.includes(':') || trimmed.includes('.'))) {
-    for (const seg of trimmed.split(/[:.]/)) {
-      if (isHighEntropySegment(seg)) return true;
+  if (trimmed.length >= 40) {
+    for (const token of trimmed.split(/\s+/)) {
+      if (token.length < 40 || EMAIL_OR_GRANT_ID_RE.test(token)) continue;
+      if (isHighEntropySegment(token)) return true;
+      for (const seg of token.split(/[()[\]{}<>"',;?/=@:.|]+/)) {
+        if (isHighEntropySegment(seg)) return true;
+      }
     }
   }
   return false;
@@ -261,8 +270,13 @@ export function scrubCredentialCause(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
-  const afterPem = cleaned.replace(PEM_BLOCK_RE, '[REDACTED]');
-  const afterUrl = afterPem.includes('://') ? afterPem.replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@') : afterPem;
+  const afterPem = cleaned.includes('PRIVATE KEY') ? cleaned.replace(PEM_BLOCK_RE, '[REDACTED]') : cleaned;
+  const bounded = afterPem.length > MAX_SCRUB_INPUT_CHARS ? afterPem.slice(0, MAX_SCRUB_INPUT_CHARS) : afterPem;
+  const afterUrl = bounded.includes('://')
+    ? bounded
+        .replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@')
+        .replace(URL_QUERY_OR_FRAG_GLOBAL_RE, '$1$2[REDACTED]')
+    : bounded;
   return afterUrl
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
     .replace(BEARER_BASIC_RE, (full, val: string) => {
@@ -280,7 +294,21 @@ export function scrubCredentialCause(raw: string): string {
       return looksLikeSecret(inner) || /[0-9_+=/.:-]/.test(inner) ? '[REDACTED]' : full;
     })
     .replace(SECRET_PREFIX_GLOBAL_RE, (_m, pre: string | undefined) => (pre ?? '') + '[REDACTED]')
-    .replace(HIGH_ENTROPY_TOKEN_RE, (_m, pre: string, tok: string) => pre + (looksLikeSecret(tok) ? '[REDACTED]' : tok))
+    .replace(HIGH_ENTROPY_SPAN_RE, (span: string) => {
+      if (looksLikeSecret(span)) return '[REDACTED]';
+      if (span.includes('/')) {
+        let changed = false;
+        const parts = span.split('/').map((seg) => {
+          if (seg.length >= 32 && looksLikeSecret(seg)) {
+            changed = true;
+            return '[REDACTED]';
+          }
+          return seg;
+        });
+        if (changed) return parts.join('/');
+      }
+      return span;
+    })
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 240);
@@ -508,40 +536,7 @@ export function parseCredentialRequirements(
     });
   });
 
-  // Validate group-wide provider uniqueness, optional consistency, and any_of_min bounds.
-  const groupMembers = new Map<string, CredentialRequirement[]>();
-  for (const c of credentials) {
-    if (!c.any_of_group) continue;
-    const list = groupMembers.get(c.any_of_group) ?? [];
-    list.push(c);
-    groupMembers.set(c.any_of_group, list);
-  }
-  for (const [group, members] of groupMembers.entries()) {
-    const seenProviders = new Set<string>();
-    for (const m of members) {
-      if (seenProviders.has(m.provider)) {
-        problems.push(
-          `credentials any_of_group ${JSON.stringify(group)} lists duplicate provider ${JSON.stringify(m.provider)}`,
-        );
-      }
-      seenProviders.add(m.provider);
-    }
-    const mins = new Set(members.map((m) => m.any_of_min ?? 1));
-    if (mins.size > 1) {
-      problems.push(`credentials any_of_group ${JSON.stringify(group)} has conflicting any_of_min values`);
-    }
-    const requiredDistinct = new Set(members.filter((m) => !m.optional).map((m) => m.provider));
-    const maxMin = Math.max(...mins);
-    if (members.some((m) => m.optional) && members.some((m) => !m.optional)) {
-      problems.push(`credentials any_of_group ${JSON.stringify(group)} cannot mix optional and required providers`);
-    }
-    const effectiveSize = requiredDistinct.size > 0 ? requiredDistinct.size : seenProviders.size;
-    if (maxMin > effectiveSize) {
-      problems.push(
-        `credentials any_of_group ${JSON.stringify(group)} requires any_of_min=${maxMin} but only declares ${effectiveSize} distinct provider(s)`,
-      );
-    }
-  }
+  problems.push(...validateRequirementGroupInvariants(credentials));
 
   // Round-2 Amendment #5: implicit env_fallback is allowed only when unambiguous (single non-connector provider).
   // Explicit env_fallback: null is allowed (e.g. cli_auth-only providers with no env var fallback).
@@ -644,6 +639,55 @@ function resolveEnvCandidates(
     return [ctx.skillEnv[0]!];
   }
   return [];
+}
+
+function normalizeScopes(scopes: readonly string[]): string[] {
+  return scopes.map((s) => s.replace(CONTROL_CHARS_RE, '').trim());
+}
+
+function validateRequirementGroupInvariants(reqs: readonly CredentialRequirement[]): string[] {
+  const problems: string[] = [];
+  for (const c of reqs) {
+    if (c.via === 'gbrain_connector' && c.env_fallback !== undefined && c.env_fallback !== null) {
+      problems.push(
+        `credentials provider ${JSON.stringify(c.provider)} cannot set env_fallback when via is gbrain_connector`,
+      );
+    }
+  }
+  const groupMembers = new Map<string, CredentialRequirement[]>();
+  for (const c of reqs) {
+    if (!c.any_of_group) continue;
+    const list = groupMembers.get(c.any_of_group) ?? [];
+    list.push(c);
+    groupMembers.set(c.any_of_group, list);
+  }
+  for (const [group, members] of groupMembers.entries()) {
+    const seenProviders = new Set<string>();
+    for (const m of members) {
+      if (seenProviders.has(m.provider)) {
+        problems.push(
+          `credentials any_of_group ${JSON.stringify(group)} lists duplicate provider ${JSON.stringify(m.provider)}`,
+        );
+      }
+      seenProviders.add(m.provider);
+    }
+    const mins = new Set(members.map((m) => m.any_of_min ?? 1));
+    if (mins.size > 1) {
+      problems.push(`credentials any_of_group ${JSON.stringify(group)} has conflicting any_of_min values`);
+    }
+    const requiredDistinct = new Set(members.filter((m) => !m.optional).map((m) => m.provider));
+    const maxMin = Math.max(...mins);
+    if (members.some((m) => m.optional) && members.some((m) => !m.optional)) {
+      problems.push(`credentials any_of_group ${JSON.stringify(group)} cannot mix optional and required providers`);
+    }
+    const effectiveSize = requiredDistinct.size > 0 ? requiredDistinct.size : seenProviders.size;
+    if (maxMin > effectiveSize) {
+      problems.push(
+        `credentials any_of_group ${JSON.stringify(group)} requires any_of_min=${maxMin} but only declares ${effectiveSize} distinct provider(s)`,
+      );
+    }
+  }
+  return problems;
 }
 
 function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): void {
@@ -759,6 +803,14 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
       }
     }
   }
+  const groupProblems = validateRequirementGroupInvariants(reqs);
+  if (groupProblems.length > 0) {
+    throw new CredentialError(
+      'credential_invalid_requirement',
+      groupProblems[0]!,
+      { suggestion: 'Ensure any_of_group providers are unique, share optionality and any_of_min, and gbrain_connector entries omit env_fallback.' },
+    );
+  }
 }
 
 function accountFor(req: CredentialRequirement, ctx?: CredentialReadinessContext): string {
@@ -843,7 +895,7 @@ export class EnvCredentialProvider implements CredentialProvider {
         provider: req.provider,
         account,
         kind: req.kind,
-        scopes: [...req.scopes],
+        scopes: normalizeScopes(req.scopes),
         mutating: Boolean(req.mutating),
         offline_capable: Boolean(req.offline_capable),
         optional,
@@ -1053,7 +1105,28 @@ function normalizeStatusEntries(
       ...(readiness ? { readiness } : {}),
     });
   }
-  return { entries: safe, malformed };
+  const dedupedById = new Map<string, GBrainCredsStatusEntry>();
+  for (const item of safe) {
+    const prev = dedupedById.get(item.id);
+    if (!prev) {
+      dedupedById.set(item.id, item);
+      continue;
+    }
+    if (
+      prev.grant_generation !== undefined &&
+      item.grant_generation !== undefined &&
+      prev.grant_generation !== item.grant_generation
+    ) {
+      if (item.grant_generation > prev.grant_generation) {
+        dedupedById.set(item.id, item);
+      }
+      continue;
+    }
+    if (JSON.stringify(prev) !== JSON.stringify(item)) {
+      malformed = true;
+    }
+  }
+  return { entries: [...dedupedById.values()], malformed };
 }
 
 /**
@@ -1106,7 +1179,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           provider: req.provider,
           account,
           kind: req.kind,
-          scopes: [...req.scopes],
+          scopes: normalizeScopes(req.scopes),
           mutating: Boolean(req.mutating),
           offline_capable: Boolean(req.offline_capable),
           optional: Boolean(req.optional),
@@ -1203,10 +1276,11 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           fix: `Configure a mutating credential for ${req.provider} in GBrain (current grant is read-only).`,
         };
       }
-      if (req.scopes.length > 0) {
+      const reqScopes = normalizeScopes(req.scopes);
+      if (reqScopes.length > 0) {
         const granted = new Set(entry.scopes);
         if (!granted.has('*')) {
-          const missingScopes = req.scopes.filter((s) => !granted.has(s));
+          const missingScopes = reqScopes.filter((s) => !granted.has(s));
           if (missingScopes.length > 0) {
             return {
               status: 'mismatch',
@@ -1295,7 +1369,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         provider: req.provider,
         account: resolvedAccount || account,
         kind: matched?.kind ?? req.kind,
-        scopes: matched ? attestedScopes : [...req.scopes],
+        scopes: matched ? attestedScopes : normalizeScopes(req.scopes),
         mutating: matched ? attestedMutating : Boolean(req.mutating),
         offline_capable: matched?.offline_capable ?? Boolean(req.offline_capable),
         optional: Boolean(req.optional),
@@ -1401,7 +1475,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
           provider: req.provider,
           account,
           kind: req.kind,
-          scopes: [...req.scopes],
+          scopes: normalizeScopes(req.scopes),
           mutating: Boolean(req.mutating),
           offline_capable: Boolean(req.offline_capable),
           optional: Boolean(req.optional),
@@ -1477,16 +1551,72 @@ export class CompositeCredentialProvider implements CredentialProvider {
     const causes: string[] = [];
     let authoritative = true;
 
-    // Allowlist public CredentialGrantReadiness fields only and scrub diagnostics at the composite boundary.
+    // Allowlist public CredentialGrantReadiness fields, verify child attestations against req, and scrub diagnostics.
     const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => {
-      const safeScopes = Array.isArray(item.scopes)
+      const hasAttestedScopes = Array.isArray(item.scopes);
+      const safeScopes = hasAttestedScopes
         ? item.scopes
             .filter((s): s is string => typeof s === 'string' && !looksLikeSecretScope(s))
             .map((s) => s.replace(CONTROL_CHARS_RE, '').trim())
             .filter((s) => s.length > 0 && !looksLikeSecretScope(s))
-        : [...req.scopes];
-      const safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
-      const safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
+        : [];
+      const reqScopes = normalizeScopes(req.scopes);
+      const cleanAccount = item.account.replace(CONTROL_CHARS_RE, '').trim();
+      const hasRequestedAccount = Boolean(
+        ctx?.accountByProvider && Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider),
+      );
+      const requestedAccount = hasRequestedAccount ? accountFor(req, ctx) : undefined;
+      const attestedKind = VALID_KINDS.has(item.kind) ? item.kind : undefined;
+      const attestedMutating = typeof item.mutating === 'boolean' ? item.mutating : undefined;
+      const attestedOffline = typeof item.offline_capable === 'boolean' ? item.offline_capable : undefined;
+
+      let resolvedAccount = cleanAccount;
+      let resolvedGrantId = item.grant_id.replace(CONTROL_CHARS_RE, '').trim();
+      let readiness: ReadinessState = item.readiness;
+      let location: CredentialLocation = item.location;
+      let safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
+      let safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
+
+      if (readiness === 'ready') {
+        if (requestedAccount !== undefined && cleanAccount !== requestedAccount) {
+          resolvedAccount = requestedAccount;
+          resolvedGrantId = `${req.provider}:${requestedAccount}`;
+          readiness = 'missing';
+          location = 'none';
+          safeCause = 'provider returned a different account than requested';
+          safeFix = `Configure ${req.provider} credentials for account ${requestedAccount}.`;
+        } else if (
+          !attestedKind ||
+          !hasAttestedScopes ||
+          (req.mutating && attestedMutating === undefined) ||
+          location === 'none'
+        ) {
+          readiness = 'not_checked';
+          location = 'none';
+          safeCause = 'grant metadata incomplete';
+          safeFix = `Verify credential provider attests kind, scopes, and mutating for ${req.provider}.`;
+          authoritative = false;
+        } else if (attestedKind !== req.kind) {
+          readiness = 'missing';
+          location = 'none';
+          safeCause = 'grant kind does not match requirement';
+          safeFix = `Configure a ${req.kind} credential for ${req.provider} (found ${attestedKind}).`;
+        } else if (req.mutating && attestedMutating === false) {
+          readiness = 'missing';
+          location = 'none';
+          safeCause = 'grant is read-only';
+          safeFix = `Configure a mutating credential for ${req.provider} (current grant is read-only).`;
+        } else if (reqScopes.length > 0 && !safeScopes.includes('*')) {
+          const missingScopes = reqScopes.filter((s) => !safeScopes.includes(s));
+          if (missingScopes.length > 0) {
+            readiness = 'missing';
+            location = 'none';
+            safeCause = 'grant missing required scopes';
+            safeFix = `Grant required scope(s) (${missingScopes.join(', ')}) for ${req.provider}.`;
+          }
+        }
+      }
+
       const safeGrantGen =
         typeof item.grant_generation === 'number' && Number.isInteger(item.grant_generation) && item.grant_generation >= 0
           ? item.grant_generation
@@ -1497,19 +1627,19 @@ export class CompositeCredentialProvider implements CredentialProvider {
           )
         : undefined;
       return {
-        grant_id: item.grant_id.replace(CONTROL_CHARS_RE, '').trim(),
+        grant_id: resolvedGrantId,
         provider: req.provider,
-        account: item.account.replace(CONTROL_CHARS_RE, '').trim(),
-        kind: VALID_KINDS.has(item.kind) ? item.kind : req.kind,
-        scopes: safeScopes,
-        mutating: typeof item.mutating === 'boolean' ? item.mutating : Boolean(req.mutating),
-        offline_capable: typeof item.offline_capable === 'boolean' ? item.offline_capable : Boolean(req.offline_capable),
+        account: resolvedAccount,
+        kind: attestedKind ?? req.kind,
+        scopes: hasAttestedScopes ? safeScopes : [],
+        mutating: attestedMutating ?? false,
+        offline_capable: attestedOffline ?? false,
         optional: Boolean(req.optional),
         via: VALID_VIAS.has(item.via) ? item.via : (req.via ?? 'direct'),
         ...(req.any_of_group ? { any_of_group: req.any_of_group } : {}),
         ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
-        readiness: item.readiness,
-        location: item.location,
+        readiness,
+        location,
         checked_at: parseCanonicalIso(item.checked_at) ?? checkedAt,
         ...(safeGrantGen !== undefined ? { grant_generation: safeGrantGen } : {}),
         ...(safeEnvVars && safeEnvVars.length ? { env_vars: safeEnvVars } : {}),

@@ -275,9 +275,15 @@ test('standalone sets, follow --help, standalone follow --dry-run wording, and d
   expect(oneLab.credentials.skills.find((s) => s.skill === 'video-clip')?.readiness).toBe('not_required');
   expect(oneLab.credentials.skills.find((s) => s.skill === 'screenshot-eval')?.readiness).toBe('missing');
 
-  // Corrupt SKILL.md frontmatter is counted as not_checked (never not_required)
+  // Corrupt, zero-byte, or fence-less SKILL.md frontmatter is counted as not_checked (never not_required)
   const exaMd = path.join(paths.skills, 'exa', 'SKILL.md');
   const origExaMd = fs.readFileSync(exaMd, 'utf8');
+  fs.writeFileSync(exaMd, '');
+  const emptyFileStatus = JSON.parse(gskills(['status', '--json'], env).stdout);
+  expect(emptyFileStatus.credentials.skills.find((s) => s.skill === 'exa')?.readiness).toBe('not_checked');
+  fs.writeFileSync(exaMd, '# exa without frontmatter\n');
+  const noFenceStatus = JSON.parse(gskills(['status', '--json'], env).stdout);
+  expect(noFenceStatus.credentials.skills.find((s) => s.skill === 'exa')?.readiness).toBe('not_checked');
   fs.writeFileSync(exaMd, '---\nname: exa\nbad: [unclosed\n---\n');
   const badFmStatus = JSON.parse(gskills(['status', '--json'], env).stdout);
   expect(badFmStatus.credentials.skills.find((s) => s.skill === 'exa')?.readiness).toBe('not_checked');
