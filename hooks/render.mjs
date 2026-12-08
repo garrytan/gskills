@@ -14,26 +14,30 @@ const LOAD_LINES = {
   codex: 'To use one, open the SKILL.md at its path and follow it.',
   hermes: 'To use one, load it with skill_view(name) using its id before acting.',
 };
+const HERMES_PATH_LOAD_LINE = 'To use one, open the SKILL.md at its path with read_file and follow it.';
 
-export function loadLine(harness) {
+export function loadLine(harness, { pathRouted = false } = {}) {
+  if (harness === 'hermes' && pathRouted) return HERMES_PATH_LOAD_LINE;
   return LOAD_LINES[harness] ?? LOAD_LINES['claude-code'];
 }
 
-function skillLine(s) {
-  return '- id: ' + quoted(s.id) + (s.line ? ' when: ' + quoted(s.line) : '') + (s.path ? ' path: ' + quoted(s.path) : '');
+function skillLine(s, { skillsDir = null, includePath = false } = {}) {
+  const skillPath = s.path || (includePath && skillsDir && s.name ? path.join(skillsDir, s.name, 'SKILL.md') : null);
+  return '- id: ' + quoted(s.id) + (s.line ? ' when: ' + quoted(s.line) : '') + (skillPath ? ' path: ' + quoted(skillPath) : '');
 }
 
-// Only skills whose SKILL.md is on disk reach the model: a name that cannot be
-// loaded is never shown.
-function present(state, list) {
+// Only skills whose SKILL.md is on disk (and not disabled by the harness) reach
+// the model: a disabled or missing skill is never shown.
+function present(state, list, disabledSet = null) {
   return (list ?? []).filter((s) => {
+    if (disabledSet && (disabledSet.has(s.name) || disabledSet.has(s.id))) return false;
     try { return fs.statSync(path.join(state.skills_dir, s.name, 'SKILL.md')).isFile(); } catch { return false; }
   });
 }
 
-export function sessionStartSkills(state, harness) {
+export function sessionStartSkills(state, harness, opts = null) {
   if (!state?.level) return [];
-  return present(state, state.session_start?.[harness]);
+  return present(state, state.session_start?.[harness], opts?.disabledSet ?? null);
 }
 
 function alreadyNotifiedIntro(prior) {
@@ -45,24 +49,28 @@ function alreadyNotifiedIntro(prior) {
   return 'Already briefed earlier today' + (stamp ? ' (' + stamp + ')' : '') + ' for these skills: stay quiet and skip repeating the brief unless something new changed since then:';
 }
 
-export function renderPinned(state, harness, levels) {
+export function renderPinned(state, harness, levels, opts = null) {
   if (!state?.level) return '';
-  const pins = present(state, state.pins?.[harness]);
+  const pins = present(state, state.pins?.[harness], opts?.disabledSet ?? null);
   const rule = 'gskills level ' + state.level + ': ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.');
   const ruleOnly = state.level >= 2 ? ['<pinned_skills>', rule, '</pinned_skills>'].join('\n') : '';
   if (!pins.length) return ruleOnly;
-  const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness);
+  const pathRouted = harness === 'hermes' && Boolean(state?.harnesses?.hermes?.resolver_only);
+  const head = 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them. ' + loadLine(harness, { pathRouted });
+  const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
   for (let kept = pins.length; kept > 0; kept--) {
-    const block = ['<pinned_skills>', head, rule, ...pins.slice(0, kept).map(skillLine), '</pinned_skills>'].join('\n');
+    const block = ['<pinned_skills>', head, rule, ...pins.slice(0, kept).map((s) => skillLine(s, lineOpts)), '</pinned_skills>'].join('\n');
     if (estimateTokens(block) <= PIN_BLOCK_TOKEN_CAP) return block;
   }
   return ruleOnly;
 }
 
 export function renderSessionStart(state, harness, levels, opts = null) {
-  const skills = sessionStartSkills(state, harness);
+  const skills = sessionStartSkills(state, harness, opts);
   if (!skills.length) return '';
   const name = levels?.levels?.[String(state.level)]?.name;
+  const pathRouted = harness === 'hermes' && Boolean(state?.harnesses?.hermes?.resolver_only);
+  const lineOpts = { skillsDir: state.skills_dir, includePath: pathRouted };
   const intro = opts?.alreadyNotified
     ? alreadyNotifiedIntro(opts.alreadyNotified)
     : 'At the start of this session, run these skills and give the user one short brief alongside your first answer:';
@@ -70,8 +78,8 @@ export function renderSessionStart(state, harness, levels, opts = null) {
     '<session_start_brief>',
     'gskills level ' + state.level + (name ? ' (' + name + ')' : '') + '. ' + (levels?.rule ?? 'Ask the user before you send, spend, delete or publish anything.'),
     intro,
-    ...skills.map(skillLine),
-    loadLine(harness),
+    ...skills.map((s) => skillLine(s, lineOpts)),
+    loadLine(harness, { pathRouted }),
     '</session_start_brief>',
   ].join('\n');
 }

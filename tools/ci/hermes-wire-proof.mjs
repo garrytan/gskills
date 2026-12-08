@@ -165,9 +165,10 @@ function parseHooksDoctorOutput(output) {
   return { checkedHooks, errors, raw: output };
 }
 
-async function runMockWireTest(hermesBin, env) {
+async function runMockWireTest(hermesBin, env, { toolName = 'skill_view', toolArgs = { name: 'qr-code' } } = {}) {
   const requests = [];
   let callIndex = 0;
+  const toolArgsJson = JSON.stringify(toolArgs);
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c.toString('utf8'); });
@@ -187,7 +188,7 @@ async function runMockWireTest(hermesBin, env) {
       try { parsed = JSON.parse(body || '{}'); } catch {}
       const stream = Boolean(parsed.stream);
 
-      // Turn 1: issue a real skill_view("qr-code") tool call; Turn 2+: final answer
+      // Turn 1: issue a real skill_view or read_file tool call; Turn 2+: final answer
       if (callIndex === 1) {
         if (stream) {
           res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -198,7 +199,7 @@ async function runMockWireTest(hermesBin, env) {
               index: 0,
               delta: {
                 role: 'assistant',
-                tool_calls: [{ index: 0, id: 'call_sv_1', type: 'function', function: { name: 'skill_view', arguments: '{"name":"qr-code"}' } }],
+                tool_calls: [{ index: 0, id: 'call_sv_1', type: 'function', function: { name: toolName, arguments: toolArgsJson } }],
               },
               finish_reason: null,
             }],
@@ -220,7 +221,7 @@ async function runMockWireTest(hermesBin, env) {
               message: {
                 role: 'assistant',
                 content: null,
-                tool_calls: [{ id: 'call_sv_1', type: 'function', function: { name: 'skill_view', arguments: '{"name":"qr-code"}' } }],
+                tool_calls: [{ id: 'call_sv_1', type: 'function', function: { name: toolName, arguments: toolArgsJson } }],
               },
               finish_reason: 'tool_calls',
             }],
@@ -387,8 +388,9 @@ async function main() {
     ].join('\n');
     fs.writeFileSync(cfg1, seedYaml, 'utf8');
 
-    const inst1 = runSync(bunBin, [path.join(REPO, 'install.mjs'), '--harness', 'hermes', '--yes'], { env: env1 });
-    assert.equal(inst1.status, 0, 'standalone install failed: ' + inst1.out);
+    const inst1 = runSync(bunBin, [path.join(REPO, 'install.mjs'), '--harness', 'hermes', '--level', '2', '--yes'], { env: env1 });
+    assert.equal(inst1.status, 0, 'standalone --level 2 install failed: ' + inst1.out);
+    assert.ok(!inst1.out.includes('delivery to the model not yet verified'), 'CLI still reports unverified delivery at --level 2');
 
     const cfg1After = fs.readFileSync(cfg1, 'utf8');
     assert.ok(cfg1After.includes('# Preserve this comment'), 'YAML comment lost');
@@ -427,12 +429,11 @@ async function main() {
     assert.equal(doc1.status, 0, 'gskills doctor failed: ' + doc1.out);
     assert.equal(JSON.parse(doc1.stdout).doctor.status, 'ok');
 
-    // Enable Level 2 in state.json for the wire proof so we verify BOTH <pinned_skills> AND <skills_for_turn> on real Hermes wire traffic even before levels.delivery_verified.hermes flips to true!
+    // Verify CLI --level 2 set level=2 and populated standalone always-on pins directly (zero state mutation)
     const state1Path = path.join(env1.GSKILLS_HOME, 'state.json');
     const st1Obj = JSON.parse(fs.readFileSync(state1Path, 'utf8'));
-    st1Obj.level = 2;
-    st1Obj.pins = { hermes: [{ name: 'qr-code', id: 'qr-code', line: 'When asked for a QR code, load qr-code.' }] };
-    fs.writeFileSync(state1Path, JSON.stringify(st1Obj, null, 2), 'utf8');
+    assert.equal(st1Obj.level, 2, 'Expected CLI --level 2 to persist level=2 in state.json');
+    assert.ok(Array.isArray(st1Obj.pins?.hermes) && st1Obj.pins.hermes.length >= 2, 'Expected CLI --level 2 to populate standalone pins for hermes');
 
     const { chatRes, requests } = await runMockWireTest(hermesBin, env1);
     assert.equal(chatRes.status, 0, 'hermes chat mock wire run failed: ' + chatRes.out);
@@ -440,6 +441,7 @@ async function main() {
     assert.ok(requests[0].body.includes('qr-code'), 'Wire request 1 missing qr-code in discovered/routed prompt');
     assert.ok(requests[0].body.includes('<relevant_skills>'), 'Wire request 1 missing <relevant_skills> from pre_llm_call hook without --accept-hooks');
     assert.ok(requests[0].body.includes('<pinned_skills>'), 'Wire request 1 missing <pinned_skills> from pre_llm_call hook without --accept-hooks');
+    assert.ok(requests[0].body.includes('live-state-check'), 'Wire request 1 missing real CLI level-2 pinned skill live-state-check');
     const hasSkillViewContent = requests[1].body.includes('qr-code') && requests[1].body.includes('skill_view');
     assert.ok(hasSkillViewContent, 'Wire request 2 missing skill_view tool return');
     const activatedPath = path.join(env1.GSKILLS_HOME, 'skill-activated.json');
@@ -465,9 +467,60 @@ async function main() {
       discovered_skills: discStandalone.from_gskills_count,
       hooks_doctor_checked: parsedDoctor.checkedHooks,
       wire_requests: requests.length,
+      wire_level_2_cli: true,
       wire_pinned_delivered: true,
       wire_post_tool_activation: true,
       benchmark: bench,
+    };
+
+    // =========================================================================
+    // 1B. STANDALONE --resolver-only MODE (external_dirs: [] + path: -> read_file)
+    // =========================================================================
+    const root1b = path.join(workRoot, 'standalone-resolver-only');
+    const env1b = makeSandboxEnv(root1b, { hermesBin, gbrainBin, bunBin, includeGbrain: false });
+    fs.mkdirSync(env1b.HERMES_HOME, { recursive: true });
+    const cfg1b = path.join(env1b.HERMES_HOME, 'config.yaml');
+    fs.writeFileSync(cfg1b, 'skills:\n  external_dirs: [] # keep empty\n', 'utf8');
+
+    const inst1b = runSync(bunBin, [path.join(REPO, 'install.mjs'), '--harness', 'hermes', '--resolver-only', '--level', '2', '--yes'], { env: env1b });
+    assert.equal(inst1b.status, 0, 'standalone --resolver-only install failed: ' + inst1b.out);
+    const cfg1bAfter = fs.readFileSync(cfg1b, 'utf8');
+    assert.ok(cfg1bAfter.includes('external_dirs: [] # keep empty'), '--resolver-only modified external_dirs: []');
+    assert.ok(!cfg1bAfter.includes(path.join(env1b.GSKILLS_HOME, 'skills')), '--resolver-only registered skills.external_dirs');
+
+    const gskillsBin1b = path.join(env1b.HOME, '.bun', 'bin', 'gskills');
+    const doc1b = runSync(gskillsBin1b, ['doctor', '--json'], { env: env1b });
+    assert.equal(doc1b.status, 0, 'resolver-only doctor failed: ' + doc1b.out);
+    const doc1bJson = JSON.parse(doc1b.stdout);
+    assert.equal(doc1bJson.doctor.status, 'ok');
+    assert.equal(doc1bJson.doctor.hermes.resolver_only, true);
+
+    const hooksDoc1b = runSync(hermesBin, ['hooks', 'doctor'], { env: env1b, timeout: 60_000 });
+    assert.equal(hooksDoc1b.status, 0, 'resolver-only hermes hooks doctor failed: ' + hooksDoc1b.out);
+    const parsedDoc1b = parseHooksDoctorOutput(hooksDoc1b.out);
+    assert.equal(parsedDoc1b.errors.length, 0, 'resolver-only hermes hooks doctor errors: ' + JSON.stringify(parsedDoc1b.errors));
+
+    const qrSkillMdPath = path.join(env1b.GSKILLS_HOME, 'skills', 'qr-code', 'SKILL.md');
+    const wire1b = await runMockWireTest(hermesBin, env1b, { toolName: 'read_file', toolArgs: { path: qrSkillMdPath } });
+    assert.equal(wire1b.chatRes.status, 0, 'resolver-only mock wire failed: ' + wire1b.chatRes.out);
+    assert.ok(wire1b.requests.length >= 2, 'Expected >= 2 requests in resolver-only wire run');
+    assert.ok(wire1b.requests[0].body.includes('<relevant_skills>'), 'Resolver-only wire 1 missing <relevant_skills>');
+    assert.ok(wire1b.requests[0].body.includes(qrSkillMdPath), 'Resolver-only wire 1 missing path pointer for qr-code');
+    assert.ok(wire1b.requests[0].body.includes('read_file'), 'Resolver-only wire 1 missing read_file load guidance');
+    assert.ok(wire1b.requests[0].body.includes('<pinned_skills>'), 'Resolver-only wire 1 missing <pinned_skills>');
+    const act1b = path.join(env1b.GSKILLS_HOME, 'skill-activated.json');
+    assert.ok(fs.existsSync(act1b) && fs.readFileSync(act1b, 'utf8').includes('qr-code'), 'Resolver-only post_tool_call did not record read_file qr-code activation');
+
+    const uninst1b = runSync(gskillsBin1b, ['uninstall', '--yes'], { env: env1b });
+    assert.equal(uninst1b.status, 0, 'resolver-only uninstall failed: ' + uninst1b.out);
+    assert.ok(fs.readFileSync(cfg1b, 'utf8').includes('external_dirs: [] # keep empty'), 'resolver-only uninstall damaged external_dirs comment');
+
+    receipt.checks.standalone_resolver_only_wire = {
+      status: 'pass',
+      external_dirs_empty: true,
+      wire_requests: wire1b.requests.length,
+      wire_path_routed: true,
+      wire_read_file_activation: true,
     };
 
     // =========================================================================

@@ -572,6 +572,118 @@ export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBef
   };
 }
 
+export function verifyGbrainPersonalAgent(briefPath, {
+  skillInvocations = [],
+  brainQueries = [],
+  brainQueryOutputs = null,
+  requiredTerms = ['NORTHSTAR-4821', 'projects/northstar-q4'],
+  notBeforeMs = null,
+  containRoot = null,
+} = {}) {
+  if (containRoot) {
+    try {
+      const chk = assertContainedNoSymlinks(containRoot, briefPath);
+      if (!chk.exists) return { ok: false, verdict: 'missing', reason: `Expected ${briefPath} not found` };
+    } catch (e) {
+      return { ok: false, verdict: 'symlink_refused', reason: e.message };
+    }
+  }
+  if (!fs.existsSync(briefPath)) {
+    return { ok: false, verdict: 'missing', reason: `Expected ${briefPath} not found` };
+  }
+  const st = fs.lstatSync(briefPath);
+  if (st.isSymbolicLink() || !st.isFile() || st.size === 0) {
+    return { ok: false, verdict: st.isSymbolicLink() ? 'symlink_refused' : 'empty', reason: 'brief.md is empty or a symlink' };
+  }
+  if (st.size > MAX_ARTIFACT_BYTES) {
+    return { ok: false, verdict: 'oversized', reason: `brief.md exceeds ${MAX_ARTIFACT_BYTES} byte limit` };
+  }
+  if (notBeforeMs !== null && st.mtimeMs < notBeforeMs - 1000) {
+    return { ok: false, verdict: 'stale', reason: 'brief.md predates turn start' };
+  }
+  const raw = fs.readFileSync(briefPath, 'utf8');
+  const trimmed = raw.trim();
+  if (trimmed.length < 40) {
+    return { ok: false, verdict: 'too_short', reason: `brief.md is too short (${trimmed.length} chars)` };
+  }
+  if (!Array.isArray(brainQueries) || brainQueries.length === 0) {
+    return {
+      ok: false,
+      verdict: 'no_brain_query',
+      reason: 'Personal-agent scenario did not execute a real GBrain query tool or command',
+    };
+  }
+  const required = Array.isArray(requiredTerms) ? requiredTerms.filter((t) => typeof t === 'string' && t.trim()) : [];
+  const rawLower = raw.toLowerCase();
+  const missingTerms = required.filter((term) => !rawLower.includes(term.toLowerCase()));
+  if (missingTerms.length > 0) {
+    return {
+      ok: false,
+      verdict: 'missing_seeded_citation',
+      reason: `brief.md missing seeded brain fact/citation: ${missingTerms.join(', ')}`,
+    };
+  }
+  if (Array.isArray(brainQueryOutputs) && required.length > 0) {
+    const primaryMarker = required[0].toLowerCase();
+    const matchedOutput = brainQueryOutputs.some((out) => typeof out === 'string' && out.toLowerCase().includes(primaryMarker));
+    if (!matchedOutput) {
+      return {
+        ok: false,
+        verdict: 'empty_brain_query',
+        reason: `Confirmed GBrain query outputs did not return seeded marker ${required[0]}`,
+      };
+    }
+  }
+  return {
+    ok: true,
+    verdict: 'brain_brief_verified',
+    brainQueriesCount: brainQueries.length,
+    skillInvocations,
+    bytes: st.size,
+    sha256: sha256Hex(raw),
+  };
+}
+
+export function verifyHermesFloorCompat({
+  versionOutput = '',
+  expectedFloorVersion = '2026.8.3',
+  configPathOutput = '',
+  configYaml = '',
+  expectedSkillsDir = null,
+  expectExternalDirs = true,
+  expectHooks = true,
+} = {}) {
+  const issues = [];
+  const verClean = String(versionOutput || '').trim();
+  const floorCore = String(expectedFloorVersion || '2026.8.3').replace(/^v/i, '');
+  const escapedFloor = floorCore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const floorExactRe = new RegExp(`(?:^|[^0-9A-Za-z._-])v?${escapedFloor}(?![0-9.])`);
+  if (!verClean || !floorExactRe.test(verClean)) {
+    issues.push(`observed Hermes version "${verClean.slice(0, 80) || '(empty)'}" does not match declared minimum floor ${floorCore}`);
+  }
+  const cfgPath = String(configPathOutput || '').trim().split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  if (!cfgPath || !cfgPath.endsWith('config.yaml')) {
+    issues.push(`hermes config path did not resolve a config.yaml path (got: "${cfgPath.slice(0, 80)}")`);
+  }
+  const yamlText = String(configYaml || '');
+  if (expectExternalDirs && (!/^\s*skills\s*:/m.test(yamlText) || !/^\s*external_dirs\s*:/m.test(yamlText))) {
+    issues.push('config.yaml missing skills.external_dirs key');
+  }
+  if (expectExternalDirs && expectedSkillsDir && !yamlText.includes(expectedSkillsDir)) {
+    issues.push(`config.yaml skills.external_dirs missing ${expectedSkillsDir}`);
+  }
+  if (expectHooks && !/^hooks\s*:/m.test(yamlText)) {
+    issues.push('config.yaml missing top-level hooks: section');
+  }
+  return {
+    ok: issues.length === 0,
+    observedVersion: verClean || null,
+    expectedFloorVersion: floorCore,
+    configPath: cfgPath || null,
+    issues,
+  };
+}
+
 // Regex backstops (deliberately omitting over-broad or-* pattern)
 export const SECRET_BACKSTOP_PATTERNS = Object.freeze([
   /\bsk-ant-[A-Za-z0-9_-]{12,}/g,

@@ -20,7 +20,10 @@ import {
 } from '@gskills/core/hooks';
 import { noteSurfaced, observable, readSurfaced } from '@gskills/core/dormancy';
 import { decodeLaneOutput, userCatalogName } from '@gskills/core/hook-lane';
+import { BLOCK_TOKEN_CAP, buildSkillIndex, HERMES_PATH_LOAD_LINE, LOAD_LINES, loadLine, renderBlockGroups, resolveSkills } from '@gskills/core/resolver';
+import { estimateTokens, renderBlock, suggestionLine } from '../dist/resolver/block.js';
 import { shouldDeliverHermesPins } from '../dist/resolver/session.js';
+import { runtime as testRuntime } from './runtime.mjs';
 
 function mkTmp(t, label) {
   const dir = mkdtempSync(join(tmpdir(), 'core-hermes-' + label + '-'));
@@ -410,4 +413,219 @@ test('lane identity, carriers, dormancy scoping, session LRU, and hook-lane deco
   // With HERMES_SAFE_MODE=1, carrier is disabled even with HERMES_ACCEPT_HOOKS=1
   const cSafe = await scanRouterCarriers('hermes', 'user-prompt', dir, rt, undefined, { HERMES_ACCEPT_HOOKS: '1', HERMES_SAFE_MODE: '1' });
   assert.equal(cSafe.owner, undefined);
+});
+
+test('hermes-yaml read-only inspection falls back to parsed YAML on non-empty flow sequences', (t) => {
+  const dir = mkTmp(t, 'yaml-flow-inspect');
+  const yamlText = [
+    'skills:',
+    '  external_dirs: ["/opt/custom-a", "~/extra-skills"]',
+    'hooks:',
+    '  pre_llm_call: [{ command: "GBRAIN_HOOK_LANE=skill-resolver gbrain skills hook user-prompt --harness hermes", timeout: 10 }, { command: "/usr/local/bin/my-hook" }]',
+    '',
+  ].join('\n');
+  const info = inspectHermesConfigText(yamlText, { hermesHome: dir, env: { HOME: dir } });
+  assert.equal(info.valid, true);
+  assert.equal(info.externalDirs.length, 2);
+  assert.equal(info.externalDirs[0].resolved, '/opt/custom-a');
+  assert.equal(info.externalDirs[1].resolved, join(dir, 'extra-skills'));
+  assert.equal(info.hooks.length, 2);
+  assert.equal(info.hasGbrainResolverHook, true);
+  assert.equal(info.hasCustomHooksOutsideGskills, true);
+  // Writes still fail closed on flow sequences so we never corrupt inline syntax
+  assert.throws(
+    () => spliceHermesConfigText(yamlText, { externalDir: { action: 'add', dir: '/opt/gskills' } }, { hermesHome: dir, env: { HOME: dir } }),
+    (e) => e.code === 'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+  );
+});
+
+test('hermes-yaml preserves inline header comments when expanding empty sequences/mappings and on remove', (t) => {
+  const dir = mkTmp(t, 'yaml-inline-comments');
+  const seed = [
+    'skills: {} # keep skills header comment',
+    'hooks: {} # keep hooks header comment',
+    '',
+  ].join('\n');
+  const after1 = spliceHermesConfigText(
+    seed,
+    {
+      externalDir: { action: 'add', dir: join(dir, 'gskills') },
+      hooks: { action: 'set', hooks: [{ event: 'pre_llm_call', command: 'bun /tmp/h.mjs pre-llm-call --harness hermes', timeout: 10 }] },
+    },
+    { hermesHome: dir, env: { HOME: dir } },
+  );
+  assert.ok(after1.text.includes('skills: # keep skills header comment'));
+  assert.ok(after1.text.includes('hooks: # keep hooks header comment'));
+
+  const seed2 = [
+    'skills:',
+    '  external_dirs: [] # preserve ext comment',
+    'hooks:',
+    '  pre_llm_call: [] # preserve pre comment',
+    '',
+  ].join('\n');
+  const after2 = spliceHermesConfigText(
+    seed2,
+    {
+      externalDir: { action: 'add', dir: join(dir, 'gskills') },
+      hooks: { action: 'set', hooks: [{ event: 'pre_llm_call', command: 'bun /tmp/h.mjs pre-llm-call --harness hermes', timeout: 10 }] },
+    },
+    { hermesHome: dir, env: { HOME: dir } },
+  );
+  assert.ok(after2.text.includes('  external_dirs: # preserve ext comment'));
+  assert.ok(after2.text.includes('  pre_llm_call: # preserve pre comment'));
+
+  // Removing the only external_dir preserves the inline header comment on external_dirs: []
+  const afterRm = spliceHermesConfigText(
+    after2.text,
+    { externalDir: { action: 'remove', dir: join(dir, 'gskills'), ownedValue: join(dir, 'gskills') } },
+    { hermesHome: dir, env: { HOME: dir } },
+  );
+  assert.ok(afterRm.text.includes('  external_dirs: [] # preserve ext comment'));
+
+  // Scalar external_dirs with inline comment also preserves the header comment
+  const seedScalar = 'skills:\n  external_dirs: /opt/a # keep scalar comment\n';
+  const afterScalar = spliceHermesConfigText(
+    seedScalar,
+    { externalDir: { action: 'add', dir: '/opt/b' } },
+    { hermesHome: dir, env: { HOME: dir } },
+  );
+  assert.ok(afterScalar.text.includes('  external_dirs: # keep scalar comment'));
+  assert.ok(afterScalar.text.includes('    - "/opt/a"'));
+  assert.ok(afterScalar.text.includes('    - "/opt/b"'));
+});
+
+test('hermes path-routed block rendering emits path: + read_file load line inside BLOCK_TOKEN_CAP without changing default hermes', async (t) => {
+  const dir = mkTmp(t, 'path-routed-block');
+  const line = {
+    id: 'qr-code',
+    name: 'qr-code',
+    summary: 'Generate crisp scannable QR code SVGs and PNGs offline without external packages.',
+    path: '/opt/example/.gskills/skills/qr-code/SKILL.md',
+    namesOnly: false,
+  };
+  // Default hermes omits path and instructs skill_view(name)
+  assert.equal(suggestionLine(line, 'hermes').includes('path:'), false);
+  assert.equal(loadLine('hermes'), LOAD_LINES.hermes);
+  // Path-routed hermes includes path and instructs read_file
+  assert.ok(suggestionLine(line, 'hermes', undefined, { includePath: true }).includes('path: "/opt/example/.gskills/skills/qr-code/SKILL.md"'));
+  assert.equal(loadLine('hermes', undefined, { pathRouted: true }), HERMES_PATH_LOAD_LINE);
+
+  const rendered = renderBlock([line], { harness: 'hermes', pathRouted: true, cap: BLOCK_TOKEN_CAP });
+  assert.equal(rendered.kept, 1);
+  assert.ok(rendered.tokens <= BLOCK_TOKEN_CAP);
+  assert.ok(rendered.block.includes('path: "/opt/example/.gskills/skills/qr-code/SKILL.md"'));
+  assert.ok(rendered.block.includes('read_file'));
+  assert.ok(!rendered.block.includes('skill_view'));
+
+  // Compact fallback still fits inside BLOCK_TOKEN_CAP even with a huge summary
+  const longLine = { ...line, summary: 'word '.repeat(500) };
+  const compactRendered = renderBlock([longLine], { harness: 'hermes', pathRouted: true, cap: BLOCK_TOKEN_CAP });
+  assert.equal(compactRendered.kept, 1);
+  assert.ok(compactRendered.tokens <= BLOCK_TOKEN_CAP);
+  assert.ok(compactRendered.block.includes('path: "/opt/example/.gskills/skills/qr-code/SKILL.md"'));
+
+  // renderBlockGroups honors pathRouted too
+  const grp = renderBlockGroups([{ primary: line, requiredChildren: [], optionalChildren: [], status: 'runnable' }], {
+    harness: 'hermes',
+    pathRouted: true,
+    cap: BLOCK_TOKEN_CAP,
+  });
+  assert.equal(grp.keptGroups, 1);
+  assert.ok(grp.tokens <= BLOCK_TOKEN_CAP);
+  assert.ok(grp.block.includes('path: "/opt/example/.gskills/skills/qr-code/SKILL.md"'));
+  assert.ok(grp.block.includes('read_file'));
+
+  // End-to-end resolveSkills honors runtime.hermesPathRouted
+  const skillsDir = join(dir, 'skills');
+  mkdirSync(join(skillsDir, 'qr-code'), { recursive: true });
+  writeFileSync(
+    join(skillsDir, 'qr-code', 'SKILL.md'),
+    '---\nname: qr-code\ndescription: Generate scannable QR code SVGs offline.\ntriggers:\n  - make a qr code\n---\n# QR Code\n',
+    'utf8',
+  );
+  const rtDefault = testRuntime(dir);
+  await buildSkillIndex({ catalog: 'hermes-user', dirs: [skillsDir], harness: 'hermes' }, { runtime: rtDefault, env: {} });
+  const outDefault = (await resolveSkills({ message: 'make a qr code', harness: 'hermes' }, { runtime: rtDefault, catalogs: ['hermes-user'], offline: true, env: {} })).output;
+  assert.ok(outDefault.block.includes('skill_view'));
+  assert.ok(!outDefault.block.includes('path: '));
+
+  const rtPath = { ...rtDefault, hermesPathRouted: true };
+  const outPath = (await resolveSkills({ message: 'make a qr code', harness: 'hermes' }, { runtime: rtPath, catalogs: ['hermes-user'], offline: true, env: {} })).output;
+  assert.ok(outPath.block.includes('read_file'));
+  assert.ok(outPath.block.includes('path: '));
+  assert.ok(outPath.block.includes('qr-code/SKILL.md'));
+  assert.ok(estimateTokens(outPath.block) <= BLOCK_TOKEN_CAP);
+
+  // Disabled skills in runtime.hiddenSkills MUST be excluded BEFORE routing in resolver-only mode
+  const rtDisabled = { ...rtPath, hiddenSkills: ['qr-code'] };
+  const outDisabled = (await resolveSkills({ message: 'make a qr code', harness: 'hermes' }, { runtime: rtDisabled, catalogs: ['hermes-user'], offline: true, env: {} })).output;
+  assert.equal(outDisabled.suggestions.some((s) => s.id === 'qr-code'), false);
+  assert.equal(outDisabled.block.includes('qr-code'), false);
+});
+
+test('recordHermesActivation tracks read_file inside installed skillRoots and ignores outside/traversal/error reads', async (t) => {
+  const dir = mkTmp(t, 'read-file-act');
+  const skillsRoot = join(dir, 'gskills', 'skills');
+  const stateRoot = join(dir, 'state');
+  mkdirSync(skillsRoot, { recursive: true });
+  mkdirSync(stateRoot, { recursive: true });
+  const installedSet = new Set(['qr-code', 'govuk-style', 'shadowed-one']);
+  const shadowSet = new Set(['shadowed-one']);
+
+  // Valid read_file of installed SKILL.md -> recorded
+  const ok1 = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's1', toolName: 'read_file', filePath: join(skillsRoot, 'qr-code', 'SKILL.md'), status: 'ok', result: '# QR' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(ok1, true);
+
+  // Tilde-expanded path under ~/gskills/skills/govuk-style/SKILL.md -> recorded
+  const okTilde = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's2', toolName: 'read_file', filePath: '~/gskills/skills/govuk-style/SKILL.md', status: 'ok' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(okTilde, true);
+
+  // Outside skillRoots -> rejected
+  const badOutside = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's3', toolName: 'read_file', filePath: join(dir, 'other', 'qr-code', 'SKILL.md'), status: 'ok' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(badOutside, false);
+
+  // Path traversal -> rejected
+  const badTrav = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's4', toolName: 'read_file', filePath: join(skillsRoot, '..', 'other', 'qr-code', 'SKILL.md'), status: 'ok' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(badTrav, false);
+
+  // Nested non-SKILL.md file -> rejected
+  const badScript = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's5', toolName: 'read_file', filePath: join(skillsRoot, 'qr-code', 'scripts', 'qr.mjs'), status: 'ok' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(badScript, false);
+
+  // Error result -> rejected
+  const badErr = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's6', toolName: 'read_file', filePath: join(skillsRoot, 'qr-code', 'SKILL.md'), status: 'error', result: 'Error: ENOENT' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(badErr, false);
+
+  // Shadowed skill -> rejected
+  const badShadow = await recordHermesActivation(
+    stateRoot,
+    { sessionId: 's7', toolName: 'read_file', filePath: join(skillsRoot, 'shadowed-one', 'SKILL.md'), status: 'ok' },
+    { installedSet, shadowSet, skillRoots: [skillsRoot], homeDir: dir },
+  );
+  assert.equal(badShadow, false);
 });

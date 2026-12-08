@@ -179,7 +179,7 @@ function fmtBool(v) {
 export function renderMatrixMarkdown(rawReceipt) {
   const receipt = sanitizeReceipt(rawReceipt);
   const lines = [
-    '# 4-Harness Proof Matrix',
+    '# Harness Proof Matrix',
     '',
     `- **Date:** ${escapeMarkdownCell(receipt.date)}`,
     `- **Commit:** ${escapeMarkdownCell(receipt.commit)}`,
@@ -250,7 +250,7 @@ export function renderProofHtml(rawReceipt) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>gskills 4-Harness Proof Card</title>
+<title>gskills Harness Proof Card</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 2rem auto; max-width: 1120px; padding: 0 1rem; line-height: 1.5; }
@@ -267,7 +267,7 @@ export function renderProofHtml(rawReceipt) {
 </style>
 </head>
 <body>
-  <h1>gskills 4-Harness Proof Card</h1>
+  <h1>gskills Harness Proof Card</h1>
   <p class="meta"><strong>Date:</strong> ${escapeHtml(receipt.date || '—')} &middot; <strong>Commit:</strong> <code>${escapeHtml(receipt.commit || '—')}</code> &middot; <strong>Tier:</strong> ${escapeHtml(receipt.tier || '—')} &middot; <strong>Host:</strong> ${escapeHtml(receipt.host || '—')}</p>
   <p class="meta"><strong>Spend:</strong> actual=$${escapeHtml(receipt.spend.actual_usd.toFixed(4))}, estimated=$${escapeHtml(receipt.spend.estimated_usd.toFixed(4))}, unknown_legs=${escapeHtml(String(receipt.spend.unknown_usd))}</p>
   ${baselineHtml}

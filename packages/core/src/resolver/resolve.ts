@@ -152,6 +152,8 @@ export interface ResolveOptions {
   loadHint?: string;
   /** OpenClaw: the only directory the agent may read files from by path; a suggestion outside it leads the load line with skills_read. */
   readRoot?: string;
+  /** Force path-routed block rendering (emits path: pointers and Hermes read_file load line under BLOCK_TOKEN_CAP). */
+  pathRouted?: boolean;
   /** OpenClaw: 'others' for a turn outside the agent owner's own sessions. An `audience: owner` skill is never offered then, and a catalog built before audiences were recorded offers nothing until it is rebuilt. */
   audience?: 'owner' | 'others';
   /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
@@ -594,7 +596,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return [...score.keys()].sort((x, y) => score.get(y)! - score.get(x)! || tie(x, y)).map(d => wordAt.get(d) ?? { doc: d, score: 0, norm: 0 });
     };
 
-    const excluded = new Set([...input.exclude, ...(opts.hidden ?? []), ...(opts.preloaded ?? [])]);
+    const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       for (let k = 0; k < c; k++) if (loaded[k]!.ix.hasId(id, check)) return true;
       return false;
@@ -767,7 +770,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         harness: input.harness,
         others,
         excluded: new Set(input.exclude),
-        hidden: new Set(opts.hidden ?? []),
+        hidden: new Set(hiddenAll),
         preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
@@ -795,11 +798,12 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           });
         }
       }
-      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
+      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
       exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
       const namedGroups = exp.groups.filter(g => g.explicit);
       if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
-        rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: BLOCK_TOKEN_CAP });
+        rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
       }
       block = rg.block;
       blockTokens = rg.tokens;
@@ -860,7 +864,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
 
       const depLinesText = rg.keptLines
         .filter(l => !(l.recordKey ? pickedByKey.has(l.recordKey) : pickedById.has(l.id)))
-        .map(l => suggestionLine(l, input.harness))
+        .map(l => suggestionLine(l, input.harness, undefined, pathRouted ? { includePath: true } : undefined))
         .join('\n');
       const composeBlockTokens = depLinesText ? Math.min(rg.tokens, estimateTokens(depLinesText)) : 0;
       composeReport = {
@@ -876,10 +880,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const m = metaOf(x.c, x.doc);
         return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly: Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only' };
       });
-      let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
+      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
       exhausted = budget === 0 || remaining === 0 || (picked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
       const named = picked.filter(x => x.explicit).length;
-      if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: BLOCK_TOKEN_CAP });
+      if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
       const kept = picked.slice(0, r.kept);
       block = r.block;
       blockTokens = r.tokens;

@@ -125,6 +125,10 @@
       "types": "./dist/yaml.d.ts",
       "import": "./dist/yaml.js"
     },
+    "./model-pricing": {
+      "types": "./dist/util/model-pricing.d.ts",
+      "import": "./dist/util/model-pricing.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
