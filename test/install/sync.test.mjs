@@ -306,6 +306,15 @@ describe('Channels, guards, soak window, rollback hold, and frozen runtime insta
     const recAfter = readJson(paths.receipt);
     expect(recAfter.source).toMatchObject({ kind: 'branch', branch: 'main', commit: m2.commit, origin: v1.origin });
     expect(recAfter.installer.runtime_digest).toBe(runtimeDigestBefore);
+    expect(readSyncState(paths, env).pending_runtime_upgrade?.commit).toBe(m2.commit);
+
+    // Subsequent manual sync on the SAME commit MUST catch up the frozen runtime (not short-circuit as up_to_date)!
+    const catchup = gskillsJson(['sync', '--channel', 'main'], env);
+    expect(catchup.status, catchup.out).toBe(0);
+    expect(catchup.body.status).toBe('clean');
+    expect(catchup.body.data.reexec).toBe(true);
+    expect(readJson(paths.receipt).installer.runtime_digest).not.toBe(runtimeDigestBefore);
+    expect(readSyncState(paths, env).pending_runtime_upgrade).toBe(null);
 
     // Future installer_min under --no-runtime-upgrade MUST hold atomically with exit 6 (GSKILLS_SYNC_RUNTIME_UPGRADE_REQUIRED)!
     const vFuture = publishRelease(root, 'v2.0.0', 'skills-v2', { origin: v1.origin, stable: true });
@@ -635,6 +644,87 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
       status: 'healthy',
       findings: [],
     });
+  });
+
+  test('review hardening: secondary copy drift blocks apply (exit 7), in-process install failure never reports clean, explicit/legacy pins are honored, and unknown ancestry fails closed', () => {
+    const root = testDir('sync-hardening');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    // 1. Legacy ambiguous receipt (no commit_pinned key) -> --scheduled stays check-only!
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const recLegacy = readJson(paths.receipt);
+    delete recLegacy.source.commit_pinned;
+    fs.writeFileSync(paths.receipt, JSON.stringify(recLegacy, null, 2) + '\n');
+    const legSched = gskillsJson(['sync', '--scheduled'], env);
+    expect(legSched.status, legSched.out).toBe(0);
+    expect(legSched.body.status).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
+
+    // 2. Explicit --expect-commit pin on sync is preserved in receipt and respected on --scheduled!
+    const pinnedSync = gskillsJson(['sync', '--expect-commit', v2.commit], env);
+    expect(pinnedSync.status, pinnedSync.out).toBe(0);
+    expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
+    const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const schedAfterPin = gskillsJson(['sync', '--scheduled'], env);
+    expect(schedAfterPin.status, schedAfterPin.out).toBe(0);
+    expect(schedAfterPin.body.status).toBe('pinned_update_available');
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+
+    // 3. In-process failure (corrupt/unfinished journal under --no-runtime-upgrade) MUST NOT report clean or advance last_success_at!
+    const successBeforeFail = readSyncState(paths, env).last_success_at;
+    fs.writeFileSync(paths.journal, JSON.stringify({ id: 'stuck-run', status: 'running', touched: [] }, null, 2) + '\n');
+    const inProcFail = gskillsJson(['sync', '--no-runtime-upgrade'], env);
+    expect(inProcFail.status).not.toBe(0);
+    expect(readSyncState(paths, env).last_success_at).toBe(successBeforeFail);
+    fs.rmSync(paths.journal, { force: true });
+
+    // 4. Unknown/diverged ancestry (unrelated git repo origin) fails closed (exit 6) without --allow-downgrade!
+    const unrelatedRoot = path.join(root, 'unrelated-repo-root');
+    fs.mkdirSync(unrelatedRoot, { recursive: true });
+    const unrelated = publishRelease(unrelatedRoot, 'v9.0.0', 'skills-v1', { stable: true });
+    const unknownAnc = gskillsJson(['sync', '--origin', unrelated.origin], env);
+    expect(unknownAnc.status, unknownAnc.out).toBe(6);
+    expect(unknownAnc.body.status).toBe('ancestry_unknown');
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+
+    // 5. Secondary harness copy drift (OpenClaw standalone workspace copy edited after conflict prep) -> sync apply exits 7 and preserves edit!
+    const st = readJson(paths.state);
+    const skillName = Object.keys(st.skills).sort()[0];
+    const ocWs = path.join(root, 'oc-ws');
+    const secDir = path.join(ocWs, 'skills', skillName);
+    fs.mkdirSync(path.dirname(secDir), { recursive: true });
+    fs.cpSync(path.join(paths.skills, skillName), secDir, { recursive: true });
+    st.install_profile = 'standalone';
+    st.harnesses.openclaw = { standalone_workspace: ocWs };
+    fs.writeFileSync(paths.state, JSON.stringify(st, null, 2) + '\n');
+
+    const sp = syncPaths(paths, env);
+    const fakeSyncId = 'sync-secondary-drift';
+    const evDir = path.join(sp.evidenceDir, fakeSyncId, skillName);
+    const stagedDir = path.join(sp.stagedDir, fakeSyncId, skillName);
+    fs.mkdirSync(evDir, { recursive: true });
+    fs.mkdirSync(stagedDir, { recursive: true });
+    fs.cpSync(path.join(paths.skills, skillName), stagedDir, { recursive: true });
+    fs.appendFileSync(path.join(stagedDir, 'SKILL.md'), '\nMerged candidate line.\n');
+    const liveDigest = run(bun(), [path.join(REPO, 'lib', 'install', 'merge-core.mjs'), 'digest', path.join(paths.skills, skillName)], env);
+    const parsedDigest = JSON.parse(liveDigest.stdout);
+    fs.writeFileSync(path.join(evDir, 'evidence.json'), JSON.stringify({
+      schema_version: 1,
+      skill: skillName,
+      yours_sha256: parsedDigest.tree_digest,
+      yours_mode_sha256: parsedDigest.yours_digest,
+      theirs_sha256: parsedDigest.tree_digest,
+    }));
+    // Edit ONLY the secondary workspace copy (canonical paths.skills/<skill> stays untouched!).
+    fs.appendFileSync(path.join(secDir, 'SKILL.md'), '\nSecondary workspace local edit.\n');
+    const secDrift = gskillsJson(['sync', 'apply', fakeSyncId, '--skill', skillName], env);
+    expect(secDrift.status, secDrift.out).toBe(7);
+    expect(secDrift.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
+    expect(fs.readFileSync(path.join(secDir, 'SKILL.md'), 'utf8')).toContain('Secondary workspace local edit.');
   });
 
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
