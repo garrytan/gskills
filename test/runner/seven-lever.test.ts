@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -23,10 +23,15 @@ import {
 } from "../../runner/src/escalation.ts";
 import { readPlainOrZstd, toolResults } from "../../runner/src/record.ts";
 import {
+  applyPublicPrecheckGrading,
   buildArmOfferingConfigs,
   finalizeEarlyStopRecords,
+  findTerminalResumeReasons,
   hydrateControlCacheReuse,
   persistControlCacheEntries,
+  runManagedRealHost,
+  snapshotWorkForPrecheck,
+  TERMINAL_RESUME_CODES,
   validateResolverMode,
   wrapRigForEarlyStop,
 } from "../../runner/src/host-exec.ts";
@@ -475,6 +480,289 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(fakeRun.input.records[2]!.outcome_state).toBe("skipped_math");
       const report = JSON.parse(readFileSync(fin.reportPath, "utf8"));
       expect(report.skipped_count).toBe(2);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("arm_failure never triggers skipped_math and skipped trials skip both setup and agent sandbox containers", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-early-armfail-"));
+    try {
+      let innerBindCount = 0;
+      let setupCalls = 0;
+      let agentCalls = 0;
+      const innerRig = {
+        async bind() {
+          innerBindCount++;
+          return { slot: "real-" + innerBindCount, token: "tok-" + innerBindCount, meter_id: "m-" + innerBindCount };
+        },
+        async finalize() {
+          return { micros: 500, allowance_stops: 0, lost_answers: 0 };
+        },
+        sandbox() {
+          return {
+            step() {
+              setupCalls++;
+              return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            },
+            agent() {
+              agentCalls++;
+              return { exec: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), spawn: () => null, stop() {} };
+            },
+          };
+        },
+        driver: () => ({ env: {}, async run() { return { termination: { kind: "completed" } }; } }),
+      };
+
+      writeFileSync(
+        join(out, "cells.ndjson"),
+        [
+          JSON.stringify({
+            cell: { model: "claude-opus-5-5", arm: "before", task: "t-armfail", round: 1, trial: 0 },
+            record: { outcome_state: "fail", termination: { kind: "arm_failure", detail: "install broken" } },
+          }),
+          JSON.stringify({
+            cell: { model: "claude-opus-5-5", arm: "before", task: "t-verified-fail", round: 1, trial: 0 },
+            record: { outcome_state: "fail", termination: { kind: "completed" } },
+          }),
+        ].join("\n") + "\n",
+      );
+
+      const { rig } = wrapRigForEarlyStop(innerRig, { out, plannedTrials: 3, fullK: false });
+
+      const bArmFail = await rig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-armfail", attempt: 1, trial: 1 } });
+      expect(bArmFail.slot).toBe("real-1");
+      expect(innerBindCount).toBe(1);
+
+      const bSkip = await rig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-verified-fail", attempt: 1, trial: 1 } });
+      expect(bSkip.slot).toBe("skipped-math");
+      const cellDir = join(out, "runs", "claude-opus-5-5", "before", "t-verified-fail", "r1-t1");
+      const drv = rig.driver({ proxy: { token: bSkip.token }, out: join(cellDir, "host") });
+      const sb = rig.sandbox("before", false, "claude-opus-5-5");
+      const workPath = join(cellDir, "work", "t-verified-fail");
+      const stepRes = sb.step("setup", "cp -R fixtures ./fixtures", "t-verified-fail", { work: workPath });
+      expect(stepRes.exitCode).toBe(0);
+      const sess = sb.agent("t-verified-fail", { work: workPath });
+      sess.stop();
+      const outcome = await drv.run(sess, { id: "t-verified-fail" }, 1000);
+      expect(outcome.termination.code).toBe("SKIPPED_MATH");
+      expect(setupCalls).toBe(0);
+      expect(agentCalls).toBe(0);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("control cache invalidates on fixture tree, sidecar entry, env values, timeout, or upstream_key drift", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-ctrl-drift-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      mkdirSync(armHome, { recursive: true });
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const task = { id: "t-fix", prompt: "process fixture", setup: 'cp -R "$SKILL_EVAL_FIXTURES/fixtures" ./fixtures' };
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            name: "none",
+            home: armHome,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["core"], seed: "default" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "claude-opus-5-5",
+        precheckSha: null,
+        fixtureTreeSha: "fixture-v1",
+        timeoutS: 300,
+        entries: { "t-fix": { env: ["FOO_FLAG"], timeout_s: 120 } },
+        parentEnv: { FOO_FLAG: "alpha" },
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id, fix: "v1" });
+
+      const cellSessionKey = keyForCell("claude-opus-5-5", "none", task);
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: [
+          {
+            cell: { model: "claude-opus-5-5", arm: "none", task: "t-fix", round: 1, trial: 0 },
+            key: cellSessionKey,
+            record: { model: "claude-opus-5-5", arm: "none", task_id: "t-fix", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] },
+            delta: null,
+            judge_key: null,
+          },
+        ],
+        taskById: new Map([[task.id, task]]),
+      });
+
+      expect(hydrateControlCacheReuse({ ctx: baseCtx, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(1);
+      expect(hydrateControlCacheReuse({ ctx: { ...baseCtx, fixtureTreeSha: "fixture-v2" }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: { ...baseCtx, entries: { "t-fix": { env: ["FOO_FLAG"], timeout_s: 240 } } }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: { ...baseCtx, parentEnv: { FOO_FLAG: "beta" } }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: { ...baseCtx, timeoutS: 600 }, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: baseCtx, models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell: () => ({ m: "claude-opus-5-5", a: "none", t: "t-fix", fix: "v2" }), cellIdOf }).hits).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("precheck snapshots <cellDir>/work/<taskId> before trial cleanup and passes real workspace path to precheck.mjs", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-work-snap-"));
+    try {
+      const precheckPath = join(out, "precheck.mjs");
+      writeFileSync(
+        precheckPath,
+        [
+          'import { existsSync, readFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
+          'const input = JSON.parse(raw);',
+          'if (!input.path || !existsSync(join(input.path, "deliverable.txt"))) { console.log(JSON.stringify({ ok: false })); process.exit(1); }',
+          'const text = readFileSync(join(input.path, "deliverable.txt"), "utf8");',
+          'if (!text.includes("DELIVERABLE_OK")) process.exit(1);',
+          'console.log(JSON.stringify({ ok: true }));',
+          'process.exit(0);',
+        ].join("\n") + "\n",
+      );
+      const cellDir = join(out, "runs", "claude-opus-5-5", "before", "t-file", "r1-t0");
+      const workDir = join(cellDir, "work", "t-file");
+      mkdirSync(workDir, { recursive: true });
+      const stagedPack = {
+        skill: "qr-code",
+        precheckPath,
+        rawTasks: [{ id: "t-file", prompt: "write deliverable.txt" }],
+      } as any;
+
+      const innerRig = {
+        async bind() {
+          return { slot: "s1", token: "tok1", meter_id: "m1" };
+        },
+        async finalize() {
+          return { micros: 0, allowance_stops: 0, lost_answers: 0 };
+        },
+        sandbox() {
+          return {};
+        },
+        driver() {
+          return {
+            env: {},
+            async run() {
+              writeFileSync(join(workDir, "deliverable.txt"), "DELIVERABLE_OK\n");
+              return { termination: { kind: "completed" }, turns: ["Done."] };
+            },
+          };
+        },
+      };
+
+      const { rig } = wrapRigForEarlyStop(innerRig, { out, plannedTrials: 1, fullK: true, stagedPack, skill: "qr-code" });
+      const drv = rig.driver({ proxy: { token: "tok1" }, out: join(cellDir, "host") });
+      await drv.run({}, { id: "t-file" }, 1000);
+
+      rmSync(workDir, { recursive: true, force: true });
+      expect(existsSync(workDir)).toBe(false);
+      expect(existsSync(join(cellDir, "precheck-work", "t-file", "deliverable.txt"))).toBe(true);
+
+      const rec = {
+        model: "claude-opus-5-5",
+        arm: "before",
+        task_id: "t-file",
+        round: 1,
+        trial: 0,
+        termination: { kind: "completed" },
+        outcome_state: "pass",
+        check: true,
+        turns: ["Done."],
+      };
+      const graded = await applyPublicPrecheckGrading({
+        records: [rec],
+        stagedPack,
+        skill: "qr-code",
+        out,
+        parentEnv: process.env,
+      });
+      expect(graded).toEqual({ checked: 1, passed: 1, failed: 0, errored: 0 });
+      expect(rec.outcome_state).toBe("pass");
+      expect(snapshotWorkForPrecheck(join(out, "nonexistent"), "t-file")).toBeNull();
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("managed resume enforces upstream TERMINAL stop-code refusal before touching run.json or makeRig", async () => {
+    expect(TERMINAL_RESUME_CODES).toContain("LOCK_DRIFT");
+    expect(TERMINAL_RESUME_CODES).toContain("NOT_MEASURABLE");
+    expect(findTerminalResumeReasons({ ended: { reasons: ["LOCK_DRIFT tasks changed", "CAP_STOP"] } })).toEqual(["LOCK_DRIFT"]);
+    expect(findTerminalResumeReasons({ ended: { reasons: ["CAP_STOP"] } })).toEqual([]);
+
+    const out = mkdtempSync(join(tmpdir(), "gskills-term-resume-"));
+    try {
+      const priorRun = {
+        schema_version: 1,
+        run_id: "r-prior",
+        verdict_id: "v-prior",
+        started_at: "2026-12-08T00:00:00.000Z",
+        committed_before: 0,
+        repair: null,
+        recovery: null,
+        ended: { exit_code: 2, reasons: ["LOCK_DRIFT task hash changed"], committed: 0 },
+      };
+      const priorText = JSON.stringify(priorRun, null, 2) + "\n";
+      writeFileSync(join(out, "run.json"), priorText);
+
+      let rigCreated = false;
+      const errs: string[] = [];
+      const exit = await runManagedRealHost({
+        call: {
+          host: "claude",
+          isolation: "docker",
+          models: ["claude-opus-5-5"],
+          judgeModel: "claude-opus-5-5",
+          usersimModel: "gpt-6-luna",
+          trials: 1,
+          parallel: 1,
+          timeoutS: 60,
+          spendCap: 1_000_000,
+          runId: "r-new",
+          out: { path: out },
+          tasks: join(out, "tasks.json"),
+          policy: { sha256: "pol", models: {} },
+          arms: { arms: [] },
+          resume: { dir: out, repair: null },
+          resolverMode: "static",
+        },
+        report: {
+          tasks: [],
+          contract: { tasks: { tasks: [] }, ext: null },
+        },
+        io: { out: () => {}, err: (s: string) => errs.push(s) },
+        env: process.env,
+        makeRig: () => {
+          rigCreated = true;
+          throw new Error("should not be called");
+        },
+        builds: {},
+        names: {},
+        skill: "qr-code",
+        controlCache: resolveControlCacheMode({ custody: false }),
+        fullK: false,
+        stagedPack: null,
+      });
+
+      expect(exit).toBe(2);
+      expect(rigCreated).toBe(false);
+      expect(errs.join("\n")).toContain("E_NOT_RESUMABLE");
+      expect(errs.join("\n")).toContain("LOCK_DRIFT");
+      expect(readFileSync(join(out, "run.json"), "utf8")).toBe(priorText);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

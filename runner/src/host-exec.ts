@@ -6,8 +6,8 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ArmBuild, ArmKind } from "./arms.ts";
 import type { StagedPublicEvalPack } from "./co-located.ts";
@@ -31,6 +31,25 @@ const sha256Hex = (data: string | Buffer): string => createHash("sha256").update
 
 export const SUPPORTED_WRAPPER_RESOLVER_MODES = ["static", "none", "keyword"] as const;
 const CONTROL_ARM_KINDS = new Set<ArmKind>(["untouched", "target-absent"]);
+
+/** Stop codes after which --resume must refuse (matches pinned gstack-evals skill-eval.ts TERMINAL). */
+export const TERMINAL_RESUME_CODES: readonly string[] = [
+  "NOT_MEASURABLE",
+  "MARGIN_NOT_ATTEMPTED",
+  "VACUOUS_CHECK",
+  "LOCK_MISSING",
+  "LOCK_DRIFT",
+  "E_USER_TURNS_MISSING",
+  "E_INTERACTIVE_HOST",
+  "E_LOOSE_GSTACK",
+];
+const TERMINAL_RESUME_SET = new Set<string>(TERMINAL_RESUME_CODES);
+
+export function findTerminalResumeReasons(prior: { ended?: { reasons?: readonly string[] } } | null | undefined): string[] {
+  return (prior?.ended?.reasons ?? [])
+    .map((r) => String(r).split(" ")[0]!)
+    .filter((code) => TERMINAL_RESUME_SET.has(code));
+}
 
 /** Fails closed before arm builds when --resolver-mode requests vector/hybrid without an embedding provider. */
 export function validateResolverMode(
@@ -160,8 +179,92 @@ export function buildArmOfferingConfigs(
   return out;
 }
 
-function readWorkspaceFilesOutput(cellDir: string): { workDir: string | null; output: string; delta: unknown } {
-  const workDir = join(cellDir, "work");
+const PRECHECK_SNAPSHOT_MAX_FILES = 500;
+const PRECHECK_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Copies <cellDir>/work/<taskId> into <cellDir>/precheck-work/<taskId> right after agent execution
+ * completes and before gstack-evals' runTrial finish() deletes the work tree.
+ */
+export function snapshotWorkForPrecheck(cellDir: string, taskId: string): string | null {
+  const srcRoot = join(cellDir, "work", taskId);
+  if (!existsSync(srcRoot)) return null;
+  const dstRoot = join(cellDir, "precheck-work", taskId);
+  rmSync(dstRoot, { recursive: true, force: true });
+  mkdirSync(dstRoot, { recursive: true });
+  let files = 0;
+  let bytes = 0;
+  const walk = (rel: string, depth: number) => {
+    if (depth > 12 || files >= PRECHECK_SNAPSHOT_MAX_FILES || bytes >= PRECHECK_SNAPSHOT_MAX_BYTES) return;
+    const cur = rel ? join(srcRoot, rel) : srcRoot;
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      const srcPath = join(srcRoot, nextRel);
+      const dstPath = join(dstRoot, nextRel);
+      if (entry.isDirectory()) {
+        mkdirSync(dstPath, { recursive: true });
+        walk(nextRel, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = statSync(srcPath);
+          if (files >= PRECHECK_SNAPSHOT_MAX_FILES || bytes + st.size > PRECHECK_SNAPSHOT_MAX_BYTES) continue;
+          mkdirSync(dirname(dstPath), { recursive: true });
+          copyFileSync(srcPath, dstPath);
+          files++;
+          bytes += st.size;
+        } catch {}
+      }
+    }
+  };
+  walk("", 0);
+  return dstRoot;
+}
+
+function collectTextRels(rootDir: string): string[] {
+  const rels: string[] = [];
+  const walk = (rel: string, depth: number) => {
+    if (depth > 10 || rels.length >= 200) return;
+    const cur = rel ? join(rootDir, rel) : rootDir;
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      const nextRel = rel ? join(rel, entry.name) : entry.name;
+      if (entry.isDirectory()) walk(nextRel, depth + 1);
+      else if (entry.isFile()) rels.push(nextRel);
+    }
+  };
+  walk("", 0);
+  return rels;
+}
+
+function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
+  const candidates = [
+    join(cellDir, "work", taskId),
+    join(cellDir, "precheck-work", taskId),
+    join(cellDir, "work"),
+  ];
+  for (const dir of candidates) {
+    if (existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+function readWorkspaceFilesOutput(cellDir: string, taskId: string): { workDir: string | null; output: string; delta: unknown } {
+  const workDir = resolveCellWorkDir(cellDir, taskId);
   const deltaPath = join(cellDir, "delta.json");
   let delta: any = null;
   if (existsSync(deltaPath)) {
@@ -169,14 +272,16 @@ function readWorkspaceFilesOutput(cellDir: string): { workDir: string | null; ou
       delta = JSON.parse(readFileSync(deltaPath, "utf8"));
     } catch {}
   }
-  if (!existsSync(workDir)) return { workDir: null, output: "", delta };
+  if (!workDir) return { workDir: null, output: "", delta };
   const chunks: string[] = [];
   let budget = 256 * 1024;
-  const rels: string[] = [];
+  let rels: string[] = [];
   if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
     for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
       if (typeof r === "string") rels.push(r);
     }
+  } else {
+    rels = collectTextRels(workDir);
   }
   for (const rel of rels.sort()) {
     if (budget <= 0) break;
@@ -213,7 +318,8 @@ async function gradeSingleRecordWithPrecheck(options: {
     String(rec.task_id),
     "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
   );
-  const ws = readWorkspaceFilesOutput(cellDir);
+  const taskId = String(rawTask.id ?? rec.task_id);
+  const ws = readWorkspaceFilesOutput(cellDir, taskId);
   const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
   const output = [reply.trim(), ws.output.trim()].filter(Boolean).join("\n\n");
   const res = await runPrecheck({
@@ -305,6 +411,11 @@ export interface ControlCacheContext {
   judgeModel: string;
   precheckSha: string | null;
   repoDir?: string;
+  fixtureTreeSha?: string | null;
+  timeoutS?: number | null;
+  entries?: Readonly<Record<string, any>>;
+  parentEnv?: Env;
+  armOfferingKeys?: ReadonlyMap<string, Record<string, unknown>>;
 }
 
 export function buildControlCacheKeyForCell(
@@ -314,8 +425,27 @@ export function buildControlCacheKeyForCell(
 ): { sessionKey: string; gradingKey: string } {
   const b = ctx.builds[cell.arm]!;
   const caps = ctx.outputCaps[cell.model] ?? { max_output_tokens: null, session_output_cap: null };
+  const rawEntry = ctx.entries?.[cell.task.id];
+  const { judge: _rubric, ...agentEntry } = rawEntry ?? {};
+  const declaredEnv = Array.isArray(rawEntry?.env) ? (rawEntry.env as string[]) : [];
+  const envSource = ctx.parentEnv ?? process.env;
+  const envValuesSha = declaredEnv.length
+    ? sha256Hex(JSON.stringify([...declaredEnv].sort().map((k) => [k, envSource[k] ?? null])))
+    : null;
+  const armOfferingKey = ctx.armOfferingKeys?.get(cell.arm) ?? null;
   const sessionKey = controlSessionCacheKey({
-    task_sha: sha256Hex(JSON.stringify({ ...cell.task, round: cell.round, trial: cell.trial })),
+    task_sha: sha256Hex(
+      JSON.stringify({
+        ...cell.task,
+        round: cell.round,
+        trial: cell.trial,
+        fixture_tree_sha: ctx.fixtureTreeSha ?? null,
+        sidecar_entry: rawEntry ? agentEntry : null,
+        env_values_sha: envValuesSha,
+        timeout_s: ctx.timeoutS ?? null,
+        offering: armOfferingKey,
+      }),
+    ),
     model_id: cell.model,
     max_output_tokens: caps.max_output_tokens,
     session_output_cap: caps.session_output_cap,
@@ -372,12 +502,22 @@ export function hydrateControlCacheReuse(options: {
           const id = options.cellIdOf(cell);
           if (reuse.has(id)) continue;
           const { sessionKey } = buildControlCacheKeyForCell(options.ctx, { model, arm: armName, task, round: 1, trial }, sharedShas);
-          const read = readControlCache<{ record: any; delta: any; judge_key: string | null }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
+          const read = readControlCache<{ record: any; delta: any; judge_key: string | null; upstream_key?: unknown }>(
+            options.ctx.cacheDir,
+            sessionKey,
+            options.ctx.mode,
+          );
           if (read.status === "hit" && read.entry?.payload?.record) {
+            const currentUpstreamKey = options.keyForCell(model, armName, task);
+            const storedUpstreamKey = read.entry.payload.upstream_key;
+            if (storedUpstreamKey !== undefined && storedUpstreamKey !== null && JSON.stringify(storedUpstreamKey) !== JSON.stringify(currentUpstreamKey)) {
+              misses++;
+              continue;
+            }
             hits++;
             reuse.set(id, {
               cell,
-              key: options.keyForCell(model, armName, task),
+              key: currentUpstreamKey,
               record: structuredClone(read.entry.payload.record),
               delta: read.entry.payload.delta ?? null,
               judge_key: read.entry.payload.judge_key ?? null,
@@ -426,7 +566,12 @@ export function persistControlCacheEntries(options: {
       {
         session_key: sessionKey,
         grading_key: gradingKey,
-        payload: { record: rec, delta: entry.delta ?? null, judge_key: entry.judge_key ?? null },
+        payload: {
+          record: rec,
+          delta: entry.delta ?? null,
+          judge_key: entry.judge_key ?? null,
+          upstream_key: entry.key ?? null,
+        },
       },
       options.ctx.mode,
     );
@@ -475,7 +620,9 @@ export function wrapRigForEarlyStop(
   options: { out: string; plannedTrials: number; fullK: boolean; stagedPack?: StagedPublicEvalPack | null; skill?: string; parentEnv?: Env },
 ): { rig: any; skippedCells: SkippedCellKey[] } {
   const skippedCells: SkippedCellKey[] = [];
-  if (options.fullK || options.plannedTrials <= 1) {
+  const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
+  const captureWorkForPrecheck = Boolean(options.stagedPack);
+  if (!earlyStopEnabled && !captureWorkForPrecheck) {
     return { rig, skippedCells };
   }
   const skippedMeterIds = new Set<string>();
@@ -485,6 +632,7 @@ export function wrapRigForEarlyStop(
   const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
 
   const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
+    if (!earlyStopEnabled) return false;
     if (!cell || typeof cell.trial !== "number" || cell.trial <= 0) return false;
     if (!cell.arm || cell.arm === "judge" || cell.arm === "usersim") return false;
     if (cell.task.endsWith("-judge") || cell.task.endsWith("-usersim") || cell.task.startsWith("calibration")) return false;
@@ -515,7 +663,11 @@ export function wrapRigForEarlyStop(
         }
         if (graded) st = graded;
       }
-      if (isTrialOutcomeState(st)) observed.push(st);
+      // Only a completed trial graded fail verifies a fail; arm_failure maps to outcome_state "fail" in upstream
+      // trialState but verified nothing, so it must never trigger skipped_math.
+      if (isTrialOutcomeState(st) && !(st === "fail" && item.record?.termination?.kind !== "completed")) {
+        observed.push(st);
+      }
     }
     if (!observed.length) return false;
     const ev = evaluateEarlyStop(observed, { plannedTrials: options.plannedTrials, fullK: false });
@@ -523,14 +675,28 @@ export function wrapRigForEarlyStop(
   };
 
   const wrapSandbox = (sb: any) => {
-    if (!sb) return sb;
+    if (!sb || !earlyStopEnabled) return sb;
     return {
       ...sb,
       step(kind: string, cmd: string, taskId: string, stepOpts: any) {
-        if (stepOpts?.work && skippedDirs.has(dirname(stepOpts.work))) {
+        if (stepOpts?.work && skippedDirs.has(dirname(dirname(stepOpts.work)))) {
           return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
         }
         return sb.step(kind, cmd, taskId, stepOpts);
+      },
+      agent(taskId: string, agentOpts: any) {
+        if (agentOpts?.work && skippedDirs.has(dirname(dirname(agentOpts.work)))) {
+          return {
+            exec() {
+              return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+            },
+            spawn() {
+              throw new Error("skipped_math trial does not spawn an agent process");
+            },
+            stop() {},
+          };
+        }
+        return sb.agent(taskId, agentOpts);
       },
     };
   };
@@ -538,7 +704,7 @@ export function wrapRigForEarlyStop(
   const wrappedRig = {
     ...rig,
     async bind(request: any) {
-      if (await shouldSkip(request?.cell)) {
+      if (earlyStopEnabled && (await shouldSkip(request?.cell))) {
         const c = request.cell;
         const meterId = "skipped-math:" + randomUUID();
         const token = "skipped-math-tok:" + randomUUID();
@@ -559,7 +725,7 @@ export function wrapRigForEarlyStop(
       return wrapSandbox(rig.sandbox(arm, calibration, model));
     },
     driver(driverOpts: any) {
-      if (driverOpts?.proxy?.token && skippedTokens.has(driverOpts.proxy.token)) {
+      if (earlyStopEnabled && driverOpts?.proxy?.token && skippedTokens.has(driverOpts.proxy.token)) {
         if (driverOpts.out) skippedDirs.add(dirname(driverOpts.out));
         return {
           env: {},
@@ -584,7 +750,19 @@ export function wrapRigForEarlyStop(
           },
         };
       }
-      return rig.driver ? rig.driver(driverOpts) : undefined;
+      const baseDriver = rig.driver ? rig.driver(driverOpts) : undefined;
+      if (!baseDriver || !captureWorkForPrecheck || !driverOpts?.out) return baseDriver;
+      const cellDir = dirname(driverOpts.out);
+      return {
+        ...baseDriver,
+        async run(session: any, task: any, timeoutMs: number) {
+          const outcome = await baseDriver.run(session, task, timeoutMs);
+          if (outcome?.termination?.kind === "completed" && task?.id) {
+            snapshotWorkForPrecheck(cellDir, String(task.id));
+          }
+          return outcome;
+        },
+      };
     },
   };
 
@@ -638,7 +816,9 @@ export function finalizeEarlyStopRecords(options: {
   for (const rec of options.run.input.records) {
     const key = [rec.model, rec.arm, rec.task_id, rec.round ?? 1].join("|");
     const arr = byCell.get(key) ?? [];
-    if (isTrialOutcomeState(rec.outcome_state)) arr.push(rec.outcome_state);
+    if (isTrialOutcomeState(rec.outcome_state) && !(rec.outcome_state === "fail" && rec.termination?.kind !== "completed")) {
+      arr.push(rec.outcome_state);
+    }
     byCell.set(key, arr);
   }
   const cells = Object.fromEntries(
@@ -743,6 +923,11 @@ export async function runManagedRealHost(options: {
       return 2;
     }
     prior = JSON.parse(readFileSync(runFile, "utf8"));
+    const terminal = findTerminalResumeReasons(prior);
+    if (terminal.length) {
+      io.err("E_NOT_RESUMABLE the run ended on " + terminal.join(", ") + ", which continuing cannot change");
+      return 2;
+    }
     if (prior.recovery && !prior.ended) {
       const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
       const local = openLocalLedger(call.ledger);
@@ -836,6 +1021,14 @@ export async function runManagedRealHost(options: {
     }
   }
   const precheckSha = options.stagedPack && existsSync(options.stagedPack.precheckPath) ? sha256Hex(readFileSync(options.stagedPack.precheckPath)) : null;
+  const existingReuse = resume ? readJournal(out) : new Map();
+  const sidecarPath = report.contract!.ext?.path ?? null;
+  const sidecarRel = sidecarPath ? relative(tasksDir, resolve(sidecarPath)).split(sep).join("/") : null;
+  const fixtureTree = dirTreeSha256(
+    tasksDir,
+    new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
+  );
+  const entries = report.contract!.ext?.sidecar?.tasks ?? {};
 
   const cacheCtx: ControlCacheContext = {
     cacheDir: controlCacheDir(env),
@@ -850,12 +1043,12 @@ export async function runManagedRealHost(options: {
     outputCaps,
     judgeModel: call.judgeModel,
     precheckSha,
+    fixtureTreeSha: fixtureTree,
+    timeoutS: call.timeoutS,
+    entries,
+    parentEnv: process.env,
+    armOfferingKeys: offeringKeyByArm,
   };
-
-  const existingReuse = resume ? readJournal(out) : new Map();
-  const sidecarPath = report.contract!.ext?.path ?? null;
-  const fixtureTree = dirTreeSha256(tasksDir, new Set(["tasks.lock.json", "tasks.ext.json"]));
-  const entries = report.contract!.ext?.sidecar?.tasks ?? {};
   const hydrated = hydrateControlCacheReuse({
     ctx: cacheCtx,
     models: call.models,
@@ -916,7 +1109,7 @@ export async function runManagedRealHost(options: {
         ...(offering ? { offering } : {}),
         artifacts,
         keyBase,
-        ...(hydrated.reuse.size ? { reuse: hydrated.reuse, repair: resume?.repair !== null } : {}),
+        ...(hydrated.reuse.size ? { reuse: hydrated.reuse, repair: Boolean(resume?.repair) } : {}),
         ...(report.lock?.gate ? { gate: report.lock.gate } : {}),
       },
       rig,
@@ -939,18 +1132,44 @@ export async function runManagedRealHost(options: {
   }
 
   if (options.stagedPack) {
-    await applyPublicPrecheckGrading({
-      records: run.input.records,
-      stagedPack: options.stagedPack,
-      skill: options.skill,
-      out,
-      parentEnv: env,
-      saveRecord,
-    });
+    try {
+      await applyPublicPrecheckGrading({
+        records: run.input.records,
+        stagedPack: options.stagedPack,
+        skill: options.skill,
+        out,
+        parentEnv: env,
+        saveRecord,
+      });
+    } finally {
+      for (const rec of run.input.records) {
+        if (!rec) continue;
+        const snap = join(
+          out,
+          "runs",
+          String(rec.model).replaceAll("/", "_"),
+          String(rec.arm),
+          String(rec.task_id),
+          "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
+          "precheck-work",
+        );
+        if (existsSync(snap)) rmSync(snap, { recursive: true, force: true });
+      }
+    }
   }
 
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
-  const freshJournal = [...readJournal(out).values()];
+  const finalRecByCell = new Map<string, any>();
+  for (const rec of run.input.records) {
+    if (!rec) continue;
+    finalRecByCell.set(JSON.stringify([rec.model, rec.arm, rec.task_id, rec.round ?? 1, rec.trial ?? 0]), rec);
+  }
+  const freshJournal = [...readJournal(out).values()].filter((entry: any) => {
+    const c = entry?.cell;
+    if (!c) return false;
+    const fin = finalRecByCell.get(JSON.stringify([c.model, c.arm, c.task, c.round ?? 1, c.trial ?? 0]));
+    return !fin || fin.termination?.kind === "completed";
+  });
   const persisted = persistControlCacheEntries({
     ctx: cacheCtx,
     journalEntries: freshJournal,
