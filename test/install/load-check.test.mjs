@@ -54,6 +54,17 @@ describe('what Claude Code would run', () => {
 
 describe('frontmatter', () => {
   const refusedKeys = Object.entries(KEYS).filter(([k, d]) => d.claude === 'refused' && k !== 'allowed-tools').map(([k]) => k);
+  test('bundled: true with root skill dir still warns on explicit broken links', () => {
+    const rootMd = FM() + 'See [missing](./missing.md).\n';
+    const rootRes = checkSkill(
+      { name: 'demo', dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: rootMd.length }] },
+      { bytes: new Map([['SKILL.md', Buffer.from(rootMd)]]), bundled: true },
+    );
+    expect(rootRes.bundled).toBe(true);
+    expect(rootRes.verdict).toBe('loads');
+    expect(rootRes.may_not_work.some((m) => m.target.endsWith('missing.md'))).toBe(true);
+  });
+
   test('bundled: true permits gskills pin-line and level while still refusing non-gskills keys and inline commands', async () => {
     const dir = testDir('bundled-check');
     fs.writeFileSync(path.join(dir, 'SKILL.md'), FM('pin-line: always check live state\nlevel: 1\n'));
@@ -67,6 +78,19 @@ describe('frontmatter', () => {
     const bundledBad = checkSkill({ name: 'bundled', dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: 150 }] }, { bytes: badBytes, bundled: true });
     expect(bundledBad.verdict).toBe('refused');
     expect(bundledBad.refusals.map((r) => r.rule)).toEqual(['b/frontmatter-refused-key', 'b/command-inline']);
+  });
+
+  test('bundled: true suppresses missing sibling-skill refs inside skills/ while still flagging missing plugin-root assets and keeping third-party checks strict', () => {
+    const md = FM() + 'See [sibling](../other/SKILL.md) and [models](../../config/models.json).\n';
+    const file = { path: 'skills/demo/SKILL.md', kind: 'file', size: md.length };
+    const bytes = new Map([['skills/demo/SKILL.md', Buffer.from(md)]]);
+    const bundledCheck = checkSkill({ name: 'demo', dir: 'skills/demo', files: [file] }, { bytes, bundled: true });
+    expect(bundledCheck.verdict).toBe('loads');
+    expect(bundledCheck.may_not_work.map((m) => m.target)).toEqual(['config/models.json']);
+
+    const thirdParty = checkSkill({ name: 'demo', dir: 'skills/demo', files: [file] }, { bytes, bundled: false });
+    expect(thirdParty.verdict).toBe('loads');
+    expect(thirdParty.may_not_work.map((m) => m.target).sort()).toEqual(['config/models.json', 'skills/other/SKILL.md']);
   });
 
   test('every KEYS entry defines strict inert|refused columns for all four harnesses and refuses any grok/muse refused key without flipping loadable keys', async () => {
@@ -104,6 +128,32 @@ describe('frontmatter', () => {
   test('allowed-tools passes bare Read, Grep and Glob and refuses a Bash rule', async () => {
     expect((await check({ 'SKILL.md': FM('allowed-tools: Read, Grep, Glob\n') })).verdict).toBe('loads');
     expect(rules(await check({ 'SKILL.md': FM('allowed-tools: Read Bash(git status:*)\n') }))).toEqual(['b/allowed-tools']);
+  });
+  test('credentials frontmatter with nested provider entries, any_of_group, and null env_fallback loads cleanly', async () => {
+    const creds = [
+      'mutating: false',
+      'credentials:',
+      '  - provider: x',
+      '    kind: bearer',
+      '    scopes:',
+      '      - tweets:read',
+      '    mutating: false',
+      '    offline_capable: true',
+      '    via: direct',
+      '    env_fallback: X_BEARER_TOKEN',
+      '  - provider: google',
+      '    kind: oauth2',
+      '    scopes:',
+      '      - gmail:readonly',
+      '    mutating: false',
+      '    offline_capable: false',
+      '    optional: true',
+      '    via: gbrain_connector',
+      '    env_fallback: null',
+    ].join('\n') + '\n';
+    const v = await check({ 'SKILL.md': FM(creds) });
+    expect(v.verdict).toBe('loads');
+    expect(v.refusals).toEqual([]);
   });
   test('a key no harness is known to ignore is refused', async () => {
     expect(rules(await check({ 'SKILL.md': FM('runs-on-load: yes\n') }))).toEqual(['b/frontmatter-unknown-key']);

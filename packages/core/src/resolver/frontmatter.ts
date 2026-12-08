@@ -9,7 +9,16 @@
  * fence, trim, keep the first 4,096 UTF-8 bytes without a split character.
  */
 import { CORE_SCHEMA } from 'js-yaml';
-import { loadBoundedYaml } from '../util/bounded-yaml.js';
+import {
+  loadBoundedYaml,
+  MAX_YAML_FRONTMATTER_BYTES,
+  YamlLimitError,
+  type LoadBoundedYamlOptions,
+} from '../util/bounded-yaml.js';
+import {
+  parseCredentialRequirements,
+  type CredentialRequirement,
+} from '../credentials.js';
 import { oneLineDescription } from '../util/skill-description.js';
 
 export const SKILL_FILE_CAP_BYTES = 64 * 1024;
@@ -44,7 +53,22 @@ export interface SkillDoc {
   audience?: 'owner';
   /** The valid `gbrain_jobs` entries; a skill without the key declares none. */
   jobs?: SkillJob[];
+  mutating?: boolean;
+  pinLine?: string;
+  proactive?: string;
+  env?: string[];
+  credentials?: CredentialRequirement[];
+  credentialsProblems?: string[];
   body: string;
+}
+
+export interface ExtractedFrontmatter {
+  present: boolean;
+  raw: string;
+  data: Record<string, unknown> | null;
+  body: string;
+  frontmatterBytes: number;
+  error?: Error;
 }
 
 /** What a declared job needs in the brain before it can win its signal. */
@@ -105,21 +129,61 @@ function sliceUtf8(text: string, maxBytes: number): string {
   return buf.subarray(0, maxBytes).toString('utf8').replace(/\uFFFD+$/, '');
 }
 
+const FRONTMATTER_RE = /^---[ \t]*\n(?:([\s\S]*?)\n)?---[ \t]*(?:\n|$)/;
+
 export function boundBody(text: string): string {
-  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const body = normalized.replace(FRONTMATTER_RE, '').trim();
   return sliceUtf8(body, BODY_CAP_BYTES);
 }
 
-export function yamlFields(raw: string): Record<string, unknown> | null {
+export function yamlFields(raw: string, opts: LoadBoundedYamlOptions = {}): Record<string, unknown> | null {
   try {
-    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true });
+    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false, ...opts });
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Extract and parse YAML frontmatter from a Markdown document with bounded
+ * size (default 64 KiB frontmatter cap), depth (<= 8), and alias rejection.
+ * Preserves the remainder of the document in `body` without dropping >64 KiB bodies.
+ */
+export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions = {}): ExtractedFrontmatter {
+  const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const m = FRONTMATTER_RE.exec(text);
+  if (!m) {
+    return { present: false, raw: '', data: null, body: text, frontmatterBytes: 0 };
+  }
+  const raw = m[1] ?? '';
+  const body = text.slice(m[0].length);
+  const frontmatterBytes = Buffer.byteLength(raw, 'utf8');
+  try {
+    const v = loadBoundedYaml(raw, {
+      schema: CORE_SCHEMA,
+      json: false,
+      maxBytes: MAX_YAML_FRONTMATTER_BYTES,
+      ...opts,
+    });
+    const data = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return { present: true, raw, data, body, frontmatterBytes };
+  } catch (err) {
+    return {
+      present: true,
+      raw,
+      data: null,
+      body,
+      frontmatterBytes,
+      error: err instanceof Error ? err : new Error(String(err)),
+    };
+  }
+}
+
 const DEPRECATED_LINE = /^deprecated:\s*["']?true["']?\s*(?:#.*)?$/im;
+const DISABLE_MODEL_INVOCATION_LINE = /^\s*["']?disable-model-invocation["']?\s*:\s*["']?true["']?\s*(?:#.*)?$/im;
+const INELIGIBLE_LINE = /^\s*["']?eligible["']?\s*:\s*["']?false["']?\s*(?:#.*)?$/im;
 
 /** `deprecated: true` (or the string "true"); fails closed on a `deprecated: true` line when the front matter does not parse. The trigger index reads it through this too. */
 export const isDeprecated = (fm: Record<string, unknown> | null, raw: string): boolean => fm ? fm.deprecated === true || fm.deprecated === 'true' : DEPRECATED_LINE.test(raw);
@@ -150,26 +214,72 @@ function stringList(v: unknown): string[] {
 /** Parse one SKILL.md text (already bounded to SKILL_FILE_CAP_BYTES). */
 export function parseSkillDoc(input: string): SkillDoc {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const m = /^---\n([\s\S]*?)\n---/.exec(text);
-  const raw = m ? m[1] : '';
-  const fm = m ? yamlFields(raw) : null;
+  const m = FRONTMATTER_RE.exec(text);
+  const unclosedFence = !m && /^---[ \t]*\n/.test(text);
+  const raw = m ? (m[1] ?? '') : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
+  let fm: Record<string, unknown> | null = null;
+  let fmRejectedByLimit = unclosedFence;
+  if (m) {
+    try {
+      const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false });
+      fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    } catch (err) {
+      fm = null;
+      const reason =
+        err && typeof err === 'object' && typeof (err as { reason?: unknown }).reason === 'string'
+          ? (err as { reason: string }).reason
+          : '';
+      if (err instanceof YamlLimitError || /duplicated mapping key/i.test(reason)) fmRejectedByLimit = true;
+    }
+  }
   const bodyText = m ? text.slice(m[0].length) : text;
   const yamlDescription = fm && typeof fm.description === 'string' ? cleanText(fm.description) : '';
   const description = yamlDescription || cleanText(oneLineDescription(raw, bodyText.replace(/^\n/, '')));
   const whenToUse = fm ? cleanText(fm.when_to_use ?? fm['when-to-use'] ?? '') : '';
   const replacedBy = fm && typeof fm.replaced_by === 'string' ? cleanText(fm.replaced_by) : '';
   const jobs = fm ? parseSkillJobs(fm.gbrain_jobs).jobs : [];
+  const mutating =
+    fm && typeof fm.mutating === 'boolean'
+      ? fm.mutating
+      : fm && (fm.mutating === 'true' || fm.mutating === 'false')
+        ? fm.mutating === 'true'
+        : undefined;
+  const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
+  const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
+  const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
+  const parsedCreds =
+    fm && fm.credentials !== undefined && fm.credentials !== null
+      ? parseCredentialRequirements(fm.credentials, { skillEnv: env })
+      : { credentials: [], problems: [] };
+  const credentials = parsedCreds.problems.length === 0 ? parsedCreds.credentials : [];
+  const credentialsProblems = parsedCreds.problems;
+  const modelInvocable = fmRejectedByLimit
+    ? false
+    : fm
+      ? !(fm['disable-model-invocation'] === true || fm['disable-model-invocation'] === 'true')
+      : !(m && DISABLE_MODEL_INVOCATION_LINE.test(raw));
+  const eligible = fmRejectedByLimit
+    ? false
+    : fm
+      ? !(fm.eligible === false || fm.eligible === 'false')
+      : !(m && INELIGIBLE_LINE.test(raw));
   return {
     name: fm && (typeof fm.name === 'string' || typeof fm.name === 'number') ? cleanText(fm.name) || undefined : undefined,
     description,
     ...(whenToUse ? { whenToUse } : {}),
     triggers: fm ? stringList(fm.triggers) : [],
-    modelInvocable: !(fm && (fm['disable-model-invocation'] === true || fm['disable-model-invocation'] === 'true')),
-    eligible: !(fm && (fm.eligible === false || fm.eligible === 'false')),
+    modelInvocable,
+    eligible,
     deprecated: isDeprecated(fm, raw),
     ...(replacedBy ? { replacedBy } : {}),
     ...(ownerOnly(text, m ? raw : null, fm) ? { audience: 'owner' as const } : {}),
     ...(jobs.length ? { jobs } : {}),
+    ...(mutating !== undefined ? { mutating } : {}),
+    ...(pinLine ? { pinLine } : {}),
+    ...(proactive ? { proactive } : {}),
+    ...(env.length ? { env } : {}),
+    ...(credentials.length ? { credentials } : {}),
+    ...(credentialsProblems.length ? { credentialsProblems } : {}),
     body: boundBody(text),
   };
 }

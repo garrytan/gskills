@@ -3,3 +3,9 @@ export { __setEmbedTransportForTests, type EmbedRequest } from './resolver/embed
 export { __setVectorFloorForTests } from './resolver/vectors.js';
 export { sessionGcSettled } from './resolver/session.js';
 export { __setBudgetLedgerStageHookForTests, type BudgetLedgerWriteStage } from './resolver/budget-ledger.js';
+export {
+  runCredentialProviderContractTests,
+  type ContractTestResult,
+  type CredentialProviderScenario,
+  type CredentialProviderTestFactory,
+} from './credentials-testing.js';

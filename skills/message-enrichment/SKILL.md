@@ -24,6 +24,17 @@ proactive: session-start
 pin-line: Triage who is waiting in the user's inbox and draft a reply for each; never send.
 level: 3
 audience: owner
+credentials:
+  - provider: google
+    kind: oauth2
+    scopes:
+      - gmail:readonly
+      - calendar:readonly
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Message triage

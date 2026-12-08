@@ -1,8 +1,25 @@
 import { finding } from "../lib.mjs";
 
 export const id = "brain-modes";
-export const description = "each skill declares whether its instructions call GBrain or use the brain filing rules";
-export const brainMode = (text) => /\bgbrain\s+[a-z][\w-]*|_brain-filing-rules\.md/.test(text) ? "required" : "none";
+export const description = "each skill declares in brain-modes.json whether it requires GBrain, uses GBrain optionally, or needs none";
+
+export const VALID_BRAIN_MODES = new Set(["none", "optional", "required"]);
+
+const BOILERPLATE_PATTERNS = [
+  /\bgbrain\s+config\s+set\s+(?:facts\.extraction_enabled|cycle\.extract_atoms\.connector_pages)\s+false\b/g,
+  /\bgbrain\s+error\b/g,
+  /\b(?:a|which)\s+gbrain\s+call\b/gi,
+];
+
+const BRAIN_USAGE_RE = /\bgbrain\s+[a-z][\w-]*|_brain-filing-rules\.md|\b(?:put_page|edit_page|append_page|get_page|add_timeline_entry)\b/;
+
+export function stripBrainBoilerplate(text) {
+  let out = String(text ?? "");
+  for (const re of BOILERPLATE_PATTERNS) out = out.replace(re, "");
+  return out;
+}
+
+export const brainMode = (text) => (BRAIN_USAGE_RE.test(stripBrainBoilerplate(text)) ? "required" : "none");
 
 export function run(ctx) {
   const file = "brain-modes.json";
@@ -16,8 +33,17 @@ export function run(ctx) {
   for (const p of skills) {
     const name = p.split("/")[1];
     names.add(name);
-    const mode = ctx.files.some((f) => f.startsWith("skills/" + name + "/") && brainMode(ctx.text(f) ?? "") === "required") ? "required" : "none";
-    if (modes[name]?.brain_mode !== mode) out.push(finding(id, file, 0, name + " must declare brain_mode: " + mode));
+    const declared = modes[name]?.brain_mode;
+    if (!VALID_BRAIN_MODES.has(declared)) {
+      out.push(finding(id, file, 0, name + " must declare brain_mode as none, optional, or required"));
+      continue;
+    }
+    const usesBrain = ctx.files.some((f) => f.startsWith("skills/" + name + "/") && brainMode(ctx.text(f) ?? "") === "required");
+    if (!usesBrain && declared !== "none") {
+      out.push(finding(id, file, 0, name + " does not use GBrain and must declare brain_mode: none"));
+    } else if (usesBrain && declared === "none") {
+      out.push(finding(id, file, 0, name + " uses GBrain and must declare brain_mode: required or optional"));
+    }
   }
   for (const name of Object.keys(modes)) if (!names.has(name)) out.push(finding(id, file, 0, "unknown skill: " + name));
   return out;

@@ -24,6 +24,42 @@ env:
   - GSKILLS_MODELS_FILE
   - OPENAI_API_KEY
   - XAI_API_KEY
+credentials:
+  - provider: google_gemini
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    via: direct
+    env_fallback: GEMINI_API_KEY
+  - provider: anthropic
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: ANTHROPIC_API_KEY
+  - provider: openai
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: OPENAI_API_KEY
+  - provider: xai
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: direct
+    env_fallback: XAI_API_KEY
 ---
 
 # Web screenshot: capture, check, retake

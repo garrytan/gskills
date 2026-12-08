@@ -25,6 +25,15 @@ mutating: true
 proactive: on-request
 env:
   - EXA_API_KEY
+credentials:
+  - provider: exa
+    kind: api_key
+    scopes:
+      - search:read
+    mutating: false
+    offline_capable: true
+    via: direct
+    env_fallback: EXA_API_KEY
 ---
 
 # Exa: semantic web search

@@ -27,6 +27,17 @@ proactive: session-start
 pin-line: Check the user's task list against the brain and propose one diff; apply it only on their word.
 level: 3
 audience: owner
+credentials:
+  - provider: google
+    kind: oauth2
+    scopes:
+      - gmail:readonly
+      - calendar:readonly
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Task hygiene

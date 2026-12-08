@@ -16,6 +16,16 @@ writes_pages: true
 writes_to:
   - ideas/
 proactive: on-request
+credentials:
+  - provider: gbrain_llm
+    kind: api_key
+    scopes:
+      - models:invoke
+    mutating: false
+    offline_capable: false
+    optional: true
+    via: gbrain_connector
+    env_fallback: null
 ---
 
 # Brainstorm LSD: cross-pollinating saved ideas
