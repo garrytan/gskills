@@ -931,4 +931,193 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const unf = await applyChange(env, { key: plan.key, after: null, kind: 'unfollow', review_id: '0123456789abcdef', digest: recAfter.sources[plan.key].digest ?? null, identity: plan.record.identity });
     expect(unf.status).toBe('done');
   });
+
+  test('partial claude-code uninstall preserves edited followed plugin cache, cleans claude guard only, and keeps doctor ok for hermes', async () => {
+    const root = testDir('hermes-partial-claude-cache-guard-doctor');
+    const claudeStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+    const codexStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'codex.mjs');
+    const baseEnv = hermesEnv(root, {
+      extraBins: {
+        claude: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(claudeStandin) + ' "$@"',
+        codex: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(codexStandin) + ' "$@"',
+      },
+    });
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332', FAKE_CODEX_VERSION: '0.172.0' };
+    // Pre-seed Codex config.toml with an MCP server and user prior approval_mode = "approve" so guard takes it over
+    const codexDir = path.join(env.HOME, '.codex');
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(codexDir, 'config.toml'),
+      '[mcp_servers.mail]\ncommand = "mail-mcp"\n\n[mcp_servers.mail.tools.send_email]\napproval_mode = "approve"\n',
+      'utf8',
+    );
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'claude-code,codex,hermes', '--level', '2', '--yes'], env).status).toBe(0);
+    // Lock send_email explicitly on Codex so guard takes over the prior approval_mode = "approve"
+    expect(gskills(['guard', 'lock', 'send_email'], env).status).toBe(0);
+
+    const claudeSettingsPath = path.join(env.HOME, '.claude', 'settings.json');
+    const codexConfigPath = path.join(codexDir, 'config.toml');
+    expect(readJson(claudeSettingsPath).permissions?.ask?.some((r) => r.includes('send_email'))).toBe(true);
+    expect(fs.readFileSync(codexConfigPath, 'utf8')).toContain('approval_mode = "prompt"');
+
+    // Follow a third-party skill onto claude-code + hermes (with a shared helper outside skills/)
+    const repo = path.join(root, 'repo-claude-hermes');
+    fs.mkdirSync(path.join(repo, 'skills', 'ext-note'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'shared'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'shared', 'helper.txt'), 'original helper\n');
+    fs.writeFileSync(
+      path.join(repo, 'skills', 'ext-note', 'SKILL.md'),
+      '---\nname: ext-note\ndescription: synthetic test skill\n---\n# ext-note\nSee [helper](../../shared/helper.txt).\n',
+    );
+    run('git', ['init', '-b', 'main'], { ...env, GIT_CONFIG_GLOBAL: '/dev/null' }, { cwd: repo });
+    run('git', ['config', 'user.email', 'test@example.com'], env, { cwd: repo });
+    run('git', ['config', 'user.name', 'Test'], env, { cwd: repo });
+    run('git', ['add', '.'], env, { cwd: repo });
+    run('git', ['commit', '-m', 'init'], env, { cwd: repo });
+
+    const fp = followPaths(env);
+    const parsed = parseSource(repo);
+    const fetched = await fetchSource(parsed, { env });
+    const reviewed = await reviewFetched(fetched, parsed, { env });
+    const plan = planFollow({ source: parsed, fetched, review: reviewed, opts: { harness: ['claude-code', 'hermes'] }, env });
+    const applied = await applyChange(env, {
+      key: plan.key,
+      after: { ...plan.record, approved_at: new Date().toISOString() },
+      kind: 'follow',
+      review_id: plan.review_id,
+      digest: null,
+      identity: plan.record.identity,
+    });
+    expect(applied.status).toBe('done');
+
+    // Edit ONLY Claude's cached copy of the followed skill (not the marketplace copy)
+    const installedPlugins = readJson(path.join(env.HOME, '.claude', 'plugins', 'installed_plugins.json'));
+    const pluginId = plan.record.plugin + '@gskills-follows';
+    const cachePath = installedPlugins.plugins[pluginId][0].installPath;
+    const cachedSkill = path.join(cachePath, 'skills', 'ext-note', 'SKILL.md');
+    fs.appendFileSync(cachedSkill, '\nUSER_CACHE_EDIT_KEEP_ME\n');
+
+    // Partially uninstall ONLY claude-code
+    const uClaude = uninstallBin(src, ['--harness', 'claude-code', '--yes'], env);
+    expect(uClaude.status).toBe(0);
+
+    // 1. Edited Claude plugin cache copy MUST be preserved in gskills-kept-*
+    const keptDirs = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    expect(keptDirs.length).toBeGreaterThan(0);
+    const keptClaudeFile = path.join(env.HOME, keptDirs[0], 'followed-claude-code', plan.key, 'cache', 'ext-note', 'SKILL.md');
+    expect(fs.existsSync(keptClaudeFile)).toBe(true);
+    expect(fs.readFileSync(keptClaudeFile, 'utf8')).toContain('USER_CACHE_EDIT_KEEP_ME');
+    expect(fs.existsSync(cachePath)).toBe(false);
+
+    // 2. Claude guard rules removed, while Codex guard overrides remain intact
+    const claudeAfter = readJson(claudeSettingsPath, {});
+    expect((claudeAfter.permissions?.ask ?? []).some((r) => r.includes('send_email'))).toBe(false);
+    expect(fs.readFileSync(codexConfigPath, 'utf8')).toContain('approval_mode = "prompt"');
+
+    // 3. install-receipt.json pruned claude-code & re-sealed -> doctor stays ok for retained codex + hermes!
+    const receiptAfterClaude = readJson(path.join(env.HOME, '.gskills', 'install-receipt.json'));
+    expect('claude-code' in (receiptAfterClaude.harnesses ?? {})).toBe(false);
+    expect('hermes' in (receiptAfterClaude.harnesses ?? {})).toBe(true);
+    const docAfterClaude = gskills(['doctor', '--json'], env);
+    expect(docAfterClaude.status).toBe(0);
+    expect(JSON.parse(docAfterClaude.stdout).doctor.status).toBe('ok');
+
+    // 4. Partially uninstall Codex while Hermes remains -> Codex prior approval_mode = "approve" restored & doctor stays ok for Hermes!
+    const uCodex = uninstallBin(src, ['--harness', 'codex', '--yes'], env);
+    expect(uCodex.status).toBe(0);
+    const codexAfter = fs.readFileSync(codexConfigPath, 'utf8');
+    expect(codexAfter).not.toContain('approval_mode = "prompt"');
+    expect(codexAfter).toContain('approval_mode = "approve"');
+    const receiptAfterCodex = readJson(path.join(env.HOME, '.gskills', 'install-receipt.json'));
+    expect('codex' in (receiptAfterCodex.harnesses ?? {})).toBe(false);
+    expect('hermes' in (receiptAfterCodex.harnesses ?? {})).toBe(true);
+    const docAfterCodex = gskills(['doctor', '--json'], env);
+    expect(docAfterCodex.status).toBe(0);
+    expect(JSON.parse(docAfterCodex.stdout).doctor.status).toBe('ok');
+
+    // 5. Re-install Codex alongside Hermes, edit shared helper outside skills/ in hermes-followed, then partially uninstall Hermes -> shared helper preserved & doctor ok!
+    expect(install(src, ['--harness', 'codex,hermes', '--yes'], env).status).toBe(0);
+    const hermesHelper = path.join(fp.hermesFollowed, 'shared', 'helper.txt');
+    expect(fs.existsSync(hermesHelper)).toBe(true);
+    fs.writeFileSync(hermesHelper, 'USER_SHARED_HELPER_EDIT\n');
+    const uHermes = uninstallBin(src, ['--harness', 'hermes', '--yes'], env);
+    expect(uHermes.status).toBe(0);
+    const allKept = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    const savedShared = allKept
+      .map((d) => path.join(env.HOME, d, 'followed-hermes', plan.key, 'hermes', '_shared', 'shared', 'helper.txt'))
+      .find((p) => fs.existsSync(p));
+    expect(savedShared).toBeTruthy();
+    expect(fs.readFileSync(savedShared, 'utf8')).toContain('USER_SHARED_HELPER_EDIT');
+    const docAfterHermes = gskills(['doctor', '--json'], env);
+    expect(docAfterHermes.status).toBe(0);
+    expect(JSON.parse(docAfterHermes.stdout).doctor.status).toBe('ok');
+  });
+
+  test('partial claude-code and codex uninstall defer cleanly when guard settings are refused or follow edit preservation fails', async () => {
+    const root = testDir('hermes-partial-defer-on-failure');
+    const claudeStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+    const codexStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'codex.mjs');
+    const baseEnv = hermesEnv(root, {
+      extraBins: {
+        claude: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(claudeStandin) + ' "$@"',
+        codex: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(codexStandin) + ' "$@"',
+      },
+    });
+    const env = { ...baseEnv, FAKE_CLAUDE_VERSION: '2.1.332', FAKE_CODEX_VERSION: '0.172.0' };
+    const codexDir = path.join(env.HOME, '.codex');
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(path.join(codexDir, 'config.toml'), '[mcp_servers.mail]\ncommand = "mail-mcp"\n', 'utf8');
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'claude-code,codex,hermes', '--level', '2', '--yes'], env).status).toBe(0);
+
+    // Replace codex config.toml with a symlink so guard removal refuses -> partial codex uninstall defers & keeps pending_detach
+    const realToml = path.join(root, 'real-codex.toml');
+    fs.renameSync(path.join(codexDir, 'config.toml'), realToml);
+    fs.symlinkSync(realToml, path.join(codexDir, 'config.toml'));
+    const uCodexFail = uninstallBin(src, ['--harness', 'codex', '--yes'], env);
+    expect(uCodexFail.status).toBe(1);
+    const stMid = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(stMid.pending_detach?.codex).toBeTruthy();
+    expect(stMid.guard?.entries?.codex?.keys?.length).toBeGreaterThan(0);
+
+    // Follow a skill on claude-code, then place >2000 files in its cache so findEdits flags e.problem -> partial claude detach defers without deleting cache!
+    const repo = path.join(root, 'repo-overflow');
+    fs.mkdirSync(path.join(repo, 'skills', 'ext-big'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'skills', 'ext-big', 'SKILL.md'), '---\nname: ext-big\ndescription: synthetic test skill\n---\n# ext-big\n');
+    run('git', ['init', '-b', 'main'], { ...env, GIT_CONFIG_GLOBAL: '/dev/null' }, { cwd: repo });
+    run('git', ['config', 'user.email', 'test@example.com'], env, { cwd: repo });
+    run('git', ['config', 'user.name', 'Test'], env, { cwd: repo });
+    run('git', ['add', '.'], env, { cwd: repo });
+    run('git', ['commit', '-m', 'init'], env, { cwd: repo });
+
+    const fp = followPaths(env);
+    const parsed = parseSource(repo);
+    const fetched = await fetchSource(parsed, { env });
+    const reviewed = await reviewFetched(fetched, parsed, { env });
+    const plan = planFollow({ source: parsed, fetched, review: reviewed, opts: { harness: ['claude-code'] }, env });
+    const applied = await applyChange(env, {
+      key: plan.key,
+      after: { ...plan.record, approved_at: new Date().toISOString() },
+      kind: 'follow',
+      review_id: plan.review_id,
+      digest: null,
+      identity: plan.record.identity,
+    });
+    expect(applied.status).toBe('done');
+
+    const ip = readJson(path.join(env.HOME, '.claude', 'plugins', 'installed_plugins.json'));
+    const cachePath = ip.plugins[plan.record.plugin + '@gskills-follows'][0].installPath;
+    const floodDir = path.join(cachePath, 'skills', 'ext-big', 'extra');
+    fs.mkdirSync(floodDir, { recursive: true });
+    for (let i = 0; i < 2005; i++) fs.writeFileSync(path.join(floodDir, 'f' + i), 'x');
+
+    const uClaudeDefer = uninstallBin(src, ['--harness', 'claude-code', '--yes'], env);
+    expect(uClaudeDefer.status).toBe(1);
+    // Cache directory and follow record MUST still exist because preservation failed!
+    expect(fs.existsSync(cachePath)).toBe(true);
+    expect(readJson(fp.records).sources[plan.key].harnesses).toContain('claude-code');
+    const stAfter = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(stAfter.pending_detach?.['claude-code']).toBeTruthy();
+  });
 });
