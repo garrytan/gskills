@@ -47,15 +47,26 @@ The manifest does not describe this tree: a file was added, removed, changed or 
 | `version` | The release version from `gskills.json`, or null when it has none. |
 | `commit`, `tag` | The commit and tag the release was built from, or null when not recorded. |
 | `requires.gbrain` | The optional linked GBrain version floor and tag used when linking GBrain or running `--require-gbrain` frontmatter checks. Standalone installs of the 65 `brain_mode: "none"` skills do not require GBrain. |
-| `installer_min` | The oldest installer format an installer must support to install this release: `1` (base), `2` (adds `guard.json`), or `3` (adds `brain-modes.json` for standalone vs. linked-GBrain selection). The current installer supports format **3**. An older installer refuses a newer release with `GSKILLS_RELEASE_INCOMPATIBLE` and asks you to update your checkout. |
-| `payload_digest` | One digest over what an install copies from the release: `skills/`, `sets.json`, `levels.json`, `gskills.json`, `guard.json` and `brain-modes.json`. |
+| `installer_min` | The oldest installer format an installer must support to install this release: `1` (base), `2` (adds `guard.json`), `3` (adds `brain-modes.json` for standalone vs. linked-GBrain selection), or `4` (isolates co-located `skills/<name>/evals/` from installed copies, `distribution_digest`, and `payload_digest` while keeping it in `files` and `evaluated_digest`). Releases without `skills/*/evals/` remain format **3** (or lower) byte for byte. The current installer supports format **4**. An older installer refuses a newer release with `GSKILLS_RELEASE_INCOMPATIBLE` and asks you to update your checkout. |
+| `payload_digest` | One digest over what an install copies from the release: `skills/` (excluding non-distributed `skills/<name>/evals/`), `sets.json`, `levels.json`, `gskills.json`, `guard.json` and `brain-modes.json`. |
 | `runtime_digest` | One digest over the installer and what it runs: `install.mjs`, `bin/`, `hooks/`, `lib/` and `config/`. |
 | `sets` | Each set with its description and its skills. |
 | `skills` | Each skill with its set, its version, a distribution digest and an evaluated-input digest. |
 | `files` | Every included file with its sha256, size and whether it is executable. Nothing else ships. Files an operating system drops into folders (`.DS_Store`, `Thumbs.db`) are never listed, copied or counted in a digest. |
 | `checks` | The public checks the release passed when it was built, or null when they were not run. |
 
-The distribution digest covers the skill's folder exactly as the installer copies it, so it is what `gskills doctor` compares an installed skill with. The evaluated-input digest covers the skill's folder, the runtime, the GBrain version it needs and the skill's own test cases under `test/skills/<name>/`. When it changes, an earlier result about that skill no longer describes this release. It does not cover benchmark rows or the other skills in the catalog, so a routing result that depends on those can change while it stays the same.
+The distribution digest covers the skill's folder exactly as the installer copies it (including `RESEARCH.md` when present, and excluding non-distributed `skills/<name>/evals/`), so it is what `gskills doctor` compares an installed skill with. User-created files inside `~/.gskills/skills/<name>/` are still hashed unfiltered on upgrade so local edits are never discarded. The evaluated-input digest covers the skill's distributed folder, the runtime, the GBrain version it needs, its test cases under `test/skills/<name>/`, and any co-located `skills/<name>/evals/` when present. When it changes, an earlier result about that skill no longer describes this release. It does not cover benchmark rows or the other skills in the catalog, so a routing result that depends on those can change while it stays the same.
+
+## Upgrading across manifest formats
+
+When an older installer encounters a release whose `installer_min` is newer than the format it supports, it stops before changing anything with `GSKILLS_RELEASE_INCOMPATIBLE`. Update your checkout first, then re-run the release install **preserving every pin you passed** (`--origin`, `--expect-commit`, and `--expect-manifest`):
+
+```bash
+git pull
+node install.mjs --release <tag> --origin <origin> --expect-commit <commit> --expect-manifest <sha256>
+```
+
+Omit `--origin <origin>` when installing from the default GitHub repository. Current installers include all supplied pin flags directly in the `GSKILLS_RELEASE_INCOMPATIBLE` recovery hint; if you hit that error on an older unpatched format-3 client before upgrading to a format-4 release, keep your original `--origin`, `--expect-commit`, and `--expect-manifest` flags when re-running after `git pull`.
 
 One file is never listed: `gskills-manifest.json` itself, since it cannot hold its own digest. The generated page is written next to it, outside the tree, so it is not listed either.
 
