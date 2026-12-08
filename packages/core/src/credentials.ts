@@ -130,8 +130,8 @@ const SECRET_PREFIX_RE = new RegExp(
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
-const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/i;
-const URL_USERINFO_GLOBAL_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/gi;
+const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]+:[^/\s@]+@/i;
+const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@:]+:[^/\s@]+@/gi;
 const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const AUTH_HEADER_SCHEME_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'gi');
 const AUTH_HEADER_SCHEME_TEST_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'i');
@@ -155,15 +155,41 @@ const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
 const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
 const SAFE_CRED_SCOPE_RE =
   /^(?:token|key|secret|api_key|bearer):(?:read|readonly|write|list|get|create|update|delete|manage|rotate|revoke|invoke|admin|all|\*)$/;
-const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&<>|])/g;
+const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/_-]{34,}(?:={1,2})?)(?=$|[\s'"\])},;?&<>|])/g;
+const EMAIL_OR_GRANT_ID_RE =
+  /^(?:[a-z][a-z0-9_-]{0,47}:)?(?:[A-Za-z0-9._-]{1,64}\/)?[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/;
 const NON_SPACE_CONTROL_RE =
-  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const CONTROL_CHARS_RE =
-  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
-const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const STRICT_ISO_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
 function parseCanonicalIso(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || !STRICT_ISO_RE.test(raw)) return undefined;
+  if (typeof raw !== 'string') return undefined;
+  const m = STRICT_ISO_RE.exec(raw);
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  if (hour > 23 || minute > 59 || second > 59) return undefined;
+  if (m[7]) {
+    const tzH = Number(m[8]);
+    const tzM = Number(m[9]);
+    if (tzH > 23 || tzM > 59) return undefined;
+  }
+  const checkDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    checkDate.getUTCFullYear() !== year ||
+    checkDate.getUTCMonth() + 1 !== month ||
+    checkDate.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
   const ms = Date.parse(raw);
   if (Number.isNaN(ms)) return undefined;
   return new Date(ms).toISOString();
@@ -182,12 +208,13 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
   if (!value) return false;
   const trimmed = value.trim();
   if (SECRET_PREFIX_RE.test(value)) return true;
-  if (URL_USERINFO_RE.test(value)) return true;
+  if (value.includes('://') && URL_USERINFO_RE.test(value)) return true;
   if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
   if (!(allowCredScopeSyntax && SAFE_CRED_SCOPE_RE.test(trimmed)) && INLINE_SECRET_KV_TEST_RE.test(value)) {
     return true;
   }
   if (hasNonProseBearerOrBasic(value)) return true;
+  if (EMAIL_OR_GRANT_ID_RE.test(trimmed)) return false;
   if (trimmed.length >= 32 && !/\s/.test(trimmed) && !/^[a-z0-9_:./-]+$/i.test(trimmed)) {
     const classes =
       Number(/[a-z]/.test(trimmed)) +
@@ -230,9 +257,9 @@ export function scrubCredentialCause(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
-  return cleaned
-    .replace(PEM_BLOCK_RE, '[REDACTED]')
-    .replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@')
+  const afterPem = cleaned.replace(PEM_BLOCK_RE, '[REDACTED]');
+  const afterUrl = afterPem.includes('://') ? afterPem.replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@') : afterPem;
+  return afterUrl
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
     .replace(BEARER_BASIC_RE, (full, val: string) => {
       const quoted = val.startsWith('"') || val.startsWith("'");

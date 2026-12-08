@@ -1288,4 +1288,77 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
   ]);
   assert.equal(nrRes.readiness, 'backend_unavailable');
   assert.equal(nrRes.authoritative, false);
+
+  // 18. Linear-time ReDoS safety on 100k inputs
+  const t0 = Date.now();
+  assert.equal(looksLikeSecret('a'.repeat(100_000)), false);
+  scrubCredentialCause('='.repeat(50_000) + '!');
+  scrubCredentialCause('a'.repeat(100_000));
+  assert.ok(Date.now() - t0 < 500, 'looksLikeSecret/scrubCredentialCause must stay linear-time (<500ms)');
+
+  // 19. Long OAuth, GCP service-account, and Slack workspace email grant/account IDs are never false-positive secrets
+  for (const id of [
+    'google:alice.smith.acct2@example.com',
+    'google:Alice.Smith.Division@example.org',
+    'google:service-account-12345@example.net',
+    'slack:T01234567/alice.member@example.com',
+    'backup-bot+prod-12345.worker@example.org',
+  ]) {
+    assert.equal(looksLikeSecret(id), false, id);
+  }
+  const emailVault = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: {
+          'google:alice.smith.acct2@example.com': {
+            provider: 'google',
+            account: 'alice.smith.acct2@example.com',
+            kind: 'oauth2',
+            scopes: ['gmail:readonly'],
+            mutating: false,
+            offline_capable: false,
+            readiness: 'ready',
+          },
+          'slack:T01234567/alice.member@example.com': {
+            provider: 'slack',
+            account: 'T01234567/alice.member@example.com',
+            kind: 'bearer',
+            scopes: ['channels:read'],
+            mutating: false,
+            offline_capable: false,
+            readiness: 'ready',
+          },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const emailRes = await emailVault.checkReadiness([
+    { provider: 'slack', kind: 'bearer', scopes: ['channels:read'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(emailRes.readiness, 'ready');
+
+  // 20. U+061C bidi split secret caught & impossible calendar ISO dates fail closed
+  const almKey = 'sk\u061c-' + ['ant', 'A1b2C3d4E5f6G7h8I9j0'].join('-');
+  assert.equal(looksLikeSecret(almKey), true);
+  assert.equal(scrubCredentialCause('err ' + almKey).includes('A1b2C3d4E5f6G7h8I9j0'), false);
+
+  for (const badCal of ['2026-02-31T00:00:00Z', '2026-01-01T24:00:00Z', '2026-13-01T00:00:00Z']) {
+    const badCalGbrain = new GBrainCliCredentialProvider({
+      exec: async () => ({
+        stdout: JSON.stringify({
+          ok: true,
+          credentials: [
+            { id: 'google:a', provider: 'google', account: 'a', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready', expiry: badCal },
+          ],
+        }),
+        stderr: '',
+      }),
+    });
+    const badCalRes = await badCalGbrain.checkReadiness([
+      { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+    ]);
+    assert.equal(badCalRes.readiness, 'backend_unavailable', badCal);
+  }
 });
