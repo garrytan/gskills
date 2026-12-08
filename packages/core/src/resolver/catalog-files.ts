@@ -87,11 +87,35 @@ export function dirFingerprintSlice(home: string, name: string, cursor: number, 
   } catch { return { changed: true, next: 0 }; }
 }
 
+function canonicalizeComposesForHash(raw: unknown): unknown {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: { skill: string; mode: string; sections?: string[]; role?: string }[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      out.push({ skill: item.trim(), mode: 'required' });
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const o = item as Record<string, unknown>;
+      const skill = typeof o.skill === 'string' ? o.skill.trim() : '';
+      const mode = o.mode === 'optional' ? 'optional' : 'required';
+      const entry: { skill: string; mode: string; sections?: string[]; role?: string } = { skill, mode };
+      if (Array.isArray(o.sections) && o.sections.length > 0) {
+        entry.sections = o.sections.filter((x): x is string => typeof x === 'string').map(x => x.trim()).filter(Boolean);
+      }
+      if (typeof o.role === 'string' && o.role.trim()) {
+        entry.role = o.role.trim();
+      }
+      out.push(entry);
+    }
+  }
+  return out.length > 0 ? out : null;
+}
+
 export function bundledContentHash(skills: readonly SkillRecord[]): string {
-  const hasComposes = skills.some(s => Boolean(s.composes?.length));
-  const rows = skills.map(s => [s.name, createHash('sha256').update(JSON.stringify([
+  const normalized = skills.map(s => canonicalizeComposesForHash(s.composes));
+  const hasComposes = normalized.some(c => c !== null);
+  const rows = skills.map((s, idx) => [s.name, createHash('sha256').update(JSON.stringify([
     s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing,
-    ...(hasComposes ? [s.composes ?? null, s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : []),
+    ...(hasComposes ? [normalized[idx], s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : []),
   ])).digest('hex')]);
   rows.sort(([a,h],[b,j]) => a<b?-1:a>b?1:h<j?-1:h>j?1:0);
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');

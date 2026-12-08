@@ -28,18 +28,16 @@ import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
 import { readResolverSettings, type ComposeSettings, UNKNOWN_SKILL_TOKENS_CONSERVATIVE } from './config.js';
 import { formatCliPrefix, ResolverError, shellQuote } from './errors.js';
-import { COMPOSE_SKILL_ID_RE, SKILL_COMPOSES_MAX } from './frontmatter.js';
-import { readHead } from './fsutil.js';
+import { COMPOSE_SKILL_ID_RE, parseSkillDoc, SKILL_COMPOSES_MAX } from './frontmatter.js';
+import { readHeadRegular, writeFileAtomic } from './fsutil.js';
 import { IndexReader, type SkillMeta } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
 import { readReceipt } from './catalog-files.js';
-import { commitSession, freshState, loadSession, sessionKey, type SessionState } from './session.js';
+import { commitSession, freshState, loadSession, reserveActivationSession, sessionKey, type SessionState } from './session.js';
 import { readLaneSettings } from '../util/carriers.js';
 
 const MAX_REACHABLE_NODES = 64;
-const FRONTMATTER_HEAD_BYTES = 4096;
-const FRONTMATTER_BLOCK_RE = /^---[ \t]*\r?\n([\s\S]*?)(?:\r?\n---[ \t]*(?:\r?\n|$)|$)/;
-const COMPOSES_KEY_RE = /^\s*["']?composes["']?\s*:/im;
+const FRONTMATTER_HEAD_BYTES = 8192;
 
 export type ComposeDiagnosticCode =
   | 'compose_missing'
@@ -112,7 +110,7 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
     case 'compose_audience_blocked':
       return 'unavailable in this session';
     case 'compose_excluded':
-      return target ? `remove ${target} from exclude/hidden or load it manually` : 'remove the dependency from exclude/hidden';
+      return target ? `remove ${target} from exclude or load it manually` : 'this prerequisite is unavailable in the current host configuration';
     case 'compose_deprecated':
       return extra ? `update composes: to use ${extra} instead` : target ? `update composes: to remove deprecated dependency ${target}` : 'remove the deprecated dependency from composes:';
     case 'compose_ambiguous':
@@ -175,6 +173,8 @@ export interface ExpandComposeOptions {
   harness?: string;
   others: boolean;
   excluded: ReadonlySet<string>;
+  hidden?: ReadonlySet<string>;
+  preloaded?: ReadonlySet<string>;
   namesOnly: boolean;
   depLast?: Readonly<Record<string, number>>;
   check: () => void;
@@ -206,9 +206,12 @@ interface SkillTrust {
  * and plugin namespace.
  */
 export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView): SkillTrust {
-  if (meta.prov) {
-    const untrusted = meta.prov.startsWith('followed:') || meta.prov.startsWith('untrusted:') || meta.prov.startsWith('project:');
-    return { trusted: !untrusted, provider: meta.prov };
+  // Host-controlled project scope always wins: record metadata can never elevate trust.
+  if (catalog.receipt.catalog.scope === 'project') {
+    return { trusted: false, provider: `project:${catalog.name}` };
+  }
+  if (meta.prov && meta.prov.startsWith('followed:')) {
+    return { trusted: false, provider: meta.prov };
   }
   if (meta.path) {
     const norm = meta.path.replace(/\\/g, '/');
@@ -217,15 +220,52 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
     const mkt = /(?:^|\/)follow\/claude-marketplace\/(?:plugins\/)?([^/]+)\//.exec(norm);
     if (mkt) return { trusted: false, provider: `followed:${meta.ns ?? mkt[1]}` };
   }
-  if (catalog.receipt.catalog.scope === 'project') {
-    return { trusted: false, provider: `project:${catalog.name}` };
+  if (meta.prov) {
+    // Allowlist only host-verified bundled gskills provenance; every other explicit tag stays untrusted.
+    if (meta.prov === 'bundled:gsk') return { trusted: true, provider: 'bundled:gsk' };
+    return { trusted: false, provider: meta.prov };
+  }
+  if (catalog.receipt.catalog.source.kind === 'bundled') {
+    return { trusted: true, provider: 'bundled:gsk' };
   }
   const ns = meta.ns ?? (meta.id.includes(':') ? meta.id.slice(0, meta.id.indexOf(':')) : undefined);
   if (ns) {
-    if (ns === 'gsk') return { trusted: true, provider: 'gsk' };
+    // A plugin naming itself `gsk` is trusted only when installed from gskills' local marketplace path.
+    if (ns === 'gsk' && meta.path) {
+      const norm = meta.path.replace(/\\/g, '/');
+      if (/(?:^|\/)plugins\/(?:cache|marketplaces)\/gsk-local\//.test(norm)) {
+        return { trusted: true, provider: 'bundled:gsk' };
+      }
+    }
     return { trusted: false, provider: `plugin:${ns}` };
   }
   return { trusted: true, provider: `local:${catalog.name}` };
+}
+
+/**
+ * Determine whether a cross-source target skill is mutating or lacks verifiable
+ * non-mutating metadata. Preserves byte-identical leaf-only catalogs while
+ * failing closed on legacy or unreadable targets.
+ */
+function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
+  if (target.meta.mut === 1) return true;
+  if (target.catalog.receipt.catalog.composes === 1) return false;
+  const cached = target.catalog.ix.diskMutatingCache.get(target.doc);
+  if (cached !== undefined) return cached;
+  let blocked = true;
+  if (target.meta.path) {
+    try {
+      const head = readHeadRegular(target.meta.path, FRONTMATTER_HEAD_BYTES);
+      if (head) {
+        const doc = parseSkillDoc(head.bytes.toString('utf8'));
+        blocked = doc.mutating === true;
+      }
+    } catch {
+      blocked = true;
+    }
+  }
+  target.catalog.ix.diskMutatingCache.set(target.doc, blocked);
+  return blocked;
 }
 
 interface BoundTarget {
@@ -332,6 +372,8 @@ interface GraphNode {
   catalog: ComposeCatalogView;
   depth: number;
   trust: SkillTrust;
+  governingTrust: SkillTrust;
+  preloaded: boolean;
 }
 
 interface GraphEdge {
@@ -374,7 +416,7 @@ function expandSinglePrimary(
   loadedBodyIds: ReadonlySet<string>,
   turnBodyTokensUsed: number,
 ): SingleGroupExpansion {
-  const { loaded, config, harness, others, excluded, namesOnly, depLast, check } = opts;
+  const { loaded, config, harness, others, excluded, hidden, preloaded, namesOnly, depLast, check } = opts;
   const rootCatalog = loaded[cand.c]!;
   const rootMeta = rootCatalog.ix.meta(cand.doc);
   const rootId = rootMeta.id;
@@ -406,13 +448,15 @@ function expandSinglePrimary(
   const diagnostics: ComposeDiagnostic[] = [];
   const rootTrust = classifySkillTrust(rootMeta, rootCatalog);
   const nodes = new Map<string, GraphNode>();
-  nodes.set(rootId, { c: cand.c, doc: cand.doc, meta: rootMeta, catalog: rootCatalog, depth: 0, trust: rootTrust });
+  nodes.set(rootId, { c: cand.c, doc: cand.doc, meta: rootMeta, catalog: rootCatalog, depth: 0, trust: rootTrust, governingTrust: rootTrust, preloaded: false });
 
   const adj = new Map<string, GraphEdge[]>();
   const unresolved: UnresolvedEdge[] = [];
+  const blockedRequiredFrom = new Set<string>();
+  let hadCrossSourceBlocked = false;
   const queue: string[] = [rootId];
 
-  // Phase 1: Bounded BFS for shortest-path depth discovery.
+  // Phase 1: Bounded BFS for shortest-path depth discovery, carrying originating trust across hops.
   for (let qi = 0; qi < queue.length; qi++) {
     check();
     const u = queue[qi]!;
@@ -426,6 +470,7 @@ function expandSinglePrimary(
       unresolved.push({ from: u, rawRef: u, req: true, reason: 'compose_invalid' });
     }
     const edgeLimit = Math.min(cmp.length, SKILL_COMPOSES_MAX);
+    const effTrust = !uNode.governingTrust.trusted ? uNode.governingTrust : uNode.trust;
     for (let ei = 0; ei < edgeLimit; ei++) {
       check();
       const rawEdge = cmp[ei]!;
@@ -440,21 +485,23 @@ function expandSinglePrimary(
       const vId = vMeta.id;
 
       const vTrust = classifySkillTrust(vMeta, target.catalog);
-      const isCrossSourceUntrusted = !uNode.trust.trusted && vTrust.provider !== uNode.trust.provider;
+      const isCrossSourceUntrusted = !effTrust.trusted && vTrust.provider !== effTrust.provider;
 
       // Audience isolation BEFORE any other check: zero disclosure on non-owner turns.
       if (others && vMeta.aud === 1) {
         unresolved.push({ from: u, rawRef: '', req: isCrossSourceUntrusted ? false : edgeReq, reason: 'compose_audience_blocked', hidden: true });
         continue;
       }
-      // Cross-trust-boundary guard for untrusted/followed/project parents.
+      // Cross-trust-boundary guard carried transitively from the untrusted originating provider.
       if (isCrossSourceUntrusted) {
-        if (vMeta.mut === 1 || vMeta.aud === 1) {
+        if (vMeta.aud === 1 || isTargetMutatingOrUnknown(target)) {
+          hadCrossSourceBlocked = true;
+          if (edgeReq) blockedRequiredFrom.add(u);
           diagnostics.push({
             code: 'compose_cross_source_blocked',
             parent: u,
             ...(others && vMeta.aud === 1 ? {} : { child: vId }),
-            detail: `untrusted provider "${uNode.trust.provider}" cannot compose privileged/mutating cross-source skill from "${vTrust.provider}"`,
+            detail: `untrusted provider "${effTrust.provider}" cannot compose privileged/mutating cross-source skill from "${vTrust.provider}"`,
           });
           continue;
         }
@@ -464,12 +511,19 @@ function expandSinglePrimary(
             code: 'compose_cross_source_downgraded',
             parent: u,
             child: vId,
-            detail: `downgraded cross-source edge from untrusted provider "${uNode.trust.provider}" to "${vTrust.provider}" from required to optional`,
+            detail: `downgraded cross-source edge from untrusted provider "${effTrust.provider}" to "${vTrust.provider}" from required to optional`,
           });
         }
       }
 
-      if (excluded.has(vId)) {
+      // Host-hidden skills fail closed with ZERO ID disclosure.
+      if (hidden?.has(vId)) {
+        unresolved.push({ from: u, rawRef: '', req: edgeReq, reason: 'compose_excluded', hidden: true });
+        continue;
+      }
+      const isPreloaded = Boolean(preloaded?.has(vId));
+      // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
+      if (!isPreloaded && excluded.has(vId)) {
         unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_excluded' });
         continue;
       }
@@ -496,7 +550,8 @@ function expandSinglePrimary(
         continue;
       }
 
-      nodes.set(vId, { c: target.c, doc: target.doc, meta: vMeta, catalog: target.catalog, depth: nextDepth, trust: vTrust });
+      const nextGoverningTrust = !effTrust.trusted ? effTrust : vTrust;
+      nodes.set(vId, { c: target.c, doc: target.doc, meta: vMeta, catalog: target.catalog, depth: nextDepth, trust: vTrust, governingTrust: nextGoverningTrust, preloaded: isPreloaded });
       queue.push(vId);
       uEdges.push({ from: u, to: vId, req: edgeReq, ...(rawEdge.sec ? { sections: rawEdge.sec } : {}), ...(rawEdge.role ? { role: rawEdge.role } : {}) });
     }
@@ -581,15 +636,15 @@ function expandSinglePrimary(
   // Phase 4: Evaluate unresolved edges with effective requiredness.
   let permanentDefect: { code: ComposeDiagnosticCode; childLabel: string; fix: string } | null = null;
   let transientDeferral: { code: ComposeDiagnosticCode; childLabel: string; fix: string } | null = null;
-  let hadOptionalOmitted = false;
+  let hadOptionalOmitted = hadCrossSourceBlocked;
 
   for (const ue of unresolved) {
     const isReq = Boolean(effReq.get(ue.from)) && ue.req;
-    if (ue.reason === 'compose_audience_blocked') {
-      const fix = composeFixFor('compose_audience_blocked');
-      diagnostics.push({ code: 'compose_audience_blocked', parent: rootId, fix });
+    if (ue.hidden) {
+      const fix = composeFixFor(ue.reason);
+      diagnostics.push({ code: ue.reason, parent: rootId, fix });
       if (isReq && !permanentDefect) {
-        permanentDefect = { code: 'compose_audience_blocked', childLabel: 'unavailable_prerequisite', fix };
+        permanentDefect = { code: ue.reason, childLabel: 'unavailable_prerequisite', fix };
       } else if (!isReq) {
         hadOptionalOmitted = true;
       }
@@ -630,9 +685,9 @@ function expandSinglePrimary(
   if (permanentDefect) return makeBlockedResult('incomplete_required', permanentDefect);
   if (transientDeferral) return makeBlockedResult('deferred', transientDeferral);
 
-  // Phase 5: Sort descendants deterministically (depth ASC, id ASC) and apply children fan-out + turn-wide unique body budget.
+  // Phase 5: Sort non-preloaded descendants deterministically (depth ASC, id ASC) and apply fan-out + turn-wide unique body budget.
   const descendants = [...nodes.values()]
-    .filter(n => n.meta.id !== rootId)
+    .filter(n => n.meta.id !== rootId && !n.preloaded)
     .sort((a, b) => a.depth - b.depth || (a.meta.id < b.meta.id ? -1 : a.meta.id > b.meta.id ? 1 : 0));
 
   const reqNodes = descendants.filter(n => effReq.get(n.meta.id) === true);
@@ -646,6 +701,8 @@ function expandSinglePrimary(
   }
 
   // Turn-wide unique body token check for { root, ...reqNodes }.
+  // Only defer the parent when it actually has required dependencies; a large standalone skill
+  // with only optional dependencies remains runnable with its optional children omitted if over budget.
   let reqDelta = 0;
   const reqNewIds: string[] = [];
   const localCharged = new Set<string>(loadedBodyIds);
@@ -659,8 +716,8 @@ function expandSinglePrimary(
     reqNewIds.push(id);
   }
 
-  if (turnBodyTokensUsed + reqDelta > config.skillTokenBudget) {
-    const overChild = reqNodes[0]?.meta.id ?? rootId;
+  if (reqNodes.length > 0 && turnBodyTokensUsed + reqDelta > config.skillTokenBudget) {
+    const overChild = reqNodes[0]!.meta.id;
     const fix = composeFixFor('compose_required_budget_exceeded');
     diagnostics.push({ code: 'compose_required_budget_exceeded', parent: rootId, child: overChild, fix });
     return makeBlockedResult('deferred', { code: 'compose_required_budget_exceeded', childLabel: overChild, fix });
@@ -669,30 +726,86 @@ function expandSinglePrimary(
   let runningBody = turnBodyTokensUsed + reqDelta;
   const admittedBodyIds = [...reqNewIds];
   const admittedOpt: GraphNode[] = [];
+  const admittedOptIds = new Set<string>();
+  const admittedParents = new Set<string>([rootId, ...reqNodes.map(n => n.meta.id)]);
+  for (const n of nodes.values()) if (n.preloaded) admittedParents.add(n.meta.id);
+
+  const unresolvedReqFrom = new Set<string>(blockedRequiredFrom);
+  for (const ue of unresolved) if (ue.req) unresolvedReqFrom.add(ue.from);
+
+  // Compute the transitive required closure of an optional branch so an optional skill
+  // is never suggested without its own required prerequisites.
+  const requiredClosureOf = (startId: string): { branchNodes: GraphNode[]; broken: boolean } => {
+    const visited = new Set<string>([startId]);
+    const q: string[] = [startId];
+    let broken = false;
+    for (let i = 0; i < q.length; i++) {
+      const cur = q[i]!;
+      if (unresolvedReqFrom.has(cur)) broken = true;
+      for (const e of adj.get(cur) ?? []) {
+        if (!e.req) continue;
+        if (!visited.has(e.to)) {
+          visited.add(e.to);
+          q.push(e.to);
+        }
+      }
+    }
+    const branchNodes: GraphNode[] = [];
+    for (const id of visited) {
+      if (id === rootId || effReq.get(id) === true || admittedOptIds.has(id)) continue;
+      const n = nodes.get(id);
+      if (!n || n.preloaded) continue;
+      branchNodes.push(n);
+    }
+    branchNodes.sort((a, b) => a.depth - b.depth || (a.meta.id < b.meta.id ? -1 : a.meta.id > b.meta.id ? 1 : 0));
+    return { branchNodes, broken };
+  };
+
   for (const optNode of optNodes) {
-    if (reqNodes.length + admittedOpt.length >= config.maxChildren) {
+    const id = optNode.meta.id;
+    if (admittedOptIds.has(id)) continue;
+    // Skip descendants whose only incoming parents were omitted optional branches.
+    const parents = parentMap.get(id);
+    if (parents && ![...parents].some(p => admittedParents.has(p))) continue;
+
+    const { branchNodes, broken } = requiredClosureOf(id);
+    if (broken) {
       hadOptionalOmitted = true;
-      diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: optNode.meta.id, detail: 'children_cap' });
+      diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: id, detail: 'incomplete_optional_dependency' });
       continue;
     }
-    const id = optNode.meta.id;
-    let delta = 0;
-    if (!localCharged.has(id)) {
-      const { tokens, unknown } = skillTokenCost(optNode.meta);
-      if (unknown) diagnostics.push({ code: 'compose_tok_unknown', parent: rootId, child: id });
-      delta = tokens;
+    if (reqNodes.length + admittedOpt.length + branchNodes.length > config.maxChildren) {
+      hadOptionalOmitted = true;
+      diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: id, detail: 'children_cap' });
+      continue;
     }
-    if (runningBody + delta > config.skillTokenBudget) {
+    let branchDelta = 0;
+    const branchNewIds: string[] = [];
+    const branchUnknowns: string[] = [];
+    for (const bn of branchNodes) {
+      const bid = bn.meta.id;
+      if (localCharged.has(bid)) continue;
+      const { tokens, unknown } = skillTokenCost(bn.meta);
+      if (unknown) branchUnknowns.push(bid);
+      branchDelta += tokens;
+      branchNewIds.push(bid);
+    }
+    if (runningBody + branchDelta > config.skillTokenBudget) {
       hadOptionalOmitted = true;
       diagnostics.push({ code: 'compose_optional_dropped', parent: rootId, child: id, detail: 'budget' });
       continue;
     }
-    if (!localCharged.has(id)) {
-      localCharged.add(id);
-      admittedBodyIds.push(id);
-      runningBody += delta;
+    for (const uid of branchUnknowns) diagnostics.push({ code: 'compose_tok_unknown', parent: rootId, child: uid });
+    for (const nid of branchNewIds) {
+      localCharged.add(nid);
+      admittedBodyIds.push(nid);
     }
-    admittedOpt.push(optNode);
+    runningBody += branchDelta;
+    for (const bn of branchNodes) {
+      admittedOpt.push(bn);
+      admittedOptIds.add(bn.meta.id);
+      admittedParents.add(bn.meta.id);
+    }
   }
 
   const toChildMeta = (node: GraphNode, mode: 'required' | 'optional'): ExpandedChildMeta => {
@@ -839,10 +952,14 @@ export function hasDiskComposesOnLegacyIndex(catalog: ComposeCatalogView, doc: n
   let found = false;
   if (!meta.cmp && meta.path) {
     try {
-      const head = readHead(meta.path, FRONTMATTER_HEAD_BYTES).bytes.toString('utf8').replace(/^\uFEFF/, '');
-      const fm = FRONTMATTER_BLOCK_RE.exec(head);
-      if (fm && COMPOSES_KEY_RE.test(fm[1] ?? '')) found = true;
-    } catch { /* unreadable or missing file on disk: treat as absent */ }
+      // Use nonblocking regular-file read so a FIFO can never hang the turn,
+      // and parse frontmatter cleanly so composes: [] or nested keys never loop stale.
+      const head = readHeadRegular(meta.path, FRONTMATTER_HEAD_BYTES);
+      if (head) {
+        const parsed = parseSkillDoc(head.bytes.toString('utf8'));
+        found = Boolean(parsed.composes?.length || parsed.composesProblems?.length);
+      }
+    } catch { /* unreadable, FIFO, or missing file on disk: treat as absent */ }
   }
   catalog.ix.diskComposesCache.set(doc, found);
   return found;
@@ -882,6 +999,8 @@ export interface ClaudeActivationOptions {
   audience?: 'owner' | 'others';
   env?: NodeJS.ProcessEnv;
   deadlineMs?: number;
+  /** Atomically reserve session budget under the session lock before returning a deliverable block. */
+  reserve?: boolean;
   /** Test/fault-injection hook invoked before expansion. */
   beforeExpand?: (skillId: string) => void;
 }
@@ -894,6 +1013,8 @@ export interface ClaudeActivationResult {
   error?: { code: 'compose_deadline' | 'compose_internal'; message: string };
   /** Commit activated worker-context tracking and spent tokens (call only after delivery). */
   commit(): Promise<boolean>;
+  /** Refund reserved tokens if stdout delivery fails after reserve: true. */
+  rollback?: () => Promise<void>;
 }
 
 function projectCatalogNameForClaude(cwd: string, userHome: string): string | null {
@@ -951,8 +1072,9 @@ export async function resolveClaudeSkillActivation(
   const alreadyActivated = new Set<string>(state.activated?.[workerCtx] ?? []);
 
   const candidateCatalogs = opts.catalogs ? [...opts.catalogs] : ['claude-code-user', CLAUDE_PLUGINS_CATALOG];
-  if (!opts.catalogs && event.cwd) {
-    const proj = projectCatalogNameForClaude(event.cwd, env.HOME || env.USERPROFILE || '');
+  const projectRoot = env.CLAUDE_PROJECT_DIR?.trim() || event.cwd;
+  if (!opts.catalogs && projectRoot) {
+    const proj = projectCatalogNameForClaude(projectRoot, env.HOME || env.USERPROFILE || '');
     if (proj) candidateCatalogs.push(proj);
   }
 
@@ -974,6 +1096,18 @@ export async function resolveClaudeSkillActivation(
     }
     if (opened.length === 0) return silent('no_catalog');
 
+    const others = opts.audience === 'others';
+    // Match prompt resolver fail-closed audience guard: refuse non-owner activation on pre-audience catalogs.
+    if (others) {
+      const unrecorded = opened.filter(c => c.receipt.catalog.audiences !== 1);
+      if (unrecorded.length > 0) {
+        for (const c of unrecorded) {
+          try { writeFileAtomic(catalogFile(stateRoot, c.name, 'stale.stamp'), 'audiences_missing\n'); } catch { /* best-effort stamp */ }
+        }
+        return silent('withheld');
+      }
+    }
+
     // Locate activated skill by exact id, else gsk:<id> when invoked with bare slug.
     let found: BoundTarget | null = findExactInLoaded(opened, event.id, check);
     if (!found && !event.id.includes(':')) {
@@ -982,8 +1116,20 @@ export async function resolveClaudeSkillActivation(
     const activatedIds = found && found.meta.id !== event.id ? [event.id, found.meta.id] : [event.id];
     const recordCommit = (tokens: number) => async () =>
       key ? commitSession(stateRoot, key, { tokens, suggested: [], resuggested: [], activated: { ctx: workerCtx, ids: activatedIds }, activationOnly: true, reset: false }) : false;
+    const finalizeBlock = async (block: string, tokens: number, diagnostics: ComposeDiagnostic[]): Promise<ClaudeActivationResult> => {
+      if (opts.reserve && key) {
+        const res = await reserveActivationSession(stateRoot, key, {
+          tokens,
+          budget: settings.sessionTokenBudget,
+          ctx: workerCtx,
+          ids: activatedIds,
+        });
+        if (!res.ok) return silent('budget_exhausted', diagnostics);
+        return { block, tokens, diagnostics, commit: async () => true, rollback: res.rollback };
+      }
+      return { block, tokens, diagnostics, commit: recordCommit(tokens) };
+    };
 
-    const others = opts.audience === 'others';
     if (found && others && found.meta.aud === 1) {
       return { block: '', tokens: 0, skipped: 'withheld', diagnostics: [], commit: noop };
     }
@@ -1034,7 +1180,7 @@ export async function resolveClaudeSkillActivation(
       ].join('\n');
       const tokens = estimateTokens(guardBlock);
       if (tokens > Math.min(BLOCK_TOKEN_CAP, remaining)) return silent('budget_exhausted', exp.diagnostics);
-      return { block: guardBlock, tokens, diagnostics: exp.diagnostics, commit: recordCommit(tokens) };
+      return await finalizeBlock(guardBlock, tokens, exp.diagnostics);
     }
 
     // Filter out ONLY children actually activated in this worker context.
@@ -1064,7 +1210,7 @@ export async function resolveClaudeSkillActivation(
     }
     if (tokens > cap) return silent('budget_exhausted', exp.diagnostics);
 
-    return { block, tokens, diagnostics: exp.diagnostics, commit: recordCommit(tokens) };
+    return await finalizeBlock(block, tokens, exp.diagnostics);
   } catch (e) {
     const isTimeout = e instanceof ResolverError && e.code === 'skill_resolve_timeout';
     const code: 'compose_deadline' | 'compose_internal' = isTimeout ? 'compose_deadline' : 'compose_internal';

@@ -154,8 +154,10 @@ export interface ResolveOptions {
   readRoot?: string;
   /** OpenClaw: 'others' for a turn outside the agent owner's own sessions. An `audience: owner` skill is never offered then, and a catalog built before audiences were recorded offers nothing until it is rebuilt. */
   audience?: 'owner' | 'others';
-  /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). */
+  /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
   hidden?: readonly string[];
+  /** Skill ids already loaded by the host (e.g. SessionStart pins); excluded as standalone primaries but satisfied as composed prerequisites. */
+  preloaded?: readonly string[];
   namesOnly?: boolean;
   explainTarget?: string;
   /** Let the turn call the model picker. Pass true for global skills.resolver.router (CLI and Claude Code/Codex hook lanes) or 'openclaw' for the separate skills.resolver.per_harness.openclaw.router opt-in (OpenClaw plugin worker only). */
@@ -764,7 +766,9 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         config: settings.compose,
         harness: input.harness,
         others,
-        excluded,
+        excluded: new Set(input.exclude),
+        hidden: new Set(opts.hidden ?? []),
+        preloaded: new Set(opts.preloaded ?? []),
         namesOnly: Boolean(opts.namesOnly),
         depLast: state.dep_last,
         check,
@@ -798,11 +802,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       if (rg.droppedOptionalIds.length > 0) {
         const droppedSet = new Set(rg.droppedOptionalIds);
         for (const rep of groupReports) {
-          const before = rep.optional_children.length;
-          rep.optional_children = rep.optional_children.filter(id => !droppedSet.has(id));
-          if (rep.optional_children.length < before) {
+          const removed = rep.optional_children.filter(id => droppedSet.has(id));
+          if (removed.length > 0) {
+            rep.optional_children = rep.optional_children.filter(id => !droppedSet.has(id));
             if (rep.status === 'runnable') rep.status = 'optional_omitted';
-            for (const id of droppedSet) renderDiagnostics.push({ code: 'compose_optional_dropped', parent: rep.primary, child: id, detail: 'block_cap' });
+            for (const id of removed) renderDiagnostics.push({ code: 'compose_optional_dropped', parent: rep.primary, child: id, detail: 'block_cap' });
           }
         }
       }

@@ -457,28 +457,27 @@ async function main() {
         // Decoupled dormancy write: never blocks composition injection if dormancy fails.
         await noteActivated(stateRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
         if (!state.install_profile) return;
-        let routingAllowed = true;
+        let routingAllowed = false;
         try {
           const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
-          routingAllowed = followRoutingAllowed(hookEnv, 'claude-code');
+          routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
         } catch (e) {
-          if (e?.code !== 'ERR_MODULE_NOT_FOUND') {
-            logHookError(home, 'claude-code', 'post-tool-use', e);
-            routingAllowed = false;
-          }
+          logHookError(home, 'claude-code', 'post-tool-use', e);
+          routingAllowed = false;
         }
         if (!routingAllowed) return;
         const res = await resolveClaudeSkillActivation(stateRoot, ev, {
           configFile,
           followRoutingAllowed: routingAllowed,
           env: hookEnv,
+          reserve: true,
         });
         if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
         if (res.block) {
           const delivered = writeStdoutSync(JSON.stringify({
             hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
           }) + '\n');
-          if (delivered) await res.commit();
+          if (!delivered) await res.rollback?.();
         } else if (!res.error) {
           await res.commit();
         }

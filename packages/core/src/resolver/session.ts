@@ -149,6 +149,56 @@ export async function commitSession(home: string, key: string, delta: TurnDelta)
   try { return await commitSync(home, key, delta); } finally { scheduleSessionGc(home); }
 }
 
+/**
+ * Atomically check remaining session budget and reserve tokens + worker-context
+ * activation IDs under the session lease BEFORE stdout delivery, preventing
+ * concurrent PostToolUse:Skill workers from overspending session_token_budget.
+ */
+export async function reserveActivationSession(
+  home: string,
+  key: string,
+  opts: { tokens: number; budget: number; ctx: string; ids: string[] },
+): Promise<{ ok: boolean; rollback: () => Promise<void> }> {
+  const noop = async () => {};
+  const dir = sessionsDir(home);
+  ensureDir(dir);
+  const p = statePath(home, key);
+  let exists = true;
+  try { statSync(p); } catch { exists = false; }
+  if (!exists) { try { if (readdirSync(dir).length >= MAX_SESSION_FILES) return { ok: false, rollback: noop }; } catch { return { ok: false, rollback: noop }; } }
+  let lease;
+  try { lease = await acquireLease(`${p}.lock`, { purpose: 'session-reserve', leaseMs: 2000, retries: 15, waitMs: 5 }); } catch { return { ok: false, rollback: noop }; }
+  try {
+    const cur = loadSession(home, key);
+    if (opts.tokens > 0 && cur.spent + opts.tokens > opts.budget) return { ok: false, rollback: noop };
+    const next = applyDelta(cur, {
+      tokens: opts.tokens,
+      suggested: [],
+      resuggested: [],
+      activated: { ctx: opts.ctx, ids: opts.ids },
+      activationOnly: true,
+      reset: false,
+    });
+    writeFileDurable(p, JSON.stringify(next));
+  } finally {
+    releaseLease(lease);
+  }
+  scheduleSessionGc(home);
+  const rollback = async () => {
+    if (opts.tokens <= 0) return;
+    let rLease;
+    try { rLease = await acquireLease(`${p}.lock`, { purpose: 'session-rollback', leaseMs: 2000, retries: 10, waitMs: 5 }); } catch { return; }
+    try {
+      const cur = loadSession(home, key);
+      cur.spent = Math.max(0, cur.spent - opts.tokens);
+      writeFileDurable(p, JSON.stringify(cur));
+    } finally {
+      releaseLease(rLease);
+    }
+  };
+  return { ok: true, rollback };
+}
+
 async function commitSync(home: string, key: string, delta: TurnDelta): Promise<boolean> {
   const dir = sessionsDir(home);
   ensureDir(dir);

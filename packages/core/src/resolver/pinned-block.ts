@@ -91,20 +91,32 @@ export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
   const nonOwner = opts.pinClass === 'conversation';
-  const isOwnerOnly = (id: string): boolean => {
+  const isOwnerOnly = (id: string, parentNs?: string): boolean => {
     if (!opts.ownerOnly?.size) return false;
     if (opts.ownerOnly.has(id)) return true;
-    if (!id.includes(':') && opts.ownerOnly.has(`gsk:${id}`)) return true;
     const colon = id.indexOf(':');
-    if (colon > 0 && opts.ownerOnly.has(id.slice(colon + 1))) return true;
+    if (colon > 0) {
+      if (id.startsWith('gsk:') && opts.ownerOnly.has(id.slice(4))) return true;
+      return false;
+    }
+    if (parentNs && opts.ownerOnly.has(`${parentNs}:${id}`)) return true;
+    if (opts.ownerOnly.has(`gsk:${id}`)) return true;
+    // Fail closed if bare ref matches an owner-only skill in any namespace and is not explicitly a known non-owner bare skill.
+    if (!opts.known?.has(id)) {
+      const suffix = `:${id}`;
+      for (const ownerId of opts.ownerOnly) {
+        if (ownerId.endsWith(suffix)) return true;
+      }
+    }
     return false;
   };
   const visible = (p: Pin) => opts.known!.has(p.name) && !(nonOwner && isOwnerOnly(p.name));
   const valid = pins.filter(visible);
   const unknown = pins.filter((p) => !opts.known!.has(p.name)).map((p) => p.name);
   const lines = valid.map((p) => {
+    const parentNs = p.name.includes(':') ? p.name.slice(0, p.name.indexOf(':')) : undefined;
     const rawDeps = opts.composes?.get(p.name) ?? [];
-    const safeDeps = nonOwner ? rawDeps.filter((d) => !isOwnerOnly(d)) : rawDeps;
+    const safeDeps = nonOwner ? rawDeps.filter((d) => !isOwnerOnly(d, parentNs)) : rawDeps;
     const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
     return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
   });

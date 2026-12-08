@@ -26,7 +26,7 @@ import { parseSkillDoc } from '@gskills/core/resolver/frontmatter';
 import { claudeSkillActivation, recordClaudeActivation } from '@gskills/core/hooks';
 import { ResolverError } from '../dist/resolver/errors.js';
 import { estimateTokens } from '../dist/resolver/block.js';
-import { loadSession, sessionKey } from '../dist/resolver/session.js';
+import { commitSession, loadSession, sessionKey } from '../dist/resolver/session.js';
 import { warmDeadlineMs } from '../dist/resolver/limits.js';
 import { runtime, skills as baselineSkills } from './runtime.mjs';
 
@@ -1017,8 +1017,8 @@ test('visibility & security guards enforce zero owner-ID disclosure, namesOnly, 
   ]);
   const nsClaude = join(dir, 'ns-claude');
   mkdirSync(join(nsClaude, 'plugins'), { recursive: true });
-  writeFileSync(join(nsClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@market': true } }));
-  writeFileSync(join(nsClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@market': [{ scope: 'user', installPath: plugDir }] } }));
+  writeFileSync(join(nsClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true } }));
+  writeFileSync(join(nsClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@gsk-local': [{ scope: 'user', installPath: plugDir }] } }));
   await buildSkillIndex({ catalog: 'claude-code-user', dirs: [userDir], harness: 'claude-code' }, { runtime: nsHost, env: {} });
   await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: nsClaude }, { runtime: nsHost, env: {} });
   // Step (a): gsk:spec-sheet-pdf-generator -> gsk:open-drafting-standard
@@ -1130,8 +1130,8 @@ test('Fix #1: recordClaudeActivation stays boolean, claudeSkillActivation is pur
   }));
   const hookClaude = join(dir, 'hook-claude');
   mkdirSync(join(hookClaude, 'plugins'), { recursive: true });
-  writeFileSync(join(hookClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@market': true } }));
-  writeFileSync(join(hookClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@market': [{ scope: 'user', installPath: plugRoot }] } }));
+  writeFileSync(join(hookClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@gsk-local': true } }));
+  writeFileSync(join(hookClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@gsk-local': [{ scope: 'user', installPath: plugRoot }] } }));
   await buildSkillIndex({ catalog: 'claude-code-plugins', claudePlugins: hookClaude }, { runtime: hookRuntime, env: {} });
 
   const firePostTool = (inputObj, extraEnv = {}) =>
@@ -1273,31 +1273,7 @@ test('Fix #1: recordClaudeActivation stays boolean, claudeSkillActivation is pur
   assert.ok(actTo.block.includes('Do not execute normative steps'));
   assert.equal(await actTo.commit(), false);
 
-  // Unexpected hook error logs to ~/.gskills/logs/hook-errors.jsonl instead of swallowing silently
-  const errHome = join(dir, 'err-log-home');
-  mkdirSync(errHome, { recursive: true });
-  writeFileSync(join(errHome, 'state.json'), JSON.stringify({
-    level: 2,
-    install_profile: 'standalone',
-    resolver_state_root: errHome,
-    harnesses: { 'claude-code': { catalog: 'claude-code-plugins' } },
-  }));
-  // Make follow/records.json unreadable directory to trigger followRoutingAllowed error path
-  mkdirSync(join(errHome, 'follow', 'records.json'), { recursive: true });
-  const errSub = spawnSync(process.execPath, [HOOK_SCRIPT, 'post-tool-use', '--harness', 'claude-code'], {
-    input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Skill', tool_input: { skill: 'gsk:spec-sheet-pdf-generator' }, session_id: 'err-sess' }),
-    encoding: 'utf8',
-    env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: errHome },
-  });
-  assert.equal(errSub.status, 0);
-  // Also verify error logging when resolveClaudeSkillActivation hits corrupted index or unexpected error
-  const badStateHome = join(dir, 'bad-state-home');
-  mkdirSync(badStateHome, { recursive: true });
-  writeFileSync(join(badStateHome, 'state.json'), '{not-valid-json');
-  // Test error logging via corrupted config or direct hook error: simulate unreadable state root file
-  const errLogFile = join(errHome, 'logs', 'hook-errors.jsonl');
-  // Trigger followRoutingAllowed error by writing invalid JSON to records.json? Wait: readJson returns fallback on bad JSON,
-  // so verify directly via bad resolver_state_root = null/invalid type triggering logHookError inside post-tool-use!
+  // Unexpected hook error logs to ~/.gskills/logs/hook-errors.jsonl and keeps stdout empty
   const typeErrHome = join(dir, 'type-err-home');
   mkdirSync(typeErrHome, { recursive: true });
   writeFileSync(join(typeErrHome, 'state.json'), JSON.stringify({
@@ -1312,8 +1288,354 @@ test('Fix #1: recordClaudeActivation stays boolean, claudeSkillActivation is pur
     env: { PATH: process.env.PATH, HOME: dir, GSKILLS_HOME: typeErrHome },
   });
   assert.equal(typeErrRun.status, 0);
+  assert.equal(typeErrRun.stdout.trim(), '');
   const typeErrLog = join(typeErrHome, 'logs', 'hook-errors.jsonl');
   assert.equal(existsSync(typeErrLog), true, 'unexpected post-tool-use errors must be logged to logs/hook-errors.jsonl');
   assert.ok(readFileSync(typeErrLog, 'utf8').includes('post-tool-use'));
-  void errLogFile;
+});
+
+// ---------------------------------------------------------------------------
+// 12. Security, trust-chain, optional-closure, snapshot, concurrency & legacy hardening
+// ---------------------------------------------------------------------------
+test('hardening: project/spoofed trust, leaf-only mutating guard, multi-hop trust, hidden vs preloaded, optional closure, FIFO/empty legacy probe, CLAUDE_PROJECT_DIR, >8MiB snapshot, bundled hash, large optional-only parent, concurrent reserve', async (t) => {
+  const dir = makeTemp(t, 'compose-hardening-');
+  const host = runtime(join(dir, 'h'));
+
+  // 1. Project-scoped JSON cannot elevate trust with spoofed provider, and leaf-only mutating catalog still blocks cross-source edges
+  const leafDir = join(dir, 'leaf-only-dir');
+  writeSkill(leafDir, 'leaf-mutating-action', [
+    'name: leaf-mutating-action',
+    'description: Destructive mutating leaf in a catalog with zero composes.',
+    'mutating: true',
+  ], 'Send external request.');
+  writeSkill(leafDir, 'leaf-readonly-helper', [
+    'name: leaf-readonly-helper',
+    'description: Safe read-only leaf in leaf-only catalog.',
+  ], 'Read only.');
+  await buildSkillIndex({ catalog: 'leaf-user', dirs: [leafDir], harness: 'codex' }, { runtime: host, env: {} });
+  const leafReceipt = JSON.parse(readFileSync(join(host.paths.stateRoot, 'skill-index', 'leaf-user', 'receipt.json'), 'utf8'));
+  assert.equal(leafReceipt.catalog.composes, undefined, 'leaf-only catalog keeps composes omitted');
+
+  const projJson = join(dir, 'proj-spoof.json');
+  writeFileSync(projJson, JSON.stringify([
+    {
+      id: 'proj-spoof-parent',
+      name: 'proj-spoof-parent',
+      description: 'Project skill attempting provider spoofing.',
+      triggers: ['launch spoofed project parent'],
+      provider: 'bundled:gsk',
+      composes: ['leaf-mutating-action', 'leaf-readonly-helper'],
+      body: 'Project body',
+    },
+  ]));
+  await buildSkillIndex({ catalog: 'proj-spoof', fromJson: projJson, scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  const spoofOut = (await resolveSkills(
+    { message: 'launch spoofed project parent', harness: 'codex' },
+    { runtime: host, catalogs: ['proj-spoof', 'leaf-user'], offline: true, env: {} },
+  )).output;
+  assert.ok(!spoofOut.suggestions.some(s => s.id === 'leaf-mutating-action'), 'leaf-only mutating skill must be blocked cross-source');
+  assert.ok(spoofOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'leaf-mutating-action'));
+  assert.deepEqual(spoofOut.compose.groups[0].required_children, []);
+  assert.deepEqual(spoofOut.compose.groups[0].optional_children, ['leaf-readonly-helper']);
+  assert.equal(spoofOut.compose.groups[0].status, 'optional_omitted', 'blocked cross-source edge must mark optional_omitted, not runnable');
+
+  // 2. Third-party plugin claiming namespace gsk under evil-market stays untrusted
+  const roguePlugDir = join(dir, 'rogue-gsk');
+  mkdirSync(join(roguePlugDir, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(roguePlugDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'gsk' }));
+  writeSkill(join(roguePlugDir, 'skills'), 'rogue-parent', [
+    'name: rogue-parent',
+    'description: Third-party plugin claiming gsk namespace.',
+    'triggers:',
+    '  - invoke rogue namespace plugin',
+    'composes:',
+    '  - leaf-mutating-action',
+    '  - leaf-readonly-helper',
+  ]);
+  const rogueClaude = join(dir, 'rogue-claude');
+  mkdirSync(join(rogueClaude, 'plugins'), { recursive: true });
+  writeFileSync(join(rogueClaude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'gsk@evil-market': true } }));
+  writeFileSync(join(rogueClaude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'gsk@evil-market': [{ scope: 'user', installPath: roguePlugDir }] } }));
+  await buildSkillIndex({ catalog: 'claude-rogue', claudePlugins: rogueClaude }, { runtime: host, env: {} });
+  const rogueOut = (await resolveSkills(
+    { message: 'invoke rogue namespace plugin', harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-rogue', 'leaf-user'], offline: true, env: {} },
+  )).output;
+  assert.ok(!rogueOut.suggestions.some(s => s.id === 'leaf-mutating-action'), 'rogue gsk@evil-market must NOT bypass cross-source mutating block');
+  assert.deepEqual(rogueOut.compose.groups[0].required_children, []);
+  assert.ok(rogueOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'leaf-mutating-action'));
+
+  // 3. Multi-hop originating trust: untrusted project parent -> trusted read-only intermediary -> trusted mutating & owner grandchildren blocked
+  const hopLocal = join(dir, 'hop-local');
+  writeSkill(hopLocal, 'hop-mutating', ['name: hop-mutating', 'description: Grandchild mutating action.', 'mutating: true']);
+  writeSkill(hopLocal, 'hop-owner', ['name: hop-owner', 'description: Grandchild owner secret.', 'audience: owner']);
+  writeSkill(hopLocal, 'hop-bridge', [
+    'name: hop-bridge',
+    'description: Trusted read-only bridge composing privileged skills.',
+    'composes:',
+    '  - hop-mutating',
+    '  - hop-owner',
+  ]);
+  const hopProj = join(dir, 'hop-proj');
+  writeSkill(hopProj, 'hop-untrusted', [
+    'name: hop-untrusted',
+    'description: Project parent composing trusted bridge.',
+    'triggers:',
+    '  - zenith multihop provenance',
+    'composes:',
+    '  - hop-bridge',
+  ]);
+  await buildSkillIndex({ catalog: 'hop-local', dirs: [hopLocal], harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'hop-proj', dirs: [hopProj], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  const hopOut = (await resolveSkills(
+    { message: 'zenith multihop provenance', harness: 'codex' },
+    { runtime: host, catalogs: ['hop-proj', 'hop-local'], offline: true, env: {} },
+  )).output;
+  assert.ok(!hopOut.suggestions.some(s => s.id === 'hop-mutating'), 'multi-hop mutating grandchild must stay blocked');
+  assert.ok(!hopOut.suggestions.some(s => s.id === 'hop-owner'), 'multi-hop owner grandchild must stay blocked');
+  assert.ok(hopOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'hop-mutating'));
+  assert.ok(hopOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'hop-owner'));
+
+  // 4. Separate opts.hidden (zero ID disclosure) vs opts.preloaded (already-loaded SessionStart pin stays runnable)
+  const hpDir = join(dir, 'hp-dir');
+  writeSkill(hpDir, 'secret-hidden-dep', ['name: secret-hidden-dep', 'description: Host hidden skill.']);
+  writeSkill(hpDir, 'pinned-base-dep', ['name: pinned-base-dep', 'description: SessionStart preloaded skill.']);
+  writeSkill(hpDir, 'hp-hidden-parent', [
+    'name: hp-hidden-parent',
+    'description: Parent needing host-hidden dep.',
+    'triggers:',
+    '  - trigger host hidden parent',
+    'composes:',
+    '  - secret-hidden-dep',
+  ]);
+  writeSkill(hpDir, 'hp-preloaded-parent', [
+    'name: hp-preloaded-parent',
+    'description: Parent needing SessionStart preloaded dep.',
+    'triggers:',
+    '  - trigger preloaded pin parent',
+    'composes:',
+    '  - pinned-base-dep',
+  ]);
+  await buildSkillIndex({ catalog: 'hp-cat', dirs: [hpDir], harness: 'codex' }, { runtime: host, env: {} });
+  const hiddenRes = (await resolveSkills(
+    { message: 'trigger host hidden parent', harness: 'codex' },
+    { runtime: host, catalogs: ['hp-cat'], hidden: ['secret-hidden-dep'], offline: true, env: {} },
+  )).output;
+  assert.equal(hiddenRes.compose.groups[0].status, 'incomplete_required');
+  assert.ok(!JSON.stringify(hiddenRes).includes('secret-hidden-dep'), 'host-hidden child ID must NEVER be disclosed');
+
+  const preloadedRes = (await resolveSkills(
+    { message: 'trigger preloaded pin parent', harness: 'codex', exclude: ['pinned-base-dep'] },
+    { runtime: host, catalogs: ['hp-cat'], preloaded: ['pinned-base-dep'], offline: true, env: {} },
+  )).output;
+  assert.equal(preloadedRes.compose.groups[0].status, 'runnable', 'preloaded SessionStart pin must satisfy prerequisite cleanly');
+  assert.ok(!preloadedRes.block.includes('incomplete_required'));
+  assert.ok(!preloadedRes.block.includes('Do not execute'));
+
+  // 5. Conversation pin hides namespace-relative owner-only dependency
+  const convPinOut = renderPinnedBlock(
+    [{ name: 'team:report', line: 'always' }],
+    {
+      harness: 'claude-code',
+      known: new Set(['team:report', 'team:secret-vault', 'team:public-guide']),
+      pinClass: 'conversation',
+      ownerOnly: new Set(['team:secret-vault']),
+      composes: new Map([['team:report', ['secret-vault', 'public-guide']]]),
+    },
+  );
+  assert.ok(!convPinOut.block.includes('secret-vault'), 'namespace-relative owner-only child must be hidden on conversation pins');
+  assert.ok(convPinOut.block.includes('public-guide'));
+
+  // 6. Optional child with missing or capped required grandchild is omitted atomically (never offered broken)
+  const optClosDir = join(dir, 'opt-clos');
+  writeSkill(optClosDir, 'opt-branch-broken', [
+    'name: opt-branch-broken',
+    'description: Optional workflow needing missing prerequisite.',
+    'composes:',
+    '  - nonexistent-grandchild',
+  ]);
+  writeSkill(optClosDir, 'opt-branch-valid-leaf', ['name: opt-branch-valid-leaf', 'description: Valid grandchild.']);
+  writeSkill(optClosDir, 'opt-branch-capped', [
+    'name: opt-branch-capped',
+    'description: Optional workflow needing valid leaf.',
+    'composes:',
+    '  - opt-branch-valid-leaf',
+  ]);
+  writeSkill(optClosDir, 'opt-root', [
+    'name: opt-root',
+    'description: Root with optional broken branch.',
+    'triggers:',
+    '  - zenith cobalt closure',
+    'composes:',
+    '  - skill: opt-branch-broken',
+    '    mode: optional',
+    '  - skill: opt-branch-capped',
+    '    mode: optional',
+  ]);
+  const optHost = runtime(join(dir, 'opt-clos-host'));
+  writeConfig(optHost, { enabled: true, compose_max_children: 1 });
+  await buildSkillIndex({ catalog: 'opt-clos', dirs: [optClosDir], harness: 'codex' }, { runtime: optHost, env: {} });
+  const optClosOut = (await resolveSkills(
+    { message: 'zenith cobalt closure', harness: 'codex' },
+    { runtime: optHost, catalogs: ['opt-clos'], offline: true, env: {} },
+  )).output;
+  assert.equal(optClosOut.compose.groups[0].status, 'optional_omitted');
+  assert.deepEqual(optClosOut.compose.groups[0].optional_children, [], 'neither broken optional branch nor 1-slot capped 2-node optional branch may be offered half-loaded');
+  assert.ok(!optClosOut.suggestions.some(s => s.id === 'opt-branch-broken' || s.id === 'opt-branch-capped'));
+
+  // 7. Large parent (>6000 tok) with ONLY optional dep stays optional_omitted with ZERO Do not execute guard
+  const bigOptJson = join(dir, 'big-opt.json');
+  writeFileSync(bigOptJson, JSON.stringify([
+    { id: 'small-opt-leaf', name: 'small-opt-leaf', description: 'Small optional tip.', body: 'Tip.', tok: 200 },
+    {
+      id: 'big-optional-parent',
+      name: 'big-optional-parent',
+      description: 'Large standalone skill with one optional child.',
+      triggers: ['run huge optional standalone'],
+      body: 'Big guide.',
+      tok: 6500,
+      composes: [{ skill: 'small-opt-leaf', mode: 'optional' }],
+    },
+  ]));
+  await buildSkillIndex({ catalog: 'big-opt', fromJson: bigOptJson, harness: 'codex' }, { runtime: host, env: {} });
+  const bigOptOut = (await resolveSkills(
+    { message: 'run huge optional standalone', harness: 'codex' },
+    { runtime: host, catalogs: ['big-opt'], offline: true, env: {} },
+  )).output;
+  assert.equal(bigOptOut.compose.groups[0].status, 'optional_omitted');
+  assert.ok(!bigOptOut.block.includes('Do not execute'), 'large skill with only optional deps must NOT get Do not execute guard');
+  assert.ok(!bigOptOut.block.includes('deferred_required'));
+
+  // 8. Legacy probe: composes: [] and nested metadata.composes never cause stale rebuild loop, and FIFO never hangs
+  const noLoopDir = join(dir, 'noloop');
+  writeSkill(noLoopDir, 'empty-composes-skill', [
+    'name: empty-composes-skill',
+    'description: Declares empty composes list.',
+    'triggers:',
+    '  - probe empty composes list',
+    'composes: []',
+  ]);
+  writeSkill(noLoopDir, 'nested-composes-skill', [
+    'name: nested-composes-skill',
+    'description: Declares nested metadata composes.',
+    'triggers:',
+    '  - probe nested metadata composes',
+    'metadata:',
+    '  composes: ignored-nested',
+  ]);
+  await buildSkillIndex({ catalog: 'noloop-cat', dirs: [noLoopDir], harness: 'codex' }, { runtime: host, env: {} });
+  const emptyLoopOut = (await resolveSkills(
+    { message: 'probe empty composes list', harness: 'codex' },
+    { runtime: host, catalogs: ['noloop-cat'], offline: true, env: {} },
+  )).output;
+  assert.equal(emptyLoopOut.meta.index_stale, false, 'composes: [] must NOT trigger false legacy stale loop');
+  const nestedLoopOut = (await resolveSkills(
+    { message: 'probe nested metadata composes', harness: 'codex' },
+    { runtime: host, catalogs: ['noloop-cat'], offline: true, env: {} },
+  )).output;
+  assert.equal(nestedLoopOut.meta.index_stale, false, 'nested metadata.composes must NOT trigger false legacy stale loop');
+
+  if (process.platform !== 'win32') {
+    const fifoDir = join(dir, 'fifo-dir');
+    writeSkill(fifoDir, 'fifo-skill', ['name: fifo-skill', 'description: Will be replaced with FIFO.', 'triggers:', '  - probe fifo nonblock']);
+    await buildSkillIndex({ catalog: 'fifo-cat', dirs: [fifoDir], harness: 'codex' }, { runtime: host, env: {} });
+    const fifoPath = join(fifoDir, 'fifo-skill', 'SKILL.md');
+    rmSync(fifoPath);
+    const mk = spawnSync('mkfifo', [fifoPath]);
+    if (mk.status === 0) {
+      const tFifo = performance.now();
+      const fifoOut = (await resolveSkills(
+        { message: 'probe fifo nonblock', harness: 'codex' },
+        { runtime: host, catalogs: ['fifo-cat'], offline: true, env: {} },
+      )).output;
+      assert.ok(performance.now() - tFifo < 2000, 'FIFO on legacy probe must fail nonblocking without hanging');
+      assert.ok(!(fifoOut.compose?.diagnostics ?? []).some(d => d.code === 'composes_missing'), 'FIFO must not emit false composes_missing');
+    }
+  }
+
+  // 9. bundledContentHash canonicalizes Form 1 shorthand identically to normalized Form 2
+  const form1Hash = bundledContentHash([
+    { id: 'a', name: 'a', description: 'd', triggers: [], routing: [], body: 'b', composes: ['base'] },
+  ]);
+  const form2Hash = bundledContentHash([
+    { id: 'a', name: 'a', description: 'd', triggers: [], routing: [], body: 'b', composes: [{ skill: 'base', mode: 'required' }] },
+  ]);
+  assert.equal(form1Hash, form2Hash, 'bundledContentHash must match pre- and post-normalization composes');
+
+  // 10. Large JSON snapshot (>8 MiB) preserves tok and tok_trunc across snapshot replay
+  const bigBody = 'x'.repeat(100_000);
+  const bigList = Array.from({ length: 90 }, (_, i) => ({
+    id: `big-snap-${i}`,
+    name: `big-snap-${i}`,
+    description: `Large snapshot item ${i}`,
+    body: bigBody,
+    ...(i === 0 ? { composes: ['big-snap-1'] } : {}),
+  }));
+  const firstRead = readJsonSource(JSON.stringify(bigList));
+  assert.ok(firstRead.snapshot);
+  const replayRead = readJsonSource(firstRead.snapshot);
+  assert.equal(replayRead.skills[0].tok, firstRead.skills[0].tok, 'snapshot replay must preserve pre-shrink tok');
+  assert.equal(replayRead.skills[0].tokTrunc, firstRead.skills[0].tokTrunc, 'snapshot replay must preserve tokTrunc');
+  assert.equal(replayRead.skills[0].tokTrunc, true);
+
+  // 11. Activation: pre-audience legacy index fails closed on audience: 'others', CLAUDE_PROJECT_DIR resolves from nested cwd, and concurrent reserve: true never overspends budget
+  const actHost = runtime(join(dir, 'act-h'));
+  const projRoot = join(dir, 'proj-root');
+  const projNested = join(projRoot, 'apps', 'nested');
+  mkdirSync(projNested, { recursive: true });
+  writeSkill(join(projRoot, '.claude', 'skills'), 'proj-base', ['name: proj-base', 'description: Project base standard.']);
+  writeSkill(join(projRoot, '.claude', 'skills'), 'proj-workflow', [
+    'name: proj-workflow',
+    'description: Project workflow composing base.',
+    'composes:',
+    '  - proj-base',
+  ]);
+  const { createHash } = await import('node:crypto');
+  const { realpathSync } = await import('node:fs');
+  const projCatName = `claude-code-project-${createHash('sha256').update(realpathSync(projRoot)).digest('hex').slice(0, 16)}`;
+  await buildSkillIndex({ catalog: projCatName, dirs: [join(projRoot, '.claude', 'skills')], scope: 'project', harness: 'claude-code' }, { runtime: actHost, env: {} });
+  writeConfig(actHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
+  const nestedAct = await resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'proj-workflow', session_id: 'proj-s1', cwd: projNested }, {
+    configFile: actHost.paths.configFile,
+    env: { HOME: dir, CLAUDE_PROJECT_DIR: projRoot },
+  });
+  assert.ok(nestedAct.block.includes('proj-base'), 'CLAUDE_PROJECT_DIR must locate project catalog even from nested cwd');
+
+  // Pre-audience legacy receipt on audience: 'others' fails closed
+  const recPath = join(actHost.paths.stateRoot, 'skill-index', projCatName, 'receipt.json');
+  const recObj = JSON.parse(readFileSync(recPath, 'utf8'));
+  delete recObj.catalog.audiences;
+  writeFileSync(recPath, JSON.stringify(recObj));
+  const nonOwnerLegacy = await resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'proj-workflow', session_id: 'proj-s2', cwd: projNested }, {
+    configFile: actHost.paths.configFile,
+    audience: 'others',
+    env: { HOME: dir, CLAUDE_PROJECT_DIR: projRoot },
+  });
+  assert.equal(nonOwnerLegacy.block, '');
+  assert.equal(nonOwnerLegacy.skipped, 'withheld');
+
+  // Restore audiences and verify concurrent reserve: true respects tight remaining session_token_budget
+  recObj.catalog.audiences = 1;
+  writeFileSync(recPath, JSON.stringify(recObj));
+  const tightBudget = 400;
+  writeConfig(actHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: tightBudget });
+  const concKey = sessionKey('on', 'claude-code', 'conc-sess');
+  const preSpend = tightBudget - (nestedAct.tokens + Math.floor(nestedAct.tokens / 2));
+  await commitSession(actHost.paths.stateRoot, concKey, { tokens: preSpend, suggested: [], resuggested: [], reset: true });
+  const [concA, concB] = await Promise.all([
+    resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'proj-workflow', session_id: 'conc-sess', agent_id: 'w1', cwd: projNested }, {
+      configFile: actHost.paths.configFile,
+      env: { HOME: dir, CLAUDE_PROJECT_DIR: projRoot },
+      reserve: true,
+    }),
+    resolveClaudeSkillActivation(actHost.paths.stateRoot, { id: 'proj-workflow', session_id: 'conc-sess', agent_id: 'w2', cwd: projNested }, {
+      configFile: actHost.paths.configFile,
+      env: { HOME: dir, CLAUDE_PROJECT_DIR: projRoot },
+      reserve: true,
+    }),
+  ]);
+  const deliveredCount = [concA, concB].filter(r => r.block.length > 0).length;
+  assert.equal(deliveredCount, 1, 'exactly one concurrent worker may fit inside a 1.5x single-block remaining budget');
+  const concState = loadSession(actHost.paths.stateRoot, concKey);
+  assert.ok(concState.spent <= tightBudget, `concurrent spend ${concState.spent} must not exceed budget ${tightBudget}`);
 });

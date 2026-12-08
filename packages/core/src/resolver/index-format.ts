@@ -575,6 +575,7 @@ export class IndexReader {
   private idLookups = 0;
   /** Warm per-doc cache for legacy `composes_missing` disk probe (cleared when the index reloads). */
   readonly diskComposesCache = new Map<number, boolean>();
+  readonly diskMutatingCache = new Map<number, boolean>();
 
   private constructor(fd: number, header: IndexHeader, metaOnly: boolean) {
     this.fd = fd;

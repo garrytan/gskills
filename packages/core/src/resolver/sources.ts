@@ -458,7 +458,7 @@ function readSkillReferences(
 }
 
 /** Read --dir sources in precedence order; rootNamespaces[i] names dirs[i]'s skills when no plugin manifest does. */
-export function readDirSources(dirs: readonly string[], rootNamespaces: readonly (string | undefined)[] = [], harness?: string): SourceRead {
+export function readDirSources(dirs: readonly string[], rootNamespaces: readonly (string | undefined)[] = [], harness?: string, rootProviders: readonly (string | undefined)[] = []): SourceRead {
   // gbrain#9559: Claude Code's Skill tool loads only <root>/<name>/SKILL.md, never a checkout's nested copies.
   const maxDepth = harness === 'claude-code' ? 1 : MAX_DEPTH;
   const skills: SkillRecord[] = [];
@@ -553,7 +553,7 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
           const tok = estimateTokens(text);
           const tokTrunc = head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
-          const provider = detectFollowedProvider(real, name0, ns, followCache);
+          const provider = detectFollowedProvider(real, name0, ns, followCache) ?? rootProviders[di];
           skills.push({ id, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
             triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
             ...(doc.composes?.length ? { composes: doc.composes } : {}), tok, ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(provider ? { provider } : {}) });
@@ -651,7 +651,9 @@ export function readJsonSource(text: string): SourceRead {
       }
     }
     const mutating = typeof o.mutating === 'boolean' ? o.mutating : undefined;
-    const provider = typeof o.provider === 'string' && o.provider.trim() ? cut(o.provider.trim(), MAX_ID) : undefined;
+    const rawProv = typeof o.provider === 'string' ? o.provider.trim() : '';
+    // JSON records can only declare untrusted provenance restrictions; never trusted provider authority.
+    const provider = /^(?:followed|untrusted|project|plugin):/.test(rawProv) ? cut(rawProv, MAX_ID) : undefined;
     const ns = typeof o.namespace === 'string' && o.namespace.trim() ? cut(o.namespace.trim(), 64) : undefined;
     skills.push({ id, name: cut(cleanText(o.name), MAX_NAME), description: cut(cleanText(o.description ?? ''), MAX_DESCRIPTION), ...(whenToUse ? { whenToUse } : {}),
       triggers: boundTriggers(((o.triggers as string[] | undefined) ?? []).map(cleanText).filter(Boolean)),
@@ -661,7 +663,20 @@ export function readJsonSource(text: string): SourceRead {
       ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(provider ? { provider } : {}) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
-  for (const e of list) { const o = e as Record<string, unknown>; if (typeof o.body === 'string') o.body = settledBody(o.body); }
+  const skillById = new Map(skills.map(s => [s.id, s]));
+  for (const e of list) {
+    const o = e as Record<string, unknown>;
+    const rawId = openclaw ? (typeof o.name === 'string' ? o.name.trim() : '') : (typeof o.id === 'string' ? o.id.trim() : '');
+    const rec = rawId ? skillById.get(rawId) : undefined;
+    if (typeof o.body === 'string') {
+      const shrunk = settledBody(o.body);
+      if (shrunk !== o.body && rec?.tok !== undefined) {
+        o.tok = rec.tok;
+        if (rec.tokTrunc) o.tok_trunc = true;
+      }
+      o.body = shrunk;
+    }
+  }
   return { kind: 'json', skills, skipped, snapshot: JSON.stringify(parsed) };
 }
 
@@ -795,7 +810,7 @@ function readSmallJson(path: string): unknown {
  * with an existing installPath. A plugin's skills are namespaced by its
  * manifest name, else by the id's plugin part.
  */
-export function claudePluginRoots(claudeDir: string): { roots: string[]; namespaces: (string | undefined)[]; files: string[] } {
+export function claudePluginRoots(claudeDir: string): { roots: string[]; namespaces: (string | undefined)[]; providers: (string | undefined)[]; files: string[] } {
   const settingsPath = join(claudeDir, 'settings.json');
   const installedPath = join(claudeDir, 'plugins', 'installed_plugins.json');
   const enabled = (readSmallJson(settingsPath) as { enabledPlugins?: Record<string, unknown> } | null)?.enabledPlugins;
@@ -803,7 +818,8 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
   const files = [settingsPath, installedPath].filter(f => existsSync(f));
   const roots: string[] = [];
   const namespaces: (string | undefined)[] = [];
-  if (!enabled || typeof enabled !== 'object' || !installed || typeof installed !== 'object') return { roots, namespaces, files };
+  const providers: (string | undefined)[] = [];
+  if (!enabled || typeof enabled !== 'object' || !installed || typeof installed !== 'object') return { roots, namespaces, providers, files };
   for (const id of Object.keys(installed).sort()) {
     if (!Object.hasOwn(enabled, id) || enabled[id] !== true) continue;
     const raw = installed[id];
@@ -815,14 +831,17 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
     const plugin = id.split('@')[0]!;
     roots.push(path);
     namespaces.push(PLUGIN_NAME.test(plugin) ? plugin : undefined);
+    // Only gskills' own local marketplace id (gsk@gsk-local) receives bundled trust;
+    // any third-party marketplace plugin (even one naming its plugin gsk) stays untrusted.
+    providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : (PLUGIN_NAME.test(plugin) ? `plugin:${plugin}` : `untrusted:${id}`));
   }
-  return { roots, namespaces, files };
+  return { roots, namespaces, providers, files };
 }
 
 /** The skills of Claude Code's enabled user-scope plugins; the fingerprint also covers the two plugin records. */
 export function readClaudePluginSources(claudeDir: string): SourceRead {
-  const { roots, namespaces, files } = claudePluginRoots(claudeDir);
-  const read = roots.length ? readDirSources(roots, namespaces) : { kind: 'dir' as const, skills: [], skipped: [], fingerprint: { dirs: [], files: [] } };
+  const { roots, namespaces, providers, files } = claudePluginRoots(claudeDir);
+  const read = roots.length ? readDirSources(roots, namespaces, undefined, providers) : { kind: 'dir' as const, skills: [], skipped: [], fingerprint: { dirs: [], files: [] } };
   const fp = read.fingerprint!;
   const pluginsDir = join(claudeDir, 'plugins');
   try { fp.dirs.unshift([pluginsDir, statSync(pluginsDir).mtimeMs]); } catch { /* no plugins yet */ }
