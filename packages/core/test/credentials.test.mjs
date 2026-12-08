@@ -22,6 +22,7 @@ import {
   parseSkillDoc,
 } from '@gskills/core/yaml';
 import { ResolverError } from '@gskills/core/resolver';
+import { assessSkillSafetyDiff } from '@gskills/core/safety';
 import { runCredentialProviderContractTests } from '@gskills/core/testing';
 
 test('PROVIDER_SLUG_RE allows 1-char slug "x" and rejects invalid slugs', () => {
@@ -998,5 +999,64 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
       { grant_id: 'b:default', provider: 'b', account: 'default', kind: 'api_key', scopes: ['s'], mutating: false, offline_capable: false, optional: false, via: 'direct', any_of_group: 'g', any_of_min: 2, readiness: 'not_checked', location: 'none', checked_at: '2026-12-07T00:00:00.000Z' },
     ]),
     'missing',
+  );
+
+  // 6. assessSkillSafetyDiff accepts multi-line kind: bearer frontmatter without false-positive secret detection
+  const baseSkill = '---\nname: demo-bearer\ndescription: Demo skill.\nmutating: false\n---\n# Demo\n';
+  const candSkill = '---\nname: demo-bearer\ndescription: Demo skill.\nmutating: false\ncredentials:\n  - provider: x\n    kind: bearer\n    scopes:\n      - tweets:read\n    mutating: false\n    offline_capable: true\n    via: direct\n    env_fallback: X_BEARER_TOKEN\n---\n# Demo\n';
+  const safetyRes = assessSkillSafetyDiff(baseSkill, candSkill);
+  assert.equal(safetyRes.safe, true, JSON.stringify(safetyRes.findings));
+
+  // 7. Control/bidi-split secrets rejected across parser, looksLikeSecret, GBrainCli, and Composite
+  const splitSecret = 'sk\u200e-' + ['ant', 'A1b2C3d4E5f6G7h8I9j0'].join('-');
+  assert.equal(looksLikeSecret(splitSecret), true);
+  const splitParsed = parseCredentialRequirements(
+    [{ provider: 'exa', kind: 'api_key', scopes: [splitSecret], mutating: false, offline_capable: true, env_fallback: 'EXA_API_KEY' }],
+    { strict: true },
+  );
+  assert.ok(splitParsed.problems.length > 0);
+  const ansiGbrain = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        checked_at: '2026-01-01 (\u001b[31minjected-comment)',
+        credentials: [
+          { id: 'google:default', provider: 'google', account: 'default', kind: 'oauth2', scopes: ['gmail:readonly\u001b[31m'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const ansiRes = await ansiGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(ansiRes.items[0].readiness, 'ready');
+  assert.equal(ansiRes.checked_at.includes('injected-comment'), false);
+  assert.equal(JSON.stringify(ansiRes).includes('\u001b'), false);
+
+  // 8. Unclosed quoted diagnostics and PEM private key bodies fully scrubbed
+  const unclosedInput = ['{"api', '_key":"val_987654321'].join('');
+  const unclosed = scrubCredentialCause(unclosedInput);
+  assert.equal(unclosed.includes('val_987654321'), false);
+  const unclosedBearer = scrubCredentialCause('Authorization: Bearer "my_trunc_val_42');
+  assert.equal(unclosedBearer.includes('my_trunc_val_42'), false);
+  const pemHeader = ['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' ');
+  const pemFooter = ['-----END', 'RSA', 'PRIVATE', 'KEY-----'].join(' ');
+  const pemBlock = scrubCredentialCause('err ' + pemHeader + '\nMIIEpAIBAAKCAQEA\nshortchunk\n' + pemFooter + ' done');
+  assert.equal(pemBlock.includes('shortchunk'), false);
+  assert.equal(pemBlock.includes('MIIEpAIBAAKCAQEA'), false);
+
+  // 9. Empty frontmatter and trailing horizontal whitespace on fences in parseSkillDoc & boundBody
+  const emptyFmDoc = parseSkillDoc('---\n---\n# Empty FM\nBody');
+  assert.equal(emptyFmDoc.eligible, true);
+  assert.equal(emptyFmDoc.modelInvocable, true);
+  assert.equal(emptyFmDoc.body.includes('---'), false);
+  const trailingWsDoc = parseSkillDoc('--- \nname: ws-test\n--- \nActual body');
+  assert.equal(trailingWsDoc.body, 'Actual body');
+
+  // 10. loadBoundedYaml with rejectAliases: false still enforces maxDepth across aliased subtrees
+  assert.throws(
+    () => loadBoundedYaml('a: &a { x: { y: { z: 1 } } }\nb: { c: { d: { e: { f: { g: *a } } } } }\n', { rejectAliases: false, maxDepth: 8 }),
+    (err) => err instanceof YamlLimitError && err.code === 'yaml_depth_limit',
   );
 });

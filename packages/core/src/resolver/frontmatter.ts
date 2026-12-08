@@ -129,8 +129,11 @@ function sliceUtf8(text: string, maxBytes: number): string {
   return buf.subarray(0, maxBytes).toString('utf8').replace(/\uFFFD+$/, '');
 }
 
+const FRONTMATTER_RE = /^---[ \t]*\n(?:([\s\S]*?)\n)?---[ \t]*(?:\n|$)/;
+
 export function boundBody(text: string): string {
-  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const body = normalized.replace(FRONTMATTER_RE, '').trim();
   return sliceUtf8(body, BODY_CAP_BYTES);
 }
 
@@ -150,11 +153,11 @@ export function yamlFields(raw: string, opts: LoadBoundedYamlOptions = {}): Reco
  */
 export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions = {}): ExtractedFrontmatter {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  const m = FRONTMATTER_RE.exec(text);
   if (!m) {
     return { present: false, raw: '', data: null, body: text, frontmatterBytes: 0 };
   }
-  const raw = m[1]!;
+  const raw = m[1] ?? '';
   const body = text.slice(m[0].length);
   const frontmatterBytes = Buffer.byteLength(raw, 'utf8');
   try {
@@ -211,9 +214,9 @@ function stringList(v: unknown): string[] {
 /** Parse one SKILL.md text (already bounded to SKILL_FILE_CAP_BYTES). */
 export function parseSkillDoc(input: string): SkillDoc {
   const text = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text);
+  const m = FRONTMATTER_RE.exec(text);
   const unclosedFence = !m && /^---[ \t]*\n/.test(text);
-  const raw = m ? m[1]! : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
+  const raw = m ? (m[1] ?? '') : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
   let fm: Record<string, unknown> | null = null;
   let fmRejectedByLimit = unclosedFence;
   if (m) {

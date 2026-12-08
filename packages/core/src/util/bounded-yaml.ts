@@ -104,13 +104,13 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
   }
 
   const limit = text.length + MAX_YAML_ALIAS_EXPANSION;
-  const sizes = new Map<object, number>();
+  const memo = new Map<object, { size: number; height: number }>();
   const active = new Set<object>();
 
-  const inspect = (node: unknown, depth: number): number => {
-    if (typeof node === 'string') return node.length;
-    if (node === null || typeof node !== 'object') return 1;
-    if (ArrayBuffer.isView(node)) return node.byteLength;
+  const inspect = (node: unknown, depth: number): { size: number; height: number } => {
+    if (typeof node === 'string') return { size: node.length, height: 0 };
+    if (node === null || typeof node !== 'object') return { size: 1, height: 0 };
+    if (ArrayBuffer.isView(node)) return { size: node.byteLength, height: 0 };
     const nextDepth = depth + 1;
     if (Number.isFinite(maxDepth) && nextDepth > maxDepth) {
       throw new YamlLimitError(
@@ -122,32 +122,45 @@ export function loadBoundedYaml(text: string, opts: LoadBoundedYamlOptions = {})
     if (active.has(node)) {
       throw new YamlAliasBoundError({ line: 0, column: 0 }, 'yaml aliases expand past the frontmatter size limit');
     }
-    const known = sizes.get(node);
+    const known = memo.get(node);
     if (known !== undefined) {
       if (rejectAliases) {
         throw new YamlAliasBoundError({ line: 0, column: 0 });
+      }
+      if (Number.isFinite(maxDepth) && depth + known.height > maxDepth) {
+        throw new YamlLimitError(
+          'yaml_depth_limit',
+          `YAML nesting depth exceeds the maximum of ${maxDepth}`,
+          { line: 0, column: 0 },
+        );
       }
       return known;
     }
     active.add(node);
     let total = 1;
+    let maxChildHeight = 0;
     if (Array.isArray(node)) {
       for (const child of node) {
-        total += inspect(child, nextDepth);
+        const res = inspect(child, nextDepth);
+        total += res.size;
+        if (res.height > maxChildHeight) maxChildHeight = res.height;
         if (total > limit) break;
       }
     } else {
       for (const [key, child] of Object.entries(node)) {
-        total += key.length + inspect(child, nextDepth);
+        const res = inspect(child, nextDepth);
+        total += key.length + res.size;
+        if (res.height > maxChildHeight) maxChildHeight = res.height;
         if (total > limit) break;
       }
     }
     active.delete(node);
-    sizes.set(node, total);
-    return total;
+    const entry = { size: total, height: 1 + maxChildHeight };
+    memo.set(node, entry);
+    return entry;
   };
 
-  if (inspect(value, 0) <= limit) return value;
+  if (inspect(value, 0).size <= limit) return value;
   const lines = text.split('\n');
   const line = Math.max(0, lines.findIndex(row => ALIAS_TOKEN.test(row.replace(QUOTED_SCALAR, ''))));
   const at = ALIAS_TOKEN.exec((lines[line] ?? '').replace(QUOTED_SCALAR, ''));

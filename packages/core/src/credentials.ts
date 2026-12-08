@@ -129,11 +129,12 @@ const SECRET_PREFIX_RE = new RegExp(
 );
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
+const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
 const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/i;
 const URL_USERINFO_GLOBAL_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/gi;
-const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
-const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
-const BARE_TOKEN_RE = /\btoken\s+("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+(?:"(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
+const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+("(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
+const BARE_TOKEN_RE = /\btoken\s+("(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
 const AUTH_PROSE_WORDS = new Set([
   'credential',
   'credentials',
@@ -147,13 +148,20 @@ const AUTH_PROSE_WORDS = new Set([
   'mode',
   'type',
 ]);
-const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s'"\]);,}]+)/gi;
+const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
 const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&])/g;
-const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL_CHARS_RE = /\u001b\[[0-9;?]*[ -\/]*[@-~]|[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-/** Detect secret-like literal strings so they are refused in frontmatter and scrubbed from error causes. */
-export function looksLikeSecret(value: string): boolean {
-  if (typeof value !== 'string' || !value) return false;
+function parseCanonicalIso(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !STRICT_ISO_RE.test(raw)) return undefined;
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return undefined;
+  return new Date(ms).toISOString();
+}
+
+function checkSecretSingle(value: string): boolean {
+  if (!value) return false;
   if (SECRET_PREFIX_RE.test(value)) return true;
   if (URL_USERINFO_RE.test(value)) return true;
   const trimmed = value.trim();
@@ -174,21 +182,33 @@ export function looksLikeSecret(value: string): boolean {
   return false;
 }
 
+/** Detect secret-like literal strings (including control/bidi-split variants) so they are refused in frontmatter and scrubbed from error causes. */
+export function looksLikeSecret(value: string): boolean {
+  if (typeof value !== 'string' || !value) return false;
+  if (checkSecretSingle(value)) return true;
+  const stripped = value.replace(CONTROL_CHARS_RE, '');
+  if (stripped !== value && checkSecretSingle(stripped)) return true;
+  return false;
+}
+
 export function scrubCredentialCause(raw: string): string {
   const cleaned = String(raw ?? '').replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned
+    .replace(PEM_BLOCK_RE, '[REDACTED]')
     .replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@')
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
     .replace(BEARER_BASIC_RE, (full, val: string) => {
-      const quoted = (val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"));
+      const quoted = val.startsWith('"') || val.startsWith("'");
       if (!quoted && AUTH_PROSE_WORDS.has(val.toLowerCase())) return full;
       return '[REDACTED]';
     })
     .replace(INLINE_SECRET_KV_RE, '[REDACTED]')
     .replace(BARE_TOKEN_RE, (full, val: string) => {
-      const quoted = (val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"));
-      const inner = quoted ? val.slice(1, -1) : val;
+      const quoted = val.startsWith('"') || val.startsWith("'");
+      const inner = quoted
+        ? val.slice(1, val.endsWith(val[0]!) && val.length > 1 ? -1 : undefined)
+        : val;
       if (quoted && inner.length > 0) return '[REDACTED]';
       return looksLikeSecret(inner) || /[0-9_+=/.:-]/.test(inner) ? '[REDACTED]' : full;
     })
@@ -289,6 +309,11 @@ export function parseCredentialRequirements(
       const cleaned = s.replace(CONTROL_CHARS_RE, '').trim();
       if (!cleaned) {
         problems.push(`${label}.scopes entries must be non-empty strings`);
+        badScope = true;
+        break;
+      }
+      if (looksLikeSecret(cleaned)) {
+        problems.push(`${label}.scopes must not contain secret-like literals`);
         badScope = true;
         break;
       }
@@ -583,7 +608,13 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
     if (
       !Array.isArray(r.scopes) ||
       r.scopes.length === 0 ||
-      r.scopes.some((s: unknown) => typeof s !== 'string' || !s.trim() || looksLikeSecret(s))
+      r.scopes.some(
+        (s: unknown) =>
+          typeof s !== 'string' ||
+          looksLikeSecret(s) ||
+          !s.replace(CONTROL_CHARS_RE, '').trim() ||
+          looksLikeSecret(s.replace(CONTROL_CHARS_RE, '').trim()),
+      )
     ) {
       throw new CredentialError(
         'credential_invalid_requirement',
@@ -880,23 +911,49 @@ function normalizeStatusEntries(
       malformed = true;
       continue;
     }
+    if (
+      (typeof entry.account === 'string' && looksLikeSecret(entry.account)) ||
+      (typeof entry.id === 'string' && looksLikeSecret(entry.id)) ||
+      (typeof mapKey === 'string' && looksLikeSecret(mapKey))
+    ) {
+      malformed = true;
+      continue;
+    }
     const cleanAccount =
-      typeof entry.account === 'string' && !looksLikeSecret(entry.account)
-        ? entry.account.replace(CONTROL_CHARS_RE, '').trim()
-        : '';
+      typeof entry.account === 'string' ? entry.account.replace(CONTROL_CHARS_RE, '').trim() : '';
     const cleanEntryId =
-      typeof entry.id === 'string' && !looksLikeSecret(entry.id)
-        ? entry.id.replace(CONTROL_CHARS_RE, '').trim()
-        : '';
+      typeof entry.id === 'string' ? entry.id.replace(CONTROL_CHARS_RE, '').trim() : '';
     const cleanMapKey =
-      typeof mapKey === 'string' && !looksLikeSecret(mapKey)
-        ? mapKey.replace(CONTROL_CHARS_RE, '').trim()
-        : '';
+      typeof mapKey === 'string' ? mapKey.replace(CONTROL_CHARS_RE, '').trim() : '';
     const rawId = cleanEntryId || cleanMapKey;
     const derivedAccount =
       !cleanAccount && rawId.includes(':') ? rawId.split(':').slice(1).join(':').trim() : '';
     const account = cleanAccount || derivedAccount || undefined;
     const id = rawId || `${provider}:${account ?? 'default'}`;
+    let safeScopes: string[] | undefined;
+    if (Array.isArray(entry.scopes)) {
+      const cleanedScopes: string[] = [];
+      let secretScope = false;
+      for (const s of entry.scopes) {
+        if (typeof s !== 'string') continue;
+        if (looksLikeSecret(s)) {
+          secretScope = true;
+          break;
+        }
+        const cleanedScope = s.replace(CONTROL_CHARS_RE, '').trim();
+        if (!cleanedScope) continue;
+        if (looksLikeSecret(cleanedScope)) {
+          secretScope = true;
+          break;
+        }
+        cleanedScopes.push(cleanedScope);
+      }
+      if (secretScope) {
+        malformed = true;
+        continue;
+      }
+      safeScopes = cleanedScopes;
+    }
     const readiness =
       entry.readiness === 'ready' || entry.readiness === 'expired' || entry.readiness === 'missing'
         ? entry.readiness
@@ -910,9 +967,7 @@ function normalizeStatusEntries(
       provider,
       ...(account ? { account } : {}),
       ...(typeof entry.kind === 'string' && VALID_KINDS.has(entry.kind) ? { kind: entry.kind as CredentialKind } : {}),
-      ...(Array.isArray(entry.scopes)
-        ? { scopes: entry.scopes.filter((s): s is string => typeof s === 'string' && !looksLikeSecret(s)) }
-        : {}),
+      ...(safeScopes !== undefined ? { scopes: safeScopes } : {}),
       ...(grantGen !== undefined ? { grant_generation: grantGen } : {}),
       ...(typeof entry.mutating === 'boolean' ? { mutating: entry.mutating } : {}),
       ...(typeof entry.offline_capable === 'boolean' ? { offline_capable: entry.offline_capable } : {}),
@@ -1045,10 +1100,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       byProvider.set(entry.provider, list);
     }
 
-    const reportTime =
-      typeof payload.checked_at === 'string' && !Number.isNaN(Date.parse(payload.checked_at))
-        ? payload.checked_at
-        : checkedAt;
+    const reportTime = parseCanonicalIso(payload.checked_at) ?? checkedAt;
 
     const evaluateGrant = (
       entry: GBrainCredsStatusEntry,
@@ -1289,7 +1341,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
       if (!item.account.replace(CONTROL_CHARS_RE, '').trim()) return false;
       if (typeof item.readiness !== 'string' || !VALID_READINESS_SET.has(item.readiness)) return false;
       if (typeof item.location !== 'string' || !VALID_LOCATION_SET.has(item.location)) return false;
-      if (typeof item.checked_at !== 'string' || Number.isNaN(Date.parse(item.checked_at))) return false;
+      if (!parseCanonicalIso(item.checked_at)) return false;
       return true;
     };
 
@@ -1346,7 +1398,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
         ...(req.any_of_min !== undefined ? { any_of_min: req.any_of_min } : {}),
         readiness: item.readiness,
         location: item.location,
-        checked_at: item.checked_at,
+        checked_at: parseCanonicalIso(item.checked_at) ?? checkedAt,
         ...(safeGrantGen !== undefined ? { grant_generation: safeGrantGen } : {}),
         ...(safeEnvVars && safeEnvVars.length ? { env_vars: safeEnvVars } : {}),
         ...(safeFix ? { fix: safeFix } : {}),
