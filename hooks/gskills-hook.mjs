@@ -58,7 +58,7 @@ function writeStdoutSync(text) {
 }
 
 // Bounded local error ring (~/.gskills/logs/hook-errors.jsonl, 128 KiB max, 0600).
-function logHermesHookError(home, event, err) {
+function logHookError(home, harness, event, err) {
   try {
     const dir = path.join(home, 'logs');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -67,8 +67,8 @@ function logHermesHookError(home, event, err) {
     if (st?.isSymbolicLink()) return;
     const entry = JSON.stringify({
       at: new Date().toISOString(),
-      harness: 'hermes',
-      event,
+      harness: harness || 'unknown',
+      event: event || 'unknown',
       error: String(err?.message ?? err).slice(0, 500),
     }) + '\n';
     let existing = '';
@@ -281,7 +281,7 @@ async function handleHermes(event, home, state) {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
         relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent });
       } catch (e) {
-        logHermesHookError(home, event, e);
+        logHookError(home, 'hermes', event, e);
       }
     }
 
@@ -337,7 +337,7 @@ async function handleHermes(event, home, state) {
           if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
         }
       } catch (e) {
-        logHermesHookError(home, event, e);
+        logHookError(home, 'hermes', event, e);
       }
 
       if (mineResult?.line) {
@@ -403,7 +403,7 @@ async function handleHermes(event, home, state) {
       await restoreFollowNotices(home, takenFollowNotices);
     }
   } catch (e) {
-    logHermesHookError(home, event, e);
+    logHookError(home, 'hermes', event, e);
   }
 }
 
@@ -411,7 +411,8 @@ async function main() {
   const started = Date.now();
   const args = process.argv.slice(2);
   const event = args[0];
-  const harness = args[args.indexOf('--harness') + 1];
+  const harnessIdx = args.indexOf('--harness');
+  const harness = harnessIdx >= 0 ? args[harnessIdx + 1] : undefined;
   if (!['user-prompt', 'session-start', 'post-tool-use', 'pre-llm-call', 'post-tool-call'].includes(event) || !['claude-code', 'codex', 'hermes'].includes(harness)) return;
   // Grok Build inherits ~/.claude/settings.json hooks and injects GROK_HOOK_EVENT.
   // Grok Build stays Level 0 in v1, so exit cleanly without touching Claude's ledger or emitting unverified hook output.
@@ -422,7 +423,7 @@ async function main() {
   try {
     state = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));
   } catch (e) {
-    if (harness === 'hermes') logHermesHookError(home, event, e);
+    if (harness === 'hermes') logHookError(home, 'hermes', event, e);
     return;
   }
   if (!state.harnesses?.[harness]) return;
@@ -435,8 +436,56 @@ async function main() {
   if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event)) return;
   if (event === 'post-tool-use') {
     if (harness === 'claude-code') {
-      const { recordClaudeActivation } = await import('../lib/core/hooks.js');
-      await recordClaudeActivation(state.resolver_state_root ?? home, process.stdin);
+      try {
+        const { claudeSkillActivation, noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
+        const ev = await claudeSkillActivation(process.stdin);
+        if (!ev) return;
+        const hookEnv = { ...process.env, GSKILLS_HOME: home };
+        const dormancyRoot = state.resolver_state_root ?? home;
+        // Preserve legacy dormancy destination when install_profile is unset; never block composition injection.
+        await noteActivated(dormancyRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+        if (!state.install_profile) return;
+        let stateRoot = dormancyRoot;
+        let configFile = path.join(stateRoot, 'config.json');
+        try {
+          const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
+            import('../lib/install/resolver.mjs'),
+            import('../lib/install/util.mjs'),
+          ]);
+          const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, 'claude-code');
+          stateRoot = rt.paths.stateRoot;
+          configFile = rt.paths.configFile;
+        } catch (e) {
+          if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
+        }
+        let routingAllowed = false;
+        try {
+          const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
+          routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
+        } catch (e) {
+          logHookError(home, 'claude-code', 'post-tool-use', e);
+          routingAllowed = false;
+        }
+        if (!routingAllowed) return;
+        const res = await resolveClaudeSkillActivation(stateRoot, ev, {
+          configFile,
+          followRoutingAllowed: routingAllowed,
+          env: hookEnv,
+          deadlineMs: 500,
+          reserve: true,
+        });
+        if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
+        if (res.block) {
+          const delivered = writeStdoutSync(JSON.stringify({
+            hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
+          }) + '\n');
+          if (!delivered) await res.rollback?.();
+        } else if (!res.error) {
+          await res.commit();
+        }
+      } catch (e) {
+        logHookError(home, 'claude-code', 'post-tool-use', e);
+      }
     }
     return;
   }
@@ -553,7 +602,9 @@ async function main() {
       const { routeTurn } = await import('../lib/install/router-hook.mjs');
       const block = await routeTurn(home, state, harness, input);
       if (block) text = [text, block].filter(Boolean).join('\n\n');
-    } catch {}
+    } catch (e) {
+      logHookError(home, harness, event, e);
+    }
   }
   if (!text) {
     if (notified && pendingClearKinds.length) {
@@ -570,5 +621,13 @@ async function main() {
   }
 }
 
-try { await main(); } catch {}
+try { await main(); } catch (e) {
+  const errHome = process.env.GSKILLS_HOME || path.join(process.env.HOME || os.homedir(), '.gskills');
+  if (fs.existsSync(path.join(errHome, 'state.json'))) {
+    const argv = process.argv.slice(2);
+    const hIdx = argv.indexOf('--harness');
+    const errHarness = hIdx >= 0 && argv[hIdx + 1] ? argv[hIdx + 1] : 'unknown';
+    logHookError(errHome, errHarness, argv[0] || 'unknown', e);
+  }
+}
 process.exit(0);

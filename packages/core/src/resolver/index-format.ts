@@ -146,8 +146,9 @@ export function splitRoutingPhrases(raw: string): string[] {
   return out;
 }
 
-/** aud: 1 marks an `audience: owner` skill, never offered outside its owner's sessions; jobs is its `gbrain_jobs`, written only when it declares some. */
-export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[] }
+export interface SkillMetaCompose { id: string; req: 0 | 1; sec?: string[]; role?: string }
+/** aud: 1 marks an `audience: owner` skill, never offered outside its owner's sessions; jobs is its `gbrain_jobs`, written only when it declares some; cmp/tok/tok_trunc/mut/prov are additive fields emitted only in composable catalogs. */
+export interface SkillMeta { id: string; name: string; summary: string; path?: string; ns?: string; t: 0 | 1; dep?: 1; rep?: string; aud?: 1; jobs?: SkillJob[]; cmp?: SkillMetaCompose[]; tok?: number; tok_trunc?: 1; mut?: 1; prov?: string }
 
 export type SectionName =
   | 'avg' | 'lens' | 'termOff' | 'termDf' | 'postOff' | 'postDoc' | 'postTf'
@@ -442,6 +443,7 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     }
   }
 
+  const hasComposes = records.some(s => Boolean(s.composes?.length));
   const metaLines = records.map(s => JSON.stringify({
     id: s.id,
     name: s.name,
@@ -452,6 +454,11 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     ...(s.deprecated ? { dep: 1, ...(s.replacedBy ? { rep: s.replacedBy } : {}) } : {}),
     ...(s.audience === 'owner' ? { aud: 1 } : {}),
     ...(s.jobs ? { jobs: s.jobs } : {}),
+    ...(s.composes?.length ? { cmp: s.composes.map(c => ({ id: c.skill, req: c.mode === 'required' ? 1 as const : 0 as const, ...(c.sections?.length ? { sec: c.sections } : {}), ...(c.role ? { role: c.role } : {}) })) } : {}),
+    ...(hasComposes && s.tok !== undefined ? { tok: s.tok } : {}),
+    ...(hasComposes && s.tokTrunc ? { tok_trunc: 1 as const } : {}),
+    ...(s.mutating === true ? { mut: 1 as const } : {}),
+    ...(s.provider ? { prov: s.provider } : {}),
   }));
   const enc = new TextEncoder();
   const metaParts = metaLines.map(l => enc.encode(l));
@@ -564,8 +571,12 @@ export class IndexReader {
   private readonly metaOnly: boolean;
   private readonly metaCache = new Map<number, SkillMeta>();
   private readonly decoder = new TextDecoder();
-  private idSet: Set<string> | null = null;
+  private idMap: Map<string, number> | null = null;
   private idLookups = 0;
+  /** Warm per-doc cache for legacy `composes_missing` disk probe (cleared when the index reloads). */
+  readonly diskComposesCache = new Map<number, boolean>();
+  readonly diskMutatingCache = new Map<number, boolean>();
+  claudePluginProvidersCache?: Array<{ realRoot: string; provider: string }> | null;
 
   private constructor(fd: number, header: IndexHeader, metaOnly: boolean) {
     this.fd = fd;
@@ -636,6 +647,21 @@ export class IndexReader {
   /** Open for SkillMeta reads only (pins, doctor, moved-skill checks): accepts any INDEX_FORMAT=1 ranker version while keeping full checksum and section validation. */
   static openMeta(path: string, fixArgv?: string[], prefix?: readonly string[]): IndexReader {
     return IndexReader.openInternal(path, false, fixArgv, prefix);
+  }
+
+  /** Stream-hash the opened file descriptor to authenticate this exact index inode against its receipt without TOCTOU. */
+  fileDigest(): { size: number; sha256: string } {
+    const size = fstatSync(this.fd).size;
+    const hash = createHash('sha256');
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let pos = 0;
+    while (pos < size) {
+      const n = readSync(this.fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
+      if (n <= 0) break;
+      hash.update(chunk.subarray(0, n));
+      pos += n;
+    }
+    return { size, sha256: hash.digest('hex') };
   }
 
   private static openInternal(path: string, requireCurrentRanker: boolean, fixArgv?: string[], prefix?: readonly string[]): IndexReader {
@@ -790,11 +816,11 @@ export class IndexReader {
     return m;
   }
 
-  /** True when this index contains a skill with the given id. Binary-searches id-sorted indexes and switches to a single bulk meta read on heavy scans or unsorted indexes. */
-  hasId(id: string, check?: () => void): boolean {
-    if (this.n === 0) return false;
-    if (this.idSet) return this.idSet.has(id);
-    if (this.header.ids_sorted === false || ++this.idLookups > 64) return this.loadIdSet(check).has(id);
+  /** Document index of a skill by id, or -1 when absent. Binary-searches id-sorted indexes and switches to a single bulk meta read on heavy scans or unsorted indexes. */
+  docOfId(id: string, check?: () => void): number {
+    if (this.n === 0) return -1;
+    if (this.idMap) return this.idMap.get(id) ?? -1;
+    if (this.header.ids_sorted === false || ++this.idLookups > 64) return this.loadIdMap(check).get(id) ?? -1;
     let lo = 0;
     let hi = this.n - 1;
     let loId: string | null = null;
@@ -802,15 +828,25 @@ export class IndexReader {
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
       const midId = this.meta(mid).id;
-      if ((loId !== null && midId < loId) || (hiId !== null && midId > hiId)) return this.loadIdSet(check).has(id);
-      if (midId === id) return true;
+      if ((loId !== null && midId < loId) || (hiId !== null && midId > hiId)) return this.loadIdMap(check).get(id) ?? -1;
+      if (midId === id) return mid;
       if (midId < id) { lo = mid + 1; loId = midId; } else { hi = mid - 1; hiId = midId; }
     }
-    return false;
+    return -1;
   }
 
-  private loadIdSet(check?: () => void): Set<string> {
-    const ids = new Set<string>();
+  /** True when this index contains a skill with the given id. */
+  hasId(id: string, check?: () => void): boolean {
+    return this.docOfId(id, check) >= 0;
+  }
+
+  /** Full id -> doc map (lazily populated in one bulk meta read when needed). */
+  allIds(check?: () => void): ReadonlyMap<string, number> {
+    return this.idMap ?? this.loadIdMap(check);
+  }
+
+  private loadIdMap(check?: () => void): Map<string, number> {
+    const ids = new Map<string, number>();
     const [off, len] = this.header.sections.meta;
     const raw = this.read(off, len);
     for (let d = 0; d < this.n; d++) {
@@ -823,9 +859,9 @@ export class IndexReader {
         m = JSON.parse(this.decoder.decode(raw.subarray(a, b))) as SkillMeta;
         this.metaCache.set(d, m);
       }
-      ids.add(m.id);
+      if (!ids.has(m.id)) ids.set(m.id, d);
     }
-    this.idSet = ids;
+    this.idMap = ids;
     return ids;
   }
 }

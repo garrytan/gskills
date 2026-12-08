@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -66,5 +66,74 @@ try {
     surfaced_last: '2026-01-02', surfaced_days: 2, activated_last: '2026-01-02', activated_days: 2,
   });
   assert.equal(legacyWriter.readSurfaced(root).skill_surfaced, 1);
-  console.log('Two-way ranker v3 parity passed; v2 retained its rebuild command.');
+
+  // Mixed-version composable skill parity:
+  // (a) pinned GBrain 70d7b1f6 reads a core-built composable index cleanly;
+  // (b) new core reads a legacy GBrain-built index of composable SKILL.md files
+  //     without blanking the turn (serves uncomposed block, sets index_stale + stale.stamp + composes_missing).
+  const compDir = join(root, 'composable-skills');
+  mkdirSync(join(compDir, 'base-drafting-rules'), { recursive: true });
+  mkdirSync(join(compDir, 'parent-spec-sheet'), { recursive: true });
+  writeFileSync(
+    join(compDir, 'base-drafting-rules', 'SKILL.md'),
+    [
+      '---',
+      'name: base-drafting-rules',
+      'description: Reusable drafting and tolerance standards for mechanical blueprints.',
+      'triggers:',
+      '  - drafting rules',
+      '---',
+      '# Base Drafting Rules',
+      '## §1 Projection',
+      'Always declare projection angle.',
+      '',
+    ].join('\n'),
+  );
+  writeFileSync(
+    join(compDir, 'parent-spec-sheet', 'SKILL.md'),
+    [
+      '---',
+      'name: parent-spec-sheet',
+      'description: Generate a mechanical spec sheet blueprint from JSON.',
+      'triggers:',
+      '  - generate mechanical spec sheet',
+      'composes:',
+      '  - skill: base-drafting-rules',
+      '    mode: required',
+      '    sections:',
+      '      - "§1"',
+      '    role: "normative drafting rules"',
+      '---',
+      '# Parent Spec Sheet',
+      'Generate blueprint following the composed standard.',
+      '',
+    ].join('\n'),
+  );
+  const compInput = { catalog: 'comp-parity', dirs: [compDir], harness: 'codex' };
+  const compCoreHost = join(root, 'comp-core');
+  const compGbrainHost = join(root, 'comp-gbrain');
+  const compCoreReceipt = await core.buildSkillIndex(compInput, { runtime: forCore(compCoreHost), now, env: {} });
+  assert.equal(compCoreReceipt.catalog.composes, 1);
+  const compQuery = { message: 'generate spec sheet', harness: 'codex' };
+  const coreOnCore = (await core.resolveSkills(compQuery, { runtime: forCore(compCoreHost), catalogs: ['comp-parity'], offline: true, now, env: {} })).output;
+  assert.equal(coreOnCore.suggestions[0].id, 'parent-spec-sheet');
+  assert.equal(coreOnCore.suggestions[1].id, 'base-drafting-rules');
+  assert.equal(coreOnCore.suggestions[1].match_strength, 'composed');
+  // Pinned GBrain 70d7b1f6 reads core-built composable index without throwing:
+  const gbrainOnCore = (await current.resolveSkills(compQuery, { home: compCoreHost, catalogs: ['comp-parity'], offline: true, now, env: {} })).output;
+  assert.equal(gbrainOnCore.suggestions[0].id, 'parent-spec-sheet');
+  assert.ok(gbrainOnCore.block.includes('parent-spec-sheet'));
+
+  // Pinned GBrain 70d7b1f6 builds an index from composable SKILL.md files (lacks receipt.catalog.composes):
+  const compLegacyReceipt = await current.buildSkillIndex(compInput, { home: compGbrainHost, now, env: {} });
+  assert.equal(compLegacyReceipt.catalog.composes, undefined);
+  // New core serves uncomposed block without blanking as no_match, marks index_stale + composes_missing:
+  const coreOnGbrain = (await core.resolveSkills(compQuery, { runtime: forCore(compGbrainHost), catalogs: ['comp-parity'], offline: false, now, env: {} })).output;
+  assert.equal(coreOnGbrain.no_skill, false);
+  assert.equal(coreOnGbrain.suggestions[0].id, 'parent-spec-sheet');
+  assert.equal(coreOnGbrain.meta.index_stale, true);
+  assert.ok(coreOnGbrain.compose?.diagnostics.some(d => d.code === 'composes_missing' && d.fix?.includes('skills index build')));
+  assert.equal(existsSync(join(compGbrainHost, 'skill-index', 'comp-parity', 'stale.stamp')), true);
+
+  console.log('Two-way ranker v3 + mixed-version composable parity passed; v2 retained its rebuild command.');
 } finally { rmSync(root, { recursive: true, force: true }); }
