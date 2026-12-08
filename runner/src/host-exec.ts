@@ -1,0 +1,1016 @@
+// Managed host execution layer wiring PR 2 runtime features into gstack-evals' runOnHost:
+// 1. Arm-scoped LocalSkillIndex offering for --resolver-mode keyword (and fail-closed validation for vector/hybrid).
+// 2. Host-side co-located evals/precheck.mjs grade invocation over real trial replies and workspace outputs,
+//    preserving exit-2 errors as incomplete:precheck_error (E_VERIFIER).
+// 3. Durable cross-run public control-arm cache hydration & persistence (unconditionally disabled under --custody).
+// 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
+//    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import type { ArmBuild, ArmKind } from "./arms.ts";
+import type { StagedPublicEvalPack } from "./co-located.ts";
+import {
+  computeCatalogMinusTargetSha,
+  computeSharedInputsSha,
+  controlCacheDir,
+  controlSessionCacheKey,
+  gradingProvenanceKey,
+  readControlCache,
+  writeControlCache,
+  type ControlCacheMode,
+} from "./control-cache.ts";
+import { replaceFile } from "./custody.ts";
+import { evaluateEarlyStop, isTrialOutcomeState, type TrialOutcomeState } from "./escalation.ts";
+import { runPrecheck } from "./precheck.ts";
+import { load, PIN, REPO } from "./runner.ts";
+
+type Env = Record<string, string | undefined>;
+const sha256Hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
+
+export const SUPPORTED_WRAPPER_RESOLVER_MODES = ["static", "none", "keyword"] as const;
+const CONTROL_ARM_KINDS = new Set<ArmKind>(["untouched", "target-absent"]);
+
+/** Fails closed before arm builds when --resolver-mode requests vector/hybrid without an embedding provider. */
+export function validateResolverMode(
+  mode: string | null | undefined,
+): { ok: true; mode: "static" | "none" | "keyword" } | { ok: false; code: "E_USAGE"; message: string; fix: string } {
+  const m = (mode ?? "static").trim();
+  if (m === "static" || m === "none" || m === "keyword") return { ok: true, mode: m };
+  if (m === "vector" || m === "hybrid") {
+    return {
+      ok: false,
+      code: "E_USAGE",
+      message: "--resolver-mode " + m + " requires an embedding provider and indexed skill vectors, which gskills-eval does not configure",
+      fix: "Pass --resolver-mode static, --resolver-mode keyword, or --resolver-mode none.",
+    };
+  }
+  return {
+    ok: false,
+    code: "E_USAGE",
+    message: "unknown --resolver-mode " + JSON.stringify(m),
+    fix: "Pass --resolver-mode static, --resolver-mode keyword, or --resolver-mode none.",
+  };
+}
+
+export interface LocalSkillIndexEntry {
+  slug: string;
+  description: string;
+  keywords: string[];
+}
+
+export interface ArmOfferingConfig {
+  mode: "keyword";
+  arm: string;
+  targetSkill: string;
+  forbiddenSlugs: string[];
+  index: {
+    schema_version: 1;
+    arm: string;
+    skills: LocalSkillIndexEntry[];
+  };
+}
+
+function parseSkillFrontmatter(raw: string): { name: string | null; description: string; keywords: string[] } {
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return { name: null, description: "", keywords: [] };
+  const fm = m[1]!;
+  const nameLine = fm.split(/\r?\n/).find((l) => /^name\s*:/.test(l));
+  const descLine = fm.split(/\r?\n/).find((l) => /^description\s*:/.test(l));
+  const name = nameLine ? nameLine.replace(/^name\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : null;
+  const description = descLine ? descLine.replace(/^description\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : "";
+  const keywords: string[] = [];
+  const trigMatch = fm.match(/^triggers\s*:\s*\[(.*)\]/m);
+  if (trigMatch) {
+    for (const part of trigMatch[1]!.split(",")) {
+      const clean = part.trim().replace(/^["']|["']$/g, "").trim();
+      if (clean) keywords.push(clean);
+    }
+  }
+  return { name, description, keywords };
+}
+
+function scanArmSkillsIndex(homeDir: string, forbidden: ReadonlySet<string>): LocalSkillIndexEntry[] {
+  const bySlug = new Map<string, LocalSkillIndexEntry>();
+  if (!existsSync(homeDir)) return [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "evals") continue;
+        walk(abs, depth + 1);
+      } else if (entry.name === "SKILL.md") {
+        try {
+          const raw = readFileSync(abs, "utf8");
+          const parsed = parseSkillFrontmatter(raw);
+          const slug = (parsed.name ?? dirname(abs).split(sep).pop() ?? "").trim().toLowerCase();
+          if (!slug || forbidden.has(slug) || bySlug.has(slug)) continue;
+          bySlug.set(slug, {
+            slug,
+            description: parsed.description || slug,
+            keywords: parsed.keywords.length ? parsed.keywords : slug.split("-").filter(Boolean),
+          });
+        } catch {}
+      }
+    }
+  };
+  walk(homeDir, 0);
+  return [...bySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+/**
+ * Builds arm-scoped HostRunInput.offering configs for --resolver-mode keyword.
+ * Absent control arms carry forbiddenSlugs: [skill] so gstack-evals fails closed if the target ever leaks.
+ */
+export function buildArmOfferingConfigs(
+  builds: Record<string, Pick<ArmBuild, "home" | "skill">>,
+  names: Record<string, ArmKind>,
+  skill: string,
+  resolverMode: "static" | "none" | "keyword",
+): Record<string, ArmOfferingConfig> | undefined {
+  if (resolverMode !== "keyword") return undefined;
+  const out: Record<string, ArmOfferingConfig> = {};
+  for (const [armName, kind] of Object.entries(names)) {
+    const b = builds[armName];
+    if (!b) continue;
+    const isAbsentControl = kind === "target-absent" || (kind === "untouched" && !b.skill);
+    const forbidden = isAbsentControl ? [skill] : [];
+    const skills = scanArmSkillsIndex(b.home, new Set(forbidden.map((s) => s.toLowerCase())));
+    out[armName] = {
+      mode: "keyword",
+      arm: armName,
+      targetSkill: skill,
+      forbiddenSlugs: forbidden,
+      index: {
+        schema_version: 1,
+        arm: armName,
+        skills,
+      },
+    };
+  }
+  return out;
+}
+
+function readWorkspaceFilesOutput(cellDir: string): { workDir: string | null; output: string; delta: unknown } {
+  const workDir = join(cellDir, "work");
+  const deltaPath = join(cellDir, "delta.json");
+  let delta: any = null;
+  if (existsSync(deltaPath)) {
+    try {
+      delta = JSON.parse(readFileSync(deltaPath, "utf8"));
+    } catch {}
+  }
+  if (!existsSync(workDir)) return { workDir: null, output: "", delta };
+  const chunks: string[] = [];
+  let budget = 256 * 1024;
+  const rels: string[] = [];
+  if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
+    for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
+      if (typeof r === "string") rels.push(r);
+    }
+  }
+  for (const rel of rels.sort()) {
+    if (budget <= 0) break;
+    const abs = join(workDir, rel);
+    try {
+      const st = statSync(abs);
+      if (!st.isFile() || st.size === 0) continue;
+      const buf = readFileSync(abs);
+      if (buf.includes(0)) continue;
+      const slice = buf.subarray(0, budget).toString("utf8");
+      budget -= Buffer.byteLength(slice);
+      chunks.push(slice);
+    } catch {}
+  }
+  return { workDir, output: chunks.join("\n\n"), delta };
+}
+
+async function gradeSingleRecordWithPrecheck(options: {
+  rec: any;
+  rawTask: Record<string, unknown>;
+  precheckPath: string;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+  saveRecord?: (dir: string, rec: any) => void;
+}): Promise<"pass" | "fail" | "error"> {
+  const { rec, rawTask } = options;
+  const traceDir = join(options.out, "diagnostics", "precheck");
+  const cellDir = join(
+    options.out,
+    "runs",
+    String(rec.model).replaceAll("/", "_"),
+    String(rec.arm),
+    String(rec.task_id),
+    "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
+  );
+  const ws = readWorkspaceFilesOutput(cellDir);
+  const reply = Array.isArray(rec.turns) && rec.turns.length ? String(rec.turns.at(-1) ?? "") : "";
+  const output = [reply.trim(), ws.output.trim()].filter(Boolean).join("\n\n");
+  const res = await runPrecheck({
+    precheckPath: options.precheckPath,
+    skill: options.skill,
+    mode: "grade",
+    gradeInput: {
+      id: String(rawTask.id ?? rec.task_id),
+      path: ws.workDir,
+      output,
+      task: rawTask,
+      meta: { arm: rec.arm, model: rec.model, trial: rec.trial, delta: ws.delta },
+    },
+    traceDir,
+    parentEnv: options.parentEnv,
+  });
+  if (res.exitCode === 0) {
+    if (rec.check !== false) rec.check = true;
+    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+    return "pass";
+  }
+  if (res.exitCode === 1) {
+    rec.check = false;
+    rec.outcome_state = "fail";
+    if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+    return "fail";
+  }
+  rec.check = null;
+  rec.termination = { kind: "missing", code: "E_VERIFIER" };
+  rec.outcome_state = "incomplete:precheck_error";
+  if (options.saveRecord && existsSync(cellDir)) options.saveRecord(cellDir, rec);
+  return "error";
+}
+
+/**
+ * Applies co-located evals/precheck.mjs grade to every completed trial record of a public co-located run:
+ * - Exit 0 -> preserves pass (record.check = record.check !== false)
+ * - Exit 1 -> fails the cell (record.check = false, outcome_state = "fail") even if substring must patterns passed
+ * - Exit 2 -> marks incomplete:precheck_error (termination = { kind: "missing", code: "E_VERIFIER" }), never fail
+ */
+export async function applyPublicPrecheckGrading(options: {
+  records: any[];
+  stagedPack: StagedPublicEvalPack;
+  skill: string;
+  out: string;
+  parentEnv: Env;
+  saveRecord?: (dir: string, rec: any) => void;
+}): Promise<{ checked: number; passed: number; failed: number; errored: number }> {
+  const taskById = new Map(options.stagedPack.rawTasks.map((t) => [t.id, t]));
+  let checked = 0;
+  let passed = 0;
+  let failed = 0;
+  let errored = 0;
+
+  for (const rec of options.records) {
+    if (!rec || rec.termination?.kind !== "completed") continue;
+    if (rec.outcome_state === "skipped_math") continue;
+    const rawTask = taskById.get(rec.task_id);
+    if (!rawTask) continue;
+    checked++;
+    const verdict = await gradeSingleRecordWithPrecheck({
+      rec,
+      rawTask: rawTask as unknown as Record<string, unknown>,
+      precheckPath: options.stagedPack.precheckPath,
+      skill: options.skill,
+      out: options.out,
+      parentEnv: options.parentEnv,
+      saveRecord: options.saveRecord,
+    });
+    if (verdict === "pass") passed++;
+    else if (verdict === "fail") failed++;
+    else errored++;
+  }
+
+  return { checked, passed, failed, errored };
+}
+
+export interface ControlCacheContext {
+  cacheDir: string;
+  mode: ControlCacheMode;
+  names: Record<string, ArmKind>;
+  builds: Record<string, ArmBuild>;
+  skill: string;
+  policySha: string;
+  usersimModel: string;
+  harnessVersion: string;
+  resolverMode: string;
+  outputCaps: Readonly<Record<string, { max_output_tokens: number | null; session_output_cap: number | null }>>;
+  judgeModel: string;
+  precheckSha: string | null;
+  repoDir?: string;
+}
+
+export function buildControlCacheKeyForCell(
+  ctx: ControlCacheContext,
+  cell: { model: string; arm: string; task: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }; round: number; trial: number },
+  sharedShas: { catalogMinusTargetSha: string; sharedFilesSha: string; runnerPinSha: string },
+): { sessionKey: string; gradingKey: string } {
+  const b = ctx.builds[cell.arm]!;
+  const caps = ctx.outputCaps[cell.model] ?? { max_output_tokens: null, session_output_cap: null };
+  const sessionKey = controlSessionCacheKey({
+    task_sha: sha256Hex(JSON.stringify({ ...cell.task, round: cell.round, trial: cell.trial })),
+    model_id: cell.model,
+    max_output_tokens: caps.max_output_tokens,
+    session_output_cap: caps.session_output_cap,
+    reasoning_effort: null,
+    harness_ver: ctx.harnessVersion,
+    gbrain_ver: b.gbrain_version,
+    arm: ctx.names[cell.arm] ?? cell.arm,
+    loadout_sets_sha: sha256Hex(JSON.stringify(b.loadout.sets)),
+    catalog_minus_target_sha: sharedShas.catalogMinusTargetSha,
+    shared_files_sha: sharedShas.sharedFilesSha,
+    policy_sha: ctx.policySha,
+    usersim_config_sha: sha256Hex(ctx.usersimModel),
+    seed: b.loadout.seed ?? "default",
+    prompt_template_sha: sha256Hex(cell.task.prompt),
+    runner_pin_sha: sharedShas.runnerPinSha,
+    resolver_mode: ctx.resolverMode,
+  });
+  const gradingKey = gradingProvenanceKey({
+    judge_model: ctx.judgeModel,
+    judge_prompt_sha: sha256Hex(cell.task.id + ":" + ctx.judgeModel),
+    precheck_sha: ctx.precheckSha,
+  });
+  return { sessionKey, gradingKey };
+}
+
+/** Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read). */
+export function hydrateControlCacheReuse(options: {
+  ctx: ControlCacheContext;
+  models: readonly string[];
+  tasks: readonly { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }[];
+  trials: number;
+  existingReuse: Map<string, any>;
+  keyForCell: (model: string, armName: string, task: any) => any;
+  cellIdOf: (cell: { model: string; arm: string; task: string; round: 1 | 2; trial: number }) => string;
+}): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean } {
+  const reuse = new Map(options.existingReuse);
+  if (!options.ctx.mode.read) {
+    return { reuse, hits: 0, misses: 0, bypassed: true };
+  }
+  const repoDir = options.ctx.repoDir ?? REPO;
+  const sharedShas = {
+    catalogMinusTargetSha: computeCatalogMinusTargetSha(repoDir, options.ctx.skill),
+    sharedFilesSha: computeSharedInputsSha(repoDir),
+    runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
+  };
+  let hits = 0;
+  let misses = 0;
+  for (const [armName, kind] of Object.entries(options.ctx.names)) {
+    if (!CONTROL_ARM_KINDS.has(kind)) continue;
+    for (const model of options.models) {
+      for (const task of options.tasks) {
+        for (let trial = 0; trial < options.trials; trial++) {
+          const cell = { model, arm: armName, task: task.id, round: 1 as const, trial };
+          const id = options.cellIdOf(cell);
+          if (reuse.has(id)) continue;
+          const { sessionKey } = buildControlCacheKeyForCell(options.ctx, { model, arm: armName, task, round: 1, trial }, sharedShas);
+          const read = readControlCache<{ record: any; delta: any; judge_key: string | null }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
+          if (read.status === "hit" && read.entry?.payload?.record) {
+            hits++;
+            reuse.set(id, {
+              cell,
+              key: options.keyForCell(model, armName, task),
+              record: structuredClone(read.entry.payload.record),
+              delta: read.entry.payload.delta ?? null,
+              judge_key: read.entry.payload.judge_key ?? null,
+            });
+          } else {
+            misses++;
+          }
+        }
+      }
+    }
+  }
+  return { reuse, hits, misses, bypassed: false };
+}
+
+/** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
+export function persistControlCacheEntries(options: {
+  ctx: ControlCacheContext;
+  journalEntries: readonly any[];
+  taskById: ReadonlyMap<string, any>;
+}): { writes: number; bypassed: boolean } {
+  if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
+  const repoDir = options.ctx.repoDir ?? REPO;
+  const sharedShas = {
+    catalogMinusTargetSha: computeCatalogMinusTargetSha(repoDir, options.ctx.skill),
+    sharedFilesSha: computeSharedInputsSha(repoDir),
+    runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
+  };
+  let writes = 0;
+  for (const entry of options.journalEntries) {
+    const cell = entry?.cell;
+    const rec = entry?.record;
+    if (!cell || !rec) continue;
+    const kind = options.ctx.names[cell.arm];
+    if (!kind || !CONTROL_ARM_KINDS.has(kind)) continue;
+    if (rec.termination?.kind !== "completed") continue;
+    if (rec.outcome_state !== "pass" && rec.outcome_state !== "fail") continue;
+    const task = options.taskById.get(cell.task);
+    if (!task) continue;
+    const { sessionKey, gradingKey } = buildControlCacheKeyForCell(
+      options.ctx,
+      { model: cell.model, arm: cell.arm, task, round: cell.round ?? 1, trial: cell.trial ?? 0 },
+      sharedShas,
+    );
+    const written = writeControlCache(
+      options.ctx.cacheDir,
+      {
+        session_key: sessionKey,
+        grading_key: gradingKey,
+        payload: { record: rec, delta: entry.delta ?? null, judge_key: entry.judge_key ?? null },
+      },
+      options.ctx.mode,
+    );
+    if (written.written) writes++;
+  }
+  return { writes, bypassed: false };
+}
+
+export interface SkippedCellKey {
+  model: string;
+  arm: string;
+  task: string;
+  round: number;
+  trial: number;
+}
+
+function readObservedEntries(out: string, model: string, arm: string, task: string, round: number, beforeTrial: number): Array<{ trial: number; record: any }> {
+  const journalFile = join(out, "cells.ndjson");
+  const byTrial = new Map<number, any>();
+  if (existsSync(journalFile)) {
+    for (const line of readFileSync(journalFile, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        const c = entry?.cell;
+        if (!c || c.model !== model || c.arm !== arm || c.task !== task || c.round !== round || c.trial >= beforeTrial) continue;
+        if (entry?.record) byTrial.set(c.trial, entry.record);
+      } catch {}
+    }
+  }
+  const ordered: Array<{ trial: number; record: any }> = [];
+  for (let t = 0; t < beforeTrial; t++) {
+    const rec = byTrial.get(t);
+    if (rec) ordered.push({ trial: t, record: rec });
+  }
+  return ordered;
+}
+
+/**
+ * Wraps a HostRig so trials 2..k short-circuit at $0 (no proxy slot bound, no container launched, no judge call)
+ * ONLY when evaluateEarlyStop confirms a prior verified scored "fail" and --full-k is off.
+ * Non-scored states (incomplete:*, budget_exhausted, ambiguous_send) never trigger skipped_math.
+ */
+export function wrapRigForEarlyStop(
+  rig: any,
+  options: { out: string; plannedTrials: number; fullK: boolean; stagedPack?: StagedPublicEvalPack | null; skill?: string; parentEnv?: Env },
+): { rig: any; skippedCells: SkippedCellKey[] } {
+  const skippedCells: SkippedCellKey[] = [];
+  if (options.fullK || options.plannedTrials <= 1) {
+    return { rig, skippedCells };
+  }
+  const skippedMeterIds = new Set<string>();
+  const skippedTokens = new Set<string>();
+  const skippedDirs = new Set<string>();
+  const precheckStateCache = new Map<string, TrialOutcomeState>();
+  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
+
+  const shouldSkip = async (cell: { model: string; arm: string; task: string; attempt?: number; trial: number } | undefined): Promise<boolean> => {
+    if (!cell || typeof cell.trial !== "number" || cell.trial <= 0) return false;
+    if (!cell.arm || cell.arm === "judge" || cell.arm === "usersim") return false;
+    if (cell.task.endsWith("-judge") || cell.task.endsWith("-usersim") || cell.task.startsWith("calibration")) return false;
+    const round = cell.attempt ?? 1;
+    const prior = readObservedEntries(options.out, cell.model, cell.arm, cell.task, round, cell.trial);
+    if (!prior.length) return false;
+    const observed: TrialOutcomeState[] = [];
+    for (const item of prior) {
+      let st = item.record?.outcome_state;
+      if (options.stagedPack && options.skill && item.record?.termination?.kind === "completed") {
+        const cacheKey = JSON.stringify([cell.model, cell.arm, cell.task, round, item.trial]);
+        let graded = precheckStateCache.get(cacheKey);
+        if (!graded) {
+          const rawTask = rawTaskById.get(cell.task);
+          if (rawTask) {
+            const cloned = structuredClone(item.record);
+            const verdict = await gradeSingleRecordWithPrecheck({
+              rec: cloned,
+              rawTask: rawTask as unknown as Record<string, unknown>,
+              precheckPath: options.stagedPack.precheckPath,
+              skill: options.skill,
+              out: options.out,
+              parentEnv: options.parentEnv ?? process.env,
+            });
+            graded = verdict === "fail" ? "fail" : verdict === "error" ? "incomplete:precheck_error" : (isTrialOutcomeState(st) ? st : "pass");
+            precheckStateCache.set(cacheKey, graded);
+          }
+        }
+        if (graded) st = graded;
+      }
+      if (isTrialOutcomeState(st)) observed.push(st);
+    }
+    if (!observed.length) return false;
+    const ev = evaluateEarlyStop(observed, { plannedTrials: options.plannedTrials, fullK: false });
+    return ev.stop && ev.states.includes("skipped_math");
+  };
+
+  const wrapSandbox = (sb: any) => {
+    if (!sb) return sb;
+    return {
+      ...sb,
+      step(kind: string, cmd: string, taskId: string, stepOpts: any) {
+        if (stepOpts?.work && skippedDirs.has(dirname(stepOpts.work))) {
+          return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+        }
+        return sb.step(kind, cmd, taskId, stepOpts);
+      },
+    };
+  };
+
+  const wrappedRig = {
+    ...rig,
+    async bind(request: any) {
+      if (await shouldSkip(request?.cell)) {
+        const c = request.cell;
+        const meterId = "skipped-math:" + randomUUID();
+        const token = "skipped-math-tok:" + randomUUID();
+        skippedMeterIds.add(meterId);
+        skippedTokens.add(token);
+        skippedCells.push({ model: c.model, arm: c.arm, task: c.task, round: c.attempt ?? 1, trial: c.trial });
+        return { slot: "skipped-math", token, meter_id: meterId };
+      }
+      return await rig.bind(request);
+    },
+    async finalize(meterId: string) {
+      if (skippedMeterIds.has(meterId)) {
+        return { micros: 0, allowance_stops: 0, lost_answers: 0 };
+      }
+      return await rig.finalize(meterId);
+    },
+    sandbox(arm: string, calibration: boolean, model?: string) {
+      return wrapSandbox(rig.sandbox(arm, calibration, model));
+    },
+    driver(driverOpts: any) {
+      if (driverOpts?.proxy?.token && skippedTokens.has(driverOpts.proxy.token)) {
+        if (driverOpts.out) skippedDirs.add(dirname(driverOpts.out));
+        return {
+          env: {},
+          async run() {
+            return {
+              turns: [],
+              termination: { kind: "missing", code: "SKIPPED_MATH" },
+              model_output: "",
+              text_output: "",
+              exit_code: 0,
+              signal: null,
+              credited_stall_ms: 0,
+              session_end: new Date().toISOString(),
+              opened: null,
+              files_read: [],
+              asked: false,
+              usage: null,
+              cost_micros: 0,
+              agent_turns: 0,
+              loaded_bytes: 0,
+            };
+          },
+        };
+      }
+      return rig.driver ? rig.driver(driverOpts) : undefined;
+    },
+  };
+
+  return { rig: wrappedRig, skippedCells };
+}
+
+/**
+ * Rewrites skipped_math cells cleanly after runOnHost, strips synthetic skipped stubs from cells.ndjson
+ * (so a later --resume --full-k can execute them), and writes gskills-early-stop.json.
+ */
+export function finalizeEarlyStopRecords(options: {
+  run: any;
+  skippedCells: readonly SkippedCellKey[];
+  out: string;
+  plannedTrials: number;
+  fullK: boolean;
+  countStopSubcodes?: (records: any[]) => Record<string, number>;
+}): { skipped_count: number; reportPath: string } {
+  const skippedSet = new Set(options.skippedCells.map((c) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial])));
+  if (skippedSet.size > 0) {
+    for (const rec of options.run.input.records) {
+      const k = JSON.stringify([rec.model, rec.arm, rec.task_id, rec.round ?? 1, rec.trial ?? 0]);
+      if (skippedSet.has(k)) {
+        rec.outcome_state = "skipped_math";
+        rec.cost_micros = 0;
+      }
+    }
+    if (options.countStopSubcodes) {
+      options.run.stop_subcodes = options.countStopSubcodes(options.run.input.records);
+    }
+    const journalPath = join(options.out, "cells.ndjson");
+    if (existsSync(journalPath)) {
+      const kept = readFileSync(journalPath, "utf8")
+        .split("\n")
+        .filter((line) => {
+          if (!line.trim()) return false;
+          try {
+            const e = JSON.parse(line);
+            const c = e?.cell;
+            if (!c) return true;
+            return !skippedSet.has(JSON.stringify([c.model, c.arm, c.task, c.round ?? 1, c.trial ?? 0]));
+          } catch {
+            return true;
+          }
+        });
+      replaceFile(journalPath, kept.length ? kept.join("\n") + "\n" : "");
+    }
+  }
+
+  const byCell = new Map<string, TrialOutcomeState[]>();
+  for (const rec of options.run.input.records) {
+    const key = [rec.model, rec.arm, rec.task_id, rec.round ?? 1].join("|");
+    const arr = byCell.get(key) ?? [];
+    if (isTrialOutcomeState(rec.outcome_state)) arr.push(rec.outcome_state);
+    byCell.set(key, arr);
+  }
+  const cells = Object.fromEntries(
+    [...byCell.entries()].map(([k, states]) => [k, evaluateEarlyStop(states, { plannedTrials: options.plannedTrials, fullK: options.fullK })]),
+  );
+  const reportPath = join(options.out, "gskills-early-stop.json");
+  mkdirSync(options.out, { recursive: true });
+  replaceFile(
+    reportPath,
+    JSON.stringify({ schema_version: 1, planned_trials: options.plannedTrials, full_k: options.fullK, skipped_count: skippedSet.size, cells }, null, 2) + "\n",
+  );
+  return { skipped_count: skippedSet.size, reportPath };
+}
+
+/**
+ * Full real-host execution combining gstack-evals' runOnHost with PR 2 integrations:
+ * arm-scoped keyword offering, public control-arm cache replay/persistence, sequential early-stop pass^k,
+ * and host-side evals/precheck.mjs grade execution.
+ */
+export async function runManagedRealHost(options: {
+  call: any;
+  report: any;
+  io: any;
+  env: Env;
+  makeRig: any;
+  builds: Record<string, ArmBuild>;
+  names: Record<string, ArmKind>;
+  skill: string;
+  controlCache: ControlCacheMode;
+  fullK: boolean;
+  stagedPack: StagedPublicEvalPack | null;
+}): Promise<number> {
+  const [
+    { REPO_ROOT },
+    { codeLines },
+    { readSkillFiles },
+    { treeSha256 },
+    { DEFAULT_OPTIONS },
+    { verdictTasks },
+    { finishCalibration, finishRun },
+    { adapterSha256, armTree, cellId, hostReadiness, readJournal, runOnHost, saveRecord, verifierSha256 },
+    { recipeHash },
+    { openLocalLedger, STAGE_STOP_SCOPE },
+    { journaledStop, settleLease },
+    { LedgerError },
+    { DEFAULT_MAX_TOOL_OUTPUT_BYTES },
+    { DEFAULT_OFFERING_TIMEOUT_MS, DEFAULT_OFFERING_TOP_K, DEFAULT_RESOLVER_MODE, loadLocalSkillIndex, normalizeSlug, serializeLocalSkillIndex },
+    { recoverRun },
+    { isReasonCode },
+    { outputCapsFor },
+    { version },
+    { dirTreeSha256, envValuesHash, sessionKey },
+    { countStopSubcodes },
+    { hostDriver },
+  ] = await Promise.all([
+    load("src/cli.ts", options.env),
+    load("src/skill-eval/contract/cli-io.ts", options.env),
+    load("src/skill-eval/lock/contract-lines.ts", options.env),
+    load("src/skill-eval/lock/lock.ts", options.env),
+    load("src/skill-eval/verdict/gates.ts", options.env),
+    load("src/skill-eval/verdict/grade.ts", options.env),
+    load("src/skill-eval/cli/run.ts", options.env),
+    load("src/skill-eval/cli/run-host.ts", options.env),
+    load("src/rig/recipe.ts", options.env),
+    load("src/runner/ledger/local.ts", options.env),
+    load("src/runner/ledger/ledger.ts", options.env),
+    load("src/runner/ledger/record.ts", options.env),
+    load("src/trial/artifacts.ts", options.env),
+    load("src/trial/offering.ts", options.env),
+    load("src/trial/proxy.ts", options.env),
+    load("src/errors/codes.ts", options.env),
+    load("src/skill-eval/cli/policy.ts", options.env),
+    load("src/skill-eval/cli/skill-eval.ts", options.env),
+    load("src/trial/cache.ts", options.env),
+    load("src/trial/stop-codes.ts", options.env),
+    load("src/adapters/host.ts", options.env),
+  ]);
+
+  const { call, report, io, env } = options;
+  const resume = call.resume;
+  const started = Date.now();
+  const ids = new Set(report.tasks.map((t: any) => t.id));
+  const tasks = verdictTasks(report.contract!).filter((t: any) => ids.has(t.id));
+  const notReady = hostReadiness(call, tasks, report.contract!.ext?.sidecar?.tasks ?? {});
+  if (notReady) {
+    io.err(codeLines(notReady.code, [notReady.message], notReady.fix));
+    return 2;
+  }
+
+  const resolvedMode = validateResolverMode(call.resolverMode ?? DEFAULT_RESOLVER_MODE);
+  if (!resolvedMode.ok) {
+    io.err(resolvedMode.code + " " + resolvedMode.message + "\n" + resolvedMode.code + " fix: " + resolvedMode.fix);
+    return 2;
+  }
+
+  const out = resume?.dir ?? call.out.path;
+  const runFile = join(out, "run.json");
+  let prior: any = null;
+  if (resume) {
+    if (!existsSync(runFile)) {
+      io.err("E_NOT_RESUMABLE " + out + " holds no run.json, so there is no real-host run to resume");
+      return 2;
+    }
+    prior = JSON.parse(readFileSync(runFile, "utf8"));
+    if (prior.recovery && !prior.ended) {
+      const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
+      const local = openLocalLedger(call.ledger);
+      const recovery = prior.recovery;
+      const { settled } = await recoverRun({
+        stopProxy: () => void spawnSync(bin, ["rm", "-f", recovery.proxy_container], { stdio: "ignore" }),
+        journal: recovery.journal,
+        ledger: local,
+        settle: (journaled: any) => settleLease(call.record.path, local, recovery.lease_id, undefined, journaledStop(local, recovery.lease_id, journaled)),
+      });
+      prior.ended = { exit_code: 2, reasons: [], committed: settled.spent_micros, ...(settled.unknown_micros ? { held: settled.unknown_micros } : {}) };
+    }
+  }
+
+  const committedBefore = prior ? prior.committed_before + (prior.ended?.committed ?? 0) : 0;
+  const runId = prior?.run_id ?? call.runId;
+  const verdictId = prior && !resume?.repair ? prior.verdict_id : call.runId;
+  const heldBefore = prior ? (prior.held_before ?? 0) + (prior.ended?.held ?? 0) : 0;
+  const cap = Math.max(0, call.spendCap! - committedBefore - heldBefore);
+  const nonce = randomUUID().slice(0, 8);
+  const outputCaps = Object.fromEntries(call.models.map((m: string) => [m, outputCapsFor(m, call)]));
+
+  let baseRig: any;
+  try {
+    baseRig = options.makeRig({ ...call, runId, out: { ...call.out, path: out } }, { env, skill: options.skill, nonce, cap });
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error);
+    const code = error instanceof LedgerError ? error.code : message.split(":")[0]!;
+    if (!isReasonCode(code)) throw error;
+    io.err(code + " " + (error instanceof LedgerError ? message : message.slice(code.length + 1).trim()));
+    return 2;
+  }
+
+  const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
+  const { rig, skippedCells } = wrapRigForEarlyStop(rigWithDriver, {
+    out,
+    plannedTrials: call.trials,
+    fullK: options.fullK,
+    stagedPack: options.stagedPack,
+    skill: options.skill,
+    parentEnv: env,
+  });
+
+  const record = {
+    schema_version: 1,
+    run_id: runId,
+    verdict_id: verdictId,
+    started_at: new Date(started).toISOString(),
+    committed_before: committedBefore,
+    ...(heldBefore ? { held_before: heldBefore } : {}),
+    repair: resume?.repair ?? null,
+    recovery: rig.recovery,
+  };
+  mkdirSync(out, { recursive: true });
+  writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
+
+  const pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
+  const tasksDir = dirname(resolve(call.tasks));
+  const keyBase = {
+    image_digest: rig.imageDigest,
+    recipe: recipeHash(),
+    host_version: pins[call.host] ?? null,
+    adapter_sha256: adapterSha256(call.host),
+    isolation: call.isolation,
+    verifier: verifierSha256(),
+  };
+  const artifacts = {
+    maxToolOutputBytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
+    ...(call.artifactMaxBytes != null ? { artifactMaxBytes: call.artifactMaxBytes } : {}),
+  };
+  const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
+  const offeringKeyByArm = new Map<string, Record<string, unknown>>();
+  if (offering) {
+    for (const [armName, cfg] of Object.entries(offering)) {
+      const loaded = loadLocalSkillIndex(cfg.index, cfg.forbiddenSlugs, cfg.arm);
+      offeringKeyByArm.set(armName, {
+        mode: cfg.mode,
+        arm: cfg.arm,
+        target_skill: cfg.targetSkill,
+        inject_prompt: true,
+        top_k: DEFAULT_OFFERING_TOP_K,
+        timeout_ms: DEFAULT_OFFERING_TIMEOUT_MS,
+        strict_embeddings: false,
+        forbidden_slugs: cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort(),
+        index_sha256: serializeLocalSkillIndex(loaded).sha256,
+        resolver_id: null,
+        embed_id: null,
+        allowed_index_arms: [],
+        sandbox_telemetry_rel_path: null,
+      });
+    }
+  }
+  const precheckSha = options.stagedPack && existsSync(options.stagedPack.precheckPath) ? sha256Hex(readFileSync(options.stagedPack.precheckPath)) : null;
+
+  const cacheCtx: ControlCacheContext = {
+    cacheDir: controlCacheDir(env),
+    mode: options.controlCache,
+    names: options.names,
+    builds: options.builds,
+    skill: options.skill,
+    policySha: call.policy.sha256,
+    usersimModel: call.usersimModel,
+    harnessVersion: call.host + "@" + (pins[call.host] ?? "unpinned"),
+    resolverMode: resolvedMode.mode,
+    outputCaps,
+    judgeModel: call.judgeModel,
+    precheckSha,
+  };
+
+  const existingReuse = resume ? readJournal(out) : new Map();
+  const sidecarPath = report.contract!.ext?.path ?? null;
+  const fixtureTree = dirTreeSha256(tasksDir, new Set(["tasks.lock.json", "tasks.ext.json"]));
+  const entries = report.contract!.ext?.sidecar?.tasks ?? {};
+  const hydrated = hydrateControlCacheReuse({
+    ctx: cacheCtx,
+    models: call.models,
+    tasks: report.tasks,
+    trials: call.trials,
+    existingReuse,
+    cellIdOf: cellId,
+    keyForCell: (model, armName, task) => {
+      const entry = entries[task.id];
+      const { judge: _r, ...agentEntry } = entry ?? {};
+      const caps = outputCaps[model];
+      const hasCaps = caps && (caps.max_output_tokens !== null || caps.session_output_cap !== null);
+      const armOfferingKey = offeringKeyByArm.get(armName);
+      return sessionKey({
+        ...keyBase,
+        arm_tree: armTree(rig, armName, model),
+        task,
+        sidecar_entry: entry ? agentEntry : null,
+        fixture_tree: fixtureTree,
+        model,
+        timeout_s: call.timeoutS,
+        env_values: envValuesHash(entry?.env ?? [], process.env),
+        policy: call.policy.sha256,
+        ...(hasCaps ? { output_caps: caps } : {}),
+        ...(resolvedMode.mode !== DEFAULT_RESOLVER_MODE ? { resolver_mode: resolvedMode.mode } : {}),
+        ...(armOfferingKey ? { offering: armOfferingKey } : {}),
+      });
+    },
+  });
+
+  let run: any;
+  let spend: any;
+  try {
+    run = await runOnHost(
+      {
+        host: call.host,
+        models: call.models,
+        trials: call.trials,
+        parallel: call.parallel,
+        timeoutS: call.timeoutS,
+        cap,
+        runId,
+        out,
+        tasksDir,
+        policy: call.policy,
+        arms: call.arms.arms,
+        skill: options.skill,
+        tasks: report.tasks,
+        verdict: tasks,
+        entries,
+        sidecar: sidecarPath,
+        nonce,
+        calibrateOnly: call.calibrate,
+        judgeModel: call.judgeModel,
+        usersimModel: call.usersimModel,
+        outputCaps,
+        resolverMode: resolvedMode.mode,
+        ...(offering ? { offering } : {}),
+        artifacts,
+        keyBase,
+        ...(hydrated.reuse.size ? { reuse: hydrated.reuse, repair: resume?.repair !== null } : {}),
+        ...(report.lock?.gate ? { gate: report.lock.gate } : {}),
+      },
+      rig,
+      (line: string) => io.err(line),
+    );
+  } finally {
+    spend = await baseRig.close(call.stage && run?.stopped ? { cap_stop: STAGE_STOP_SCOPE } : undefined);
+  }
+
+  if (run.stale.length) {
+    for (const s of run.stale) io.err(codeLines(s.code, [s.message], s.fix));
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: 2, reasons: ["E_CACHE_STALE"], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    return 2;
+  }
+  for (const f of run.calibrationFailures) io.err(codeLines(f.code, [f.message], f.fix));
+  if (call.calibrate) {
+    const exit = finishCalibration(run, run.calibrationFailures, { committed: committedBefore + spend.committed, unknown: spend.unknown, lease_id: spend.lease_id, cap: call.spendCap! }, out, io, false);
+    writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: run.calibrationFailures.map((f: any) => f.code), committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+    return exit;
+  }
+
+  if (options.stagedPack) {
+    await applyPublicPrecheckGrading({
+      records: run.input.records,
+      stagedPack: options.stagedPack,
+      skill: options.skill,
+      out,
+      parentEnv: env,
+      saveRecord,
+    });
+  }
+
+  finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
+  const freshJournal = [...readJournal(out).values()];
+  const persisted = persistControlCacheEntries({
+    ctx: cacheCtx,
+    journalEntries: freshJournal,
+    taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+  });
+  replaceFile(
+    join(out, "gskills-control-cache.json"),
+    JSON.stringify({ schema_version: 1, mode: options.controlCache.mode, hits: hydrated.hits, misses: hydrated.misses, writes: persisted.writes }, null, 2) + "\n",
+  );
+
+  const judged = tasks.some((t: any) => t.judge);
+  const base = call.arms.base ? call.arms.base.ref.repo + "@" + call.arms.base.ref.sha : null;
+  const context = {
+    verdict_id: verdictId,
+    harness_version: version(),
+    trials: call.trials,
+    effective: {
+      noise_floor: call.noiseFloor,
+      parallel: call.parallel,
+      timeout_s: call.timeoutS,
+      judge_model: judged ? call.judgeModel : null,
+      isolation: call.isolation,
+      policy_sha256: call.policy.sha256,
+      base,
+      skill: options.skill,
+      output_caps: outputCaps,
+      resolver_mode: resolvedMode.mode,
+      max_tool_output_bytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
+      artifact_max_bytes: call.artifactMaxBytes ?? null,
+    },
+    harness: {
+      host: call.host,
+      host_version: pins[call.host] ?? "unpinned",
+      gstack_evals_version: version(),
+      adapter_sha256: adapterSha256(call.host),
+      image_digest: rig.imageDigest,
+      base,
+    },
+    arm_trees: Object.fromEntries(call.arms.arms.flatMap((a: any) => (a.kind === "overlay" && a.dir ? [[a.name, treeSha256(readSkillFiles(a.dir))]] : []))),
+    lock: report.lock ? { tasks_sha256: report.lock.lock.tasks.sha256, ext_sha256: report.lock.lock.ext?.sha256 ?? null, commit: report.lock.commit, post_hoc: false } : null,
+    levels: null,
+    spend: {
+      ledger: call.ledger.path,
+      ledger_record: call.record.path,
+      committed: committedBefore + spend.committed,
+      reserved: 0,
+      unknown: spend.unknown,
+      cap: call.spendCap!,
+      line_item: call.item,
+      lease_id: spend.lease_id,
+      approval: null,
+      caps_history: [call.spendCap!],
+    },
+    adjudication: { blinded: true, judge_model: judged ? call.judgeModel : null },
+    resumed_from: prior ? prior.verdict_id : null,
+    wall_s: (Date.now() - started) / 1000,
+    rig: null,
+  };
+  const exit = finishRun(run, context, out, io, false, { ...DEFAULT_OPTIONS, margin_points: call.margin });
+  const verdict = JSON.parse(readFileSync(join(out, "verdict.json"), "utf8")) as { reasons?: string[] };
+  writeFileSync(runFile, JSON.stringify({ ...record, ended: { exit_code: exit, reasons: verdict.reasons ?? [], committed: spend.committed, ...(spend.held ? { held: spend.held } : {}) } }, null, 2) + "\n");
+  return exit;
+}

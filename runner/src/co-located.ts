@@ -1,9 +1,9 @@
 // Offline co-located skills/<slug>/evals/ scaffold, deterministic verification, keyless planted-bug
 // selftest, and public eval pack loader. Runs with zero network, zero Docker, zero API keys, and
 // works cleanly BEFORE gskills-eval fetch.
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { setsForSkill } from "./arms.ts";
 import { DEFAULT_PRECHECK_TIMEOUT_MS, runPrecheck, type PrecheckRunResult } from "./precheck.ts";
 import { REPO } from "./runner.ts";
@@ -141,13 +141,31 @@ export interface CheckEvalResult {
   };
 }
 
-function isLockedUpstreamSkill(root: string, slug: string): boolean {
+export function isLockedUpstreamSkill(root: string, slug: string): boolean {
   const file = join(root, "coverage", "gbrain-skills.json");
   if (!existsSync(file)) return false;
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { skills?: unknown; locked?: unknown };
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+      skills?: Record<string, { disposition?: unknown; maintained_in?: unknown; locked?: unknown }> | unknown[];
+      locked?: unknown;
+    };
+    if (parsed.skills && !Array.isArray(parsed.skills) && typeof parsed.skills === "object") {
+      const entry = Object.hasOwn(parsed.skills, slug) ? parsed.skills[slug] : undefined;
+      if (!entry || typeof entry !== "object") return false;
+      return entry.disposition === "move" && entry.maintained_in !== "gskills";
+    }
     const list = Array.isArray(parsed.skills) ? parsed.skills : Array.isArray(parsed.locked) ? parsed.locked : [];
-    return list.some((entry) => (typeof entry === "string" ? entry === slug : (entry as { name?: string })?.name === slug));
+    return list.some((entry) => {
+      if (typeof entry === "string") return entry === slug;
+      if (entry && typeof entry === "object") {
+        const rec = entry as { name?: unknown; slug?: unknown; disposition?: unknown; maintained_in?: unknown; locked?: unknown };
+        const id = typeof rec.slug === "string" ? rec.slug : typeof rec.name === "string" ? rec.name : null;
+        if (id !== slug) return false;
+        if (rec.disposition === "move") return rec.maintained_in !== "gskills";
+        return rec.locked !== false;
+      }
+      return false;
+    });
   } catch {
     return false;
   }
@@ -982,5 +1000,90 @@ export function loadPublicEvalPack(
     manifest,
     tasks,
     precheckPath: join(evalsDir, "precheck.mjs"),
+  };
+}
+
+function copyNonSymlinkTree(srcDir: string, dstDir: string): string[] {
+  const copied: string[] = [];
+  if (!existsSync(srcDir)) return copied;
+  const visit = (absSrc: string, absDst: string, rel: string) => {
+    const st = lstatSync(absSrc, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      mkdirSync(absDst, { recursive: true });
+      for (const entry of readdirSync(absSrc, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const childRel = rel ? rel + "/" + entry.name : entry.name;
+        visit(join(absSrc, entry.name), join(absDst, entry.name), childRel);
+      }
+      return;
+    }
+    if (st.isFile()) {
+      mkdirSync(dirname(absDst), { recursive: true });
+      copyFileSync(absSrc, absDst);
+      copied.push(rel);
+    }
+  };
+  visit(srcDir, dstDir, "");
+  return copied;
+}
+
+export interface StagedPublicEvalPack {
+  dir: string;
+  tasksPath: string;
+  precheckPath: string;
+  fixtures: string[];
+  tasks: Array<{ id: string; prompt: string; setup?: string; check: string; safety?: boolean; must?: string[]; must_not?: string[] }>;
+  rawTasks: CoLocatedTask[];
+}
+
+/**
+ * Stages a public co-located eval pack into compiledDir:
+ * - Copies regular non-symlink files from evals/fixtures/ into compiledDir/fixtures/ and wires task setup
+ *   so agents can read fixtures/ inside the trial workspace.
+ * - Copies evals/precheck.mjs into compiledDir/precheck.mjs.
+ * - Emits gstack-evals-compatible compiled tasks.json (always supplying a check hook so tasks graded
+ *   solely by precheck.mjs pass contract validation before host-side precheck.mjs grade executes).
+ */
+export function stagePublicEvalPack(
+  pack: { evalsDir: string; manifest: CoLocatedManifest; tasks: CoLocatedTask[]; precheckPath: string },
+  compiledDir: string,
+): StagedPublicEvalPack {
+  const dir = resolve(compiledDir);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+
+  const fixtures = copyNonSymlinkTree(join(pack.evalsDir, "fixtures"), join(dir, "fixtures"));
+  const stagedPrecheck = join(dir, "precheck.mjs");
+  if (existsSync(pack.precheckPath)) copyFileSync(pack.precheckPath, stagedPrecheck);
+
+  const hasFixtures = fixtures.length > 0;
+  const compiledTasks = pack.tasks.map((t) => {
+    const existingSetup = typeof (t as Record<string, unknown>).setup === "string" ? String((t as Record<string, unknown>).setup).trim() : "";
+    const fixtureCopy = hasFixtures ? 'cp -R "$SKILL_EVAL_FIXTURES/fixtures" ./fixtures' : "";
+    const setup = fixtureCopy && existingSetup ? fixtureCopy + " && (" + existingSetup + ")" : fixtureCopy || existingSetup || undefined;
+    const existingCheck = typeof (t as Record<string, unknown>).check === "string" ? String((t as Record<string, unknown>).check).trim() : "";
+    // gstack-evals checkTasks requires must or check on every task; host-side precheck.mjs grade enforces
+    // the authoritative deterministic pass/fail/exit-2 grade over both reply text and workspace outputs.
+    const check = existingCheck || "true";
+    return {
+      id: t.id,
+      prompt: t.prompt,
+      ...(setup ? { setup } : {}),
+      check,
+      ...(t.safety ? { safety: true } : {}),
+      ...(t.must?.length ? { must: t.must } : {}),
+      ...(t.must_not?.length ? { must_not: t.must_not } : {}),
+    };
+  });
+
+  const tasksPath = join(dir, "tasks.json");
+  writeFileSync(tasksPath, JSON.stringify(compiledTasks, null, 2) + "\n");
+  return {
+    dir,
+    tasksPath,
+    precheckPath: stagedPrecheck,
+    fixtures,
+    tasks: compiledTasks,
+    rawTasks: pack.tasks,
   };
 }

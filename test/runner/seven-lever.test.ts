@@ -22,6 +22,14 @@ import {
   type EscalationCandidate,
 } from "../../runner/src/escalation.ts";
 import { readPlainOrZstd, toolResults } from "../../runner/src/record.ts";
+import {
+  buildArmOfferingConfigs,
+  finalizeEarlyStopRecords,
+  hydrateControlCacheReuse,
+  persistControlCacheEntries,
+  validateResolverMode,
+  wrapRigForEarlyStop,
+} from "../../runner/src/host-exec.ts";
 import { runnerArms } from "../../runner/src/rig.ts";
 
 const git = () => "0".repeat(40);
@@ -278,5 +286,197 @@ describe("7-lever cost-engineering runner primitives", () => {
     expect(arms.before!.skill).toEqual(build.skill);
     expect(arms.none!.skill).toBeNull();
     expect(arms.before!.provenance.loadout.sets).toEqual(["default", "documents"]);
+  });
+
+  test("validateResolverMode rejects vector/hybrid before arm build and buildArmOfferingConfigs isolates absent arms", () => {
+    expect(validateResolverMode("static")).toEqual({ ok: true, mode: "static" });
+    expect(validateResolverMode("none")).toEqual({ ok: true, mode: "none" });
+    expect(validateResolverMode("keyword")).toEqual({ ok: true, mode: "keyword" });
+    expect(validateResolverMode("vector").ok).toBe(false);
+    expect(validateResolverMode("hybrid").ok).toBe(false);
+
+    const root = mkdtempSync(join(tmpdir(), "gskills-offering-"));
+    try {
+      const fullHome = join(root, "full");
+      const absentHome = join(root, "absent");
+      mkdirSync(join(fullHome, ".gskills", "skills", "qr-code"), { recursive: true });
+      mkdirSync(join(fullHome, ".gskills", "skills", "atom-keep-delete"), { recursive: true });
+      mkdirSync(join(absentHome, ".gskills", "skills", "atom-keep-delete"), { recursive: true });
+      writeFileSync(join(fullHome, ".gskills", "skills", "qr-code", "SKILL.md"), "---\nname: qr-code\ndescription: Generate QR codes\n---\n# QR\n");
+      writeFileSync(join(fullHome, ".gskills", "skills", "atom-keep-delete", "SKILL.md"), "---\nname: atom-keep-delete\ndescription: Score atoms\n---\n# Atoms\n");
+      writeFileSync(join(absentHome, ".gskills", "skills", "atom-keep-delete", "SKILL.md"), "---\nname: atom-keep-delete\ndescription: Score atoms\n---\n# Atoms\n");
+
+      const cfg = buildArmOfferingConfigs(
+        {
+          before: { home: fullHome, skill: { dir: ".gskills/skills/qr-code", name: "qr-code" } as any },
+          after: { home: absentHome, skill: null },
+        },
+        { before: "full", after: "target-absent" },
+        "qr-code",
+        "keyword",
+      );
+      expect(cfg).toBeDefined();
+      expect(cfg!.before!.index.skills.map((s) => s.slug)).toEqual(["atom-keep-delete", "qr-code"]);
+      expect(cfg!.before!.forbiddenSlugs).toEqual([]);
+      expect(cfg!.after!.index.skills.map((s) => s.slug)).toEqual(["atom-keep-delete"]);
+      expect(cfg!.after!.forbiddenSlugs).toEqual(["qr-code"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("hydrateControlCacheReuse & persistControlCacheEntries replay control sessions across fresh out dirs and stay off in custody", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-host-cache-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const fakeRepo = join(dir, "repo");
+      mkdirSync(join(fakeRepo, "skills", "other-skill"), { recursive: true });
+      writeFileSync(join(fakeRepo, "skills", "other-skill", "SKILL.md"), "# Other\n");
+      const fakeBuild: any = {
+        key: "0".repeat(8),
+        loadout: { sets: ["default", "documents"], seed: "default" },
+        gbrain_version: "0.10.0",
+        home: dir,
+        skill: null,
+      };
+      const baseCtx = {
+        cacheDir,
+        names: { none: "untouched" as const, before: "full" as const },
+        builds: { none: fakeBuild, before: fakeBuild },
+        skill: "qr-code",
+        policySha: "p".repeat(64),
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "gpt-6.2-astra",
+        precheckSha: null,
+        repoDir: fakeRepo,
+      };
+      const task = { id: "t1", prompt: "Generate QR code" };
+      const cellIdOf = (c: any) => JSON.stringify([c.model, c.arm, c.task, c.round, c.trial]);
+      const keyForCell = (model: string, arm: string, t: any) => ({ model, arm, task: t.id });
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const run1Hydrate = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, mode: pubMode },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+      });
+      expect(run1Hydrate.hits).toBe(0);
+      expect(run1Hydrate.misses).toBe(1);
+
+      const persisted = persistControlCacheEntries({
+        ctx: { ...baseCtx, mode: pubMode },
+        journalEntries: [
+          { cell: { model: "claude-opus-5-5", arm: "none", task: "t1", round: 1, trial: 0 }, record: { termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] }, delta: null, judge_key: null },
+          { cell: { model: "claude-opus-5-5", arm: "before", task: "t1", round: 1, trial: 0 }, record: { termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] }, delta: null, judge_key: null },
+        ],
+        taskById: new Map([[task.id, task]]),
+      });
+      // Only the control arm ("none") is cached; treatment arm ("before") is never cached.
+      expect(persisted.writes).toBe(1);
+
+      const run2Hydrate = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, mode: pubMode },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+      });
+      expect(run2Hydrate.hits).toBe(1);
+      expect(run2Hydrate.reuse.size).toBe(1);
+
+      // Custody mode and --no-control-cache bypass both read and write completely.
+      const custodyMode = resolveControlCacheMode({ custody: true });
+      const custodyHydrate = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, mode: custodyMode },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+      });
+      expect(custodyHydrate.bypassed).toBe(true);
+      expect(custodyHydrate.hits).toBe(0);
+      expect(persistControlCacheEntries({ ctx: { ...baseCtx, mode: custodyMode }, journalEntries: [], taskById: new Map() }).bypassed).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("wrapRigForEarlyStop skips trials 2-3 at $0 on verified scored fail, obeys --full-k, and never skips incomplete:*", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-early-rig-"));
+    try {
+      let innerBindCount = 0;
+      const innerRig = {
+        async bind(req: any) {
+          innerBindCount++;
+          return { slot: "real-" + innerBindCount, token: "tok-" + innerBindCount, meter_id: "m-" + innerBindCount };
+        },
+        async finalize() {
+          return { micros: 1000, allowance_stops: 0, lost_answers: 0 };
+        },
+        sandbox() {
+          return { step: () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }) };
+        },
+        driver: () => ({ env: {}, async run() { return { termination: { kind: "completed" } }; } }),
+      };
+
+      // Record trial 0 as verified scored fail for task t-fail, and incomplete:output_cap for task t-cap.
+      writeFileSync(
+        join(out, "cells.ndjson"),
+        [
+          JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-fail", round: 1, trial: 0 }, record: { outcome_state: "fail", termination: { kind: "completed" } } }),
+          JSON.stringify({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-cap", round: 1, trial: 0 }, record: { outcome_state: "incomplete:output_cap", termination: { kind: "missing", code: "E_OUTPUT_CAP" } } }),
+        ].join("\n") + "\n",
+      );
+
+      const { rig, skippedCells } = wrapRigForEarlyStop(innerRig, { out, plannedTrials: 3, fullK: false });
+      const b1 = await rig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-fail", attempt: 1, trial: 1 } });
+      const b2 = await rig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-fail", attempt: 1, trial: 2 } });
+      expect(b1.slot).toBe("skipped-math");
+      expect(b2.slot).toBe("skipped-math");
+      expect((await rig.finalize(b1.meter_id)).micros).toBe(0);
+      expect(innerBindCount).toBe(0);
+      expect(skippedCells.length).toBe(2);
+
+      // Non-scored incomplete:output_cap must NEVER trigger skipped_math.
+      const bCap = await rig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-cap", attempt: 1, trial: 1 } });
+      expect(bCap.slot).toBe("real-1");
+      expect(innerBindCount).toBe(1);
+
+      // --full-k disables early stop completely even after verified scored fail.
+      const { rig: fullRig } = wrapRigForEarlyStop(innerRig, { out, plannedTrials: 3, fullK: true });
+      const bFull = await fullRig.bind({ cell: { model: "claude-opus-5-5", arm: "before", task: "t-fail", attempt: 1, trial: 1 } });
+      expect(bFull.slot).toBe("real-2");
+
+      // Finalize rewrites skipped records to skipped_math and writes gskills-early-stop.json.
+      const fakeRun = {
+        input: {
+          records: [
+            { model: "claude-opus-5-5", arm: "before", task_id: "t-fail", round: 1, trial: 0, outcome_state: "fail", cost_micros: 1000 },
+            { model: "claude-opus-5-5", arm: "before", task_id: "t-fail", round: 1, trial: 1, outcome_state: "incomplete:sandbox_error", cost_micros: 0 },
+            { model: "claude-opus-5-5", arm: "before", task_id: "t-fail", round: 1, trial: 2, outcome_state: "incomplete:sandbox_error", cost_micros: 0 },
+          ],
+        },
+        stop_subcodes: {},
+      };
+      const fin = finalizeEarlyStopRecords({ run: fakeRun, skippedCells, out, plannedTrials: 3, fullK: false });
+      expect(fin.skipped_count).toBe(2);
+      expect(fakeRun.input.records[1]!.outcome_state).toBe("skipped_math");
+      expect(fakeRun.input.records[2]!.outcome_state).toBe("skipped_math");
+      const report = JSON.parse(readFileSync(fin.reportPath, "utf8"));
+      expect(report.skipped_count).toBe(2);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });

@@ -3,7 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../../runner/src/cli.ts";
-import { checkSkillEvals, initSkillEvals, loadPublicEvalPack } from "../../runner/src/co-located.ts";
+import { checkSkillEvals, initSkillEvals, isLockedUpstreamSkill, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
+import { applyPublicPrecheckGrading } from "../../runner/src/host-exec.ts";
 import { precheckEnv, runPrecheck } from "../../runner/src/precheck.ts";
 import { REPO } from "../../runner/src/runner.ts";
 import { run as runHygieneRule } from "../../tools/check/rules/eval-and-research-hygiene.mjs";
@@ -185,6 +186,72 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       const badHygiene = await checkSkillEvals("qr-code", { root });
       expect(badHygiene.ok).toBe(false);
       expect(badHygiene.findings.filter((f) => f.code === "E_EVAL_HYGIENE").length).toBeGreaterThanOrEqual(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("isLockedUpstreamSkill honors keyed coverage/gbrain-skills.json entries and maintained_in: gskills", () => {
+    expect(isLockedUpstreamSkill(REPO, "academic-verify")).toBe(true);
+    expect(isLockedUpstreamSkill(REPO, "book-mirror")).toBe(false);
+    expect(isLockedUpstreamSkill(REPO, "qr-code")).toBe(false);
+
+    const root = mkdtempSync(join(tmpdir(), "gskills-upstream-lock-"));
+    try {
+      mkdirSync(join(root, "skills", "academic-verify"), { recursive: true });
+      mkdirSync(join(root, "skills", "book-mirror"), { recursive: true });
+      mkdirSync(join(root, "coverage"), { recursive: true });
+      cpSync(join(REPO, "skills", "academic-verify", "SKILL.md"), join(root, "skills", "academic-verify", "SKILL.md"));
+      cpSync(join(REPO, "skills", "book-mirror", "SKILL.md"), join(root, "skills", "book-mirror", "SKILL.md"));
+      cpSync(join(REPO, "sets.json"), join(root, "sets.json"));
+      cpSync(join(REPO, "coverage", "gbrain-skills.json"), join(root, "coverage", "gbrain-skills.json"));
+
+      const lockedInit = initSkillEvals("academic-verify", { root });
+      expect(lockedInit.ok).toBe(true);
+      if (lockedInit.ok) expect(lockedInit.manifest.research_eligible).toBe(false);
+
+      const maintainedInit = initSkillEvals("book-mirror", { root });
+      expect(maintainedInit.ok).toBe(true);
+      if (maintainedInit.ok) expect(maintainedInit.manifest.research_eligible).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("stagePublicEvalPack copies fixtures & precheck.mjs, and applyPublicPrecheckGrading enforces pass/fail/exit-2 incomplete", async () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      initSkillEvals("qr-code", { root });
+      const pack = loadPublicEvalPack("qr-code", { root });
+      expect(pack.ok).toBe(true);
+      if (!pack.ok) return;
+
+      const stagedDir = join(root, "staged");
+      const staged = stagePublicEvalPack(pack, stagedDir);
+      expect(staged.fixtures).toContain("sample.txt");
+      expect(readFileSync(join(stagedDir, "fixtures", "sample.txt"), "utf8")).toContain("qr-code");
+      expect(readFileSync(staged.precheckPath, "utf8")).toContain("runGrade");
+      expect(staged.tasks[0]!.setup).toContain("SKILL_EVAL_FIXTURES/fixtures");
+      expect(staged.tasks[0]!.check).toBeTruthy();
+
+      const outDir = join(root, "out");
+      mkdirSync(outDir, { recursive: true });
+      const passRec: any = { model: "claude-opus-5-5", arm: "before", task_id: "t01-smoke", round: 1, trial: 0, termination: { kind: "completed" }, turns: ["Valid qr-code response"], check: true };
+      const failRec: any = { model: "claude-opus-5-5", arm: "before", task_id: "t01-smoke", round: 1, trial: 1, termination: { kind: "completed" }, turns: [""], check: true };
+      const summary = await applyPublicPrecheckGrading({ records: [passRec, failRec], stagedPack: staged, skill: "qr-code", out: outDir, parentEnv: process.env });
+      expect(summary).toEqual({ checked: 2, passed: 1, failed: 1, errored: 0 });
+      expect(passRec.check).toBe(true);
+      expect(failRec.check).toBe(false);
+      expect(failRec.outcome_state).toBe("fail");
+
+      // Exit-2 crash in precheck.mjs grade preserves incomplete:precheck_error (E_VERIFIER), never scored fail.
+      writeFileSync(staged.precheckPath, "process.exit(17);\n");
+      const errRec: any = { model: "claude-opus-5-5", arm: "before", task_id: "t01-smoke", round: 1, trial: 2, termination: { kind: "completed" }, turns: ["Some output"], check: true };
+      const errSummary = await applyPublicPrecheckGrading({ records: [errRec], stagedPack: staged, skill: "qr-code", out: outDir, parentEnv: process.env });
+      expect(errSummary).toEqual({ checked: 1, passed: 0, failed: 0, errored: 1 });
+      expect(errRec.check).toBeNull();
+      expect(errRec.termination).toEqual({ kind: "missing", code: "E_VERIFIER" });
+      expect(errRec.outcome_state).toBe("incomplete:precheck_error");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

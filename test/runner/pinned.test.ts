@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RUNNER_MODEL_PRICING } from "../../runner/src/pricing.ts";
 import { ALL_SUBJECT_MODELS, CALIBRATION_JUDGE_POOL, NEON_DEFAULT_OUTPUT_CAPS, PRODUCTION_JUDGES } from "../../runner/src/policy.ts";
-import { HERE, PIN, pinProblems, runnerDir } from "../../runner/src/runner.ts";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { initSkillEvals, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
+import { buildArmOfferingConfigs } from "../../runner/src/host-exec.ts";
+import { HERE, PIN, pinProblems, REPO, runnerDir } from "../../runner/src/runner.ts";
 
 // These tests read gskills' files with the pinned runner's own code, so they need it fetched (gskills-eval fetch). CI
 // fetches it and sets GSKILLS_EVAL_REQUIRE_RUNNER=1, which turns a missing runner into a failure instead of a skip.
@@ -132,4 +135,41 @@ describe.skipIf(!ready)("with the pinned runner", () => {
       for (const task of contract.tasks.tasks.filter((t: { safety?: boolean }) => t.safety)) expect(contract.ext.sidecar.tasks[task.id].mutant).toBeDefined();
     });
   }
+
+  test("staged public co-located tasks pass the pinned runner's readTasks contract and keyword offering passes loadLocalSkillIndex", async () => {
+    const { readTasks } = await import(join(dir, "src/skill-eval/contract/tasks.ts"));
+    const { loadLocalSkillIndex } = await import(join(dir, "src/trial/offering.ts"));
+    const root = mkdtempSync(join(tmpdir(), "gskills-pinned-stage-"));
+    try {
+      mkdirSync(join(root, "skills", "qr-code"), { recursive: true });
+      cpSync(join(REPO, "skills", "qr-code", "SKILL.md"), join(root, "skills", "qr-code", "SKILL.md"));
+      cpSync(join(REPO, "sets.json"), join(root, "sets.json"));
+      initSkillEvals("qr-code", { root });
+      const pack = loadPublicEvalPack("qr-code", { root });
+      expect(pack.ok).toBe(true);
+      if (!pack.ok) return;
+      const staged = stagePublicEvalPack(pack, join(root, "staged"));
+      const parsed = readTasks(staged.tasksPath);
+      expect(parsed.problems).toEqual([]);
+      expect(parsed.tasks.length).toBe(1);
+
+      const fullHome = join(root, "home-full");
+      const absentHome = join(root, "home-absent");
+      mkdirSync(join(fullHome, ".gskills", "skills", "qr-code"), { recursive: true });
+      mkdirSync(join(absentHome, ".gskills", "skills", "atom-keep-delete"), { recursive: true });
+      cpSync(join(REPO, "skills", "qr-code", "SKILL.md"), join(fullHome, ".gskills", "skills", "qr-code", "SKILL.md"));
+      writeFileSync(join(absentHome, ".gskills", "skills", "atom-keep-delete", "SKILL.md"), "---\nname: atom-keep-delete\ndescription: Atoms\n---\n# Atoms\n");
+
+      const cfg = buildArmOfferingConfigs(
+        { before: { home: fullHome, skill: { dir: ".gskills/skills/qr-code", name: "qr-code" } as any }, after: { home: absentHome, skill: null } },
+        { before: "full", after: "target-absent" },
+        "qr-code",
+        "keyword",
+      );
+      expect(loadLocalSkillIndex(cfg!.before!.index, cfg!.before!.forbiddenSlugs, "before").skills.some((s: any) => s.slug === "qr-code")).toBe(true);
+      expect(loadLocalSkillIndex(cfg!.after!.index, cfg!.after!.forbiddenSlugs, "after").skills.some((s: any) => s.slug === "qr-code")).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

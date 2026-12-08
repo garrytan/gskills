@@ -8,7 +8,9 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, sta
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ARM_KINDS, armImage, armMismatchProblems, build, hostImage, loadoutFor, type ArmBuild, type ArmKind, type Host } from "./arms.ts";
-import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack } from "./co-located.ts";
+import { checkSkillEvals, initSkillEvals, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "./co-located.ts";
+import { runManagedRealHost, validateResolverMode } from "./host-exec.ts";
+import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
 import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, resolveSubjectModels, validateJudgeAssignment } from "./policy.ts";
@@ -59,7 +61,7 @@ Arm options: --skill <name> --host claude|codex [--arms untouched,full,told,targ
 gskills that shares a name with one GBrain ships is measured from gskills' copy alone.
 7-lever options: --tier 1|2|all, --models <csv>, --full-k, --no-control-cache, --refresh-control, --require-keys.
 Upstream runner options forwarded directly: --stage <name>, --max-output-tokens <n>, --session-output-cap <n>,
---resolver-mode vector|keyword|hybrid|static|none, --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
+--resolver-mode static|keyword|none (vector/hybrid require an embedding provider), --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
 Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, unconditionally
 disables control caching, stops a call whose plan could send a model more sessions on a task than the file allows or whose
 --spend-cap is over the budget, prints codes and counts only, and removes the Docker objects the call made (runner/README.md).
@@ -264,6 +266,12 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   const runnerRest = [...normalized.rest];
+  const resolverCheck = validateResolverMode(flagValue(runnerRest, "--resolver-mode"));
+  if (!resolverCheck.ok) {
+    io.err(resolverCheck.code + " " + resolverCheck.message + "\n" + resolverCheck.code + " fix: " + resolverCheck.fix);
+    return { exit: 2 };
+  }
+  let stagedPack: StagedPublicEvalPack | null = null;
   if (flagValue(runnerRest, "--tasks") === undefined) {
     if (split.custody) {
       return { exit: usage("--custody requires explicit --tasks <path>; custody mode never reads public skills/<skill>/evals/") };
@@ -273,11 +281,22 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
       io.err(pack.code + " " + pack.message + "\n" + pack.code + " fix: " + pack.fix);
       return { exit: pack.exitCode };
     }
+    if (existsSync(pack.precheckPath)) {
+      const staticRes = await runPrecheck({
+        precheckPath: pack.precheckPath,
+        skill: split.arms.skill,
+        mode: "static",
+        skillDir: join(REPO, "skills", split.arms.skill),
+        parentEnv: env,
+      });
+      if (!staticRes.ok) {
+        io.err(staticRes.record.code + " " + staticRes.record.message + (staticRes.record.fix ? "\n" + staticRes.record.code + " fix: " + staticRes.record.fix : ""));
+        return { exit: staticRes.exitCode };
+      }
+    }
     const compiledDir = join(baseDir(env), "state", "co-located", split.arms.skill);
-    mkdirSync(compiledDir, { recursive: true });
-    const compiledTasks = join(compiledDir, "tasks.json");
-    replaceFile(compiledTasks, JSON.stringify(pack.tasks.map((t) => ({ id: t.id, prompt: t.prompt, ...(t.safety ? { safety: true } : {}), ...(t.must?.length ? { must: t.must } : {}), ...(t.must_not?.length ? { must_not: t.must_not } : {}) })), null, 2) + "\n");
-    runnerRest.push("--tasks", compiledTasks);
+    stagedPack = stagePublicEvalPack(pack, compiledDir);
+    runnerRest.push("--tasks", stagedPack.tasksPath);
   }
   const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall, effectiveLines }, { containerRunner }, { diskReadings, preflight }, { hostReadiness }] = await Promise.all([
     load("src/skill-eval/cli/flags.ts", env), load("src/skill-eval/cli/call.ts", env), load("src/trial/sandbox.ts", env), load("src/skill-eval/cli/preflight.ts", env), load("src/skill-eval/cli/run-host.ts", env),
@@ -328,7 +347,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   report.passed.push(...safety.passed);
   call.arms.arms = call.arms.arms.map((a: any) => (builds[a.name]!.skill && names[a.name] !== "untouched" ? a : { name: a.name, kind: "bare" }));
   replaceFile(join(baseDir(env), "state", "last-call.json"), JSON.stringify({ arms: names, builds: Object.fromEntries(Object.entries(builds).map(([n, b]) => [n, join(dirname(b.home), "arm.json")])) }, null, 2) + "\n");
-  return { call, report, builds, names, mode, split, tasks };
+  return { call, report, builds, names, mode, split, tasks, stagedPack };
 }
 
 function printStops(stops: { code: string; message: string; fix?: string }[]): void {
@@ -624,7 +643,26 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
-  const exit = await runOnRealHost(call, report, io, env, false, rig);
+  const needsManagedHost =
+    p.stagedPack !== null ||
+    call.resolverMode === "keyword" ||
+    (!split.custody && (split.controlCache.read || split.controlCache.write)) ||
+    (call.trials > 1 && !split.fullK);
+  const exit = needsManagedHost
+    ? await runManagedRealHost({
+        call,
+        report,
+        io,
+        env,
+        makeRig: rig,
+        builds,
+        names,
+        skill: split.arms.skill,
+        controlCache: split.controlCache,
+        fullK: split.fullK,
+        stagedPack: p.stagedPack,
+      })
+    : await runOnRealHost(call, report, io, env, false, rig);
   if (!unchanged()) return io.err("E_TASKS_CHANGED: " + tasksFile + ", its lock or its sidecar changed while the run read it; the record uses the copy saved when the call started (" + join(out, "gskills-tasks") + ")"), Math.max(exit, 2);
   if (call.calibrate) return io.out("RECORD: none (--calibrate runs no trial)"), exit;
   const record = await writeRecord(out, env);
