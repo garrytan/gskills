@@ -4,21 +4,15 @@ version: 1.0.0
 description: |
   Choose the storage tier for a file (git, database-only, or an S3-compatible
   bucket fetched on demand) and upload, fetch, link and cache-evict through one
-  script. Scoped to GBrain notes and attachments; not for general cloud-app
-  bucket administration, off-machine cold backups (use archive-data), or
-  rewriting git history (use git-history-scrub).
+  script.
 triggers:
-  - "brain storage tier"
-  - "storage tier for my brain"
-  - "notes repo too big"
-  - "gbrain db-only tier"
-  - "restore-only brain pages"
-  - "upload brain media to bucket"
-  - "evict brain storage cache"
-tools:
-  - exec
-  - read
-  - edit_page
+  - "storage tier"
+  - "s3 bucket"
+  - "large binaries"
+  - "git repo too big"
+  - "restore-only"
+  - "lazy fetch"
+  - "bucket upload"
 mutating: true
 writes_pages: true
 env:
@@ -62,69 +56,65 @@ credentials:
 
 # Brain storage: three tiers
 
-Not everything in a personal knowledge base belongs in git. Put editable notes in git, bulk machine-generated pages in GBrain's database-only tier, and large media binaries in a private S3-compatible bucket so the notes repository stays fast.
-
-## What it needs
-
-- Node.js 20.11+ and the intact skill layout (`<this skill's folder>/scripts/store.mjs` imports `lib/env.mjs` and `lib/storage.mjs`).
-- Linked GBrain via MCP (`edit_page`) or local `gbrain` CLI (`BRAIN_DIR="${BRAIN_DIR:-$(gbrain config get sync.repo_path)}"`). Note that `scripts/store.mjs` itself needs only Node and bucket environment variables (and `link` needs only `GSKILLS_MEDIA_BASE_URL` when configured).
-- **Size limit:** `store.mjs` buffers a single HTTP PUT/GET in memory and enforces a **256 MiB** single-file ceiling on `put` (avoid `get` on multi-GB objects uploaded by other clients). For multi-GB video/audio folders or cold backups, use `archive-data` (restic) or a multipart S3 CLI (`aws s3 cp`).
+Not everything in a personal knowledge base deserves the same home. Version control is right for pages people edit over time and wrong for a hundred thousand machine-written transcripts or a folder of video. Put each kind of file in the tier that suits it, and record where it went, so nothing is lost and the notes repository stays fast.
 
 ## The tiers
 
 | Tier | What lives there | In git? | On disk? | Get it back with |
 |---|---|---|---|---|
-| **Notes repository** | pages edited over time: people, companies, concepts, projects, decisions | yes | always | `gbrain get <slug>`, git history |
-| **Database only** | bulk machine-written pages: saved posts, transcripts, raw exports | no (declared in `gbrain.yml`) | as a cache | `gbrain export --restore-only` |
-| **Bucket** | large binaries (1 MB to 256 MiB via `store.mjs`): audio clips, PDFs, design files, image sets | never | fetched on demand | `node "<this skill's folder>/scripts/store.mjs" get <key> --sha256 <hash>` |
+| **Notes repository** | pages people or agents edit over time: people, companies, concepts, projects, decisions | yes | always | `gbrain get <slug>`, the file, git history |
+| **Database only** | bulk pages a script writes once: saved posts, article captures, transcripts, raw exports | no (ignored) | as a cache | `gbrain export --restore-only` |
+| **Bucket** | large binaries: recordings, video, big PDFs, design files, image sets | never | fetched when needed | `node skills/brain-storage/scripts/store.mjs get <key>` |
 
-Small images under ~1 MB that belong on a page sit in the repository under `attachments/<page-slug>/`; see `brain-image-embed`.
+Rules of thumb:
+- Would you want to see who changed it and when? Notes repository.
+- Will a script produce a thousand of these? Database only.
+- Over about 1 MB and needed only when processing it? Bucket.
+
+Small images that belong on a page (under about 1 MB) can sit in the repository next to the page; see `brain-image-embed`.
 
 ## Notes repository and database-only pages
 
-Declare database-only folders under `storage: db_only:` in `$BRAIN_DIR/gbrain.yml` (see GBrain's `docs/storage-tiering.md`). `gbrain sync` keeps them out of git via `.gitignore` while keeping the database copy authoritative; listing a folder only in `.gitignore` without `storage: db_only:` is not a storage tier and risks losing pages. Check counts and missing local files with `gbrain storage status` and `gbrain sources status`. Restore missing database-only files on a fresh clone with:
+Database-only folders are declared under `storage: db_only:` in the notes repository's `gbrain.yml` (see GBrain's `docs/storage-tiering.md`). `gbrain sync` then keeps them out of git through `.gitignore` and keeps the database copy as the real one; a folder that is only listed in `.gitignore`, without the declaration, is not a storage tier and its pages can go missing. `gbrain storage status` reports page counts and disk use per tier and lists database pages whose file is missing on disk. After a fresh clone or a wiped disk, `gbrain export --restore-only --repo "$BRAIN_DIR" --dir "$BRAIN_DIR"` writes the missing database-only files back (output goes to `--dir`, which defaults to `./export`; add `--source <id>` on a brain with several sources). `gbrain sources status` shows sync lag and failures per source.
 
-```bash
-BRAIN_DIR="${BRAIN_DIR:-$(gbrain config get sync.repo_path)}"
-[ -n "$BRAIN_DIR" ] && [ -d "$BRAIN_DIR" ] || { echo "BRAIN_DIR missing" >&2; exit 1; }
-gbrain export --restore-only --repo "$BRAIN_DIR" --dir "$BRAIN_DIR"
-```
-
-Add `--source <id>` on a multi-source brain. Before moving an existing folder out of git, show the folder, file count, and proposed `gbrain.yml` lines, confirm every page is in the database (`gbrain storage status`), and wait for explicit approval before running `gbrain git commit-push --untrack -m "<message>" -- <dir>`.
+When the repository gets slow (tens of thousands of files, slow `git status`), look for bulk folders that should move to database only. Moving a folder out of git is a change to the user's setup: show the folders, file counts and the `gbrain.yml` lines you would add, confirm every page in them is in the database (`gbrain storage status`), and wait for a yes. Untrack with `gbrain git commit-push --untrack -m "<message>" -- <dir>`, which keeps the files on disk.
 
 ## The bucket
 
-Works with any HTTPS S3-compatible storage service (Amazon S3, Cloudflare R2, Supabase Storage, or another private S3-compatible service; plain HTTP endpoints are refused except loopback). Set `GSKILLS_STORAGE_ENDPOINT`, `GSKILLS_STORAGE_BUCKET`, `GSKILLS_STORAGE_ACCESS_KEY_ID`, and `GSKILLS_STORAGE_SECRET_ACCESS_KEY` (plus optional `GSKILLS_STORAGE_REGION`, `GSKILLS_STORAGE_SESSION_TOKEN`, or `GSKILLS_STORAGE_VIRTUAL_HOST=1`). Keep the bucket private.
+Any storage service that speaks the S3 protocol works (Amazon S3, Cloudflare R2, Supabase Storage, MinIO and others). Set `GSKILLS_STORAGE_ENDPOINT`, `GSKILLS_STORAGE_BUCKET`, `GSKILLS_STORAGE_ACCESS_KEY_ID` and `GSKILLS_STORAGE_SECRET_ACCESS_KEY` (and `GSKILLS_STORAGE_REGION`, `GSKILLS_STORAGE_SESSION_TOKEN` or `GSKILLS_STORAGE_VIRTUAL_HOST=1` if your service needs them). Keep the bucket private.
 
 ```bash
-S="<this skill's folder>/scripts/store.mjs"
-node -e 'const c=require("crypto"),f=require("fs");console.log(c.createHash("sha256").update(f.readFileSync(process.argv[1])).digest("hex"))' ~/Downloads/board-call.m4a
-node "$S" put ~/Downloads/board-call.m4a recordings/2026/board-call.m4a      # refuses overwrite without --replace
-node "$S" get recordings/2026/board-call.m4a --sha256 <recorded-sha256>      # downloads to 0600 cache & verifies SHA-256
-node "$S" link recordings/2026/board-call.m4a --expires 3600                 # stable URL if GSKILLS_MEDIA_BASE_URL set, else signed URL
-node "$S" evict --max-mb 5000                                                # trim oldest cached downloads
+node skills/brain-storage/scripts/store.mjs put ~/Downloads/board-call.m4a recordings/2026/board-call.m4a   # refuses to replace an existing key without --replace
+node skills/brain-storage/scripts/store.mjs get recordings/2026/board-call.m4a     # downloads once, then serves the cached copy
+node skills/brain-storage/scripts/store.mjs link recordings/2026/board-call.m4a --expires 3600
+node skills/brain-storage/scripts/store.mjs evict --max-mb 5000                  # trim the cache, oldest first
 ```
 
-- **Keys:** forward-slash relative paths `<category>/<page-slug>/<file>` (backslashes refused; use the page's `storage_prefix` frontmatter if present).
-- **Output, Links & Exit codes:** `put` prints `{"ok": true, "key": "<key>"}` (never secrets). `link` validates HTTPS (or loopback `localhost`/`127.0.0.1`/`[::1]`) on `GSKILLS_MEDIA_BASE_URL` and `GSKILLS_STORAGE_ENDPOINT`, using `GSKILLS_MEDIA_BASE_URL` without requiring bucket credentials when set; otherwise it mints a signed URL (default `3600` s, max `604800` s) — hand signed links only to the user and never paste them into a page. Exit codes: `0` success (or `--help`), `1` object already exists (needs `--replace`), transfer failure, or `--sha256` mismatch, `2` usage error, bad key, non-HTTPS endpoint, or missing settings.
-- **Cache:** downloads go to `GSKILLS_STORAGE_CACHE` (default `~/.cache/gskills/storage`, dirs `0700`, files `0600`), namespaced by endpoint/bucket/region/key hash. Pass `--sha256 <hash>` to `get` to detect corruption or remote replacement automatically; `evict` deletes only the oldest files inside managed hash folders.
+- **Keys** are relative paths: `<category>/<page-slug>/<file>`. Use the page's `storage_prefix` frontmatter when it has one.
+- **Links.** `put` prints only the key. If you run a file proxy or CDN in front of the bucket that checks access, set `GSKILLS_MEDIA_BASE_URL` and `link` gives a stable link. Otherwise `link` gives a signed link that works for anyone holding it until it expires (one hour by default, at most 7 days): hand it only to the user, never paste it into a page, and make a fresh one when needed.
+- **Cache.** Downloads go to `GSKILLS_STORAGE_CACHE` (default `~/.cache/gskills/storage`). `evict` deletes the oldest downloads in the cache's own folders and leaves any other file there alone; so does `put`, which drops only the cache's own copies of the key it replaced. Delete a file when you are done processing it, or run `evict`.
 
 ## Record where it went
 
-Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI, or a provider you set up), each page you write or change can start a paid model call that reads the new text. `gbrain config set facts.extraction_enabled false` turns it off for the whole brain. Before the first save in a session, tell the user that and ask once; after a yes, save without asking again (a yes that starts a routine covers that routine's saves; if nobody is there to answer, don't save and report what you would have saved).
-
-Add the bucket key and SHA-256 hash to the referencing page's YAML frontmatter in place — via MCP `edit_page`, or on CLI-only hosts by editing `$BRAIN_DIR/<page>.md`, committing that file, and running `gbrain sync --no-pull --no-embed`:
+Every file moved to the bucket gets a line on the page that uses it:
 
 ```yaml
 storage_path: recordings/2026/board-call.m4a
-storage_sha256: <64-char sha256 hex of the original>
+storage_sha256: <hash of the original>
 ```
 
-For off-machine folder archives and verified backups, use `archive-data` (and `restore-data` to retrieve them), or follow [../_brain-filing-rules.md](../_brain-filing-rules.md) for `.redirect.yaml` pointers.
+For archives and backups, register a card on GBrain's storage shelf as its `storage-manifest` skill describes, so a later restore can find it.
 
 ## What it does on its own, and what it asks
 
-- **On its own:** recommend tiers for new files, fetch already-stored files (`get --sha256`), and trim the local cache (`evict`).
-- **Asks once, then keeps doing it:** uploading new files to the user's configured bucket (confirm the bucket on first use) and the first brain page write in a session.
-- **Asks first:** moving existing folders between tiers, overwriting (`--replace`) or deleting anything in the bucket, and making any object public.
-- **Never:** prints storage credentials, overwrites an existing key without approval, uses non-HTTPS remote endpoints, or pastes expiring signed links into pages.
+Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. `gbrain config set facts.extraction_enabled false` turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (`append_page`) instead of replacing it, unless this skill says otherwise.
+
+- **On its own:** choose the tier for new files, fetch files the user already stored, and clean the cache.
+- **Asks once, then keeps doing it:** uploading new files to the user's own bucket. Confirm the bucket the first time; after that, uploads to it are part of the user's setup.
+- **Asks first:** moving existing folders between tiers, replacing or deleting anything in the bucket, and making any object public.
+- **Never:** prints the storage credentials, or puts a long-lived signed link in a page that other people can read.
+
+## Hardening notes
+
+- **Added flags:** `scripts/store.mjs` supports `--sha256`, `--help`, and verified upload and download checks with atomic temp-file writes so interrupted transfers never leave partial objects or corrupted manifests.
+- **Credential and concurrency safety:** Keep storage credentials (`GSKILLS_STORAGE_ACCESS_KEY_ID`, `GSKILLS_STORAGE_SECRET_ACCESS_KEY`, optional `GSKILLS_STORAGE_SESSION_TOKEN`) strictly in environment variables (never in URLs, CLI args, or logs), handle SQLite or index contention cleanly without destructive rollback, and sync with `--no-pull --no-embed` when only metadata pointers changed.

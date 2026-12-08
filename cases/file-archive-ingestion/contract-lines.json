@@ -1,128 +1,128 @@
 [
   {
+    "id": "B:SKILL:0033",
+    "file": "SKILL.md",
+    "text": "Most people have years of their own writing, mail and documents sitting in folders they never open. This skill turns that pile into notes the agent can search: journals and letters become pages, mail becomes correspondent timelines, people and companies get linked, and a personal timeline fills in. Nothing valuable gets lost and everything becomes findable.",
+    "text_sha256": "4d375eaf5382ab387bdcc7aa6966298143464aa19dc76a3bb129ea9a46e435d8"
+  },
+  {
+    "id": "B:SKILL:0039",
+    "file": "SKILL.md",
+    "text": "What it does without asking, and where it stops",
+    "text_sha256": "c738db567fb7e8fd73f9486b96717fbff01452065c04fcf98c7e4bd538e4ee35"
+  },
+  {
+    "id": "B:SKILL:0041",
+    "file": "SKILL.md",
+    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (append_page) instead of replacing it, unless this skill says otherwise.",
+    "text_sha256": "1c79a38a9f7c6d79b6e74371b6228b2b3e6a50b4cac232c1f65e43169d9603e8"
+  },
+  {
     "id": "B:SKILL:0043",
     "file": "SKILL.md",
-    "text": "A big personal archive — ten years of Dropbox, a Google Takeout, an old laptop, a mailbox export — cannot be ingested in one session. Treat it as a resumable pipeline: crawl and hash locally first, get approval on scope and model spend, then work tier by tier from a private checkpoint manifest.",
-    "text_sha256": "cebea00b73576a502ed7315799cb7fbe26cfe086e431dda171cd5a64a5060315"
+    "text": "Does on its own: crawl, triage, extract text into $WORK, classify, and write or update pages in $BRAIN_DIR in batches, after the one ask above.",
+    "text_sha256": "ab655facd54271f9459078207780ece9707badbe60503b0d8206f687e03a4d34"
   },
   {
-    "id": "B:SKILL:0050",
+    "id": "B:SKILL:0044",
     "file": "SKILL.md",
-    "text": "Linked GBrain via MCP (search, get_page, put_page, edit_page) or local gbrain CLI (BRAIN_DIR=\"${BRAIN_DIR:-$(gbrain config get sync.repo_path)}\"). Note that brain-modes.json currently marks GBrain required in the pack; Stages 1–3 run locally without GBrain, and if no brain write path is available, Stage 6 writes local Markdown drafts to $WORK/drafts/ instead.",
-    "text_sha256": "68a7a410233f33c214d220542ae22df4d3655b6dffc25c39dbc85e0e15525461"
+    "text": "Asks first: before sending any file text to a hosted model for classification (say which provider and roughly how many files; offer a local model if the user has one), before installing system packages, before downloading from a cloud account into a new location, before deleting or moving any original file (it never needs to), and before a run whose model calls would cost more than the user has said is fine. State the estimate (files times rough tokens per file) when asking.",
+    "text_sha256": "dd64cc7317b034f29d64fa36596dbe18862becdff9ff8a6872aab5d23ec3e84e"
   },
   {
-    "id": "B:SKILL:0051",
+    "id": "B:SKILL:0045",
     "file": "SKILL.md",
-    "text": "Private scratch workspace ($WORK): the crawler creates a new --out directory with mode 0700, refuses overlapping or symlinked --out paths, and writes manifest.json atomically with mode 0600. Keep $WORK outside both the source archive and $BRAIN_DIR.",
-    "text_sha256": "c8145dd8f84f662d07e66c8ebc74e683e0fe8f63e3302e07567c88847a28feba"
+    "text": "Never: uploads the archive anywhere, sends any of it to another person, or reads files outside the folder the user named.",
+    "text_sha256": "43b34fc9b7905918a3bfb478560977f740d3a78a3419ab2503ed640d755367c4"
   },
   {
-    "id": "B:SKILL:0052",
+    "id": "B:SKILL:0069",
     "file": "SKILL.md",
-    "text": "Optional format preflight (Stage 3): check available local tools before starting (command -v python3 tesseract plus any installed local PDF text extractor or local PST converter).",
-    "text_sha256": "289ce6e82970f8c86a354e449fb1c59dd99ccde3f9bb6b965362e083194852d9"
+    "text": "It writes $WORK/manifest.json with every file's path, kind, size, date and tier, plus a SHA-256 for files worth reading that are under 50 MB (--max-mb), down to 10 folder levels (--max-depth), skips version-control folders and symlinks, marks exact duplicates, and prints counts only. Running it again keeps each unchanged file's progress, so a crash or a new session resumes where it stopped.",
+    "text_sha256": "f74587f7473c2c594f963f927c0faa11e8f862bebb525deec4004964de604108"
   },
   {
-    "id": "B:SKILL:0063",
+    "id": "B:SKILL:0076",
     "file": "SKILL.md",
-    "text": "Before touching anything, confirm with the user:",
-    "text_sha256": "e255028af5e43d84bdb2245833f8ea3702c8c5fd2d7d6f65e63a22e9d89d1a0a"
+    "text": "| 4 | system files, caches, duplicates, large video and audio | skip; media goes to its own skill |",
+    "text_sha256": "80d43cc77ecc17bf7813c823104727b2880006e615caeae26365c7cda34b22a2"
   },
   {
-    "id": "B:SKILL:0064",
+    "id": "B:SKILL:0080",
     "file": "SKILL.md",
-    "text": "Archive source path(s) and label (never pass a symlink as root; pass the real directory).",
-    "text_sha256": "5b6a80972b1231362b667358179144a4ec96e556515824bfaf5fc475eb94076a"
+    "text": "| Format | Tool | Notes |",
+    "text_sha256": "3e1b7dd5ff7aecc50644af48f15b17534a1176e5b2ebafe088e0b92cf6321885"
   },
   {
-    "id": "B:SKILL:0065",
+    "id": "B:SKILL:0086",
     "file": "SKILL.md",
-    "text": "Which folders or categories are private/skip (tax, medical, passwords, legal privileged) — pass each excluded root-relative folder via --exclude <relpath> so excluded subtrees are pruned before listing or hashing.",
-    "text_sha256": "316953eebcb96f544357e2c86bffab5f6bcabf60c8dc8b5348cfb273d5f310fc"
+    "text": "| .xls .xlsx .numbers | libreoffice to CSV | headers and the first rows only |",
+    "text_sha256": "caa7afeed77de1e748af9104e4305e6e584ecd702cd5c92e921c92f11ffdd94f"
   },
   {
-    "id": "B:SKILL:0066",
+    "id": "B:SKILL:0094",
     "file": "SKILL.md",
-    "text": "Default visibility (private for personal/correspondence files, never world without explicit approval).",
-    "text_sha256": "eda6bb71edae68d1a908529ae360b762d19d83b1c5ef1cab7ca4b92a91c51be6"
+    "text": "Ask the model, for each extracted file (path, date, the first 2,000 characters):",
+    "text_sha256": "585075f68651720dd959f99f236abe5d01fe17dcb8073793b4818d450af5c7f1"
   },
   {
-    "id": "B:SKILL:0082",
+    "id": "B:SKILL:0126",
     "file": "SKILL.md",
-    "text": "Manifest status lifecycle: pending -> extracted -> classified -> written (plus skip, error with --error \"<reason>\", and unpack_needed for nested .zip/.tar archives). Always update each item's status via mark at the end of each stage so next --status <stage> resumes cleanly.",
-    "text_sha256": "8cb7e88829e762e5ded399837b907059847540ac090709425f89316b74f7c2f1"
+    "text": "<Title>",
+    "text_sha256": "dbb46fdb0ed5232d4560b14702b896fa420a7ff6d439bafc35ae0b1b405b6d38"
   },
   {
-    "id": "B:SKILL:0090",
+    "id": "B:SKILL:0128",
     "file": "SKILL.md",
-    "text": "Crawler behavior: deterministic path sort, SHA-256 deduplication up to --max-mb (default 50 MB; preserves already-ingested hash dedup across re-crawls), skips symlinks and .git/node_modules/MACOSX, retires entries replaced by symlinks or exclusions.",
-    "text_sha256": "45ea417822eded6e0ccee072a9a85e6e6663230011c87ad9aa4736a2c0caefdf"
+    "text": "Context",
+    "text_sha256": "a6e600a10fede40f648be37a700467776215ed2da3c271e9d02fa2987190a0a0"
   },
   {
-    "id": "B:SKILL:0098",
+    "id": "B:SKILL:0131",
     "file": "SKILL.md",
-    "text": "| 4 — Skip by default | OS metadata, binaries, raw media, source code (unless user opts in) | Skip |",
-    "text_sha256": "c009f50a1dff1517c121f96388ac6edc03f5f4cee99fc4fd7b02615428bafd1b"
+    "text": "Content",
+    "text_sha256": "47bd29075f8b8019f0beec6d86beda7c9bf67aaf05053dcbe0b3bcb63968517f"
   },
   {
-    "id": "B:SKILL:0102",
+    "id": "B:SKILL:0134",
     "file": "SKILL.md",
-    "text": "Write extracted plain text under $WORK/extracted/<id>.txt (0600), using sha256 when present or sha256(relpath).slice(0, 16) for files above --max-mb that have no file hash. Mark each item extracted (or skip/error with --error) as you go:",
-    "text_sha256": "cb5da5fd500ec4e4ba9ffe504fc93a6f1c3bfff2853d5224b5712818214ff298"
-  },
-  {
-    "id": "B:SKILL:0106",
-    "file": "SKILL.md",
-    "text": ".pdf: use an installed local PDF text extractor (or pdf-ingest / local tesseract OCR for scanned PDFs after approval).",
-    "text_sha256": "8cbfdff1ec225e81363434920db5f1cda171119fc5f094731eebdae36d91590c"
-  },
-  {
-    "id": "B:SKILL:0107",
-    "file": "SKILL.md",
-    "text": "Standalone .eml: parse single messages directly with Python email.message_from_binary_file (do not pass .eml to mailbox.mbox).",
-    "text_sha256": "a8900cab93bd7208f24382df294b16bed38045b64407f9bb1aaa19e68d2aa8c2"
-  },
-  {
-    "id": "B:SKILL:0108",
-    "file": "SKILL.md",
-    "text": "Multi-message mailboxes (.mbox / .pst): convert .pst with an installed local PST converter if available, then stream .mbox message by message with Python mailbox.mbox (never load whole multi-GB mailboxes into memory). Checkpoint per mailbox path in $WORK/mbox-progress.json (0600):",
-    "text_sha256": "266b585c2f69cd75558638711ab39390896ee20d0833338d188fe5de3fe84965"
-  },
-  {
-    "id": "B:SKILL:0123",
-    "file": "SKILL.md",
-    "text": "Unsupported legacy / proprietary binaries (.pages, .key, .numbers, legacy .doc/.ppt/.xls, .msg, non-OCR images): if no approved local converter is installed, mark skip with --error \"no local extractor\" and report the skipped counts to the user rather than improvising broken XML parsing.",
-    "text_sha256": "0a17a4b21cd229dc6bbb9cc976293c46419c6c748a8f357bbe56e336d09b25d7"
-  },
-  {
-    "id": "B:SKILL:0127",
-    "file": "SKILL.md",
-    "text": "Before sending any extracted excerpt to an external LLM for classification, run a local secret screen over $WORK/extracted/, write hits to $WORK/quarantine.json (0600), mark those manifest entries skip --error \"quarantined secret\", and do not proceed while unquarantined hits remain:",
-    "text_sha256": "a3e64c20a0fdb9d94ba6bb9850176274db434398b21615d7c6a120582a2f7fbd"
-  },
-  {
-    "id": "B:SKILL:0137",
-    "file": "SKILL.md",
-    "text": "Present the Tier 1–3 file counts, skipped/quarantined counts, total extracted characters, model provider/tier, and rough cost estimate, and wait for explicit approval before running any paid LLM classification or writing pages. Classify in small resumable batches (next --tier 1 --status extracted --limit 20), marking each classified and routing personal/sensitive files to journal/ or personal/ with visibility: private.",
-    "text_sha256": "54648b24c69a87570cd168f31e4550d81edb488adf690c564f36a4d68f22cba6"
+    "text": "People and places",
+    "text_sha256": "80ed1918e4d1680a613e514a759ad5a92bad7f0765c6a780937087d62a533a08"
   },
   {
     "id": "B:SKILL:0141",
     "file": "SKILL.md",
-    "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default when a chat-model key is configured (gbrain config set facts.extraction_enabled false disables it). Tell the user and ask once before the first save in a session (standing consent covers approved batches).",
-    "text_sha256": "8eb3f4be1accf7467a914c1c20011c14821b7bbcd658c96f6e520cb43ca69282"
+    "text": "Mail, <period>",
+    "text_sha256": "5513b9de0af9c6760e400ede43f6c402e6974d6d7ffd339fbde6226f72a58319"
   },
   {
-    "id": "B:SKILL:0144",
+    "id": "B:SKILL:0143",
     "file": "SKILL.md",
-    "text": "Local GBrain CLI host: write under $BRAIN_DIR/<target-slug>.md, commit only the newly written/updated note files (never $WORK), run gbrain sync --no-pull --no-embed, verify with gbrain get <slug>, and mark written --page <slug>.",
-    "text_sha256": "d8d0996a7ab495d284ad0784b3ef794fbf5315d8826c87a9d899a451e75fb586"
+    "text": "Top correspondents",
+    "text_sha256": "73f13f11cfe93f1aa2b57a2a3eaaf019fc7e2bc474f6654266d3ff83a9f03a97"
   },
   {
-    "id": "B:SKILL:0145",
+    "id": "B:SKILL:0146",
     "file": "SKILL.md",
-    "text": "No GBrain (local drafts fallback): write structured Markdown drafts under $WORK/drafts/<target-slug>.md (0600), mark written --page drafts/<target-slug>, and report the draft folder path.",
-    "text_sha256": "b5d3a6e46f03f12889423e931dc656151cee503f73e8c080e8529f7b6191fc9e"
+    "text": "Key threads",
+    "text_sha256": "8017d4c3a1fc408ed5ba0d0d3ef959fd618a74be8ecd4d9b283afdece44789c6"
+  },
+  {
+    "id": "B:SKILL:0147",
+    "file": "SKILL.md",
+    "text": "<subject>",
+    "text_sha256": "bff99b1622f3c68021b1a7d5fd5b75b90d033eca25413b3dc67a705571519390"
+  },
+  {
+    "id": "B:SKILL:0151",
+    "file": "SKILL.md",
+    "text": "Update a page when it already exists; never make a second page for the same file. Commit every 10 to 20 pages, not per file. Set each file's manifest status to written with its page.",
+    "text_sha256": "2f75973881ca04cc36b8bb090b7e679e2013feadbc665e6c0f15482d1c391084"
+  },
+  {
+    "id": "B:SKILL:0174",
+    "file": "SKILL.md",
+    "text": "Safety and bounds: Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.",
+    "text_sha256": "8f53f76c47b94f02d50b300144f98a280811b5c24617d57f91623422baf89fe7"
   }
 ]

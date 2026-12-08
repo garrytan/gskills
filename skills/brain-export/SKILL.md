@@ -3,109 +3,55 @@ name: brain-export
 version: 1.0.0
 description: |
   Zip a folder or selection of pages with the folder structure kept, after a
-  privacy check when it is meant for someone else; read-only. Not for
-  off-machine cold storage or freeing disk space (use archive-data), one
-  combined PDF or Word handoff of a research folder (use compendium-export),
-  single-page PDFs (use brain-pdf), or arbitrary non-notes downloads.
+  privacy check when it is meant for someone else; read-only.
 triggers:
   - "zip my notes"
-  - "zip archive of my notes"
+  - "zip archive of"
   - "markdown files as a zip"
-  - "export a brain folder as zip"
-  - "export these notes as a zip"
-tools:
-  - exec
-  - read
-  - search
+  - "export a folder as zip"
+  - "download the folder"
 mutating: false
 writes_pages: false
-env:
-  - BRAIN_DIR
 proactive: on-request
 audience: owner
+env:
+  - BRAIN_DIR
 ---
 
 # Brain export: a folder of notes as a zip
 
-Build a clean `.zip` of a folder or selection of notes with relative folder structure preserved, without modifying any notes. (Use `archive-data` for off-machine backup/space-freeing, `compendium-export` for one compiled PDF/DOCX handoff, and `brain-pdf` for a single page PDF.)
-
-## What it needs
-
-- `zip`, `unzip`, and Node.js 20.11+ with the intact skill layout (`<this skill's folder>/scripts/export-check.mjs` imports `lib/env.mjs` and `lib/privacy-check.mjs`; if invoking it prints `MODULE_NOT_FOUND`, link the skill from the repository root rather than copying the folder alone). If `zip` or `unzip` is missing, ask before installing; never swap in an archiver that follows symlinks or packs dotfiles.
-- GBrain linked (`brain_mode: required` in this install; used to resolve `BRAIN_DIR` and for optional database-only export). Always resolve `BRAIN_DIR` explicitly and fail closed if empty or missing:
-
-```bash
-BRAIN_DIR="${BRAIN_DIR:-$(gbrain config get sync.repo_path)}"
-[ -n "$BRAIN_DIR" ] && [ -d "$BRAIN_DIR" ] || { echo "BRAIN_DIR is unset or not a directory" >&2; exit 1; }
-```
+Sometimes the user wants the files themselves: a research folder to hand to a collaborator, a project's notes to open in another tool, a backup of one area. This skill builds the zip and delivers it. It never changes the notes.
 
 ## Steps
 
-1. **Pin down scope, delivery audience, and private marked staging folder.**
-   - Identify the exact relative paths inside `$BRAIN_DIR`: a folder (`research/solar/`), named pages, or paths from `gbrain search` / `find`. Confirm the list when large or ambiguous.
-   - **Verify who can read the destination:** owner-only mode applies **only** when delivering in a private 1:1 conversation or owner-only local path. Any group channel, shared folder, or external recipient requires strict privacy review (`--strict`) and explicit approval naming everyone with access.
-   - Create a fresh `0700` marked staging folder and record the printed `STAGE` path for every later shell call:
+1. **Pin down what to export.** A folder (`research/solar/`), named pages, or everything matching a search (`gbrain search` or `find` with a pattern). Confirm the list when it is large or ambiguous ("the project notes" could be one folder or five).
+2. **Check for private material** when the zip is meant for someone else: scan the selection for pages marked private in frontmatter, personal folders (`personal/`, journals, health, money), contact details, and mail or chat excerpts. List what you found and ask whether to leave it out. Exporting for the user's own use needs no check.
+3. **Build the archive** from the notes root so paths inside it start at the folder, not at `/`:
 
 ```bash
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/brain-export.XXXXXX")" && chmod 700 "$STAGE" && touch "$STAGE/.brain-export-stage" && mkdir -p "$STAGE/tree" && echo "STAGE=$STAGE"
+out="$(mktemp -d)/<descriptive-name>.zip"
+cd "$BRAIN_DIR" && zip -r -q -y "$out" research/solar/ people/jordan-lee.md -x "*/.*"
+unzip -l "$out"
 ```
 
-2. **Snapshot regular files into `$STAGE/tree` and run `export-check.mjs` on that frozen snapshot** (run this step for **every** export so the symlink-free regular-file list and `referenced_attachments` are always generated and live edits during review cannot alter zipped bytes; omit `--strict` only for verified owner-only 1:1 delivery):
-
-```bash
-STAGE="<recorded STAGE>"
-BRAIN_DIR="${BRAIN_DIR:-$(gbrain config get sync.repo_path)}"
-[ -n "$BRAIN_DIR" ] && [ -d "$BRAIN_DIR" ] || { echo "BRAIN_DIR missing" >&2; exit 1; }
-C="<this skill's folder>/scripts/export-check.mjs"
-# Enumerate regular files safely (no symlinks, no dotfiles), then copy the exact bytes into $STAGE/tree
-node "$C" --root "$BRAIN_DIR" research/solar/ people/jordan-lee.md > "$STAGE/preflight.json"
-node -e 'const fs=require("fs"),p=require("path"),d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),src=process.argv[2],dst=process.argv[3]; for(const f of d.files){const to=p.join(dst,f); fs.mkdirSync(p.dirname(to),{recursive:true}); fs.copyFileSync(p.join(src,f),to);}' "$STAGE/preflight.json" "$BRAIN_DIR" "$STAGE/tree"
-# After user approves any listed referenced_attachments, copy only those approved attachment files into $STAGE/tree as well and append them to $STAGE/approved-files.txt
-# Scan the frozen staged tree (use --strict for any shared/external delivery; omit --strict only for verified owner-only 1:1)
-node "$C" --root "$STAGE/tree" --strict . > "$STAGE/scan.json"
-```
-
-   `export-check.mjs --strict` exits `0` when clean, `1` when `needs_review` is true, and `2` on invalid args or traversal. Review `$STAGE/scan.json`:
-   - `private_markers`: pages with non-public `visibility:` (anything other than `world`/`public`), non-public `sensitivity:`, `audience: owner`, or `readable_by:` restrictions (including block-scalar YAML and `book-mirror` / `book-mirror-synthesis`) — exclude unless explicitly approved.
-   - `malformed_frontmatter`: pages whose YAML frontmatter could not be parsed cleanly — inspect manually before including.
-   - `personal_paths`: files under any `personal/`, `journal/`, `journals/`, `health/`, `finance/`, `money/`, or `private/` segment — exclude unless approved.
-   - `privacy_findings`: secrets, private keys, emails, phone numbers, and personal home paths from `lib/privacy-check.mjs` (never prints matched secret text) — redact or exclude.
-   - `binary_files`: non-text files carrying no frontmatter — confirm manually.
-   - `skipped_symlinks`: nested symlinks skipped by the scanner — never pack into the zip.
-   - `referenced_attachments`: local `attachments/` files linked from selected pages — offer to include them so exported pages keep their images.
-   - `remote_images`: external/bucket image URLs, full-size companion links, and `bucket-key:` references (`brain-image-embed`) — note that remote/bucket media is not bundled inside the `.zip`.
-   For shared/external delivery, list all findings and ask the user what to omit; write the final approved regular-file list (one relative path per line, strictly a subset of `$STAGE/scan.json`'s `files`) to `$STAGE/approved-files.txt` (for verified owner-only 1:1 exports, copy `files` plus any wanted `referenced_attachments` from `preflight.json`).
-3. **Build and verify the zip strictly from `$STAGE/tree` and `$STAGE/approved-files.txt`** (never re-walk live `$BRAIN_DIR` with `zip -r`):
-
-```bash
-STAGE="<recorded STAGE>"
-command -v zip >/dev/null && command -v unzip >/dev/null || { echo "zip and unzip are required" >&2; exit 1; }
-OUT="$STAGE/<descriptive-name>-$(date +%Y-%m).zip"
-(cd "$STAGE/tree" && zip -q "$OUT" -@ < "$STAGE/approved-files.txt")
-unzip -l "$OUT"
-```
-
-   Confirm the `unzip -l` listing matches `$STAGE/approved-files.txt` entry for entry with relative paths only (no leading `/` and no dotfiles).
-4. **Deliver and clean up** (re-bind `STAGE`, verify prefix and marker before removing):
-   - Harnesses with file attachments: deliver `$OUT` to the approved private conversation/destination with a one-line summary (folders, file count, any unbundled `remote_images`), then clean up:
-
-```bash
-STAGE="<recorded STAGE>"
-case "$STAGE" in */brain-export.*) [ -f "$STAGE/.brain-export-stage" ] && rm -rf "$STAGE" ;; esac
-```
-
-   - Terminal/headless harnesses: move `$OUT` to a user-confirmed local path, print its absolute path and summary, then run the verified cleanup above.
-   - Sending to anyone other than the user (mail, chat, shared channel, upload) requires an explicit yes naming the recipients or channel audience.
+   Name the file for its contents and date (`solar-research-2026-01.zip`). A fresh temporary folder means no old zip gets appended to; `-y` stores symlinks as links instead of following them out of the notes, and hidden files are left out. Read the full listing before delivering a zip meant for someone else, and check it holds exactly the reviewed selection. If `zip` is missing, ask before installing it; don't swap in another archiver, because the others follow symlinks and include hidden files.
+4. **Deliver** it to the user in the current conversation, with a one-line caption saying what is inside (folders, page count). Sending it to anyone other than the user, by mail, chat or upload, waits for the user's explicit yes naming the recipient.
 
 ## Alternatives
 
-- **Database-only pages:** Run `gbrain sources status` to find `<id>`, export into `$STAGE/tree` (`gbrain export --dir "$STAGE/tree" --source <id> --slug-prefix <prefix>`), scan with `export-check.mjs --root "$STAGE/tree" --strict .`, zip from the approved list, and run the verified cleanup.
-- **Combined research handoff (PDF/DOCX):** use `compendium-export`.
-- **Single page PDF:** use `brain-pdf`.
-- **Password-protected HTML:** use GBrain's `publish` skill (create and send separately; never put the password in the same message as the file).
+- `gbrain export --dir <out> --source <id> --slug-prefix <prefix>` writes pages out of the database as Markdown, which helps when a folder is partly database-only. Name the source, check the output folder holds only what was asked for, and zip it the same way.
+- One page as a PDF: the `brain-pdf` skill.
+- A password-protected HTML file: GBrain's `publish` skill. Creating the file and sending it are separate steps, and the password never goes in the same message as the file.
 
 ## Avoid
 
-- Running `cd "$BRAIN_DIR"` without verifying `$BRAIN_DIR` is non-empty and exists.
-- Zipping directly from live `$BRAIN_DIR` after review or running `zip -r` instead of zipping the reviewed frozen `$STAGE/tree` list.
-- Absolute paths inside the archive, tarballs when a zip was asked for, or `rm -rf` on an unmarked directory.
+- Zipping the whole notes repository when a subset was asked for.
+- Absolute paths inside the archive.
+- A tarball when the user asked for a zip.
+- Delivering without saying what is inside.
+
+## Hardening notes
+
+- **Added flags and env:** `scripts/export-check.mjs` supports `--strict` (fails on any secret, credential pattern, private contact detail, or symlink escape inside the staging tree) and `--root <dir>` (honors `BRAIN_DIR` when configured).
+- **Safe staging and cleanup:** Stage exports in a `0700` directory, verify `export-check.mjs --strict` passes before creating or transferring the archive, and wipe one-time credential or key files only after transfer finishes (avoiding premature `EXIT` traps that race with transfer commands).
+- **PEM and secret scanning:** Scan patterns use `grep -e` (or the Node scanner in `export-check.mjs`) so patterns beginning with `-----BEGIN` are never parsed as flags.
