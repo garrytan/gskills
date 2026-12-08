@@ -327,6 +327,23 @@ describe('journaled multi-file staging & crash recovery', () => {
     const release4 = acquireSkillLock(stateDir, { skill: 'demo' });
     release4();
     expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
+
+    // A lock owned by a different hostname is treated as HELD until explicitly cleared with breakLock.
+    fs.writeFileSync(
+      lockPathFor(stateDir),
+      JSON.stringify({ pid: 99999999, host: 'other-container.example', token: 'remote', skill: 'demo' }) + '\n',
+    );
+    let foreignErr = null;
+    try {
+      acquireSkillLock(stateDir, { skill: 'demo' });
+    } catch (e) {
+      foreignErr = e;
+    }
+    expect(foreignErr).toBeInstanceOf(ResearchError);
+    expect(foreignErr.code).toBe('GSKILLS_RESEARCH_LOCKED');
+    const release5 = acquireSkillLock(stateDir, { skill: 'demo', breakLock: true });
+    release5();
+    expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
   });
 
   test('refuses to overwrite file created before commit when expected_prior_sha256 is null', () => {

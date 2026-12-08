@@ -254,6 +254,8 @@ describe('research schema & hygiene', () => {
     expect(validateSourceUrl('http://[fd00::1]/').ok).toBe(false);
     expect(validateSourceUrl('http://[fc00::1]/').ok).toBe(false);
     expect(validateSourceUrl('http://[fe80::1]/').ok).toBe(false);
+    expect(validateSourceUrl('http://[64:ff9b::7f00:1]/').ok).toBe(false);
+    expect(validateSourceUrl('http://[64:ff9b:1::1]/').ok).toBe(false);
     expect(validateSourceUrl('ftp://docs.example.com/file').ok).toBe(false);
     expect(validateSourceUrl('https://alice:pw@docs.example.com/guide').ok).toBe(false);
     expect(validateSourceUrl('https://docs.example.com/file?x-amz-signature=abc123').ok).toBe(false);
@@ -287,6 +289,27 @@ describe('research schema & hygiene', () => {
     const futRes = validateResearchDoc(futureDoc, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
     expect(futRes.ok).toBe(false);
     expect(futRes.errors.some((e) => e.message.includes('future'))).toBe(true);
+
+    // Bidirectional: undeclared link appended to ## Verified Primary Sources must fail validation.
+    const extraBodyLink = sampleFullDoc() + '- [Undeclared](https://example.org/undeclared) (official_docs)\n';
+    const extraRes = validateResearchDoc(extraBodyLink, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(extraRes.ok).toBe(false);
+    expect(extraRes.errors.some((e) => e.message.includes('not declared in frontmatter.sources'))).toBe(true);
+
+    // Padded frontmatter URL must fail schema validation.
+    const padded = sampleFullDoc().replace(
+      '"https://datatracker.ietf.org/doc/html/rfc3986"',
+      '"https://datatracker.ietf.org/doc/html/rfc3986 "',
+    );
+    const padRes = validateResearchDoc(padded, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(padRes.ok).toBe(false);
+    expect(padRes.errors.some((e) => e.message.includes('leading or trailing whitespace'))).toBe(true);
+
+    // Invalid tier value must never echo raw rejected value in validation messages.
+    const secretTier = sampleFullDoc().replace('tier: full', 'tier: my-secret-marker-xyz');
+    const secRes = validateResearchDoc(secretTier, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(secRes.ok).toBe(false);
+    expect(JSON.stringify(secRes.errors)).not.toContain('my-secret-marker-xyz');
   });
 
   test('outbound scanner catches credentials, private contacts, private IPs, and sealed markers without echoing values', () => {
@@ -303,6 +326,13 @@ describe('research schema & hygiene', () => {
     expect(scanOutboundText(`path ${syntheticHome}`).findings.map((f) => f.kind)).toContain('home-path');
     expect(scanOutboundText(`host ${syntheticPrivateIp}`).findings.map((f) => f.kind)).toContain('private-ip');
     expect(scanOutboundText('Inspect SEALED_HOLDOUT payload').findings.map((f) => f.kind)).toContain('sealed-data');
+    // Embedded signed sharing URLs and private-host URLs in free-text queries must be caught.
+    expect(
+      scanOutboundText('Compare docs with https://storage.example.com/file?X-Amz-Signature=deadbeef').findings.map((f) => f.kind),
+    ).toContain('signed-url');
+    expect(
+      scanOutboundText('Check https://share.example.com/doc?sig=opaque123').findings.map((f) => f.kind),
+    ).toContain('signed-url');
   });
 
   test('buildExaSearchPayload omits publishedDate filters', () => {

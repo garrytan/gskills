@@ -16,6 +16,16 @@ export const RESEARCH_CODES = Object.freeze({
     stage: 'input',
     fix: 'Pass an existing skill slug under skills/<slug>/SKILL.md or check --root.',
   },
+  GSKILLS_RESEARCH_INVALID_ROOT: {
+    exit: EXITS.usage,
+    stage: 'input',
+    fix: 'Pass --root pointing to a repository root that contains a skills/ directory.',
+  },
+  GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED: {
+    exit: EXITS.fail,
+    stage: 'stage',
+    fix: 'Wait for lib/install/manifest.mjs to exclude skills/<slug>/evals/ before committing stub tasks, or pass --allow-pre-manifest-stubs for local preview only.',
+  },
   GSKILLS_RESEARCH_INVALID_TIER: {
     exit: EXITS.usage,
     stage: 'cli',

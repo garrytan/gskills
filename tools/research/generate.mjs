@@ -6,8 +6,12 @@ import { EXITS, ResearchError, formatError } from './errors.mjs';
 import { verifyUrlsBatch } from './http.mjs';
 import {
   ALLOWED_LICENSE_CLASSES,
+  TRUSTED_OFFICIAL_DOCS_HOSTS,
+  TRUSTED_PAPER_HOSTS,
+  TRUSTED_PUBLIC_SPEC_HOSTS,
   assertNoSymlinkAncestors,
   assertOutboundClean,
+  inferLicenseClassFromUrl,
   redactUrlForError,
   scanOutboundText,
   validateSourceLicense,
@@ -27,86 +31,31 @@ import {
   TIERS,
   VALID_CADENCE_DAYS,
   isValidIsoDate,
+  parseResearchFrontmatter,
   renderResearchDoc,
   validateResearchDoc,
 } from './schema.mjs';
 
+export {
+  TRUSTED_OFFICIAL_DOCS_HOSTS,
+  TRUSTED_PAPER_HOSTS,
+  TRUSTED_PUBLIC_SPEC_HOSTS,
+  inferLicenseClassFromUrl,
+};
+
 const EXA_SEARCH_URL = 'https://api.exa.ai/search';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
-export const TRUSTED_PAPER_HOSTS = Object.freeze([
-  'arxiv.org',
-  'www.arxiv.org',
-  'aclanthology.org',
-  'openreview.net',
-  'dl.acm.org',
-  'ieeexplore.ieee.org',
-]);
-
-export const TRUSTED_PUBLIC_SPEC_HOSTS = Object.freeze([
-  'datatracker.ietf.org',
-  'www.rfc-editor.org',
-  'rfc-editor.org',
-  'www.w3.org',
-  'w3.org',
-  'tc39.es',
-  'spec.commonmark.org',
-  'whatwg.org',
-  'spec.whatwg.org',
-  'html.spec.whatwg.org',
-  'url.spec.whatwg.org',
-  'fetch.spec.whatwg.org',
-  'www.unicode.org',
-  'unicode.org',
-  'json-schema.org',
-  'spec.openapis.org',
-  'yaml.org',
-]);
-
-export const TRUSTED_OFFICIAL_DOCS_HOSTS = Object.freeze([
-  'developer.mozilla.org',
-  'nodejs.org',
-  'docs.python.org',
-  'docs.github.com',
-  'docs.docker.com',
-  'docs.anthropic.com',
-  'platform.openai.com',
-  'ai.google.dev',
-  'docs.browser-use.com',
-  'browser-use.com',
-  'www.browser-use.com',
-  'docs.exa.ai',
-  'playwright.dev',
-  'bun.sh',
-  'www.qrcode.com',
-  'qrcode.com',
-  'sqlite.org',
-  'www.sqlite.org',
-  'www.postgresql.org',
-  'postgresql.org',
-  'redis.io',
-  'docs.aws.amazon.com',
-  'cloud.google.com',
-  'learn.microsoft.com',
-  'kubernetes.io',
-  'doc.rust-lang.org',
-  'www.rust-lang.org',
-  'go.dev',
-  'developer.apple.com',
-  'web.dev',
-  'docs.cloudflare.com',
-  'docs.stripe.com',
-  'ffmpeg.org',
-  'www.ffmpeg.org',
-  'imagemagick.org',
-  'graphviz.org',
-  'tldraw.dev',
-  'docs.excalidraw.com',
-]);
-
-const TRUSTED_PAPER_SET = new Set(TRUSTED_PAPER_HOSTS);
-const TRUSTED_SPEC_SET = new Set(TRUSTED_PUBLIC_SPEC_HOSTS);
-const TRUSTED_DOCS_SET = new Set(TRUSTED_OFFICIAL_DOCS_HOSTS);
+function parseBoundedInt(flagName, raw, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    throw new ResearchError('GSKILLS_RESEARCH_USAGE', `${flagName} requires an integer between ${min} and ${max}.`);
+  }
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new ResearchError('GSKILLS_RESEARCH_USAGE', `${flagName} must be an integer between ${min} and ${max}.`);
+  }
+  return n;
+}
 
 const USAGE = `usage: node tools/research/generate.mjs --skill <slug> [options]
 
@@ -124,11 +73,15 @@ Options:
   --spdx <id>              Optional permissive SPDX identifier for --url entries
   --allow-host <domain>    Additional trusted official-docs domain for Exa discovery (repeatable)
   --sources-file <path>    JSON file with curated sources and optional sections
+  --preserve-sources       Reuse existing skills/<slug>/RESEARCH.md frontmatter sources
+                           (for refreshing curated pointer/links-only cards)
   --cadence <90|180>       Refresh cadence in days (default: 90 full, 180 pointer)
   --scope <text>           One-line research scope override
   --query <text>           Custom Exa search query (full mode only)
   --max-results <1..10>    Maximum Exa search results (default: 6)
   --with-stubs             Reconcile skills/<slug>/evals/tasks/*.json for EC-1..EC-N
+  --allow-pre-manifest-stubs
+                           Allow --with-stubs even before lib/install/manifest.mjs excludes evals/
   --dry-run                Plan files and sizes without writing to disk
   --force                  Overwrite existing RESEARCH.md
   --recover                Reconcile/roll back an unfinished staging journal and exit
@@ -153,11 +106,13 @@ export function parseArgs(argv) {
     licenseClass: 'official_docs',
     spdx: null,
     sourcesFile: null,
+    preserveSources: false,
     cadence: null,
     scope: null,
     query: null,
     maxResults: 6,
     withStubs: false,
+    allowPreManifestStubs: false,
     dryRun: false,
     force: false,
     recover: false,
@@ -190,11 +145,13 @@ export function parseArgs(argv) {
     else if (a === '--license-class') opts.licenseClass = next(a);
     else if (a === '--spdx') opts.spdx = next(a);
     else if (a === '--sources-file') opts.sourcesFile = next(a);
-    else if (a === '--cadence') opts.cadence = Number(next(a));
+    else if (a === '--preserve-sources') opts.preserveSources = true;
+    else if (a === '--cadence') opts.cadence = parseBoundedInt('--cadence', next(a), 90, 180);
     else if (a === '--scope') opts.scope = next(a);
     else if (a === '--query') opts.query = next(a);
-    else if (a === '--max-results') opts.maxResults = Number(next(a));
+    else if (a === '--max-results') opts.maxResults = parseBoundedInt('--max-results', next(a), 1, 10);
     else if (a === '--with-stubs') opts.withStubs = true;
+    else if (a === '--allow-pre-manifest-stubs') opts.allowPreManifestStubs = true;
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--force') opts.force = true;
     else if (a === '--recover') opts.recover = true;
@@ -203,8 +160,8 @@ export function parseArgs(argv) {
     else if (a === '--root') opts.root = next(a);
     else if (a === '--state-dir') opts.stateDir = next(a);
     else if (a === '--now') opts.now = next(a);
-    else if (a === '--timeout-ms') opts.timeoutMs = Number(next(a));
-    else if (a === '--retries') opts.retries = Number(next(a));
+    else if (a === '--timeout-ms') opts.timeoutMs = parseBoundedInt('--timeout-ms', next(a), 1, 60000);
+    else if (a === '--retries') opts.retries = parseBoundedInt('--retries', next(a), 0, 5);
     else if (a === '--json') opts.json = true;
     else {
       throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Unknown argument: ${a}`);
@@ -364,29 +321,43 @@ function readSkillMetadata(root, skill) {
   };
 }
 
-/**
- * Positive provenance classifier for discovered URLs. Uses exact hostname
- * matching against the explicit trusted spec/paper/official-docs sets (and
- * caller-supplied --allow-host hostnames) so hosting subdomains such as
- * third-party module registries are never auto-approved.
- */
-export function inferLicenseClassFromUrl(rawUrl, allowHosts = []) {
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    if (TRUSTED_PAPER_SET.has(host)) {
-      return 'paper';
-    }
-    if (TRUSTED_SPEC_SET.has(host)) {
-      return 'public_spec';
-    }
-    const extraSet = new Set((allowHosts || []).map((d) => String(d || '').toLowerCase().trim()).filter(Boolean));
-    if (TRUSTED_DOCS_SET.has(host) || extraSet.has(host)) {
-      return 'official_docs';
-    }
-    return 'unverified_source';
-  } catch {
-    return 'unverified_source';
+function loadExistingDocSources(targetAbs, defaultCheckedAt, skill) {
+  if (!fs.existsSync(targetAbs)) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_NO_SOURCES',
+      `Cannot use --preserve-sources because skills/${skill}/RESEARCH.md does not exist.`,
+      { skill },
+    );
+  }
+  const text = fs.readFileSync(targetAbs, 'utf8');
+  const parsed = parseResearchFrontmatter(text);
+  if (parsed.error || !Array.isArray(parsed.data?.sources) || parsed.data.sources.length === 0) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_SCHEMA_INVALID',
+      `Existing skills/${skill}/RESEARCH.md has no valid frontmatter.sources to preserve.`,
+      { skill },
+    );
+  }
+  return parsed.data.sources.map((s) => ({
+    url: String(s?.url ?? '').trim(),
+    title: String(s?.title ?? '').trim(),
+    checked_at: s?.checked_at ? String(s.checked_at) : defaultCheckedAt,
+    supplied_checked_at: Boolean(s?.checked_at && isValidIsoDate(String(s.checked_at))),
+    license_class: s?.license_class,
+    ...(s?.spdx ? { spdx: s.spdx } : {}),
+  }));
+}
+
+function assertManifestExcludesEvals(root, skill) {
+  const manifestPath = path.join(root, 'lib', 'install', 'manifest.mjs');
+  if (!fs.existsSync(manifestPath)) return;
+  const src = fs.readFileSync(manifestPath, 'utf8');
+  if (!/['"`]evals['"`]|\bevals\//.test(src)) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED',
+      'lib/install/manifest.mjs does not yet exclude skills/<slug>/evals/ from installation; refusing --with-stubs unless --allow-pre-manifest-stubs is passed.',
+      { skill },
+    );
   }
 }
 
@@ -726,7 +697,10 @@ async function generateResearchUnlocked(
       checkedAt: defaultCheckedAt,
     }),
   );
-  let candidateSources = [...(supplied?.sources || []), ...flagSources];
+  const preservedSources = options.preserveSources
+    ? loadExistingDocSources(targetAbs, defaultCheckedAt, skill)
+    : [];
+  let candidateSources = [...preservedSources, ...(supplied?.sources || []), ...flagSources];
   let sourceOrigin = candidateSources.length > 0 ? 'curated' : 'none';
   let droppedExaUnallowlisted = 0;
   let droppedExaHygiene = 0;
@@ -958,6 +932,9 @@ async function generateResearchUnlocked(
 
   let stubPlan = { plannedWrites: [], summary: [], orphanedStubs: [] };
   if (options.withStubs && tier === 'full') {
+    if (!options.allowPreManifestStubs && !options.dryRun) {
+      assertManifestExcludesEvals(root, skill);
+    }
     stubPlan = planStubTasks({
       root,
       skill,
@@ -1048,6 +1025,19 @@ export async function generateResearch(
   const stateDir = options.stateDir
     ? path.resolve(options.stateDir)
     : defaultStateDir(root, skill);
+
+  if (options.maxResults !== undefined && options.maxResults !== null) {
+    parseBoundedInt('--max-results', options.maxResults, 1, 10);
+  }
+  if (options.timeoutMs !== undefined && options.timeoutMs !== null) {
+    parseBoundedInt('--timeout-ms', options.timeoutMs, 1, 60000);
+  }
+  if (options.retries !== undefined && options.retries !== null) {
+    parseBoundedInt('--retries', options.retries, 0, 5);
+  }
+  if (options.retryDelayMs !== undefined && options.retryDelayMs !== null) {
+    parseBoundedInt('--retry-delay-ms', options.retryDelayMs, 0, 5000);
+  }
 
   if (options.dryRun && options.recover) {
     throw new ResearchError(

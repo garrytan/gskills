@@ -228,7 +228,10 @@ export async function verifyUrl(
         ? dns.lookup
         : null;
 
-  const maxAttempts = Math.max(1, Number(retries) + 1);
+  const normalizedRetries = Number.isInteger(retries) && retries >= 0 && retries <= 5 ? retries : 0;
+  const normalizedTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 60000 ? Math.trunc(timeoutMs) : 8000;
+  const normalizedRetryDelayMs = Number.isFinite(retryDelayMs) && retryDelayMs >= 0 && retryDelayMs <= 5000 ? Math.trunc(retryDelayMs) : 250;
+  const maxAttempts = normalizedRetries + 1;
   let lastError = null;
   let lastStatus = null;
 
@@ -237,7 +240,7 @@ export async function verifyUrl(
       const { status, finalUrl, invalidRedirect } = await probeOnce(url, {
         fetchImpl,
         lookupImpl: effectiveLookup,
-        timeoutMs,
+        timeoutMs: normalizedTimeoutMs,
       });
       if (invalidRedirect) {
         return {
@@ -261,7 +264,7 @@ export async function verifyUrl(
       }
       const retryableStatus = status === 429 || status >= 500;
       if (retryableStatus && attempt < maxAttempts) {
-        await sleepImpl(retryDelayMs * attempt);
+        await sleepImpl(normalizedRetryDelayMs * attempt);
         continue;
       }
       return {
@@ -275,7 +278,7 @@ export async function verifyUrl(
     } catch (err) {
       lastError = err?.message || String(err);
       if (attempt < maxAttempts) {
-        await sleepImpl(retryDelayMs * attempt);
+        await sleepImpl(normalizedRetryDelayMs * attempt);
         continue;
       }
       return {
@@ -299,7 +302,10 @@ export async function verifyUrl(
 
 export async function verifyUrlsBatch(urls, opts = {}) {
   const unique = [...new Set(urls.map((u) => String(u ?? '').trim()).filter(Boolean))];
-  const concurrency = Math.max(1, Math.min(16, Number(opts.concurrency ?? 4)));
+  const rawConcurrency = opts.concurrency ?? 4;
+  const concurrency = Number.isFinite(Number(rawConcurrency))
+    ? Math.max(1, Math.min(16, Math.trunc(Number(rawConcurrency))))
+    : 4;
   const results = new Map();
   let cursor = 0;
 

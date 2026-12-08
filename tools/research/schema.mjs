@@ -313,7 +313,7 @@ export function validateResearchDoc(text, { expectedSkill = null, nowDate = null
 
   const tier = fm.tier;
   if (!TIERS.includes(tier)) {
-    push('GSKILLS_RESEARCH_INVALID_TIER', `frontmatter.tier must be "full" or "pointer" (got "${tier}")`, 'Set tier: full or tier: pointer.');
+    push('GSKILLS_RESEARCH_INVALID_TIER', 'frontmatter.tier must be "full" or "pointer"', 'Set tier: full or tier: pointer.');
   }
 
   const lastResearchedStr = String(fm.last_researched ?? '');
@@ -329,7 +329,7 @@ export function validateResearchDoc(text, { expectedSkill = null, nowDate = null
 
   const cadence = Number(fm.refresh_cadence_days);
   if (!VALID_CADENCE_DAYS.includes(cadence)) {
-    push('GSKILLS_RESEARCH_INVALID_CADENCE', `frontmatter.refresh_cadence_days must be 90 or 180 (got "${fm.refresh_cadence_days}")`, 'Set refresh_cadence_days: 90 or 180.');
+    push('GSKILLS_RESEARCH_INVALID_CADENCE', 'frontmatter.refresh_cadence_days must be 90 or 180', 'Set refresh_cadence_days: 90 or 180.');
   }
 
   if (typeof fm.research_scope !== 'string' || !fm.research_scope.trim()) {
@@ -343,6 +343,10 @@ export function validateResearchDoc(text, { expectedSkill = null, nowDate = null
   } else {
     fm.sources.forEach((src, idx) => {
       const label = `sources[${idx}]`;
+      const rawUrlStr = typeof src?.url === 'string' ? src.url : '';
+      if (rawUrlStr && rawUrlStr !== rawUrlStr.trim()) {
+        push('GSKILLS_RESEARCH_URL_INVALID', `${label}.url must not have leading or trailing whitespace`, 'Trim surrounding whitespace from the source URL.');
+      }
       const urlRes = validateSourceUrl(src?.url);
       if (!urlRes.ok) {
         push('GSKILLS_RESEARCH_URL_INVALID', `${label}.url (${redactUrlForError(src?.url)}) is invalid: ${urlRes.reason}`, 'Replace with a clean public http(s) URL.');
@@ -449,13 +453,25 @@ export function validateResearchDoc(text, { expectedSkill = null, nowDate = null
 
   if (Array.isArray(fm.sources) && fm.sources.length > 0) {
     const listedUrls = extractUrlsFromSourceSection(body);
+    const declaredUrls = new Set();
     for (const src of fm.sources) {
       const u = typeof src?.url === 'string' ? src.url.trim() : '';
-      if (u && !listedUrls.has(u)) {
+      if (!u) continue;
+      declaredUrls.add(u);
+      if (!listedUrls.has(u)) {
         push(
           'GSKILLS_RESEARCH_SCHEMA_INVALID',
           `Source URL (${redactUrlForError(u)}) in frontmatter is missing as an exact link in ## Verified Primary Sources`,
           'List every frontmatter source URL verbatim in ## Verified Primary Sources.',
+        );
+      }
+    }
+    for (const bodyUrl of listedUrls) {
+      if (!declaredUrls.has(bodyUrl)) {
+        push(
+          'GSKILLS_RESEARCH_SCHEMA_INVALID',
+          `Source URL (${redactUrlForError(bodyUrl)}) in ## Verified Primary Sources is not declared in frontmatter.sources`,
+          'Declare every published link in frontmatter.sources with checked_at and license_class, or remove undeclared links.',
         );
       }
     }

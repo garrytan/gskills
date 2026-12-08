@@ -356,4 +356,91 @@ describe('tools/research/check-freshness.mjs', () => {
     expect(strict.status).toBe(1);
     expect(JSON.parse(strict.stdout).error_code).toBe('GSKILLS_RESEARCH_AUDIT_FAILED');
   });
+
+  test('enforces root validity, strict+offline fail-closed, sanitized invalid reports, safe refresh commands, redirect provenance, and bounded numeric flags', async () => {
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-no-skills-'));
+    let rootErr = null;
+    try {
+      await checkFreshness({ root: emptyRoot, strict: true, now: '2026-12-07' });
+    } catch (e) {
+      rootErr = e;
+    } finally {
+      fs.rmSync(emptyRoot, { recursive: true, force: true });
+    }
+    expect(rootErr).toBeInstanceOf(ResearchError);
+    expect(rootErr.code).toBe('GSKILLS_RESEARCH_INVALID_ROOT');
+
+    const freshRoot = makeTree();
+    writeDoc(freshRoot, 'ok-skill', makePointer('ok-skill', { date: '2026-12-01', cadence: 90, url: 'https://www.qrcode.com/en/about/standards.html' }));
+    const strictOffFresh = await checkFreshness({ root: freshRoot, strict: true, offline: true, now: '2026-12-07' });
+    expect(strictOffFresh.ok).toBe(false);
+    expect(strictOffFresh.exit_code).toBe(EXITS.incomplete);
+    expect(strictOffFresh.error_code).toBe('E_RESEARCH_AUDIT_INCOMPLETE');
+    expect(strictOffFresh.audit_complete).toBe(false);
+
+    const badRoot = makeTree();
+    const badDir = path.join(badRoot, 'skills', 'bad dir;id');
+    fs.mkdirSync(badDir, { recursive: true });
+    fs.writeFileSync(path.join(badDir, 'RESEARCH.md'), '---\nskill: x\n---\n');
+    writeDoc(
+      badRoot,
+      'bad-fm',
+      [
+        '---',
+        'skill: bad-fm',
+        'tier: SECRET_DO_NOT_ECHO_VALUE',
+        'last_researched: 2026-12-01',
+        'refresh_cadence_days: 999',
+        'research_scope: "test"',
+        'sources:',
+        '  - { url: "https://www.qrcode.com/en/about/standards.html", title: "QR", checked_at: "2026-12-01", license_class: "SECRET_CLASS_DO_NOT_ECHO" }',
+        '---',
+        '',
+        '## Verified Primary Sources',
+        '- [QR](https://www.qrcode.com/en/about/standards.html)',
+        '',
+      ].join('\n'),
+    );
+    const badRep = await checkFreshness({ root: badRoot, strict: false, offline: true, now: '2026-12-07' });
+    expect(badRep.counts.invalid).toBe(2);
+    const jsonText = JSON.stringify(badRep);
+    expect(jsonText).not.toContain('SECRET_DO_NOT_ECHO_VALUE');
+    expect(jsonText).not.toContain('SECRET_CLASS_DO_NOT_ECHO');
+    const badDirDoc = badRep.docs.find((d) => d.skill === null);
+    expect(badDirDoc.refresh_command).toBeNull();
+    const badFmDoc = badRep.docs.find((d) => d.skill === 'bad-fm');
+    expect(badFmDoc.tier).toBeNull();
+    expect(badFmDoc.refresh_cadence_days).toBeNull();
+
+    const expRoot = makeTree();
+    writeDoc(expRoot, 'qr-code', makePointer('qr-code', { date: '2026-01-01', cadence: 90, url: 'https://www.qrcode.com/en/about/standards.html' }));
+    const expRep = await checkFreshness({ root: expRoot, strict: false, offline: true, now: '2026-12-07' });
+    expect(expRep.docs[0].refresh_command).toContain('--preserve-sources');
+
+    const redirRoot = makeTree();
+    writeDoc(redirRoot, 'moved-doc', makePointer('moved-doc', { date: '2026-12-01', cadence: 90, url: 'https://docs.browser-use.com/start' }));
+    const redirRep = await checkFreshness(
+      { root: redirRoot, strict: true, now: '2026-12-07', retries: 0, retryDelayMs: 0 },
+      {
+        fetchImpl: async (u) => {
+          if (String(u) === 'https://docs.browser-use.com/start') {
+            return new Response(null, { status: 302, headers: { location: 'https://unlisted-publisher.example.dev/landing' } });
+          }
+          return new Response(null, { status: 200 });
+        },
+        lookupImpl: null,
+      },
+    );
+    expect(redirRep.ok).toBe(false);
+    expect(redirRep.counts.dead_link).toBe(1);
+
+    let nanErr = null;
+    try {
+      await checkFreshness({ root: freshRoot, concurrency: Number.NaN, now: '2026-12-07' });
+    } catch (e) {
+      nanErr = e;
+    }
+    expect(nanErr).toBeInstanceOf(ResearchError);
+    expect(nanErr.code).toBe('GSKILLS_RESEARCH_USAGE');
+  });
 });

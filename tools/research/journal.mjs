@@ -160,9 +160,16 @@ export function acquireSkillLock(stateDir, { skill = null, breakLock = false } =
       }
 
       const sameHost = !holder.host || holder.host === host;
+      if (!sameHost) {
+        throw new ResearchError(
+          'GSKILLS_RESEARCH_LOCKED',
+          `Skill "${skill || 'unknown'}" is locked by another host (${holder.host}, pid=${holder.pid}) at ${lp}; inspect it and pass --break-lock with --recover if that host is no longer running.`,
+          { skill, details: { lock_path: lp, pid: holder.pid, host: holder.host, acquired_at: holder.acquired_at ?? null } },
+        );
+      }
       const isPriorProcessSamePid =
-        sameHost && holder.pid === process.pid && holder.instance_id !== PROCESS_INSTANCE_ID;
-      if (sameHost && !isPriorProcessSamePid && isPidAlive(holder.pid)) {
+        holder.pid === process.pid && holder.instance_id !== PROCESS_INSTANCE_ID;
+      if (!isPriorProcessSamePid && isPidAlive(holder.pid)) {
         throw new ResearchError(
           'GSKILLS_RESEARCH_LOCKED',
           `Skill "${skill || 'unknown'}" is locked by active process pid=${holder.pid} (${lp}).`,
@@ -186,19 +193,21 @@ export function acquireSkillLock(stateDir, { skill = null, breakLock = false } =
         } catch {
           movedHolder = null;
         }
-        const sameHost = !movedHolder?.host || movedHolder.host === host;
+        const foreignHost = Boolean(movedHolder?.host && movedHolder.host !== host);
         const isPriorSamePid =
-          sameHost && movedHolder?.pid === process.pid && movedHolder?.instance_id !== PROCESS_INSTANCE_ID;
-        const stillLive = movedHolder && typeof movedHolder.pid === 'number' &&
-          sameHost && !isPriorSamePid && isPidAlive(movedHolder.pid);
+          !foreignHost && movedHolder?.pid === process.pid && movedHolder?.instance_id !== PROCESS_INSTANCE_ID;
+        const stillLive = foreignHost || (movedHolder && typeof movedHolder.pid === 'number' &&
+          !isPriorSamePid && isPidAlive(movedHolder.pid));
         if (stillLive) {
-          // Another process replaced the lock right before rename; restore it and fail locked.
+          // Another process (or foreign host) holds the lock; restore it and fail locked.
           try { fs.linkSync(staleTmp, lp); } catch {}
           try { fs.unlinkSync(staleTmp); } catch {}
           throw new ResearchError(
             'GSKILLS_RESEARCH_LOCKED',
-            `Skill "${skill || 'unknown'}" is locked by active process pid=${movedHolder.pid} (${lp}).`,
-            { skill, details: { lock_path: lp, pid: movedHolder.pid } },
+            foreignHost
+              ? `Skill "${skill || 'unknown'}" is locked by another host (${movedHolder.host}, pid=${movedHolder.pid}) at ${lp}.`
+              : `Skill "${skill || 'unknown'}" is locked by active process pid=${movedHolder.pid} (${lp}).`,
+            { skill, details: { lock_path: lp, pid: movedHolder?.pid ?? null, host: movedHolder?.host ?? null } },
           );
         }
       }
@@ -223,6 +232,22 @@ export async function withSkillLock(stateDir, opts, fn) {
   }
 }
 
+function fsyncDir(dirPath) {
+  let fd = null;
+  try {
+    fd = fs.openSync(dirPath, 'r');
+    fs.fsyncSync(fd);
+  } catch (err) {
+    if (err?.code !== 'EINVAL' && err?.code !== 'EBADF' && err?.code !== 'EPERM' && err?.code !== 'ENOENT') {
+      throw err;
+    }
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
 function writeFileDurable(filePath, data, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const fd = fs.openSync(filePath, 'w', mode);
@@ -235,10 +260,12 @@ function writeFileDurable(filePath, data, mode = 0o600) {
 }
 
 function writeJsonAtomic(filePath, obj) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   writeFileDurable(tmp, JSON.stringify(obj, null, 2) + '\n', 0o600);
   fs.renameSync(tmp, filePath);
+  fsyncDir(dir);
 }
 
 export function readJournal(stateDir) {
@@ -451,6 +478,7 @@ export function recoverJournal(stateDir, { root, skill, acceptConflicts = false 
     if (currentSha === entry.intended_sha256) {
       if (!entry.existed_before) {
         fs.unlinkSync(entry.abs_path);
+        fsyncDir(path.dirname(entry.abs_path));
         entry.state = 'rolled_back';
         rolledBack.push({ rel_path: entry.rel_path, action: 'removed_generated' });
       } else if (entry.backup_path && fs.existsSync(entry.backup_path)) {
@@ -470,6 +498,7 @@ export function recoverJournal(stateDir, { root, skill, acceptConflicts = false 
           const restoreTmp = `${entry.abs_path}.restore.${crypto.randomBytes(4).toString('hex')}.tmp`;
           writeFileDurable(restoreTmp, backupBuf, 0o644);
           fs.renameSync(restoreTmp, entry.abs_path);
+          fsyncDir(path.dirname(entry.abs_path));
           entry.state = 'rolled_back';
           rolledBack.push({ rel_path: entry.rel_path, action: 'restored_prior' });
         }
@@ -523,6 +552,7 @@ export function recoverJournal(stateDir, { root, skill, acceptConflicts = false 
   writeJsonAtomic(jp, journal);
   cleanupBackups(stateDir, journal.run_id);
   try { fs.unlinkSync(jp); } catch {}
+  fsyncDir(stateDir);
 
   return {
     recovered: true,
@@ -665,6 +695,7 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
 
       if (hooks?.beforeRename) hooks.beforeRename(entry, i);
       fs.renameSync(entry.temp_path, entry.abs_path);
+      fsyncDir(path.dirname(entry.abs_path));
       entry.state = 'applied';
       journal.updated_at = new Date().toISOString();
       journal.entries = serializableEntries();
@@ -678,6 +709,7 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
     writeJsonAtomic(jp, journal);
     cleanupBackups(stateDir, runId);
     try { fs.unlinkSync(jp); } catch {}
+    fsyncDir(stateDir);
 
     return {
       run_id: runId,

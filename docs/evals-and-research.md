@@ -1,15 +1,6 @@
 # Co-Located Evals and Research Docs
 
-Start with two zero-key commands on a real skill such as [qr-code](../skills/qr-code/SKILL.md):
-
-```bash
-./runner/bin/gskills-eval init --skill qr-code
-./runner/bin/gskills-eval check --skill qr-code
-```
-
-> **Rollout note:** `tools/research/generate.mjs` and `tools/research/check-freshness.mjs` are live in this repository today. The `gskills-eval init` / `gskills-eval check` commands and the installer/manifest `evals/` exclusion boundary ship alongside the co-located eval plumbing and runner updates; do not commit `skills/<slug>/evals/` files until that exclusion lands.
-
-Try the research tooling right now with zero API keys:
+Try the research tooling live today with zero API keys on a real skill such as [qr-code](../skills/qr-code/SKILL.md):
 
 ```bash
 node tools/research/generate.mjs \
@@ -21,6 +12,16 @@ node tools/research/generate.mjs \
 
 node tools/research/check-freshness.mjs --offline --json
 ```
+
+Once the co-located eval plumbing and runner commands ship (upcoming PRs), authoring and checking a skill's `evals/` suite will use two zero-key commands:
+
+```bash
+# Planned — ships with the co-located eval runner and installer evals/ exclusion PRs
+./runner/bin/gskills-eval init --skill qr-code
+./runner/bin/gskills-eval check --skill qr-code
+```
+
+> **Rollout note:** `tools/research/generate.mjs` and `tools/research/check-freshness.mjs` are live on this branch today. `gskills-eval init` / `gskills-eval check` and the `lib/install/manifest.mjs` `evals/` exclusion boundary ship in the companion eval-plumbing PRs; `generate.mjs --with-stubs` refuses to write into `skills/<slug>/evals/` until that manifest exclusion lands (unless `--allow-pre-manifest-stubs` is passed for local preview).
 
 ---
 
@@ -126,10 +127,12 @@ Key flags:
 | `--license-class <class>` | Positive allowlist class for `--url` entries (default `official_docs`) |
 | `--spdx <id>` | Optional permissive SPDX identifier for `--url` entries |
 | `--sources-file <path>` | JSON file supplying curated sources and optional section content |
+| `--preserve-sources` | Reuse existing `skills/<slug>/RESEARCH.md` frontmatter sources when refreshing curated pointer or links-only cards |
 | `--cadence <90\|180>` | Refresh interval in days (default `90` for full, `180` for pointer) |
 | `--scope <text>` | Override one-line `research_scope` |
 | `--query <text>` | Override Exa search query (full mode only) |
-| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs) |
+| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs; refuses until `lib/install/manifest.mjs` excludes `evals/` unless `--allow-pre-manifest-stubs` is passed) |
+| `--allow-pre-manifest-stubs` | Local preview override allowing `--with-stubs` before the installer manifest excludes `evals/` |
 | `--dry-run` | Compute planned paths, line counts, byte sizes, and digests without writing |
 | `--force` | Allow replacing an existing `RESEARCH.md` |
 | `--recover` | Roll back unchanged generated paths from an interrupted staging journal without requiring `--force` |
@@ -186,6 +189,8 @@ Key flags:
 |---|---:|---|---|
 | `GSKILLS_RESEARCH_USAGE` | 2 | `cli` | Run with `--help` and correct the flags or date format. |
 | `GSKILLS_RESEARCH_SKILL_NOT_FOUND` | 1 | `input` | Verify `skills/<slug>/SKILL.md` (or `RESEARCH.md` for freshness) exists under `--root`. |
+| `GSKILLS_RESEARCH_INVALID_ROOT` | 2 | `input` | Pass `--root` pointing to a repository root containing a real `skills/` directory. |
+| `GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED` | 1 | `stage` | Wait for `lib/install/manifest.mjs` to exclude `evals/` before committing `--with-stubs`, or pass `--allow-pre-manifest-stubs` for local preview only. |
 | `GSKILLS_RESEARCH_INVALID_TIER` | 2 | `cli` | Pass `--tier full` or `--tier pointer`. |
 | `GSKILLS_RESEARCH_INVALID_CADENCE` | 2 | `cli` | Pass `--cadence 90` or `--cadence 180`. |
 | `GSKILLS_RESEARCH_EXISTS` | 1 | `stage` | Inspect the existing `RESEARCH.md` and rerun with `--force` or preview with `--dry-run`. |
@@ -206,11 +211,13 @@ Key flags:
 
 ---
 
-## Two-tier 6-model + `particle-1` evaluation architecture
+## Planned two-tier 6-model + `particle-1` evaluation architecture
 
-Co-located evals pair deterministic `$0` CI coverage across the full 129-skill catalog with a cost-engineered behavioral funnel and strictly cross-family judging:
+> **Status:** Target rollout architecture for the upcoming co-located eval runner PRs. Today's [runner/policy.json](../runner/policy.json) reflects the active harness roster and updates to this 2-tier roster when Layer 2/3 runner support lands.
 
-| Layer | Scope | Models / Checks | Cost & Gate Contract |
+Co-located evals pair deterministic `$0` CI coverage across the catalog with a cost-engineered behavioral funnel and strictly cross-family judging:
+
+| Layer | Target scope | Models / Checks | Cost & Gate Contract |
 |---|---|---|---|
 | **Layer 1 (`$0` deterministic CI)** | All 129/129 skills (45 deterministic/compact skills stay Layer 1 only) | Offline `bun test test/skills`, `evals/precheck.mjs` (`static` & stdin `grade`), `routing-eval.jsonl`, repo checks | `$0` per run, network off, fail-fast before any LLM judge call |
 | **Layer 2 (Tier 1 workhorses + low-cost primary)** | 84 behavioral skills | `claude-opus-5-5`, `google/gemini-4-carbon`, capped `google/gemini-4-neon` (28,672 output tokens/call; 80,000/session), `particle-ai/particle-1` | Sequential early-stop `pass^3` (skip trials 2–3 only on verified scored fails) + durable control-arm cache replay (disabled in sealed custody) |

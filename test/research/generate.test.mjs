@@ -764,6 +764,85 @@ describe('tools/research/generate.mjs', () => {
       timedOut = /deadline|timed out/i.test(e.message);
     }
     expect(timedOut).toBe(true);
+
+    // Signed URL inside --query must be refused before any Exa call.
+    let exaCalled = 0;
+    let queryErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          force: true,
+          query: 'check https://bucket.example.com/archive.tar.gz?X-Amz-Signature=deadbeef1234',
+          root,
+          stateDir,
+          now: FIXED_DATE,
+        },
+        { env: { EXA_API_KEY: 'unused' }, fetchImpl: async () => { exaCalled++; return new Response('{}'); } },
+      );
+    } catch (e) {
+      queryErr = e;
+    }
+    expect(exaCalled).toBe(0);
+    expect(queryErr).toBeInstanceOf(ResearchError);
+    expect(queryErr.code).toBe('GSKILLS_RESEARCH_SECRET_REFUSED');
+
+    // Non-finite --retries must fail with GSKILLS_RESEARCH_USAGE before acquiring the lock.
+    let retryErr = null;
+    try {
+      await generateResearch({ skill: 'browser-use', tier: 'pointer', retries: Number.NaN, root, stateDir });
+    } catch (e) {
+      retryErr = e;
+    }
+    expect(retryErr).toBeInstanceOf(ResearchError);
+    expect(retryErr.code).toBe('GSKILLS_RESEARCH_USAGE');
+
+    // --preserve-sources reuses the existing pointer card's curated URLs cleanly.
+    const preserveRes = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'pointer',
+        linksOnly: true,
+        preserveSources: true,
+        force: true,
+        root,
+        stateDir,
+        now: '2026-12-08',
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: okFetch },
+    );
+    expect(preserveRes.ok).toBe(true);
+    expect(preserveRes.sources_count).toBe(1);
+    expect(fs.readFileSync(path.join(root, 'skills/browser-use/RESEARCH.md'), 'utf8')).toContain(
+      'https://www.qrcode.com/en/about/standards.html',
+    );
+
+    // --with-stubs refuses to write into skills/<slug>/evals/ when lib/install/manifest.mjs lacks evals exclusion.
+    fs.mkdirSync(path.join(root, 'lib/install'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'lib/install/manifest.mjs'), 'export const IGNORED = [".DS_Store"];\n');
+    let stubGuardErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          force: true,
+          root,
+          stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      stubGuardErr = e;
+    }
+    expect(stubGuardErr).toBeInstanceOf(ResearchError);
+    expect(stubGuardErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
   });
 
   test('CLI supports --links-only --offline (records checked_at: unverified), --dry-run, JSON output, and actionable error envelopes', () => {

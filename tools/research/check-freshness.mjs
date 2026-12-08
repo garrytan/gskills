@@ -4,9 +4,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXITS, ResearchError, formatError } from './errors.mjs';
 import { verifyUrlsBatch } from './http.mjs';
-import { diffIsoDays, isValidIsoDate, validateResearchDoc } from './schema.mjs';
+import { inferLicenseClassFromUrl, validateSourceLicense, validateSourceUrl } from './hygiene.mjs';
+import { TIERS, VALID_CADENCE_DAYS, diffIsoDays, isValidIsoDate, validateResearchDoc } from './schema.mjs';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+function parseBoundedInt(flagName, raw, min, max) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    throw new ResearchError('GSKILLS_RESEARCH_USAGE', `${flagName} requires an integer between ${min} and ${max}.`);
+  }
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new ResearchError('GSKILLS_RESEARCH_USAGE', `${flagName} must be an integer between ${min} and ${max}.`);
+  }
+  return n;
+}
 
 const USAGE = `usage: node tools/research/check-freshness.mjs [options]
 
@@ -54,10 +66,10 @@ export function parseArgs(argv) {
     else if (a === '--strict') opts.strict = true;
     else if (a === '--offline') opts.offline = true;
     else if (a === '--now') opts.now = next(a);
-    else if (a === '--timeout-ms') opts.timeoutMs = Number(next(a));
-    else if (a === '--retries') opts.retries = Number(next(a));
-    else if (a === '--retry-delay-ms') opts.retryDelayMs = Number(next(a));
-    else if (a === '--concurrency') opts.concurrency = Number(next(a));
+    else if (a === '--timeout-ms') opts.timeoutMs = parseBoundedInt('--timeout-ms', next(a), 1, 60000);
+    else if (a === '--retries') opts.retries = parseBoundedInt('--retries', next(a), 0, 5);
+    else if (a === '--retry-delay-ms') opts.retryDelayMs = parseBoundedInt('--retry-delay-ms', next(a), 0, 5000);
+    else if (a === '--concurrency') opts.concurrency = parseBoundedInt('--concurrency', next(a), 1, 16);
     else if (a === '--json') opts.json = true;
     else {
       throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Unknown argument: ${a}`);
@@ -110,7 +122,13 @@ export function discoverResearchDocs(root, skill = null) {
     return [{ skill, rel_path: `skills/${skill}/RESEARCH.md`, abs_path: abs, fs_error: null }];
   }
 
-  if (!fs.existsSync(skillsDir)) return [];
+  const skillsDirSt = lstatOrNull(skillsDir);
+  if (!skillsDirSt || !skillsDirSt.isDirectory() || skillsDirSt.isSymbolicLink()) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_INVALID_ROOT',
+      `Repository root does not contain a real skills/ directory (${skillsDir}).`,
+    );
+  }
   const entries = fs.readdirSync(skillsDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() || d.isSymbolicLink())
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -121,15 +139,24 @@ export function discoverResearchDocs(root, skill = null) {
     const abs = path.join(skillsDir, name, 'RESEARCH.md');
     if (dirent.isSymbolicLink()) {
       docs.push({
-        skill: name,
-        rel_path: `skills/${name}/RESEARCH.md`,
+        skill: SLUG_RE.test(name) ? name : null,
+        rel_path: SLUG_RE.test(name) ? `skills/${name}/RESEARCH.md` : 'skills/<invalid-dir>/RESEARCH.md',
         abs_path: abs,
-        fs_error: `skills/${name} is a symbolic link; refusing to follow symlinks.`,
+        fs_error: 'skill directory is a symbolic link; refusing to follow symlinks.',
       });
       continue;
     }
     const st = lstatOrNull(abs);
     if (!st) continue;
+    if (!SLUG_RE.test(name)) {
+      docs.push({
+        skill: null,
+        rel_path: 'skills/<invalid-dir>/RESEARCH.md',
+        abs_path: abs,
+        fs_error: 'skill directory name is not a valid lowercase kebab-case slug.',
+      });
+      continue;
+    }
     if (!st.isFile()) {
       docs.push({
         skill: name,
@@ -145,8 +172,11 @@ export function discoverResearchDocs(root, skill = null) {
 }
 
 export function refreshCommandFor(skill, tier) {
+  if (typeof skill !== 'string' || !SLUG_RE.test(skill)) {
+    return null;
+  }
   if (tier === 'pointer') {
-    return `node tools/research/generate.mjs --skill ${skill} --tier pointer --links-only --force`;
+    return `node tools/research/generate.mjs --skill ${skill} --tier pointer --links-only --preserve-sources --force`;
   }
   return `node tools/research/generate.mjs --skill ${skill} --tier full --force`;
 }
@@ -170,10 +200,10 @@ export async function checkFreshness(
       `Invalid --now date "${nowDate}" (expected YYYY-MM-DD).`,
     );
   }
-  const timeoutMs = Math.max(100, Math.min(60000, Number(options.timeoutMs ?? 8000)));
-  const retries = Math.max(0, Math.min(5, Number(options.retries ?? 2)));
-  const retryDelayMs = Math.max(0, Math.min(5000, Number(options.retryDelayMs ?? 250)));
-  const concurrency = Math.max(1, Math.min(16, Number(options.concurrency ?? 4)));
+  const timeoutMs = parseBoundedInt('--timeout-ms', options.timeoutMs ?? 8000, 1, 60000);
+  const retries = parseBoundedInt('--retries', options.retries ?? 2, 0, 5);
+  const retryDelayMs = parseBoundedInt('--retry-delay-ms', options.retryDelayMs ?? 250, 0, 5000);
+  const concurrency = parseBoundedInt('--concurrency', options.concurrency ?? 4, 1, 16);
 
   const targets = discoverResearchDocs(root, options.skill || null);
   const parsedDocs = [];
@@ -202,7 +232,7 @@ export async function checkFreshness(
     parsedDocs.push({ ...t, validation });
     if (validation.ok && !offline) {
       for (const s of validation.frontmatter.sources) {
-        allUrls.push(s.url);
+        allUrls.push(String(s.url ?? '').trim());
       }
     }
   }
@@ -234,21 +264,26 @@ export async function checkFreshness(
     const { skill, rel_path, validation } = item;
     if (!validation.ok) {
       counts.invalid++;
+      const safeTier = TIERS.includes(validation.frontmatter?.tier) ? validation.frontmatter.tier : null;
+      const rawLast = String(validation.frontmatter?.last_researched ?? '');
+      const safeLast = isValidIsoDate(rawLast) ? rawLast : null;
+      const rawCad = Number(validation.frontmatter?.refresh_cadence_days);
+      const safeCad = VALID_CADENCE_DAYS.includes(rawCad) ? rawCad : null;
       docs.push({
         skill,
         path: rel_path,
-        tier: validation.frontmatter?.tier ?? null,
+        tier: safeTier,
         status: 'invalid',
         reasons: ['invalid'],
         is_expired: false,
-        last_researched: validation.frontmatter?.last_researched ?? null,
-        refresh_cadence_days: validation.frontmatter?.refresh_cadence_days ?? null,
+        last_researched: safeLast,
+        refresh_cadence_days: safeCad,
         age_days: null,
         sources: [],
         dead_links: [],
         unverified_sources: [],
         errors: validation.errors,
-        refresh_command: refreshCommandFor(skill, validation.frontmatter?.tier),
+        refresh_command: refreshCommandFor(skill, safeTier),
       });
       continue;
     }
@@ -282,14 +317,37 @@ export async function checkFreshness(
         continue;
       }
 
-      const probe = probeMap.get(s.url);
-      const state = probe?.state === 'ok'
-        ? 'fresh'
-        : probe?.state === 'dead_link' || probe?.state === 'invalid_url'
-          ? 'dead_link'
-          : 'unverified_network';
+      const trimmedUrl = String(s.url ?? '').trim();
+      const probe = probeMap.get(trimmedUrl);
+      let redirectProvenanceError = null;
+      if (probe?.state === 'ok' && probe.final_url && probe.final_url !== trimmedUrl) {
+        const finalCheck = validateSourceUrl(probe.final_url);
+        if (!finalCheck.ok) {
+          redirectProvenanceError = `redirect target invalid: ${finalCheck.reason}`;
+        } else {
+          try {
+            const origHost = new URL(trimmedUrl).hostname.toLowerCase();
+            const finalHost = new URL(probe.final_url).hostname.toLowerCase();
+            if (origHost !== finalHost && s.license_class !== 'permissive') {
+              const inferred = inferLicenseClassFromUrl(probe.final_url);
+              if (!validateSourceLicense({ license_class: inferred }).ok) {
+                redirectProvenanceError = `cross-host redirect landed on unlisted host (${finalHost})`;
+              }
+            }
+          } catch {
+            redirectProvenanceError = 'redirect target URL could not be parsed';
+          }
+        }
+      }
+      const state = redirectProvenanceError
+        ? 'dead_link'
+        : probe?.state === 'ok'
+          ? 'fresh'
+          : probe?.state === 'dead_link' || probe?.state === 'invalid_url'
+            ? 'dead_link'
+            : 'unverified_network';
       const entry = {
-        url: s.url,
+        url: trimmedUrl,
         title: s.title,
         checked_at: s.checked_at,
         license_class: s.license_class,
@@ -297,7 +355,11 @@ export async function checkFreshness(
         http_status: probe?.http_status ?? null,
         attempts: probe?.attempts ?? 0,
         expired: srcExpired,
-        ...(probe?.error ? { error: probe.error } : {}),
+        ...(redirectProvenanceError
+          ? { error: redirectProvenanceError }
+          : probe?.error
+            ? { error: probe.error }
+            : {}),
       };
       sourceReports.push(entry);
       if (state === 'dead_link') deadLinks.push(entry);
@@ -355,6 +417,10 @@ export async function checkFreshness(
       exitCode = EXITS.fail;
       errorCode = 'GSKILLS_RESEARCH_AUDIT_FAILED';
       fix = 'Run the listed refresh_command for each expired, dead_link, or invalid skill.';
+    } else if (offline && docs.length > 0) {
+      exitCode = EXITS.incomplete;
+      errorCode = 'E_RESEARCH_AUDIT_INCOMPLETE';
+      fix = 'Remove --offline for --strict audits; strict mode requires live URL verification and never treats skipped offline probes as a complete audit.';
     }
   } else if (hasInvalid) {
     exitCode = EXITS.fail;
