@@ -155,6 +155,21 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
 | GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
+| GSKILLS_ORIGIN_STALE | 1 | none | 0 |
+| GSKILLS_SYNC_LOCK_BUSY | 1 | none | 3 |
+| GSKILLS_SYNC_DIRTY_CHECKOUT | 6 | none | 0 |
+| GSKILLS_SYNC_RUNTIME_SWAP_FAILED | 1 | partial | 1 |
+| GSKILLS_SYNC_REEXEC_FAILED | 1 | unknown | 0 |
+| GSKILLS_SYNC_DISPATCH_FAILED | 1 | none | 1 |
+| GSKILLS_SYNC_DISPATCH_APPROVAL_STALL | 1 | none | 0 |
+| GSKILLS_SYNC_VERIFY_FAILED | 1 | partial | 1 |
+| GSKILLS_SYNC_SCHEDULE_FAILED | 1 | none | 2 |
+| GSKILLS_SYNC_SCHEDULE_REMOVE_FAILED | 1 | none | 2 |
+| GSKILLS_SYNC_OFFLINE | 8 | none | 2 |
+| GSKILLS_SYNC_APPLY_STALE | 7 | none | 0 |
+| GSKILLS_SYNC_FAILING | 1 | none | 1 |
+| GSKILLS_SYNC_NO_ADAPTER | 1 | none | 0 |
+| GSKILLS_SYNC_RUNTIME_UPGRADE_REQUIRED | 6 | none | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -652,6 +667,66 @@ The operator-run OpenClaw host put-back or undo script failed partway (for examp
 ## gskills_resolver_inspect_failed
 
 `gskills skills resolve` or `gskills skills tree` could not read the requested local catalog index or evaluate the offline query. Nothing was changed (both commands are read-only and never suggest rollback). Rebuild the catalog index with `gskills skills index build --catalog <name>` or pass `--dir <skills-folder>` to inspect local skills via a temporary local view.
+
+## gskills_origin_stale
+
+The winning release origin (from `--origin`, `GSKILLS_ORIGIN`, `sync/state.json`, or `install-receipt.json`) is a local directory or `file://` path that no longer exists. Nothing was changed. Run `gskills origin reset` (or `unset GSKILLS_ORIGIN` when the environment variable overrides persisted config), then retry.
+
+## gskills_sync_lock_busy
+
+Another `gskills sync` process holds `~/.gskills/sync.lock`. Wait for the holder PID named in the error to finish, then run `gskills sync` again. Live processes past the 30-minute threshold are flagged `stale_suspect` instead of being reaped automatically; dead or recycled PIDs are cleared on the next run.
+
+## gskills_sync_dirty_checkout
+
+The prior installation came from a git checkout with uncommitted changes, so unattended sync refuses to overwrite it (exit `6`). Save or clean those edits first, then explicitly adopt a channel with `gskills sync --adopt-channel stable` or `--adopt-channel main`.
+
+## gskills_sync_runtime_swap_failed
+
+Swapping the `~/.gskills/app` generation symlink failed. The prior generation directory remains intact under `~/.gskills/app-generations/`. Inspect `gskills status` or run `gskills rollback`.
+
+## gskills_sync_reexec_failed
+
+The verified child `install.mjs` spawned for a runtime upgrade exited non-zero. Inspect the stderr tail and trace file path printed in the error, check `gskills status`, and run `gskills rollback` if the install stopped partway.
+
+## gskills_sync_dispatch_failed
+
+A Stage-2 merge dispatch adapter failed or timed out. Stage-1 updates stay intact, the disposable attempt folder is discarded, and the item's attempt counter increments (two failures flip it to `human_only`; `gskills sync retry <item_id>` resets attempts).
+
+## gskills_sync_dispatch_approval_stall
+
+A headless Stage-2 adapter blocked on an interactive approval prompt instead of running non-interactively. Stage-1 updates stay intact and the item is marked `human_only`. Inspect the prepared trees and resolve manually.
+
+## gskills_sync_verify_failed
+
+Post-sync verification (`gskills doctor`, harness refresh, or composition closure) found unresolved errors. Fix the failing skill or harness named in the message, then run `gskills sync --verify`.
+
+## gskills_sync_schedule_failed
+
+Registering or verifying a recurring OS scheduler backend failed. Nothing was scheduled. Inspect the backend stderr printed above or run `gskills sync schedule --backend print` for a manual snippet.
+
+## gskills_sync_schedule_remove_failed
+
+Uninstalling could not unload or remove the recurring OS scheduler entry, so `gskills uninstall` stopped before deleting `~/.gskills`. Run the backend-native removal command printed in the error, or pass `--force`.
+
+## gskills_sync_offline
+
+`gskills sync` could not reach the release origin or fetch target metadata (exit `8`), or a scheduled run skipped during exponential backoff after prior offline failures. Nothing was changed; retry once connectivity returns.
+
+## gskills_sync_apply_stale
+
+`gskills sync apply` or `gskills sync submit` refused to write a staged or submitted merge because the live installed skill digest, sync id, or upstream target changed after the candidate was prepared (exit `7`). Nothing was changed; run `gskills sync` to prepare a fresh workdir.
+
+## gskills_sync_failing
+
+Repeated scheduled sync failures or a missed-run gap exceeding twice the configured interval tripped failure reporting. Inspect `gskills sync status` and the paired run log to fix the underlying cause.
+
+## gskills_sync_no_adapter
+
+`gskills sync --dispatch` was requested without a verified headless adapter or explicit `--dispatch-cmd`. Configure an adapter, pass `--dispatch-cmd`, or resolve queued items manually.
+
+## gskills_sync_runtime_upgrade_required
+
+The target release requires a newer `installer_min` format than the currently running installer while runtime upgrades are frozen (`--no-runtime-upgrade`, scheduled `main`, or soaking release; exit `6`). Nothing was changed; run `gskills sync` interactively without freezing the runtime to upgrade.
 
 ## Composable skill diagnostics and fixes
 
