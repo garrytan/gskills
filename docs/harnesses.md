@@ -1,6 +1,6 @@
 # Supported harnesses and reproducible proof matrix
 
-gskills installs into five terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Hermes Agent** (`hermes`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) for Claude Code, Codex, Grok Build, and Muse Code (with a separate keyless real-Hermes wire proof at [tools/ci/hermes-wire-proof.mjs](../tools/ci/hermes-wire-proof.mjs)) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
+gskills installs into five terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Hermes Agent** (`hermes`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) covering all five installer harnesses (including pinned Hermes `v2026.9.24`, a `v2026.8.3` minimum-floor compatibility smoke target, and the keyless real-Hermes wire proof at [tools/ci/hermes-wire-proof.mjs](../tools/ci/hermes-wire-proof.mjs)) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
 
 ## What each harness supports
 
@@ -8,7 +8,7 @@ gskills installs into five terminal coding harnesses—**Claude Code** (`claude-
 |---|---|---|---|---|---|
 | **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`) | Yes (`~/.claude/settings.json`) | Intact inside plugin bundle |
 | **Codex** | `--harness codex` | Level 0–3 (default 2) | Hook-routed resolver (`~/.codex/hooks.json` -> `~/.gskills/skills`) | Yes (approve via Codex `/hooks`) | Intact inside `~/.gskills/lib` |
-| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml` (or GBrain split ownership) | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
+| **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml`, optional low-idle `--resolver-only` path-routed mode, or GBrain split ownership | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
 | **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user` | No native Muse hooks in v1 | Intact inside plugin bundle |
 
@@ -52,6 +52,38 @@ To verify native SpaceXAI and Meta accounts end-to-end without OpenRouter or API
 | **Codex** | `0.174.0` | Native OpenAI OAuth | `install.mjs --yes --harness codex` (`~/.codex/hooks.json`) | Hook delivered `qr-code` -> `qr.mjs` | PASS — `5,932 B`, byte-for-byte exact |
 | **Grok Build** | `1.0.104 (c886b8920efa)` | Native SpaceXAI OAuth | `grok plugin install <gsk-dir> --trust` | `readToolCall` on installed plugin `qr-code/SKILL.md` -> `qr.mjs` (`11.55s`) | PASS — `6,277 B`, byte-for-byte exact |
 | **Muse Code** | `1.4.25 (1.4.25-R9361.1)` (`muse-spark-1.3-contributor`) | Native Meta OAuth | Project `.agents/skills/` (uncompacted description) | `<read-skill-result name="qr-code">` -> `qr.mjs` (`~10s`) | PASS — `6,029 B`, byte-for-byte exact |
+
+## 7-Harness Idle-Token and Resolver-Recall Proof
+
+We measured idle-turn token overhead, hook latency, and unforced right-skill recall across all **7 harnesses**—combining **520 controlled live trials** on a frozen 40-prompt public benchmark (20 unforced positives across 12 sets + 20 negative coding/near-miss prompts; deterministic tool-call grading, zero LLM judges) with live production receipts ([docs/production-receipts.md](production-receipts.md)) and the containerized proof matrix above.
+
+**Key takeaways:**
+- **Path-routed `--resolver-only` on Hermes cuts cold-start overhead by 99.5% and raises recall from 8/10 to 10/10.** Across 80 live trials on Hermes `v0.21.5` (`2026.9.24`) with Claude Opus 5.5 (commit `5e3b3a593f59`), omitting `skills.external_dirs` dropped true-idle input overhead from `+2,561` to `+12` tokens, cut idle-turn cost **28.6%** (`$0.0420 -> $0.0300`), cut matched-turn cost **20.5%** (`$0.0985 -> $0.0783`), kept **0/10 (0.0%)** false skill loads, and lifted unforced recall from **8/10 (80.0%)** to **10/10 (100.0%)**.
+- **Hiding 65-skill native listings behind the offline hook saves 6,700–7,700 startup tokens on Claude Code and Codex with zero recall loss.** Across 120 live trials (commit `c33e9a16ccaf`), resolver-only hit **10/10 (100%)** unforced recall on both Claude Code (Opus 5.5, vs. `9/10` native) and Codex (GPT-6.2 Sol, vs. `10/10` native), with **0/20** false skill loads.
+- **A 1-entry meta-skill + offline `@gskills/core` resolver cuts Capy idle overhead by 98.2% with 0/40 false triggers.** Across 320 live trials (commit `c33e9a16ccaf`), exact marginal idle tokens dropped from `+4,917` to `+89` on Opus 5.5 (`~+60` on Gemini 4 Neon) with `6/6` `pass^3` stability on both models.
+
+### Consolidated 7-Harness Efficiency Comparison
+
+| Harness | Mode | Cold-Start Catalog Tokens (gskills Delta) | Idle-Turn Tokens (gskills Delta) | Matched-Turn Total / Block Tokens | Resolver / Hook Latency (p50 / p95) | Unforced Activation Recall | Evidence Basis |
+|---|---|---:|---:|---:|---:|---:|---|
+| **Capy** | **1-entry meta-skill + offline CLI resolver** *(recommended)* | **+89 Opus / ~+60 Neon** *(marginal)* | **+89 Opus / ~+60 Neon** *(0/40 false triggers)* | 11,374 Opus / 8,355 Neon total in *(40% less than bulk)* | 11.8 ms / 14.5 ms resolve *(149 ms CLI wall)* | **100% (20/20) Neon; 85% (17/20) Opus** *(6/6 `pass^3` both)* | Controlled live (`n=320`, `c33e9a16ccaf`) |
+| **Capy** | Bulk Drive (65 standalone, 180c trunc.) | +4,917 Opus / +3,941 Neon | +4,917 Opus / +3,941 Neon | 19,555 Opus / 13,878 Neon total in | 0 ms | 100% (20/20) both *(6/6 `pass^3`)* | Controlled live (`n=320`, `c33e9a16ccaf`) |
+| **Claude Code** (`2.1.337`) | **Resolver-only (`UserPromptSubmit` hook, no plugin catalog)** | **~0** (+12 observed) | **~0** zero-overlap / **+518** coding mean *(0/10 loads)* | 65,424 total in *(~640 hook block)* | 37.5 ms / 50.9 ms hook lane | **100% (10/10)** *(95% CI [72.2%, 100%])* | Controlled live (`n=60`, Opus 5.5, `c33e9a16ccaf`) |
+| **Claude Code** (`2.1.337`) | Native `gsk@gsk-local` 65 + hook *(default)* | **+7,709** *(+16,759 for 129)* | +7,709 to +8,053 | 76,585 total in | 37.5 ms / 50.9 ms hook lane | 90% (9/10) *(95% CI [59.6%, 98.2%])* | Controlled live (`n=60`, Opus 5.5, `c33e9a16ccaf`) |
+| **Codex** (`0.174.0`) | **Resolver-only (`hooks.json`, shipped default)** | **~0** (+8 observed) | **~0** zero-overlap / **+331** coding mean *(0/10 loads)* | 37,583 total in *(~410 hook block)* | 34.5 ms / 43.5 ms hook lane | **100% (10/10)** *(95% CI [72.2%, 100%])* | Controlled live (`n=60`, GPT-6.2 Sol, `c33e9a16ccaf`) |
+| **Codex** (`0.174.0`) | Native `skills/` 65 + hook | **+6,704** *(+20,032 est. for 129)* | +6,704 to +7,019 | 57,804 total in | 34.5 ms / 43.5 ms hook lane | 100% (10/10) *(95% CI [72.2%, 100%])* | Controlled live (`n=60`, GPT-6.2 Sol, `c33e9a16ccaf`) |
+| **Hermes Agent** (`v0.21.5` / `2026.9.24`) | **Resolver-only (`--resolver-only`, path-routed `pre_llm_call`, no `external_dirs`)** | **~0** (+12 observed; **-99.5%**) | **~0** zero-overlap / **+473** coding mean *(0/10 loads)* | **60,865 total in** *(~595 hook block; **-20.5%** matched cost)* | 64.7 ms / 82.1 ms live lane *(97.6 / 119.5 ms wall)* | **100% (10/10)** *(95% CI [72.2%, 100%])* | Controlled live (`n=80`, Opus 5.5, `5e3b3a593f59`) |
+| **Hermes Agent** (`v0.21.5` / `2026.9.24`) | Native `skills.external_dirs` 65 + hooks *(default, 60c trunc.)* | **+2,561** *(+5,138 marginal / 5,505 clean for 129)* | +2,561 to +2,876 *(0/10 loads)* | 69,418 total in *(~370 hook block)* | **46.2 ms / 78.1 ms** live lane *(28.2 / 48.9 ms in-proc)* | 80% (8/10) *(95% CI [49.0%, 94.3%]; 8/8 dormancy)* | Controlled live (`n=80`, Opus 5.5, `5e3b3a593f59`) |
+| **Hermes Agent** (`v0.21.5` / `2026.9.24`) | Native `skills.external_dirs` 65 *(`--no-hooks` discovery-only)* | **+2,589** *(+5,138 marginal / 5,505 clean for 129)* | +2,589 *(0 B hook; 0/10 loads)* | 65,788 total in | N/A (0 hooks) | 80% (8/10) *(95% CI [49.0%, 94.3%])* | Controlled live (`n=80`, Opus 5.5, `5e3b3a593f59`) |
+| **OpenClaw** | **Per-turn user-tail resolver (`@gskills/core` + GBrain)** | **0** *(static prefix cache preserved)* | **0** non-matching/deduped *(88 tok amortized mean; -99.77% vs. 38,689)* | **239 tok p50** suggestion block | **13 ms / 41 ms** hook *(16 / 33 ms BM25F)* | 47.2% (17/36) organic read follow-through *(1.83% hit 100 ms cap)* | Live 3.57-day production (383 skills, [docs/production-receipts.md](production-receipts.md)) |
+| **Grok Build** (`1.0.104`) | Native `gsk` plugin *(Level 0; 0 native hooks)* | ~6,745 est. (65) / ~12,786 est. (129, 0 collisions) | Same as cold-start *(no hooks)* | Full catalog + skill body | N/A (0 native hooks) | 100% (3/3 `pass^3`, `qr-code`); 0/1 neg false trigger | Containerized live proof (`d5365a3127c7`, above) |
+| **Muse Code** (`1.4.25`) | Native `gsk` plugin, narrowed `--set` *(32 KB cap; 0 hooks)* | **52.3 KB** (65 + built-ins, compacted) / **60.0 KB (15,055 tok)** (129) | Same as cold-start *(compacts past 32 KB)* | Full catalog + skill body | N/A (0 native hooks) | 1/1 uncompacted project-scope (`qr-code`); offline verified | Static + native proof (`d5365a3127c7`, above) |
+
+### Honest Caveats
+
+- **Coding-turn hook noise:** on 8/10 negative coding prompts, the unconditional offline lexical hook emitted ~330–595 tokens of suggestions across Claude Code, Codex, and Hermes. Every model ignored those suggestions cleanly (**0/30** false skill loads across hooked arms), and future length-normalized score gating can recover those coding-turn tokens.
+- **Why Hermes native `skills.external_dirs` trailed `--resolver-only` (`-7.8 pp / 1k idle tokens`):** when `skills.external_dirs` is non-empty in oneshot mode, Hermes injects `ONESHOT_SKILLS_LOAD_GUIDANCE` telling the model not to load skills for tasks it already knows how to do alongside 60-char-truncated descriptions. Both default and `--no-hooks` skipped the same two tasks (`qr-code` and `govuk-style`), whereas `--resolver-only` kept `external_dirs` empty and hit **10/10**.
+- **Turn-cap exits:** `4/60` Claude Code trials and `15/80` Hermes trials hit the `--max-turns 4` iteration cap (`10/12` non-plain Hermes cap-hits had already loaded the target skill before turn 4); zero timeouts and zero model API errors occurred across all 520 trials.
 
 ## What gskills's hook-routed resolver adds beyond Level 0
 
@@ -105,10 +137,12 @@ node tools/harness-proof/run.mjs --offline --harness auto
 
 ### 2. Sandboxed container live verification (`--live`)
 
-Approval-bypassing `--live` runs refuse to execute without a Docker container boundary (`HP_SANDBOX_REQUIRED`, exit `2`) unless `--allow-unsandboxed` is passed explicitly. Build the non-root proof container image once (UID `10001`, pre-warmed Muse launcher, all 4 CLIs installed):
+Approval-bypassing `--live` runs refuse to execute without a Docker container boundary (`HP_SANDBOX_REQUIRED`, exit `2`) unless `--allow-unsandboxed` is passed explicitly. Build the non-root proof container image once (UID `10001`, pre-warmed Muse launcher, Python 3.12 + pinned Hermes `v2026.9.24`, and all 5 CLIs installed; pass `--target hermes-floor-smoke` to build the offline Hermes `v2026.8.3` minimum-floor compatibility image):
 
 ```bash
 docker build -t gskills-harness-proof:local -f tools/harness-proof/Dockerfile tools/harness-proof
+# Optional offline minimum-floor smoke target (Hermes v2026.8.3):
+docker build --target hermes-floor-smoke -t gskills-hermes-floor:local -f tools/harness-proof/Dockerfile tools/harness-proof
 ```
 
 Then run live trials (mount boundary mounts **only** the disposable sandbox root into the live agent container, never the git checkout; secrets are redacted in raw, JSON, URL, and base64 encodings with fail-closed `HP_REDACTION_REFUSED`):
@@ -117,18 +151,21 @@ Then run live trials (mount boundary mounts **only** the disposable sandbox root
 # Runs live pass^3 on harnesses whose API keys are set; skips missing keys cleanly with --allow-partial
 node tools/harness-proof/run.mjs \
   --live \
-  --harness claude-code,codex,grok,muse \
+  --harness claude-code,codex,hermes,grok,muse \
   --scenario qr-code \
   --trials 3 \
   --grok-backend openrouter \
   --max-budget-usd 3.50 \
   --allow-partial \
   --html ./proof-card.html
+
+# Hermes-specific options:
+node tools/harness-proof/run.mjs --offline --harness hermes --hermes-mode resolver-only --hermes-floor-smoke
 ```
 
-- **Required environment variables per live harness:** `ANTHROPIC_API_KEY` (Claude Code), `OPENAI_API_KEY` (Codex), `XAI_API_KEY` (Grok native) or `OPENROUTER_API_KEY` (Grok via `--grok-backend openrouter`), `META_API_KEY` (Muse Code).
-- **Turn and budget caps:** Claude Code enforces a native per-trial dollar cap (`--max-budget-usd`, reserving the full authorized cap until actual cost settles); pass `--hard-cap` to restrict `--live` strictly to harnesses with native dollar caps. Harnesses without native dollar caps (Codex, Grok Build, Muse Code) use pre-trial and post-turn ledger checks and halt further trials immediately (charging the remaining budget) if any trial times out or produces unparseable usage; `codex exec` also has no native `--max-turns` flag in `0.174.0`, so individual Codex turns are bounded by `--timeout`.
-- **Optional scenarios:** `--scenario automate-workflow`, `--scenario negative-control`, or `--scenario all`.
+- **Required environment variables per live harness:** `ANTHROPIC_API_KEY` (Claude Code; Hermes default Anthropic models), `OPENAI_API_KEY` (Codex; Hermes `openai:*` models), `XAI_API_KEY` (Grok native) or `OPENROUTER_API_KEY` (Grok via `--grok-backend openrouter`; Hermes `openrouter:*` models), `META_API_KEY` (Muse Code).
+- **Turn and budget caps:** Claude Code enforces a native per-trial dollar cap (`--max-budget-usd`, reserving the full authorized cap until actual cost settles); pass `--hard-cap` to restrict `--live` strictly to harnesses with native dollar caps. Harnesses without native dollar caps (Codex, Hermes Agent, Grok Build, Muse Code) enforce a soft per-runner cap with pre-trial and post-turn ledger checks (Hermes prices live turns using canonical per-model rates and halts immediately on unknown model pricing, missing `result` events, timeouts, or `0`-token non-empty responses); `codex exec` also has no native `--max-turns` flag in `0.174.0`, so individual Codex turns are bounded by `--timeout`.
+- **Optional scenarios:** `--scenario automate-workflow`, `--scenario negative-control`, `--scenario gbrain-personal-agent` (GBrain-linked personal-agent brief query), or `--scenario all`.
 - **No-rebill re-render:** If redaction refuses or you want to regenerate `receipt.json`, `matrix.md`, and HTML from a preserved `0700` raw diagnostics directory without paying for another model turn (keep the original secret environment variables exported so the non-reversible commitment check in `redaction-meta.json` passes), run:
 
 ```bash
