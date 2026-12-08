@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { scan, check, checkUrls, main } from "../../../skills/brain-image-embed/scripts/check-images.mjs";
+import { scan, check, checkUrls, downloadImage, main } from "../../../skills/brain-image-embed/scripts/check-images.mjs";
 
 const publicLookup = async () => [{ address: "203.0.113.10", family: 4 }];
 
@@ -117,4 +117,101 @@ test("checkUrls never sends a login from a link or a redirect, and cancels a red
   expect(f.map((x) => x.rule)).toEqual(["login-in-link", "login-in-link"]);
   expect(seen).toEqual(["https://hop.example.com/b.png"]);
   expect(cancelled).toBe(1);
+});
+
+test("checkFullLinks flags embeds missing a companion link and check flags expiring image links", () => {
+  const md = "![Kitchen shelf](../attachments/acme/kitchen.jpg)\n\nSee [Photo](https://storage.example.com/a.png?X-Amz-Signature=abc)\n";
+  const r = check(md, null, { checkFullLinks: true });
+  expect(r.findings.map((f) => f.rule).sort()).toEqual(["bare-link", "expiring-link", "missing-full-link"]);
+  const okMd = "![Kitchen shelf](../attachments/acme/kitchen.jpg)\n[Open full image](../attachments/acme/kitchen.jpg)\n";
+  expect(check(okMd, null, { checkFullLinks: true }).findings).toEqual([]);
+});
+
+test("checkUrls rejects 204 and untyped 200 responses as not-an-image", async () => {
+  const fetchImpl = async (url) => (url.includes("empty") ? { status: 204, headers: { get: () => "" } } : { status: 200, headers: { get: () => "" } });
+  const f = await checkUrls("![A](https://files.example.com/empty.png)\n![B](https://files.example.com/untyped.png)", { fetchFor: () => fetchImpl, lookup: publicLookup });
+  expect(f.map((x) => x.rule + ":" + x.status)).toEqual(["not-an-image:204", "not-an-image:200"]);
+});
+
+test("two-file preview plus distinct full-size link and bucket-key fallback both pass --check-full-links", async () => {
+  const previewAndFull = "![Kitchen shelf](../attachments/acme/kitchen-preview.jpg)\n[Open full image](https://files.example.com/acme/kitchen-full.jpg)\n";
+  expect(check(previewAndFull, null, { checkFullLinks: true }).findings).toEqual([]);
+  const bucketKeyFallback = "![Kitchen shelf](../attachments/acme/kitchen-preview.jpg)\nFull-size key: `acme/kitchen-full.jpg`\n";
+  expect(check(bucketKeyFallback, null, { checkFullLinks: true }).findings).toEqual([]);
+  const brokenFull = await checkUrls(previewAndFull, { fetchFor: () => async () => ({ status: 404, headers: { get: () => "" } }), lookup: publicLookup });
+  expect(brokenFull.map((f) => f.rule + ":" + f.status)).toEqual(["broken:404"]);
+});
+
+test("checkUrls flags unapproved cross-host redirects and downloadImage refuses non-HTTPS or unapproved redirects", async () => {
+  const lookup = async () => [{ address: [93, 184, 216, 34].join("."), family: 4 }];
+  const fetchFor = () => async (u) => u.includes("cdn.example.com") ? new Response(null, { status: 302, headers: { location: "https://other.example.org/pic.png" } }) : new Response("ok", { status: 200, headers: { "content-type": "image/png" } });
+  const f = await checkUrls("![Chart](https://cdn.example.com/pic.png)", { fetchFor, lookup, allowHosts: ["cdn.example.com"] });
+  expect(f.some((x) => x.rule === "unapproved-redirect")).toBe(true);
+  const d1 = await downloadImage("http://cdn.example.com/pic.png", "/tmp/never-written-bie.png", { fetchFor, lookup });
+  expect(d1.ok).toBe(false); expect(d1.error).toContain("HTTPS");
+  const d2 = await downloadImage("https://cdn.example.com/pic.png", "/tmp/never-written-bie.png", { fetchFor, lookup });
+  expect(d2.ok).toBe(false); expect(d2.error).toContain("unapproved host");
+});
+
+test("review fixes: downloadImage validates magic bytes/extension and uses atomic no-overwrite link", async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { detectImageFormat } = await import("../../../skills/brain-image-embed/scripts/check-images.mjs");
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  expect(detectImageFormat(pngBytes)).toBe("png");
+  expect(detectImageFormat(jpgBytes)).toBe("jpeg");
+  expect(detectImageFormat(Buffer.from("not an image"))).toBeNull();
+
+  const dir = mkdtempSync(join(tmpdir(), "bie-rev-"));
+  const lookup = async () => [{ address: [93, 184, 216, 34].join("."), family: 4 }];
+  try {
+    const fakeFetch = () => async () => new Response("<html>login</html>", { status: 200, headers: { "content-type": "image/png" } });
+    const bad = await downloadImage("https://cdn.example.com/a.png", join(dir, "a.png"), { fetchFor: fakeFetch, lookup });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("recognized image format");
+
+    const jpgFetch = () => async () => new Response(jpgBytes, { status: 200, headers: { "content-type": "image/jpeg" } });
+    const mis = await downloadImage("https://cdn.example.com/b.jpg", join(dir, "b.png"), { fetchFor: jpgFetch, lookup });
+    expect(mis.ok).toBe(false);
+    expect(mis.error).toContain("does not match destination extension");
+
+    const dest = join(dir, "race.png");
+    const racingFetch = () => async () => {
+      writeFileSync(dest, "existing-owner-file");
+      return new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+    };
+    const raced = await downloadImage("https://cdn.example.com/race.png", dest, { fetchFor: racingFetch, lookup, overwrite: false });
+    expect(raced.ok).toBe(false);
+    expect(raced.error).toContain("refusing to overwrite");
+    expect(readFileSync(dest, "utf8")).toBe("existing-owner-file");
+
+    const tiffLe = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    const tiffBe = Buffer.from([0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08]);
+    const bigTiff = Buffer.from([0x49, 0x49, 0x2b, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    expect(detectImageFormat(tiffLe)).toBe("tiff");
+    expect(detectImageFormat(tiffBe)).toBe("tiff");
+    expect(detectImageFormat(bigTiff)).toBe("tiff");
+    const tiffFetch = () => async () => new Response(tiffLe, { status: 200, headers: { "content-type": "image/tiff" } });
+    const tiffOk = await downloadImage("https://cdn.example.com/scan.tiff", join(dir, "scan.tiff"), { fetchFor: tiffFetch, lookup });
+    expect(tiffOk.ok).toBe(true);
+    const tiffMis = await downloadImage("https://cdn.example.com/scan.tiff", join(dir, "scan.png"), { fetchFor: tiffFetch, lookup });
+    expect(tiffMis.ok).toBe(false);
+    expect(tiffMis.error).toContain("does not match destination extension");
+
+    const svgDoc = Buffer.from('<?xml version="1.0"?>\n<!-- ' + "x".repeat(700) + ' -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(detectImageFormat(svgDoc)).toBe("svg");
+
+    const enotsupLink = () => { const err = new Error("hard links unsupported"); err.code = "ENOTSUP"; throw err; };
+    const pngFetch = () => async () => new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+    const fbDest = join(dir, "exfat.png");
+    const fbOk = await downloadImage("https://cdn.example.com/exfat.png", fbDest, { fetchFor: pngFetch, lookup, linkFn: enotsupLink });
+    expect(fbOk.ok).toBe(true);
+    const fbExists = await downloadImage("https://cdn.example.com/exfat.png", fbDest, { fetchFor: pngFetch, lookup, linkFn: enotsupLink, overwrite: false });
+    expect(fbExists.ok).toBe(false);
+    expect(fbExists.error).toContain("refusing to overwrite");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

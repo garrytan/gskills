@@ -35,7 +35,8 @@ import { existsSync, lstatSync, readdirSync, realpathSync, statSync, type Stats 
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { ResolverError } from './errors.js';
 import { readBounded, readHeadRegular } from './fsutil.js';
-import { boundBody, cleanText, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillJob } from './frontmatter.js';
+import { estimateTokens } from './block.js';
+import { boundBody, cleanText, parseComposes, parseReferenceDoc, parseSkillDoc, parseSkillJobs, REF_FILE_CAP_BYTES, restricted, SKILL_FILE_CAP_BYTES, type ReferenceDoc, type SkillCompose, type SkillJob } from './frontmatter.js';
 import { parseRoutingTable } from './routing.js';
 import { listingKey, skippedEntry } from './catalog-files.js';
 export { fingerprintChanged } from './catalog-files.js';
@@ -85,10 +86,20 @@ export interface SkillRecord {
   audience?: 'owner';
   /** `gbrain_jobs`: the jobs the skill says it does for gbrain propose. */
   jobs?: SkillJob[];
+  /** Canonical `composes:` dependency declarations. */
+  composes?: SkillCompose[];
+  /** Estimated full SKILL.md token count (bounded to SKILL_FILE_CAP_BYTES). */
+  tok?: number;
+  /** True when SKILL.md exceeded SKILL_FILE_CAP_BYTES so `tok` is a lower bound. */
+  tokTrunc?: true;
+  /** `mutating: true|false` frontmatter flag when explicitly declared. */
+  mutating?: boolean;
+  /** Provider/trust identity (e.g. followed source identity on namespace-less catalogs). */
+  provider?: string;
 }
 
-export type SkipReason = 'duplicate_id' | 'not_model_invocable' | 'ineligible' | 'symlink_outside_root' | 'unreadable' | 'invalid_entry';
-export interface SkippedSkill { reason: SkipReason; id?: string; path?: string; kept?: string }
+export type SkipReason = 'duplicate_id' | 'not_model_invocable' | 'ineligible' | 'symlink_outside_root' | 'unreadable' | 'invalid_entry' | 'invalid_composes';
+export interface SkippedSkill { reason: SkipReason; id?: string; path?: string; kept?: string; detail?: string }
 
 export interface DirFingerprint { dirs: [string, number, string?][]; files: [string, number, number][] }
 
@@ -112,6 +123,71 @@ function tooLarge(what: string): ResolverError {
 }
 
 const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+interface FollowRegistryCache {
+  bySkillName: Map<string, string>;
+  byPlugin: Map<string, string>;
+}
+
+function loadFollowRegistry(gskillsHome: string, cache: Map<string, FollowRegistryCache | null>): FollowRegistryCache | null {
+  let entry = cache.get(gskillsHome);
+  if (entry !== undefined) return entry;
+  entry = null;
+  try {
+    const recPath = join(gskillsHome, 'follow', 'records.json');
+    if (existsSync(recPath)) {
+      const b = readBounded(recPath, 2 * 1024 * 1024);
+      if (b !== 'too_large') {
+        const doc = JSON.parse(b.toString('utf8')) as { sources?: Record<string, { identity?: unknown; plugin?: unknown; skills?: Array<{ name?: unknown }> }> };
+        if (doc?.sources && typeof doc.sources === 'object') {
+          const bySkillName = new Map<string, string>();
+          const byPlugin = new Map<string, string>();
+          for (const [key, src] of Object.entries(doc.sources)) {
+            if (!src || typeof src !== 'object') continue;
+            const prov = `followed:${typeof src.identity === 'string' && src.identity.trim() ? src.identity.trim() : key}`;
+            if (typeof src.plugin === 'string' && src.plugin.trim()) byPlugin.set(src.plugin.trim(), prov);
+            if (Array.isArray(src.skills)) {
+              for (const sk of src.skills) {
+                if (sk && typeof sk.name === 'string' && sk.name.trim() && !bySkillName.has(sk.name.trim())) {
+                  bySkillName.set(sk.name.trim(), prov);
+                }
+              }
+            }
+          }
+          entry = { bySkillName, byPlugin };
+        }
+      }
+    }
+  } catch { /* unreadable records.json: fallback to path-derived provider */ }
+  cache.set(gskillsHome, entry);
+  return entry;
+}
+
+/** Detect per-skill followed provider identity from on-disk follow layout + records.json when present. */
+function detectFollowedProvider(realSkillMdPath: string, skillName: string, pluginNs: string | undefined, cache: Map<string, FollowRegistryCache | null>): string | undefined {
+  const norm = realSkillMdPath.replace(/\\/g, '/');
+  const codexMatch = /^(.*?)\/(?:followed|hermes-followed)\/skills\/([^/]+)\//.exec(norm);
+  if (codexMatch) {
+    const gskillsHome = codexMatch[1] || '/';
+    const dirSlug = codexMatch[2]!;
+    const reg = loadFollowRegistry(gskillsHome, cache);
+    return reg?.bySkillName.get(skillName) ?? reg?.bySkillName.get(dirSlug) ?? `followed:${dirSlug}`;
+  }
+  const marketMatch = /^(.*?)\/follow\/claude-marketplace\/(?:plugins\/)?([^/]+)\//.exec(norm);
+  if (marketMatch) {
+    const gskillsHome = marketMatch[1] || '/';
+    const pluginSlug = pluginNs ?? marketMatch[2]!;
+    const reg = loadFollowRegistry(gskillsHome, cache);
+    return reg?.byPlugin.get(pluginSlug) ?? reg?.bySkillName.get(skillName) ?? `followed:${pluginSlug}`;
+  }
+  return undefined;
+}
+
+function sliceUtf8Bytes(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, 'utf8');
+  if (buf.length <= maxBytes) return text;
+  return buf.subarray(0, maxBytes).toString('utf8').replace(/\uFFFD+$/, '');
+}
 
 function pluginNamespace(skillDir: string, root: string, cache: Map<string, string | null>): string | undefined {
   for (let d = skillDir; d === root || d.startsWith(root + sep); d = dirname(d)) {
@@ -382,7 +458,7 @@ function readSkillReferences(
 }
 
 /** Read --dir sources in precedence order; rootNamespaces[i] names dirs[i]'s skills when no plugin manifest does. */
-export function readDirSources(dirs: readonly string[], rootNamespaces: readonly (string | undefined)[] = [], harness?: string): SourceRead {
+export function readDirSources(dirs: readonly string[], rootNamespaces: readonly (string | undefined)[] = [], harness?: string, rootProviders: readonly (string | undefined)[] = []): SourceRead {
   // gbrain#9559: Claude Code's Skill tool loads only <root>/<name>/SKILL.md, never a checkout's nested copies.
   const maxDepth = harness === 'claude-code' ? 1 : MAX_DEPTH;
   const skills: SkillRecord[] = [];
@@ -391,6 +467,7 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
   const fpDirsSeen = new Set<string>();
   const seen = new Map<string, string>();
   const nsCache = new Map<string, string | null>();
+  const followCache = new Map<string, FollowRegistryCache | null>();
   const budget = { visited: 0, refFiles: 0 };
   let files = 0;
   for (const [di, given] of dirs.entries()) {
@@ -464,14 +541,22 @@ export function readDirSources(dirs: readonly string[], rootNamespaces: readonly
           const name0 = cut(doc.name ?? basename(skillDir), MAX_NAME);
           const ns = pluginNamespace(skillDir, root, nsCache) ?? rootNamespaces[di];
           const id = cut(ns ? `${ns}:${name0}` : name0, MAX_ID);
+          if (doc.composesProblems?.length) {
+            skipped.push({ reason: 'invalid_composes', id, path: real, detail: cut(doc.composesProblems.join('; '), 512) });
+            continue;
+          }
           if (!doc.modelInvocable) { skipped.push({ reason: 'not_model_invocable', id, path: real }); continue; }
           if (!doc.eligible) { skipped.push({ reason: 'ineligible', id, path: real }); continue; }
           const won = seen.get(id);
           if (won !== undefined) { skipped.push({ reason: 'duplicate_id', id, path: real, kept: won }); continue; }
           seen.set(id, real);
           const refs = readSkillReferences(skillDir, inside, fp, fpDirsSeen, budget);
+          const tok = estimateTokens(text);
+          const tokTrunc = head.size > SKILL_FILE_CAP_BYTES ? (true as const) : undefined;
+          const provider = detectFollowedProvider(real, name0, ns, followCache) ?? rootProviders[di];
           skills.push({ id, name: name0, description: cut(doc.description, MAX_DESCRIPTION), ...(doc.whenToUse ? { whenToUse: cut(doc.whenToUse, MAX_DESCRIPTION) } : {}),
-            triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}) });
+            triggers: boundTriggers(doc.triggers), routing: [], body: doc.body, ...refs, path: real, ...(ns ? { namespace: ns } : {}), ...deprecation(doc.deprecated, doc.replacedBy), ...(doc.audience ? { audience: doc.audience } : {}), ...(doc.jobs ? { jobs: doc.jobs } : {}),
+            ...(doc.composes?.length ? { composes: doc.composes } : {}), tok, ...(tokTrunc ? { tokTrunc } : {}), ...(doc.mutating !== undefined ? { mutating: doc.mutating } : {}), ...(provider ? { provider } : {}) });
         }
       }
       level = next.sort();
@@ -538,18 +623,60 @@ export function readJsonSource(text: string): SourceRead {
     const at = typeof o.path === 'string' && o.path ? { path: o.path } : {};
     if (o.disable_model_invocation === true) { skipped.push({ reason: 'not_model_invocable', id, ...at }); return; }
     if (o.eligible === false || (openclaw && (OPENCLAW_HIDDEN.some(f => o[f] === true) || o.modelVisible === false))) { skipped.push({ reason: 'ineligible', id, ...at }); return; }
+    let composes: SkillCompose[] = [];
+    if (Object.hasOwn(o, 'composes')) {
+      const parsedComposes = parseComposes(o.composes);
+      if (parsedComposes.problems.length > 0) {
+        skipped.push({ reason: 'invalid_composes', id, ...at, detail: cut(parsedComposes.problems.join('; '), 512) });
+        return;
+      }
+      composes = parsedComposes.composes;
+    }
     if (seen.has(id)) { skipped.push({ reason: 'duplicate_id', id, kept: id }); return; }
     seen.set(id, id);
     const whenToUse = cut(cleanText(o.when_to_use ?? ''), MAX_DESCRIPTION);
     const jobs = parseSkillJobs(o.gbrain_jobs).jobs;
+    let tok: number | undefined;
+    let tokTrunc: true | undefined;
+    if (typeof o.tok === 'number' && Number.isInteger(o.tok) && o.tok >= 0) {
+      tok = o.tok;
+      if (o.tok_trunc === true || o.tok_trunc === 1) tokTrunc = true;
+    } else if (typeof o.body === 'string' && o.body.trim().length > 0) {
+      const rawBodyBytes = Buffer.byteLength(o.body, 'utf8');
+      if (rawBodyBytes > SKILL_FILE_CAP_BYTES) {
+        tok = estimateTokens(sliceUtf8Bytes(o.body, SKILL_FILE_CAP_BYTES));
+        tokTrunc = true;
+      } else {
+        tok = estimateTokens(o.body);
+      }
+    }
+    const mutating = typeof o.mutating === 'boolean' ? o.mutating : undefined;
+    const rawProv = typeof o.provider === 'string' ? o.provider.trim() : '';
+    // JSON records can only declare untrusted provenance restrictions; never trusted provider authority.
+    const provider = /^(?:followed|untrusted|project|plugin):/.test(rawProv) ? cut(rawProv, MAX_ID) : undefined;
+    const ns = typeof o.namespace === 'string' && o.namespace.trim() ? cut(o.namespace.trim(), 64) : undefined;
     skills.push({ id, name: cut(cleanText(o.name), MAX_NAME), description: cut(cleanText(o.description ?? ''), MAX_DESCRIPTION), ...(whenToUse ? { whenToUse } : {}),
       triggers: boundTriggers(((o.triggers as string[] | undefined) ?? []).map(cleanText).filter(Boolean)),
       routing: ((o.routing as string[] | undefined) ?? []).map(cleanText).filter(Boolean).slice(0, MAX_ROUTING_ROWS),
-      body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
-      ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}) });
+      body: typeof o.body === 'string' ? bodyOf(o.body) : '', ...at, ...(ns ? { namespace: ns } : {}), ...deprecation(o.deprecated === true, typeof o.replaced_by === 'string' ? cleanText(o.replaced_by) : undefined),
+      ...(restricted(o.audience) ? { audience: 'owner' as const } : {}), ...(jobs.length ? { jobs } : {}),
+      ...(composes.length ? { composes } : {}), ...(tok !== undefined ? { tok } : {}), ...(tokTrunc ? { tokTrunc } : {}), ...(mutating !== undefined ? { mutating } : {}), ...(provider ? { provider } : {}) });
   });
   if (bytes <= JSON_SOURCE_CAP_BYTES) return { kind: 'json', skills, skipped, snapshot: text };
-  for (const e of list) { const o = e as Record<string, unknown>; if (typeof o.body === 'string') o.body = settledBody(o.body); }
+  const skillById = new Map(skills.map(s => [s.id, s]));
+  for (const e of list) {
+    const o = e as Record<string, unknown>;
+    const rawId = openclaw ? (typeof o.name === 'string' ? o.name.trim() : '') : (typeof o.id === 'string' ? o.id.trim() : '');
+    const rec = rawId ? skillById.get(rawId) : undefined;
+    if (typeof o.body === 'string') {
+      const shrunk = settledBody(o.body);
+      if (shrunk !== o.body && rec?.tok !== undefined) {
+        o.tok = rec.tok;
+        if (rec.tokTrunc) o.tok_trunc = true;
+      }
+      o.body = shrunk;
+    }
+  }
   return { kind: 'json', skills, skipped, snapshot: JSON.stringify(parsed) };
 }
 
@@ -560,25 +687,172 @@ export function readJsonSource(text: string): SourceRead {
  * the list does not name are left out.
  */
 export function mergeSkillFolders(json: SourceRead, folders: SourceRead): SourceRead {
-  const byName = new Map<string, SkillRecord>();
-  for (const s of folders.skills) {
-    if (!byName.has(s.name)) byName.set(s.name, s);
-    const dirName = s.path ? basename(dirname(s.path)) : undefined;
-    if (dirName && !byName.has(dirName)) byName.set(dirName, s);
+  const canonPath = (p: string | undefined): string | undefined => {
+    if (!p) return undefined;
+    try { return realpathSync(p); } catch { return p; }
+  };
+  const nsOf = (id: string | undefined): string | undefined => {
+    if (!id) return undefined;
+    const c = id.indexOf(':');
+    return c > 0 ? id.slice(0, c) : undefined;
+  };
+  const bareOf = (id: string): string => {
+    const c = id.indexOf(':');
+    return c > 0 ? id.slice(c + 1) : id;
+  };
+
+  const validByPath = new Map<string, SkillRecord>();
+  const validById = new Map<string, SkillRecord>();
+  const invalidByPath = new Map<string, SkippedSkill>();
+  const invalidById = new Map<string, SkippedSkill>();
+  type BareEntry = { kind: 'valid'; rec: SkillRecord; ns?: string } | { kind: 'invalid'; rec: SkippedSkill; ns?: string };
+  const bareMap = new Map<string, BareEntry[]>();
+  const addBare = (key: string | undefined, entry: BareEntry) => {
+    if (!key) return;
+    let list = bareMap.get(key);
+    if (!list) { list = []; bareMap.set(key, list); }
+    list.push(entry);
+  };
+
+  for (const f of folders.skills) {
+    const cp = canonPath(f.path);
+    if (cp && !validByPath.has(cp)) validByPath.set(cp, f);
+    if (!validById.has(f.id)) validById.set(f.id, f);
+    const entry: BareEntry = { kind: 'valid', rec: f, ns: f.namespace ?? nsOf(f.id) };
+    const dirName = f.path ? basename(dirname(f.path)) : undefined;
+    for (const k of new Set([f.name, bareOf(f.id), dirName].filter((x): x is string => Boolean(x)))) addBare(k, entry);
   }
-  const skills = json.skills.map((s) => {
-    const f = byName.get(s.name) ?? byName.get(s.id);
-    if (!f) return s;
-    return { ...s, description: s.description || f.description, ...(s.whenToUse ?? f.whenToUse ? { whenToUse: s.whenToUse ?? f.whenToUse } : {}),
-      triggers: s.triggers.length ? s.triggers : f.triggers, body: s.body || f.body,
+  for (const k of folders.skipped) {
+    if (k.reason !== 'invalid_composes') continue;
+    const cp = canonPath(k.path);
+    if (cp && !invalidByPath.has(cp)) invalidByPath.set(cp, k);
+    if (k.id && !invalidById.has(k.id)) invalidById.set(k.id, k);
+    const entry: BareEntry = { kind: 'invalid', rec: k, ns: nsOf(k.id) };
+    const dirName = k.path ? basename(dirname(k.path)) : undefined;
+    const keys = new Set([k.id ? bareOf(k.id) : undefined, dirName].filter((x): x is string => Boolean(x)));
+    for (const bk of keys) addBare(bk, entry);
+  }
+
+  const skipped: SkippedSkill[] = [...json.skipped];
+  const skills: SkillRecord[] = [];
+  for (const s of json.skills) {
+    let f: SkillRecord | undefined;
+    let bad: SkippedSkill | undefined;
+
+    // 1. Canonical path match first (exact file identity).
+    const sp = canonPath(s.path);
+    if (sp && validByPath.has(sp)) f = validByPath.get(sp);
+    else if (sp && invalidByPath.has(sp)) bad = invalidByPath.get(sp);
+    // 2. Qualified / exact ID match next across valid and invalid folder records.
+    else if (validById.has(s.id)) f = validById.get(s.id);
+    else if (invalidById.has(s.id)) bad = invalidById.get(s.id);
+    // 3. Bare fallback only when unambiguous (never letting an invalid folder in another namespace drop a valid skill).
+    else {
+      const sNs = s.namespace ?? nsOf(s.id);
+      const bareKeys = new Set([s.name, bareOf(s.id)].filter((x): x is string => Boolean(x)));
+      for (const bk of bareKeys) {
+        const raw = bareMap.get(bk);
+        if (!raw?.length) continue;
+        const compat = sNs ? raw.filter(e => !e.ns || e.ns === sNs) : raw;
+        if (compat.length === 1) {
+          if (compat[0]!.kind === 'invalid') bad = compat[0]!.rec;
+          else f = compat[0]!.rec;
+          break;
+        }
+        if (compat.length > 1) {
+          if (compat.every(e => e.kind === 'valid')) {
+            f = (compat[0]! as { kind: 'valid'; rec: SkillRecord }).rec;
+            break;
+          }
+          if (compat.every(e => e.kind === 'invalid')) {
+            bad = (compat[0]! as { kind: 'invalid'; rec: SkippedSkill }).rec;
+            break;
+          }
+          // Mixed valid + invalid bare collision across distinct folders/namespaces: do not drop an unrelated valid skill.
+        }
+      }
+    }
+
+    if (bad) {
+      skipped.push({
+        reason: 'invalid_composes',
+        id: s.id,
+        ...(bad.path ?? s.path ? { path: bad.path ?? s.path } : {}),
+        ...(bad.detail ? { detail: bad.detail } : {}),
+      });
+      continue;
+    }
+    if (!f) {
+      skills.push(s);
+      continue;
+    }
+    const tok = f.tok !== undefined ? f.tok : s.tok;
+    const tokTrunc = f.tok !== undefined ? f.tokTrunc : s.tokTrunc;
+    skills.push({
+      ...s,
+      description: s.description || f.description,
+      ...(s.whenToUse ?? f.whenToUse ? { whenToUse: s.whenToUse ?? f.whenToUse } : {}),
+      triggers: s.triggers.length ? s.triggers : f.triggers,
+      body: s.body || f.body,
       ...(s.refTriggers ?? f.refTriggers ? { refTriggers: s.refTriggers ?? f.refTriggers } : {}),
       ...(s.refDescription ?? f.refDescription ? { refDescription: s.refDescription ?? f.refDescription } : {}),
       ...(s.refBody ?? f.refBody ? { refBody: s.refBody ?? f.refBody } : {}),
       ...(s.refs ?? f.refs ? { refs: s.refs ?? f.refs } : {}),
       ...(s.path ?? f.path ? { path: s.path ?? f.path } : {}),
-      ...deprecation(s.deprecated ?? f.deprecated, s.replacedBy ?? f.replacedBy), ...(s.audience ?? f.audience ? { audience: s.audience ?? f.audience } : {}), ...(s.jobs ?? f.jobs ? { jobs: s.jobs ?? f.jobs } : {}) };
-  });
-  return { ...json, skills };
+      ...deprecation(s.deprecated ?? f.deprecated, s.replacedBy ?? f.replacedBy),
+      ...(s.audience ?? f.audience ? { audience: s.audience ?? f.audience } : {}),
+      ...(s.jobs ?? f.jobs ? { jobs: s.jobs ?? f.jobs } : {}),
+      ...(s.composes ?? f.composes ? { composes: s.composes ?? f.composes } : {}),
+      ...(tok !== undefined ? { tok } : {}),
+      ...(tokTrunc ? { tokTrunc } : {}),
+      ...((s.mutating === true || f.mutating === true) ? { mutating: true } : (s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
+      ...(s.provider ?? f.provider ? { provider: s.provider ?? f.provider } : {}),
+    });
+  }
+  return { ...json, skills, skipped };
+}
+
+/**
+ * Validate composition metadata on an adapter-supplied bundled source so
+ * malformed `composes:` fails closed identically across all 5 ingestion paths.
+ */
+export function normalizeBundledSource(src: SourceRead): SourceRead {
+  const skills: SkillRecord[] = [];
+  const skipped: SkippedSkill[] = [...src.skipped];
+  for (const s of src.skills) {
+    const raw = s as SkillRecord & { composesProblems?: string[] };
+    if (Array.isArray(raw.composesProblems) && raw.composesProblems.length > 0) {
+      skipped.push({
+        reason: 'invalid_composes',
+        id: s.id,
+        ...(s.path ? { path: s.path } : {}),
+        detail: cut(raw.composesProblems.join('; '), 512),
+      });
+      continue;
+    }
+    if (Object.hasOwn(s, 'composes') && s.composes !== undefined) {
+      const parsed = parseComposes(s.composes);
+      if (parsed.problems.length > 0) {
+        skipped.push({
+          reason: 'invalid_composes',
+          id: s.id,
+          ...(s.path ? { path: s.path } : {}),
+          detail: cut(parsed.problems.join('; '), 512),
+        });
+        continue;
+      }
+      if (parsed.composes.length > 0) {
+        skills.push({ ...s, composes: parsed.composes });
+      } else {
+        const rest = { ...s };
+        delete rest.composes;
+        skills.push(rest);
+      }
+      continue;
+    }
+    skills.push(s);
+  }
+  return { ...src, skills, skipped };
 }
 
 function readSmallJson(path: string): unknown {
@@ -595,7 +869,7 @@ function readSmallJson(path: string): unknown {
  * with an existing installPath. A plugin's skills are namespaced by its
  * manifest name, else by the id's plugin part.
  */
-export function claudePluginRoots(claudeDir: string): { roots: string[]; namespaces: (string | undefined)[]; files: string[] } {
+export function claudePluginRoots(claudeDir: string): { roots: string[]; namespaces: (string | undefined)[]; providers: (string | undefined)[]; files: string[] } {
   const settingsPath = join(claudeDir, 'settings.json');
   const installedPath = join(claudeDir, 'plugins', 'installed_plugins.json');
   const enabled = (readSmallJson(settingsPath) as { enabledPlugins?: Record<string, unknown> } | null)?.enabledPlugins;
@@ -603,7 +877,8 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
   const files = [settingsPath, installedPath].filter(f => existsSync(f));
   const roots: string[] = [];
   const namespaces: (string | undefined)[] = [];
-  if (!enabled || typeof enabled !== 'object' || !installed || typeof installed !== 'object') return { roots, namespaces, files };
+  const providers: (string | undefined)[] = [];
+  if (!enabled || typeof enabled !== 'object' || !installed || typeof installed !== 'object') return { roots, namespaces, providers, files };
   for (const id of Object.keys(installed).sort()) {
     if (!Object.hasOwn(enabled, id) || enabled[id] !== true) continue;
     const raw = installed[id];
@@ -615,14 +890,18 @@ export function claudePluginRoots(claudeDir: string): { roots: string[]; namespa
     const plugin = id.split('@')[0]!;
     roots.push(path);
     namespaces.push(PLUGIN_NAME.test(plugin) ? plugin : undefined);
+    // Only gskills' own local marketplace id (gsk@gsk-local) receives bundled trust;
+    // every other plugin retains its full plugin@marketplace identity so two marketplaces
+    // publishing the same plugin name cannot share provider trust.
+    providers.push(id === 'gsk@gsk-local' ? 'bundled:gsk' : `plugin:${id}`);
   }
-  return { roots, namespaces, files };
+  return { roots, namespaces, providers, files };
 }
 
 /** The skills of Claude Code's enabled user-scope plugins; the fingerprint also covers the two plugin records. */
 export function readClaudePluginSources(claudeDir: string): SourceRead {
-  const { roots, namespaces, files } = claudePluginRoots(claudeDir);
-  const read = roots.length ? readDirSources(roots, namespaces) : { kind: 'dir' as const, skills: [], skipped: [], fingerprint: { dirs: [], files: [] } };
+  const { roots, namespaces, providers, files } = claudePluginRoots(claudeDir);
+  const read = roots.length ? readDirSources(roots, namespaces, undefined, providers) : { kind: 'dir' as const, skills: [], skipped: [], fingerprint: { dirs: [], files: [] } };
   const fp = read.fingerprint!;
   const pluginsDir = join(claudeDir, 'plugins');
   try { fp.dirs.unshift([pluginsDir, statSync(pluginsDir).mtimeMs]); } catch { /* no plugins yet */ }

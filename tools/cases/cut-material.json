@@ -183,7 +183,7 @@
       ]
     },
     "file-archive-ingestion": {
-      "skill_md_sha256": "0596ac401375f7941f0fe0951e4409fa6909cf5c5c8256f0c9ba15a36dacb9da",
+      "skill_md_sha256": "63591b8a1a8caf5950e219d693b1a2022ce58afce0366d2e351329f0eef075f8",
       "material": [
         {
           "line": 63,
@@ -193,6 +193,10 @@
         {
           "lines": "65-67",
           "why": "the code block that runs scripts/crawl.mjs"
+        },
+        {
+          "lines": "173",
+          "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
@@ -203,11 +207,15 @@
       ]
     },
     "brain-librarian": {
-      "skill_md_sha256": "ead5d2d44b514451481e8ea5eeef461ed2074c550626aaaeeaf14191063e2ccc",
+      "skill_md_sha256": "cca6a4f66941432dc2d9045888e66c05f1b54c4171ebb91b4caa15c326203f76",
       "material": [
         {
           "lines": "30-35",
           "why": "the code block that runs scripts/librarian.mjs"
+        },
+        {
+          "lines": "76",
+          "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [

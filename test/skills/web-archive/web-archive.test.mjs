@@ -127,3 +127,83 @@ describe("web-archive", () => {
     expect(out.screenshotError).toBe("no browser");
   });
 });
+
+test("loop1: redacts secret query params, skips comment-masked <head>, detects SPA login wall even with monolith, and propagates browser blockedRequests", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-l1-"));
+  const sec = "s3cr3t999";
+  const out = await archiveOne("https://example.com/doc?access_token=" + sec, { outDir: dir, now: when, io: { fetchPage: okPage, findMonolith: () => null, renderedHtml: async () => ({ ok: true, html: "<html><!-- <head> --><head></head><body>ok</body></html>", blockedRequests: ["127.0.0.1:80 (loopback)"] }), screenshot: async () => ({ ok: true }) } });
+  expect(out.ok).toBe(true);
+  expect(JSON.stringify(out)).not.toContain(sec);
+  expect(out.blockedRequests).toEqual(["127.0.0.1:80 (loopback)"]);
+  expect(out.partial).toBe(true);
+  expect(blockScripts("<html><!-- <head> --><head></head></html>")).toBe("<html><!-- <head> --><head>" + NO_SCRIPT_CSP + "</head></html>");
+  const spaWall = await archiveOne("https://example.com/app", { outDir: dir, now: when, io: { fetchPage: async () => ({ ok: false, blocked: true, reason: "no-readable-text", url: "https://example.com/app" }), findMonolith: () => "/usr/bin/monolith", renderedHtml: async () => ({ ok: true, html: "<html><title>Sign in</title><form><input type=\"password\">Sign in to continue</form></html>" }), screenshot: async () => ({ ok: true }) } });
+  expect(spaWall).toMatchObject({ ok: false, skipped: true, reason: "login-required" });
+});
+
+test("loop2: strips monolith metadata comment and base-tag query secrets, blocks remote assets in offline CSP, sanitizes errors, and fails closed on SPA render failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-l2-"));
+  const sec = "topsecret999";
+  expect(NO_SCRIPT_CSP).toContain("default-src 'none'");
+  const mOut = await archiveOne("https://example.com/doc?token=" + sec, {
+    outDir: dir, now: when, noJs: true,
+    io: {
+      fetchPage: okPage,
+      findMonolith: () => "/usr/bin/monolith",
+      startGuard: stubGuard(),
+      run: async (_f, args) => { writeFileSync(args[args.indexOf("-o") + 1], "<!doctype html><!-- Saved from https://example.com/doc?token=" + sec + " --><html><head></head><body>ok</body></html>"); return { ok: true }; },
+      screenshot: async () => ({ ok: true }),
+    },
+  });
+  expect(mOut.ok).toBe(true);
+  expect(readFileSync(mOut.files.html.path, "utf8")).not.toContain(sec);
+  const keepJsOut = await archiveOne("https://example.com/page?api_key=" + sec, {
+    outDir: dir, now: when, noJs: false,
+    io: { fetchPage: okPage, findMonolith: () => null, renderedHtml: async () => ({ ok: true, html: "<html><head></head><body>ok</body></html>" }), screenshot: async () => ({ ok: true }) },
+  });
+  expect(keepJsOut.ok).toBe(true);
+  expect(readFileSync(keepJsOut.files.html.path, "utf8")).not.toContain(sec);
+  const errOut = await archiveOne("https://example.com/fail?sig=" + sec, {
+    outDir: dir, now: when, noJs: true,
+    io: { fetchPage: okPage, findMonolith: () => "/usr/bin/monolith", startGuard: stubGuard(), run: async () => ({ ok: false, error: "failed fetching https://example.com/fail?sig=" + sec }), screenshot: async () => ({ ok: false }) },
+  });
+  expect(errOut.ok).toBe(false);
+  expect(JSON.stringify(errOut)).not.toContain(sec);
+  const spaFail = await archiveOne("https://example.com/spa", {
+    outDir: dir, now: when, noJs: true,
+    io: { fetchPage: async () => ({ ok: false, blocked: true, reason: "no-readable-text", url: "https://example.com/spa", body: "<html><body></body></html>" }), findMonolith: () => null, renderedHtml: async () => ({ ok: false, error: "chrome crashed" }), screenshot: async () => ({ ok: false }) },
+  });
+  expect(spaFail.ok).toBe(false);
+  expect(spaFail.error).toContain("chrome crashed");
+});
+
+test("loop3: strips meta-refresh, handles commented scripts & unspaced onerror, sanitizes existing <base href>, preserves DOCTYPE, redacts authkey, detects monolith block, rejects empty flags", async () => {
+  const { parseArgs, redactUrl } = await import("../../../skills/web-archive/scripts/archive.mjs");
+  expect(() => parseArgs(["--out", "", "https://example.com"])).toThrow();
+  expect(() => parseArgs(["--file", ""])).toThrow();
+  expect(redactUrl("https://example.com/s?authkey=secret123")).not.toContain("secret123");
+  expect(redactUrl("https://" + "user" + ":" + "pw" + "@not a url?tok=secret123")).not.toContain("secret123");
+  const stripped = stripScripts('<!-- <script> --><p>keep</p><meta http-equiv="refresh" content="0;url=https://evil.test"><img src="x"onerror="alert(1)"><script>bad()</script>');
+  expect(stripped).toContain("<p>keep</p>");
+  expect(stripped).not.toContain("refresh");
+  expect(stripped).not.toContain("onerror");
+  const blocked = blockScripts("<!DOCTYPE html><title>about <head> tags</title><p>hi</p>");
+  expect(blocked.startsWith("<!DOCTYPE html><head>")).toBe(true);
+  const dir = mkdtempSync(join(tmpdir(), "wa-l3-"));
+  const baseOut = await archiveOne("https://example.com/doc", {
+    outDir: dir, now: when, noJs: false,
+    io: { fetchPage: okPage, findMonolith: () => null, renderedHtml: async () => ({ ok: true, html: '<html><head><base href="https://' + 'u' + ':' + 'p' + '@example.com/doc?authkey=tok999"></head><body>ok</body></html>' }), screenshot: async () => ({ ok: false, error: "no chrome" }) },
+  });
+  expect(baseOut.ok).toBe(true);
+  expect(readFileSync(baseOut.files.html.path, "utf8")).not.toContain("tok999");
+  expect(baseOut.note || "").not.toContain("use the PNG");
+  const monoWall = await archiveOne("https://example.com/wall", {
+    outDir: dir, now: when, noJs: true,
+    io: {
+      fetchPage: okPage, findMonolith: () => "/usr/bin/monolith", startGuard: stubGuard(),
+      run: async (_f, args) => { writeFileSync(args[args.indexOf("-o") + 1], '<html><title>Sign in</title><form><input type="password">Sign in to continue</form></html>'); return { ok: true }; },
+      screenshot: async () => ({ ok: true }),
+    },
+  });
+  expect(monoWall).toMatchObject({ ok: false, skipped: true, reason: "login-required" });
+});

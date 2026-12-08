@@ -82,7 +82,7 @@ Confirm discovery with `muse skills list --source plugin --json`. See [Muse Code
    {"selected": "all"}
    ```
 
-Pure-instruction skills (and skills with self-contained scripts) work immediately via pack import. Because QM materializes each imported skill into an isolated `.agent-skills/<conversation>/<name>/` folder, helper scripts that import `../../../lib/` (currently 43 scripts across 39 skills) cannot resolve `../../../lib/` from that copy—run those scripts directly from a `garrytan/gskills` clone in the sandbox where `lib/` sits next to `skills/`, or deselect them in **Browse skills…**.
+Pure-instruction skills (and skills with self-contained scripts) work immediately via pack import. Because QM materializes each imported skill into an isolated `.agent-skills/<conversation>/<name>/` folder, helper scripts that import `../../../lib/` (currently 44 scripts across 40 skills) cannot resolve `../../../lib/` from that copy—run those scripts directly from a `garrytan/gskills` clone in the sandbox where `lib/` sits next to `skills/`, or deselect them in **Browse skills…**.
 
 ### OpenClaw
 

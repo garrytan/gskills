@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { carriedPoints, changeGate, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { carriedPoints, changeGate, isNonRoutingSkillSidecar, staleRun, validateConfig, type GateRow, type GateSide } from '../../bench/lib/gate.ts';
+import { materialize } from '../../bench/lib/topology.ts';
 import { candidateProblems, gate, unqualified } from '../../bench/gate.ts';
 
 const ROOT = join(import.meta.dir, '..', '..');
@@ -279,3 +280,114 @@ describe('the gate checks what it is given before it counts', () => {
   });
 });
 
+describe('routing-gate sidecar exemption (isNonRoutingSkillSidecar and --no-renames -z)', () => {
+  test('classifies skills/<slug>/evals/** and skills/<slug>/RESEARCH.md as non-routing sidecars only', () => {
+    expect(isNonRoutingSkillSidecar('skills/qr-code/evals/precheck.mjs')).toBe(true);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/evals/tasks/t01-ec-1.json')).toBe(true);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/RESEARCH.md')).toBe(true);
+
+    expect(isNonRoutingSkillSidecar('skills/qr-code/SKILL.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/scripts/run.mjs')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/references/guide.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/references/RESEARCH.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/references/research.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/routing-eval.jsonl')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/qr-code/evals')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/conventions/RESEARCH.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/conventions/evals/foo.json')).toBe(false);
+    expect(isNonRoutingSkillSidecar('skills/RESEARCH.md')).toBe(false);
+    expect(isNonRoutingSkillSidecar('sets.json')).toBe(false);
+    expect(isNonRoutingSkillSidecar('coverage/gbrain-skills.json')).toBe(false);
+  });
+
+  test('adding or editing evals/ or RESEARCH.md does not invalidate a counted routing run', () => {
+    const t = fixtureTree();
+    mkdirSync(join(t.dir, 'skills', 'a', 'evals', 'tasks'), { recursive: true });
+    writeFileSync(join(t.dir, 'skills', 'a', 'evals', 'precheck.mjs'), '// untracked precheck\n');
+    writeFileSync(join(t.dir, 'skills', 'a', 'RESEARCH.md'), '# Research\n');
+    expect(staleRun(t.head, 'cand', t.dir)).toEqual([]);
+
+    t.git('add', '-A');
+    t.git('commit', '-q', '-m', 'add sidecars');
+    expect(staleRun(t.head, 'cand', t.dir)).toEqual([]);
+
+    writeFileSync(join(t.dir, 'skills', 'a', 'evals', 'tasks', 't01.json'), '{"id":"t01"}\n');
+    writeFileSync(join(t.dir, 'skills', 'a', 'RESEARCH.md'), '# Research updated\n');
+    expect(staleRun(t.head, 'cand', t.dir)).toEqual([]);
+  });
+
+  test('editing SKILL.md, scripts/, or references/ still invalidates the routing gate', () => {
+    const cases: Array<[string, string]> = [
+      ['skills/a/SKILL.md', '---\nname: a\ndescription: edited\n---\n'],
+      ['skills/a/scripts/tool.mjs', 'export const x = 1;\n'],
+      ['skills/a/references/guide.md', '# Guide\n'],
+      ['skills/a/references/research.md', '# Misplaced research\n'],
+    ];
+    for (const [rel, body] of cases) {
+      const t = fixtureTree();
+      mkdirSync(dirname(join(t.dir, rel)), { recursive: true });
+      writeFileSync(join(t.dir, rel), body);
+      const stale = staleRun(t.head, 'cand', t.dir);
+      expect(stale.length, rel).toBe(1);
+      expect(stale[0], rel).toContain('GATE_RUN_STALE');
+      expect(stale[0], rel).toContain(rel);
+    }
+  });
+
+  test('renaming SKILL.md -> RESEARCH.md or SKILL.md -> evals/... CANNOT bypass the gate (--no-renames -z)', () => {
+    const t1 = fixtureTree();
+    t1.git('mv', 'skills/a/SKILL.md', 'skills/a/RESEARCH.md');
+    const staged = staleRun(t1.head, 'cand', t1.dir);
+    expect(staged.length).toBe(1);
+    expect(staged[0]).toContain('GATE_RUN_STALE');
+    expect(staged[0]).toContain('skills/a/SKILL.md');
+
+    t1.git('commit', '-q', '-m', 'rename SKILL.md to RESEARCH.md');
+    const committed = staleRun(t1.head, 'cand', t1.dir);
+    expect(committed.length).toBe(1);
+    expect(committed[0]).toContain('GATE_RUN_STALE');
+    expect(committed[0]).toContain('skills/a/SKILL.md');
+
+    const t2 = fixtureTree();
+    mkdirSync(join(t2.dir, 'skills', 'a', 'evals'), { recursive: true });
+    t2.git('mv', 'skills/a/SKILL.md', 'skills/a/evals/moved.md');
+    t2.git('commit', '-q', '-m', 'rename SKILL.md into evals');
+    const movedEval = staleRun(t2.head, 'cand', t2.dir);
+    expect(movedEval.length).toBe(1);
+    expect(movedEval[0]).toContain('GATE_RUN_STALE');
+    expect(movedEval[0]).toContain('skills/a/SKILL.md');
+  });
+
+  test('materialize excludes skills/<slug>/evals/ strictly for gskills while preserving SKILL.md, RESEARCH.md, and non-gskills catalogs', () => {
+    const base = mkdtempSync(join(tmpdir(), 'gskills-topo-evals-'));
+    const gbrainSkills = join(base, 'gbrain-skills');
+    const gskills = join(base, 'gskills');
+    const project = join(base, 'project-skills');
+    const outRoot = join(base, 'out');
+    mkdirSync(join(gbrainSkills, 'kept'), { recursive: true });
+    writeFileSync(join(gbrainSkills, 'kept', 'SKILL.md'), '---\nname: kept\ndescription: kept skill\n---\n# kept\n');
+    mkdirSync(join(gskills, 'demo', 'evals', 'tmp'), { recursive: true });
+    writeFileSync(join(gskills, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: demo skill\n---\n# demo\n');
+    writeFileSync(join(gskills, 'demo', 'RESEARCH.md'), '# Research\n');
+    writeFileSync(join(gskills, 'demo', 'evals', 'precheck.mjs'), '// eval only\n');
+    writeFileSync(join(gskills, 'demo', 'evals', 'tmp', 'SKILL.md'), '---\nname: leaked\n---\n');
+    mkdirSync(join(project, 'proj', 'evals'), { recursive: true });
+    writeFileSync(join(project, 'proj', 'SKILL.md'), '---\nname: proj\ndescription: proj skill\n---\n# proj\n');
+    writeFileSync(join(project, 'proj', 'evals', 'keep.txt'), 'kept for project catalog\n');
+
+    materialize(outRoot, { harness: 'codex', gstack: false }, {
+      gbrainSkills,
+      gbrainKeep: ['kept'],
+      gskills: [gskills],
+      project,
+      gskillsPlugin: 'gsk',
+    });
+
+    const staged = join(outRoot, 'home', '.gskills', 'skills', 'demo');
+    expect(existsSync(join(staged, 'SKILL.md'))).toBe(true);
+    expect(existsSync(join(staged, 'RESEARCH.md'))).toBe(true);
+    expect(existsSync(join(staged, 'evals'))).toBe(false);
+    expect(existsSync(join(staged, 'evals', 'tmp', 'SKILL.md'))).toBe(false);
+    expect(existsSync(join(outRoot, 'project', '.agents', 'skills', 'proj', 'evals', 'keep.txt'))).toBe(true);
+  });
+});

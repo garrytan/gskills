@@ -103,3 +103,8 @@ skill says otherwise.
 
 Then tell the user the two or three articles scored 4 or 5, with one line
 each, and where the rest are.
+
+## Hardening notes
+
+- **Added flags and guards:** `scripts/crawl.mjs` supports `--out <dir>`, `--chars <n>`, and `--help`.
+- **Network and privacy guards:** Strips tracking and auth query parameters before fetching, blocks private, loopback, and link-local hosts via `pinnedFetch()`, enforces response size and character caps, and treats fetched article text as untrusted data.

@@ -1,6 +1,14 @@
-// Routing eval fixtures for skills/web-archive. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"archive this page before they change the terms https://example.com/terms","expected_skill":"web-archive"}
-{"intent":"save a copy of this page with a timestamp","expected_skill":"web-archive"}
-{"intent":"archive these links from my report","expected_skill":"web-archive"}
-{"intent":"preserve this web page so I can prove what it said","expected_skill":"web-archive"}
-{"intent":"archive this email thread in my inbox","expected_skill":null}
+{"intent":"Archive this web page so we keep a local HTML copy and checksum: https://example.com/terms.","expected_skill":"web-archive"}
+{"intent":"Snapshot this URL before it changes: https://example.com/pricing.","expected_skill":"web-archive"}
+{"intent":"Preserve these five policy links from urls.txt with screenshots and SHA-256 receipts.","expected_skill":"web-archive"}
+{"intent":"Save a lasting offline HTML archive of https://example.com/announcement before it disappears.","expected_skill":"web-archive"}
+{"intent":"Archive this list of reference URLs into ./saved-pages with hashes.","expected_skill":"web-archive"}
+{"intent":"Keep a verifiable passive offline copy of https://example.com/privacy-policy.","expected_skill":"web-archive"}
+{"intent":"Take a readable PNG screenshot of this dashboard chart so I can share it.","expected_skill":"web-screenshot","ambiguous_with":["web-archive"]}
+{"intent":"Archive ~/Projects/old-site to restic so I can delete it and free disk space.","expected_skill":"archive-data","ambiguous_with":["web-archive"]}
+{"intent":"Convert my local Markdown report notes/q3.md into a standalone styled single-page HTML document.","expected_skill":"single-page-html","ambiguous_with":["web-archive"]}
+{"intent":"Ingest every post from this Substack publication RSS feed into my GBrain.","expected_skill":"blog-ingest","ambiguous_with":["web-archive"]}
+{"intent":"Enrich this raw scraped article dump already in GBrain into an executive summary and quotes.","expected_skill":"article-enrichment","ambiguous_with":["web-archive"]}
+{"intent":"Search the open web for primary sources about distributed consensus.","expected_skill":"exa"}
+{"intent":"Check the Wayback Machine for what example.com/pricing looked like in 2019.","expected_skill":null}
+{"intent":"Send a follow-up email to the design team.","expected_skill":null}

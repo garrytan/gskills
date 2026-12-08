@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseEntity, log, pending, done, rotate, check, main } from "../../../skills/brain-enrichment-pipeline/scripts/backlog.mjs";
+import { parseEntity, log, pending, done, rotate, check, setEnabled, main } from "../../../skills/brain-enrichment-pipeline/scripts/backlog.mjs";
 
 const fresh = () => join(mkdtempSync(join(tmpdir(), "backlog-")), "backlog.jsonl");
 
@@ -75,4 +75,47 @@ test("an entry logged after a cut-off line stays readable", () => {
   expect(lines.length).toBe(3);
   expect(JSON.parse(lines[2]).summary).toBe("after the cut");
   expect(lines[1]).toBe('{"id":"half","ts":"2026');
+});
+
+test("main rejects unknown flags, missing flag values, and invalid --days", () => {
+  const path = fresh();
+  const o = console.log, e = console.error; console.log = () => {}; console.error = () => {};
+  try {
+    expect(main(["done", "--log", path, "abc", "--page", "companies/acme.md"])).toBe(2);
+    expect(main(["log", "--log", path, "--source", "s", "--summary", "z", "--bogus", "1"])).toBe(2);
+    expect(main(["rotate", "--log", path, "--days", "nope"])).toBe(2);
+    expect(main(["rotate", "--log", path, "--days", "-5"])).toBe(2);
+    expect(main(["done", "--log", path])).toBe(2);
+  } finally { console.log = o; console.error = e; }
+});
+
+test("log stores --ref provenance and done --entity tracks per-entity completion", () => {
+  const path = fresh();
+  const t = new Date("2026-01-10T10:00:00Z");
+  const id = log(path, { source: "web search", ref: "https://example.com/acme", summary: "Jordan joined Acme", entities: [parseEntity("company:Acme"), parseEntity("person:Jordan Lee")], now: t }).logged;
+  const p1 = pending(path);
+  expect(p1.length).toBe(2);
+  expect(p1[0].summaries[0]).toContain("https://example.com/acme");
+  expect(done(path, [id], { entity: "company:Acme", pages: ["companies/acme.md"], now: t })).toEqual({ marked: 0, partial: 1 });
+  expect(() => done(path, [id], { entity: "company:Other", now: t })).toThrow(/not found/);
+  const p2 = pending(path);
+  expect(p2.length).toBe(1);
+  expect(p2[0].slug).toBe("jordan-lee");
+  expect(done(path, [id], { entity: "person:jordan-lee", pages: ["people/jordan-lee.md"], now: t })).toEqual({ marked: 1 });
+  expect(pending(path)).toEqual([]);
+});
+
+test("passive log enforces enabled marker, secrets are rejected, and --skip-reason persists", () => {
+  const path = fresh();
+  expect(log(path, { source: "web", summary: "x", passive: true }).skipped).toBeTruthy();
+  setEnabled(path, true);
+  const id = log(path, { source: "web", summary: "x", passive: true }).logged;
+  expect(id).toBeTruthy();
+  setEnabled(path, false);
+  expect(log(path, { source: "web", summary: "y", passive: true }).skipped).toBeTruthy();
+  const fakeTok = ["gh", "p_", "a1b2c3d4e5".repeat(4)].join("");
+  expect(() => log(path, { source: "web", summary: "token " + fakeTok })).toThrow(/refusing to log/);
+  expect(done(path, [id], { skipReason: "duplicate fact" })).toEqual({ marked: 1 });
+  const saved = JSON.parse(readFileSync(path, "utf8").trim());
+  expect(saved.skip_reason).toBe("duplicate fact");
 });

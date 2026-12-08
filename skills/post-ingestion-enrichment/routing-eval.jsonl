@@ -1,5 +1,10 @@
-// Routing eval fixtures for skills/post-ingestion-enrichment. Each positive intent contains at least one trigger phrase.
-{"intent":"Link new articles to my concepts from this week's reading.","expected_skill":"post-ingestion-enrichment"}
-{"intent":"Run post-ingestion enrichment on everything saved since Monday.","expected_skill":"post-ingestion-enrichment"}
-{"intent":"Backfill concept links for the 300 articles I imported, dry run first.","expected_skill":"post-ingestion-enrichment"}
-{"intent":"summarize this article in two lines","expected_skill":null}
+// Routing eval fixtures for skills/post-ingestion-enrichment. Negatives separate article-enrichment, brain-enrichment-pipeline, blog-ingest, file-archive-ingestion, and brain-librarian.
+{"intent":"Run post-ingestion enrichment to weave newly ingested articles into existing concept, person, and company pages.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"Cross-link the articles I ingested in the last 24 hours back into my concept and people pages.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"Backfill concept backlinks across all my sources/articles in GBrain.","expected_skill":"post-ingestion-enrichment"}
+{"intent":"Rewrite these raw scraped article text dumps in sources/articles into clean structured summaries and quotes.","expected_skill":"article-enrichment","ambiguous_with":["post-ingestion-enrichment"]}
+{"intent":"Run the full multi-stage brain enrichment pipeline over my knowledge graph.","expected_skill":"brain-enrichment-pipeline","ambiguous_with":["post-ingestion-enrichment"]}
+{"intent":"Ingest all posts from this author's blog RSS archive into GBrain.","expected_skill":"blog-ingest","ambiguous_with":["post-ingestion-enrichment"]}
+{"intent":"Crawl my 20 GB Dropbox archive and build a resumable ingestion manifest.","expected_skill":"file-archive-ingestion","ambiguous_with":["post-ingestion-enrichment"]}
+{"intent":"Check my GBrain repo for uncommitted note files, unindexed pages, and taxonomy drift.","expected_skill":"brain-librarian","ambiguous_with":["post-ingestion-enrichment"]}
+{"intent":"Create a brand new concept page from scratch explaining Raft consensus.","expected_skill":null}

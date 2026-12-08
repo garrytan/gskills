@@ -147,3 +147,8 @@ Receipt: <session file>:<line> (<time>), or <brain page>
 Searched: <words> in <claude-code, codex, brain> over <window>; <n> hits, <n> opened
 Open items: <list, or none>
 ```
+
+## Hardening notes
+
+- **Added flags:** `scripts/sessions.mjs` supports `--dir <path>`, `--max-chars <n>`, `--root <path>`, `--include-default`, and `--help`.
+- **Redaction and receipt discipline:** Masks secrets, tokens, PEM blocks, and credentials inside both session messages and tool-input payloads before printing, confines directory traversal inside `--root`, and labels every recalled claim with its session receipt.

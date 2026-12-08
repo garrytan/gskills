@@ -23,7 +23,7 @@ Telling a model to "be more varied" fails when its context contains only a few t
 
 1. **Domain mapping:** Before writing, assign each chapter a primary life domain (career, family, civic or community work, creative projects, a specific relationship, childhood, intellectual life, personal practice, and so on). No two adjacent chapters share a primary domain.
 2. **Phrase caps:** No word or phrase anchors more than 3 chapters. Identify the reader's 5–6 recurring "greatest hits" and set explicit caps or bans (for example: ban an overused pet metaphor, cap a recurring career theme at 3 chapters).
-3. **Story deduplication:** Before writing each Mirror cell, check whether that story, incident, or quote was already used in an earlier chapter. If so, retrieve a different one.
+3. **Story deduplication:** Allocate specific reader stories, incidents, and quotes to chapters in the orchestrator's **Themes & cruxes** plan before fan-out (parallel chapter workers do not see each other's drafts), and deduplicate any overlap across the assembled page during Step 5 verification.
 4. **Emotional range:** At least 25% of chapters map to joy, humor, creative excitement, or victory — not solely struggle or wounds. When the author describes something joyful or funny, find something joyful or funny in the reader's own notes.
 
 ### The editorial rule
@@ -74,11 +74,11 @@ Set `pdf` to `null` when no PDF was requested or rendered. Set `work_dir` to `nu
 - [ ] User-supplied book validated locally; actual edition, copyright, and read coverage recorded separately; source file kept private.
 - [ ] `$WORK/chapters/NNN.txt` extracted in reading order; extraction acceptance gate passed; `INDEX.md` written.
 - [ ] `$CONTEXT` combines baseline pack + per-chapter deep retrieval; sufficiency gate passed or thin-context mirror explicitly approved.
-- [ ] User approved the cost estimate (and paid fact-extraction notice for first save in the session); `gbrain book-mirror` exited 0 (or partial coverage explicitly labelled).
+- [ ] User approved the cost estimate, personal-data scope sent to the model provider, and paid fact-extraction notice (if first save in session); `gbrain book-mirror` exited 0 (or partial coverage explicitly labelled).
 - [ ] `media/books/<slug>-personalized.md` written with `type: media`, `subtype: book`, `visibility: private`, `sensitivity: private`, and `validate: false` in frontmatter; layout check clean (zero bare markdown pipe tables).
 - [ ] Fact-check complete against retrieved sources and `USER.md`; back-links added on referenced pages; 1–5 atoms extracted (with `sensitivity: private` and `visibility: private` on any reader-derived atom) and back-linked both ways.
 - [ ] Repetition self-check clean (no theme anchors more than 3 chapters); optional cross-modal eval run when requested.
-- [ ] Optional PDF rendered via `brain-pdf` to a private user-only path outside `media/books/` (not committed into the brain repo); brain page, atoms, and back-links committed via GBrain's usual path; delivered privately to the reader (or status envelope returned to parent); `$WORK` verified and removed after `success` delivery (or recorded as `work_dir` when `partial`/`blocked` or if cleanup refused).
+- [ ] Optional PDF rendered via `brain-pdf` (or portable `pandoc` fallback) to a `0700` private user-only path outside `media/books/` (not committed into the brain repo); brain page, atoms, and back-links committed via GBrain's usual path; delivered privately to the reader (or status envelope returned to parent); `$WORK` verified and removed via `workspace.py cleanup` after `success` delivery (or recorded as `work_dir` when `partial`/`blocked` or if cleanup refused).
 
 ## When it fails
 

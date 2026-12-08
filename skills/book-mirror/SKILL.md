@@ -14,6 +14,8 @@ writes_to:
   - media/books/
   - atoms/
 proactive: on-request
+env:
+  - GSKILLS_PDF_ENGINE
 ---
 
 # book-mirror — Personalized Chapter-by-Chapter Book Analysis
@@ -115,3 +117,9 @@ Full extraction scripts, CLI flags, verification gates, quality rules, output fo
 ## Saving
 
 Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. `gbrain config set facts.extraction_enabled false` turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add back-links to a page that already exists, append or edit in place (`append_page` / `edit_page`) instead of replacing it.
+
+## Hardening notes
+
+- **Added flags and env:** `scripts/workspace.py` supports `--help`, `--work-dir`, `--slug`, and `--resume` for idempotent phase recovery; the sandboxed PDF renderer documented in [sections/01-trust-contract.md](sections/01-trust-contract.md) reads optional `GSKILLS_PDF_ENGINE` and checks the chosen renderer before running.
+- **Symlink and workspace guards:** Workspace helpers enforce realpath confinement inside the workspace root, reject symlink escapes or path traversal in slugs and chapter paths, and write phase outputs atomically so interrupted runs resume cleanly.
+- **Trust and quality references:** Follow [sections/01-trust-contract.md](sections/01-trust-contract.md) and [sections/02-quality-bar.md](sections/02-quality-bar.md) for verified-receipt citation discipline and PDF visual verification before handoff.

@@ -127,3 +127,34 @@ test("put --replace drops only the cache's own copies, never a user file at the 
   expect(existsSync(cached.path)).toBe(false);
   expect(readFileSync(mine, "utf8")).toBe("the user's own recording");
 });
+
+test("loop2: link works with GSKILLS_MEDIA_BASE_URL without bucket creds, rejects non-https endpoints, and get verifies --sha256", async () => {
+  const { createHash } = await import("node:crypto");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  expect(await main(["link", "audio/clip.m4a"], { env: { GSKILLS_MEDIA_BASE_URL: "https://media.example.com" } })).toBe(0);
+  expect(await main(["--help"], { env: {} })).toBe(0);
+  expect(await main(["get", "a/b.txt"], { env: { GSKILLS_STORAGE_ENDPOINT: "http://storage.example.com", GSKILLS_STORAGE_BUCKET: "b", GSKILLS_STORAGE_ACCESS_KEY_ID: "k", GSKILLS_STORAGE_SECRET_ACCESS_KEY: "s" } })).toBe(2);
+  const cache = mkdtempSync(join(tmpdir(), "store-sha-"));
+  try {
+    const env = { GSKILLS_STORAGE_ENDPOINT: "https://storage.example.com", GSKILLS_STORAGE_BUCKET: "b", GSKILLS_STORAGE_ACCESS_KEY_ID: "k", GSKILLS_STORAGE_SECRET_ACCESS_KEY: "s", GSKILLS_STORAGE_CACHE: cache };
+    const good = createHash("sha256").update("hello").digest("hex");
+    const bad = "0".repeat(64);
+    const fetchImpl = async () => new Response("hello", { status: 200 });
+    expect(await main(["get", "notes/a.txt", "--sha256", bad], { env, fetchImpl })).toBe(1);
+    expect(await main(["get", "notes/a.txt", "--sha256", good], { env, fetchImpl })).toBe(0);
+  } finally { rmSync(cache, { recursive: true, force: true }); }
+});
+
+test("loop3: link enforces HTTPS on endpoint and GSKILLS_MEDIA_BASE_URL, allows [::1] loopback, and HEAD network failure exits 1", async () => {
+  const { checkEndpoint } = await import("../../../skills/brain-storage/scripts/store.mjs");
+  expect(checkEndpoint("http://[::1]:9000")).toBe("http://[::1]:9000");
+  expect(() => checkEndpoint("http://storage.example.com")).toThrow(/https/);
+  expect(await main(["link", "a/b.png"], { env: { GSKILLS_STORAGE_ENDPOINT: "http://storage.example.com", GSKILLS_STORAGE_BUCKET: "b", GSKILLS_STORAGE_ACCESS_KEY_ID: "k", GSKILLS_STORAGE_SECRET_ACCESS_KEY: "s" } })).toBe(2);
+  expect(await main(["link", "a/b.png"], { env: { GSKILLS_MEDIA_BASE_URL: "http://media.example.com" } })).toBe(2);
+  const dir = mkdtempSync(join(tmpdir(), "up-net-"));
+  writeFileSync(join(dir, "a.txt"), "hi");
+  const failingFetch = async () => { throw new Error("ECONNRESET"); };
+  expect(await main(["put", join(dir, "a.txt"), "notes/a.txt"], { env: env(), fetchImpl: failingFetch })).toBe(1);
+});
