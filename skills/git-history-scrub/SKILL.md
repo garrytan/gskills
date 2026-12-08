@@ -152,3 +152,8 @@ and delete the rules file.
   reason rotation is the real fix.
 - Several repositories: one at a time, each with its own work folder, each
   verified before the next.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (`git`, Node.js 20.11+, `git-filter-repo` installed via `pipx`/`uv tool`). Use only for scanning and scrubbing secrets or sensitive files from git history; not for opening normal PRs (`code-pr`) or worktree setup (`repo-dev`).
+- **Fail-closed ref scanning & rules handling:** `node <this skill's folder>/scripts/scrub.mjs` scans ref names fail-closed in both scan and `count` modes, loads replacement rules with segment-safe validation (`loadRules`), emits clear `pipx`/`uv tool` install guidance when `git-filter-repo` is missing, and supports non-TTY rules handoff without hanging.
+- **Mandatory backup & explicit consent:** Always mirror-backup the untouched repo first, inspect the scrubbed history in a fresh clone, and require explicit typed confirmation plus `--force-with-lease` before any history-rewriting push.

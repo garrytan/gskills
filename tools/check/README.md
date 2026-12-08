@@ -27,6 +27,7 @@ bun test test/check                         # the checks' own unit tests
 | `dated-incident` | Skills state rules, not stories: no dated account of something that once went wrong. The changelog is exempt. |
 | `content-policy` | The kinds of skill gskills does not ship (below). |
 | `install-sets` | [sets.json](../../sets.json) puts every folder in `skills/` in exactly one set, names only skills that exist, gives each set a one-line description, and keeps skills that levels.json pins and skills copied from GBrain in the default set. |
+| `eval-and-research-hygiene` | Ensures no `evals/` paths leak into installed skill docs, scripts, or root manifests, `RESEARCH.md` lives only at `skills/<slug>/RESEARCH.md` (never under `references/` or `sections/`) and passes schema/allowlist validation, `skills/<slug>/evals/` holds no symlinks, `SKILL.md` fixtures, secrets, or private host data, and `skills/<slug>/evals/precheck.mjs` (and its relative imports) follows the offline dual-mode (`static`/`grade`) contract. |
 | `action-pins` | Every GitHub Action a workflow or composite action (any `action.yml`) uses is pinned by a full 40-character commit, with its version in a comment, so a moved tag can't change which action code CI runs. [Dependabot](../../.github/dependabot.yml) proposes updates. `docker://` images and the tool versions an action installs are out of its scope. |
 | `release-manifest` | Runs only with `--manifest FILE`: the release manifest is byte for byte what [tools/release/manifest.mjs](../release/manifest.mjs) builds from this tree, so every included file, set and skill digest matches. A stale one fails with `GSKILLS_CHECK_MANIFEST_STALE`, naming each file that differs, and so does any manifest checked in a tree with uncommitted changes. CI builds one from every pull request's tree and checks it. See [the release manifest](../../docs/release-manifest.md). |
 | `catalog` | [docs/catalog.md](../../docs/catalog.md) is exactly what `node tools/catalog/build.mjs` writes from sets.json, levels.json and each skill's frontmatter. After adding or changing a skill or a set, run that command and commit the result. |
@@ -71,6 +72,24 @@ Newer checks start their message with a stable code, so a script can match on it
 
 `GSKILLS_CHECK_CONTRACT_LINES_UNREGISTERED`: `skills/<skill>/` contains a contract line (`must`, `never`, `stop`, `prohibition`, `ask`, or `output`) that is not recorded in `cases/<skill>/contract-lines.json`. Rebuild `cases/<skill>/contract-lines.json` after intentional skill edits.
 
+### composes
+
+Every `composes` finding prints its stable sub-code alongside `actual`, `expected`, and `fix`:
+
+- `composes/alias-uses`: frontmatter uses deprecated `uses:` instead of canonical `composes:` (`fix: rename uses: to composes:`).
+- `composes/schema` / `composes/duplicate`: invalid `composes:` structure, >8 entries, invalid slug/mode/sections/role, or repeated target.
+- `composes/dangling` / `composes/deprecated`: target skill does not exist or is marked `deprecated: true`.
+- `composes/cycle`: 3-color DFS found a dependency cycle in the graph.
+- `composes/depth` / `composes/children` / `composes/tokens`: transitive depth exceeds 2, unique descendants exceed 6, or required closure body tokens exceed 6,000.
+- `composes/section-missing`: a `sections:` entry does not match any Markdown heading in the target `SKILL.md`.
+- `composes/set-closure`: a `default` skill requires an optional-set skill, or an optional-set skill requires a skill from a different optional set.
+- `composes/brain-mode-closure`: a `brain_mode: none` or `optional` skill requires a `brain_mode: required` skill.
+- `composes/audience-closure` / `composes/trust-boundary`: a non-owner skill requires an `audience: owner` skill, or a read-only (`mutating: false`) skill requires a `mutating: true` skill.
+- `composes/prose-drift`: an explicit `## Composed Skills` section omits a required dependency declared in frontmatter.
+- `composes/duplication`: a parent skill duplicates normative rules already owned by its composed child.
+
 ## Confirmed exceptions
 
 When a finding is checked by hand and is harmless, add it to [allow.json](allow.json) with the rule, the path (a folder path ending in `/` covers the folder) and a reason of at least ten characters. Real secrets and real contact details are never allowed: remove them.
+
+For the `composes` rule, `allow.json` entries are strictly scoped: only `{ "rule": "composes", "code": "composes/duplication", "path": "skills/<parent>/SKILL.md", "child": "<child>", "reason": "..." }` is accepted. Broad path-only entries or exemptions for `composes/cycle`, `composes/dangling`, or any other `composes/*` sub-code are rejected.

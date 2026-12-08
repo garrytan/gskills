@@ -37,9 +37,25 @@ When GBrain is linked (either before installing gskills or later via `gskills li
 |---|---|
 | `--hermes-profile <name>` | Target a specific named Hermes profile instead of the active profile |
 | `--hermes-home <dir>` | Target a specific Hermes home directory (mutually exclusive with `--hermes-profile`) |
+| `--resolver-only` | Low-idle standalone mode: skips `skills.external_dirs` (zero startup catalog tokens), emits `path:` pointers for `read_file` loading via `pre_llm_call`, and tracks `read_file` + `skill_view` activations in `post_tool_call`. Persists across upgrades and `gskills level` until cleared with `--no-resolver-only`. Cannot be combined with `--no-hooks`, `--no-resolver-only`, or GBrain-linked installs |
+| `--no-resolver-only` | Switches a `--resolver-only` standalone Hermes install back to the default `skills.external_dirs` + `skill_view` layout |
 | `--no-hooks` | Discovery-only mode: writes `skills.external_dirs` and skips all `hooks:` and allowlist writes |
 | `--config-plan` | Prints the YAML snippet to stdout without editing `config.yaml` or `shell-hooks-allowlist.json` (useful for Nix, Ansible, or managed Hermes overlays) |
 | `--approve-hooks` | Explicitly re-approves gskills hooks that you previously removed from `shell-hooks-allowlist.json` |
+
+## Low-idle `--resolver-only` mode (standalone)
+
+```bash
+~/gskills/install.mjs --harness hermes --resolver-only --yes
+```
+
+By default, Hermes reads every skill folder in `skills.external_dirs` into its startup system prompt (truncating descriptions at 60 chars). In controlled 80-trial tests on Hermes `v0.21.5` (`2026.9.24`) with Claude Opus 5.5 against catalog commit `5e3b3a593f59` (see [7-harness idle-token and recall proof](harnesses.md#7-harness-idle-token-and-resolver-recall-proof)), registering 65 standalone skills added `+2,561` cold-start tokens, whereas the pre-ship path-routed prototype arm (now shipped natively as `--resolver-only`):
+
+- Kept `skills.external_dirs` empty, cutting cold-start gskills overhead by **99.5%** (`+2,561 -> +12` true-idle tokens; ~`+5,138` to `+5,505 -> ~0` for 129 skills).
+- Cut idle-turn cost **28.6%** (`$0.0420 -> $0.0300`) and matched-turn cost **20.5%** (`$0.0985 -> $0.0783`) with **0/10 (0.0%)** false skill loads.
+- Raised unforced right-skill recall from **8/10 (80.0%) to 10/10 (100.0%)** by routing exact `path:` pointers inside `pre_llm_call` (loaded via `read_file`) and observing `^(?:skill_view|read_file)$` in `post_tool_call` for dormancy tracking.
+
+To return to native `skills.external_dirs` + `skill_view` discovery at any time, re-run with `--no-resolver-only`.
 
 ## Managed configs, revocations, and safety
 

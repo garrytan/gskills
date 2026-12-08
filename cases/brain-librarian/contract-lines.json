@@ -58,5 +58,11 @@
     "file": "SKILL.md",
     "text": "First confirm it is indexed: gbrain get <slug> returns it. If it is indexed but a search does not surface it, the fix is usually the page itself (a vague title, a first paragraph that never names the subject, no links from related pages), not the index.",
     "text_sha256": "8ebb2bf67e6a57a90ed6e9fb2e2e4c1e1e90573ef5eca1a707d5f786e3996b4b"
+  },
+  {
+    "id": "B:SKILL:0077",
+    "file": "SKILL.md",
+    "text": "Safe read-only default: Audit checks never mutate notes or git history; when reporting stale or orphaned pages, write any state cache atomically and skip symlinks that escape the brain root.",
+    "text_sha256": "0af2eea5af64a848418615bf243e265e03ec5355373d754aec4bba3f7089227e"
   }
 ]

@@ -242,3 +242,90 @@ test("a refused, cut-off or empty reply uses up one of the tries", async () => {
     expect(calls).toBe(MAX_TRIES);
   }
 });
+
+test("loop2: parses block YAML aliases, excludes private concepts under --skip-private, uses article frontmatter date, and masks secrets in prompt", async () => {
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "block-alias.md"), "---\ntitle: Block Alias\naliases:\n  - Multi Line Alias\n---\n# Block Alias\n");
+  writeFileSync(join(dir, "concepts", "secret-concept.md"), "---\ntitle: Private Thesis\nvisibility: private\n---\n# Private Thesis\n");
+  const { index, titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(index.get("multi-line-alias")).toBe("concepts/block-alias.md");
+  expect(titles).not.toContain("Private Thesis");
+  writeFileSync(join(dir, "sources", "articles", "dated.md"), "---\ntitle: Old Essay\ndate: 2019-03-04\nvisibility: world\n---\nJordan Lee discussed sk-" + "A".repeat(24) + ".");
+  const work = mkdtempSync(join(tmpdir(), "work-l2-"));
+  const seenPrompts = [];
+  await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: async (_r, p) => { seenPrompts.push(p); return { ok: true, text: reply }; }, now: new Date("2026-12-07T12:00:00Z") }));
+  const allPrompts = seenPrompts.join("\n");
+  expect(allPrompts).not.toContain("Private Thesis");
+  expect(allPrompts).toContain("[redacted-secret]");
+  expect(readFileSync(join(dir, "people", "jordan-lee.md"), "utf8")).toContain("**2019-03-04** | Discussed in [Old Essay]");
+});
+
+test("loop3: fail-closed concept visibility under --skip-private, strips YAML comments, dry-run reports privateRewrites, and --limit rejects non-integers", async () => {
+  const { parseArgs } = await import("../../../skills/post-ingestion-enrichment/scripts/extract-signals.mjs");
+  expect(() => parseArgs(["--all", "--limit", "0.5"])).toThrow(/positive integer/);
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "unmarked.md"), "---\ntitle: Unmarked Internal Concept\n---\n# Unmarked\n");
+  writeFileSync(join(dir, "concepts", "world-concept.md"), "---\ntitle: Public Concept\nvisibility: world # ok\n---\n# Public\n");
+  const { titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(titles).toContain("Public Concept");
+  expect(titles).not.toContain("Unmarked Internal Concept");
+  const work = mkdtempSync(join(tmpdir(), "work-l3-"));
+  let outStr = "";
+  const origLog = console.log; console.log = (s) => { outStr = s; };
+  try {
+    expect(await main(["--brain", dir, "--all", "--skip-private", "--dry-run", "--work", work], { ask: fakeAsk(reply) })).toBe(0);
+  } finally { console.log = origLog; }
+  const dry = JSON.parse(outStr);
+  expect(dry.dryRun).toBe(true);
+  expect(typeof dry.privateRewrites).toBe("number");
+  expect(dry.conceptTitlesSent).toBe(1);
+});
+
+test("review fix: persists new-concepts-pending.json even if writing state.json fails mid-run", async () => {
+  const dir = brain();
+  const work = mkdtempSync(join(tmpdir(), "work-order-"));
+  const statePath = join(work, "state.json");
+  const pendingPath = join(work, "new-concepts-pending.json");
+  const failingAsk = async (...args) => {
+    const out = await fakeAsk(reply)(...args);
+    mkdirSync(statePath, { recursive: true });
+    writeFileSync(join(statePath, "block"), "force-rename-failure");
+    return out;
+  };
+  await expect(main(["--brain", dir, "--all", "--work", work], { ask: failingAsk })).rejects.toThrow();
+  const pending = JSON.parse(readFileSync(pendingPath, "utf8"));
+  expect(pending.length).toBeGreaterThan(0);
+  expect(pending.some((p) => p.slug === "liquidity-cliffs")).toBe(true);
+});
+
+test("review fix: --skip-private blocks articles and concept titles with restricted sensitivity or audience", async () => {
+  const { isPublicForExternalSend } = await import("../../../skills/post-ingestion-enrichment/scripts/extract-signals.mjs");
+  const sensDoc = "---\ntitle: Sensitive World Note\nvisibility: world\nsensitivity: high\n---\n# Secret\n";
+  const audDoc = "---\ntitle: Team World Note\nvisibility: world\naudience: internal\n---\n# Internal\n";
+  const okDoc = "---\ntitle: Open Note\nvisibility: world\nsensitivity: low\naudience: public\n---\n# Open\n";
+  expect(isPublicForExternalSend(sensDoc)).toBe(false);
+  expect(isPublicForExternalSend(audDoc)).toBe(false);
+  expect(isPublicForExternalSend(okDoc)).toBe(true);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: [internal]\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience:\n  - team\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: []\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: [public]\n---\n# x\n")).toBe(true);
+  expect(isPublicForExternalSend("---\nvisibility: world\nsensitivity: [high]\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\nsensitivity: [low]\n---\n# x\n")).toBe(true);
+
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "sens-concept.md"), sensDoc);
+  writeFileSync(join(dir, "concepts", "aud-concept.md"), audDoc);
+  writeFileSync(join(dir, "concepts", "ok-concept.md"), okDoc);
+  const { titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(titles).toContain("Open Note");
+  expect(titles).not.toContain("Sensitive World Note");
+  expect(titles).not.toContain("Team World Note");
+
+  writeFileSync(join(dir, "sources", "articles", "sens-article.md"), sensDoc);
+  const work = mkdtempSync(join(tmpdir(), "work-sens-"));
+  const prompts = [];
+  const recAsk = async (role, prompt) => { prompts.push(prompt); return { ok: true, text: reply }; };
+  expect(await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: recAsk }))).toBe(0);
+  expect(prompts.join("\n")).not.toContain("Sensitive World Note");
+});

@@ -122,3 +122,7 @@ The user wants their inbox sorted into "needs a reply", "newsletter" and
 Even the earned patterns are triage hints, not proof: a sender name, a
 header or a domain can be forged. Use them to sort and to save the model
 work, never as the reason to trust a message or to delete one.
+
+## Hardening notes
+
+- **Holdout benchmark bar and ReDoS guard:** Treat any proposed pattern as **advisory** until it passes a labeled holdout of `>=50` rows (`>=10` positives, explicit boolean labels, explicit `keep|exclude` mode) with zero dropped positives, positive `work_removed_pct`, and bounded per-row execution inside a `vm` timeout to prevent catastrophic backtracking (ReDoS).

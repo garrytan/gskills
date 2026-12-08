@@ -99,3 +99,5 @@ For each approved item, one at a time:
 
 Finish with a short summary: what changed, lines removed, functions merged,
 tests run, and anything you left alone and why.
+
+See [hardening.md](hardening.md).

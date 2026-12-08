@@ -109,3 +109,8 @@ Name both builds whenever they differ. Never combine results from two
 environments or two builds into one verdict. When you come back to it later,
 read the running build again before you give the verdict. Keep tokens,
 cookies and private payloads out of the report.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (`curl`, host deploy CLIs such as `kubectl`/`vercel`/`fly` as applicable). Use to prove an already-shipped commit/version is actually live and serving in staging or production; not for triggering deploys, writing PRs (`code-pr`), or checking scheduled cron health (`cron-doctor`).
+- **Kubernetes & log safety:** For Kubernetes targets, verify rollout completion and pod readiness across all replicas (`kubectl rollout status`, image digest check) and stream bounded logs (for example `--tail=500 --prefix`), omitting or redacting tokens, cookies, and private payloads before quoting output.
+- **Proof bar:** Report the exact target URL/cluster, observed commit SHA or image digest, HTTP/health check status, and any check skipped due to missing access—never claim a release is live from build logs alone.

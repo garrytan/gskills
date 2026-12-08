@@ -114,3 +114,8 @@ Tell the user where the files are and how many sections they hold. Sending
 the document to someone else is the user's call: draft the note if they
 want one, and if they'd like a link instead of an attachment, offer to
 upload it with brain-storage once they say yes.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+, PDF/DOCX renderer). Use for bundling a multi-file research compendium folder into one self-contained PDF/DOCX; not for creating compendiums (`research-compendium`), linting format (`compendium-format`), or single-file renders. Preserve any existing replication appendix unchanged during export.
+- **File & symlink confinement:** `node <this skill's folder>/scripts/export.mjs` verifies that every included source is a regular file confined inside the target compendium root, refuses symlink escapes and path traversal, and fails closed on broken internal references or unknown flags.
+- **Output hygiene:** Confirm destination path before overwriting existing exports and keep intermediate staging directories private.

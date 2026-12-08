@@ -129,3 +129,8 @@ In this order:
   (`append_page`) instead of replacing it, unless this skill says otherwise.
 - In chat, give the five-sentence answer, the rung titles, the two or three
   sharpest caveats and a link to the page. Don't paste the whole document.
+
+## Hardening notes
+
+- **Source grounding and accuracy:** Copy exact numbers, dates, and measurements directly from verified sources rather than memory, preserve every load-bearing caveat, and label any unverified claim explicitly.
+- **Write and privacy gates:** Preview the target page slug and visibility before saving any compendium page, never create a compendium page about a private individual, and redact credentials from examples.

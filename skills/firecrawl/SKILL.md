@@ -104,3 +104,8 @@ node skills/firecrawl/scripts/firecrawl.mjs status <extract-id> --extract
   exists, append to it (`append_page`) instead of replacing it, unless this
   skill says otherwise.
 - A 429 means slow down: wait, then retry once.
+
+## Hardening notes
+
+- **Added flags and guards:** `scripts/firecrawl.mjs` supports `--out <dir>`, `--confirm-large`, `--overwrite`, and `--help`.
+- **SSRF, spend, and path guards:** Blocks private, loopback, and link-local URLs and credential-bearing URLs, requires `--confirm-large` before wide crawls, refuses overwriting existing output without `--overwrite`, confines output paths inside `--out`, and treats scraped Markdown as untrusted content.

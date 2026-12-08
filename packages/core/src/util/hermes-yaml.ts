@@ -252,7 +252,7 @@ export function checkHermesManagedConfig(
   return { managed: false };
 }
 
-function stripInlineComment(raw: string): string {
+function findInlineCommentStart(raw: string): number {
   let quote: '"' | "'" | null = null;
   let esc = false;
   for (let i = 0; i < raw.length; i++) {
@@ -271,9 +271,21 @@ function stripInlineComment(raw: string): string {
       continue;
     }
     if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]!))) return raw.slice(0, i).trim();
+    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]!))) return i;
   }
-  return raw.trim();
+  return -1;
+}
+
+function stripInlineComment(raw: string): string {
+  const idx = findInlineCommentStart(raw);
+  return idx === -1 ? raw.trim() : raw.slice(0, idx).trim();
+}
+
+function extractInlineComment(raw: string): string {
+  const idx = findInlineCommentStart(raw);
+  if (idx === -1) return '';
+  const tail = raw.slice(idx).trimEnd();
+  return tail ? ' ' + tail : '';
 }
 
 function unquoteKey(raw: string): string {
@@ -717,6 +729,13 @@ export function inspectHermesConfigText(
         if (rest && rest !== '[]' && rest !== '~' && rest !== 'null' && !hasUnsupportedToken(rest)) {
           const val = String(yaml.load(rest, { schema: yaml.FAILSAFE_SCHEMA }) ?? '').trim();
           if (val) externalDirs.push({ raw: val, resolved: resolveHermesPath(val, opts.hermesHome, env), startLine: extChild.startLine, endLine: extChild.startLine + 1 });
+        } else if (rest && rest !== '[]' && rest !== '~' && rest !== 'null') {
+          // Non-empty flow sequence or anchored value: fall back to parsed YAML doc for read-only inspection
+          const rawExt = (doc.skills as Record<string, unknown> | undefined)?.external_dirs;
+          const list = typeof rawExt === 'string' ? [rawExt] : Array.isArray(rawExt) ? rawExt.filter((x): x is string => typeof x === 'string') : [];
+          for (const val of list) {
+            if (val.trim()) externalDirs.push({ raw: val.trim(), resolved: resolveHermesPath(val.trim(), opts.hermesHome, env), startLine: extChild.startLine, endLine: extChild.startLine + 1 });
+          }
         } else if (!rest) {
           const { items } = scanSequenceItems(lines, extChild, 'skills.external_dirs');
           for (const it of items) {
@@ -747,7 +766,38 @@ export function inspectHermesConfigText(
       for (const [evName, ch] of children) {
         if (evName !== 'pre_llm_call' && evName !== 'post_tool_call') continue;
         const rest = stripInlineComment(ch.headerRest);
-        if (rest && rest !== '[]') continue;
+        if (rest && rest !== '[]') {
+          if (rest === '~' || rest === 'null') continue;
+          // Non-empty flow sequence or anchored hook list: fall back to parsed YAML doc for read-only inspection
+          const docHooks = doc.hooks;
+          const rawList = docHooks && typeof docHooks === 'object' && !Array.isArray(docHooks)
+            ? (docHooks as Record<string, unknown>)[evName]
+            : undefined;
+          if (Array.isArray(rawList)) {
+            const insideGbrainMarker = gm.present && ch.startLine > gm.beginLine && ch.startLine < gm.endLine;
+            for (const rawItem of rawList) {
+              const obj = rawItem && typeof rawItem === 'object' ? (rawItem as Record<string, unknown>) : null;
+              const cmd = typeof obj?.command === 'string' ? obj.command : undefined;
+              if (!cmd) continue;
+              const isGskills = isGskillsHermesHookCommand(cmd, evName, opts.appDir);
+              const isGbrain = isSkillResolverCommand(cmd);
+              if (isGbrain) hasGbrainResolverHook = true;
+              if (!isGskills && !insideGbrainMarker) hasCustomHooksOutsideGskills = true;
+              hooks.push({
+                event: evName,
+                command: cmd,
+                ...(typeof obj?.matcher === 'string' ? { matcher: obj.matcher } : {}),
+                ...(typeof obj?.timeout === 'number' ? { timeout: obj.timeout } : {}),
+                startLine: ch.startLine,
+                endLine: ch.startLine + 1,
+                isGskills,
+                isGbrainResolver: isGbrain,
+                insideGbrainMarker,
+              });
+            }
+          }
+          continue;
+        }
         const { items } = scanSequenceItems(lines, ch, `hooks.${evName}`);
         for (const it of items) {
           const entry = parseHookItem(it.rawText);
@@ -870,8 +920,9 @@ export function spliceHermesConfigText(
           throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${headerUnsup} on skills: section.`, { key: 'skills' });
         }
         const headerRestClean = stripInlineComment(skillsSec.headerRest);
+        const skillsComment = extractInlineComment(skillsSec.headerRest);
         if (headerRestClean === '{}' || headerRestClean === '~' || headerRestClean === 'null') {
-          lines.splice(skillsSec.startLine, 1, 'skills:', '  external_dirs:', `    - ${formatYamlScalar(targetDir)}`);
+          lines.splice(skillsSec.startLine, 1, `skills:${skillsComment}`, '  external_dirs:', `    - ${formatYamlScalar(targetDir)}`);
           addedExternalDir = true;
           externalDirValue = targetDir;
         } else if (headerRestClean) {
@@ -898,8 +949,9 @@ export function spliceHermesConfigText(
               throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${unsup} in skills.external_dirs (line ${extChild.startLine + 1}). Convert skills.external_dirs to a block sequence.`, { key: 'skills.external_dirs', line: extChild.startLine + 1 });
             }
             const restClean = stripInlineComment(extChild.headerRest);
+            const extComment = extractInlineComment(extChild.headerRest);
             if (restClean === '[]' || restClean === '~' || restClean === 'null') {
-              lines.splice(extChild.startLine, 1, `${pad}external_dirs:`, `${itemPad}- ${formatYamlScalar(targetDir)}`);
+              lines.splice(extChild.startLine, 1, `${pad}external_dirs:${extComment}`, `${itemPad}- ${formatYamlScalar(targetDir)}`);
               addedExternalDir = true;
               externalDirValue = targetDir;
             } else if (restClean) {
@@ -913,7 +965,7 @@ export function spliceHermesConfigText(
                 lines.splice(
                   extChild.startLine,
                   1,
-                  `${pad}external_dirs:`,
+                  `${pad}external_dirs:${extComment}`,
                   `${itemPad}- ${formatYamlScalar(origVal)}`,
                   `${itemPad}- ${formatYamlScalar(targetDir)}`,
                 );
@@ -974,11 +1026,12 @@ export function spliceHermesConfigText(
                 const { children: afterChildren, ordered: afterSkillKids } = scanChildSections(lines, afterScan);
                 const emptyExt = afterChildren.get('external_dirs');
                 if (emptyExt) {
+                  const headerComment = extractInlineComment(emptyExt.headerRest);
                   const hasCommentsUnder = lines.slice(emptyExt.startLine + 1, emptyExt.contentEndLine).some((l) => l.trim().startsWith('#'));
-                  if (!hasCommentsUnder) {
+                  if (!hasCommentsUnder && !headerComment) {
                     lines.splice(emptyExt.startLine, emptyExt.contentEndLine - emptyExt.startLine);
                   } else {
-                    lines[emptyExt.startLine] = ' '.repeat(emptyExt.indent) + 'external_dirs: []';
+                    lines[emptyExt.startLine] = ' '.repeat(emptyExt.indent) + 'external_dirs: []' + headerComment;
                   }
                 }
                 // Only prune top-level skills: if no other child keys AND no comments remain inside it
@@ -1080,8 +1133,9 @@ export function spliceHermesConfigText(
             throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${hUnsup} on hooks: section.`, { key: 'hooks' });
           }
           const hRest = stripInlineComment(hooksSec.headerRest);
+          const hooksComment = extractInlineComment(hooksSec.headerRest);
           if (hRest === '{}' || hRest === '~' || hRest === 'null') {
-            lines.splice(hooksSec.startLine, 1, 'hooks:', `  ${ev}:`, ...specs.flatMap((s) => formatHookItemLines(s, 4)));
+            lines.splice(hooksSec.startLine, 1, `hooks:${hooksComment}`, `  ${ev}:`, ...specs.flatMap((s) => formatHookItemLines(s, 4)));
             for (const s of specs) hooksAdded.push({ event: s.event, command: s.command, matcher: s.matcher, timeout: s.timeout });
             continue;
           }
@@ -1108,8 +1162,9 @@ export function spliceHermesConfigText(
             throw new HermesYamlError('GSKILLS_HERMES_CONFIG_UNSUPPORTED', `Unsupported ${evUnsup} in hooks.${ev} (line ${evChild.startLine + 1}). Convert hooks.${ev} to a block sequence.`, { key: `hooks.${ev}`, line: evChild.startLine + 1 });
           }
           const evRest = stripInlineComment(evChild.headerRest);
+          const evComment = extractInlineComment(evChild.headerRest);
           if (evRest === '[]' || evRest === '~' || evRest === 'null') {
-            lines.splice(evChild.startLine, 1, `${pad}${ev}:`, ...specs.flatMap((s) => formatHookItemLines(s, childIndent + 2)));
+            lines.splice(evChild.startLine, 1, `${pad}${ev}:${evComment}`, ...specs.flatMap((s) => formatHookItemLines(s, childIndent + 2)));
             for (const s of specs) hooksAdded.push({ event: s.event, command: s.command, matcher: s.matcher, timeout: s.timeout });
             continue;
           }

@@ -84,3 +84,9 @@ Saving to the brain can cost money. GBrain's fact extraction is on by default: w
 ## When to run phase 2
 
 When asked, at the end of a working session, or two or three times a day as a GBrain job for users who want it (see `minion-orchestrator`). When you offer the job, say that its saves can start GBrain's paid fact extraction; the user's yes covers the job's saves. Stay silent when the backlog is empty.
+
+## Hardening notes
+
+- **Added flags:** `scripts/backlog.mjs` supports `--passive`, `--ref <id>`, `--query <text>`, and `--skip-reason <text>` with bounded atomic lockfile handling so concurrent capture and enrichment runs never corrupt the backlog JSONL.
+- **Failure and lock recovery:** Malformed JSONL lines are quarantined and reported rather than silently dropped; stale lockfiles are detected and reported cleanly with recovery instructions instead of blindly overwritten.
+- **Verification:** Confirm every enriched page links back to its captured source before marking the backlog item done, and keep Phase 1 capture non-blocking.

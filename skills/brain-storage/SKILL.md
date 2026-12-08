@@ -113,3 +113,8 @@ Saving to the brain can cost money. GBrain's fact extraction is on by default: w
 - **Asks once, then keeps doing it:** uploading new files to the user's own bucket. Confirm the bucket the first time; after that, uploads to it are part of the user's setup.
 - **Asks first:** moving existing folders between tiers, replacing or deleting anything in the bucket, and making any object public.
 - **Never:** prints the storage credentials, or puts a long-lived signed link in a page that other people can read.
+
+## Hardening notes
+
+- **Added flags:** `scripts/store.mjs` supports `--sha256`, `--help`, and verified upload and download checks with atomic temp-file writes so interrupted transfers never leave partial objects or corrupted manifests.
+- **Credential and concurrency safety:** Keep storage credentials (`GSKILLS_STORAGE_ACCESS_KEY_ID`, `GSKILLS_STORAGE_SECRET_ACCESS_KEY`, optional `GSKILLS_STORAGE_SESSION_TOKEN`) strictly in environment variables (never in URLs, CLI args, or logs), handle SQLite or index contention cleanly without destructive rollback, and sync with `--no-pull --no-embed` when only metadata pointers changed.

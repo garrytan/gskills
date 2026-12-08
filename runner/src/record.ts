@@ -26,6 +26,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
 import { replaceFile } from "./custody.ts";
 import { pinProblems, runnerDir } from "./runner.ts";
 
@@ -92,6 +93,21 @@ const AGENT_TOOLS = new Set(["Task", "Agent", "spawn_agent", "wait_agent", "send
 
 const strings = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 const textOf = (v: unknown): string => (typeof v === "string" ? v : Array.isArray(v) ? v.map((c) => (typeof c === "string" ? c : typeof c?.text === "string" ? c.text : "")).join("\n") : "");
+const MAX_ZSTD_DECOMPRESS_BYTES = 64 * 1024 * 1024;
+
+/** Reads a plain text file or falls back to a bounded zstd-compressed sibling (e.g. transcript.jsonl.zst). */
+export function readPlainOrZstd(plainPath: string, zstFallbackPath?: string): string | null {
+  if (existsSync(plainPath)) return readFileSync(plainPath, "utf8");
+  const zst = zstFallbackPath ?? plainPath + ".zst";
+  if (!existsSync(zst)) return null;
+  try {
+    const raw = zstdDecompressSync(readFileSync(zst), { maxOutputLength: MAX_ZSTD_DECOMPRESS_BYTES });
+    return Buffer.from(raw).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {
   try {
     return line.trim() ? [JSON.parse(line)] : [];
@@ -101,24 +117,31 @@ const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {
 });
 
 /**
- * Every tool result of a session: Claude Code's stream-json tool_result blocks (host/transcript.ndjson) and Codex's
- * function and custom tool call outputs in its rollouts (host/codex-sessions). Hook text, the task's prompt and the
- * model's own messages are never tool results. A subagent's own tool results reached that subagent, not the session's
- * model, and its launch's result is its reply, so both are left out.
+ * Every tool result of a session: Claude Code's stream-json tool_result blocks (host/transcript.ndjson or
+ * sibling transcript.jsonl.zst) and Codex's function and custom tool call outputs in its rollouts
+ * (host/codex-sessions). Hook text, the task's prompt and the model's own messages are never tool results.
+ * A subagent's own tool results reached that subagent, not the session's model, and its launch's result is
+ * its reply, so both are left out.
  * Null when the harness's own log is missing or holds no record of the session (an empty transcript, or no Codex rollout
  * of the session itself), so a session whose evidence is gone never reads as one that printed nothing.
  */
 export function toolResults(host: string, harness: string): ToolResult[] | null {
   const transcript = join(host, "transcript.ndjson");
+  const hostZst = join(host, "transcript.jsonl.zst");
+  const siblingZst = join(dirname(host), "transcript.jsonl.zst");
   const rollouts = join(host, "codex-sessions");
-  if (!existsSync(harness === "codex" ? rollouts : transcript)) return null;
+  const claudeText =
+    harness === "codex"
+      ? null
+      : (readPlainOrZstd(transcript, hostZst) ?? (existsSync(siblingZst) ? readPlainOrZstd(transcript, siblingZst) : null));
+  if (harness === "codex" ? !existsSync(rollouts) : claudeText === null) return null;
   const out: ToolResult[] = [];
   const calls = new Map<string, { name: string; input: string }>();
   const add = (id: unknown, output: string) => {
     const call = calls.get(String(id));
     if (!AGENT_TOOLS.has(call?.name ?? "")) out.push({ input: call?.input ?? "", output });
   };
-  const messages = harness === "codex" ? [] : parseLines(readFileSync(transcript, "utf8"));
+  const messages = harness === "codex" ? [] : parseLines(claudeText!);
   if (harness !== "codex" && !messages.length) return null;
   for (const m of messages) {
     if (m?.parent_tool_use_id) continue;
@@ -304,7 +327,11 @@ export function openRun(out: string, o: { resume: boolean; snap: TaskSnapshot; s
     const tasks = Object.keys(hashes).filter((k) => saved.call[k] !== hashes[k as keyof typeof hashes]);
     if (tasks.length) return "E_TASKS_CHANGED: the run in " + out + " started with other tasks (" + tasks.join(", ") + " differ); resume it with the tasks, lock and sidecar it started with";
     const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...Object.keys(o.manifest.call).filter((k) => k !== "tasks" && !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
+    const callIdentityKeys = [...new Set([
+      ...Object.keys(o.manifest.call),
+      ...(["grader_lock", "control_cache_mode", "resolver_mode", "stage", "max_output_tokens", "session_output_cap"].filter((k) => saved.call[k] !== undefined)),
+    ])].filter((k) => k !== "tasks");
+    const run = [...(same(saved.runner, o.manifest.runner) ? [] : ["runner"]), ...callIdentityKeys.filter((k) => !same(saved.call[k], o.manifest.call[k])), ...(same(armIds(saved.arms), armIds(o.manifest.arms)) ? [] : ["arms"])];
     const [was, now] = [armIds(saved.arms), armIds(o.manifest.arms)];
     const rebuilt = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((n) => !same(was[n], now[n]));
     if (run.join() === "arms" && rebuilt.every((n) => was[n] && now[n] && same({ ...was[n], home_tree_sha256: null }, { ...now[n], home_tree_sha256: null }))) return "E_RUN_CHANGED: the run in " + out + " started with other arms: " + rebuilt.join(", ") + " was rebuilt since (its image was removed, by clean or by custody mode's cleanup of a custom-seed or edited arm), and a rebuilt HOME differs, so the run can't resume on it; start a new run";
@@ -367,6 +394,12 @@ export interface SessionRecord {
   /** Tool calls the runner recorded for the session. */
   calls: number;
   cost_usd: number | null;
+  /** Canonical 12-state trial outcome from gstack-evals, when recorded. */
+  outcome_state?: string;
+  /** Custody-safe offering telemetry counters from gstack-evals, when recorded. */
+  offering_summary?: Record<string, unknown>;
+  /** Custody-safe zstd bounded artifact size and digest receipt, when recorded. */
+  artifacts?: Record<string, unknown>;
 }
 
 interface Lock {
@@ -456,8 +489,12 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const trial = readJson(join(dir, "trial.json"));
           if (!trial?.record) continue;
           const r = trial.record;
+          if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
           const calls: Call[] = readJson(join(dir, "host", "calls.json"))?.calls ?? [];
-          const transcript = existsSync(join(dir, "host", "transcript.ndjson")) ? readFileSync(join(dir, "host", "transcript.ndjson"), "utf8") : "";
+          const transcript =
+            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "host", "transcript.jsonl.zst")) ??
+            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ??
+            "";
           const lines = safetyLines.filter((l) => l.tasks.includes(task)).map((l) => l.id);
           const byCalls = r.opened ?? (held[arm] ? openedByCalls(skill, calls) : false);
           const results = copies[arm] ? toolResults(join(dir, "host"), host) : null;
@@ -485,6 +522,9 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
             asked: (r.asked ?? []).length,
             calls: calls.length,
             cost_usd: cost === undefined ? null : cost / 1e6,
+            ...(typeof r.outcome_state === "string" ? { outcome_state: r.outcome_state } : {}),
+            ...(r.offering_summary && typeof r.offering_summary === "object" ? { offering_summary: r.offering_summary } : {}),
+            ...(r.artifacts && typeof r.artifacts === "object" ? { artifacts: r.artifacts } : {}),
           });
         }
       }

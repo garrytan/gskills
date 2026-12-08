@@ -57,7 +57,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { HostAdapters, HostRuntimeData } from '../host.js';
-import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, HARNESSES, renderBlock, type BlockLine } from './block.js';
+import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
+import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import type { BuildReceipt } from './build.js';
 import { bundledContentHash, bundledStaleness, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
 import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
@@ -96,7 +97,20 @@ export interface TurnInput {
   top_gate?: number;
 }
 
-export interface Suggestion { id: string; name: string; score: number; summary: string; reason: string; match_strength: MatchStrength; path?: string; catalog: string }
+export interface Suggestion {
+  id: string;
+  name: string;
+  score: number;
+  summary: string;
+  reason: string;
+  match_strength: MatchStrength | 'composed';
+  path?: string;
+  catalog: string;
+  composed_for?: string[];
+  compose_mode?: 'required' | 'optional';
+  sections?: string[];
+  role?: string;
+}
 export interface TurnError { code: string; message: string; fix: { suggestion: string; command?: string } }
 /** Why a block is empty; null when it has a suggestion. */
 export type BlockReason = 'ack' | 'no_match' | 'filtered' | 'weak_top_match' | 'deduped' | 'paced' | 'budget_exhausted' | 'shadow' | 'error';
@@ -124,6 +138,7 @@ export interface TurnOutput {
   error?: TurnError;
   router?: RouterReport;
   vectors?: VectorsReport;
+  compose?: ComposeTurnReport;
   meta: { timing_ms: number; index_age_s: number | null; index_stale: boolean };
 }
 
@@ -137,10 +152,14 @@ export interface ResolveOptions {
   loadHint?: string;
   /** OpenClaw: the only directory the agent may read files from by path; a suggestion outside it leads the load line with skills_read. */
   readRoot?: string;
+  /** Force path-routed block rendering (emits path: pointers and Hermes read_file load line under BLOCK_TOKEN_CAP). */
+  pathRouted?: boolean;
   /** OpenClaw: 'others' for a turn outside the agent owner's own sessions. An `audience: owner` skill is never offered then, and a catalog built before audiences were recorded offers nothing until it is rebuilt. */
   audience?: 'owner' | 'others';
-  /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). */
+  /** Skill ids the host hides from the agent (the caller's own list, not the turn's, so EXCLUDE_MAX does not cut it). Never disclosed in composition output. */
   hidden?: readonly string[];
+  /** Skill ids already loaded by the host (e.g. SessionStart pins); excluded as standalone primaries but satisfied as composed prerequisites. */
+  preloaded?: readonly string[];
   namesOnly?: boolean;
   explainTarget?: string;
   /** Let the turn call the model picker. Pass true for global skills.resolver.router (CLI and Claude Code/Codex hook lanes) or 'openclaw' for the separate skills.resolver.per_harness.openclaw.router opt-in (OpenClaw plugin worker only). */
@@ -149,6 +168,8 @@ export interface ResolveOptions {
   offline?: boolean;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
+  /** Test/fault-injection hook invoked before expanding each composable primary. */
+  beforeExpandCompose?: (primaryId: string) => void;
 }
 
 export interface Explain {
@@ -230,7 +251,7 @@ interface Loaded extends OpenedCatalog { stale: string | null }
 
 /** Where a turn gets its settings and catalogs: the cold path reads them every turn, a warm handle (handle.ts) keeps them. */
 export interface TurnSource {
-  settings(home: string, env?: NodeJS.ProcessEnv, harness?: string): ResolverSettings;
+  settings(home: string, env?: NodeJS.ProcessEnv, harness?: string, composeHarness?: string): ResolverSettings;
   open(home: string, name: string, prefix?: readonly string[]): OpenedCatalog;
   /** Called once per turn with every catalog it opened. */
   done(opened: OpenedCatalog[]): void;
@@ -455,7 +476,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     if (performance.now() - t0 > opts.deadlineMs!) throw new ResolverError('skill_resolve_timeout', `The resolver ran past its ${opts.deadlineMs} ms deadline; nothing was committed.`, { suggestion: `The turn proceeds without a block; check the index size with ${cli}skills index status.` });
   };
   const routerScope = opts.router === 'openclaw' ? 'openclaw' : undefined;
-  const settings = source.settings(opts.runtime.paths.configFile, opts.env, routerScope);
+  const settings = source.settings(opts.runtime.paths.configFile, opts.env, routerScope, input.harness);
   const budget = opts.sessionTokenBudget === undefined ? settings.sessionTokenBudget : validateSessionTokenBudget(opts.sessionTokenBudget, 'sessionTokenBudget');
   const names = opts.catalogs?.length ? [...new Set(opts.catalogs.map(assertCatalogName))] : defaultCatalogs(home, opts.runtime.rebuildCommandPrefix);
   const loaded: Loaded[] = [];
@@ -489,12 +510,16 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       ranker: { id: RANKER_ID, version: RANKER_VERSION, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,
     };
     let cacheReceipt: SessionState['picker_cache'];
-    const finish = (out: TurnOutput, delta: { tokens: number; suggested: string[]; resuggested: string[] }, explain?: Explain): ResolveResult => {
+    const finish = (out: TurnOutput, delta: { tokens: number; suggested: string[]; resuggested: string[]; dep_suggested?: string[]; skipCommit?: boolean }, explain?: Explain): ResolveResult => {
       out.meta.timing_ms = round4(performance.now() - t0);
-      const pending = key ? { key, delta: { ...delta, reset: input.reset_session, ...(cacheReceipt ? {picker_cache:cacheReceipt} : {}) } } : null;
+      const { skipCommit, dep_suggested, ...baseDelta } = delta;
+      const pending = key && !skipCommit
+        ? { key, delta: { ...baseDelta, ...(dep_suggested?.length ? { dep_suggested } : {}), reset: input.reset_session, ...(cacheReceipt ? { picker_cache: cacheReceipt } : {}) } }
+        : null;
       const commit = async () => (pending ? commitSession(home, pending.key, pending.delta) : false);
       if (!input.shadow) return { output: out, ...(explain ? { explain } : {}), commit, pending };
-      const quiet: TurnOutput = { ...out, block_reason: 'shadow', suggestions: [], block: '', block_tokens: 0, deduped: [], shadow: true };
+      const { compose: _omitCompose, ...quietRest } = out;
+      const quiet: TurnOutput = { ...quietRest, block_reason: 'shadow', suggestions: [], block: '', block_tokens: 0, deduped: [], shadow: true };
       return { output: quiet, shadowOutput: { ...out, shadow: true }, ...(explain ? { explain } : {}), commit, pending };
     };
 
@@ -571,7 +596,8 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       return [...score.keys()].sort((x, y) => score.get(y)! - score.get(x)! || tie(x, y)).map(d => wordAt.get(d) ?? { doc: d, score: 0, norm: 0 });
     };
 
-    const excluded = new Set([...input.exclude, ...(opts.hidden ?? [])]);
+    const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
+    const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
     const isShadowed = (id: string, c: number): boolean => {
       for (let k = 0; k < c; k++) if (loaded[k]!.ix.hasId(id, check)) return true;
       return false;
@@ -689,25 +715,208 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
     const remaining = Math.max(0, budget - state.spent);
-    const lines: BlockLine[] = picked.map(x => {
+    const buildPrimarySuggestion = (x: Cand, namesOnly: boolean, extraComposedFor?: string[]): Suggestion => {
       const m = metaOf(x.c, x.doc);
-      return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly: Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only' };
-    });
-    let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
-    const exhausted = budget === 0 || remaining === 0 || (picked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
-    const named = picked.filter(x => x.explicit).length;
-    if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, cap: BLOCK_TOKEN_CAP });
-    const kept = picked.slice(0, r.kept);
-    const suggestions: Suggestion[] = kept.map(x => {
-      const m = metaOf(x.c, x.doc);
-      const namesOnly = lines.find(l => l.id === m.id)!.namesOnly;
       const fields = ranks[x.c]!.matchedFields(x.doc).fields;
       const match_strength = strengthOf(x);
       const words = near(x) ? [reasonText(fields), `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}`].filter(Boolean).join('; ') : reasonText(fields);
-      return { id: m.id, name: m.name, score: round4(x.score), summary: namesOnly ? '' : m.summary, reason: x.explicit ? `named in the turn; ${m.dep ? `deprecated${m.rep ? `, use ${m.rep} instead` : ''}; ` : ''}${words}` : x.picked ? 'picked by the model picker' : words, match_strength, ...(m.path ? { path: m.path } : {}), catalog: loaded[x.c]!.name };
-    });
+      return {
+        id: m.id,
+        name: m.name,
+        score: round4(x.score),
+        summary: namesOnly ? '' : m.summary,
+        reason: x.explicit ? `named in the turn; ${m.dep ? `deprecated${m.rep ? `, use ${m.rep} instead` : ''}; ` : ''}${words}` : x.picked ? 'picked by the model picker' : words,
+        match_strength,
+        ...(m.path ? { path: m.path } : {}),
+        catalog: loaded[x.c]!.name,
+        ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),
+      };
+    };
+
+    const legacyDiagnostics: ComposeDiagnostic[] = [];
+    if (!settings.compose.disabled && picked.length > 0) {
+      for (const x of picked) {
+        const l = loaded[x.c]!;
+        if (hasDiskComposesOnLegacyIndex(l, x.doc)) {
+          l.stale = l.stale ?? 'composes_missing';
+          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline);
+          base.meta.index_stale = true;
+          const cmd = catalogRebuildCommand(l.receipt, opts.runtime.rebuildCommandPrefix);
+          legacyDiagnostics.push({
+            code: 'composes_missing',
+            catalog: l.name,
+            parent: x.id,
+            fix: composeFixFor('composes_missing', undefined, cmd),
+          });
+        }
+      }
+    }
+
+    const hasComposablePicked = !settings.compose.disabled && picked.some(x => Boolean(metaOf(x.c, x.doc).cmp?.length));
+    let block = '';
+    let blockTokens = 0;
+    let exhausted = false;
+    let suggestions: Suggestion[] = [];
+    let keptPrimaryIds: string[] = [];
+    let keptDepOnlyIds: string[] = [];
+    let skipCommit = false;
+    let composeReport: ComposeTurnReport | undefined;
+
+    if (hasComposablePicked) {
+      const exp = expandComposedSkills({
+        loaded,
+        picked,
+        config: settings.compose,
+        harness: input.harness,
+        others,
+        excluded: new Set(input.exclude),
+        hidden: new Set(hiddenAll),
+        preloaded: new Set(opts.preloaded ?? []),
+        namesOnly: Boolean(opts.namesOnly),
+        depLast: state.dep_last,
+        check,
+        onInternalError: (e) => logUnexpected(home, opts.runtime.hostVersion, e),
+        beforeExpandPrimary: opts.beforeExpandCompose,
+      });
+      skipCommit = exp.timedOut;
+      if (exp.legacyChildren.length > 0) {
+        const seenLegacy = new Set<string>();
+        for (const lc of exp.legacyChildren) {
+          const l = loaded[lc.c]!;
+          const lk = `${l.name}:${lc.parent}`;
+          if (seenLegacy.has(lk)) continue;
+          seenLegacy.add(lk);
+          l.stale = l.stale ?? 'composes_missing';
+          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline);
+          base.meta.index_stale = true;
+          const cmd = catalogRebuildCommand(l.receipt, opts.runtime.rebuildCommandPrefix);
+          legacyDiagnostics.push({
+            code: 'composes_missing',
+            catalog: l.name,
+            parent: lc.parent,
+            fix: composeFixFor('composes_missing', undefined, cmd),
+          });
+        }
+      }
+      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
+      exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
+      const namedGroups = exp.groups.filter(g => g.explicit);
+      if (budget > 0 && rg.keptGroups === 0 && namedGroups.length > 0) {
+        rg = renderBlockGroups(namedGroups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+      }
+      block = rg.block;
+      blockTokens = rg.tokens;
+
+      const renderDiagnostics: ComposeDiagnostic[] = [];
+      const groupReports = exp.groupReports.map(gr => ({ ...gr, required_children: [...gr.required_children], optional_children: [...gr.optional_children] }));
+      for (const deferredId of rg.blockCapDeferredPrimaries) {
+        const rep = groupReports.find(gr => gr.primary === deferredId);
+        const fix = composeFixFor('compose_block_cap_exceeded');
+        if (rep) {
+          rep.status = 'deferred';
+          rep.required_children = [];
+          rep.optional_children = [];
+          rep.reason = 'compose_block_cap_exceeded';
+          rep.fix = fix;
+        }
+        renderDiagnostics.push({ code: 'compose_block_cap_exceeded', parent: deferredId, fix });
+      }
+      if (rg.droppedOptionalIds.length > 0) {
+        const droppedSet = new Set(rg.droppedOptionalIds);
+        for (const rep of groupReports) {
+          const removed = rep.optional_children.filter(id => droppedSet.has(id));
+          if (removed.length > 0) {
+            rep.optional_children = rep.optional_children.filter(id => !droppedSet.has(id));
+            if (rep.status === 'runnable') rep.status = 'optional_omitted';
+            for (const id of removed) renderDiagnostics.push({ code: 'compose_optional_dropped', parent: rep.primary, child: id, detail: 'block_cap' });
+          }
+        }
+      }
+
+      const pickedById = new Map(picked.map(x => [x.id, x]));
+      const pickedByKey = new Map(picked.map(x => [`${x.c}:${x.doc}`, x]));
+      suggestions = rg.keptLines.map(line => {
+        const primary = line.recordKey ? pickedByKey.get(line.recordKey) : pickedById.get(line.id);
+        if (primary) {
+          keptPrimaryIds.push(primary.id);
+          return buildPrimarySuggestion(primary, line.namesOnly, line.composedBy);
+        }
+        keptDepOnlyIds.push(line.id);
+        const cm = exp.childMetaById.get(line.id)!;
+        const parents = line.composedBy ?? cm.composedFor;
+        const mode = line.composeMode ?? cm.mode;
+        return {
+          id: cm.meta.id,
+          name: cm.meta.name,
+          score: 0,
+          summary: line.namesOnly ? '' : cm.meta.summary,
+          reason: `composed (${mode}) by ${parents.join(', ')}`,
+          match_strength: 'composed' as const,
+          ...(cm.meta.path ? { path: cm.meta.path } : {}),
+          catalog: cm.catalog,
+          composed_for: parents,
+          compose_mode: mode,
+          ...(!line.namesOnly && line.sections?.length ? { sections: line.sections } : {}),
+          ...(!line.namesOnly && line.role ? { role: line.role } : {}),
+        };
+      });
+
+      const depLinesText = rg.keptLines
+        .filter(l => !(l.recordKey ? pickedByKey.has(l.recordKey) : pickedById.has(l.id)))
+        .map(l => suggestionLine(l, input.harness, undefined, pathRouted ? { includePath: true } : undefined))
+        .join('\n');
+      const composeBlockTokens = depLinesText ? Math.min(rg.tokens, estimateTokens(depLinesText)) : 0;
+      composeReport = {
+        groups: groupReports,
+        diagnostics: [...legacyDiagnostics, ...exp.diagnostics, ...renderDiagnostics],
+        block_tokens: composeBlockTokens,
+        evicted_primaries: rg.evictedPrimaries,
+        body_tokens_estimated: exp.bodyTokensEstimated,
+        ...(exp.error ? { error: exp.error } : {}),
+      };
+    } else {
+      const lines: BlockLine[] = picked.map(x => {
+        const m = metaOf(x.c, x.doc);
+        return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly: Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only' };
+      });
+      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
+      exhausted = budget === 0 || remaining === 0 || (picked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
+      const named = picked.filter(x => x.explicit).length;
+      if (budget > 0 && r.kept === 0 && named > 0) r = renderBlock(lines.slice(0, named), { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: BLOCK_TOKEN_CAP });
+      const kept = picked.slice(0, r.kept);
+      block = r.block;
+      blockTokens = r.tokens;
+      keptPrimaryIds = kept.map(x => x.id);
+      suggestions = kept.map(x => {
+        const m = metaOf(x.c, x.doc);
+        const namesOnly = lines.find(l => l.id === m.id)!.namesOnly;
+        return buildPrimarySuggestion(x, namesOnly);
+      });
+      if (settings.compose.explicitlyDisabled || settings.compose.invalid !== null) {
+        composeReport = {
+          disabled: true,
+          ...(settings.compose.invalid ? { config_invalid: settings.compose.invalid } : {}),
+          groups: [],
+          diagnostics: settings.compose.invalid
+            ? [{ code: 'compose_config_invalid', fix: composeFixFor('compose_config_invalid'), detail: settings.compose.invalid }]
+            : [],
+          block_tokens: 0,
+          evicted_primaries: [],
+        };
+      } else if (legacyDiagnostics.length > 0) {
+        composeReport = {
+          groups: [],
+          diagnostics: legacyDiagnostics,
+          block_tokens: 0,
+          evicted_primaries: [],
+        };
+      }
+    }
+
     const blockReason: BlockReason | null = suggestions.length ? null : exhausted ? 'budget_exhausted' : gated ? 'weak_top_match' : paced ? 'paced' : window.length ? 'deduped' : 'filtered';
-    const out: TurnOutput = { ...base, budget_exhausted: exhausted, block_reason: blockReason, suggestions, block: r.block, block_tokens: r.tokens, deduped };
+    const out: TurnOutput = { ...base, budget_exhausted: exhausted, block_reason: blockReason, suggestions, block, block_tokens: blockTokens, deduped, ...(composeReport ? { compose: composeReport } : {}) };
     let explain: Explain | undefined;
     if (opts.explainTarget !== undefined) {
       const target = opts.explainTarget;
@@ -723,7 +932,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         ...(f && cos[f.c] ? { vector: { cosine: round4(cos[f.c]![f.doc]!), floor: floorFor } } : {}),
       };
     }
-    return finish(out, { tokens: r.tokens, suggested: kept.map(x => x.id), resuggested: resuggested.filter(id => kept.some(x => x.id === id)) }, explain);
+    return finish(out, { tokens: blockTokens, suggested: keptPrimaryIds, resuggested: resuggested.filter(id => keptPrimaryIds.includes(id)), ...(keptDepOnlyIds.length ? { dep_suggested: keptDepOnlyIds } : {}), ...(skipCommit ? { skipCommit: true } : {}) }, explain);
   } finally {
     source.done(loaded);
   }

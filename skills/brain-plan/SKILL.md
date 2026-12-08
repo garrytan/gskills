@@ -70,3 +70,8 @@ tags: []
 Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI or a provider you set up), each page you write or change can start a paid model call that reads the new text. `gbrain config set facts.extraction_enabled false` turns it off for the whole brain. So before the first save in a session, tell the user that and ask once; after a yes, save without asking again. A yes that starts a routine (a scheduled job or a standing request) covers that routine's saves. Otherwise, when nobody is there to answer, don't save: list what you would have saved in your report. To add to a page that already exists, append to it (`append_page`) instead of replacing it, unless this skill says otherwise.
 
 Commit the page through GBrain's usual path and give the user its link. If they want a PDF, use the `brain-pdf` skill (it needs gstack's PDF renderer installed). Opening the pull request is a separate step the user starts.
+
+## Hardening notes
+
+- **Safe saving and verification:** Verify the target destination resolves inside the real brain directory before writing, refuse overwriting an existing plan without explicit confirmation, and run `gbrain sync --no-pull --no-embed` (or report the exact command when GBrain is offline) after saving.
+- **Template completeness:** Confirm all required sections appear in order with concrete, testable acceptance criteria and explicit non-goals before presenting the plan as ready.

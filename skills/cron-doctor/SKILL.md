@@ -135,3 +135,8 @@ it needs no model. Without GBrain, a crontab line or system timer works.
 
 The report repeats run summaries and paths from your logs; keep it with the
 user, and don't post it to a wider channel without reading it first.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone read-only diagnostic (Node.js 20.11+). Use for auditing failed, stale, or silent scheduled jobs; not for planning/deduplicating schedules (`cronify`), adding precheck gates (`cron-script-first`), or retrofitting run-log wrappers (`cron-retrofit`).
+- **Large-log safety:** `node <this skill's folder>/scripts/doctor.mjs` uses stack-safe `.reduce()` aggregation (avoiding argument-spread stack overflows on large run-log histories), handles malformed JSONL lines without crashing, and never mutates live crontabs or job state.
+- **Actionable reporting:** Lead with broken/stale jobs, exact last-success timestamps, and concrete repair commands rather than raw log dumps.

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aggregate, bakeoff, judgePrompt, labels, parseScores, plan, saveReceipt, DIMENSIONS } from "../../../skills/model-bakeoff/scripts/bakeoff.mjs";
+import { aggregate, bakeoff, formatFailure, judgePrompt, labels, parseScores, plan, saveReceipt, DIMENSIONS } from "../../../skills/model-bakeoff/scripts/bakeoff.mjs";
 
 const roster = { a: { id: "a", provider: "anthropic" }, b: { id: "b", provider: "openai" }, c: { id: "c", provider: "google" } };
 const pick = (id) => { if (!roster[id]) throw new Error("no model " + id); return roster[id]; };
@@ -38,6 +38,7 @@ describe("model-bakeoff", () => {
     expect(parseScores(JSON.stringify({ scores: [row("A", 8), row("B", 6)] }), ["A", "B"]).A.mean).toBe(8);
     expect(parseScores(JSON.stringify({ scores: [row("A", 8)] }), ["A", "B"])).toBeNull();
     expect(parseScores(JSON.stringify({ scores: [row("A", 11), row("B", 6)] }), ["A", "B"])).toBeNull();
+    expect(parseScores("Scores for {A, B}: " + JSON.stringify({ scores: [row("A", 8), row("B", 7)] }), ["A", "B"]).A.mean).toBe(8);
   });
 
   test("adjusts for lenient judges and flags self-flattery", () => {
@@ -97,5 +98,63 @@ describe("model-bakeoff: the adjusted leaderboard", () => {
     expect(by.a.raw).toBeGreaterThan(by.b.raw);
     expect(r.board.map((x) => x.id)).toEqual(["b", "c", "a"]);
     expect(by.c.adjusted).toBe(7);
+  });
+
+  test("failure report marks scoring judges ok when fewer than two judges succeed", () => {
+    const out = formatFailure({
+      ok: false,
+      error: "fewer than two judges returned usable scores",
+      answers: [{ id: "a", text: "hi" }, { id: "b", text: "cut", truncated: true, error: "truncated" }],
+      judgments: [{ judge: "a", scores: { A: { mean: 8 } } }, { judge: "b", error: "unparseable" }],
+    });
+    expect(out.answers).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "truncated" }]);
+    expect(out.judgments).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "unparseable" }]);
+  });
+
+  test("invalid roster file returns ok:false instead of throwing unhandled rejection", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bake-bad-roster-"));
+    const badRoster = join(dir, "roster.json");
+    writeFileSync(badRoster, "{not-valid-json");
+    const res = await bakeoff({ task: "Write a checklist.", env: { GSKILLS_MODELS_FILE: badRoster } });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/JSON|Unexpected/i);
+  });
+
+  test("default askModel path forwards resolvedRoster without ReferenceError", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bake-ask-real-"));
+    const rosterFile = join(dir, "roster.json");
+    writeFileSync(rosterFile, JSON.stringify({
+      models: {
+        "model-a": { provider: "openai", label: "Model A" },
+        "model-b": { provider: "openai", label: "Model B" },
+      },
+      roles: {},
+      panel: ["model-a", "model-b"],
+    }));
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async (_url, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body || "{}"));
+      const text = JSON.stringify(body?.input || body?.messages || "");
+      const content = text.includes("blind panel")
+        ? JSON.stringify({ scores: [
+            { label: "A", instruction_fidelity: 8, reasoning: 8, voice_fit: 8, specificity: 8, judgment: 8, note: "ok" },
+            { label: "B", instruction_fidelity: 7, reasoning: 7, voice_fit: 7, specificity: 7, judgment: 7, note: "ok" },
+          ] })
+        : "Concrete checklist item 1.";
+      return new Response(JSON.stringify({ output: [{ content: [{ type: "output_text", text: content }] }] }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    try {
+      const res = await bakeoff({
+        task: "Write a checklist.",
+        confirmed: true,
+        env: { GSKILLS_MODELS_FILE: rosterFile, OPENAI_API_KEY: ["test", "key", "only"].join("-") },
+      });
+      expect(calls).toBe(4);
+      expect(res.ok, JSON.stringify(res)).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

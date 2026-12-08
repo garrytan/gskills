@@ -36,5 +36,15 @@ describe("refactor", () => {
     expect(r.largest_files[0]).toEqual({ file: "src/big.js", lines: 33 });
     expect(r.longest_functions[0]).toEqual({ function: "big", at: "src/big.js:1", lines: 32 });
     expect(r.duplicate_blocks).toEqual([]);
+    // Finds multiple disjoint duplicate blocks at same offset and typed-return/Ruby/Kotlin functions
+    const blkA = body(6, "one"), blkB = body(6, "two");
+    const dups = duplicates([
+      { path: "x.js", text: blkA + "\nconst sepA = 1;\n" + blkB + "\n" },
+      { path: "y.js", text: blkA + "\nconst sepB = 2;\n" + blkB + "\n" },
+    ]);
+    expect(dups.length).toBe(2);
+    expect(functions("public void greet(int n) {\n  System.out.println(n);\n}", ".java")[0].name).toBe("greet");
+    expect(functions("def hello(x)\n  puts x\nend", ".rb")[0].name).toBe("hello");
+    expect(functions("fun run(x: Int) {\n  println(x)\n}", ".kt")[0].name).toBe("run");
   });
 });

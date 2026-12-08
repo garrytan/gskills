@@ -11,10 +11,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { hostname } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { writeFileDurable } from './resolver/fsutil.js';
 import { noteActivated } from './dormancy.js';
+export { noteActivated };
+export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
 import { shellWords } from './util/shell-words.js';
@@ -193,21 +195,50 @@ export function editClaudeHooks(settings: string, target: HookInstall, remove = 
     if (JSON.stringify(doc) !== before) writeFileDurable(p, JSON.stringify(doc, null, 2) + '\n');
   });
 }
+const CLAUDE_SKILL_ID_RE = /^[\w.-]+(?::[\w.-]+)?$/;
+const CLAUDE_SESSION_ID_RE = /^[\x21-\x7e]{1,256}$/;
+
+export interface ClaudeSkillActivation {
+  id: string;
+  session_id?: string;
+  cwd?: string;
+  agent_id?: string;
+}
+
+/**
+ * Pure single-pass reader for Claude Code `PostToolUse:Skill` hook stdin.
+ * Returns validated `{ id, session_id?, cwd?, agent_id? }` without mutating
+ * dormancy files or emitting output, so callers can decouple dormancy writes
+ * from policy-gated composition injection.
+ */
+export async function claudeSkillActivation(
+  stream: Parameters<typeof readHookFields>[0],
+): Promise<ClaudeSkillActivation | null> {
+  const f = (
+    await readHookFields(
+      stream,
+      { strings: ['hook_event_name', 'tool_name', 'tool_input.skill', 'session_id', 'cwd', 'agent_id', 'subagent_id'] },
+      512,
+    )
+  )?.strings;
+  const id = f?.['tool_input.skill'];
+  if (f?.hook_event_name !== 'PostToolUse' || f.tool_name !== 'Skill' || !id || !CLAUDE_SKILL_ID_RE.test(id)) {
+    return null;
+  }
+  const session_id = f.session_id && CLAUDE_SESSION_ID_RE.test(f.session_id) ? f.session_id : undefined;
+  const cwd = f.cwd ? f.cwd : undefined;
+  const rawAgent = f.agent_id || f.subagent_id;
+  const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
+  return { id, ...(session_id ? { session_id } : {}), ...(cwd ? { cwd } : {}), ...(agent_id ? { agent_id } : {}) };
+}
+
 export async function recordClaudeActivation(
   home: string,
   stream: Parameters<typeof readHookFields>[0],
   now = new Date(),
 ): Promise<boolean> {
-  const f = (await readHookFields(stream, { strings: ['hook_event_name', 'tool_name', 'tool_input.skill'] }, 256))
-    ?.strings;
-  const id = f?.['tool_input.skill'];
-  return (
-    f?.hook_event_name === 'PostToolUse' &&
-    f.tool_name === 'Skill' &&
-    !!id &&
-    /^[\w.-]+(?::[\w.-]+)?$/.test(id) &&
-    (await noteActivated(home, id, 'claude-code', now))
-  );
+  const ev = await claudeSkillActivation(stream);
+  return Boolean(ev && (await noteActivated(home, ev.id, 'claude-code', now)));
 }
 export { codexTrustPrefix } from './util/codex-inventory.js';
 function shiftTables(text: string, prefixes: Set<string>, { moves, changed }: { moves: Moves; changed: Set<string> }) {
@@ -312,7 +343,7 @@ export function editCodexHooks(hooks: string, config: string, target: HookInstal
 export { scanRouterCarriers } from './util/carriers.js';
 
 export const HERMES_POST_TOOL_FIELDS = {
-  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'extra.status', 'extra.result'],
+  strings: ['hook_event_name', 'session_id', 'tool_name', 'tool_input.name', 'tool_input.path', 'tool_input.file_path', 'extra.status', 'extra.result'],
 };
 
 /** Build gskills' canonical shell-hook command string for Hermes (reusing the shared env + bun dialect). */
@@ -325,6 +356,7 @@ export interface HermesPostToolEvent {
   sessionId?: string;
   toolName?: string;
   skillName?: string;
+  filePath?: string;
   status?: string;
   result?: string;
 }
@@ -346,10 +378,32 @@ function isHermesSkillViewError(status?: string, result?: string): boolean {
   return false;
 }
 
+function extractHermesReadFileSkill(
+  filePath: string | undefined,
+  skillRoots: readonly string[] | undefined,
+  homeDir: string,
+): string | null {
+  if (!filePath || !skillRoots?.length) return null;
+  let trimmed = filePath.trim();
+  if (!trimmed) return null;
+  if (trimmed === '~') trimmed = homeDir;
+  else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) trimmed = join(homeDir, trimmed.slice(2));
+  const absPath = resolve(trimmed);
+  for (const rawRoot of skillRoots) {
+    if (!rawRoot) continue;
+    const absRoot = resolve(rawRoot);
+    const rel = relative(absRoot, absPath);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)[/\\]SKILL\.md$/.exec(rel);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
 /**
- * Record a Hermes skill_view activation in dormancy tracking ONLY when:
+ * Record a Hermes skill activation in dormancy tracking ONLY when:
  * - session_id is not Hermes's synthetic 'test-session' doctor dry-run
- * - tool_name === 'skill_view'
+ * - tool_name === 'skill_view', OR tool_name === 'read_file' targeting <skillRoot>/<skill>/SKILL.md
  * - extra.status and extra.result do not report an error/not-found payload
  * - skillName is in installedSet (if provided), NOT in shadowSet, and NOT in disabledSet.
  */
@@ -360,6 +414,8 @@ export async function recordHermesActivation(
     shadowSet?: ReadonlySet<string>;
     installedSet?: ReadonlySet<string>;
     disabledSet?: ReadonlySet<string>;
+    skillRoots?: readonly string[];
+    homeDir?: string;
     now?: Date;
   } = {},
 ): Promise<boolean> {
@@ -372,6 +428,7 @@ export async function recordHermesActivation(
       sessionId: f.session_id,
       toolName: f.tool_name,
       skillName: f['tool_input.name'],
+      filePath: f['tool_input.path'] || f['tool_input.file_path'],
       status: f['extra.status'],
       result: f['extra.result'],
     };
@@ -379,8 +436,14 @@ export async function recordHermesActivation(
     ev = (eventOrStream ?? {}) as HermesPostToolEvent;
   }
   if (ev.sessionId === 'test-session') return false;
-  if (ev.toolName !== 'skill_view') return false;
-  const rawName = (ev.skillName ?? '').trim();
+  let rawName = '';
+  if (ev.toolName === 'skill_view') {
+    rawName = (ev.skillName ?? '').trim();
+  } else if (ev.toolName === 'read_file') {
+    rawName = extractHermesReadFileSkill(ev.filePath, opts.skillRoots, opts.homeDir ?? homedir()) ?? '';
+  } else {
+    return false;
+  }
   if (!rawName || !/^[\w.-]+(?::[\w.-]+)?$/.test(rawName)) return false;
   if (isHermesSkillViewError(ev.status, ev.result)) return false;
   if (opts.installedSet && !opts.installedSet.has(rawName)) return false;

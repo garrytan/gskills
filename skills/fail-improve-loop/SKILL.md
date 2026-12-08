@@ -122,3 +122,8 @@ the wrong tool to begin with.
 - Additive changes only; a regression gets reverted, not patched over.
 - The log holds real inputs: keep it private, redact what you can, and
   delete the log when you no longer need it.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use for recording repeated agent/tool fallbacks into a structured improvement log and turning top patterns into permanent fixes; not for scheduled cron diagnostics (`cron-doctor`).
+- **Bounded redaction & deterministic sorting:** `node <this skill's folder>/scripts/fallback-log.mjs` enforces a 4 KB pre-redaction input cap, requires separator characters on `sk`/`pk` secret prefixes (avoiding false-positive redaction of ordinary words), supports deterministic `--sort time` ordering by `atMs`, and writes logs with owner-only permissions.
+- **Close the loop:** Record root cause, recurrence count, and the concrete regression test or guard added once fixed.

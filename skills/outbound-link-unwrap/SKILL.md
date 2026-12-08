@@ -130,3 +130,7 @@ out (before you reply):     local path -> a link the user can click
 
 The two run at opposite ends of a turn. Reaching for a link when you need a
 path means you are going the wrong way.
+
+## Hardening notes
+
+- **Flag handling, URI schemes, and CommonMark links:** `scripts/path-guard.mjs` supports `--stdin` for untrusted arguments, rejects non-HTTP(S) schemes, maps GitHub/GitLab/Bitbucket Cloud URLs (including `refs/heads/...`, balanced parentheses, and CommonMark `[label](<path with spaces>)`), preserves `#` in real filenames and Next.js bracket routes, expands `~` roots, and enforces strict root containment without trusting Markdown link labels on non-repo URLs.

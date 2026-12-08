@@ -199,3 +199,8 @@ No resume and no idempotence means it is not ready to run at scale.
 - Rate limits that only show at volume.
 - Memory that fits 10 items and not 10,000.
 - Output that is technically there and useless.
+
+## Hardening notes
+
+- **Strict state validation, metered checkpoints, and lockfiles:** `scripts/ladder.mjs` validates boolean flags and checkpoint state strictly, enforces the `<=10` metered scale checkpoint before scaling paid jobs (keeping free local batch examples separate from `--metered` paid runs), serializes concurrent state updates with a lockfile, and computes `secondsComplete` across all attempts.
+- **Judge safety:** `scripts/judge.mjs` validates JSON output shapes and sample indices fail-closed, checks priced vs unpriced attempt counts, and exits non-zero on invalid model configs or malformed judge payloads.

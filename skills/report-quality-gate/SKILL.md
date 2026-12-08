@@ -69,3 +69,7 @@ profile counts as indirect.
 
 Re-run until nothing blocks. After two fix rounds, deliver with the remaining
 warnings listed at the end of the report.
+
+## Hardening notes
+
+- **Verifier guards:** `node <this skill's folder>/scripts/check-links.mjs <file | -> [--live] [--allow-profile <handle>] [--allow-home <host>] [--allow-url <url>]` blocks credential-bearing URLs (including SPA hash-route and anchored secret parameters, non-overridable), rejects scheme-less `www.`, private/loopback/CGNAT/IPv4-mapped IPv6 hosts, and redirect-hop or HTTPS-to-HTTP downgrades; confirm before `--live` fetches on private drafts.

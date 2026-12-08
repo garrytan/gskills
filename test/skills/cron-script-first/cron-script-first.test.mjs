@@ -164,4 +164,34 @@ describe("gate state that can't be saved", () => {
     expect(r.stdout.trim()).toBe(line({ gate: "alert", work: true, summary: "disk full", key: "k1" }));
     expect(r.stderr).toContain("could not save gate state");
   });
+
+  test("preserves lastKey on failOpen, supports --no-commit and --quiet-code, fails open on empty --all --exit-code, and hardens audit inputs", () => {
+    let r = applyState({ gate: "g", work: true, summary: "x", key: "k1" }, undefined);
+    r = applyState({ gate: "g", work: true, summary: "timeout", failOpen: true }, r.state);
+    expect(r.state.lastKey).toBe("k1");
+    r = applyState({ gate: "g", work: true, summary: "x", key: "k1" }, r.state);
+    expect(r.verdict.work).toBe(false);
+    const emptyDir = registry({});
+    const emptyRun = spawnSync("node", [GATE, "--registry", join(emptyDir, "gates.json"), "--all", "--exit-code"], { encoding: "utf8" });
+    expect(emptyRun.status).toBe(0);
+    expect(emptyRun.stdout).toContain('"failOpen":true');
+    const dir = registry({ q: { command: ["node", "-e", "console.log(0)"], parse: "count" }, b: { command: ["node", "-e", "console.log(JSON.stringify({work:true,summary:'hit',key:'k9'}))"] } });
+    const stateFile = join(dir, "st.json");
+    expect(spawnSync("node", [GATE, "--registry", join(dir, "gates.json"), "q", "--exit-code", "--quiet-code", "10"]).status).toBe(10);
+    expect(spawnSync("node", [GATE, "--registry", join(dir, "gates.json"), "b", "--state", stateFile, "--no-commit"]).status).toBe(0);
+    const second = spawnSync("node", [GATE, "--registry", join(dir, "gates.json"), "b", "--state", stateFile], { encoding: "utf8" });
+    expect(second.stdout).toContain('"work":true');
+    expect(() => parseCron("*/15 -8 * * *")).toThrow();
+    expect(() => parseCron("0/15/99 * * * *")).toThrow();
+    expect(firesPerDay("@yearly")).toBeCloseTo(1 / 365, 5);
+    const disabledRows = waste([{ name: "off", enabled: false, schedule: "*/15 * * * *" }], [{ job: "off", status: "ok", delivered: false, outputTokens: 10 }]);
+    expect(disabledRows[0].candidate).toBe(false);
+    const badFlag = spawnSync("node", [GATE, "--registry", join(dir, "gates.json"), "--no-comit"], { encoding: "utf8" });
+    expect(badFlag.status).toBe(2);
+    const ackRun = spawnSync("node", [GATE, "--state", stateFile, "--ack-key", "k-ack", "b"], { encoding: "utf8" });
+    expect(ackRun.status).toBe(0);
+    const statsRun = spawnSync("node", [GATE, "--state", stateFile, "--stats"], { encoding: "utf8" });
+    expect(statsRun.status).toBe(0);
+    expect(JSON.parse(statsRun.stdout)[0]).toHaveProperty("confirmedWork");
+  });
 });

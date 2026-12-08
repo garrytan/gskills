@@ -4,12 +4,16 @@ import { fileURLToPath } from "node:url";
 import { screenshot } from "../../../lib/browser.mjs";
 
 export function parseArgs(argv) {
-  const o = { width: 0, height: 0 };
+  const o = { width: 0, height: 0, noSandbox: false };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--width" || a === "--height") o[a.slice(2)] = Number(argv[++i]);
-    else if (a.startsWith("--")) throw new Error("unknown option " + a);
+    if (a === "--width" || a === "--height") {
+      if (i + 1 >= argv.length) throw new Error(a + " needs a value");
+      o[a.slice(2)] = Number(argv[++i]);
+    }
+    else if (a === "--no-sandbox") o.noSandbox = true;
+    else if (a.startsWith("-")) throw new Error("unknown option " + a);
     else rest.push(a);
   }
   if (rest.length !== 2) throw new Error("give your HTML file and the PNG to write");
@@ -19,10 +23,13 @@ export function parseArgs(argv) {
   return o;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const argv = process.argv.slice(2);
+  const usage = "usage: render.mjs <page.html> <render.png> --width W --height H [--no-sandbox]";
+  if (argv.includes("--help") || argv.includes("-h")) { console.log(usage); process.exit(0); }
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message + "\nusage: render.mjs <page.html> <render.png> --width W --height H"); process.exit(2); }
-  const r = await screenshot(o.page, o.out, { width: o.width, height: o.height });
+  try { o = parseArgs(argv); } catch (e) { console.error(e.message + "\n" + usage); process.exit(2); }
+  const r = await screenshot(o.page, o.out, { width: o.width, height: o.height, noSandbox: o.noSandbox });
   if (!r.ok) { console.error(r.error); process.exit(1); }
   console.log(r.path);
 }

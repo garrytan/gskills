@@ -1,6 +1,9 @@
-// Routing eval fixtures for skills/exa. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"exa search for the original announcement post of the 2.0 release","expected_skill":"exa"}
-{"intent":"find the study about people waiting longer at shaded bus stops","expected_skill":"exa"}
-{"intent":"find essays like this one https://example.com/essay","expected_skill":"exa"}
-{"intent":"get the text of these urls: https://example.com/a https://example.org/b","expected_skill":"exa"}
-{"intent":"what's the weather tomorrow","expected_skill":null}
+// Routing eval fixtures for skills/exa. Negatives separate recall (private brain), perplexity-research (synthesized answers), web-screenshot, and web-archive.
+{"intent":"Search the web with Exa for recent papers on speculative decoding since 2025.","expected_skill":"exa"}
+{"intent":"Find pages similar to https://example.com/blog/consensus-primer.","expected_skill":"exa"}
+{"intent":"Pull readable text from these URLs: https://example.com/a and https://example.com/b.","expected_skill":"exa"}
+{"intent":"Search my private GBrain notes and past sessions for our pricing decision.","expected_skill":"recall","ambiguous_with":["exa"]}
+{"intent":"Give me a synthesized cited research brief comparing Postgres and SQLite concurrency.","expected_skill":"perplexity-research","ambiguous_with":["exa"]}
+{"intent":"Take a full-page desktop screenshot of https://example.com/pricing.","expected_skill":"web-screenshot","ambiguous_with":["exa"]}
+{"intent":"Save a local offline copy of https://example.com/post with its images.","expected_skill":"web-archive","ambiguous_with":["exa"]}
+{"intent":"What is 17 * 24?","expected_skill":null}

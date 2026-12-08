@@ -145,3 +145,117 @@ describe("progressive-batch judge", () => {
     expect(parseAnswers("no json here")).toBe(null);
   });
 });
+
+describe("progressive-batch custom rungs, cost handling, and judge validation", () => {
+  test("supports custom --rungs, distinguishes unknown cost from zero, and rejects same-provider judge or missing files cleanly", async () => {
+    expect(ladder(500, [1, 5, 25, 100, 500])).toEqual([1, 5, 25, 100, 500]);
+    expect(() => ladder(500, [10, 100, 500])).toThrow();
+    let s = newState(500);
+    s = record(s, { rung: 1, processed: 1, written: 1, errors: 0, sampleOk: true, cost: null }).state;
+    const est = estimate(s);
+    expect(est.costKnown).toBe(false);
+    expect(est.remainingCost).toBe(null);
+
+    const missing = await judgeSample({ task: "t", questions: ["q"], files: ["/nonexistent/file-xyz.md"], confirmed: false });
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toContain("could not read sample file");
+    const sameLab = await judgeSample({ task: "t", questions: ["q"], files: ["a.md"], read: () => "hi", excludeProvider: "openai", model: "reviewer" });
+    expect(sameLab.ok).toBe(false);
+    expect(sameLab.error).toContain("same provider");
+  });
+
+  test("enforces checkpoints on large custom/two-rung plans, accounts for failed-attempt spend, supports --metered and empty --note, and resolves valid roster model", async () => {
+    expect(checkpointRung([1, 1000000])).toBe(1);
+    expect(checkpointRung([1, 5, 25, 250, 2500, 50000])).toBe(25);
+    expect(checkpointRung([1, 8])).toBe(null);
+
+    let m = newState(500, { metered: true });
+    expect(next(m).action).toBe("ask");
+    expect(next(m).phase).toBe("pre-run");
+
+    // Failed attempt cost is included in remainingCost projection; unpriced failed attempt flags spentComplete=false
+    let s = newState(500);
+    s = record(s, { rung: 1, processed: 1, written: 1, errors: 0, sampleOk: true, cost: 0.01, seconds: 2 }).state;
+    s = record(s, { rung: 10, processed: 9, written: 5, errors: 4, sampleOk: true, cost: 1.0, seconds: 10 }).state;
+    s = record(s, { rung: 10, processed: 9, written: 9, errors: 0, sampleOk: true, cost: 0.2, seconds: 2 }).state;
+    const est = estimate(s);
+    expect(est.costKnown).toBe(true);
+    expect(est.spentComplete).toBe(true);
+    expect(est.spentTotal).toBe(1.21);
+    expect(est.costPerItem).toBeCloseTo(1.21 / 10, 4);
+
+    let u = newState(500);
+    u = record(u, { rung: 1, processed: 1, written: 1, errors: 0, sampleOk: true, cost: 0.01 }).state;
+    u = record(u, { rung: 10, processed: 9, written: 5, errors: 4, sampleOk: true, cost: null }).state;
+    u = record(u, { rung: 10, processed: 9, written: 9, errors: 0, sampleOk: true, cost: 0.09 }).state;
+    expect(estimate(u).costKnown).toBe(false);
+    expect(estimate(u).spentComplete).toBe(false);
+    expect(estimate(u).unpricedAttempts).toBe(1);
+
+    // Worked SKILL.md model example claude-opus-5-5 resolves cleanly without exit 2
+    const preview = await judgeSample({
+      task: "one-paragraph summaries",
+      questions: ["Is it plain English?"],
+      files: ["letter.md"],
+      read: () => "Sample summary",
+      excludeProvider: "openai",
+      model: "claude-opus-5-5",
+      confirmed: false,
+    });
+    expect(preview.needsYes).toBe(true);
+    expect(preview.provider).toBe("anthropic");
+  });
+});
+
+describe("progressive-batch Loop 3 regression guards", () => {
+  test("enforces post-rung-1 checkpoint on <=10 metered runs, tracks secondsComplete, rejects unknown CLI flags/corrupt state, and validates judge JSON/indices", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const LADDER = fileURLToPath(new URL("../../../skills/progressive-batch/scripts/ladder.mjs", import.meta.url));
+
+    // Metered <=10 run inserts post-rung-1 checkpoint
+    let m = newState(8, { metered: true });
+    expect(m.checkpoint).toBe(1);
+    expect(next(m)).toMatchObject({ action: "ask", phase: "pre-run" });
+    m = { ...m, preApproved: true };
+    expect(next(m)).toMatchObject({ action: "run", rung: 1, size: 1 });
+    m = record(m, { rung: 1, processed: 1, written: 1, errors: 0, sampleOk: true, cost: 0.5, seconds: 2 }).state;
+    expect(next(m)).toMatchObject({ action: "ask", phase: "checkpoint" });
+
+    // Missing --seconds marks secondsComplete=false and remainingMinutes=null
+    let s = newState(100);
+    s = record(s, { rung: 1, processed: 1, written: 1, errors: 0, sampleOk: true, cost: 0.01 }).state;
+    const est = estimate(s);
+    expect(est.secondsComplete).toBe(false);
+    expect(est.remainingMinutes).toBe(null);
+
+    // Unknown CLI flag, invalid boolean, and corrupt empty-rungs state all exit 2
+    const dir = mkdtempSync(join(tmpdir(), "pb-loop3-"));
+    try {
+      const stateFile = join(dir, "state.json");
+      expect(spawnSync("node", [LADDER, "start", "--state", stateFile, "--total", "100", "--metred"], { encoding: "utf8" }).status).toBe(2);
+      expect(spawnSync("node", [LADDER, "start", "--state", stateFile, "--total", "100", "--metered", "maybe"], { encoding: "utf8" }).status).toBe(2);
+      const yesStart = spawnSync("node", [LADDER, "start", "--state", stateFile, "--total", "100", "--metered", "yes"], { encoding: "utf8" });
+      expect(yesStart.status).toBe(0);
+      expect(JSON.parse(yesStart.stdout).metered).toBe(true);
+      writeFileSync(stateFile, JSON.stringify({ total: 123, rungs: [], receipts: [] }));
+      expect(spawnSync("node", [LADDER, "next", "--state", stateFile], { encoding: "utf8" }).status).toBe(2);
+      // Legacy state file without metered/preApproved migrates cleanly on next
+      writeFileSync(stateFile, JSON.stringify({ total: 500, rungs: [1, 10, 100, 500], checkpoint: 100, approved: false, receipts: [] }));
+      const leg = spawnSync("node", [LADDER, "next", "--state", stateFile], { encoding: "utf8" });
+      expect(leg.status, leg.stderr).toBe(0);
+      expect(JSON.parse(leg.stdout).action).toBe("run");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // judge.mjs parseAnswers handles prose/fences + balanced braces; score rejects float/string indices
+    const parsed = parseAnswers('Here is my evaluation:\n```json\n{"answers":[{"item":1,"question":1,"yes":true,"note":"ok"}]}\n```\nDone.');
+    expect(parsed).toEqual([{ item: 1, question: 1, yes: true, note: "ok" }]);
+    expect(() => score([{ item: 1.5, question: 1, yes: true }], 1, 1)).toThrow();
+    expect(() => score([{ item: "1", question: 1, yes: true }], 1, 1)).toThrow();
+  });
+});

@@ -1,6 +1,9 @@
-// Routing eval fixtures for skills/message-enrichment. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"triage this email from Riley Example before I answer","expected_skill":"message-enrichment"}
-{"intent":"should I reply to this or ignore it?","expected_skill":"message-enrichment"}
-{"intent":"who is this and what do they want? pasting the message","expected_skill":"message-enrichment"}
-{"intent":"go through who is waiting on me and draft replies","expected_skill":"message-enrichment"}
-{"intent":"write a cold email to a potential customer","expected_skill":null}
+// Routing eval fixtures for skills/message-enrichment. Negatives separate catch-up, newsletter-crawler, missed-message-recovery, and sending emails.
+{"intent":"Triage this inbound email from a founder and draft a reply using my brain context.","expected_skill":"message-enrichment"}
+{"intent":"Is this email a real hand-written note or a disguised marketing campaign?","expected_skill":"message-enrichment"}
+{"intent":"Who is this email from and should I reply, delegate, schedule, or decline it?","expected_skill":"message-enrichment"}
+{"intent":"Give me my morning catch-up briefing of what happened while I was away and my calendar today.","expected_skill":"catch-up","ambiguous_with":["message-enrichment"]}
+{"intent":"What's waiting on me across inbox, calendar, and priorities this morning?","expected_skill":"catch-up","ambiguous_with":["message-enrichment"]}
+{"intent":"Extract and summarize all the linked articles in this weekly newsletter email.","expected_skill":"newsletter-crawler","ambiguous_with":["message-enrichment"]}
+{"intent":"Check my Slack and iMessage threads from last week to see if I dropped any replies.","expected_skill":"missed-message-recovery","ambiguous_with":["message-enrichment"]}
+{"intent":"Send this email right now to team@example.com.","expected_skill":null}

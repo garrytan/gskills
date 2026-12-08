@@ -23,6 +23,11 @@ proactive: on-request
 env:
   - GSKILLS_HOME
   - GSKILLS_ARCHIVE_MANIFEST
+  - RESTIC_REPOSITORY
+  - RESTIC_REPOSITORY_FILE
+  - RESTIC_PASSWORD_FILE
+  - RESTIC_PASSWORD
+  - RESTIC_PASSWORD_COMMAND
 credentials:
   - provider: restic
     kind: api_key
@@ -142,3 +147,8 @@ node $R --list                                 # everything archived
 
 Report the item, where it went and how many files were checked, and nothing
 from inside the files.
+
+## Hardening notes
+
+- **Added flags:** `scripts/restore.mjs` supports `--allow-unverified` (explicit opt-in only when checksum metadata is absent) and `--help`.
+- **Safe staging and verification:** Dry-runs by default, verifies free disk space, stages downloads into a dedicated folder, checks every restored entry against archive checksums, rejects path and symlink escapes, and refuses overwriting any existing destination file.

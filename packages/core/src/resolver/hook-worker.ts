@@ -5,7 +5,7 @@ import { resolveSkills } from './resolve.js';
 import type { HostAdapters, HostRuntimeData } from '../host.js';
 
 export interface LaneWorkerData { stall?: string }
-export interface LaneWorkerTurn { input: unknown; runtime: HostRuntimeData; catalogs: string[]; deadlineMs: number; router: boolean }
+export interface LaneWorkerTurn { input: unknown; runtime: HostRuntimeData; catalogs: string[]; deadlineMs: number; router: boolean; preloaded?: readonly string[] }
 export interface LaneWorkerPins { pins: unknown; harness: 'claude-code' | 'codex'; runtime: HostRuntimeData }
 
 export async function startHookWorker(adapters: HostAdapters = {}): Promise<void> {
@@ -25,7 +25,7 @@ export async function startHookWorker(adapters: HostAdapters = {}): Promise<void
     if ('pins' in message) {
       parentPort!.postMessage({ pinned: sessionStartPinnedBlock(message.runtime.paths.stateRoot, message.harness, parsePins(message.pins), message.runtime.paths.claudeUserSkillsDir).block });
     } else {
-      const r = await resolveSkills(message.input, { runtime: message.runtime, adapters, catalogs: message.catalogs, deadlineMs: message.deadlineMs, failOpen: true, router: message.router });
+      const r = await resolveSkills(message.input, { runtime: message.runtime, adapters, catalogs: message.catalogs, deadlineMs: message.deadlineMs, failOpen: true, router: message.router, ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}) });
       parentPort!.postMessage({ output: r.output, pending: r.pending ?? null });
     }
   } catch (e) {

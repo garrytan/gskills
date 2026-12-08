@@ -216,3 +216,8 @@ direction is healthy; 1,500 with a pasted SQL query is not.
 Run `audit.mjs waste` weekly (or schedule it, through `cronify`). Flag a
 job that crosses the threshold again, or a gate that fails open on more than
 a fifth of its runs. Measure a newly gated job only from the day it was gated.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use for adding deterministic precheck gates and deferral guards in front of expensive LLM cron turns; not for diagnosing broken jobs (`cron-doctor`) or planning schedules (`cronify`).
+- **Strict CLI validation & `set -e` safety:** `node <this skill's folder>/scripts/gate.mjs` validates `--quiet-code` strictly within `1..125`, refuses unknown flags, and documents `set -e`-safe `--defer-key` exit handling (`rc=0; node ... || rc=$?`) so quiet exits are never misread as job crashes.
+- **Audit helper:** `node <this skill's folder>/scripts/audit.mjs` checks `gates.example.json` / live gate configs for missing quiet codes, unbounded retries, and unredacted command arguments.

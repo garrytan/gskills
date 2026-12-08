@@ -103,3 +103,5 @@ daily as a plain script job (no model needed) through `cronify` and GBrain's
 `cron-scheduler`. Run `usage` when the disk looks full; it also says when
 the system temp folder is more than three quarters full. For whole-machine
 numbers before a heavy job, see `system-load`.
+
+See [hardening.md](hardening.md).

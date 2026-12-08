@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { archive, fileHash, gitWork, list, plan, protectedPaths, readManifest, refusal, remove } from "../../../skills/archive-data/scripts/archive.mjs";
+import { archive, fileHash, gitWork, list, parseCliArgs, plan, protectedPaths, readManifest, refusal, remove } from "../../../skills/archive-data/scripts/archive.mjs";
 import { fakeRestic } from "./fake-restic.mjs";
 
 let root, shed;
@@ -292,6 +292,55 @@ describe("archive-data: removing safely", () => {
     expect(r.error).toContain("already exists");
     expect(readFileSync(join(shed, "a.txt"), "utf8")).toBe("hello");
   });
+
+  test("refuses paths inside a local restic repository or cache at plan and remove", async () => {
+    const repoSub = join(root, "repo", "data");
+    const cacheDir = join(root, "cache");
+    const cacheSub = join(cacheDir, "sub");
+    mkdirSync(repoSub, { recursive: true });
+    mkdirSync(cacheSub, { recursive: true });
+    writeFileSync(join(repoSub, "blob"), "data");
+    writeFileSync(join(cacheSub, "idx"), "idx");
+    process.env.RESTIC_CACHE_DIR = cacheDir;
+    const pRepo = plan({ path: repoSub, id: "in-repo" });
+    expect(pRepo.ok).toBe(false);
+    expect(pRepo.error).toContain("inside");
+    const pCache = plan({ path: cacheSub, id: "in-cache" });
+    expect(pCache.ok).toBe(false);
+    expect(pCache.error).toContain("inside");
+    const fake = fakeRestic();
+    await archive({ path: shed, id: "shed-in-repo", run: true }, { run: fake.run });
+    process.env.RESTIC_REPOSITORY = join(root, "data");
+    const rem = await remove({ id: "shed-in-repo" }, { run: fake.run });
+    expect(rem.ok).toBe(false);
+    expect(rem.error).toContain("inside");
+    expect(existsSync(join(shed, "a.txt"))).toBe(true);
+  });
+
+  test("gitWork detects an enclosing dirty git repository for a subfolder or single file", () => {
+    const subFile = join(shed, "a.txt");
+    const run = (cmd, args) => {
+      if (cmd !== "git") return { code: 0, stdout: "", stderr: "" };
+      if (args.includes("--show-toplevel")) return { code: 0, stdout: join(root, "data") + "\n", stderr: "" };
+      if (args.includes("symbolic-ref")) return { code: 0, stdout: "refs/heads/main\n", stderr: "" };
+      if (args.includes("--porcelain")) return { code: 0, stdout: " M shed/a.txt\n", stderr: "" };
+      if (args.includes("log")) return { code: 0, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const fileRes = gitWork(subFile, run);
+    expect(fileRes.length).toBe(1);
+    expect(fileRes[0]).toMatchObject({ uncommitted: 1 });
+    const dirRes = gitWork(shed, run);
+    expect(dirRes.length).toBe(1);
+    expect(dirRes[0]).toMatchObject({ uncommitted: 1 });
+  });
+
+  test("parseCliArgs rejects missing or flag-shaped values", () => {
+    expect(() => parseCliArgs(["--remove"])).toThrow(/requires a value/);
+    expect(() => parseCliArgs(["--path", shed, "--protect", "--run"])).toThrow(/requires a value/);
+    expect(() => parseCliArgs(["--protect"])).toThrow(/requires a value/);
+    expect(parseCliArgs(["--path", shed, "--run"])).toMatchObject({ path: shed, run: true });
+  });
 });
 
 describe("archive-data: a quoted password command", () => {
@@ -304,5 +353,38 @@ describe("archive-data: a quoted password command", () => {
     expect(plan({ path: shed }).error).toContain("RESTIC_PASSWORD_COMMAND");
     process.env.RESTIC_PASSWORD_COMMAND = '"' + join(shed, "pw dir") + '"/get --quiet';
     expect(plan({ path: shed }).error).toContain("RESTIC_PASSWORD_COMMAND");
+  });
+});
+
+describe("archive-data: strict manifest consistency with restore-data", () => {
+  test("--remove refuses and keeps local source intact when manifest.jsonl contains any malformed JSON line", async () => {
+    const { appendFileSync, existsSync } = await import("node:fs");
+    const { readManifestStrict } = await import("../../../skills/archive-data/scripts/archive.mjs");
+    const { run } = fakeRestic();
+    const res = await archive({ path: shed, id: "strict-check", run: true }, { run });
+    expect(res.ok).toBe(true);
+    appendFileSync(readManifestStrict().file, "{not valid json\n");
+    expect(readManifestStrict().invalidLines.length).toBe(1);
+    const rem = await remove({ id: "strict-check" }, { run });
+    expect(rem.ok).toBe(false);
+    expect(rem.error).toContain("malformed JSON");
+    expect(existsSync(shed)).toBe(true);
+  });
+
+  test("archive and remove insert a newline before appending when manifest lacks a trailing newline", async () => {
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { readManifestStrict } = await import("../../../skills/archive-data/scripts/archive.mjs");
+    const { run } = fakeRestic();
+    const res1 = await archive({ path: shed, id: "no-nl-1", run: true }, { run });
+    expect(res1.ok).toBe(true);
+    const mf = readManifestStrict().file;
+    writeFileSync(mf, readFileSync(mf, "utf8").replace(/\n+$/, ""));
+    const res2 = await archive({ path: shed, id: "no-nl-2", run: true }, { run });
+    expect(res2.ok).toBe(true);
+    expect(readManifestStrict().invalidLines).toEqual([]);
+    writeFileSync(mf, readFileSync(mf, "utf8").replace(/\n+$/, ""));
+    const rem = await remove({ id: "no-nl-2" }, { run });
+    expect(rem.ok).toBe(true);
+    expect(readManifestStrict().invalidLines).toEqual([]);
   });
 });

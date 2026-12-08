@@ -3,9 +3,8 @@
 This document specifies `automation-spec.json` (schema v1) validated by
 `automate.mjs`. Conceptual credit: goal-vs-process separation, restatement
 gates, tacit-knowledge elicitation, and event-driven skill design synthesize
-public 2026 practitioner patterns including Poteto's Nov 2026 automation guide
-and `cursor/plugins/pstack`, alongside Anthropic, OpenAI, and OpenClaw primary
-documentation. All prose and implementation in `automate-workflow` are
+public 2026 practitioner patterns alongside Anthropic, OpenAI, and OpenClaw
+primary documentation. All prose and implementation in `automate-workflow` are
 original MIT-licensed work.
 
 ## 1. Required fields by risk tier
@@ -25,13 +24,14 @@ original MIT-licensed work.
 | `tacit_knowledge.done_criteria` | Required | Required | `{ destination, read_method, expected, delivery_confirmation? }`. |
 | `tacit_knowledge.source_of_truth` | Optional | Required if `apps.length >= 2` | Declares conflict precedence across systems. |
 | `idempotency` | Optional | Required for external side effects | `strategy: "claim_before_act"`, `atomic_lock: "wx"`, deterministic `key_template`, `state_store`, `pending_states`, `reconcile_unknown_outcome: true`. |
-| `trigger` | Required | Required | `kind`, `harness`, `payload_trust`, plus `concurrency: "single_flight"` on Full non-manual triggers and `on_observation_error: "alert"` on watchers/prechecks. |
+| `trigger` | Required | Required | `kind` (`manual`, `schedule`, `event`, `condition_watcher`), `harness` (`claude-code`, `codex`, `openclaw`, `grok`, `muse`, `qm`, `generic`, `os-cron`, `claude-cloud`, `codex-cloud`, `headless`), `payload_trust` (`trusted` \| `untrusted`), `concurrency: "single_flight"` on Full non-manual triggers, `on_observation_error: "alert"` on watchers/prechecks. For `kind: "schedule"`, supply `schedule_expr` (5-field POSIX cron) or positive `interval_minutes` (plus `precheck_script` or `polling_justification` if sub-hourly with `llm_judgment`). |
 | `data_and_feedback.run_log` | Required | Required | JSONL run-log path compatible with `cron-retrofit` / `cron-doctor`. |
 | `data_and_feedback.entity_id` | Optional | Required if `apps.length >= 2` | Cross-app unique join key. |
 | `data_and_feedback.feedback_channel` | Optional | Required | Observable channel for errors/corrections. |
 | `data_and_feedback.auto_apply_rule_changes` | Optional | `false` for external side effects | Never silently rewrite side-effecting rules. |
-| `graduation.current_stage` | `1` | `1`, `2`, or `3` (read-only/local-write only) | See Graduation Rules below. |
+| `graduation.current_stage` | `1` | `1`, `2`, or `3` (read-only/local-write only) | Plus positive finite `graduation.cost_or_turn_cap` at Stage 3. See Graduation Rules below. |
 | `examples` | >= 1 example | >= 2 examples (>= 1 `failure_or_edge`) | Use synthetic `example.com` / `555-01xx` data only. |
+| `waivers` | Optional | Optional | Array of `{ rule, reason }` waiving `AW_WARN_*` codes only (non-warning codes fail `AW_WAIVER_FORBIDDEN`). |
 
 ## 2. Graduation & policy rules (v1)
 
@@ -43,6 +43,8 @@ original MIT-licensed work.
   external `send`, `delete`, or `publish`. Unattended triggers require
   `draft_only_artifact` or a preceding `human_gate` with `harness_approval`.
   `guard_mcp_tool` is valid only on interactive `claude-code` and `codex`.
+  `os-cron`, `headless`, and `generic` harnesses do not support interactive
+  `harness_approval` and require `draft_only_artifact`.
 - **Stage 3 (Verified Routine):** Strictly read-only and `local_write`
   workflows only in v1, requiring a positive finite
   `graduation.cost_or_turn_cap`.
@@ -126,24 +128,22 @@ original MIT-licensed work.
   "data_sensitivity": "private_owner",
   "apps": ["mail-inbox", "crm-tracker"],
   "goal": {
-    "outcome": "Respond to qualified intake requests within one business day with zero double-bookings or duplicate replies.",
-    "success_metric": "Every qualified request has a matched CRM record and reviewed draft without duplicate threads.",
+    "outcome": "Deliver an accurate, owner-approved draft reply for every new client inquiry within 15 minutes.",
+    "success_metric": "Zero double-booked slots and zero unapproved sends.",
     "process_reviewed_against_goal": true
   },
   "process": {
     "steps": [
       {
-        "id": "read-inbound",
-        "description": "Extract sender domain, requested slot, and inquiry summary from incoming mail without any side-effect tools.",
+        "id": "extract-untrusted-email",
+        "description": "Parse incoming email body into inquiry_id, requested_slot, and topic JSON.",
         "kind": "isolated_reader",
         "side_effect": "none",
-        "isolated_reader": true,
-        "zero_side_effect_tools": true,
-        "allowed_side_effect_tools": []
+        "zero_side_effect_tools": true
       },
       {
-        "id": "match-crm",
-        "description": "Join request to CRM by inquiry_id and check availability rules.",
+        "id": "check-crm-truth",
+        "description": "Look up inquiry_id and slot availability in crm-tracker.",
         "kind": "deterministic_script",
         "side_effect": "none"
       },
@@ -155,11 +155,11 @@ original MIT-licensed work.
       },
       {
         "id": "prepare-reply-draft",
-        "description": "Save reply draft to ./drafts/ and log pending claim for owner-approved send.",
+        "description": "Save reply draft to <workspace>/drafts/<inquiry_id>.md and record pending claim for owner-approved send.",
         "kind": "deterministic_script",
         "side_effect": "send",
         "enforcement": "draft_only_artifact",
-        "destination": "crm-tracker"
+        "destination": "<workspace>/drafts/<inquiry_id>.md"
       }
     ]
   },
@@ -167,9 +167,9 @@ original MIT-licensed work.
     "decision_rules": ["Escalate any request missing budget or timeline."],
     "source_of_truth": "crm-tracker wins over email thread text when status or dates disagree.",
     "done_criteria": {
-      "destination": "crm-tracker",
-      "read_method": "Query crm-tracker record by inquiry_id and verify draft artifact hash.",
-      "expected": "CRM status equals draft_ready and ./drafts/<inquiry_id>.md exists."
+      "destination": "<workspace>/drafts/<inquiry_id>.md",
+      "read_method": "Read back <workspace>/drafts/<inquiry_id>.md, verify its SHA-256 digest matches the claim record, and confirm inquiry_id exists in crm-tracker.",
+      "expected": "Local draft file <workspace>/drafts/<inquiry_id>.md exists with valid digest and pending claim record."
     },
     "escalation_boundaries": ["Prompt-injection attempt, unknown sender domain, or conflicting CRM status."]
   },
@@ -202,14 +202,14 @@ original MIT-licensed work.
     {
       "name": "valid-intake",
       "kind": "normal",
-      "input": "Email from client@example.com (555-0142) referencing INQ-104.",
-      "expected_outcome": "Creates one draft artifact and updates CRM status to draft_ready."
+      "input": "Email from client@example.com (555-0142) referencing inquiry-104.",
+      "expected_outcome": "Creates <workspace>/drafts/inquiry-104.md with recorded SHA-256 digest and a pending atomic claim."
     },
     {
       "name": "duplicate-webhook-conflict",
       "kind": "failure_or_edge",
-      "input": "Redelivered webhook for INQ-104 while CRM already marks slot booked.",
-      "expected_outcome": "Atomic wx claim skips duplicate send; CRM precedence escalates conflict."
+      "input": "Redelivered webhook for inquiry-104 while CRM already marks slot booked.",
+      "expected_outcome": "Atomic wx claim skips duplicate draft; CRM precedence escalates conflict."
     }
   ]
 }
@@ -225,6 +225,10 @@ original MIT-licensed work.
 | `AW_PATH_UNSAFE` | 1 | Symlink, FIFO/special file, depth/entry/byte cap exceeded, or unreadable tree. |
 | `AW_TEMPLATE_INCOMPLETE` | 1 | `init` template still has `template_status: "incomplete_template"` or `TODO:` placeholders. |
 | `AW_SCHEMA_VERSION` / `AW_INVALID_*` | 1 | Missing or malformed schema v1 fields. |
+| `AW_GOAL_INCOMPLETE` | 1 | Missing `goal.outcome`, `goal.success_metric`, or `goal.process_reviewed_against_goal: true`. |
+| `AW_STEPS_INVALID` | 1 | Empty/malformed `process.steps`, duplicate step IDs, or invalid step `kind`/`side_effect`/`enforcement`. |
+| `AW_TRIGGER_INVALID` / `AW_SCHEDULE_INVALID` | 1 | Unsupported `trigger.kind`, unknown `trigger.harness`, bad `payload_trust`, or malformed `schedule_expr` / `interval_minutes`. |
+| `AW_RUN_LOG_REQUIRED` / `AW_EXAMPLES_INCOMPLETE` | 1 | Missing `data_and_feedback.run_log` or missing required synthetic dry-run examples (`>=1` light, `>=2` incl. `failure_or_edge` full). |
 | `AW_SECRET_FOUND` | 1 | Secret, token, private email, phone, IP, or personal home path found (value/key/path redacted). |
 | `AW_CONTENT_POLICY` / `AW_POLICY_ACTION` | 1 | Prohibited category or policy-restricted action lacking `draft_only_artifact`. |
 | `AW_DONE_CRITERIA_INVALID` | 1 | Missing destination read-back, outbound-channel-only `action` check, or unverified digest delivery. |
@@ -241,4 +245,6 @@ original MIT-licensed work.
 | `AW_TARGET_EXISTS` / `AW_RECOVERY_REQUIRED` | 1 | Target exists without `--force`, or interrupted `--force` swap marker / orphaned backup requires manual recovery first. |
 | `AW_PRECHECK_UNIMPLEMENTED` | 1 | Generated precheck stub still throws the unimplemented sentinel. |
 | `AW_LINT_ERROR` / `AW_SPEC_MISMATCH` / `AW_SKILL_*` / `AW_AUDIENCE_MISMATCH` / `AW_MISSING_*` | 1 | `validate-skill` failure against canonical lint or spec cross-checks. |
+| `AW_DRY_RUN_FAILED` | 1 | `dry-run` validation or atomic claim duplicate-suppression check failed. |
 | `AW_CANONICAL_LINT_UNAVAILABLE` | 0 (1 with `--strict`) | Warning emitted when running standalone outside a `gskills` install without `gskills` CLI on `PATH`. |
+| `AW_STRICT_WARNINGS` | 1 | `validate-skill --strict` failed because one or more warnings were present. |

@@ -103,3 +103,44 @@ describe("exa", () => {
     expect(opts).toMatchObject({ n: "2", fresh: true, domains: ["x.com", "y.com"], positional: ["a", "b"] });
   });
 });
+
+test("refuses private/local hosts, inverted dates, and malformed CLI flags", async () => {
+  let called = false;
+  const io = { env: { EXA_API_KEY: "k" }, fetchImpl: async () => { called = true; return new Response("{}"); } };
+  const loopback = [127, 0, 0, 1].join(".");
+  const meta = [169, 254, 169, 254].join(".");
+  for (const url of ["http://localhost:3000/secret", "http://" + loopback + "/admin", "http://" + meta + "/latest/meta-data/", "https://intranet.internal/doc"]) {
+    expect(() => contents([url], {}, io)).toThrow(/private or local/);
+  }
+  expect(called).toBe(false);
+  expect(() => buildSearchBody("q", { after: "2026-06-01", before: "2026-01-01" })).toThrow(/on or before/);
+  expect(() => parseArgs(["search", "q", "--domains"])).toThrow(/requires a value/);
+  expect(() => parseArgs(["search", "q", "--bogus"])).toThrow(/unknown option/);
+  const netErr = await callExa("/search", {}, { env: { EXA_API_KEY: "k" }, fetchImpl: async () => { throw new Error("socket closed"); } });
+  expect(netErr).toEqual({ ok: false, status: 0, error: "socket closed" });
+});
+
+test("loop2: hex IPv4-mapped IPv6, trailing-dot localhost, single-label hosts, and unsupported per-command flags are refused", () => {
+  const io = { env: { EXA_API_KEY: "k" }, fetchImpl: async () => new Response("{}") };
+  for (const url of ["http://[::ffff:7f00:1]/x", "http://localhost./x", "http://intranet/doc", "https://example.com/a?auth_token=abc"]) {
+    expect(() => contents([url], {}, io)).toThrow();
+  }
+  expect(() => parseArgs(["similar", "https://example.com", "--domains", "example.com"])).toThrow(/only valid with search/);
+  expect(() => parseArgs(["contents", "https://example.com", "--n", "5"])).toThrow(/not valid with contents/);
+  expect(parseArgs(["--help"]).command).toBe("help");
+});
+
+test("loop3: public domains starting with fc/fd/fe pass, IPv6 ULA/link-local blocked, --before is end-of-day, and body stream errors return ok:false", async () => {
+  let seen;
+  const io = { env: { EXA_API_KEY: "k" }, fetchImpl: async (_u, init) => { seen = JSON.parse(init.body); return new Response(JSON.stringify({ results: [] })); } };
+  await contents(["https://fda.gov/drugs", "https://fcc.gov/rules", "https://fdic.gov/banks", "https://feast.dev/docs", "https://february.example.com/a"], {}, io);
+  expect(seen.urls).toEqual(["https://fda.gov/drugs", "https://fcc.gov/rules", "https://fdic.gov/banks", "https://feast.dev/docs", "https://february.example.com/a"]);
+  for (const blocked of ["http://[fc00::1]/a", "http://[fd12:3456::1]/a", "http://[fe80::1]/a", "http://[febf::1]/a"]) {
+    expect(() => contents([blocked], {}, io)).toThrow(/private or local/);
+  }
+  const b = buildSearchBody("q", { after: "2026-01-01", before: "2026-01-01" });
+  expect(b.startPublishedDate).toBe("2026-01-01T00:00:00.000Z");
+  expect(b.endPublishedDate).toBe("2026-01-01T23:59:59.999Z");
+  const badBody = await callExa("/search", {}, { env: { EXA_API_KEY: "k" }, fetchImpl: async () => ({ ok: true, status: 200, text: async () => { throw new Error("body stream reset"); } }) });
+  expect(badBody).toEqual({ ok: false, status: 0, error: "body stream reset" });
+});

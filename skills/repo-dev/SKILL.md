@@ -118,3 +118,8 @@ work, list the workspaces and offer to remove the finished ones.
 - Dependencies, `.env` and databases belong to this workspace.
 - Anything that touches real data runs as a dry run first.
 - Sub-agents and helpers have this workspace as their working folder.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (`git`, Node.js 20.11+). Use for creating isolated per-task git worktrees from a bare clone; not for authoring PRs (`code-pr`), ephemeral scratch directories (`scratch-space`), or structural code refactors (`refactor`).
+- **Bare-clone guard & credential isolation:** `node <this skill's folder>/scripts/workspace.mjs` guards `runSetup` against executing inside a bare clone, exits `2` on invalid flags, drops inherited `SSH_AUTH_SOCK`/`GIT_SSH_COMMAND` overrides by default during untrusted setup hooks, and refuses to delete worktrees with uncommitted or unpushed work.
+- **Clean teardown:** Verify `git status` and upstream push status before removing any worktree or temporary port allocation.
