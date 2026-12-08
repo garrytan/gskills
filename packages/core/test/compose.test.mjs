@@ -2437,7 +2437,7 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
     { id: 'bar:secretleaf', name: 'secretleaf', description: 'Bar leaf.', namespace: 'bar', body: 'B', tok: 100 },
     { id: 'amb-leak-parent', name: 'amb-leak-parent', description: 'Ambiguous parent.', triggers: ['zenith qxamb hidden leak'], composes: ['secretleaf'], body: 'P', tok: 100 },
     { id: 'acme:secretleaf', name: 'secretleaf', description: 'Acme leaf.', namespace: 'acme', body: 'A', tok: 100 },
-    { id: 'acme:dep-old', name: 'dep-old', description: 'Deprecated.', namespace: 'acme', deprecated: true, replacedBy: 'secretleaf', body: 'O', tok: 100 },
+    { id: 'acme:dep-old', name: 'dep-old', description: 'Deprecated.', namespace: 'acme', deprecated: true, replaced_by: 'secretleaf', body: 'O', tok: 100 },
     { id: 'acme:dep-parent', name: 'dep-parent', description: 'Dep parent.', namespace: 'acme', triggers: ['zenith qxdep hidden leak'], composes: ['dep-old'], body: 'DP', tok: 100 },
   ]));
   await buildSkillIndex({ catalog: 'hide-leak', fromJson: hideLeakJson, harness: 'claude-code' }, { runtime: host, env: {} });
@@ -2457,6 +2457,11 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   assert.equal(depLeakOut.compose.groups[0].reason, 'compose_deprecated');
   assert.ok(!depLeakOut.block.includes('secretleaf'), 'deprecated replaced_by must not leak raw hidden name in block');
   assert.ok(!JSON.stringify(depLeakOut.compose.diagnostics).includes('secretleaf'), 'deprecated replaced_by must not leak raw hidden name in diagnostics');
+  const depVisibleOut = (await resolveSkills(
+    { message: 'zenith qxdep hidden leak', harness: 'claude-code' },
+    { runtime: host, catalogs: ['hide-leak'], offline: true, env: {} },
+  )).output;
+  assert.ok(JSON.stringify(depVisibleOut.compose.diagnostics).includes('secretleaf'), 'positive control: visible replaced_by must be emitted when not hidden');
 
   // 7. Ambiguous bare preloaded ID across shadowing catalogs does NOT drop the trusted pointer
   const ambPreOut = (await resolveSkills(
