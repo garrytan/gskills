@@ -81,18 +81,23 @@ function articleDate(text, fallbackDate) {
 const PUBLIC_SENS = new Set(["public", "none", "low"]);
 const PUBLIC_AUDIENCE = new Set(["world", "public"]);
 
+function allAllowedValues(val, allowed, allowEmptyString = false) {
+  if (Array.isArray(val)) {
+    if (val.length === 0) return false;
+    return val.every((x) => typeof x === "string" && allowed.has(x.trim().toLowerCase()));
+  }
+  if (typeof val !== "string") return false;
+  const norm = val.trim().toLowerCase();
+  if (!norm) return allowEmptyString;
+  return allowed.has(norm);
+}
+
 export function isPublicForExternalSend(text) {
   if (!sourceIsNamed(text)) return false;
   const data = front(text);
   if (Object.hasOwn(data, "readers")) return false;
-  if (Object.hasOwn(data, "sensitivity")) {
-    const s = typeof data.sensitivity === "string" ? data.sensitivity.trim().toLowerCase() : "";
-    if (!PUBLIC_SENS.has(s)) return false;
-  }
-  if (Object.hasOwn(data, "audience")) {
-    const a = typeof data.audience === "string" ? data.audience.trim().toLowerCase() : "";
-    if (a && !PUBLIC_AUDIENCE.has(a)) return false;
-  }
+  if (Object.hasOwn(data, "sensitivity") && !allAllowedValues(data.sensitivity, PUBLIC_SENS, false)) return false;
+  if (Object.hasOwn(data, "audience") && !allAllowedValues(data.audience, PUBLIC_AUDIENCE, true)) return false;
   return true;
 }
 

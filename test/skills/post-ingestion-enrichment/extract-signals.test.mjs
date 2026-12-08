@@ -306,6 +306,12 @@ test("review fix: --skip-private blocks articles and concept titles with restric
   expect(isPublicForExternalSend(sensDoc)).toBe(false);
   expect(isPublicForExternalSend(audDoc)).toBe(false);
   expect(isPublicForExternalSend(okDoc)).toBe(true);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: [internal]\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience:\n  - team\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: []\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\naudience: [public]\n---\n# x\n")).toBe(true);
+  expect(isPublicForExternalSend("---\nvisibility: world\nsensitivity: [high]\n---\n# x\n")).toBe(false);
+  expect(isPublicForExternalSend("---\nvisibility: world\nsensitivity: [low]\n---\n# x\n")).toBe(true);
 
   const dir = brain();
   writeFileSync(join(dir, "concepts", "sens-concept.md"), sensDoc);
