@@ -316,6 +316,19 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(offSkipped.status, offSkipped.out).toBe(0);
     expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
 
+    // 4b. Upgrading from legacy standalone OpenClaw state (missing workspace_* ownership lists) updates managed lib/files cleanly without spurious GSKILLS_USAGE conflict
+    const legacyState = readJson(paths.state);
+    delete legacyState.harnesses.openclaw.workspace_skills;
+    delete legacyState.harnesses.openclaw.workspace_lib_files;
+    delete legacyState.harnesses.openclaw.workspace_config_files;
+    fs.writeFileSync(paths.state, JSON.stringify(legacyState, null, 2));
+    fs.appendFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), '\n// older revision\n');
+    const insLegacy = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    expect(insLegacy.status, insLegacy.out).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8')).not.toContain('// older revision');
+    expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
+    expect(Array.isArray(readJson(paths.state).harnesses.openclaw.workspace_lib_files)).toBe(true);
+
     // 5. install.mjs --rollback succeeds on a clean standalone OpenClaw workspace install and preserves user files
     const ins3 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
     expect(ins3.status, ins3.out).toBe(0);

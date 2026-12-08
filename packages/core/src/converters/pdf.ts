@@ -470,8 +470,9 @@ export async function extractPdfWithOcr(
     const ocrPagesApplied = new Set<number>();
     let finalMetrics = initialMetrics;
 
+    const HARD_GARBLE_REASONS = new Set(['high_replacement_ratio', 'high_symbol_garble', 'low_printable_ratio']);
     const hasGarbledPage = initialMetrics.per_page.some((p) =>
-      p.reasons.some((r) => r !== `chars_under_${opts.thresholds?.minPageChars ?? DEFAULT_GARBLE_THRESHOLDS.minPageChars}`),
+      p.reasons.some((r) => HARD_GARBLE_REASONS.has(r)),
     );
     const needsOcrHard = initialMetrics.document_triggered || hasGarbledPage;
     const flaggedPages = [...initialMetrics.flagged_pages];
@@ -703,11 +704,10 @@ export async function extractPdfWithOcr(
           }
         }
 
-        // Re-run garble gate on post-OCR output (both document-level and hard per-page garble)
+        // Re-run garble gate on post-OCR output (both document-level and hard per-page encoding garble)
         finalMetrics = analyzePdfPages(pages, opts.thresholds);
-        const minPageCharsFinal = opts.thresholds?.minPageChars ?? DEFAULT_GARBLE_THRESHOLDS.minPageChars;
         const postOcrHardGarbledPages = finalMetrics.per_page
-          .filter((p) => p.reasons.some((r) => r !== `chars_under_${minPageCharsFinal}`))
+          .filter((p) => p.reasons.some((r) => HARD_GARBLE_REASONS.has(r)))
           .map((p) => p.page);
         if (finalMetrics.document_triggered || postOcrHardGarbledPages.length > 0) {
           const affectedList = finalMetrics.flagged_pages.length > 0 ? finalMetrics.flagged_pages : postOcrHardGarbledPages;
