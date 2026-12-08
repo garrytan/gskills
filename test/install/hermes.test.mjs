@@ -8,7 +8,10 @@ import { reviewFetched } from '../../lib/follow/review.mjs';
 import { parseSource } from '../../lib/follow/source.mjs';
 import { followPaths } from '../../lib/follow/follows.mjs';
 import { addNotices, sessionLookCachedDetail, today } from '../../lib/follow/updates.mjs';
-import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson, which, writeJson } from '../../lib/install/util.mjs';
+import { installHermes, rollbackHermesStructural } from '../../lib/install/hermes.mjs';
+import { Gbrain } from '../../lib/install/gbrain.mjs';
+import { inspectHermesAllowlist, inspectHermesConfig } from '../../lib/core/hooks.js';
 import { bun, gskills, install, jsonError, makeEnv, makeLinkedEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const HERMES_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
@@ -1119,5 +1122,423 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(readJson(fp.records).sources[plan.key].harnesses).toContain('claude-code');
     const stAfter = readJson(path.join(env.HOME, '.gskills', 'state.json'));
     expect(stAfter.pending_detach?.['claude-code']).toBeTruthy();
+  });
+
+  test('--resolver-only keeps skills.external_dirs empty, emits path: + read_file, tracks read_file activations, persists across upgrade, and switches cleanly', () => {
+    const root = testDir('hermes-resolver-only');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    const hermesHome = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(hermesHome, { recursive: true });
+    const cfgPath = path.join(hermesHome, 'config.yaml');
+    fs.writeFileSync(cfgPath, 'skills:\n  external_dirs: [] # stay empty\n', 'utf8');
+
+    // Invalid flag combinations fail cleanly
+    expect(install(src, ['--harness', 'hermes', '--resolver-only', '--no-hooks', '--yes'], env).status).not.toBe(0);
+    expect(install(src, ['--harness', 'hermes', '--resolver-only', '--no-resolver-only', '--yes'], env).status).not.toBe(0);
+
+    // Fresh --resolver-only install at --level 2
+    const r1 = install(src, ['--harness', 'hermes', '--resolver-only', '--level', '2', '--yes'], env);
+    expect(r1.status).toBe(0);
+
+    const cfgAfter = fs.readFileSync(cfgPath, 'utf8');
+    expect(cfgAfter).toContain('external_dirs: [] # stay empty');
+    expect(cfgAfter).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+    expect(cfgAfter).toContain('pre-llm-call');
+    expect(cfgAfter).toContain('^(?:skill_view|read_file)$');
+
+    const st1 = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(st1.harnesses.hermes.resolver_only).toBe(true);
+    expect(st1.level).toBe(2);
+    expect(st1.harnesses.hermes.owned.external_dir_added).toBe(false);
+
+    // Doctor and status are green and surface resolver_only: true
+    const doc1 = gskills(['doctor', '--json'], env);
+    expect(doc1.status).toBe(0);
+    const doc1Json = JSON.parse(doc1.stdout);
+    expect(doc1Json.doctor.status).toBe('ok');
+    expect(doc1Json.doctor.hermes.resolver_only).toBe(true);
+    expect(doc1Json.doctor.hermes.external_dir).toBe('omitted');
+
+    const status1 = gskills(['status', '--json'], env);
+    expect(status1.status).toBe(0);
+    const status1Json = JSON.parse(status1.stdout);
+    expect(status1Json.harnesses.hermes.resolver_only).toBe(true);
+    expect(status1Json.harnesses.hermes.delivery_verified).toBe(true);
+
+    // pre-llm-call hook emits path: pointer and read_file load line (not skill_view) inside BLOCK_TOKEN_CAP
+    const hookScript = path.join(env.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const skillName = Object.keys(st1.skills)[0];
+    const skillMd = path.join(env.HOME, '.gskills', 'skills', skillName, 'SKILL.md');
+    const preOut = run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'],
+      env,
+      {
+        input: JSON.stringify({
+          event: 'pre_llm_call',
+          session_id: 'ro-sess-1',
+          extra: {
+            user_message: 'please run /' + skillName + ' now',
+            is_first_turn: true,
+            platform: 'cli',
+            conversation_history: [],
+          },
+        }),
+      },
+    );
+    expect(preOut.status).toBe(0);
+    const ctx = JSON.parse(preOut.stdout).context ?? '';
+    expect(ctx).toContain('<relevant_skills>');
+    expect(ctx).toContain('path: ' + JSON.stringify(skillMd));
+    expect(ctx).toContain('read_file');
+    expect(ctx).not.toContain('skill_view(name)');
+
+    // post-tool-call tracks read_file on ~/.gskills/skills/<id>/SKILL.md
+    const postOut = run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-call', '--harness', 'hermes'],
+      env,
+      {
+        input: JSON.stringify({
+          hook_event_name: 'post_tool_call',
+          session_id: 'ro-sess-1',
+          tool_name: 'read_file',
+          tool_input: { path: skillMd },
+          extra: { status: 'ok', result: '# skill content' },
+        }),
+      },
+    );
+    expect(postOut.status).toBe(0);
+    const actDoc = readJson(path.join(env.HOME, '.gskills', 'skill-activated.json'));
+    expect(actDoc.skills[skillName]).toBeTruthy();
+
+    // Re-running install (upgrade) without --resolver-only persists resolver_only: true
+    const rUp = install(src, ['--harness', 'hermes', '--yes'], env);
+    expect(rUp.status).toBe(0);
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.resolver_only).toBe(true);
+    expect(fs.readFileSync(cfgPath, 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+
+    // Switching back to default via --no-resolver-only adds external_dirs and restores ^skill_view$
+    const rDefault = install(src, ['--harness', 'hermes', '--no-resolver-only', '--yes'], env);
+    expect(rDefault.status).toBe(0);
+    const stDef = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(Boolean(stDef.harnesses.hermes.resolver_only)).toBe(false);
+    const cfgDef = fs.readFileSync(cfgPath, 'utf8');
+    expect(cfgDef).toContain(path.join(env.HOME, '.gskills', 'skills'));
+    expect(cfgDef).toContain('matcher: "^skill_view$"');
+
+    // Switching from default -> --resolver-only removes gskills external_dirs again cleanly
+    const rBack = install(src, ['--harness', 'hermes', '--resolver-only', '--yes'], env);
+    expect(rBack.status).toBe(0);
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).harnesses.hermes.resolver_only).toBe(true);
+    expect(fs.readFileSync(cfgPath, 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+
+    // Full uninstall cleans hooks & approvals while leaving external_dirs: [] intact
+    const uRes = uninstallBin(src, ['--yes'], env);
+    expect(uRes.status).toBe(0);
+    const cfgUninst = fs.readFileSync(cfgPath, 'utf8');
+    expect(cfgUninst).toContain('external_dirs: [] # stay empty');
+    expect(cfgUninst).not.toContain('gskills-hook.mjs');
+  });
+
+  test('--level 2 CLI wire test delivers pins and session_start_brief with delivery_verified.hermes=true', () => {
+    const root = testDir('hermes-level2-cli');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    // Add one standalone always-on skill and one standalone session-start skill to the fixture
+    fs.mkdirSync(path.join(src, 'skills', 'habit-pin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'skills', 'habit-pin', 'SKILL.md'),
+      '---\nname: habit-pin\ndescription: Always check live state before acting.\nproactive: always-on\n---\n# habit-pin\n',
+    );
+    fs.mkdirSync(path.join(src, 'skills', 'daily-check'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'skills', 'daily-check', 'SKILL.md'),
+      '---\nname: daily-check\ndescription: Run a concise session-start check.\nproactive: session-start\n---\n# daily-check\n',
+    );
+    const bm = readJson(path.join(src, 'brain-modes.json'));
+    bm.skills['habit-pin'] = { brain_mode: 'none' };
+    bm.skills['daily-check'] = { brain_mode: 'none' };
+    writeJson(path.join(src, 'brain-modes.json'), bm);
+
+    const r1 = install(src, ['--harness', 'hermes', '--level', '2', '--yes'], env);
+    expect(r1.status).toBe(0);
+    expect(r1.stdout + r1.stderr).not.toContain('experimental');
+    expect(r1.stdout + r1.stderr).not.toContain('not yet verified');
+
+    const lvlOut = gskills(['level', '2'], env);
+    expect(lvlOut.status).toBe(0);
+    const st = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(st.level).toBe(2);
+    expect(st.pins.hermes.some((p) => p.name === 'habit-pin')).toBe(true);
+    expect(st.session_start.hermes.some((s) => s.name === 'daily-check')).toBe(true);
+
+    const hookScript = path.join(env.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const hookRes = run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hookScript, 'pre-llm-call', '--harness', 'hermes'],
+      env,
+      {
+        input: JSON.stringify({
+          event: 'pre_llm_call',
+          session_id: 'lvl2-wire-1',
+          extra: {
+            user_message: 'hello, what is on my plate today?',
+            is_first_turn: true,
+            platform: 'cli',
+            conversation_history: [],
+          },
+        }),
+      },
+    );
+    expect(hookRes.status).toBe(0);
+    const ctx = JSON.parse(hookRes.stdout).context ?? '';
+    expect(ctx).toContain('<pinned_skills>');
+    expect(ctx).toContain('habit-pin');
+    expect(ctx).toContain('<session_start_brief>');
+    expect(ctx).toContain('daily-check');
+  });
+
+  test('Pass-3 polish: actively prunes newly ineligible blockedFollowedDir from per_harness.hermes.dirs before gbrain setup', () => {
+    const root = testDir('hermes-prune-blocked');
+    const env = hermesEnv(root, { linked: true });
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.skills, { recursive: true });
+    fs.mkdirSync(path.join(paths.app, 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(paths.app, 'hooks', 'gskills-hook.mjs'), '// stub\n', { mode: 0o755 });
+    const blockedDir = path.join(paths.gskills, 'hermes-followed', 'skills');
+    fs.mkdirSync(blockedDir, { recursive: true });
+    const hermesHome = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(hermesHome, { recursive: true });
+
+    const gbBin = which('gbrain', env);
+    const gb = new Gbrain(gbBin, env);
+    // Pre-populate per_harness.hermes.dirs with blockedDir alongside a user dir
+    const userDir = path.join(root, 'user-skills');
+    fs.mkdirSync(userDir, { recursive: true });
+    expect(gb.run(['config', 'set', 'skills.resolver.per_harness.hermes.dirs', [userDir, blockedDir].join(',')]).status).toBe(0);
+
+    const res = installHermes(paths, {
+      target: { home: hermesHome, profile: 'default', configFile: path.join(hermesHome, 'config.yaml'), allowlistFile: path.join(hermesHome, 'shell-hooks-allowlist.json') },
+      bun: bun(),
+      stateRoot: paths.gbrainDir,
+      standalone: false,
+      gb,
+      env,
+      followedDir: null,
+      blockedFollowedDir: blockedDir,
+      hermesBin: which('hermes', env),
+    });
+    const dirsAfter = gb.configRead('skills.resolver.per_harness.hermes.dirs');
+    expect(String(dirsAfter)).not.toContain(blockedDir);
+    expect(String(dirsAfter)).toContain(userDir);
+    expect(String(dirsAfter)).toContain(paths.skills);
+    expect(res.record.owned.gbrain_resolver_dirs_added).not.toContain(blockedDir);
+  });
+
+  test('Pass-3 polish: partial Hermes detach preserves legacy shared helpers and retains pending_detach on nonzero GBrain pin-remove/reindex', () => {
+    const root = testDir('hermes-partial-detach-polish');
+    const claudeStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+    const failFlag = path.join(root, 'gb-fail-pin');
+    const gbWrapper = [
+      'if [ -f ' + JSON.stringify(failFlag) + ' ]; then',
+      '  case "$*" in',
+      '    *"skills pin remove"*|*"--skills-index-only"*) echo "simulated gbrain failure" >&2; exit 1 ;;',
+      '  esac',
+      'fi',
+      'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(GBRAIN_STANDIN) + ' "$@"',
+    ].join('\n');
+    const env = hermesEnv(root, {
+      linked: true,
+      extraBins: {
+        claude: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(claudeStandin) + ' "$@"',
+        gbrain: gbWrapper,
+      },
+    });
+    const src = makeHermesSource(root, 'skills-v1');
+    expect(install(src, ['--harness', 'claude-code,hermes', '--yes'], env).status).toBe(0);
+
+    // Seed a legacy follow record (no files/units) with a shared helper directory under hermes-followed/lib/
+    const fp = followPaths(env);
+    fs.mkdirSync(path.join(fp.hermesFollowed, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(fp.hermesSkills, 'legacy-skill'), { recursive: true });
+    fs.writeFileSync(path.join(fp.hermesFollowed, 'lib', 'custom-helper.mjs'), 'export const edited = true;\n');
+    fs.writeFileSync(path.join(fp.hermesSkills, 'legacy-skill', 'SKILL.md'), '# edited\n');
+    fs.mkdirSync(path.dirname(fp.records), { recursive: true });
+    writeJson(fp.records, {
+      schema: 1,
+      sources: { legacy1: { identity: 'legacy/repo', harnesses: ['hermes'] } },
+      built: { legacy1: { hermes: { 'legacy-skill': 'different-digest' } } },
+      hermes_yaml_dir_added: false,
+      hermes_gbrain_dir_added: false,
+    });
+
+    // Seed a gbrain_pin for hermes-user and trigger GBrain failure on detach
+    const statePath = path.join(env.HOME, '.gskills', 'state.json');
+    const st = readJson(statePath);
+    st.gbrain_pins = { ...(st.gbrain_pins ?? {}), 'hermes-user': ['pin-demo'] };
+    writeJson(statePath, st);
+    fs.writeFileSync(failFlag, '1');
+
+    const uFail = uninstallBin(src, ['--harness', 'hermes', '--yes'], env);
+    expect(uFail.status).toBe(1);
+    const stAfterFail = readJson(statePath);
+    // Nonzero GBrain exits MUST keep the failed pin and retryable pending_detach.hermes
+    expect(stAfterFail.gbrain_pins?.['hermes-user']).toEqual(['pin-demo']);
+    expect(stAfterFail.pending_detach?.hermes).toBeTruthy();
+    expect(stAfterFail.pending_detach?.hermes?.gbrain_reindex_pending).toBe(true);
+    // Edited legacy shared helper MUST be preserved in kept-edits directory!
+    const keptDirs = fs.readdirSync(env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    expect(keptDirs.length).toBeGreaterThan(0);
+    const savedHelper = path.join(env.HOME, keptDirs[0], 'hermes-followed', '_shared', 'lib', 'custom-helper.mjs');
+    expect(fs.existsSync(savedHelper)).toBe(true);
+
+    // Clear simulated GBrain failure and retry -> detaches cleanly
+    fs.rmSync(failFlag, { force: true });
+    const uRetry = uninstallBin(src, ['--harness', 'hermes', '--yes'], env);
+    expect(uRetry.status).toBe(0);
+    const stDone = readJson(statePath);
+    expect(stDone.pending_detach?.hermes).toBeUndefined();
+    expect(stDone.gbrain_pins?.['hermes-user']).toBeUndefined();
+  });
+
+  test('Pass-3 polish: lift preserves unowned user approvals, gbrain-fallback journals hooks & preserves revocations, rebind tracks per-profile followed_dir, and marker-blocked rollback stays recoverable', () => {
+    const root = testDir('hermes-pass3-edges');
+    const env = hermesEnv(root, { linked: true });
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.skills, { recursive: true });
+    fs.mkdirSync(path.join(paths.app, 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(paths.app, 'hooks', 'gskills-hook.mjs'), '// stub\n', { mode: 0o755 });
+    const hermesHome = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(hermesHome, { recursive: true });
+    const cfgFile = path.join(hermesHome, 'config.yaml');
+    const alFile = path.join(hermesHome, 'shell-hooks-allowlist.json');
+    const hermesBin = which('hermes', env);
+    const gbBin = which('gbrain', env);
+    const bunBin = bun();
+
+    // 1. Pre-seed an approval BEFORE gskills installs (so gskills marks it observed_approvals, NOT owned.approvals)
+    const target = { home: hermesHome, profile: 'default', configFile: cfgFile, allowlistFile: alFile };
+    const preStandalone = installHermes(paths, { target, bun: bunBin, stateRoot: paths.gskills, standalone: true, env, hermesBin });
+    const preCmd = preStandalone.record.owned.hooks[0].command;
+    // Simulate that preCmd was pre-existing (observed) while postCmd was owned
+    const priorWithObserved = {
+      harnesses: {
+        hermes: {
+          ...preStandalone.record,
+          owned: {
+            ...preStandalone.record.owned,
+            approvals: preStandalone.record.owned.approvals.filter((a) => a.command !== preCmd),
+            observed_approvals: [{ event: 'pre_llm_call', command: preCmd }],
+          },
+        },
+      },
+    };
+    // Transition standalone -> gbrain-split: lift MUST NOT revoke the unowned observed approval!
+    const gb = new Gbrain(gbBin, env);
+    const linkedRes = installHermes(paths, {
+      priorState: priorWithObserved,
+      target,
+      bun: bunBin,
+      stateRoot: paths.gbrainDir,
+      standalone: false,
+      gb,
+      env,
+      hermesBin,
+    });
+    const alAfterLift = inspectHermesAllowlist(alFile);
+    expect(alAfterLift.approvals.some((a) => a.command === preCmd)).toBe(true);
+
+    // 2. Standalone -> gbrain-split rollback while GBrain marker block exists MUST fail closed (preserving journal)
+    const txWithMarker = {
+      ...linkedRes.tx,
+      mode: 'upgrade',
+      hooks: preStandalone.record.owned.hooks,
+      after: { ...linkedRes.tx.after, gbrain_coexistence: 'gbrain-split' },
+    };
+    fs.writeFileSync(
+      cfgFile,
+      [
+        'skills:',
+        '  external_dirs:',
+        '    - ' + JSON.stringify(paths.skills),
+        '# gbrain:turn-rule:begin',
+        'hooks:',
+        '  pre_llm_call:',
+        '    - command: "GBRAIN_HOOK_LANE=skill-resolver gbrain skills hook user-prompt --harness hermes"',
+        '# gbrain:turn-rule:end',
+        '',
+      ].join('\n'),
+    );
+    expect(() => rollbackHermesStructural(paths, txWithMarker, { env, gb })).toThrow(/GBrain owns hooks|GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT/);
+    // After user removes GBrain marker block, retrying rollback succeeds and restores standalone hooks!
+    fs.writeFileSync(cfgFile, 'skills:\n  external_dirs:\n    - ' + JSON.stringify(paths.skills) + '\n');
+    const rbOk = rollbackHermesStructural(paths, txWithMarker, { env, gb });
+    expect(rbOk.rolledBack).toBe(true);
+    expect(inspectHermesConfig(cfgFile, { hermesHome, env, appDir: paths.app }).hooks.some((h) => h.isGskills)).toBe(true);
+
+    // 3. Profile A -> Profile B rebind when Profile B ALREADY had followedDir pre-existing must NOT claim ownership on B
+    const followedDir = path.join(paths.gskills, 'hermes-followed', 'skills');
+    fs.mkdirSync(followedDir, { recursive: true });
+    const homeB = path.join(env.HOME, '.hermes-b');
+    fs.mkdirSync(homeB, { recursive: true });
+    const cfgB = path.join(homeB, 'config.yaml');
+    fs.writeFileSync(cfgB, 'skills:\n  external_dirs:\n    - ' + JSON.stringify(followedDir) + '\n');
+    const targetB = { home: homeB, profile: 'profile-b', configFile: cfgB, allowlistFile: path.join(homeB, 'shell-hooks-allowlist.json') };
+    const rebindRes = installHermes(paths, {
+      priorState: { harnesses: { hermes: { ...preStandalone.record, owned: { ...preStandalone.record.owned, followed_dir_added: true, followed_dir_value: followedDir } } } },
+      target: targetB,
+      bun: bunBin,
+      stateRoot: paths.gskills,
+      standalone: true,
+      env,
+      followedDir,
+      followedDirOwned: true,
+      hermesBin,
+    });
+    expect(Boolean(rebindRes.record.owned.followed_dir_added)).toBe(false);
+    expect(rebindRes.followedYamlDirAdded).toBe(false);
+    // Rolling back A->B rebind must preserve Profile B's pre-existing followedDir!
+    rollbackHermesStructural(paths, rebindRes.tx, { env });
+    expect(fs.readFileSync(cfgB, 'utf8')).toContain(followedDir);
+
+    // 4. Legacy gbrain-fallback journals written hooks BEFORE allowlist lock acquisition and rolls back on allowlist failure
+    const homeFb = path.join(env.HOME, '.hermes-fb');
+    fs.mkdirSync(homeFb, { recursive: true });
+    const cfgFb = path.join(homeFb, 'config.yaml');
+    const alFb = path.join(homeFb, 'shell-hooks-allowlist.json');
+    // Corrupt allowlist so updateHermesAllowlist throws inside gbrain-fallback
+    fs.writeFileSync(alFb, '{not valid json');
+    const legacyGbBin = path.join(root, 'bin', 'gbrain-legacy');
+    fs.writeFileSync(
+      legacyGbBin,
+      [
+        '#!/usr/bin/env bash',
+        'case "$*" in',
+        '  *"config set skills.resolver.per_harness.hermes.dirs"*) echo "applies only to claude-code and codex" >&2; exit 1 ;;',
+        '  *"setup hermes"*) printf "%s\n" ' + JSON.stringify(JSON.stringify({ skill_resolver: { mode: 'off', error: { code: 'skill_resolver_setup_incomplete', message: 'found no model-invocable skill' } } })) + '; exit 1 ;;',
+        '  *"skills index build"*) printf "%s\n" ' + JSON.stringify(JSON.stringify({ catalog: { skill_count: 1 } })) + '; exit 0 ;;',
+        '  *) echo ""; exit 0 ;;',
+        'esac',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const txLog = [];
+    expect(() =>
+      installHermes(paths, {
+        target: { home: homeFb, profile: 'fb', configFile: cfgFb, allowlistFile: alFb },
+        bun: bunBin,
+        stateRoot: paths.gbrainDir,
+        standalone: false,
+        gb: new Gbrain(legacyGbBin, env),
+        env,
+        hermesBin,
+        onTxUpdate: (tx) => txLog.push(structuredClone(tx)),
+      }),
+    ).toThrow(/allowlist|GSKILLS_HERMES_ALLOWLIST_REFUSED/i);
+    // Verify tx was journaled with fallback hooks BEFORE allowlist threw, AND hooks were rolled back from config.yaml
+    expect(txLog.some((tx) => tx.after?.gbrain_coexistence === 'gbrain-fallback' && (tx.after?.hooks?.length ?? 0) >= 2)).toBe(true);
+    expect(inspectHermesConfig(cfgFb, { hermesHome: homeFb, env, appDir: paths.app }).hooks.length).toBe(0);
   });
 });

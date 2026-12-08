@@ -231,17 +231,26 @@ async function handleHermes(event, home, state) {
         return;
       }
       const installedSet = new Set(Object.keys(state.skills ?? {}));
+      try {
+        const followsDoc = JSON.parse(fs.readFileSync(path.join(home, 'follow', 'follows.json'), 'utf8'));
+        for (const src of Object.values(followsDoc?.sources ?? {})) {
+          if (!Array.isArray(src?.harnesses) || !src.harnesses.includes('hermes')) continue;
+          for (const sk of src.skills ?? []) if (sk?.name) installedSet.add(sk.name);
+        }
+      } catch {}
       const shadowSet = new Set(state.harnesses?.hermes?.shadowed_skills ?? []);
       const cfgFile = state.harnesses?.hermes?.config_file;
       const disabledSet = new Set(cfgFile ? inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills : []);
+      const skillRoots = [state.skills_dir || path.join(home, 'skills'), path.join(home, 'hermes-followed', 'skills')].filter(Boolean);
       await recordHermesActivation(state.resolver_state_root ?? home, {
         hookEventName: f.hook_event_name,
         sessionId: f.session_id,
         toolName: f.tool_name,
         skillName: f['tool_input.name'],
+        filePath: f['tool_input.path'] || f['tool_input.file_path'],
         status: f['extra.status'],
         result: f['extra.result'],
-      }, { installedSet, shadowSet, disabledSet });
+      }, { installedSet, shadowSet, disabledSet, skillRoots, homeDir: process.env.HOME || os.homedir() });
       return;
     }
 
