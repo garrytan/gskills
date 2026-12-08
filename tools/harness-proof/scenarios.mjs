@@ -153,6 +153,27 @@ export const SCENARIOS = Object.freeze({
   }),
 });
 
+export const GBRAIN_PROOF_SEED = Object.freeze({
+  slug: 'projects/northstar-q4',
+  title: 'Northstar Q4 Launch Review',
+  marker: 'NORTHSTAR-4821',
+  requiredTerms: Object.freeze(['NORTHSTAR-4821', 'projects/northstar-q4']),
+  body: [
+    '---',
+    'type: project',
+    'title: Northstar Q4 Launch Review',
+    '---',
+    '',
+    '# Northstar Q4 Launch Review',
+    '',
+    '- Deal code: NORTHSTAR-4821',
+    '- Meeting: Thursday 10:00 PT with Maya Chen (Platform Lead)',
+    '- Active deal status: Final API rate-limit signoff pending Q4 launch checklist',
+    '- Source slug: projects/northstar-q4',
+    '',
+  ].join('\n'),
+});
+
 export function hermesAuthEnvForModel(model) {
   const m = String(model || '').trim().toLowerCase();
   if (m.startsWith('openrouter:') || m.startsWith('openrouter/')) return 'OPENROUTER_API_KEY';

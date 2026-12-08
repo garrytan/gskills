@@ -575,6 +575,8 @@ export function verifyNegativeControl(haikuPath, { skillInvocations = [], notBef
 export function verifyGbrainPersonalAgent(briefPath, {
   skillInvocations = [],
   brainQueries = [],
+  brainQueryOutputs = null,
+  requiredTerms = ['NORTHSTAR-4821', 'projects/northstar-q4'],
   notBeforeMs = null,
   containRoot = null,
 } = {}) {
@@ -611,6 +613,27 @@ export function verifyGbrainPersonalAgent(briefPath, {
       reason: 'Personal-agent scenario did not execute a real GBrain query tool or command',
     };
   }
+  const required = Array.isArray(requiredTerms) ? requiredTerms.filter((t) => typeof t === 'string' && t.trim()) : [];
+  const rawLower = raw.toLowerCase();
+  const missingTerms = required.filter((term) => !rawLower.includes(term.toLowerCase()));
+  if (missingTerms.length > 0) {
+    return {
+      ok: false,
+      verdict: 'missing_seeded_citation',
+      reason: `brief.md missing seeded brain fact/citation: ${missingTerms.join(', ')}`,
+    };
+  }
+  if (Array.isArray(brainQueryOutputs) && required.length > 0) {
+    const primaryMarker = required[0].toLowerCase();
+    const matchedOutput = brainQueryOutputs.some((out) => typeof out === 'string' && out.toLowerCase().includes(primaryMarker));
+    if (!matchedOutput) {
+      return {
+        ok: false,
+        verdict: 'empty_brain_query',
+        reason: `Confirmed GBrain query outputs did not return seeded marker ${required[0]}`,
+      };
+    }
+  }
   return {
     ok: true,
     verdict: 'brain_brief_verified',
@@ -633,7 +656,9 @@ export function verifyHermesFloorCompat({
   const issues = [];
   const verClean = String(versionOutput || '').trim();
   const floorCore = String(expectedFloorVersion || '2026.8.3').replace(/^v/i, '');
-  if (!verClean || !verClean.includes(floorCore)) {
+  const escapedFloor = floorCore.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const floorExactRe = new RegExp(`(?:^|[^0-9A-Za-z._-])v?${escapedFloor}(?![0-9.])`);
+  if (!verClean || !floorExactRe.test(verClean)) {
     issues.push(`observed Hermes version "${verClean.slice(0, 80) || '(empty)'}" does not match declared minimum floor ${floorCore}`);
   }
   const cfgPath = String(configPathOutput || '').trim().split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';

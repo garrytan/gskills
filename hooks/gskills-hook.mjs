@@ -230,6 +230,13 @@ async function handleHermes(event, home, state) {
         writeStdoutSync('{}\n');
         return;
       }
+      const toolLower = String(f.tool_name || '').toLowerCase();
+      const rawReadPath = f['tool_input.path'] || f['tool_input.file_path'] || '';
+      if (toolLower !== 'skill_view') {
+        const isSkillFileRead = (toolLower === 'read_file' || toolLower === 'read' || toolLower === 'view_file')
+          && /(?:^|[\\/])SKILL\.md$/i.test(rawReadPath);
+        if (!isSkillFileRead) return;
+      }
       const installedSet = new Set(Object.keys(state.skills ?? {}));
       try {
         const { destination, followPaths, heldOut, readRecords } = await import('../lib/follow/follows.mjs');
@@ -296,19 +303,40 @@ async function handleHermes(event, home, state) {
 
     // Honor the active Hermes profile's skills.disabled list BEFORE selecting
     // suggestions, composed dependencies, pins, or session-start briefs.
+    // In --resolver-only mode, fail closed when config.yaml cannot be read/parsed
+    // (never treat an unreadable policy as an empty disabled list), and exclude
+    // shadowed_skills so user-local Hermes skills are never bypassed via read_file.
+    const isResolverOnly = Boolean(state.harnesses?.hermes?.resolver_only);
     let disabledSet = new Set();
+    let policyUnreadable = false;
     try {
       const cfgFile = state.harnesses?.hermes?.config_file;
       if (cfgFile) {
         const { inspectHermesConfig } = await import('../lib/core/hooks.js');
-        disabledSet = new Set(inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills ?? []);
+        const insp = inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home });
+        if (insp.exists && !insp.valid) {
+          policyUnreadable = true;
+          logHookError(home, 'hermes', event, new Error(insp.error?.message || 'Hermes config.yaml is unreadable; suppressing resolver-only skill routing'));
+        } else {
+          disabledSet = new Set(insp.disabledSkills ?? []);
+        }
       }
-    } catch {}
-    const hiddenSkills = disabledSet.size ? [...disabledSet] : null;
+    } catch (e) {
+      policyUnreadable = true;
+      logHookError(home, 'hermes', event, e);
+    }
+    const suppressRouting = isResolverOnly && policyUnreadable;
+    const hiddenSet = new Set(disabledSet);
+    if (isResolverOnly) {
+      for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
+        if (typeof s === 'string' && s) hiddenSet.add(s);
+      }
+    }
+    const hiddenSkills = hiddenSet.size ? [...hiddenSet] : null;
 
     // 1. Lexical routing (zero-LLM, single-pass event)
     let relevant = '';
-    if (state.install_profile) {
+    if (!suppressRouting && state.install_profile) {
       try {
         const { routeTurn } = await import('../lib/install/router-hook.mjs');
         relevant = await routeTurn(home, state, 'hermes', null, { event: laneEvent, hiddenSkills });
@@ -319,11 +347,13 @@ async function handleHermes(event, home, state) {
 
     // 2. Multi-session LRU compression-epoch <pinned_skills> (zero SOUL.md edits in standalone)
     const stateRoot = state.resolver_state_root ?? home;
-    const pinEpoch = await shouldDeliverHermesPins(stateRoot, sessionId, {
-      isFirstTurn: laneEvent.firstTurn,
-      historyCount: laneEvent.history,
-    });
-    const pinned = pinEpoch.deliver ? renderPinned(state, 'hermes', levels, { disabledSet }) : '';
+    const pinEpoch = suppressRouting
+      ? { deliver: false }
+      : await shouldDeliverHermesPins(stateRoot, sessionId, {
+        isFirstTurn: laneEvent.firstTurn,
+        historyCount: laneEvent.history,
+      });
+    const pinned = !suppressRouting && pinEpoch.deliver ? renderPinned(state, 'hermes', levels, { disabledSet: hiddenSet }) : '';
 
     // 3. Owner-only CLI first-turn session_start_brief, mineSave, and cached follow notices
     let brief = '';
@@ -348,28 +378,30 @@ async function handleHermes(event, home, state) {
       if (followRes.needsBackgroundRefresh) spawnBackgroundFollowRefresh(home);
       takenFollowNotices = followRes.notices ?? [];
 
-      try {
-        const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
-        if (state.level >= 2 && notified) {
-          const skills = sessionStartSkills(state, 'hermes', { disabledSet });
-          if (skills.length) {
-            const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
-            const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
-            if (prior) {
-              brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior, disabledSet });
-            } else {
-              brief = renderSessionStart(state, 'hermes', levels, { disabledSet });
-              toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
+      if (!suppressRouting) {
+        try {
+          const hasPriorBrief = ledger.entries.some((e) => e.harness === 'hermes' && e.kind === 'brief');
+          if (state.level >= 2 && notified) {
+            const skills = sessionStartSkills(state, 'hermes', { disabledSet: hiddenSet });
+            if (skills.length) {
+              const fp = notified.briefFingerprint('hermes', state.level, skills, levels);
+              const prior = notified.findActiveEntry(ledger.entries, { harness: 'hermes', kind: 'brief', fingerprint: fp, nowMs, quietWindowMs, sameUtcDay: true });
+              if (prior) {
+                brief = renderSessionStart(state, 'hermes', levels, { alreadyNotified: prior, disabledSet: hiddenSet });
+              } else {
+                brief = renderSessionStart(state, 'hermes', levels, { disabledSet: hiddenSet });
+                toRecord.push({ harness: 'hermes', kind: 'brief', fingerprint: fp, summary: notified.briefSummaryKey(state.level, skills) });
+              }
+            } else if (hasPriorBrief) {
+              pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
             }
-          } else if (hasPriorBrief) {
-            pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+          } else {
+            brief = renderSessionStart(state, 'hermes', levels, { disabledSet: hiddenSet });
+            if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
           }
-        } else {
-          brief = renderSessionStart(state, 'hermes', levels);
-          if (state.level < 2 && hasPriorBrief) pendingClearKinds.push({ harness: 'hermes', kind: 'brief' });
+        } catch (e) {
+          logHookError(home, 'hermes', event, e);
         }
-      } catch (e) {
-        logHookError(home, 'hermes', event, e);
       }
 
       if (mineResult?.line) {

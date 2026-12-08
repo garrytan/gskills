@@ -1620,7 +1620,11 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     fs.writeFileSync(brief, '# Acme Corp Sync Brief\n\n- Open action items from Q4 review\n- Risks to raise today\n', 'utf8');
     expect(verifyGbrainPersonalAgent(brief, { brainQueries: [], containRoot: dir }).ok).toBe(false);
     expect(verifyGbrainPersonalAgent(brief, { brainQueries: [], containRoot: dir }).verdict).toBe('no_brain_query');
-    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], skillInvocations: ['meeting-prep'], containRoot: dir }).ok).toBe(true);
+    // Missing seeded marker/citation MUST fail
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], skillInvocations: ['briefing'], containRoot: dir }).verdict).toBe('missing_seeded_citation');
+    fs.writeFileSync(brief, '# Daily Briefing\n\n- Northstar Q4 Launch Review (deal NORTHSTAR-4821)\n- Source: projects/northstar-q4\n', 'utf8');
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], brainQueryOutputs: ['no matching notes'], skillInvocations: ['briefing'], containRoot: dir }).verdict).toBe('empty_brain_query');
+    expect(verifyGbrainPersonalAgent(brief, { brainQueries: ['terminal'], brainQueryOutputs: ['Found NORTHSTAR-4821 in projects/northstar-q4'], skillInvocations: ['briefing'], containRoot: dir }).ok).toBe(true);
 
     // Floor compat check MUST require v2026.8.3 and reject v2026.9.24
     const floorOk = verifyHermesFloorCompat({
@@ -1772,4 +1776,72 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(zeroReceipt.spend.unknown_usd).toBe(1);
     expect(zeroReceipt.spend.estimated_usd).toBeGreaterThanOrEqual(1.0);
   }, 60_000);
+
+  test('Voices fixes: JSON error tool_result rejected, zero-cost nonzero-token unknown, exact floor semver, doctor exit/stderr, --help rejected, and per-request tiered pricing', () => {
+    // A5: read_file whose tool_result output is JSON {"error":"File not found"} MUST NOT credit recall
+    const errReadStream = [
+      JSON.stringify({ type: 'tool_call', id: 'e1', name: 'read_file', arguments: { path: '/proof-home/.gskills/skills/qr-code/SKILL.md' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'e1', output: '{"error":"File not found"}' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    const errReadParsed = parseHermesEvents(errReadStream, { exitCode: 0, expectedSkill: 'qr-code' });
+    expect(errReadParsed.expectedLoaded).toBe(false);
+    expect(errReadParsed.skillInvocations).toEqual([]);
+
+    // T1: total_cost_usd: 0 with nonzero tokens MUST NOT be marked costStatus='actual'
+    const zeroCostStream = JSON.stringify({
+      type: 'result',
+      model: 'anthropic:claude-opus-5-5',
+      response: 'ok',
+      total_cost_usd: 0,
+      tokens: { input: 1000, output: 200 },
+    });
+    const zeroCostParsed = parseHermesEvents(zeroCostStream, { exitCode: 0 });
+    expect(zeroCostParsed.costStatus).not.toBe('actual');
+    expect(zeroCostParsed.tokens.total).toBe(1200);
+
+    // A6: gbrain search --help MUST NOT count as a real GBrain query
+    const helpStream = [
+      JSON.stringify({ type: 'tool_call', id: 'h1', name: 'terminal', arguments: { command: 'gbrain search --help' } }),
+      JSON.stringify({ type: 'tool_result', tool_call_id: 'h1', output: 'Usage: gbrain search <query>' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'Done', tokens: { input: 500, output: 100 } }),
+    ].join('\n');
+    expect(parseHermesEvents(helpStream, { exitCode: 0 }).brainQueries).toEqual([]);
+
+    // T2: floor smoke exact version check MUST reject 2026.8.30 / 2026.8.31
+    const f30 = verifyHermesFloorCompat({
+      versionOutput: 'Hermes Agent v2026.8.30',
+      configPathOutput: '/h/config.yaml',
+      configYaml: 'skills:\n  external_dirs: []\nhooks:\n',
+      expectExternalDirs: false,
+    });
+    expect(f30.ok).toBe(false);
+
+    // A7: parseHermesHooksDoctor MUST fail on nonzero exitCode or stderr error even when stdout has a passing line
+    const docExit = parseHermesHooksDoctor('  ✓ pre_llm_call approved\n', { expectHooks: true, exitCode: 1, stderr: 'Error: allowlist parse error' });
+    expect(docExit.ok).toBe(false);
+    expect(docExit.errors.some((e) => e.includes('exited 1'))).toBe(true);
+    expect(docExit.errors.some((e) => e.includes('stderr:'))).toBe(true);
+
+    // A8: per-request pricing avoids misapplying long_prompt threshold (100k on claude-haiku-5-5) to aggregate multi-turn tokens
+    const singleLong = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, { numTurns: 1 });
+    expect(singleLong.ok).toBe(true);
+    expect(singleLong.longPromptTier).toBe(true);
+    expect(singleLong.usd).toBeCloseTo(0.06025, 5);
+
+    const perReq = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, {
+      requestUsages: [
+        { input: 60_000, output: 50 },
+        { input: 60_000, output: 50 },
+      ],
+    });
+    expect(perReq.ok).toBe(true);
+    expect(perReq.pricingBasis).toBe('per_request');
+    expect(perReq.longPromptTier).toBe(false);
+    expect(perReq.usd).toBeCloseTo(0.01205, 5);
+
+    const aggMulti = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, { numTurns: 2 });
+    expect(aggMulti.ok).toBe(false);
+    expect(aggMulti.code).toBe('HP_TIERED_AGGREGATE_INDETERMINATE');
+  });
 });

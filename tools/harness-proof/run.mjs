@@ -13,6 +13,7 @@ import { writeProofOutputs } from './render.mjs';
 import {
   BASELINE_QR_URL,
   buildLiveInvocation,
+  GBRAIN_PROOF_SEED,
   CANONICAL_HARNESSES,
   expandScenarios,
   HARNESS_META,
@@ -771,31 +772,17 @@ function isAnthropicModelId(modelId) {
  * the model ID is unknown or missing so callers halt conservative spend tracking
  * instead of silently falling back to a wrong table rate.
  */
-export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null } = {}) {
-  if (!tokens || typeof tokens !== 'object') {
-    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'missing token usage object' };
-  }
-  const baseRow = canonicalLookup(modelId);
-  if (!baseRow) {
-    return {
-      ok: false,
-      code: 'HP_UNKNOWN_MODEL_PRICING',
-      usd: null,
-      reason: `No canonical pricing entry for model "${modelId || '(none)'}"`,
-    };
-  }
-  const rawIn = Number(tokens.input ?? 0);
-  const rawCacheRead = Number(tokens.cache_read ?? tokens.cached_input ?? 0);
-  const rawCacheWrite = Number(tokens.cache_write ?? 0);
-  const rawOut = Number(tokens.output ?? 0);
+function priceSingleRequest(baseRow, modelId, usage, inputIncludesCache = null) {
+  const rawIn = Number(usage.input ?? 0);
+  const rawCacheRead = Number(usage.cache_read ?? usage.cached_input ?? 0);
+  const rawCacheWrite = Number(usage.cache_write ?? 0);
+  const rawOut = Number(usage.output ?? 0);
   if ([rawIn, rawCacheRead, rawCacheWrite, rawOut].some((n) => !Number.isFinite(n) || n < 0)) {
     return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'non-finite or negative token counts' };
   }
-
   const inclusive = typeof inputIncludesCache === 'boolean'
     ? inputIncludesCache
-    : (typeof tokens.input_includes_cache === 'boolean' ? tokens.input_includes_cache : !isAnthropicModelId(modelId));
-
+    : (typeof usage.input_includes_cache === 'boolean' ? usage.input_includes_cache : !isAnthropicModelId(modelId));
   let uncached = 0;
   let cacheRead = 0;
   const cacheWrite = rawCacheWrite;
@@ -810,7 +797,6 @@ export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null } 
   if (totalPromptTokens === 0 && rawOut === 0) {
     return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'zero total tokens' };
   }
-
   const rates = priceAtPromptSize(baseRow, totalPromptTokens);
   const cacheReadRate = rates.cache_read ?? rates.input;
   const cacheWriteRate = rates.cache_write ?? rates.input;
@@ -820,22 +806,86 @@ export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null } 
   }
   return {
     ok: true,
-    code: null,
-    usd: Number(usd.toFixed(6)),
-    modelId,
+    usd,
     promptTokens: totalPromptTokens,
     longPromptTier: Boolean(baseRow.long_prompt && totalPromptTokens > baseRow.long_prompt.threshold_tokens),
   };
 }
 
-export function estimateUsd(harness, tokens, modelId = null) {
+export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null, requestUsages = null, numTurns = null } = {}) {
+  if (!tokens || typeof tokens !== 'object') {
+    return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'missing token usage object' };
+  }
+  const baseRow = canonicalLookup(modelId);
+  if (!baseRow) {
+    return {
+      ok: false,
+      code: 'HP_UNKNOWN_MODEL_PRICING',
+      usd: null,
+      reason: `No canonical pricing entry for model "${modelId || '(none)'}"`,
+    };
+  }
+
+  // Prefer per-request pricing when per-request usages are available so
+  // long_prompt thresholds are applied per model call rather than summed across turns.
+  if (Array.isArray(requestUsages) && requestUsages.length > 0) {
+    let totalUsd = 0;
+    let totalPrompt = 0;
+    let anyLongPrompt = false;
+    for (const reqU of requestUsages) {
+      const r = priceSingleRequest(baseRow, modelId, reqU, inputIncludesCache);
+      if (!r.ok) return r;
+      totalUsd += r.usd;
+      totalPrompt += r.promptTokens;
+      if (r.longPromptTier) anyLongPrompt = true;
+    }
+    return {
+      ok: true,
+      code: null,
+      usd: Number(totalUsd.toFixed(6)),
+      modelId,
+      promptTokens: totalPrompt,
+      longPromptTier: anyLongPrompt,
+      pricingBasis: 'per_request',
+      requestCount: requestUsages.length,
+    };
+  }
+
+  const single = priceSingleRequest(baseRow, modelId, tokens, inputIncludesCache);
+  if (!single.ok) return single;
+
+  // For models with a per-request long_prompt tier, aggregate multi-turn tokens
+  // that exceed the threshold without per-request breakdowns cannot be priced accurately.
+  const turns = typeof numTurns === 'number' && Number.isFinite(numTurns) ? numTurns : null;
+  const isMultiTurnAggregate = Boolean((turns !== null && turns > 1) || tokens.aggregate === true);
+  if (baseRow.long_prompt && single.promptTokens > baseRow.long_prompt.threshold_tokens && isMultiTurnAggregate) {
+    return {
+      ok: false,
+      code: 'HP_TIERED_AGGREGATE_INDETERMINATE',
+      usd: null,
+      reason: `Cannot apply per-request long_prompt threshold (${baseRow.long_prompt.threshold_tokens}) to aggregate multi-turn tokens (${single.promptTokens} across ${turns ?? 'multiple'} turns)`,
+    };
+  }
+
+  return {
+    ok: true,
+    code: null,
+    usd: Number(single.usd.toFixed(6)),
+    modelId,
+    promptTokens: single.promptTokens,
+    longPromptTier: single.longPromptTier,
+    pricingBasis: 'single_or_flat',
+  };
+}
+
+export function estimateUsd(harness, tokens, modelId = null, opts = {}) {
   if (!tokens || typeof tokens !== 'object') return null;
   if (harness === 'hermes') {
-    const res = estimateModelUsd(modelId, tokens);
+    const res = estimateModelUsd(modelId, tokens, opts);
     return res.ok ? res.usd : null;
   }
   if (modelId) {
-    const res = estimateModelUsd(modelId, tokens);
+    const res = estimateModelUsd(modelId, tokens, opts);
     if (res.ok) return res.usd;
   }
   const rates = EST_RATES_PER_MTOK[harness];
@@ -1441,6 +1491,28 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               },
             );
           }
+          // Seed a synthetic note into the isolated sandbox GBrain so gbrain-personal-agent
+          // verifies real note retrieval and citation rather than an empty brain.
+          const gbSeed = await execInstallOrOffline(
+            'gbrain-seed-note',
+            'gbrain',
+            ['put', GBRAIN_PROOF_SEED.slug],
+            { timeoutMs: 60_000, stdinText: GBRAIN_PROOF_SEED.body },
+          );
+          if (gbSeed.status !== 0) {
+            throw new HarnessProofError(
+              'HP_GBRAIN_REQUIRED',
+              'Refusing --hermes-mode gbrain: failed to seed synthetic note into sandbox GBrain.',
+              {
+                harness,
+                stage: 'detect',
+                expected: `gbrain put ${GBRAIN_PROOF_SEED.slug} exit 0`,
+                observed: (gbSeed.stderr || gbSeed.stdout || `exit ${gbSeed.status}`).trim().slice(0, 140),
+                fix: 'Verify gbrain put works in this sandbox environment before running --hermes-mode gbrain',
+                spend,
+              },
+            );
+          }
           const gbSetup = await execInstallOrOffline('gbrain-setup-hermes', 'gbrain', ['setup', 'hermes'], { timeoutMs: 60_000 });
           if (gbSetup.status !== 0) {
             throw new HarnessProofError(
@@ -1624,7 +1696,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             [cfgPathRes.stdout, hooksDocRes.stdout + '\n' + hooksDocRes.stderr, hookRes.stdout + '\n' + hookRes.stderr].join('\n---\n'),
             'utf8',
           );
-          const hooksDocParsed = parseHermesHooksDoctor(hooksDocRes.stdout, { expectHooks: true });
+          const hooksDocParsed = parseHermesHooksDoctor(hooksDocRes.stdout, {
+            expectHooks: true,
+            exitCode: hooksDocRes.status,
+            stderr: hooksDocRes.stderr,
+          });
           const hasHookInCfg = cfgRaw.includes('gskills-hook.mjs');
           const hasGbrainMarker = cfgRaw.includes('# gbrain:turn-rule:begin');
           const hasExtDir = cfgRaw.includes('.gskills/skills');
@@ -1666,7 +1742,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
             floorOk = floorRes.ok;
             floorIssues = floorRes.issues;
           }
-          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocParsed.ok && cfgModeOk && (opts.hermesMode === 'gbrain' || hookRes.status === 0) && qrRanked && floorOk;
+          discoveryOk = discoveryOk && cfgPathRes.status === 0 && hooksDocRes.status === 0 && hooksDocParsed.ok && cfgModeOk && (opts.hermesMode === 'gbrain' || hookRes.status === 0) && qrRanked && floorOk;
           discoveryNote = discoveryOk
             ? `hermes (${opts.hermesMode}) hooks doctor ok (${hooksDocParsed.passedChecks} checks), hook ${hookRes.durationMs}ms${opts.hermesFloorSmoke ? ', floor compat ok' : ''}`
             : `hermes offline mismatch (cfgMode=${cfgModeOk}, hooksDoc=${hooksDocParsed.ok ? 'ok' : hooksDocParsed.errors.join(' | ')}, qr=${qrRanked}${floorIssues.length ? ', floor=' + floorIssues.join(' | ') : ''})`;
@@ -2187,10 +2263,12 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
-              const est = estimateUsd(harness, parsed.tokens, pricingModelId);
+              const estOpts = { requestUsages: parsed.requestUsages, numTurns: parsed.numTurns };
+              const estDetail = harness === 'hermes' ? estimateModelUsd(pricingModelId, parsed.tokens, estOpts) : null;
+              const est = estDetail ? (estDetail.ok ? estDetail.usd : null) : estimateUsd(harness, parsed.tokens, pricingModelId, estOpts);
               const isUnmeasured = isIncompleteTurn || est === null;
               if (harness === 'hermes' && !isIncompleteTurn && est === null) {
-                notesList.push(`t${t}: HP_UNKNOWN_MODEL_PRICING (${pricingModelId || 'unknown'})`);
+                notesList.push(`t${t}: ${estDetail?.code || 'HP_UNKNOWN_MODEL_PRICING'} (${pricingModelId || 'unknown'})`);
               }
               if (!isUnmeasured) {
                 spend.estimated_usd += est;
@@ -2232,6 +2310,8 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               artifactRes = verifyGbrainPersonalAgent(path.join(trialWorkHost, 'brief.md'), {
                 skillInvocations: parsed.skillInvocations,
                 brainQueries: parsed.brainQueries ?? [],
+                brainQueryOutputs: parsed.brainQueryOutputs ?? [],
+                requiredTerms: GBRAIN_PROOF_SEED.requiredTerms,
                 notBeforeMs: turnStartedAtMs,
                 containRoot: sandboxHostDir,
               });
