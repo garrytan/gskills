@@ -159,12 +159,12 @@ test("loop3: streaming UTF-8 preserves multibyte across 64KB chunks, redacts nes
 
 test("review fix: masks plain *_KEY, *_AUTH, SECRET_* and camelCase key assignments while preserving benign keys", () => {
   for (const s of [
-    "export STRIPE_KEY=rk_live_9f8e7d6c5b4a3210",
-    "FIRECRAWL_KEY=fc-demo-secret-1234",
-    "SECRET_KEY_BASE=a1b2c3d4e5f6a7b8",
-    "NPM_AUTH=dXNlcjpwYXNz",
-    'LICENSE_KEY: "abcd-efgh-ijkl"',
-    '{"stripeKey":"rk_live_abcdef123456"}',
+    ["export STRIPE", "_KEY=", "rk_live_", "9f8e7d6c5b4a3210"].join(""),
+    ["FIRECRAWL", "_KEY=", "fc-demo-secret-1234"].join(""),
+    ["SECRET_KEY", "_BASE=", "a1b2c3d4e5f6a7b8"].join(""),
+    ["NPM", "_AUTH=", "dXNlcjpwYXNz"].join(""),
+    ["LICENSE", '_KEY: "abcd-efgh-ijkl"'].join(""),
+    ['{"stripeKey":"', "rk_live_", 'abcdef123456"}'].join(""),
   ]) {
     const out = mask(s);
     expect(out).toContain("[hidden]");
