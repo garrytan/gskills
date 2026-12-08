@@ -1,7 +1,15 @@
-// Routing eval fixtures for skills/restore-data. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"bring back the archived folder","expected_skill":"restore-data"}
-{"intent":"restore something I archived","expected_skill":"restore-data"}
-{"intent":"unarchive that project","expected_skill":"restore-data"}
-{"intent":"where did my archived files go","expected_skill":"restore-data"}
-{"intent":"get the old project back from the archive","expected_skill":"restore-data"}
-{"intent":"convert 30 celsius to fahrenheit","expected_skill":null}
+{"intent":"Bring back the shed prototype folder I archived to free up disk space.","expected_skill":"restore-data"}
+{"intent":"Restore the old 2021 photos project from my restic backup.","expected_skill":"restore-data"}
+{"intent":"Check my archive manifest to see where my archived videos folder went.","expected_skill":"restore-data"}
+{"intent":"Unarchive my backed-up client-assets folder into ~/scratch.","expected_skill":"restore-data"}
+{"intent":"List all archived projects in my restic manifest so I can pick one to recover.","expected_skill":"restore-data"}
+{"intent":"Recover the single tax-notes.pdf file I archived earlier with archive-data.","expected_skill":"restore-data"}
+{"intent":"Do a dry-run restore plan for archived item shed-prototype to ~/tmp.","expected_skill":"restore-data"}
+{"intent":"Find where my archived garden shed prototype went and bring it back.","expected_skill":"restore-data"}
+{"intent":"Back up ~/Projects/old-demo to restic and free up disk space.","expected_skill":"archive-data","ambiguous_with":["restore-data"]}
+{"intent":"Restore missing database-only pages on a fresh clone of my GBrain notes.","expected_skill":"brain-storage","ambiguous_with":["restore-data"]}
+{"intent":"Ingest my 20 GB Google Takeout zip archive into my brain notes.","expected_skill":"file-archive-ingestion","ambiguous_with":["restore-data"]}
+{"intent":"Save an offline copy of this pricing page before it changes.","expected_skill":"web-archive","ambiguous_with":["restore-data"]}
+{"intent":"Extract release-v2.tar.gz and assets.zip into ./dist.","expected_skill":null}
+{"intent":"Unarchive our old GitHub repository from the GitHub settings page.","expected_skill":null}
+{"intent":"Restore a PostgreSQL dump file into my local dev database.","expected_skill":null}

@@ -1,5 +1,10 @@
-// Routing eval fixtures for skills/brain-image-embed. Each positive intent contains at least one trigger phrase.
-{"intent":"Embed the screenshot I just sent on the competitor page with good alt text.","expected_skill":"brain-image-embed"}
-{"intent":"Fix the broken images on my trip page.","expected_skill":"brain-image-embed"}
-{"intent":"Make the site-visit photos inline images, an image gallery on the page.","expected_skill":"brain-image-embed"}
+// Routing eval fixtures for skills/brain-image-embed. Negatives reject frontend HTML/React tasks, website galleries/debugging, and standalone image captioning.
+{"intent":"Embed the screenshot on my notes page for Acme with descriptive alt text.","expected_skill":"brain-image-embed"}
+{"intent":"Fix the broken images in my brain notes for the trip page.","expected_skill":"brain-image-embed"}
+{"intent":"Make the site-visit photos inline images on my notes page as an image gallery on my notes page.","expected_skill":"brain-image-embed"}
+{"intent":"Check the alt text on my notes page companies/acme.md.","expected_skill":"brain-image-embed"}
+{"intent":"Build a responsive image gallery on the page for our React marketing site.","expected_skill":null}
+{"intent":"Add alt text to my React img component for accessibility.","expected_skill":null}
+{"intent":"Debug why broken images are returning 404 on my website.","expected_skill":null}
+{"intent":"Write alt text describing this standalone photo.","expected_skill":null}
 {"intent":"is this photo blurry?","expected_skill":null}

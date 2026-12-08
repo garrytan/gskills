@@ -117,6 +117,10 @@
       "types": "./dist/credentials.d.ts",
       "import": "./dist/credentials.js"
     },
+    "./converters": {
+      "types": "./dist/converters/index.d.ts",
+      "import": "./dist/converters/index.js"
+    },
     "./yaml": {
       "types": "./dist/yaml.d.ts",
       "import": "./dist/yaml.js"

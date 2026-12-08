@@ -19,6 +19,7 @@ mutating: true
 proactive: on-request
 env:
   - GSKILLS_BROWSER
+  - GSKILLS_MONOLITH
 ---
 
 # Web archive: a lasting, checkable copy of a page
@@ -79,3 +80,8 @@ page needs them to show its content.
   skill says otherwise.
 - To check a copy later: `sha256sum <slug>.html` and compare with the receipt.
 - Archives can be large. Ask before archiving more than about 50 pages.
+
+## Hardening notes
+
+- **Added flags and env:** `scripts/archive.mjs` supports `--yes`, `--keep-js`, and `--help`, and honors `GSKILLS_MONOLITH` when selecting the monolith binary.
+- **SSRF and archival hygiene:** Strips auth and tracking parameters where configured, blocks private, loopback, and link-local targets, strips active JS by default unless `--keep-js` is explicitly requested, and verifies the resulting offline HTML snapshot before reporting success.

@@ -1,8 +1,8 @@
-// Routing eval fixtures for skills/archive-data. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"archive this folder off the machine","expected_skill":"archive-data"}
-{"intent":"free disk space by archiving","expected_skill":"archive-data"}
-{"intent":"move this to cold storage","expected_skill":"archive-data"}
-{"intent":"back up and then delete this folder","expected_skill":"archive-data"}
-{"intent":"archive old projects to my bucket","expected_skill":"archive-data"}
-{"intent":"what have I archived","expected_skill":"archive-data"}
-{"intent":"what's the capital of Australia","expected_skill":null}
+// Routing eval fixtures for skills/archive-data. Adversarial rows separate restore-data, brain-export, and file-archive-ingestion.
+{"intent":"Archive this folder off the machine to free disk space.","expected_skill":"archive-data"}
+{"intent":"Move this 20 GB raw footage folder to cold storage in my restic bucket and delete the local copy once verified.","expected_skill":"archive-data"}
+{"intent":"Back up and then delete this folder of old client renders.","expected_skill":"archive-data"}
+{"intent":"Where did my archived files go? List my archived folders and bring back the 2024 tax receipts.","expected_skill":"restore-data","ambiguous_with":["archive-data"]}
+{"intent":"Export my notes folder as a zip file to share with a colleague.","expected_skill":"brain-export","ambiguous_with":["archive-data"]}
+{"intent":"Ingest my old hard drive folder into structured pages in my brain.","expected_skill":"file-archive-ingestion","ambiguous_with":["archive-data"]}
+{"intent":"what is the weather in Seattle?","expected_skill":null}

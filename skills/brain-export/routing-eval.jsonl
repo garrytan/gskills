@@ -1,5 +1,12 @@
-// Routing eval fixtures for skills/brain-export. Each positive intent contains at least one trigger phrase.
+// Routing eval fixtures for skills/brain-export. Adversarial rows separate archive-data, compendium-export, arbitrary filesystem zips, and cloud-folder downloads.
 {"intent":"Zip my notes on the kitchen renovation for the contractor.","expected_skill":"brain-export"}
+{"intent":"Give me a zip archive of my notes under research/solar.","expected_skill":"brain-export"}
 {"intent":"Give me the markdown files as a zip for the heat pump research.","expected_skill":"brain-export"}
-{"intent":"Export a folder as zip: everything under projects/atlas.","expected_skill":"brain-export"}
+{"intent":"Export a brain folder as zip: everything under projects/atlas.","expected_skill":"brain-export"}
+{"intent":"Export these notes as a zip so I can open them in another editor.","expected_skill":"brain-export"}
+{"intent":"Archive this old video folder to restic cold storage and free disk space.","expected_skill":"archive-data","ambiguous_with":["brain-export"]}
+{"intent":"Export this research folder as a single formatted PDF compendium for a collaborator.","expected_skill":"compendium-export","ambiguous_with":["brain-export"]}
+{"intent":"Compile our solar research folder into one Word doc to hand to the client.","expected_skill":"compendium-export","ambiguous_with":["brain-export"]}
+{"intent":"Zip the dist/ build folder in this TypeScript repo for release.","expected_skill":null}
+{"intent":"Download the folder from Google Drive link https://drive.example.com/abc.","expected_skill":null}
 {"intent":"what is a zip code?","expected_skill":null}

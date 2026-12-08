@@ -70,3 +70,9 @@ One block: how many notes were uncommitted (and whether they are now committed),
 ## Finding out why a page does not show up
 
 First confirm it is indexed: `gbrain get <slug>` returns it. If it is indexed but a search does not surface it, the fix is usually the page itself (a vague title, a first paragraph that never names the subject, no links from related pages), not the index.
+
+## Hardening notes
+
+- **Added flags:** `scripts/librarian.mjs` supports `--all`, `--only <checks>`, `--seen <file>`, `--porcelain`, and `--help`.
+- **Safe read-only default:** Audit checks never mutate notes or git history; when reporting stale or orphaned pages, write any state cache atomically and skip symlinks that escape the brain root.
+- **Recovery:** If `gbrain` index checks report lock contention or missing index files, report the exact command and exit status without deleting index state on your own.

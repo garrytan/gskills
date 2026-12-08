@@ -1,6 +1,8 @@
-// Routing eval fixtures for skills/citation-gate. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"use the citation gate while you research this market report","expected_skill":"citation-gate"}
-{"intent":"cite every source as you go in this competitor brief","expected_skill":"citation-gate"}
-{"intent":"track citations while you research the history of the protocol","expected_skill":"citation-gate"}
-{"intent":"register sources as you research the competitor landscape","expected_skill":"citation-gate"}
-{"intent":"format my bibliography in APA","expected_skill":null}
+// Routing eval fixtures for skills/citation-gate. Negatives separate academic-verify, fact-check, live broken-link checks, and ordinary prose.
+{"intent":"Run citation gate on draft.md before I send it to the team.","expected_skill":"citation-gate"}
+{"intent":"Check draft URLs against my citation registry so no hallucinated links ship.","expected_skill":"citation-gate"}
+{"intent":"Render {{cite:key}} placeholders from my citation registry as footnotes into final.md.","expected_skill":"citation-gate"}
+{"intent":"Verify these 15 academic paper DOIs, authors, and publication years in BibTeX.","expected_skill":"academic-verify","ambiguous_with":["citation-gate"]}
+{"intent":"Fact-check whether this memo's revenue claims match the Q3 earnings transcript.","expected_skill":"fact-check","ambiguous_with":["citation-gate"]}
+{"intent":"Crawl my published docs site to see which external links return HTTP 404.","expected_skill":null}
+{"intent":"Write a 3-sentence thank-you email to a colleague.","expected_skill":null}

@@ -1,5 +1,10 @@
-// Routing eval fixtures for skills/brain-plan. Each positive intent contains at least one trigger phrase.
+// Routing eval fixtures for skills/brain-plan. Negatives separate code-pr, brain-pdf, ephemeral in-chat specs, and personal week planning.
 {"intent":"Write a brain plan for adding offline sync to the mobile app.","expected_skill":"brain-plan"}
-{"intent":"I need a pasteable plan, a spec for claude code, for the export feature.","expected_skill":"brain-plan"}
-{"intent":"Turn this into a feature spec with implementation phases and a test plan.","expected_skill":"brain-plan"}
+{"intent":"Save a feature spec to my brain for the export pipeline with implementation phases.","expected_skill":"brain-plan"}
+{"intent":"Write a pasteable plan in my brain for migrating the webhook queue.","expected_skill":"brain-plan"}
+{"intent":"Write a feature plan page for a coding agent covering the v2 search index.","expected_skill":"brain-plan"}
+{"intent":"Open a pull request implementing the offline sync plan we already wrote.","expected_skill":"code-pr","ambiguous_with":["brain-plan"]}
+{"intent":"Export my existing projects/mobile/plans/offline-sync brain page to a PDF.","expected_skill":"brain-pdf","ambiguous_with":["brain-plan"]}
+{"intent":"Draft a quick feature spec right here in chat, do not save it to my notes.","expected_skill":null}
+{"intent":"Help me plan my week and prioritize tasks.","expected_skill":null}
 {"intent":"what's the capital of Peru?","expected_skill":null}

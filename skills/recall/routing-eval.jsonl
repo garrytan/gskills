@@ -1,9 +1,11 @@
-// Routing eval fixtures for skills/recall. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"what did we do last time","expected_skill":"recall"}
-{"intent":"find that earlier session","expected_skill":"recall"}
-{"intent":"pick up where we left off","expected_skill":"recall"}
-{"intent":"do that again with new inputs","expected_skill":"recall"}
-{"intent":"what did I work on this week","expected_skill":"recall"}
-{"intent":"write a handoff for this session","expected_skill":"recall"}
-{"intent":"recap this session with evidence","expected_skill":"recall"}
-{"intent":"tell me a fun fact about octopuses","expected_skill":null}
+// Routing eval fixtures for skills/recall. Negatives separate GBrain note/meeting recall, catch-up, precap, conversation-archive, and exa.
+{"intent":"Recall what commit and CLI flags we used in yesterday's Claude Code session for the payment migration.","expected_skill":"recall"}
+{"intent":"Search my past Codex sessions for ERR_LOAN_OVERDUE and give me exact file and line receipts.","expected_skill":"recall"}
+{"intent":"Find the earlier coding session where we fixed the webhook retry bug.","expected_skill":"recall"}
+{"intent":"Recall what we decided about Q4 pricing in my GBrain meeting notes.","expected_skill":null}
+{"intent":"Check my GBrain notes for Jordan's bio and our last call summary.","expected_skill":null}
+{"intent":"Give me a morning catch-up briefing of what happened while I was away.","expected_skill":"catch-up","ambiguous_with":["recall"]}
+{"intent":"Run a precap checkpoint before starting this long deployment job.","expected_skill":"precap","ambiguous_with":["recall"]}
+{"intent":"Archive today's AI conversation transcript into a clean markdown file.","expected_skill":"conversation-archive","ambiguous_with":["recall"]}
+{"intent":"Search the web with Exa for recent papers on retrieval systems.","expected_skill":"exa","ambiguous_with":["recall"]}
+{"intent":"What meetings are on my calendar tomorrow?","expected_skill":null}
