@@ -315,35 +315,83 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     : [scriptPath, "grade"];
   const input = options.mode === "grade" ? JSON.stringify(options.gradeInput ?? {}) + "\n" : "";
 
-  const r = spawnSync(options.nodeBin ?? "node", args, {
+  const watchdog = [
+    'const { spawn } = require("node:child_process");',
+    'const [nodeBin, deadlineRaw, maxBytesRaw, ...childArgs] = process.argv.slice(1);',
+    'const deadlineMs = Number(deadlineRaw);',
+    'const maxBytes = Number(maxBytesRaw);',
+    'const chunks = [];',
+    'process.stdin.on("data", (c) => chunks.push(c));',
+    'process.stdin.on("end", () => {',
+    '  const stdinBuf = Buffer.concat(chunks);',
+    '  let stdout = "", stderr = "", outB = 0, errB = 0, timedOut = false, done = false;',
+    '  const child = spawn(nodeBin, childArgs, { env: process.env, stdio: ["pipe", "pipe", "pipe"], detached: true });',
+    '  const killGroup = () => { if (!child.pid) return; try { process.kill(-child.pid, "SIGKILL"); } catch { try { process.kill(child.pid, "SIGKILL"); } catch {} } };',
+    '  const emit = (payload) => { if (done) return; done = true; clearTimeout(timer); killGroup(); process.stdout.write(JSON.stringify(payload)); process.exit(0); };',
+    '  const timer = setTimeout(() => { timedOut = true; killGroup(); emit({ timedOut: true, code: null, signal: "SIGKILL", stdout, stderr }); }, deadlineMs);',
+    '  child.stdout.on("data", (c) => { if (outB < maxBytes) { const t = c.subarray(0, maxBytes - outB); outB += t.length; stdout += t.toString("utf8"); } });',
+    '  child.stderr.on("data", (c) => { if (errB < maxBytes) { const t = c.subarray(0, maxBytes - errB); errB += t.length; stderr += t.toString("utf8"); } });',
+    '  child.on("error", (err) => emit({ error: err.message, timedOut, code: null, signal: null, stdout, stderr }));',
+    '  child.on("close", (code, signal) => emit({ timedOut, code, signal, stdout, stderr }));',
+    '  try { child.stdin.end(stdinBuf); } catch {}',
+    '});',
+  ].join("\n");
+  const nodeBin = options.nodeBin ?? "node";
+  const r = spawnSync(nodeBin, ["-e", watchdog, nodeBin, String(deadlineMs), String(MAX_CAPTURE_BYTES), ...args], {
     env: precheckEnv(options.parentEnv),
     input,
     encoding: "utf8",
-    timeout: deadlineMs,
-    maxBuffer: MAX_CAPTURE_BYTES,
+    timeout: deadlineMs + 5_000,
+    maxBuffer: MAX_CAPTURE_BYTES * 3,
     killSignal: "SIGKILL",
   });
 
-  const stdout = String(r.stdout ?? "");
-  const stderr = String(r.stderr ?? "");
-  const errCode = (r.error as NodeJS.ErrnoException | undefined)?.code;
-  const timedOut = errCode === "ETIMEDOUT";
-  if (r.error && !timedOut) {
+  if (r.error) {
+    const errCode = (r.error as NodeJS.ErrnoException).code;
+    const timedOut = errCode === "ETIMEDOUT";
     return synthesizePrecheckError(ctx, {
-      reason: "failed to launch precheck.mjs: " + r.error.message,
+      reason: timedOut
+        ? "precheck.mjs timed out after " + deadlineMs + "ms (mode=" + options.mode + (taskId ? ", task=" + taskId : "") + ")"
+        : "failed to launch precheck.mjs: " + r.error.message,
+      timedOut,
+      observedExit: r.status,
+      observedSignal: r.signal,
+      stdout: String(r.stdout ?? ""),
+      stderr: String(r.stderr ?? ""),
+    });
+  }
+
+  let envelope: { error?: string; timedOut?: boolean; code?: number | null; signal?: string | null; stdout?: string; stderr?: string };
+  try {
+    envelope = JSON.parse(String(r.stdout ?? ""));
+  } catch {
+    return synthesizePrecheckError(ctx, {
+      reason: "precheck watchdog exited without a valid result envelope (exit=" + String(r.status) + ")",
       timedOut: false,
       observedExit: r.status,
       observedSignal: r.signal,
-      stdout,
-      stderr,
+      stdout: String(r.stdout ?? ""),
+      stderr: String(r.stderr ?? ""),
     });
   }
+
+  if (envelope.error) {
+    return synthesizePrecheckError(ctx, {
+      reason: "failed to launch precheck.mjs: " + envelope.error,
+      timedOut: Boolean(envelope.timedOut),
+      observedExit: envelope.code ?? null,
+      observedSignal: envelope.signal ?? null,
+      stdout: envelope.stdout ?? "",
+      stderr: envelope.stderr ?? "",
+    });
+  }
+
   return interpretPrecheckOutcome(ctx, {
-    timedOut,
-    code: r.status,
-    signal: r.signal,
-    stdout,
-    stderr,
+    timedOut: Boolean(envelope.timedOut),
+    code: envelope.code ?? null,
+    signal: envelope.signal ?? null,
+    stdout: envelope.stdout ?? "",
+    stderr: envelope.stderr ?? "",
   });
 }
 

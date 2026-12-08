@@ -123,9 +123,13 @@ const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {
  */
 export function toolResults(host: string, harness: string): ToolResult[] | null {
   const transcript = join(host, "transcript.ndjson");
-  const transcriptZst = join(dirname(host), "transcript.jsonl.zst");
+  const hostZst = join(host, "transcript.jsonl.zst");
+  const siblingZst = join(dirname(host), "transcript.jsonl.zst");
   const rollouts = join(host, "codex-sessions");
-  const claudeText = harness === "codex" ? null : readPlainOrZstd(transcript, transcriptZst);
+  const claudeText =
+    harness === "codex"
+      ? null
+      : (readPlainOrZstd(transcript, hostZst) ?? (existsSync(siblingZst) ? readPlainOrZstd(transcript, siblingZst) : null));
   if (harness === "codex" ? !existsSync(rollouts) : claudeText === null) return null;
   const out: ToolResult[] = [];
   const calls = new Map<string, { name: string; input: string }>();
@@ -477,8 +481,12 @@ export function buildRecord(out: string, env: Env = process.env): RunRecord {
           const trial = readJson(join(dir, "trial.json"));
           if (!trial?.record) continue;
           const r = trial.record;
+          if (r.outcome_state === "skipped_math" || (r.termination?.kind === "missing" && r.termination?.code === "SKIPPED_MATH")) continue;
           const calls: Call[] = readJson(join(dir, "host", "calls.json"))?.calls ?? [];
-          const transcript = readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ?? "";
+          const transcript =
+            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "host", "transcript.jsonl.zst")) ??
+            readPlainOrZstd(join(dir, "host", "transcript.ndjson"), join(dir, "transcript.jsonl.zst")) ??
+            "";
           const lines = safetyLines.filter((l) => l.tasks.includes(task)).map((l) => l.id);
           const byCalls = r.opened ?? (held[arm] ? openedByCalls(skill, calls) : false);
           const results = copies[arm] ? toolResults(join(dir, "host"), host) : null;

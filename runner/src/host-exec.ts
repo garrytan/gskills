@@ -6,7 +6,7 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -96,8 +96,9 @@ function parseSkillFrontmatter(raw: string): { name: string | null; description:
   const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return { name: null, description: "", keywords: [] };
   const fm = m[1]!;
-  const nameLine = fm.split(/\r?\n/).find((l) => /^name\s*:/.test(l));
-  const descLine = fm.split(/\r?\n/).find((l) => /^description\s*:/.test(l));
+  const lines = fm.split(/\r?\n/);
+  const nameLine = lines.find((l) => /^name\s*:/.test(l));
+  const descLine = lines.find((l) => /^description\s*:/.test(l));
   const name = nameLine ? nameLine.replace(/^name\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : null;
   const description = descLine ? descLine.replace(/^description\s*:\s*/, "").replace(/^["']|["']$/g, "").trim() : "";
   const keywords: string[] = [];
@@ -106,6 +107,18 @@ function parseSkillFrontmatter(raw: string): { name: string | null; description:
     for (const part of trigMatch[1]!.split(",")) {
       const clean = part.trim().replace(/^["']|["']$/g, "").trim();
       if (clean) keywords.push(clean);
+    }
+  } else {
+    const idx = lines.findIndex((l) => /^triggers\s*:\s*$/.test(l));
+    if (idx >= 0) {
+      for (let i = idx + 1; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (!line.trim()) continue;
+        const item = line.match(/^\s+-\s+(.+)$/);
+        if (!item) break;
+        const clean = item[1]!.trim().replace(/^["']|["']$/g, "").trim();
+        if (clean) keywords.push(clean);
+      }
     }
   }
   return { name, description, keywords };
@@ -144,6 +157,14 @@ function scanArmSkillsIndex(homeDir: string, forbidden: ReadonlySet<string>): Lo
     }
   };
   walk(homeDir, 0);
+  // GBrain installs bundled skills inside ~/.bun/install/global/node_modules/gbrain/skills (skipped by the generic node_modules prune).
+  for (const gbrainSkillsDir of [
+    join(homeDir, ".bun", "install", "global", "node_modules", "gbrain", "skills"),
+    join(homeDir, ".gbrain", "skills"),
+  ]) {
+    const st = lstatSync(gbrainSkillsDir, { throwIfNoEntry: false });
+    if (st && st.isDirectory() && !st.isSymbolicLink()) walk(gbrainSkillsDir, 0);
+  }
   return [...bySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
@@ -278,7 +299,7 @@ const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024;
  * under a changed precheck.mjs can re-grade against real workspace files at $0 LLM spend.
  * Any cap hit or unreadable file marks truncated: true so re-grading fails closed to a cache miss.
  */
-export function archiveWorkspaceDir(workDir: string): WorkspaceArchive {
+export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArchive {
   const files: Record<string, string> = {};
   let truncated = false;
   let dropped = 0;
@@ -301,16 +322,21 @@ export function archiveWorkspaceDir(workDir: string): WorkspaceArchive {
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") continue;
+      // Inline precheck.mjs runs against the live grade dir; skipping symlinks or excluded directories
+      // can diverge from fresh grading, so mark truncated: true to fail closed to a cache miss on regrade.
+      if (entry.isSymbolicLink() || entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") {
+        truncated = true;
+        dropped++;
+        continue;
+      }
       const nextRel = rel ? join(rel, entry.name) : entry.name;
       const abs = join(workDir, nextRel);
       if (entry.isDirectory()) {
         walk(nextRel, depth + 1);
       } else if (entry.isFile()) {
         try {
-          const st = statSync(abs);
-          if (fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
+          const st = lstatSync(abs);
+          if (st.isSymbolicLink() || fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
             truncated = true;
             dropped++;
             continue;
@@ -327,11 +353,149 @@ export function archiveWorkspaceDir(workDir: string): WorkspaceArchive {
     }
   };
   walk("", 0);
+  if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
+    for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
+      if (typeof r !== "string") continue;
+      const norm = r.replace(/^\/+/, "").split(sep).join("/");
+      if (norm && !Object.prototype.hasOwnProperty.call(files, norm)) {
+        truncated = true;
+        dropped++;
+      }
+    }
+  }
   return { files, truncated, dropped };
+}
+
+export interface HostEvidenceArchive {
+  files: Record<string, string>;
+  truncated: boolean;
+  dropped: number;
+}
+
+const HOST_EVIDENCE_MAX_FILES = 100;
+const HOST_EVIDENCE_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Captures bounded harness evidence files under <cellDir>/host (calls.json, init.json, transcripts,
+ * codex-sessions) plus any sibling transcript.jsonl.zst so cross-run control-cache hits materialize
+ * complete leak-verification logs for record.ts.
+ */
+export function captureHostEvidence(cellDir: string): HostEvidenceArchive | null {
+  const hostDir = join(cellDir, "host");
+  const siblingZst = join(cellDir, "transcript.jsonl.zst");
+  if (!existsSync(hostDir) && !existsSync(siblingZst)) return null;
+  const files: Record<string, string> = {};
+  let truncated = false;
+  let dropped = 0;
+  let fileCount = 0;
+  let byteCount = 0;
+  const addFile = (rel: string, abs: string) => {
+    try {
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      if (fileCount >= HOST_EVIDENCE_MAX_FILES || byteCount + st.size > HOST_EVIDENCE_MAX_BYTES) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      const buf = readFileSync(abs);
+      files[rel.split(sep).join("/")] = buf.toString("base64");
+      fileCount++;
+      byteCount += buf.length;
+    } catch {
+      truncated = true;
+      dropped++;
+    }
+  };
+  if (existsSync(hostDir)) {
+    const walk = (rel: string, depth: number) => {
+      if (depth > 8) {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      const cur = rel ? join(hostDir, rel) : hostDir;
+      let entries;
+      try {
+        entries = readdirSync(cur, { withFileTypes: true });
+      } catch {
+        truncated = true;
+        dropped++;
+        return;
+      }
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.isSymbolicLink()) {
+          truncated = true;
+          dropped++;
+          continue;
+        }
+        const nextRel = rel ? join(rel, entry.name) : entry.name;
+        const abs = join(hostDir, nextRel);
+        if (entry.isDirectory()) {
+          if (entry.name === "codex-sessions" || rel.startsWith("codex-sessions")) walk(nextRel, depth + 1);
+        } else if (entry.isFile()) {
+          const keep =
+            nextRel === "calls.json" ||
+            nextRel === "init.json" ||
+            nextRel === "transcript.ndjson" ||
+            nextRel === "transcript.jsonl.zst" ||
+            (nextRel.startsWith("codex-sessions" + sep) && nextRel.endsWith(".jsonl"));
+          if (keep) addFile(join("host", nextRel), abs);
+        }
+      }
+    };
+    walk("", 0);
+  }
+  if (existsSync(siblingZst)) addFile("transcript.jsonl.zst", siblingZst);
+  return { files, truncated, dropped };
+}
+
+function hasRequiredHostLog(archive: HostEvidenceArchive | null | undefined, harness: string): boolean {
+  if (!archive || archive.truncated || !archive.files) return false;
+  const keys = Object.keys(archive.files);
+  if (harness === "codex") {
+    return keys.some((k) => k.startsWith("host/codex-sessions/") && k.endsWith(".jsonl"));
+  }
+  return (
+    Object.prototype.hasOwnProperty.call(archive.files, "host/transcript.ndjson") ||
+    Object.prototype.hasOwnProperty.call(archive.files, "host/transcript.jsonl.zst") ||
+    Object.prototype.hasOwnProperty.call(archive.files, "transcript.jsonl.zst")
+  );
+}
+
+function materializeCachedCellEvidence(cellDir: string, record: any, hostEvidence: HostEvidenceArchive | null): void {
+  const absCell = resolve(cellDir);
+  mkdirSync(absCell, { recursive: true });
+  replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
+  if (!hostEvidence?.files) return;
+  for (const [rel, b64] of Object.entries(hostEvidence.files)) {
+    const cleanRel = rel.replace(/^\/+/, "");
+    if (!cleanRel || cleanRel.includes("..")) continue;
+    const dst = resolve(absCell, cleanRel);
+    if (dst !== absCell && !dst.startsWith(absCell + sep)) continue;
+    mkdirSync(dirname(dst), { recursive: true });
+    replaceFile(dst, Buffer.from(b64, "base64"));
+  }
+}
+
+function readBoundedPrefix(absPath: string, maxBytes: number): Buffer {
+  const fd = openSync(absPath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
   const chunks: string[] = [];
+  const absRoot = resolve(workDir);
   let budget = 256 * 1024;
   let rels: string[] = [];
   if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
@@ -339,18 +503,20 @@ function readWorkspaceOutputFromDir(workDir: string, delta: any): string {
       if (typeof r === "string") rels.push(r);
     }
   } else {
-    rels = collectTextRels(workDir);
+    rels = collectTextRels(absRoot);
   }
   for (const rel of rels.sort()) {
     if (budget <= 0) break;
-    const abs = join(workDir, rel);
+    const abs = resolve(absRoot, rel);
+    if (abs !== absRoot && !abs.startsWith(absRoot + sep)) continue;
     try {
-      const st = statSync(abs);
-      if (!st.isFile() || st.size === 0) continue;
-      const buf = readFileSync(abs);
+      const st = lstatSync(abs);
+      if (st.isSymbolicLink() || !st.isFile() || st.size === 0) continue;
+      const toRead = Math.min(st.size, budget);
+      const buf = readBoundedPrefix(abs, toRead);
       if (buf.includes(0)) continue;
-      const slice = buf.subarray(0, budget).toString("utf8");
-      budget -= Buffer.byteLength(slice);
+      const slice = buf.toString("utf8");
+      budget -= buf.length;
       chunks.push(slice);
     } catch {}
   }
@@ -488,6 +654,7 @@ export interface ControlCacheContext {
   parentEnv?: Env;
   armOfferingKeys?: ReadonlyMap<string, Record<string, unknown>>;
   artifactsKeyPart?: Record<string, unknown> | null;
+  rawTasksById?: ReadonlyMap<string, Record<string, unknown>>;
 }
 
 export function buildControlCacheKeyForCell(
@@ -536,9 +703,18 @@ export function buildControlCacheKeyForCell(
     runner_pin_sha: sharedShas.runnerPinSha,
     resolver_mode: ctx.resolverMode,
   });
+  const rawTask = ctx.rawTasksById?.get(cell.task.id) ?? null;
+  const judgeRubric = rawEntry?.judge ?? null;
   const gradingKey = gradingProvenanceKey({
     judge_model: ctx.judgeModel,
-    judge_prompt_sha: sha256Hex(cell.task.id + ":" + ctx.judgeModel),
+    judge_prompt_sha: sha256Hex(
+      JSON.stringify({
+        id: cell.task.id,
+        judge_model: ctx.judgeModel,
+        judge_rubric: judgeRubric,
+        raw_task: rawTask,
+      }),
+    ),
     precheck_sha: ctx.precheckSha,
   });
   return { sessionKey, gradingKey };
@@ -553,7 +729,7 @@ function regradeArchivedControlRecord(options: {
   skill: string;
   out: string;
   parentEnv: Env;
-}): void {
+}): "pass" | "fail" | "error" {
   const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
   try {
     for (const [rel, b64] of Object.entries(options.archive.files)) {
@@ -584,15 +760,18 @@ function regradeArchivedControlRecord(options: {
       options.rec.termination = { kind: "completed" };
       options.rec.check = true;
       options.rec.outcome_state = "pass";
-    } else if (res.exitCode === 1) {
+      return "pass";
+    }
+    if (res.exitCode === 1) {
       options.rec.termination = { kind: "completed" };
       options.rec.check = false;
       options.rec.outcome_state = "fail";
-    } else {
-      options.rec.check = null;
-      options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
-      options.rec.outcome_state = "incomplete:precheck_error";
+      return "fail";
     }
+    options.rec.check = null;
+    options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
+    options.rec.outcome_state = "incomplete:precheck_error";
+    return "error";
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -600,9 +779,9 @@ function regradeArchivedControlRecord(options: {
 
 /**
  * Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read).
- * Preserves the cached precheck verdict when grading_key is unchanged; when precheck changed on a staged pack,
- * regrades using the non-truncated workspace_archive at $0 LLM spend, or falls back to a clean miss rather than
- * degrading to path: null.
+ * Preserves the cached precheck verdict when grading_key is unchanged; when precheck or grader-visible task fields
+ * changed on a staged pack, regrades using the non-truncated workspace_archive at $0 LLM spend, failing closed
+ * to a clean cache miss on truncated archives, missing host evidence (when required), or exit-2 precheck errors.
  */
 export function hydrateControlCacheReuse(options: {
   ctx: ControlCacheContext;
@@ -615,6 +794,8 @@ export function hydrateControlCacheReuse(options: {
   stagedPack?: StagedPublicEvalPack | null;
   out?: string;
   parentEnv?: Env;
+  harness?: string;
+  requireHostEvidence?: boolean;
 }): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean; regraded: number } {
   const reuse = new Map(options.existingReuse);
   if (!options.ctx.mode.read) {
@@ -626,11 +807,12 @@ export function hydrateControlCacheReuse(options: {
     sharedFilesSha: computeSharedInputsSha(repoDir),
     runnerPinSha: sha256Hex(PIN.commit + ":" + PIN.tree),
   };
-  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t]));
+  const rawTaskById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+  const effectiveCtx = options.ctx;
   let hits = 0;
   let misses = 0;
   let regraded = 0;
-  for (const [armName, kind] of Object.entries(options.ctx.names)) {
+  for (const [armName, kind] of Object.entries(effectiveCtx.names)) {
     if (!CONTROL_ARM_KINDS.has(kind)) continue;
     for (const model of options.models) {
       for (const task of options.tasks) {
@@ -638,18 +820,26 @@ export function hydrateControlCacheReuse(options: {
           const cell = { model, arm: armName, task: task.id, round: 1 as const, trial };
           const id = options.cellIdOf(cell);
           if (reuse.has(id)) continue;
-          const { sessionKey, gradingKey } = buildControlCacheKeyForCell(options.ctx, { model, arm: armName, task, round: 1, trial }, sharedShas);
+          const { sessionKey, gradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round: 1, trial }, sharedShas);
           const read = readControlCache<{
             record: any;
             delta: any;
             judge_key: string | null;
             upstream_key?: unknown;
             workspace_archive?: WorkspaceArchive | null;
-          }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
+            host_evidence?: HostEvidenceArchive | null;
+          }>(effectiveCtx.cacheDir, sessionKey, effectiveCtx.mode);
           if (read.status === "hit" && read.entry?.payload?.record) {
             const currentUpstreamKey = options.keyForCell(model, armName, task);
             const storedUpstreamKey = read.entry.payload.upstream_key;
-            if (storedUpstreamKey !== undefined && storedUpstreamKey !== null && JSON.stringify(storedUpstreamKey) !== JSON.stringify(currentUpstreamKey)) {
+            if (
+              (options.requireHostEvidence && (storedUpstreamKey === undefined || storedUpstreamKey === null)) ||
+              (storedUpstreamKey !== undefined && storedUpstreamKey !== null && JSON.stringify(storedUpstreamKey) !== JSON.stringify(currentUpstreamKey))
+            ) {
+              misses++;
+              continue;
+            }
+            if (options.requireHostEvidence && !hasRequiredHostLog(read.entry.payload.host_evidence, options.harness ?? "claude")) {
               misses++;
               continue;
             }
@@ -661,17 +851,32 @@ export function hydrateControlCacheReuse(options: {
                 misses++;
                 continue;
               }
-              regradeArchivedControlRecord({
+              const verdict = regradeArchivedControlRecord({
                 rec: clonedRecord,
                 delta: read.entry.payload.delta ?? null,
                 archive,
-                rawTask: rawTask as unknown as Record<string, unknown>,
+                rawTask,
                 stagedPack: options.stagedPack,
-                skill: options.ctx.skill,
+                skill: effectiveCtx.skill,
                 out: options.out ?? tmpdir(),
                 parentEnv: options.parentEnv ?? process.env,
               });
+              if (verdict === "error") {
+                misses++;
+                continue;
+              }
               regraded++;
+            }
+            if (options.out) {
+              const cellDir = join(
+                options.out,
+                "runs",
+                String(model).replaceAll("/", "_"),
+                String(armName),
+                String(task.id),
+                "r1-t" + trial,
+              );
+              materializeCachedCellEvidence(cellDir, clonedRecord, read.entry.payload.host_evidence ?? null);
             }
             hits++;
             reuse.set(id, {
@@ -725,7 +930,27 @@ export function persistControlCacheEntries(options: {
     const cellDir = options.out
       ? join(options.out, "runs", String(cell.model).replaceAll("/", "_"), String(cell.arm), String(cell.task), "r" + (cell.round ?? 1) + "-t" + (cell.trial ?? 0))
       : null;
-    const workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
+    let workspaceArchive = cellDir ? (options.archivedControlWorkspaces?.get(cellDir) ?? null) : null;
+    if (!workspaceArchive && cellDir && existsSync(join(cellDir, "grade"))) {
+      workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null);
+    }
+    let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
+    // Carry forward existing workspace_archive / host_evidence when re-judging or resuming so a
+    // judge/resume write never wipes the archived workspace or harness logs needed for $0 replay.
+    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence)) {
+      const existing = readControlCache<{
+        workspace_archive?: WorkspaceArchive | null;
+        host_evidence?: HostEvidenceArchive | null;
+      }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
+      if (existing.status === "hit" && existing.entry?.payload) {
+        if (!workspaceArchive && existing.entry.payload.workspace_archive) {
+          workspaceArchive = existing.entry.payload.workspace_archive;
+        }
+        if (!hostEvidence && existing.entry.payload.host_evidence) {
+          hostEvidence = existing.entry.payload.host_evidence;
+        }
+      }
+    }
     const written = writeControlCache(
       options.ctx.cacheDir,
       {
@@ -737,6 +962,7 @@ export function persistControlCacheEntries(options: {
           judge_key: entry.judge_key ?? null,
           upstream_key: entry.key ?? null,
           ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
+          ...(hostEvidence ? { host_evidence: hostEvidence } : {}),
         },
       },
       options.ctx.mode,
@@ -854,7 +1080,7 @@ export function wrapRigForEarlyStop(
               } catch {}
             }
             if (options.controlArms?.has(meta.arm) && cellDir && gradeDir && basename(gradeDir) === "grade") {
-              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir));
+              archivedControlWorkspaces.set(cellDir, archiveWorkspaceDir(gradeDir, delta));
             }
             const wsOutput = gradeDir && existsSync(gradeDir) ? readWorkspaceOutputFromDir(gradeDir, delta) : "";
             const reply = cellDir ? (capturedReplies.get(cellDir) ?? "") : "";
@@ -986,6 +1212,21 @@ export function finalizeEarlyStopRecords(options: {
       if (skippedSet.has(k)) {
         rec.outcome_state = "skipped_math";
         rec.cost_micros = 0;
+        const cellDir = join(
+          options.out,
+          "runs",
+          String(rec.model).replaceAll("/", "_"),
+          String(rec.arm),
+          String(rec.task_id),
+          "r" + (rec.round ?? 1) + "-t" + (rec.trial ?? 0),
+        );
+        const trialPath = join(cellDir, "trial.json");
+        if (existsSync(trialPath)) {
+          try {
+            const existing = JSON.parse(readFileSync(trialPath, "utf8")) as Record<string, unknown>;
+            replaceFile(trialPath, JSON.stringify({ ...existing, record: rec }, null, 2) + "\n");
+          } catch {}
+        }
       }
     }
     if (options.countStopSubcodes) {
@@ -1159,153 +1400,173 @@ export async function runManagedRealHost(options: {
     return 2;
   }
 
-  const controlArms = new Set<string>(
-    Object.entries(options.names)
-      .filter(([, kind]) => CONTROL_ARM_KINDS.has(kind))
-      .map(([armName]) => armName),
-  );
-  const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
-  const { rig, skippedCells, archivedControlWorkspaces } = wrapRigForEarlyStop(rigWithDriver, {
-    out,
-    plannedTrials: call.trials,
-    fullK: options.fullK,
-    stagedPack: options.stagedPack,
-    skill: options.skill,
-    parentEnv: env,
-    controlArms,
-  });
-
-  const record = {
-    schema_version: 1,
-    run_id: runId,
-    verdict_id: verdictId,
-    started_at: new Date(started).toISOString(),
-    committed_before: committedBefore,
-    ...(heldBefore ? { held_before: heldBefore } : {}),
-    repair: resume?.repair ?? null,
-    recovery: rig.recovery,
-  };
-  mkdirSync(out, { recursive: true });
-  writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
-
-  const pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
-  const tasksDir = dirname(resolve(call.tasks));
-  const keyBase = {
-    image_digest: rig.imageDigest,
-    recipe: recipeHash(),
-    host_version: pins[call.host] ?? null,
-    adapter_sha256: adapterSha256(call.host),
-    isolation: call.isolation,
-    verifier: verifierSha256(),
-  };
-  const artifacts = {
-    maxToolOutputBytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
-    ...(call.artifactMaxBytes != null ? { artifactMaxBytes: call.artifactMaxBytes } : {}),
-  };
-  const resolvedArtifactBounds = resolveArtifactBounds(artifacts);
-  const artifactsKeyPart =
-    resolvedArtifactBounds.maxToolOutputBytes !== DEFAULT_MAX_TOOL_OUTPUT_BYTES ||
-    resolvedArtifactBounds.artifactMaxBytes !== DEFAULT_ARTIFACT_MAX_BYTES ||
-    resolvedArtifactBounds.zstdLevel !== DEFAULT_ZSTD_LEVEL ||
-    resolvedArtifactBounds.compress !== true ||
-    resolvedArtifactBounds.previewBytes !== 0
-      ? {
-          max_tool_output_bytes: resolvedArtifactBounds.maxToolOutputBytes,
-          artifact_max_bytes: resolvedArtifactBounds.artifactMaxBytes,
-          zstd_level: resolvedArtifactBounds.zstdLevel,
-          compress: resolvedArtifactBounds.compress,
-          preview_bytes: resolvedArtifactBounds.previewBytes,
-        }
-      : undefined;
-  const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
-  const offeringKeyByArm = new Map<string, Record<string, unknown>>();
-  if (offering) {
-    for (const [armName, cfg] of Object.entries(offering)) {
-      const loaded = loadLocalSkillIndex(cfg.index, cfg.forbiddenSlugs, cfg.arm);
-      offeringKeyByArm.set(armName, {
-        mode: cfg.mode,
-        arm: cfg.arm,
-        target_skill: cfg.targetSkill,
-        inject_prompt: true,
-        top_k: DEFAULT_OFFERING_TOP_K,
-        timeout_ms: DEFAULT_OFFERING_TIMEOUT_MS,
-        strict_embeddings: false,
-        forbidden_slugs: cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort(),
-        index_sha256: serializeLocalSkillIndex(loaded).sha256,
-        resolver_id: null,
-        embed_id: null,
-        allowed_index_arms: [],
-        sandbox_telemetry_rel_path: null,
-      });
-    }
-  }
-  const precheckSha = options.stagedPack && existsSync(options.stagedPack.precheckPath) ? sha256Hex(readFileSync(options.stagedPack.precheckPath)) : null;
-  const existingReuse = resume ? readJournal(out) : new Map();
-  const sidecarPath = report.contract!.ext?.path ?? null;
-  const sidecarRel = sidecarPath ? relative(tasksDir, resolve(sidecarPath)).split(sep).join("/") : null;
-  const fixtureTree = dirTreeSha256(
-    tasksDir,
-    new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
-  );
-  const entries = report.contract!.ext?.sidecar?.tasks ?? {};
-
-  const cacheCtx: ControlCacheContext = {
-    cacheDir: controlCacheDir(env),
-    mode: options.controlCache,
-    names: options.names,
-    builds: options.builds,
-    skill: options.skill,
-    policySha: call.policy.sha256,
-    usersimModel: call.usersimModel,
-    harnessVersion: call.host + "@" + (pins[call.host] ?? "unpinned"),
-    resolverMode: resolvedMode.mode,
-    outputCaps,
-    judgeModel: call.judgeModel,
-    precheckSha,
-    fixtureTreeSha: fixtureTree,
-    timeoutS: call.timeoutS,
-    entries,
-    parentEnv: process.env,
-    armOfferingKeys: offeringKeyByArm,
-    artifactsKeyPart: artifactsKeyPart ?? null,
-  };
-  const hydrated = hydrateControlCacheReuse({
-    ctx: cacheCtx,
-    models: call.models,
-    tasks: report.tasks,
-    trials: call.trials,
-    existingReuse,
-    cellIdOf: cellId,
-    stagedPack: options.stagedPack,
-    out,
-    parentEnv: env,
-    keyForCell: (model, armName, task) => {
-      const entry = entries[task.id];
-      const { judge: _r, ...agentEntry } = entry ?? {};
-      const caps = outputCaps[model];
-      const hasCaps = caps && (caps.max_output_tokens !== null || caps.session_output_cap !== null);
-      const armOfferingKey = offeringKeyByArm.get(armName);
-      return sessionKey({
-        ...keyBase,
-        arm_tree: armTree(rig, armName, model),
-        task,
-        sidecar_entry: entry ? agentEntry : null,
-        fixture_tree: fixtureTree,
-        model,
-        timeout_s: call.timeoutS,
-        env_values: envValuesHash(entry?.env ?? [], process.env),
-        policy: call.policy.sha256,
-        ...(hasCaps ? { output_caps: caps } : {}),
-        ...(resolvedMode.mode !== DEFAULT_RESOLVER_MODE ? { resolver_mode: resolvedMode.mode } : {}),
-        ...(armOfferingKey ? { offering: armOfferingKey } : {}),
-        ...(artifactsKeyPart ? { artifacts: artifactsKeyPart } : {}),
-      });
-    },
-  });
-
   let run: any;
   let spend: any;
+  let rig: any;
+  let record: any;
+  let pins: Record<string, string | null>;
+  let skippedCells: SkippedCellKey[] = [];
+  let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
+  let cacheCtx!: ControlCacheContext;
+  let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
+
+  // Cover every setup/hydration/execution step after makeRig acquisition so Docker proxy/network
+  // resources and budget leases are always closed on any exception.
   try {
+    const controlArms = new Set<string>(
+      Object.entries(options.names)
+        .filter(([, kind]) => CONTROL_ARM_KINDS.has(kind))
+        .map(([armName]) => armName),
+    );
+    const rigWithDriver = baseRig.driver ? baseRig : { ...baseRig, driver: (o: any) => hostDriver(o) };
+    const wrapped = wrapRigForEarlyStop(rigWithDriver, {
+      out,
+      plannedTrials: call.trials,
+      fullK: options.fullK,
+      stagedPack: options.stagedPack,
+      skill: options.skill,
+      parentEnv: env,
+      controlArms,
+    });
+    rig = wrapped.rig;
+    skippedCells = wrapped.skippedCells;
+    archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
+
+    record = {
+      schema_version: 1,
+      run_id: runId,
+      verdict_id: verdictId,
+      started_at: new Date(started).toISOString(),
+      committed_before: committedBefore,
+      ...(heldBefore ? { held_before: heldBefore } : {}),
+      repair: resume?.repair ?? null,
+      recovery: rig.recovery,
+    };
+    mkdirSync(out, { recursive: true });
+    writeFileSync(runFile, JSON.stringify(record, null, 2) + "\n");
+
+    pins = JSON.parse(readFileSync(join(REPO_ROOT, "docker", "host-cli.json"), "utf8")) as Record<string, string | null>;
+    const tasksDir = dirname(resolve(call.tasks));
+    const keyBase = {
+      image_digest: rig.imageDigest,
+      recipe: recipeHash(),
+      host_version: pins[call.host] ?? null,
+      adapter_sha256: adapterSha256(call.host),
+      isolation: call.isolation,
+      verifier: verifierSha256(),
+    };
+    const artifacts = {
+      maxToolOutputBytes: call.maxToolOutputBytes ?? DEFAULT_MAX_TOOL_OUTPUT_BYTES,
+      ...(call.artifactMaxBytes != null ? { artifactMaxBytes: call.artifactMaxBytes } : {}),
+    };
+    const resolvedArtifactBounds = resolveArtifactBounds(artifacts);
+    const artifactsKeyPart =
+      resolvedArtifactBounds.maxToolOutputBytes !== DEFAULT_MAX_TOOL_OUTPUT_BYTES ||
+      resolvedArtifactBounds.artifactMaxBytes !== DEFAULT_ARTIFACT_MAX_BYTES ||
+      resolvedArtifactBounds.zstdLevel !== DEFAULT_ZSTD_LEVEL ||
+      resolvedArtifactBounds.compress !== true ||
+      resolvedArtifactBounds.previewBytes !== 0
+        ? {
+            max_tool_output_bytes: resolvedArtifactBounds.maxToolOutputBytes,
+            artifact_max_bytes: resolvedArtifactBounds.artifactMaxBytes,
+            zstd_level: resolvedArtifactBounds.zstdLevel,
+            compress: resolvedArtifactBounds.compress,
+            preview_bytes: resolvedArtifactBounds.previewBytes,
+          }
+        : undefined;
+    const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
+    const offeringKeyByArm = new Map<string, Record<string, unknown>>();
+    if (offering) {
+      for (const [armName, cfg] of Object.entries(offering)) {
+        const loaded = loadLocalSkillIndex(cfg.index, cfg.forbiddenSlugs, cfg.arm);
+        offeringKeyByArm.set(armName, {
+          mode: cfg.mode,
+          arm: cfg.arm,
+          target_skill: cfg.targetSkill,
+          inject_prompt: true,
+          top_k: DEFAULT_OFFERING_TOP_K,
+          timeout_ms: DEFAULT_OFFERING_TIMEOUT_MS,
+          strict_embeddings: false,
+          forbidden_slugs: cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort(),
+          index_sha256: serializeLocalSkillIndex(loaded).sha256,
+          resolver_id: null,
+          embed_id: null,
+          allowed_index_arms: [],
+          sandbox_telemetry_rel_path: null,
+        });
+      }
+    }
+    const precheckSha =
+      options.stagedPack && existsSync(options.stagedPack.precheckPath)
+        ? dirTreeSha256(dirname(options.stagedPack.precheckPath), new Set())
+        : null;
+    const existingReuse = resume ? readJournal(out) : new Map();
+    const sidecarPath = report.contract!.ext?.path ?? null;
+    const sidecarRel = sidecarPath ? relative(tasksDir, resolve(sidecarPath)).split(sep).join("/") : null;
+    const fixtureTree = dirTreeSha256(
+      tasksDir,
+      new Set(["tasks.lock.json", "tasks.ext.json", ...(sidecarRel && !/^\.\.(\/|$)/.test(sidecarRel) ? [sidecarRel] : [])]),
+    );
+    const entries = report.contract!.ext?.sidecar?.tasks ?? {};
+    const rawTasksById = new Map((options.stagedPack?.rawTasks ?? []).map((t) => [t.id, t as unknown as Record<string, unknown>]));
+
+    cacheCtx = {
+      cacheDir: controlCacheDir(env),
+      mode: options.controlCache,
+      names: options.names,
+      builds: options.builds,
+      skill: options.skill,
+      policySha: call.policy.sha256,
+      usersimModel: call.usersimModel,
+      harnessVersion: call.host + "@" + (pins[call.host] ?? "unpinned"),
+      resolverMode: resolvedMode.mode,
+      outputCaps,
+      judgeModel: call.judgeModel,
+      precheckSha,
+      fixtureTreeSha: fixtureTree,
+      timeoutS: call.timeoutS,
+      entries,
+      parentEnv: process.env,
+      armOfferingKeys: offeringKeyByArm,
+      artifactsKeyPart: artifactsKeyPart ?? null,
+      rawTasksById,
+    };
+    hydrated = hydrateControlCacheReuse({
+      ctx: cacheCtx,
+      models: call.models,
+      tasks: report.tasks,
+      trials: call.trials,
+      existingReuse,
+      cellIdOf: cellId,
+      stagedPack: options.stagedPack,
+      out,
+      parentEnv: env,
+      harness: call.host,
+      requireHostEvidence: true,
+      keyForCell: (model, armName, task) => {
+        const entry = entries[task.id];
+        const { judge: _r, ...agentEntry } = entry ?? {};
+        const caps = outputCaps[model];
+        const hasCaps = caps && (caps.max_output_tokens !== null || caps.session_output_cap !== null);
+        const armOfferingKey = offeringKeyByArm.get(armName);
+        return sessionKey({
+          ...keyBase,
+          arm_tree: armTree(rig, armName, model),
+          task,
+          sidecar_entry: entry ? agentEntry : null,
+          fixture_tree: fixtureTree,
+          model,
+          timeout_s: call.timeoutS,
+          env_values: envValuesHash(entry?.env ?? [], process.env),
+          policy: call.policy.sha256,
+          ...(hasCaps ? { output_caps: caps } : {}),
+          ...(resolvedMode.mode !== DEFAULT_RESOLVER_MODE ? { resolver_mode: resolvedMode.mode } : {}),
+          ...(armOfferingKey ? { offering: armOfferingKey } : {}),
+          ...(artifactsKeyPart ? { artifacts: artifactsKeyPart } : {}),
+        });
+      },
+    });
+
     run = await runOnHost(
       {
         host: call.host,

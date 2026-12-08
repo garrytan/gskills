@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { main } from "../../runner/src/cli.ts";
-import { checkSkillEvals, initSkillEvals, isLockedUpstreamSkill, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
+import { checkSkillEvals, initSkillEvals, isLockedUpstreamSkill, listSkillsWithCoLocatedEvals, loadPublicEvalPack, stagePublicEvalPack } from "../../runner/src/co-located.ts";
 import { applyPublicPrecheckGrading } from "../../runner/src/host-exec.ts";
-import { precheckEnv, runPrecheck } from "../../runner/src/precheck.ts";
+import { precheckEnv, runPrecheck, runPrecheckSync } from "../../runner/src/precheck.ts";
 import { REPO } from "../../runner/src/runner.ts";
 import { run as runHygieneRule } from "../../tools/check/rules/eval-and-research-hygiene.mjs";
 
@@ -254,6 +254,173 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       expect(errRec.outcome_state).toBe("incomplete:precheck_error");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("init refuses overwriting partial eval files without --force, check rejects symlinked SKILL.md & always-failing precheck, and check --all catches missing manifests", async () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      const evalsDir = join(root, "skills", "qr-code", "evals");
+      mkdirSync(evalsDir, { recursive: true });
+      writeFileSync(join(evalsDir, "precheck.mjs"), "// custom precheck\n");
+
+      // init must refuse to clobber existing precheck.mjs even when manifest.json does not exist yet.
+      const refused = initSkillEvals("qr-code", { root });
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) expect(refused.code).toBe("E_EVAL_EXISTS");
+      expect(readFileSync(join(evalsDir, "precheck.mjs"), "utf8")).toBe("// custom precheck\n");
+
+      // listSkillsWithCoLocatedEvals surfaces broken evals/ dirs missing manifest.json so check --all fails closed.
+      expect(listSkillsWithCoLocatedEvals(root)).toContain("qr-code");
+      const allExit = await main(["check", "--all", "--root", root], { PATH: process.env.PATH });
+      expect(allExit).toBe(2);
+
+      // Force-init, then verify always-failing precheck is rejected even when a task omits positive.
+      const forced = initSkillEvals("qr-code", { root, force: true });
+      expect(forced.ok).toBe(true);
+      const taskPath = join(evalsDir, "tasks", "t01-smoke.json");
+      const taskDoc = JSON.parse(readFileSync(taskPath, "utf8"));
+      delete taskDoc.positive;
+      writeFileSync(taskPath, JSON.stringify(taskDoc, null, 2) + "\n");
+      writeFileSync(
+        join(evalsDir, "precheck.mjs"),
+        [
+          'if (process.argv[2] === "static") {',
+          '  const fs = await import("node:fs");',
+          '  const txt = fs.readFileSync(process.argv[3] + "/SKILL.md", "utf8");',
+          '  const ok = txt.startsWith("---");',
+          '  console.log(JSON.stringify({ ok }));',
+          '  process.exit(ok ? 0 : 1);',
+          '}',
+          'console.log(JSON.stringify({ ok: false, message: "always fail" }));',
+          'process.exit(1);',
+        ].join("\n") + "\n",
+      );
+      const alwaysFail = await checkSkillEvals("qr-code", { root });
+      expect(alwaysFail.ok).toBe(false);
+      expect(alwaysFail.findings.some((f) => f.code === "E_SELFTEST_VACUOUS")).toBe(true);
+
+      // Symlinked SKILL.md outside the skill dir must never be overwritten by check's static selftest.
+      const externalSkill = join(root, "outside-skill.md");
+      const originalBody = readFileSync(join(root, "skills", "qr-code", "SKILL.md"), "utf8");
+      writeFileSync(externalSkill, originalBody);
+      rmSync(join(root, "skills", "qr-code", "SKILL.md"));
+      symlinkSync(externalSkill, join(root, "skills", "qr-code", "SKILL.md"));
+      initSkillEvals("qr-code", { root, force: true });
+      await checkSkillEvals("qr-code", { root });
+      expect(readFileSync(externalSkill, "utf8")).toBe(originalBody);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("loadPublicEvalPack rejects traversal, symlinks, malformed task JSON, and safety mismatches; staging isolates sibling grader helpers outside tasksDir", () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      initSkillEvals("qr-code", { root });
+      const evalsDir = join(root, "skills", "qr-code", "evals");
+      const manifestPath = join(evalsDir, "manifest.json");
+      const baseManifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+
+      // Traversal in ref.file fails closed.
+      writeFileSync(manifestPath, JSON.stringify({ ...baseManifest, tasks: [{ id: "t01-smoke", file: "../outside.json" }] }, null, 2));
+      const trav = loadPublicEvalPack("qr-code", { root });
+      expect(trav.ok).toBe(false);
+      if (!trav.ok) expect(trav.code).toBe("E_EVAL_TASK_INVALID");
+
+      // Symlinked task file fails closed.
+      const outsideTask = join(root, "real-task.json");
+      writeFileSync(outsideTask, JSON.stringify({ id: "t01-smoke", prompt: "test" }));
+      rmSync(join(evalsDir, "tasks", "t01-smoke.json"));
+      symlinkSync(outsideTask, join(evalsDir, "tasks", "t01-smoke.json"));
+      writeFileSync(manifestPath, JSON.stringify(baseManifest, null, 2));
+      const sym = loadPublicEvalPack("qr-code", { root });
+      expect(sym.ok).toBe(false);
+      if (!sym.ok) expect(sym.code).toBe("E_EVAL_HYGIENE");
+
+      // Manifest/task safety disagreement fails closed.
+      rmSync(join(evalsDir, "tasks", "t01-smoke.json"));
+      writeFileSync(join(evalsDir, "tasks", "t01-smoke.json"), JSON.stringify({ id: "t01-smoke", prompt: "test", safety: false }));
+      writeFileSync(manifestPath, JSON.stringify({ ...baseManifest, tasks: [{ id: "t01-smoke", file: "tasks/t01-smoke.json", safety: true }] }, null, 2));
+      const mismatch = loadPublicEvalPack("qr-code", { root });
+      expect(mismatch.ok).toBe(false);
+      if (!mismatch.ok) expect(mismatch.code).toBe("E_EVAL_TASK_INVALID");
+
+      // Valid pack with sibling helper module stages precheck + helper outside tasksDir and preserves manifest safety: true.
+      writeFileSync(join(evalsDir, "tasks", "t01-smoke.json"), JSON.stringify({ id: "t01-smoke", prompt: "test" }));
+      writeFileSync(join(evalsDir, "helper.mjs"), "export const HELPER_TAG = 'ok-helper';\n");
+      writeFileSync(
+        join(evalsDir, "precheck.mjs"),
+        'import { HELPER_TAG } from "./helper.mjs";\nconsole.log(JSON.stringify({ ok: HELPER_TAG === "ok-helper" }));\nprocess.exit(0);\n',
+      );
+      const okPack = loadPublicEvalPack("qr-code", { root });
+      expect(okPack.ok).toBe(true);
+      if (!okPack.ok) return;
+      expect(okPack.tasks[0]!.safety).toBe(true);
+
+      const stagedDir = join(root, "staged");
+      const staged = stagePublicEvalPack(okPack, stagedDir);
+      expect(staged.tasks[0]!.safety).toBe(true);
+      // Grader files live in <stagedDir>-grader, NOT inside tasksDir, so editing precheck.mjs does not bust fixture hashes.
+      expect(existsSync(join(stagedDir, "precheck.mjs"))).toBe(false);
+      expect(dirname(staged.precheckPath)).not.toBe(stagedDir);
+      expect(existsSync(join(dirname(staged.precheckPath), "helper.mjs"))).toBe(true);
+
+      const gradeRes = runPrecheckSync({
+        precheckPath: staged.precheckPath,
+        skill: "qr-code",
+        mode: "grade",
+        gradeInput: { id: "t01-smoke", path: null, output: "hi" },
+        parentEnv: process.env,
+      });
+      expect(gradeRes.ok).toBe(true);
+      expect(gradeRes.exitCode).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("runPrecheckSync terminates the entire process group (including spawned grandchildren) on timeout", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-sync-pgkill-"));
+    try {
+      const pidFile = join(dir, "grandchild.pid");
+      const script = join(dir, "precheck.mjs");
+      writeFileSync(
+        script,
+        [
+          'import { spawn } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+          'writeFileSync(' + JSON.stringify(pidFile) + ', String(child.pid));',
+          'setInterval(() => {}, 1000);',
+        ].join("\n") + "\n",
+      );
+      const res = runPrecheckSync({
+        precheckPath: script,
+        skill: "qr-code",
+        mode: "grade",
+        gradeInput: { id: "t-hang", path: null, output: "" },
+        timeoutMs: 600,
+        traceDir: join(dir, "traces"),
+        parentEnv: process.env,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.exitCode).toBe(2);
+      expect(res.record.timed_out).toBe(true);
+      expect(res.record.outcome_state).toBe("incomplete:precheck_error");
+      expect(existsSync(pidFile)).toBe(true);
+      {
+        const gpid = Number(readFileSync(pidFile, "utf8").trim());
+        await new Promise((r) => setTimeout(r, 150));
+        let alive = true;
+        try {
+          process.kill(gpid, 0);
+        } catch {
+          alive = false;
+        }
+        expect(alive).toBe(false);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

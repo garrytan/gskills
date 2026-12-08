@@ -405,13 +405,19 @@ export function initSkillEvals(
     };
   }
   const evalsDir = join(skillDir, "evals");
-  const manifestPath = join(evalsDir, "manifest.json");
-  if (existsSync(manifestPath) && !options.force) {
+  const plannedFiles = [
+    join(evalsDir, "manifest.json"),
+    join(evalsDir, "precheck.mjs"),
+    join(evalsDir, "tasks", "t01-smoke.json"),
+    join(evalsDir, "fixtures", "sample.txt"),
+  ];
+  const existingFiles = plannedFiles.filter((f) => existsSync(f));
+  if (existingFiles.length > 0 && !options.force) {
     return {
       ok: false,
       code: "E_EVAL_EXISTS",
       exitCode: 1,
-      message: manifestPath + " already exists",
+      message: "refusing to overwrite existing eval file(s) without --force: " + existingFiles.join(", "),
       fix: "Inspect the existing evals/ suite or rerun with --force to overwrite scaffolded files.",
     };
   }
@@ -707,9 +713,18 @@ export async function checkSkillEvals(
           findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: absTask + " must be a JSON object with non-empty id and prompt" });
           continue;
         }
+        if (typeof ref.safety === "boolean" && typeof task.safety === "boolean" && ref.safety !== task.safety) {
+          findings.push({
+            code: "E_EVAL_TASK_INVALID",
+            stage: "tasks",
+            message: absTask + " disagrees with manifest safety flag (manifest=" + String(ref.safety) + ", task=" + String(task.safety) + ")",
+            fix: "Align the safety boolean between evals/manifest.json and " + relFile + ".",
+          });
+        }
+        const mergedTask: CoLocatedTask = { ...task, ...(ref.safety || task.safety ? { safety: true } : {}) };
         if (Array.isArray(task.edges)) for (const edge of task.edges) if (typeof edge === "string") coveredEdges.add(edge);
         if (Array.isArray(ref.edges)) for (const edge of ref.edges) if (typeof edge === "string") coveredEdges.add(edge);
-        loadedTasks.push(task);
+        loadedTasks.push(mergedTask);
       } catch (err) {
         findings.push({ code: "E_EVAL_TASK_INVALID", stage: "tasks", message: absTask + " is not valid JSON: " + String((err as Error)?.message ?? err) });
       }
@@ -795,14 +810,28 @@ export async function checkSkillEvals(
 
   // Keyless planted-bug selftest (only run if precheck.mjs exists and didn't crash on static)
   if (existsSync(precheckPath) && !hadCrash) {
-    const scratch = mkdtempSync(join(tmpdir(), "gskills-selftest-"));
-    try {
-      const brokenDir = join(scratch, slug);
-      cpSync(skillDir, brokenDir, {
-        recursive: true,
-        filter: (src) => !src.endsWith(sep + "evals") && !src.includes(sep + "evals" + sep),
+    const srcSkillStat = lstatSync(join(skillDir, "SKILL.md"), { throwIfNoEntry: false });
+    if (srcSkillStat?.isSymbolicLink()) {
+      findings.push({
+        code: "E_EVAL_HYGIENE",
+        stage: "selftest:static",
+        message: join(skillDir, "SKILL.md") + " is a symlink; refusing to run selftest against symlinked skill sources",
+        fix: "Replace symlinked SKILL.md with a regular file.",
       });
-      writeFileSync(join(brokenDir, "SKILL.md"), "corrupted skill without frontmatter\n");
+    } else {
+      const scratch = mkdtempSync(join(tmpdir(), "gskills-selftest-"));
+      try {
+        const brokenDir = join(scratch, slug);
+        cpSync(skillDir, brokenDir, {
+          recursive: true,
+          filter: (src) => {
+            if (src.endsWith(sep + "evals") || src.includes(sep + "evals" + sep)) return false;
+            return !lstatSync(src, { throwIfNoEntry: false })?.isSymbolicLink();
+          },
+        });
+        const brokenSkillMd = join(brokenDir, "SKILL.md");
+        rmSync(brokenSkillMd, { force: true });
+        writeFileSync(brokenSkillMd, "corrupted skill without frontmatter\n");
       const mutantStatic = await runPrecheck({
         precheckPath,
         skill: slug,
@@ -834,8 +863,9 @@ export async function checkSkillEvals(
         selftest.static_mutant_caught = true;
         passed.push("selftest static: planted broken SKILL.md mutant rejected (exit 1)");
       }
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
+      } finally {
+        rmSync(scratch, { recursive: true, force: true });
+      }
     }
 
     for (const task of loadedTasks) {
@@ -905,6 +935,13 @@ export async function checkSkillEvals(
             trace_path: posGrade.record.trace_path,
           });
         }
+      } else {
+        findings.push({
+          code: "E_SELFTEST_VACUOUS",
+          stage: "selftest:positive:" + task.id,
+          message: "task " + task.id + " omits a positive control (positive.output), so an always-fail precheck.mjs cannot be caught",
+          fix: "Add a positive: { description, output } control to task " + task.id + " that precheck.mjs grade passes with exit 0.",
+        });
       }
     }
     if (selftest.grade_mutants_checked > 0 && selftest.grade_mutants_caught === selftest.grade_mutants_checked) {
@@ -927,19 +964,43 @@ export async function checkSkillEvals(
   };
 }
 
-/** Lists every skill under skills/ that currently has a co-located evals/manifest.json. */
+/** Lists every skill under skills/ that currently has an evals/ directory (including broken suites missing manifest.json). */
 export function listSkillsWithCoLocatedEvals(root = REPO): string[] {
   const skillsRoot = join(resolve(root), "skills");
   if (!existsSync(skillsRoot)) return [];
   return readdirSync(skillsRoot, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && e.name !== "conventions" && existsSync(join(skillsRoot, e.name, "evals", "manifest.json")))
+    .filter((e) => {
+      if (!e.isDirectory() || e.name === "conventions") return false;
+      const st = lstatSync(join(skillsRoot, e.name, "evals"), { throwIfNoEntry: false });
+      return Boolean(st && st.isDirectory() && !st.isSymbolicLink());
+    })
     .map((e) => e.name)
     .sort();
 }
 
+function isContainedNonSymlink(rootDir: string, targetPath: string): { ok: true; abs: string } | { ok: false; reason: string } {
+  const absRoot = resolve(rootDir);
+  const absTarget = resolve(targetPath);
+  if (absTarget !== absRoot && !absTarget.startsWith(absRoot + sep)) {
+    return { ok: false, reason: "path escapes " + absRoot + ": " + targetPath };
+  }
+  const relParts = relative(absRoot, absTarget).split(sep).filter(Boolean);
+  let cur = absRoot;
+  const rootSt = lstatSync(cur, { throwIfNoEntry: false });
+  if (!rootSt || rootSt.isSymbolicLink()) return { ok: false, reason: "symlinked evals root " + absRoot };
+  for (const part of relParts) {
+    cur = join(cur, part);
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (!st) return { ok: false, reason: "missing path " + cur };
+    if (st.isSymbolicLink()) return { ok: false, reason: "symlink forbidden inside evals/: " + cur };
+  }
+  return { ok: true, abs: absTarget };
+}
+
 /**
  * Loads a public co-located skills/<slug>/evals/ pack for public-lane runs.
- * Fails closed with E_EVAL_MANIFEST_MISSING if missing (never falls back to cases/<slug>/).
+ * Fails closed with E_EVAL_MANIFEST_MISSING if missing (never falls back to cases/<slug>/),
+ * enforces strict containment and non-symlink hygiene, and validates safety agreement.
  */
 export function loadPublicEvalPack(
   slug: string,
@@ -958,6 +1019,29 @@ export function loadPublicEvalPack(
       message: "no co-located eval manifest at " + manifestPath + "; public lane never falls back to cases/",
       fix: "Scaffold one with ./runner/bin/gskills-eval init --skill " + slug + " or pass --tasks <path> explicitly.",
     };
+  }
+  const manifestSafe = isContainedNonSymlink(evalsDir, manifestPath);
+  if (!manifestSafe.ok) {
+    return {
+      ok: false,
+      code: "E_EVAL_HYGIENE",
+      exitCode: 2,
+      message: manifestSafe.reason,
+      fix: "Replace symlinks inside skills/" + slug + "/evals/ with regular files.",
+    };
+  }
+  const precheckPath = join(evalsDir, "precheck.mjs");
+  if (existsSync(precheckPath)) {
+    const preSafe = isContainedNonSymlink(evalsDir, precheckPath);
+    if (!preSafe.ok) {
+      return {
+        ok: false,
+        code: "E_EVAL_HYGIENE",
+        exitCode: 2,
+        message: preSafe.reason,
+        fix: "Replace symlinked evals/precheck.mjs with a regular file.",
+      };
+    }
   }
   let manifest: CoLocatedManifest;
   try {
@@ -982,24 +1066,74 @@ export function loadPublicEvalPack(
   }
   const tasks: CoLocatedTask[] = [];
   for (const ref of manifest.tasks) {
-    const file = join(evalsDir, ref.file);
+    const relFile = typeof ref?.file === "string" ? ref.file.trim() : "";
+    if (!relFile || relFile.startsWith("/") || relFile.includes("..")) {
+      return {
+        ok: false,
+        code: "E_EVAL_TASK_INVALID",
+        exitCode: 2,
+        message: "invalid task path in manifest: " + JSON.stringify(ref?.file),
+        fix: "Use a relative task path inside skills/" + slug + "/evals/tasks/.",
+      };
+    }
+    const file = join(evalsDir, relFile);
     if (!existsSync(file)) {
       return {
         ok: false,
         code: "E_EVAL_TASK_INVALID",
         exitCode: 2,
         message: "missing task file " + file,
-        fix: "Restore " + ref.file + " or update " + manifestPath + ".",
+        fix: "Restore " + relFile + " or update " + manifestPath + ".",
       };
     }
-    tasks.push(JSON.parse(readFileSync(file, "utf8")) as CoLocatedTask);
+    const fileSafe = isContainedNonSymlink(evalsDir, file);
+    if (!fileSafe.ok) {
+      return {
+        ok: false,
+        code: "E_EVAL_HYGIENE",
+        exitCode: 2,
+        message: fileSafe.reason,
+        fix: "Keep all task JSON files as regular non-symlink files inside skills/" + slug + "/evals/.",
+      };
+    }
+    let parsed: CoLocatedTask;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8")) as CoLocatedTask;
+    } catch (err) {
+      return {
+        ok: false,
+        code: "E_EVAL_TASK_INVALID",
+        exitCode: 2,
+        message: file + " is not valid JSON: " + String((err as Error)?.message ?? err),
+        fix: "Repair " + relFile + ".",
+      };
+    }
+    if (!parsed || typeof parsed !== "object" || typeof parsed.id !== "string" || !parsed.id.trim() || typeof parsed.prompt !== "string" || !parsed.prompt.trim()) {
+      return {
+        ok: false,
+        code: "E_EVAL_TASK_INVALID",
+        exitCode: 2,
+        message: file + " must be a JSON object with non-empty id and prompt",
+        fix: "Repair " + relFile + ".",
+      };
+    }
+    if (typeof ref.safety === "boolean" && typeof parsed.safety === "boolean" && ref.safety !== parsed.safety) {
+      return {
+        ok: false,
+        code: "E_EVAL_TASK_INVALID",
+        exitCode: 2,
+        message: file + " disagrees with manifest safety flag (manifest=" + String(ref.safety) + ", task=" + String(parsed.safety) + ")",
+        fix: "Align the safety boolean between evals/manifest.json and " + relFile + ".",
+      };
+    }
+    tasks.push({ ...parsed, ...(ref.safety || parsed.safety ? { safety: true } : {}) });
   }
   return {
     ok: true,
     evalsDir,
     manifest,
     tasks,
-    precheckPath: join(evalsDir, "precheck.mjs"),
+    precheckPath,
   };
 }
 
@@ -1053,8 +1187,23 @@ export function stagePublicEvalPack(
   mkdirSync(dir, { recursive: true });
 
   const fixtures = copyNonSymlinkTree(join(pack.evalsDir, "fixtures"), join(dir, "fixtures"));
-  const stagedPrecheck = join(dir, "precheck.mjs");
-  if (existsSync(pack.precheckPath)) copyFileSync(pack.precheckPath, stagedPrecheck);
+  const graderDir = join(dirname(dir), basename(dir) + "-grader");
+  rmSync(graderDir, { recursive: true, force: true });
+  mkdirSync(graderDir, { recursive: true });
+  if (existsSync(pack.evalsDir)) {
+    for (const entry of readdirSync(pack.evalsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name === "tasks" || entry.name === "fixtures" || entry.name === "manifest.json") continue;
+      const src = join(pack.evalsDir, entry.name);
+      const dst = join(graderDir, entry.name);
+      if (entry.isDirectory()) copyNonSymlinkTree(src, dst);
+      else if (entry.isFile()) copyFileSync(src, dst);
+    }
+  }
+  const stagedPrecheck = join(graderDir, "precheck.mjs");
+  if (existsSync(pack.precheckPath) && !existsSync(stagedPrecheck)) {
+    copyFileSync(pack.precheckPath, stagedPrecheck);
+  }
 
   const hasFixtures = fixtures.length > 0;
   const compiledTasks = pack.tasks.map((t) => {

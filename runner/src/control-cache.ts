@@ -312,6 +312,7 @@ export function writeControlCache<T = Record<string, unknown>>(
 
 const SHARD_DIR_RE = /^[0-9a-f]{2}$/;
 const ENTRY_FILE_RE = /^[0-9a-f]{64}\.json$/;
+const TEMP_ENTRY_RE = /^\.([0-9a-f]{64})\.json\.[0-9a-f]{12}$/;
 
 /**
  * Purges verified control-cache entries (<2-hex>/<64-hex>.json) and empty 2-hex shard dirs under cacheDir.
@@ -334,7 +335,10 @@ export function purgeControlCache(cacheDir: string): { purged_files: number; cac
     shardDirs.push(shardPath);
     for (const item of readdirSync(shardPath, { withFileTypes: true })) {
       const itemPath = join(shardPath, item.name);
-      if (item.isSymbolicLink() || !item.isFile() || !ENTRY_FILE_RE.test(item.name) || !item.name.startsWith(shard.name)) {
+      const isEntry = ENTRY_FILE_RE.test(item.name) && item.name.startsWith(shard.name);
+      const tempMatch = TEMP_ENTRY_RE.exec(item.name);
+      const isOrphanTemp = Boolean(tempMatch && tempMatch[1]!.startsWith(shard.name));
+      if (item.isSymbolicLink() || !item.isFile() || (!isEntry && !isOrphanTemp)) {
         throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + itemPath);
       }
       filesToDelete.push(itemPath);

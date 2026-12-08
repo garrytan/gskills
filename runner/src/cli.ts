@@ -59,7 +59,7 @@ Arm options: --skill <name> --host claude|codex [--arms untouched,full,told,targ
              [--gskills <commit>] [--seed <dir>] [--edited <dir>] [--mask-gbrain]
 --mask-gbrain masks GBrain's own copy of the skill in full and told, as a call with an edited arm does, so a skill new to
 gskills that shares a name with one GBrain ships is measured from gskills' copy alone.
-7-lever options: --tier 1|2|all, --models <csv>, --full-k, --no-control-cache, --refresh-control, --require-keys.
+7-lever options: --tier 1|2|all, --models <csv>, --full-k (default), --early-stop, --no-control-cache, --refresh-control, --require-keys.
 Upstream runner options forwarded directly: --stage <name>, --max-output-tokens <n>, --session-output-cap <n>,
 --resolver-mode static|keyword|none (vector/hybrid require an embedding provider), --max-tool-output-bytes <n>, --artifact-max-bytes <n>.
 Custody mode: --custody <root> --max-sends <file> --budget <usd> keeps every state path under <root>, unconditionally
@@ -120,7 +120,7 @@ export function splitArgs(
   let maskGbrain = false;
   let noControlCache = false;
   let refreshControl = false;
-  let fullK = false;
+  let fullK = true;
   let requireKeys = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -130,6 +130,7 @@ export function splitArgs(
     else if (a === "--mask-gbrain") maskGbrain = true;
     else if (a === "--no-control-cache") noControlCache = true;
     else if (a === "--refresh-control") refreshControl = true;
+    else if (a === "--early-stop") fullK = false;
     else if (a === "--full-k") fullK = true;
     else if (a === "--require-keys") requireKeys = true;
     else if (VALUE_FLAGS.includes(key)) {
@@ -271,6 +272,28 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     io.err(resolverCheck.code + " " + resolverCheck.message + "\n" + resolverCheck.code + " fix: " + resolverCheck.fix);
     return { exit: 2 };
   }
+  if (split.requireKeys) {
+    const rawModelFlag = flagValue(runnerRest, "--model");
+    const preModels = rawModelFlag
+      ? rawModelFlag.split(",").map((s) => s.trim()).filter(Boolean)
+      : (() => {
+          try {
+            const polFile = flagValue(runnerRest, "--policy") ?? join(HERE, "policy.json");
+            const pol = JSON.parse(readFileSync(polFile, "utf8")) as { defaults?: { model?: string; models?: string[] } };
+            if (Array.isArray(pol.defaults?.models) && pol.defaults.models.length) return pol.defaults.models;
+            if (typeof pol.defaults?.model === "string" && pol.defaults.model) return [pol.defaults.model];
+          } catch {}
+          return [] as string[];
+        })();
+    if (preModels.length) {
+      const preJudge = flagValue(runnerRest, "--judge-model") ?? defaultProductionJudgeFor(preModels);
+      const preKeyCheck = checkRequiredEvalKeys(preModels, env, { judgeModel: preJudge });
+      if (!preKeyCheck.ok) {
+        io.err(preKeyCheck.code + " " + preKeyCheck.message + "\n" + preKeyCheck.code + " fix: " + preKeyCheck.fix);
+        return { exit: 2 };
+      }
+    }
+  }
   let stagedPack: StagedPublicEvalPack | null = null;
   if (flagValue(runnerRest, "--tasks") === undefined) {
     if (split.custody) {
@@ -281,18 +304,27 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
       io.err(pack.code + " " + pack.message + "\n" + pack.code + " fix: " + pack.fix);
       return { exit: pack.exitCode };
     }
-    if (existsSync(pack.precheckPath)) {
-      const staticRes = await runPrecheck({
-        precheckPath: pack.precheckPath,
-        skill: split.arms.skill,
-        mode: "static",
-        skillDir: join(REPO, "skills", split.arms.skill),
-        parentEnv: env,
-      });
-      if (!staticRes.ok) {
-        io.err(staticRes.record.code + " " + staticRes.record.message + (staticRes.record.fix ? "\n" + staticRes.record.code + " fix: " + staticRes.record.fix : ""));
-        return { exit: staticRes.exitCode };
-      }
+    if (!existsSync(pack.precheckPath)) {
+      io.err(
+        "E_PRECHECK_ERROR missing evals/precheck.mjs at " +
+          pack.precheckPath +
+          "\nE_PRECHECK_ERROR fix: create skills/" +
+          split.arms.skill +
+          "/evals/precheck.mjs or scaffold with ./runner/bin/gskills-eval init --skill " +
+          split.arms.skill,
+      );
+      return { exit: 2 };
+    }
+    const staticRes = await runPrecheck({
+      precheckPath: pack.precheckPath,
+      skill: split.arms.skill,
+      mode: "static",
+      skillDir: join(REPO, "skills", split.arms.skill),
+      parentEnv: env,
+    });
+    if (!staticRes.ok) {
+      io.err(staticRes.record.code + " " + staticRes.record.message + (staticRes.record.fix ? "\n" + staticRes.record.code + " fix: " + staticRes.record.fix : ""));
+      return { exit: staticRes.exitCode };
     }
     const compiledDir = join(baseDir(env), "state", "co-located", split.arms.skill);
     stagedPack = stagePublicEvalPack(pack, compiledDir);
@@ -306,7 +338,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   const empty = join(baseDir(env), "state", "no-skill");
   mkdirSync(empty, { recursive: true });
   const mismatches = armMismatchProblems(builds, names, split.arms.skill);
-  if (mismatches.length && !builds.before?.skill) {
+  if (mismatches.length) {
     throw new Error("E_ARM_MISMATCH: " + mismatches[0]!.message + " (fix: " + mismatches[0]!.fix + ")");
   }
   const full = builds.before!;
@@ -320,7 +352,15 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     return { exit: 2 };
   }
   if (split.requireKeys) {
-    const keyCheck = checkRequiredEvalKeys(call.models, env, { judgeModel: call.judgeModel });
+    let includeUsersim = false;
+    try {
+      const extPath = call.ext ? resolve(call.ext) : join(dirname(resolve(call.tasks)), "tasks.ext.json");
+      if (existsSync(extPath)) {
+        const extDoc = JSON.parse(readFileSync(extPath, "utf8")) as { tasks?: Record<string, { user?: unknown }> };
+        includeUsersim = Object.values(extDoc.tasks ?? {}).some((t) => Boolean(t && t.user));
+      }
+    } catch {}
+    const keyCheck = checkRequiredEvalKeys(call.models, env, { judgeModel: call.judgeModel, includeUsersim });
     if (!keyCheck.ok) {
       io.err(keyCheck.code + " " + keyCheck.message + "\n" + keyCheck.code + " fix: " + keyCheck.fix);
       return { exit: 2 };
@@ -639,7 +679,7 @@ async function evalCall(split: Split, env: Env, mode: "run" | "preflight", seen:
   const { runOnRealHost } = await load("src/skill-eval/cli/skill-eval.ts", env);
   const rig = await gbrainRig(builds);
   const out = seen.out;
-  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}), ...(split.fullK ? { full_k: true } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
+  const manifest = { runner: { repo: PIN.repo, commit: PIN.commit }, call: { skill: split.arms.skill, host: split.arms.host, tasks: resolve(call.tasks), models: call.models, tasks_only: call.tasksOnly, judge_model: call.judgeModel, ...(call.stage ? { stage: call.stage } : {}), ...(call.maxOutputTokens !== null && call.maxOutputTokens !== undefined ? { max_output_tokens: call.maxOutputTokens } : {}), ...(call.sessionOutputCap !== null && call.sessionOutputCap !== undefined ? { session_output_cap: call.sessionOutputCap } : {}), ...(call.resolverMode && call.resolverMode !== "static" ? { resolver_mode: call.resolverMode } : {}), ...(split.controlCache.mode !== "enabled" ? { control_cache_mode: split.controlCache.mode } : {}) }, arms: Object.fromEntries(Object.entries(names).map(([n, k]) => [n, { kind: k, key: builds[n]!.key, loadout: { ...builds[n]!.loadout, seed: null, replace: builds[n]!.loadout.replace ? { skill: builds[n]!.loadout.replace!.skill } : null }, gbrain_version: builds[n]!.gbrain_version, gbrain_tree_sha256: builds[n]!.gbrain_tree_sha256, home_tree_sha256: builds[n]!.home_tree_sha256, copies: builds[n]!.copies }])) };
   const opened = openRun(out, { resume: !!call.resume, snap: p.tasks, skill: full.skill ? readFileSync(full.skill.file) : null, copies: Object.fromEntries(Object.keys(names).filter((n) => builds[n]!.skill).map((n) => [n, readFileSync(builds[n]!.skill!.file)])), manifest });
   if (opened) return io.err(opened), 2;
   seen.owned = true;
@@ -960,9 +1000,15 @@ function offlineCache(argv: string[], env: Env): number {
   let json = false;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!;
-    if (a === "--cache-dir") cacheDir = rest[++i];
-    else if (a.startsWith("--cache-dir=")) cacheDir = a.slice("--cache-dir=".length);
-    else if (a === "--json") json = true;
+    if (a === "--cache-dir") {
+      const v = rest[++i];
+      if (!v || !v.trim() || v.startsWith("-")) return usage("cache purge --cache-dir needs a non-empty directory path");
+      cacheDir = v.trim();
+    } else if (a.startsWith("--cache-dir=")) {
+      const v = a.slice("--cache-dir=".length).trim();
+      if (!v) return usage("cache purge --cache-dir needs a non-empty directory path");
+      cacheDir = v;
+    } else if (a === "--json") json = true;
     else return usage("unknown cache purge option " + a);
   }
   const dir = cacheDir ? resolve(cacheDir) : controlCacheDir(env);

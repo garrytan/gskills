@@ -96,10 +96,11 @@ export function evaluateEarlyStop(
     };
   }
 
-  // Only a verified scored "fail" triggers early-stop skipped_math when fullK is off.
+  // Only a verified scored "fail" triggers early-stop skipped_math for undispatched remaining slots when fullK is off.
+  // Real observed trials already completed after a fail are preserved verbatim, never overwritten with skipped_math.
   const firstFailIdx = states.indexOf("fail");
   if (firstFailIdx >= 0 && !fullK) {
-    const out = states.slice(0, firstFailIdx + 1);
+    const out = [...states];
     while (out.length < k) out.push("skipped_math");
     return {
       stop: true,
@@ -108,7 +109,10 @@ export function evaluateEarlyStop(
       states: out,
       pass_at_1: passAt1,
       pass_pow_k: false,
-      reason: "verified scored fail on trial " + (firstFailIdx + 1) + "; remaining trial(s) marked skipped_math",
+      reason:
+        out.length > states.length
+          ? "verified scored fail on trial " + (firstFailIdx + 1) + "; remaining trial(s) marked skipped_math"
+          : "verified scored fail on trial " + (firstFailIdx + 1) + "; all observed trials preserved",
     };
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
@@ -26,6 +26,7 @@ import {
   applyPublicPrecheckGrading,
   archiveWorkspaceDir,
   buildArmOfferingConfigs,
+  captureHostEvidence,
   finalizeEarlyStopRecords,
   findTerminalResumeReasons,
   hydrateControlCacheReuse,
@@ -37,8 +38,14 @@ import {
   wrapRigForEarlyStop,
 } from "../../runner/src/host-exec.ts";
 import { runnerArms } from "../../runner/src/rig.ts";
+import { pinProblems, runnerDir } from "../../runner/src/runner.ts";
 
 const git = () => "0".repeat(40);
+const runnerReady = pinProblems(runnerDir()).length === 0;
+if (!runnerReady && process.env.GSKILLS_EVAL_REQUIRE_RUNNER === "1") {
+  throw new Error("the pinned runner is missing or differs from runner/pin.json: " + pinProblems(runnerDir()).join("; "));
+}
+const runnerTest = test.skipIf(!runnerReady);
 
 function baseSessionKeyInput(): ControlSessionKeyInput {
   return {
@@ -873,7 +880,7 @@ describe("7-lever cost-engineering runner primitives", () => {
     }
   });
 
-  test("managed resume enforces upstream TERMINAL stop-code refusal before touching run.json or makeRig", async () => {
+  runnerTest("managed resume enforces upstream TERMINAL stop-code refusal before touching run.json or makeRig", async () => {
     expect(TERMINAL_RESUME_CODES).toContain("LOCK_DRIFT");
     expect(TERMINAL_RESUME_CODES).toContain("NOT_MEASURABLE");
     expect(findTerminalResumeReasons({ ended: { reasons: ["LOCK_DRIFT tasks changed", "CAP_STOP"] } })).toEqual(["LOCK_DRIFT"]);
@@ -938,6 +945,327 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(errs.join("\n")).toContain("E_NOT_RESUMABLE");
       expect(errs.join("\n")).toContain("LOCK_DRIFT");
       expect(readFileSync(join(out, "run.json"), "utf8")).toBe(priorText);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+  test("splitArgs defaults fullK to true, supports --early-stop opt-in, and cache purge rejects missing/empty --cache-dir", async () => {
+    const def = splitArgs(["--skill", "qr-code", "--host", "claude"], git);
+    expect(typeof def).toBe("object");
+    if (typeof def !== "string") expect(def.fullK).toBe(true);
+
+    const optIn = splitArgs(["--skill", "qr-code", "--host", "claude", "--early-stop"], git);
+    expect(typeof optIn).toBe("object");
+    if (typeof optIn !== "string") expect(optIn.fullK).toBe(false);
+
+    const override = splitArgs(["--skill", "qr-code", "--host", "claude", "--early-stop", "--full-k"], git);
+    expect(typeof override).toBe("object");
+    if (typeof override !== "string") expect(override.fullK).toBe(true);
+
+    // Reject missing or empty --cache-dir instead of silently purging the default cache.
+    const defaultHome = mkdtempSync(join(tmpdir(), "gskills-def-cache-"));
+    try {
+      const defCacheDir = join(defaultHome, "control-cache");
+      const cacheKey = controlSessionCacheKey(baseSessionKeyInput());
+      writeControlCache(defCacheDir, { session_key: cacheKey, grading_key: "g1", payload: { ok: true } }, resolveControlCacheMode({ custody: false }));
+      expect(await main(["cache", "purge", "--cache-dir"], { GSKILLS_EVAL_HOME: defaultHome })).toBe(2);
+      expect(await main(["cache", "purge", "--cache-dir="], { GSKILLS_EVAL_HOME: defaultHome })).toBe(2);
+      expect(await main(["cache", "purge", "--cache-dir", "--json"], { GSKILLS_EVAL_HOME: defaultHome })).toBe(2);
+      // Default cache must remain untouched!
+      expect(readControlCache(defCacheDir, cacheKey, resolveControlCacheMode({ custody: false })).status).toBe("hit");
+
+      // Orphaned atomic temp files in a shard directory are purged cleanly instead of permanently wedging cache purge.
+      const orphanTmp = join(defCacheDir, cacheKey.slice(0, 2), "." + cacheKey + ".json.0123456789ab");
+      writeFileSync(orphanTmp, "partial write");
+      const purged = purgeControlCache(defCacheDir);
+      expect(purged.purged_files).toBe(2);
+      expect(existsSync(orphanTmp)).toBe(false);
+    } finally {
+      rmSync(defaultHome, { recursive: true, force: true });
+    }
+  });
+
+  test("evaluateEarlyStop preserves observed outcomes, offering parses block-list triggers + GBrain skills, and archiveWorkspaceDir fails closed on skipped entries", () => {
+    // Real observed outcomes after a fail are preserved verbatim, never overwritten with skipped_math.
+    const observed = evaluateEarlyStop(["fail", "pass", "pass"], { plannedTrials: 3, fullK: false });
+    expect(observed.states).toEqual(["fail", "pass", "pass"]);
+    expect(observed.pass_pow_k).toBe(false);
+
+    // Block-list triggers and ~/.bun/install/global/node_modules/gbrain/skills are both indexed.
+    const root = mkdtempSync(join(tmpdir(), "gskills-block-triggers-"));
+    try {
+      const home = join(root, "home");
+      const gbrainSkillDir = join(home, ".bun", "install", "global", "node_modules", "gbrain", "skills", "brain-ingest");
+      const gskillDir = join(home, ".gskills", "skills", "qr-code");
+      mkdirSync(gbrainSkillDir, { recursive: true });
+      mkdirSync(gskillDir, { recursive: true });
+      writeFileSync(
+        join(gbrainSkillDir, "SKILL.md"),
+        "---\nname: brain-ingest\ndescription: Ingest notes into GBrain\ntriggers:\n  - ingest note\n  - \"import markdown\"\n---\n# Ingest\n",
+      );
+      writeFileSync(
+        join(gskillDir, "SKILL.md"),
+        "---\nname: qr-code\ndescription: Generate QR codes\ntriggers:\n  - qr code\n  - scannable barcode\n---\n# QR\n",
+      );
+      const cfg = buildArmOfferingConfigs(
+        { before: { home, skill: { dir: ".gskills/skills/qr-code", name: "qr-code" } as any } },
+        { before: "full" },
+        "qr-code",
+        "keyword",
+      );
+      const skills = cfg!.before!.index.skills;
+      expect(skills.map((s) => s.slug)).toEqual(["brain-ingest", "qr-code"]);
+      expect(skills.find((s) => s.slug === "brain-ingest")!.keywords).toEqual(["ingest note", "import markdown"]);
+      expect(skills.find((s) => s.slug === "qr-code")!.keywords).toEqual(["qr code", "scannable barcode"]);
+
+      // archiveWorkspaceDir marks truncated: true on .git/symlinks or missing delta paths.
+      const wsGit = join(root, "ws-git");
+      mkdirSync(join(wsGit, ".git"), { recursive: true });
+      writeFileSync(join(wsGit, "out.txt"), "ok\n");
+      expect(archiveWorkspaceDir(wsGit).truncated).toBe(true);
+
+      const wsSym = join(root, "ws-sym");
+      mkdirSync(wsSym, { recursive: true });
+      writeFileSync(join(wsSym, "real.txt"), "ok\n");
+      symlinkSync(join(wsSym, "real.txt"), join(wsSym, "alias.txt"));
+      expect(archiveWorkspaceDir(wsSym).truncated).toBe(true);
+
+      const wsDelta = join(root, "ws-delta");
+      mkdirSync(wsDelta, { recursive: true });
+      writeFileSync(join(wsDelta, "present.txt"), "ok\n");
+      expect(archiveWorkspaceDir(wsDelta, { added: ["present.txt", "missing.txt"], changed: [] }).truncated).toBe(true);
+      expect(archiveWorkspaceDir(wsDelta, { added: ["present.txt"], changed: [] }).truncated).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("control cache carries forward archive+host evidence across re-persists, hashes rawTask changes, rejects exit-2 regrades, and materializes host logs on hits", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-ctrl-evidence-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      const out1 = join(dir, "out1");
+      const out2 = join(dir, "out2");
+      const cellDir1 = join(out1, "runs", "claude-opus-5-5", "none", "t-file", "r1-t0");
+      const gradeDir1 = join(cellDir1, "grade");
+      const hostDir1 = join(cellDir1, "host");
+      mkdirSync(armHome, { recursive: true });
+      mkdirSync(gradeDir1, { recursive: true });
+      mkdirSync(hostDir1, { recursive: true });
+      writeFileSync(join(gradeDir1, "deliverable.txt"), "ANSWER_ALPHA\n");
+      writeFileSync(join(hostDir1, "calls.json"), JSON.stringify({ calls: [{ tool: "Bash", input: { command: "echo hi" }, ok: true }] }));
+      writeFileSync(join(hostDir1, "init.json"), JSON.stringify({ skills: [] }));
+      const transcriptZst = zstdCompressSync(
+        Buffer.from(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } }) + "\n", "utf8"),
+      );
+      writeFileSync(join(hostDir1, "transcript.jsonl.zst"), transcriptZst);
+
+      // record.ts toolResults must also read <cellDir>/host/transcript.jsonl.zst directly.
+      const hostToolRes = toolResults(hostDir1, "claude-code");
+      expect(hostToolRes).not.toBeNull();
+      expect(hostToolRes![0]!.output).toBe("ok");
+
+      const precheckPath = join(dir, "precheck.mjs");
+      writeFileSync(
+        precheckPath,
+        [
+          'import { readFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
+          'const input = JSON.parse(raw);',
+          'if (input.task?.expected === "CRASH_NOW") process.exit(2);',
+          'const text = readFileSync(join(input.path, "deliverable.txt"), "utf8");',
+          'const ok = text.includes(input.task?.expected ?? "ANSWER_ALPHA");',
+          'console.log(JSON.stringify({ ok }));',
+          'process.exit(ok ? 0 : 1);',
+        ].join("\n") + "\n",
+      );
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const task = { id: "t-file", prompt: "write deliverable", check: "true" };
+      const rawV1 = { id: "t-file", prompt: "write deliverable", expected: "ANSWER_ALPHA" };
+      const rawV2 = { id: "t-file", prompt: "write deliverable", expected: "ANSWER_BETA" };
+      const rawCrash = { id: "t-file", prompt: "write deliverable", expected: "CRASH_NOW" };
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: { name: "none", home: armHome, skill: null, gbrain_version: "0.60.781", loadout: { sets: ["core"], seed: "default" } } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "claude-opus-5-5",
+        precheckSha: "precheck-same",
+        rawTasksById: new Map([["t-file", rawV1]]),
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const cellSessionKey = keyForCell("claude-opus-5-5", "none", task);
+      const entry = {
+        cell: { model: "claude-opus-5-5", arm: "none", task: "t-file", round: 1, trial: 0 },
+        key: cellSessionKey,
+        record: { model: "claude-opus-5-5", arm: "none", task_id: "t-file", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", check: true, turns: ["Done."] },
+        delta: { added: ["deliverable.txt"], changed: [], deleted: [] },
+        judge_key: null,
+      };
+      expect(captureHostEvidence(cellDir1)?.truncated).toBe(false);
+
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: [entry],
+        taskById: new Map([[task.id, task]]),
+        archivedControlWorkspaces: new Map([[cellDir1, archiveWorkspaceDir(gradeDir1, entry.delta)]]),
+        out: out1,
+      });
+      rmSync(out1, { recursive: true, force: true });
+
+      // Simulating a re-judge/resume persist with no in-memory archive or cellDir must carry forward archive + host_evidence.
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: [{ ...entry, judge_key: "new-judge-key" }],
+        taskById: new Map([[task.id, task]]),
+        archivedControlWorkspaces: new Map(),
+        out: join(dir, "missing-out"),
+      });
+
+      // 1. Same rawTask -> HIT and materializes trial.json + host/ evidence in out2.
+      const hitSame = hydrateControlCacheReuse({
+        ctx: baseCtx,
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: { skill: "qr-code", precheckPath, rawTasks: [rawV1] } as any,
+        out: out2,
+        harness: "claude",
+        requireHostEvidence: true,
+      });
+      expect(hitSame.hits).toBe(1);
+      expect(hitSame.regraded).toBe(0);
+      const cellDir2 = join(out2, "runs", "claude-opus-5-5", "none", "t-file", "r1-t0");
+      expect(existsSync(join(cellDir2, "trial.json"))).toBe(true);
+      expect(existsSync(join(cellDir2, "host", "transcript.jsonl.zst"))).toBe(true);
+      expect(toolResults(join(cellDir2, "host"), "claude-code")![0]!.output).toBe("ok");
+
+      // 2. Changing grader-visible rawTask.expected changes gradingKey and regrades archived workspace to fail at $0.
+      const hitExpectedChanged = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, rawTasksById: new Map([["t-file", rawV2]]) },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: { skill: "qr-code", precheckPath, rawTasks: [rawV2] } as any,
+        out: join(dir, "out3"),
+        harness: "claude",
+        requireHostEvidence: true,
+      });
+      expect(hitExpectedChanged.hits).toBe(1);
+      expect(hitExpectedChanged.regraded).toBe(1);
+      expect(hitExpectedChanged.reuse.get("claude-opus-5-5:none:t-file:1:0")!.record.outcome_state).toBe("fail");
+
+      // 3. Regrade returning exit 2 falls back cleanly to a cache miss instead of poisoning the run.
+      const missPrecheckErr = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, rawTasksById: new Map([["t-file", rawCrash]]) },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: { skill: "qr-code", precheckPath, rawTasks: [rawCrash] } as any,
+        out: join(dir, "out4"),
+        harness: "claude",
+        requireHostEvidence: true,
+      });
+      expect(missPrecheckErr.hits).toBe(0);
+      expect(missPrecheckErr.misses).toBe(1);
+
+      // 4. finalizeEarlyStopRecords updates <cellDir>/trial.json on disk so record.ts excludes skipped_math trials.
+      const skipOut = join(dir, "skip-out");
+      const skipCellDir = join(skipOut, "runs", "claude-opus-5-5", "before", "t-file", "r1-t1");
+      mkdirSync(skipCellDir, { recursive: true });
+      writeFileSync(
+        join(skipCellDir, "trial.json"),
+        JSON.stringify({ record: { model: "claude-opus-5-5", arm: "before", task_id: "t-file", round: 1, trial: 1, outcome_state: "incomplete:sandbox_error", termination: { kind: "missing", code: "SKIPPED_MATH" } } }),
+      );
+      const fakeRun = {
+        input: {
+          records: [
+            { model: "claude-opus-5-5", arm: "before", task_id: "t-file", round: 1, trial: 1, outcome_state: "incomplete:sandbox_error", termination: { kind: "missing", code: "SKIPPED_MATH" }, cost_micros: 0 },
+          ],
+        },
+      };
+      finalizeEarlyStopRecords({
+        run: fakeRun,
+        skippedCells: [{ model: "claude-opus-5-5", arm: "before", task: "t-file", round: 1, trial: 1 }],
+        out: skipOut,
+        plannedTrials: 3,
+        fullK: false,
+      });
+      const updatedTrial = JSON.parse(readFileSync(join(skipCellDir, "trial.json"), "utf8"));
+      expect(updatedTrial.record.outcome_state).toBe("skipped_math");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  runnerTest("runManagedRealHost always closes baseRig when an exception occurs after acquisition", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-rig-cleanup-"));
+    try {
+      let closedCount = 0;
+      await expect(
+        runManagedRealHost({
+          call: {
+            host: "claude",
+            isolation: "docker",
+            models: ["claude-opus-5-5"],
+            judgeModel: "claude-opus-5-5",
+            usersimModel: "gpt-6-luna",
+            trials: 1,
+            parallel: 1,
+            timeoutS: 60,
+            spendCap: 1_000_000,
+            runId: "r-cleanup",
+            out: { path: out },
+            tasks: join(out, "nonexistent-tasks-dir", "tasks.json"),
+            policy: { sha256: "pol", models: {} },
+            arms: { arms: [] },
+            resume: null,
+            resolverMode: "static",
+          },
+          report: {
+            tasks: [],
+            contract: { tasks: { tasks: [] }, ext: null },
+          },
+          io: { out: () => {}, err: () => {} },
+          env: process.env,
+          makeRig: () => ({
+            imageDigest: "sha256:test",
+            recovery: null,
+            async close() {
+              closedCount++;
+              return { committed: 0, unknown: 0, lease_id: null };
+            },
+          }),
+          builds: {},
+          names: {},
+          skill: "qr-code",
+          controlCache: resolveControlCacheMode({ custody: false }),
+          fullK: true,
+          stagedPack: null,
+        }),
+      ).rejects.toThrow();
+      expect(closedCount).toBe(1);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
