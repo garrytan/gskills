@@ -1,6 +1,8 @@
-// Routing eval fixtures for skills/phonetic-name-guard. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"before creating a person page for Ann Eksample from the call notes, make sure she isn't already in there under another spelling","expected_skill":"phonetic-name-guard"}
-{"intent":"check for a duplicate person page: the transcript says Sampull but I think we have Sample","expected_skill":"phonetic-name-guard"}
-{"intent":"is this the same person? the meeting notes have Rob Exampel and I have a page for Robert Example","expected_skill":"phonetic-name-guard"}
-{"intent":"the voice memo has a misheard name in the transcript, see if it matches someone I already track","expected_skill":"phonetic-name-guard"}
-{"intent":"how do you pronounce Nguyen","expected_skill":null}
+// Routing eval fixtures for skills/phonetic-name-guard. Positive intents include triggers and natural paraphrases; null rows should load no skill.
+{"intent":"check for a duplicate person page before I add Ann Eksample from this transcript","expected_skill":"phonetic-name-guard"}
+{"intent":"is Ann Eksample the same person as an existing brain page?","expected_skill":"phonetic-name-guard"}
+{"intent":"before creating a person page for Bob Filips from the meeting notes, check existing people","expected_skill":"phonetic-name-guard"}
+{"intent":"I think there is a misheard name in the transcript for a speaker","expected_skill":"phonetic-name-guard"}
+{"intent":"could Shawn Okafor in this voice memo be someone already in our people folder under a different spelling?","expected_skill":"phonetic-name-guard"}
+{"intent":"deduplicate customer rows in this SQL table","expected_skill":null}
+{"intent":"how does the Soundex algorithm work","expected_skill":null}

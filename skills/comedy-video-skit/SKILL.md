@@ -2,18 +2,17 @@
 name: comedy-video-skit
 version: 1.0.0
 description: |
-  Write a prompt for a short comedy video from an AI video model (Seedance,
-  Veo, Sora, Kling or similar): a ten to thirty second skit built
-  backwards from one punchline that lands on something visible, played
-  completely straight, with timed beats, a silent pause before the twist and
-  a list of what the model must not do. Keeps real, identifiable people out
-  unless they agreed.
+  Write a ready-to-paste prompt for a short comedy skit video (6 to 60 seconds,
+  typically 10 to 30 seconds) for an AI video generator (Seedance, Veo, Sora,
+  Kling or similar): built backwards from one visible punchline, played
+  deadpan through the reveal, with timed beats, a one-second silent pause
+  before the twist and a list of what the model must not do.
 triggers:
-  - "funny video prompt"
-  - "comedy skit for a video model"
-  - "meme video idea with a twist ending"
+  - "write a funny ai video prompt"
+  - "comedy skit prompt for a video model"
+  - "ai comedy video prompt with a twist ending"
   - "seedance comedy prompt"
-  - "short funny ai video"
+  - "short ai comedy skit for sora or veo"
 tools:
   - exec
   - read
@@ -23,61 +22,83 @@ proactive: on-request
 
 # Comedy video skit
 
-A short comedy video works when every second points at one punchline the
-viewer can see, and nobody in it, including the camera, acts like it's a
-joke.
+**Requires:** Node.js (>= 18) for the optional beat-timing helper. Works
+standalone with no GBrain or API keys required.
 
-The beat structure is adapted from the seedance-meme-comedy skill in
-[LearnPrompt/awesome-seedance](https://github.com/LearnPrompt/awesome-seedance)
-(MIT licence). The text here is written fresh, and no creator's prompt is
-included or should be copied.
+A short comedy video works when every second points at one visible punchline
+and everyone—including the camera—plays it completely straight through the
+reveal.
 
-## 1. What you need
+## Boundaries
 
-The premise or subject, the setting, the length (10 seconds unless told
-otherwise), the aspect ratio (9:16 for phones), any reference images the
-user owns, and which video model it's for. Ask only for what's missing.
+This skill writes comedy skit prompts only (it does not call a video
+generator). For written text jokes, roasts, or copy punch-ups, use
+`comedy-punch-up`; for scripting a product launch video, use `launch-video`;
+for cutting local video clips, use `video-clip`.
 
-Model notes: Seedance takes the whole spec in the prompt, dialogue in
-quotes, the "don't" list at the end, about 15 seconds per shot. Other models
-often take aspect ratio and length as settings; keep them in the opening
-line anyway, so the prompt works anywhere.
+Adaptation notice: beat structure adapted under a permissive license; see
+`THIRD_PARTY_NOTICES.md`. All prompt text is written fresh.
 
-## 2. Punchline first
+## 1. Confirm length, shot limit, and discrete durations
 
-Write one line before anything else:
+Gather the premise or subject, setting, integer total length in seconds
+(6–60 s; default 10 s), aspect ratio (9:16 for phones), and any character
+details.
 
-`PUNCHLINE: at <second>, a close-up of <a visible object or action> that shows <the twist>.`
+Confirm two generator constraints with the user (model limits change
+frequently—do not guess): (1) the current single-shot duration cap, and
+(2) whether the generator accepts arbitrary integer lengths up to the cap or
+only discrete lengths (for example 5 s / 10 s / 15 s). For discrete-length
+generators, state both the generator render length and the intended editor
+trim point on every shot block.
 
-If you can't name something visible, the idea isn't ready; go back to the
-premise. Then build every beat backwards from that line.
+## 2. Time the beats first
 
-## 3. Time the beats
+Run `beats.mjs` **before** drafting so your `PUNCHLINE:` line matches both
+the shot-local clock and the compiled-timeline clock:
 
 ```bash
-node <this skill's folder>/scripts/beats.mjs 10     # or 15, 20, 30
+node skills/comedy-video-skit/scripts/beats.mjs 10
+node skills/comedy-video-skit/scripts/beats.mjs 30 --max-shot 15
 ```
 
-Hook about 15%, setup 25%, escalation 25%, then a fixed one-second silent
-pause, the twist about 10%, and the reaction for the rest.
+- Single shot: prints `HOOK`, `SETUP`, `ESCALATION`, a 1-second `PAUSE`,
+  `TWIST`, and `REACTION` (capped on 31–60 s skits so endings stay tight),
+  followed by `PUNCHLINE CLOCK`.
+- Multi-shot (`--max-shot <cap>`, integer 4–60 s): partitions any 6–60 s
+  skit so no shot exceeds `<cap>` (keeping `PAUSE` + `TWIST` + `REACTION`
+  together in the final shot when they fit), printing both each shot's
+  `00:00`-reset clock and the compiled timeline offsets.
 
-## 4. Fill every block
+## 3. Design backwards from one visible punchline
 
+Write one unambiguous `PUNCHLINE:` line naming BOTH clocks before drafting:
+
+```text
+PUNCHLINE: Shot <N> @ <shot-local TWIST start> (compiled <compiled TWIST start>) — <the visible object or action that flips the scene>
 ```
-[OPENING] <N>-second photorealistic comedy skit, <aspect ratio>, filmed like <a handheld phone clip | a fixed tripod shot | a flat daylight vlog>. Reference images: <none | what each shows>.
-[PEOPLE]
-- <Role>: <age, look, clothes>. Mood: <calm> → <smug> → <frozen>, each change caused by something on screen.
-[PLACE] <an ordinary, slightly cheap real place, described plainly>.
+
+- Pick a punchline the viewer can **see** in one frame (an object, a physical
+  mismatch, an unexpected prop), never a line of on-screen text.
+- Every earlier beat must look ordinary and serious so the reveal lands.
+
+## 4. Write the prompt block(s)
+
+For each shot, output one clean paste-ready block:
+
+```text
+[SHOT 1 OF N — 13s (or render 15s, trim to 13s), 9:16 vertical, photorealistic, fixed tripod camera]
+[SETTING & CHARACTERS] Concrete location, lighting, wardrobe, key props.
 [BEATS]
-<time> HOOK: <an action that raises a question>
-<time> SETUP: <action>; <Role>: "<one sentence>"
-<time> ESCALATION: <action that raises the stakes>
-<time> PAUSE: one silent second, everyone still, the camera holds.
-<time> TWIST: close-up of <the punchline object>.
-<time> REACTION: one bystander laughs, then the room; <Role>'s last expression: <specific>.
-[CAMERA AND PHYSICS] real gravity and light, no slow motion, no effects; the camera never reacts to the joke.
-[DON'T] no injury or gore, no duplicated people, no objects changing shape, no on-screen text or subtitles, no logos or real brand names.
+00:00–00:05 HOOK: ...
+00:05–00:13 SETUP: ...
+[CAMERA AND PHYSICS] Real gravity and light, no slow motion, no effects; the camera never reacts to the joke.
+[DON'T] No injury or gore, no duplicated people, no objects changing shape, no on-screen text or subtitles, no logos or real brand names.
 ```
+
+Deadpan holds strictly through `TWIST`. Default `REACTION` to a silent,
+visible deadpan beat; break into laughter only if the premise calls for it
+and strictly after the reveal lands.
 
 ## 5. Common fixes
 
@@ -91,17 +112,18 @@ pause, the twist about 10%, and the reaction for the rest.
 
 ## People and consent
 
-Never name or show a real, identifiable person doing something they didn't
-do. Use types ("a store manager in a lanyard"), not names or likenesses,
-unless that person agreed, or it's the user themselves and they asked.
-Posting anything publicly is the user's call, and anything shared is labelled
-as made with AI, in the caption or on the video.
+Use generic roles ("a store manager in a lanyard") rather than real,
+identifiable people unless the person explicitly consented to that specific
+fictional portrayal (or the user asks to portray themselves). Posting
+publicly is the user's call, and shared AI video should be labelled as
+AI-generated.
 
 ## Return
 
-1. One prompt block, ready to paste.
-2. The punchline line from step 2.
-3. A check for the generated video: the punchline object is in focus for at
-   least a second; there's a silent beat before the twist; no extra limbs,
-   duplicated people or garbled text; the last expression matches the mood
-   line.
+1. Paste-ready prompt block(s)—each verified within the model's single-shot
+   cap, starting at `00:00`, with trim point noted for discrete generators.
+2. The `PUNCHLINE:` line naming shot number, shot-local start, and compiled
+   timeline start.
+3. A post-generation check: punchline object in focus for >= 1 s; silent beat
+   before twist; no extra limbs, duplicated people, or garbled text; final
+   expression matches the mood progression.

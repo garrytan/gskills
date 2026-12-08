@@ -1,8 +1,10 @@
-// Routing eval fixtures for skills/stage-interview-prep. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"I'm interviewing them on stage","expected_skill":"stage-interview-prep"}
-{"intent":"prep me to host a fireside with","expected_skill":"stage-interview-prep"}
-{"intent":"questions for my on-stage interview with","expected_skill":"stage-interview-prep"}
-{"intent":"I'm moderating a conversation with","expected_skill":"stage-interview-prep"}
-{"intent":"guest prep for the fireside I'm hosting","expected_skill":"stage-interview-prep"}
-{"intent":"what has the guest said recently","expected_skill":"stage-interview-prep"}
+// Routing eval fixtures for skills/stage-interview-prep. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+{"intent":"I'm interviewing them on stage next week, build me a sourced guest brief","expected_skill":"stage-interview-prep"}
+{"intent":"prep me to host a fireside with the robotics CEO at our summit","expected_skill":"stage-interview-prep"}
+{"intent":"write grounded questions for my on-stage interview with the keynote speaker","expected_skill":"stage-interview-prep"}
+{"intent":"I'm moderating a conversation with two founders at the annual conference","expected_skill":"stage-interview-prep"}
+{"intent":"I have the mic for a 30-minute public Q&A with a biotech founder on Thursday — separate their over-told stories from fresh remarks","expected_skill":"stage-interview-prep"}
+{"intent":"what has my stage guest said recently in public talks or podcasts?","expected_skill":"stage-interview-prep"}
+{"intent":"prep me as a guest because I am being interviewed on a podcast tomorrow","expected_skill":"interview-prep"}
+{"intent":"help me prepare for a private 1:1 coffee chat with a candidate","expected_skill":"interview-prep"}
 {"intent":"tell me a fun fact about octopuses","expected_skill":null}

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { isIP } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, posix } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { checkTarget, internalAddressClass } from "../../../lib/fetch-page.mjs";
@@ -32,7 +32,14 @@ const LOCAL_NAME = /^(localhost|[^.]+)$|\.(localhost|local|internal|home\.arpa|l
 const firstLine = (s) => String(s || "").trim().split("\n")[0].slice(0, 200);
 
 // A plain public https URL or a local folder. A URL that carries a login is refused: the skill only reads what anyone can read.
-export function checkRepoUrl(url) {
+function insideDir(target, baseDir) {
+  const root = realpathSync(baseDir);
+  const real = realpathSync(target);
+  const rel = relative(root, real);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) || real === root;
+}
+
+export function checkRepoUrl(url, { allowLocalRepos = true } = {}) {
   if (typeof url !== "string" || !url) return "no repository URL";
   if (/^https:\/\//i.test(url)) {
     let u;
@@ -45,7 +52,27 @@ export function checkRepoUrl(url) {
     return null;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("-") || url.includes("://") || url.includes("@")) return "only public https URLs or local folders";
-  return existsSync(url) ? null : "no local folder at that path";
+  if (!allowLocalRepos) return "local repo paths require --allow-local-repos <base-dir>";
+  if (!existsSync(url)) return "no local folder at that path";
+  if (typeof allowLocalRepos === "string") {
+    if (!existsSync(allowLocalRepos)) return "base directory for --allow-local-repos does not exist";
+    if (!insideDir(url, allowLocalRepos)) return "local repo path escapes --allow-local-repos base directory";
+  }
+  return null;
+}
+
+export function confineMediaFile(raw, mediaDir) {
+  if (!raw || !mediaDir) return { path: raw };
+  if (isAbsolute(raw)) return { error: "media path must stay inside --media-dir (absolute paths are not allowed): " + raw };
+  const root = existsSync(mediaDir) ? realpathSync(mediaDir) : resolve(mediaDir);
+  const cand = resolve(root, raw);
+  const rel = relative(root, cand);
+  if (rel.startsWith("..") || isAbsolute(rel)) return { error: "media path escapes --media-dir: " + raw };
+  if (!existsSync(cand)) return { error: "no media file at " + raw };
+  const real = realpathSync(cand);
+  const realRel = relative(root, real);
+  if (realRel.startsWith("..") || isAbsolute(realRel)) return { error: "media symlink escapes --media-dir: " + raw };
+  return { path: real };
 }
 
 // A public-looking name can still resolve to a private address, so the name is looked up before git runs, and git is
@@ -62,8 +89,8 @@ export async function repoHostCheck(url, { lookup = dnsLookup, ownAddresses } = 
   return { pin: u.hostname + ":" + (u.port || "443") + ":" + hit.addresses.map((a) => (a.family === 6 ? "[" + a.address + "]" : a.address)).join(",") };
 }
 
-export function fetchRepo({ url, commit, dir, run = runCommand, host }) {
-  const bad = host?.refused || checkRepoUrl(url);
+export function fetchRepo({ url, commit, dir, run = runCommand, host, allowLocalRepos = true }) {
+  const bad = host?.refused || checkRepoUrl(url, { allowLocalRepos });
   if (bad) return { status: "bad_url", error: bad };
   if (!COMMIT.test(commit || "")) return { status: "no_commit", error: "the eligibility list has no accepted commit for this team" };
   const pin = host?.pin ? ["-c", "http.curloptResolve=" + host.pin] : [];
@@ -192,20 +219,25 @@ export function demoEvidence({ video, transcript, whisperModel, dir, run = runCo
   if (!out.transcript && whisperModel) {
     if (/[:,'\\]/.test(whisperModel) || !existsSync(whisperModel)) return { status: "error", error: "the whisper model path must exist and contain no : , ' or backslash", frames: [] };
     const srt = join(dir, "transcript.srt");
-    const w = run("ffmpeg", ["-loglevel", "error", "-y", "-protocol_whitelist", "file", "-i", video, "-vn", "-af", "whisper=model=" + whisperModel + ":destination=" + srt + ":format=srt", "-f", "null", "-"]);
-    if (w.status === 0 && existsSync(srt)) out.transcript = srtToTranscript(readFileSync(srt, "utf8"));
+    const w = run("ffmpeg", ["-loglevel", "error", "-y", "-protocol_whitelist", "file", "-i", resolve(video), "-vn", "-af", "whisper=model=" + resolve(whisperModel) + ":destination=transcript.srt:format=srt", "-f", "null", "-"], { cwd: dir });
+    if (w.status === 0 && existsSync(srt)) {
+      out.transcript = srtToTranscript(readFileSync(srt, "utf8"));
+    } else {
+      out.transcript_error = firstLine(w.stderr) || (w.error?.message || "ffmpeg whisper filter failed (requires ffmpeg 8+ with whisper filter)");
+      return { ...out, status: "error", error: "whisper transcription failed: " + out.transcript_error };
+    }
   }
   return out;
 }
 
-export function collectTeam(sub, { event, elig, terms, out, run = runCommand, budget = BUDGET, whisperModel, host }) {
+export function collectTeam(sub, { event, elig, terms, out, run = runCommand, budget = BUDGET, whisperModel, host, allowLocalRepos = true, mediaDir = null }) {
   const dir = join(out, sub.team_id);
   mkdirSync(dir, { recursive: true });
-  const org = { team_id: sub.team_id, repo_url: checkRepoUrl(sub.repo_url) ? null : sub.repo_url, commit: elig?.accepted_sha ?? null, status: "", flags: [], files: [] };
+  const org = { team_id: sub.team_id, repo_url: checkRepoUrl(sub.repo_url, { allowLocalRepos }) ? null : sub.repo_url, commit: elig?.accepted_sha ?? null, status: "", flags: [], files: [] };
   const files = [];
   const gitDir = mkdtempSync(join(tmpdir(), "hackathon-eval-"));
   try {
-    const f = fetchRepo({ url: sub.repo_url, commit: org.commit, dir: join(gitDir, "repo.git"), run, host });
+    const f = fetchRepo({ url: sub.repo_url, commit: org.commit, dir: join(gitDir, "repo.git"), run, host, allowLocalRepos });
     org.status = f.status;
     if (f.error) org.error = f.error;
     if (f.status === "ok") {
@@ -221,6 +253,7 @@ export function collectTeam(sub, { event, elig, terms, out, run = runCommand, bu
         return cache.get(p);
       };
       let left = budget.lines;
+      const rawFiles = [];
       for (const { path, reason } of selectFiles(tree, { description: sub.description, read, budget })) {
         const text = read(path);
         if (text == null) { org.files.push({ path, reason, lines: 0, note: "binary or unreadable" }); continue; }
@@ -230,16 +263,24 @@ export function collectTeam(sub, { event, elig, terms, out, run = runCommand, bu
         if (partialKey(s.text)) { org.files.push({ path, reason, lines: 0, note: "left out: it holds a private key block with no end line, so the scrub can't tell where the key ends" }); continue; }
         left -= s.lines;
         org.files.push({ path, reason, lines: s.lines, total_lines: s.total });
-        files.push({ path: scrub(path, terms), reason, lines: s.lines, total_lines: s.total, text: scrub(s.text, terms) });
+        const scrubbedPath = scrub(path, terms);
+        rawFiles.push([scrubbedPath, s.text]);
+        files.push({ path: scrubbedPath, reason, lines: s.lines, total_lines: s.total, text: scrub(s.text, terms) });
       }
       org.tree = { files: tree.length, bytes: tree.reduce((n, t) => n + t.size, 0) };
+      var rawForScan = rawFiles;
     }
   } finally {
     rmSync(gitDir, { recursive: true, force: true });
   }
-  const demo = demoEvidence({ video: sub.video_file, transcript: sub.transcript_file, whisperModel, dir, run });
+  const vConf = sub.video_file ? confineMediaFile(sub.video_file, mediaDir) : { path: null };
+  const tConf = sub.transcript_file ? confineMediaFile(sub.transcript_file, mediaDir) : { path: null };
+  const demo = (vConf.error || tConf.error)
+    ? { status: "error", error: vConf.error || tConf.error, frames: [], transcript: null }
+    : demoEvidence({ video: vConf.path, transcript: tConf.path, whisperModel, dir, run });
   org.demo = { status: demo.status, ...(demo.error ? { error: demo.error } : {}), ...(demo.video ? { video: demo.video } : {}), frames: demo.frames.length, transcript: !!demo.transcript };
-  const injected = [...files.map((f) => [f.path, f.text]), ["transcript", demo.transcript || ""], ["description", sub.description]].filter(([, t]) => INSTRUCTION_RE.test(t)).map(([where]) => where);
+  const filePairs = typeof rawForScan !== "undefined" ? rawForScan : files.map((f) => [f.path, f.text]);
+  const injected = [...new Set([...filePairs, ...files.map((f) => [f.path, f.text]), ["transcript", demo.transcript || ""], ["description", sub.description]].filter(([, t]) => INSTRUCTION_RE.test(t)).map(([where]) => where))];
   if (injected.length) { org.flags.push("possible_prompt_injection"); org.injection_in = injected; }
   const limitations = [];
   if (org.status !== "ok") limitations.push("the repository could not be read, so there is no source");
@@ -265,7 +306,16 @@ export function collectTeam(sub, { event, elig, terms, out, run = runCommand, bu
   return { org, judge };
 }
 
-export function collect({ event, submissions, eligibility, out, only, run, budget, whisperModel, hosts = new Map() }) {
+export function checkGitVersion(run = runCommand) {
+  const r = run("git", ["--version"]);
+  if (r.status !== 0) throw new InputError("git is not installed (Git 2.37+ required)");
+  const m = /git version (\d+)\.(\d+)/i.exec(String(r.stdout || ""));
+  if (m && (Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 37))) {
+    throw new InputError("Git 2.37+ is required for DNS pinning (http.curloptResolve); found " + m[0]);
+  }
+}
+
+export function collect({ event, submissions, eligibility, out, only, run, budget, whisperModel, hosts = new Map(), allowLocalRepos = true, mediaDir = null }) {
   const ev = validateEvent(event);
   validateSubmissions(submissions);
   const elig = validateEligibility(eligibility, submissions);
@@ -274,27 +324,36 @@ export function collect({ event, submissions, eligibility, out, only, run, budge
   for (const sub of submissions) {
     if (only && sub.team_id !== only) continue;
     if (elig.get(sub.team_id)?.decision === "ineligible") continue;
-    const { org, judge } = collectTeam(sub, { event: ev, elig: elig.get(sub.team_id), terms, out, run, budget, whisperModel, host: hosts.get(sub.team_id) });
-    results.push({ team_id: sub.team_id, status: org.status, files: org.files.length, demo: org.demo.status, flags: org.flags, leaks: judge.leaks, ...(org.error ? { error: org.error } : {}) });
+    const { org, judge } = collectTeam(sub, { event: ev, elig: elig.get(sub.team_id), terms, out, run, budget, whisperModel, host: hosts.get(sub.team_id), allowLocalRepos, mediaDir });
+    results.push({ team_id: sub.team_id, status: org.status, files: org.files.length, demo: org.demo.status, flags: org.flags, leaks: judge.leaks, ...(org.error ? { error: org.error } : {}), ...(org.demo.error ? { demo_error: org.demo.error } : {}) });
   }
   return results;
 }
 
 async function main() {
   const a = process.argv.slice(2);
-  const get = (n) => { const i = a.indexOf("--" + n); return i < 0 ? undefined : a[i + 1]; };
+  const get = (n) => {
+    const i = a.indexOf("--" + n);
+    if (i < 0) return undefined;
+    const v = a[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new InputError("--" + n + " needs a value");
+    return v;
+  };
   try {
-    if (!get("event") || !get("submissions") || !get("eligibility") || !get("out")) throw new InputError("usage: evidence.mjs --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ [--team id] [--whisper-model file]");
+    if (!get("event") || !get("submissions") || !get("eligibility") || !get("out")) throw new InputError("usage: evidence.mjs --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ [--team id] [--whisper-model file] [--allow-local-repos dir] [--media-dir dir]");
+    checkGitVersion();
     const submissions = validateSubmissions(readJsonl(get("submissions")));
     const eligibility = readJsonl(get("eligibility"));
     const elig = validateEligibility(eligibility, submissions);
+    const allowLocalRepos = get("allow-local-repos") || false;
+    const mediaDir = get("media-dir") || dirname(resolve(get("submissions")));
     const hosts = new Map();
     for (const sub of submissions) {
       if ((get("team") && sub.team_id !== get("team")) || elig.get(sub.team_id)?.decision === "ineligible") continue;
       const host = await repoHostCheck(sub.repo_url);
       if (host) hosts.set(sub.team_id, host);
     }
-    const results = collect({ event: readJson(get("event")), submissions, eligibility, out: get("out"), only: get("team"), whisperModel: get("whisper-model"), hosts });
+    const results = collect({ event: readJson(get("event")), submissions, eligibility, out: get("out"), only: get("team"), whisperModel: get("whisper-model"), hosts, allowLocalRepos, mediaDir });
     console.log(JSON.stringify(results, null, 2));
     process.exit(results.some((r) => r.status !== "ok" || r.leaks.length || r.demo === "error") ? 1 : 0);
   } catch (err) {

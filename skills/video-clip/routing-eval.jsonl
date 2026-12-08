@@ -1,8 +1,13 @@
-// Routing eval fixtures for skills/video-clip. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"cut a clip from this video","expected_skill":"video-clip"}
-{"intent":"clip from 12:30 to 13:05","expected_skill":"video-clip"}
-{"intent":"make clips from this interview","expected_skill":"video-clip"}
-{"intent":"trim this video for social","expected_skill":"video-clip"}
-{"intent":"vertical clip for reels","expected_skill":"video-clip"}
-{"intent":"frame accurate ffmpeg cut","expected_skill":"video-clip"}
-{"intent":"convert 30 celsius to fahrenheit","expected_skill":null}
+// Routing eval fixtures for skills/video-clip. Positive intents cut specific local video clips; sibling rows name their owning skill; null rows load no skill.
+{"intent":"pull out a 35-second segment of keynote.mp4 from 12:31 to 13:05 ready for posting","expected_skill":"video-clip"}
+{"intent":"export 0:40 to 1:15 from this product demo video without keyframe drift","expected_skill":"video-clip"}
+{"intent":"crop interview.mp4 between 4:10 and 4:52 into a 9:16 1080x1920 social video","expected_skill":"video-clip"}
+{"intent":"re-encode founder-talk.mov from 18:05 to 18:48 with speech padding so the opening word isn't chopped","expected_skill":"video-clip"}
+{"intent":"slice two highlights out of fireside.mp4 at 03:12-03:55 and 22:10-22:50 and verify the first and last spoken words","expected_skill":"video-clip"}
+{"intent":"go through my last five archived podcast recordings and find the best 45-second moments to clip","expected_skill":"audio-archive-to-clips"}
+{"intent":"re-edit my raw footage to match the cut rhythm and pacing of this reference video","expected_skill":"edit-reverse"}
+{"intent":"transcribe this whole 90-minute interview with speaker labels first","expected_skill":"transcribe"}
+{"intent":"write a script and shot list for our upcoming product launch video","expected_skill":"launch-video"}
+{"intent":"clip 0:30 to 1:00 from https://example.com/watch?v=abc123","expected_skill":null}
+{"intent":"trim seconds 15 to 45 out of this single mp3 voice recording","expected_skill":null}
+{"intent":"what aspect ratio works best for vertical short-form social videos?","expected_skill":null}

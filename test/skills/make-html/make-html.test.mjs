@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildHtml, hasLoginUrl, prepareMarkdown, wrapPage } from "../../../skills/make-html/scripts/build.mjs";
@@ -151,5 +151,44 @@ describe("make-html: an opening block of labels", () => {
     expect(r.note).not.toContain("Owner");
     writeFileSync(join(dir, "b.md"), "---\ntitle: Real\n---\nBody\n");
     expect((await buildHtml(join(dir, "b.md"), join(dir, "b.html"), { run })).note).toBeUndefined();
+  });
+
+  test("prose @import/curl/Mastodon do not false-fail, unsafe SVGs and escaping images are rejected, and overwrite is opt-in", async () => {
+    const clean = wrapPage("Notes", "<p>Use curl(https://example.com) or @import in CSS; Mastodon is fine.</p>", "@media print {}");
+    expect(checkHtml(clean)).toEqual({ errors: [], warnings: [] });
+    const dir = mkdtempSync(join(tmpdir(), "mh-guard-"));
+    const sub = join(dir, "in");
+    mkdirSync(sub);
+    writeFileSync(join(dir, "secret.png"), Buffer.from([1, 2, 3]));
+    writeFileSync(join(sub, "bad.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const prep = prepareMarkdown("![a](../secret.png)\n![b](bad.svg)", sub);
+    expect(prep.warnings.length).toBe(2);
+    expect(prep.warnings[0]).toContain("escapes");
+    expect(prep.warnings[1]).toContain("SVG not embedded");
+    writeFileSync(join(sub, "doc.md"), "# Doc\n\nHi");
+    const run = async (_f, args) => { writeFileSync(args[args.indexOf("-o") + 1], "<h1>Doc</h1><p>Hi</p>"); return { code: 0 }; };
+    const out = join(sub, "doc.html");
+    expect((await buildHtml(join(sub, "doc.md"), out, { run })).ok).toBe(true);
+    expect((await buildHtml(join(sub, "doc.md"), out, { run })).ok).toBe(false);
+    expect((await buildHtml(join(sub, "doc.md"), out, { run, overwrite: true })).ok).toBe(true);
+  });
+
+  test("preserves code-block image syntax, rejects directories, strips signed queries and blocks meta-refresh/base/inline-fetch", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mh-l2-"));
+    mkdirSync(join(dir, "dir.png"));
+    const md = "```md\n![inside](missing.png)\n```\nInline `![code](missing.png)` and ![dir](dir.png) and ![web](https://cdn.example.com/x.png?token=abc)\n";
+    const prep = prepareMarkdown(md, dir);
+    expect(prep.markdown).toContain("![inside](missing.png)");
+    expect(prep.markdown).toContain("`![code](missing.png)`");
+    expect(prep.markdown).not.toContain("token=abc");
+    expect(prep.warnings.join(" ")).toContain("not a regular file");
+    expect(prep.warnings.join(" ")).not.toContain("token=abc");
+    const bad = wrapPage("T", '<meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/"><table background="https://evil.example/bg.png"></table><svg><script href="https://evil.example/s.js"/></svg><script>fetch("https://evil.example")</script>', "@media print {}");
+    const errs = checkHtml(bad).errors.map((e) => e.message).join("\n");
+    expect(errs).toContain("meta refresh");
+    expect(errs).toContain("<base href=");
+    expect(errs).toContain("legacy background");
+    expect(errs).toContain("external script");
+    expect(errs).toContain("external network request");
   });
 });

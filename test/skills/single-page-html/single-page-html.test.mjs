@@ -216,4 +216,34 @@ describe("single-page-html", () => {
     expect((await toSingleHtml(join(dir, "nope.md"), join(dir, "o.html"))).ok).toBe(false);
     expect((await toSingleHtml(join(dir, "in.md"), join(dir, "o.txt"))).error).toContain(".html");
   });
+
+  test("catches secrets in relative/protocol-relative links, strips YAML frontmatter, uses pagetitle for H1 docs, and creates parent dirs", async () => {
+    expect(carriesLogin("/download?token=abc")).toBe(true);
+    expect(carriesLogin("//user:pw@example.com/a")).toBe(true);
+    const { dir } = setup();
+    writeFileSync(join(dir, "fm.md"), "---\ntitle: Board Memo\n---\n# Heading\n\nBody\n");
+    const { run, calls } = fakePandoc(ast());
+    const out = join(dir, "nested", "out.html");
+    const r = await toSingleHtml(join(dir, "fm.md"), out, { run });
+    expect(r.ok).toBe(true);
+    expect(calls[1].args).toContain("pagetitle=Board Memo");
+    expect(existsSync(out)).toBe(true);
+  });
+});
+
+describe("single-page-html loop-2 hardening", () => {
+  test("ignores # comments in fenced code, ignores HTML comments, allows ?key=, rejects non-image files and catches SVG/meta-refresh/srcset refs", async () => {
+    expect(carriesLogin("https://tracker.example.com/issues?key=ENG-42")).toBe(false);
+    const { dir } = setup();
+    writeFileSync(join(dir, "secret.txt"), "not an image");
+    expect(localImage("secret.txt", dir).ok).toBe(false);
+    writeFileSync(join(dir, "bad.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>');
+    expect(localImage("bad.svg", dir).ok).toBe(false);
+    expect(networkReferences('<svg><use xlink:href="https://evil.example/a.svg#x"/></svg><meta http-equiv="refresh" content="0;url=https://evil.example/r">')).toEqual(["https://evil.example/a.svg", "https://evil.example/r"]);
+    writeFileSync(join(dir, "code.md"), "---\ntitle: Code Doc\n---\n```bash\n# not an H1\necho hi\n```\n");
+    const { run, calls } = fakePandoc(ast({ t: "RawBlock", c: ["html", "<!-- style = clean -->"] }));
+    const r = await toSingleHtml(join(dir, "code.md"), join(dir, "code.html"), { run });
+    expect(r.ok).toBe(true);
+    expect(calls[1].args).toContain("title=Code Doc");
+  });
 });

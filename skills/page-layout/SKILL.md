@@ -11,7 +11,7 @@ description: |
   images and a contact sheet, and checks that the given copy is printed exactly.
 triggers:
   - "design a poster"
-  - "print layout"
+  - "print layout for a poster or flyer"
   - "print-ready layout"
   - "design a brochure"
   - "typeset a page"
@@ -46,21 +46,18 @@ method: it makes the measurements of a page agree with each other.
 
 ## Setup
 
-1. **Node 20 or newer.** No packages to install.
-2. **A Chrome or Chromium already on the machine.** The tools use, in order:
-   the path in `GSKILLS_BROWSER`; Chrome for Testing installed with
-   `@puppeteer/browsers` under `~/cft` or `~/.cache/puppeteer`; Playwright's
-   Chromium (under `PLAYWRIGHT_BROWSERS_PATH` or `~/.cache/ms-playwright`);
-   then a Chrome, Chromium or Edge on the PATH, or Chrome or Chromium in
-   /Applications on a Mac.
+1. **Node.js 20+** and an installed checkout that includes `lib/browser.mjs` and `lib/env.mjs` (zero npm packages).
+2. **Chrome or Chromium 133+ already on the machine** (133+ supports CSS `text-box: trim-both cap alphabetic` used by `grid.mjs` `.sit`/`.hang` classes; `render.mjs` warns if an older Chrome is detected). The tools search, in order:
+   `GSKILLS_BROWSER`; Chrome for Testing under `~/cft` or `~/.cache/puppeteer`; Playwright's
+   Chromium under `PLAYWRIGHT_BROWSERS_PATH` or `~/.cache/ms-playwright`;
+   then Chrome, Chromium or Edge on `PATH` (used on Windows too), or Chrome/Chromium in `/Applications` on macOS.
 3. **If no Chrome is found**, the tools stop and say so. Tell the user the one
-   command for their system and wait for their yes before you run it; never
-   install a browser, or anything else, without that yes:
+   command for their system and wait for their yes before running it; never
+   install a browser without approval:
    - macOS with Homebrew: `brew install --cask google-chrome`
-   - Linux, or a Mac without Homebrew: `npx @puppeteer/browsers install chrome@stable --path ~/cft`
-     (downloads Chrome for Testing into `~/cft`, where the tools look).
+   - Linux, or macOS without Homebrew: `npx @puppeteer/browsers install chrome@stable --path ~/cft`
 4. **Run the self-test once on each new machine:**
-   `node skills/page-layout/scripts/selftest.mjs`. It renders a page built to
+   `S=<this skill's folder>/scripts && node "$S/selftest.mjs"`. It renders a page built to
    fail every error check and confirms each one fires, renders a clean page and
    confirms it passes, tests the copy check both ways, checks the grid
    builder's arithmetic on a worked example, and confirms every grid warning
@@ -78,16 +75,18 @@ image, a font, a script) is refused and reported as `remote-file`, so a page
 can't reach the web or your own network and the PDF never depends on a site
 that may change. Save what the page needs next to it and link the local copy.
 
-Output goes to `--out DIR`, else `$PAGE_LAYOUT_SCRATCH`, else a `page-layout`
-folder in the system temp folder.
+For `render.mjs` and `selftest.mjs`, output goes to `--out DIR`, else `$PAGE_LAYOUT_SCRATCH`,
+else a `page-layout` folder in the system temp directory. `grid.mjs` writes to `--out DIR`
+(defaulting to the current directory). When a page uses `data-include` or `data-fit`,
+`render.mjs` writes `<name>.standalone.html` beside the source HTML (or inside `--out` if you pass `--standalone-in-out`).
 
 ## Making a page
 
-Build every page with the grid step below unless you have a reason to skip it.
-Write the page as HTML. Each page is an element with class `page`, sized in CSS
-to the trim size, with a matching `@page { size: W H; margin: 0 }`. Link
-`skills/page-layout/assets/fonts.css` to use the bundled fonts, or load your
-own static font files with `@font-face`.
+Write the page as HTML following **The grid step** below. Each page is an element
+with class `page`, sized in CSS to the trim size, with a matching `@page { size: W H; margin: 0 }`.
+Link the bundled stylesheet `<this skill's folder>/assets/fonts.css` using a path relative to the
+HTML file (or a `file://` URL, or copy `assets/` beside the delivered HTML), or load your own static
+font files with `@font-face`.
 
 The bundled fonts are unmodified static files from each family's own release,
 so they embed properly in the PDF, and both cover Latin (Western and Central
@@ -108,25 +107,22 @@ Two attributes the renderer acts on:
 
 And two that tell the checks what you meant:
 
-- `data-overlap` on type you set on a picture on purpose: the collision check
-  lets it pass and the contrast check tests it instead.
-- `data-art` on an element that is a picture or a block of colour but isn't
-  an image, so collisions treat it as art.
+- `data-overlap` on text explicitly opted into contrast testing against artwork behind it (text placed directly over an image or `data-art` element is also contrast-tested automatically by `overlap-contrast`).
+- `data-art` on a non-`<img>` element (such as a colour block or SVG) so the checks treat it as artwork for `covered` and `overlap-contrast`.
 
 ## Tools
 
-All are in `skills/page-layout/scripts/`, and every one that opens Chrome takes
-`--no-sandbox`.
+All scripts live in `S=<this skill's folder>/scripts/`; every browser script takes `--no-sandbox`, exits `2` on missing inputs, invalid arguments or missing Chrome, and refuses to overwrite unrelated files unless `--overwrite` is passed. During rendering, `render.mjs` blocks all `http(s)` requests and restricts `file://` subresources to the page's own folder, bundled `assets/`, `--out`, and read-only system font directories.
 
 | Tool | What it does |
 |---|---|
-| `node render.mjs page.html [--out DIR] [--scale 2] [--pages SELECTOR] [--strict]` | Writes `<name>.pdf`, `<name>-p1.png` and so on, `<name>-contact.png` (all pages side by side), `<name>-report.json`, and `<name>.standalone.html` when the page uses `data-include` or `data-fit` (deliver that copy as the source). Prints the PDF's fonts and every fault. Exits 1 on any error, and with `--strict` on any warning too. |
-| `node copycheck.mjs page.html copy.txt` | Checks that each line of copy.txt (the given copy, one item per line) is on the page character for character, ignoring spaces and line breaks, and lists numbers on the page that the copy doesn't contain. Exits 1 when a line is missing or changed. |
-| `node compare.mjs out.png a.png b.png [c.png ...] [--labels "A,B,C"]` | Puts several renders side by side at the same height in one PNG. |
-| `node chart.mjs spec.json > chart.svg` | A bar, column, line or scatter chart as SVG from numbers, labelled directly with no legend; the spec is described at the top of the file. Every colour, the font and the label sizes can be set. |
-| `node finish.mjs in.png out.png --size 4x3in [--ppi 300] [--focus 0.5,0.4] [--mode keep\|gray\|duotone]` | Crops and sizes a picture to the exact box it fills, never stretching it. |
-| `node grid.mjs --trim WxH --margins top,inside,bottom,outside --body SIZE/LEADING --cols N --rows N [--gap-lines 1] [--gutter 1line] [--font F] [--spread] [--out DIR]` | Builds a grid: the type area in whole lines, columns, and fields in whole lines with whole-line gaps. Writes `grid.json` and `grid.css` and prints the measure in words a line, the other exact divisions of the line count, and the leadings that stay on the grid. |
-| `node selftest.mjs` | Proves the checks on this machine (Setup, step 4). |
+| `node "$S/render.mjs" page.html [--out DIR] [--scale 2] [--pages SELECTOR] [--strict] [--standalone-in-out] [--overwrite]` | Writes `<name>.pdf`, `<name>-p1.png`…, `<name>-contact.png`, `<name>-report.json`, and (for `data-include`/`data-fit`) `<name>.standalone.html`. Tracks owned outputs in `.page-layout-outputs.json`. Exits 1 on errors (and warnings with `--strict`). |
+| `node "$S/copycheck.mjs" page.html copy.txt [--pages SELECTOR] [--ignore-case]` | Confirms each line of `copy.txt` appears verbatim on the page (ignoring whitespace/line breaks) and lists extra numbers not in the copy. Exits 1 on missing lines or source-case differences. |
+| `node "$S/compare.mjs" out.png a.png b.png [c.png ...] [--labels "A,B,C"] [--height 1400] [--overwrite]` | Places multiple renders side by side at equal height in one PNG (refuses to overwrite existing `out.png` without `--overwrite`). |
+| `node "$S/chart.mjs" spec.json > chart.svg` | Generates a bar, column, line or scatter SVG chart directly labelled with no legend (exits 2 on missing/invalid JSON spec). |
+| `node "$S/finish.mjs" in.png out.png --size 4x3in [--ppi 300] [--focus 0.5,0.4] [--mode keep\|gray\|duotone] [--ink #111111] [--paper #ffffff] [--contrast 1] [--grain 0.025] [--no-trim] [--overwrite]` | Crops and sizes a picture to its exact box without stretching; supports press grayscale and two-ink duotone. |
+| `node "$S/grid.mjs" --trim WxH --margins top,inside,bottom,outside --body SIZE/LEADING --cols N --rows N [--gap-lines 1] [--gutter 1line] [--font "Inter Text"\|"Inter Display"\|"Source Serif 4 Text"\|"Source Serif 4 Display"] [--weight 400\|700] [--spread] [--out DIR] [--overwrite]` | Builds a modular baseline grid (default font `"Source Serif 4 Text"`, weight `400`), writing owned `grid.json` and `grid.css` into `--out` (default CWD). |
+| `node "$S/selftest.mjs" [--out DIR]` | Proves all checks on this machine (Setup, step 4). |
 
 Open the PNGs and look at them.
 
@@ -138,13 +134,13 @@ Errors are faults a reader or a printer would hit. Each one fails the render.
 |---|---|
 | `overset` | Text runs past a box that clips it, so some of it is hidden. |
 | `area-overflow` | A grid or flex item's content runs past its area or box and onto what sits below or beside it (for example a `flex: 1; min-height: 0` column whose last item spills over the next section). |
-| `collision` | Text overlaps other text, or a picture without `data-overlap`. |
+| `collision` | Text overlaps other text. |
 | `covered` | A picture or block of colour is painted over text, so some of its words are hidden. |
 | `rule-strike` | A line drawn with `::before` or `::after` runs through text. |
 | `off-page` | Text sits outside the page and won't print. |
 | `trim-safety` | Text is within 0.125 in of the trim, or past it, where the cut can take it off. |
 | `min-size` | Text, including chart text at its printed scale, is under 6.5 pt. |
-| `overlap-contrast` | Type marked `data-overlap` is below 3:1 (2:1 for large type) against the busiest tenth of the picture behind it. Between that and 4.5:1 (3:1 large) is a warning. |
+| `overlap-contrast` | Type placed over a picture/`data-art` (or marked `data-overlap`) is below 3:1 (2:1 for large type) against the busiest tenth of the art behind it. Between that and 4.5:1 (3:1 large) is a warning. |
 | `broken-word` | A word is split across two lines with no hyphen. |
 | `font-fallback` | A font named first isn't loaded, or the font lacks some characters, so Chrome drew the text (or just those characters) in a system font. The message names the characters and the font Chrome used. |
 | `image-missing` | An image didn't load. |

@@ -1,6 +1,8 @@
-// Routing eval fixtures for skills/qr-code. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"make a qr code for https://example.com/menu so people can scan it at the table","expected_skill":"qr-code"}
-{"intent":"wifi qr code for the guest network please, password is on the fridge note","expected_skill":"qr-code"}
-{"intent":"can you give me a qr code as text I can paste into our group chat","expected_skill":"qr-code"}
-{"intent":"I need a scannable code that opens the signup form at example.org/join","expected_skill":"qr-code"}
-{"intent":"what does QR stand for","expected_skill":null}
+// Routing eval fixtures for skills/qr-code. Positive intents include triggers and natural paraphrases; null rows should load no skill.
+{"intent":"make a qr code for https://example.com/rsvp","expected_skill":"qr-code"}
+{"intent":"give me a qr code for this link as an SVG","expected_skill":"qr-code"}
+{"intent":"create a wifi qr code for our guest network","expected_skill":"qr-code"}
+{"intent":"generate a scannable qr code for our event check-in","expected_skill":"qr-code"}
+{"intent":"encode my vCard file into a printable square code guests can scan with their phone","expected_skill":"qr-code"}
+{"intent":"decode the URL inside this qr-photo.png image","expected_skill":null}
+{"intent":"generate a 1D UPC-A retail barcode for SKU 012345678905","expected_skill":null}

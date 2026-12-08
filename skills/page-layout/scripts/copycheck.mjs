@@ -7,20 +7,25 @@
 // CSS text-transform is fine (the check reads the text before it). Text nobody can see (hidden, fully transparent or
 // coloured transparent) does not count.
 // It also lists every number on the page that the copy does not contain. Exit code 1 when a line is missing.
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const here = dirname(fileURLToPath(import.meta.url));
 import { inlineIncludes, launch } from './cdp.mjs';
 const a = process.argv.slice(2);
 const opt = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
-const [page, copyFile] = a.filter((x, i) => !x.startsWith('--') && !(i && a[i - 1].startsWith('--') && a[i - 1] !== '--no-sandbox'));
-if (!page || !copyFile) { console.error('usage: node copycheck.mjs page.html copy.txt [--pages SELECTOR]'); process.exit(2); }
+const [page, copyFile] = a.filter((x, i) => !x.startsWith('--') && !(i && a[i - 1].startsWith('--') && !['--no-sandbox', '--ignore-case'].includes(a[i - 1])));
+if (!page || !copyFile) { console.error('usage: node copycheck.mjs page.html copy.txt [--pages SELECTOR] [--ignore-case] [--no-sandbox]'); process.exit(2); }
+if (!existsSync(resolve(page))) { console.error('copycheck.mjs: page file not found: ' + resolve(page)); process.exit(2); }
+if (!existsSync(resolve(copyFile))) { console.error('copycheck.mjs: copy file not found: ' + resolve(copyFile)); process.exit(2); }
+const ignoreCase = a.includes('--ignore-case');
 const tidy = s => s.normalize('NFC').replace(/\u00AD/g, '').replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"');
 const norm = s => tidy(s).replace(/\s+/g, '');
 // The page's text with its spaces taken out, remembering where a space was, so a match can be held to whole runs.
 const spaced = s => { let t = '', gap = true; const at = []; for (const c of tidy(s)) { if (/\s/.test(c)) { gap = true; continue; } at[t.length] = gap; t += c; gap = false; } at[t.length] = true; return { t, at }; };
 const sel = opt('--pages', '.page');
-const b = await launch({ noSandbox: a.includes('--no-sandbox'), deadline: 120000 });
+let b;
+try { b = await launch({ noSandbox: a.includes('--no-sandbox'), deadline: 120000, allowedRoots: [dirname(resolve(page)), resolve(here, '..', 'assets'), '/usr/share/fonts', '/usr/local/share/fonts', '/Library/Fonts', '/System/Library/Fonts'] }); } catch (e) { console.error('copycheck.mjs: ' + e.message); process.exit(2); }
 let text;
 try {
   await b.page('Emulation.setEmulatedMedia', { media: 'print' });
@@ -86,4 +91,4 @@ const given = new Set(nums(lines.join(' ')));
 const extra = [...new Set(nums(text))].filter(x => !given.has(x));
 if (extra.length) console.log('NUMBERS on the page that the copy does not contain: ' + extra.join('  '));
 console.log(lines.length - missing - caseOnly + ' of ' + lines.length + ' copy lines found exactly' + (caseOnly ? ', ' + caseOnly + ' only in other capitals' : '') + (missing ? ', ' + missing + ' missing or changed' : ''));
-process.exit(missing ? 1 : 0);
+process.exit(missing || (!ignoreCase && caseOnly) ? 1 : 0);

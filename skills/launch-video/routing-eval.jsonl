@@ -1,8 +1,11 @@
-// Routing eval fixtures for skills/launch-video. Positive intents include a trigger phrase; null rows should load no skill.
+// Routing eval fixtures for skills/launch-video. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
 {"intent":"write a launch video script","expected_skill":"launch-video"}
 {"intent":"grade my launch video","expected_skill":"launch-video"}
 {"intent":"is my launch video good","expected_skill":"launch-video"}
 {"intent":"shot list for a product launch video","expected_skill":"launch-video"}
-{"intent":"feedback on this demo video","expected_skill":"launch-video"}
-{"intent":"make a launch video for x","expected_skill":"launch-video"}
+{"intent":"feedback on my product demo video","expected_skill":"launch-video"}
+{"intent":"help me script a 30-second product announcement video that opens on the payoff","expected_skill":"launch-video"}
+{"intent":"judge 20 hackathon team repos and demo videos","expected_skill":"hackathon-eval"}
+{"intent":"cut three 30-second clips from this hour-long recording","expected_skill":"video-clip"}
+{"intent":"write a 15-second comedy skit for social","expected_skill":"comedy-video-skit"}
 {"intent":"tell me a fun fact about octopuses","expected_skill":null}

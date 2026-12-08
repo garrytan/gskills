@@ -1,8 +1,10 @@
-// Routing eval fixtures for skills/festival-guide. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"festival guide","expected_skill":"festival-guide"}
-{"intent":"what should we see at the festival","expected_skill":"festival-guide"}
-{"intent":"rank the festival films","expected_skill":"festival-guide"}
-{"intent":"plan our festival schedule","expected_skill":"festival-guide"}
-{"intent":"movies playing while we are there","expected_skill":"festival-guide"}
-{"intent":"build a film festival compendium","expected_skill":"festival-guide"}
-{"intent":"how many ounces are in a pound","expected_skill":null}
+// Routing eval fixtures for skills/festival-guide. Positive intents paraphrase film festival screening guides; sibling rows name their owning skill; null rows load no skill.
+{"intent":"help us decide which movies to catch during our four days at TIFF based on real critic reviews and venue walks","expected_skill":"festival-guide"}
+{"intent":"score and rank this year's Sundance lineup against our group's taste without confusing hype for real reviews","expected_skill":"festival-guide"}
+{"intent":"put together a walkable screening schedule for Venice Film Festival between Sept 4 and Sept 8 with transfer buffers","expected_skill":"festival-guide"}
+{"intent":"check our Telluride film picks for overlapping showtimes and separate reviewed premieres from advance buzz","expected_skill":"festival-guide"}
+{"intent":"build a daily film festival guide for NYFF with backup screenings for any clashes","expected_skill":"festival-guide"}
+{"intent":"organize 24 developer conference talks into three parallel rooms with no audience clashes","expected_skill":"audience-track-planning"}
+{"intent":"plan our Coachella weekend stage set times so we catch every headliner","expected_skill":null}
+{"intent":"what movie showtimes are playing at my local AMC theater tonight?","expected_skill":null}
+{"intent":"what should I watch on streaming tonight?","expected_skill":null}

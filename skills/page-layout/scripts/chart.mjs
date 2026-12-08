@@ -10,9 +10,18 @@
 // Highlighted items take the accent colour; the rest take ink or grey. Every colour and the font are settable. Titles go in HTML.
 // A colour is #rgb, #rrggbb, rgb(), rgba(), hsl(), hsla() or a colour name; a font is a family name in any script.
 // A value below the axis minimum (0 unless min, yMin or xMin says otherwise) or above a set maximum is refused, not drawn.
-import { readFileSync } from 'node:fs';
-const s = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+import { existsSync, readFileSync } from 'node:fs';
 const die = m => { console.error('chart.mjs: ' + m); process.exit(2); };
+const specFile = process.argv[2];
+if (!specFile || specFile.startsWith('--')) die('usage: node chart.mjs spec.json > chart.svg');
+if (!existsSync(specFile)) die('spec file not found: ' + specFile);
+let s;
+try { s = JSON.parse(readFileSync(specFile, 'utf8')); } catch (e) { die('cannot parse JSON spec: ' + e.message); }
+if (!s || typeof s !== 'object' || Array.isArray(s)) die('spec must be a JSON object');
+if (!['bar', 'column', 'line', 'scatter'].includes(s.type)) die('spec.type must be bar, column, line or scatter');
+if ((s.type === 'bar' || s.type === 'column') && (!Array.isArray(s.data) || !s.data.length)) die(s.type + ' chart needs a non-empty data array');
+if (s.type === 'line' && (!Array.isArray(s.series) || !s.series.length)) die('line chart needs a non-empty series array');
+if (s.type === 'scatter' && (!Array.isArray(s.points) || !s.points.length)) die('scatter chart needs a non-empty points array');
 const colour = v => /^(#[0-9a-f]{3,8}|[a-z]+|(rgba?|hsla?)\([\d\s.,%/+-]+\))$/i.test(v) ? v : die('a colour must be #rgb, #rrggbb, rgb(), hsl() or a colour name, not ' + JSON.stringify(v));
 const positive = (v, d) => { const n = v ?? d; return typeof n === 'number' && n > 0 && Number.isFinite(n) ? n : die('width, height, size, small, labelWidth, labelRoom and every step must be positive numbers'); };
 const W = positive(s.width, 360), H = positive(s.height, 200), ink = colour(s.ink || '#111111'), acc = colour(s.accent || ink), grey = colour(s.grey || '#6e6e6e'), font = s.font || 'Inter Text';

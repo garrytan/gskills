@@ -2,18 +2,16 @@
 name: edit-reverse
 version: 1.0.0
 description: |
-  Learn the pacing of a video edit the user likes and use it on their own
-  footage. Measures a reference video file the user has (every cut, shot
-  lengths, cuts per minute, where it speeds up and where it holds, silences
-  and caption timing) as numbers, writes those down as a recipe, then
-  builds a new video cut from the user's own clips and checks it against
-  the recipe. Takes technique only; nothing from the reference ends up in
-  the new video.
+  Reverse-engineer the pacing of a reference video edit the user already has
+  and optionally apply that pacing recipe to the user's own footage. Measures
+  detected hard cuts, shot lengths, cuts per minute, long holds, and silences
+  as numbers, observes caption style from extracted frames, writes a pacing
+  recipe, and can build and verify a new cut from the user's own clips.
 triggers:
   - "match the pacing of this edit"
-  - "analyze the cuts in this video"
+  - "analyze the cuts and pacing in this video"
   - "make my footage cut like this reference"
-  - "shot length breakdown of a video"
+  - "shot length breakdown of a reference video"
   - "edit my video clips with this reference's cuts and pacing"
 tools:
   - exec
@@ -25,88 +23,115 @@ proactive: on-request
 
 # Edit reverse
 
-Pacing is measurable: how long shots last, how often it cuts, where it
-slows down for a moment that matters, where the sound drops out. Measure
-that from a reference, then cut the user's own footage to the same numbers.
-The recipe is what carries over; the reference's pictures, words, music and
-captions never do.
+Pacing is measurable: how long shots last, how often it cuts, where it holds,
+and where audio drops out. Measure those numbers from a local reference
+video, write a recipe, and—when the user wants a new edit—cut their own
+footage to match and check it against the recipe.
 
-## What it works on
+## Boundaries
 
-- **The reference** is a video file the user already has on this machine.
-  This skill doesn't download anything; if they only have a link, they
-  provide the file.
-- **The new cut** uses only footage, music and text the user owns or has a
-  licence for. Never put a frame, sound or line from the reference into it.
-- Don't make a video that shows a real person doing or saying something
-  they didn't.
+Use this skill for reference pacing analysis and building a multi-shot cut
+matched to those numbers. To cut a single clip from one video at known
+timestamps, use `video-clip`; to script a product launch video, use
+`launch-video`.
+
+## Prerequisites & safety
+
+- **Required:** Node.js (>= 18), `ffmpeg` and `ffprobe` on `PATH` (with H.264
+  encoding for building cuts and `drawtext` when burning captions; pass
+  `--font <file.ttf>` on builds without `fontconfig`). Works standalone with
+  no GBrain required.
+- **Reference video:** Must already exist on this machine. Never download
+  from a URL; ask the user for the local file.
+- **User footage only:** Pass `--reference reference.mp4` (repeatable) to
+  `build` so the script mechanically rejects any EDL source or `--music`
+  resolving to the reference file.
+- **No clobbering:** Never pass `--overwrite` unless the user explicitly
+  confirmed replacing an existing file or folder. Use fresh output folders
+  (`ref-1`, `cut-1`, `cut-2`) on reruns; `analyze --overwrite` replaces only
+  its own generated report files and numbered `frames/NNN.jpg` files without
+  deleting unrelated user files (and refuses `.` or non-directories).
 
 ## 1. Measure the reference
 
 ```bash
-E=<this skill's folder>/scripts/edit.mjs
-node $E analyze reference.mp4 ref [--threshold 0.3] [--frames]
+node skills/edit-reverse/scripts/edit.mjs analyze reference.mp4 ref-1 --frames
 ```
 
-It finds hard cuts with ffmpeg's scene score and quiet stretches with
-`silencedetect`, creates the folder `ref` and writes `ref/shots.tsv`
-(every shot's start, end and length), `ref/stats.json` (shot count, cuts
-per minute, mean and median shot, median per third of the video, long holds
-at twice the median or more, a length histogram, the number of silences, or
-`null` when the video has no audio) and, with `--frames`, one small frame
-per shot to look at. If `ref` already exists it stops; pick a new folder,
-or pass `--overwrite` to write into it. If ffprobe or any ffmpeg step
-fails it prints the error and exits non-zero rather than writing partial
-numbers.
+This runs scene-change detection (`--threshold 0.3` by default; lower to
+`0.15–0.2` for soft cuts or raise to `0.45` for high motion), persists
+`threshold` in `ref-1/stats.json`, runs silence detection (skipped
+automatically if the reference has no audio), and writes `ref-1/shots.tsv`,
+`ref-1/silences.json`, `ref-1/stats.json`, and (with `--frames`) mid-shot
+JPEGs under `ref-1/frames/`.
 
-Threshold 0.3 suits ordinary footage. Use 0.2 for dark or low-contrast
-video, and 0.4 when handheld movement creates false cuts. Dissolves read as
-a run of very short shots; count them as one transition.
+## 2. Write the pacing recipe (`recipe.md`)
 
-## 2. Write the recipe
+Combine the numbers from `ref-1/stats.json` with visual inspection of
+`ref-1/frames/*.jpg`:
 
-Look at the frames and, if there's speech, a transcript (the video-clip
-skill shows how). Write `recipe.md` as numbers and patterns only:
+- **Tempo:** cuts per minute, median shot length, and median by third
+  (opening / middle / close).
+- **Holds & structure:** where `long_holds` land (`at_share`) and what is on
+  screen in those frames.
+- **Captions & framing:** position, line length, colour/border style observed
+  from extracted frames.
+- **Optional speech timing:** skip if not needed, or run local Whisper
+  (`whisper reference.mp4 --model small --output_format srt`) to see whether
+  cuts follow sentences. Do **not** upload reference footage to a cloud
+  transcription service unless the user confirms both upload rights and paid
+  transfer first—and always pass BOTH `--out` and `--segments` so transcript
+  text stays in local files rather than session logs:
+  ```bash
+  node skills/transcribe/scripts/transcribe.mjs reference.mp4 --out ref-1.transcript.md --segments ref-1.segments.json
+  node skills/transcribe/scripts/transcribe.mjs reference.mp4 --out ref-1.transcript.md --segments ref-1.segments.json --yes
+  ```
+- **Sound:** music/audio drop timestamps and durations from `ref-1/silences.json`.
 
-- **Shape**: how long before the first cut, where the turn comes (as a share
-  of the running time), how it ends.
-- **Rhythm**: median shot per third; where it speeds up; where the long
-  holds sit and how long they are.
-- **Cut logic**: on a word, on a beat, on a look, on movement; whether the
-  sound leads or trails the picture.
-- **Captions**: words per card, seconds on screen, position, when they
-  appear relative to the cut.
-- **Sound**: where the music drops out and for how long.
+**Analyze-only stopping point:** If the user only asked to analyze a
+reference video or produce a shot breakdown/recipe, stop here and report
+`ref-1/stats.json`, `ref-1/silences.json` highlights, and `recipe.md`.
 
-## 3. Build from the user's footage
+## 3. Build from the user's footage (when requested)
 
-Write an edit list, one shot per line, tab-separated:
-`source<TAB>in seconds<TAB>out seconds<TAB>optional caption`. Fill the
-recipe's slots first, then choose moments from the user's clips that fit
-each slot, then trim each one to the recipe's lengths.
+Write an edit list (`edit.tsv`), one shot per line, tab-separated:
+`source<TAB>in seconds<TAB>out seconds<TAB>optional caption` (finite
+non-negative start, end > start, shot length >= `0.05` s).
 
 ```bash
-node $E build edit.tsv cut-1.mp4 [--size 1080x1920] [--music my-bed.mp3]
-node $E analyze cut-1.mp4 cut-1
-node $E compare ref/stats.json cut-1/stats.json
+node skills/edit-reverse/scripts/edit.mjs build edit.tsv cut-1.mp4 --reference reference.mp4 --size 1080x1920 --music my-bed.mp3
+node skills/edit-reverse/scripts/edit.mjs analyze cut-1.mp4 cut-1 --threshold 0.3
+node skills/edit-reverse/scripts/edit.mjs compare ref-1/stats.json cut-1/stats.json
 ```
 
-The build takes files on this machine only, refuses an empty edit list and
-an output that is one of its clips or the music, and checks every shot
-against its clip's length, stopping on a shot that runs past the end rather
-than holding a frozen frame. It makes
-hard cuts, fills the frame by scaling and cropping and burns in captions
-near the bottom, exactly as written (a `%` stays a `%`). Each clip keeps its own sound, trimmed
-or padded to the exact length of its picture; a clip with no audio stream
-gets silence of the same length. With `--music`, the track is laid under
-that sound as a separate bed at a quarter of its volume and fades out over
-the last second. It won't replace an existing file: give each round a new
-name (`cut-2.mp4`, `cut-2`) or pass `--overwrite`.
-`compare` checks cuts per minute, the median shot and the median per third
-against the reference within 15%; adjust the edit list until they match.
-Then watch it: numbers that match don't make a good cut on their own.
+Match `--threshold` on `cut-1` to the `threshold` recorded in
+`ref-1/stats.json` so `compare` measures on the same cut-detection scale.
+
+Optional `build` flags:
+- `--reference <file>` (repeatable): rejects any EDL source or `--music`
+  matching the reference video.
+- `--size <WxH>`: positive even integers; default is `1920x1080` (pass
+  `--size 1080x1920` for vertical 9:16).
+- `--music <file>`: mixes a local audio bed at 25% volume with a 1-second
+  fade-out.
+- `--font <file.ttf>`: explicit TrueType/OpenType font file for burned-in
+  captions on builds without `fontconfig`.
+- `--overwrite`: only with explicit user confirmation (encodes to a sibling
+  temp file and publishes atomically).
+
+`compare` validates finite non-negative metrics in both `stats.json` files
+and checks cuts per minute, median shot, and median per third within
+`--tolerance` (default `0.15`, i.e. 15%). If `compare` exits `1`, adjust
+shots in `edit.tsv`, rebuild as `cut-2.mp4`, re-analyze into `cut-2`, and
+re-compare. Watch the finished cut—matching numbers alone do not guarantee a
+good edit.
+
+Exit codes: `0` clean/within tolerance; `1` processing error or `compare` out
+of tolerance; `2` usage error, unknown option, bad EDL, or invalid stats JSON.
 
 ## Report
 
-The reference's key numbers, the recipe in a few lines, the new cut's file,
-and the compare result.
+- **Analyze-only:** key numbers from `ref-1/stats.json`, `ref-1/silences.json`
+  summary, and `recipe.md`.
+- **Analyze + build:** the above plus the output cut path and `compare`
+  pass/fail breakdown.

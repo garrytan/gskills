@@ -6,7 +6,7 @@
 // usage: node selftest.mjs [--out DIR] [--no-sandbox]
 // Exit 0 when every check passes, 1 when one fails, 2 when no Chrome was found.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findChrome, NO_CHROME, ownScratch } from './cdp.mjs';
@@ -19,11 +19,18 @@ const extra = argv.includes('--no-sandbox') ? ['--no-sandbox'] : [];
 if (!findChrome()) { console.log('SKIP ' + NO_CHROME); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const node = (script, a) => { try { return { code: 0, out: execFileSync(process.execPath, [join(here, script), ...a, ...extra], { encoding: 'utf8', stdio: 'pipe' }) }; } catch (e) { if (e.status == null) throw e; return { code: e.status, out: (e.stdout || '') + (e.stderr || '') }; } };
-const render = (html, dir) => { const r = node('render.mjs', [html, '--out', dir]); const stem = html.split('/').pop().replace(/\.html$/, '');
-  if (!existsSync(join(dir, stem + '-report.json'))) { console.log(r.out); throw new Error('render failed for ' + html); } return JSON.parse(readFileSync(join(dir, stem + '-report.json'), 'utf8')); };
+const render = (html, dir, expectCode = null) => {
+  const stem = html.split('/').pop().replace(/\.html$/, '');
+  const repPath = join(dir, stem + '-report.json');
+  rmSync(repPath, { force: true });
+  const r = node('render.mjs', [html, '--out', dir]);
+  if (expectCode !== null && r.code !== expectCode) { console.log(r.out); throw new Error('render exit ' + r.code + ' (expected ' + expectCode + ') for ' + html); }
+  if (!existsSync(repPath)) { console.log(r.out); throw new Error('render failed for ' + html); }
+  return JSON.parse(readFileSync(repPath, 'utf8'));
+};
 let bad = 0;
 const want = ['overset', 'broken-word', 'min-size', 'collision', 'font-fallback', 'trim-safety', 'off-page', 'image-missing', 'image-stretched', 'image-ppi', 'area-overflow', 'rule-strike', 'overlap-contrast', 'page-size', 'pagination', 'covered', 'remote-file'];
-const badRep = render(join(here, 'selftest', 'bad.html'), join(out, 'bad'));
+const badRep = render(join(here, 'selftest', 'bad.html'), join(out, 'bad'), 1);
 const got = new Set(badRep.issues.filter(x => x.sev === 'error').map(x => x.check));
 const glyph = badRep.issues.some(x => x.check === 'font-fallback' && x.msg.includes('U+05D0') && x.where.includes('\u05D0'));
 if (!glyph) console.log('FAIL font-fallback did not name the one missing character, U+05D0');
@@ -69,13 +76,13 @@ if (gg.code) { console.log(gg.out); throw new Error('grid.mjs failed'); }
 const gjs = JSON.parse(readFileSync(join(gd, 'grid.json'), 'utf8'));
 for (const n of ['clean', 'bad']) writeFileSync(join(gd, 'grid-' + n + '.html'), readFileSync(join(here, 'selftest', 'grid-' + n + '.html'), 'utf8').replace('FONTS_CSS', pathToFileURL(join(here, '..', 'assets', 'fonts.css')).href).replace('calc(GRID_FOLIO_TOP)', (gjs.typeArea.top + gjs.typeArea.height + 12) + 'pt'));
 const gwant = ['measure', 'grid-baseline', 'grid-leading', 'grid-column', 'grid-field'];
-const gb = render(join(gd, 'grid-bad.html'), join(gd, 'bad'));
+const gb = render(join(gd, 'grid-bad.html'), join(gd, 'bad'), 0);
 const ggot = new Set(gb.issues.filter(x => x.sev === 'warn').map(x => x.check));
 const gmiss = gwant.filter(w => !ggot.has(w)), gerr = gb.issues.filter(x => x.sev === 'error');
 const overlayOk = gb.pages.every(p => p.gridPng && existsSync(join(gd, 'bad', p.gridPng)));
 console.log((gmiss.length || gerr.length || !overlayOk ? 'FAIL' : 'PASS') + ' grid bad page: ' + (gwant.length - gmiss.length) + ' of ' + gwant.length + ' grid warnings fired' + (gmiss.length ? '; missing: ' + gmiss.join(', ') : '') + (gerr.length ? '; unexpected errors: ' + gerr.map(x => x.check).join(', ') : '') + (overlayOk ? ', overlay drawn' : ', no overlay PNG'));
 bad += gmiss.length + gerr.length + (overlayOk ? 0 : 1);
-const gc = render(join(gd, 'grid-clean.html'), join(gd, 'clean'));
+const gc = render(join(gd, 'grid-clean.html'), join(gd, 'clean'), 0);
 console.log((gc.issues.length ? 'FAIL' : 'PASS') + ' grid clean page: ' + gc.issues.filter(x => x.sev === 'error').length + ' errors, ' + gc.issues.filter(x => x.sev === 'warn').length + ' warnings' + (gc.issues.length ? ' (' + gc.issues.map(x => x.check).join(', ') + ')' : '') + (gc.grid ? '; ' + gc.grid[0].linesOnGrid + ' of ' + gc.grid[0].lines + ' lines on the baseline grid' : ''));
 bad += gc.issues.length ? 1 : 0;
 console.log((bad ? 'FAIL' : 'PASS') + ' selftest; output in ' + out);

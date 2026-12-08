@@ -2,17 +2,17 @@
 name: single-page-html
 version: 1.0.0
 description: |
-  Turn a Markdown document into one self-contained HTML file: styles and
-  local images inlined, no requests to the network, readable in any browser
-  offline or as an email attachment. Refuses a document that would load
-  files from the web, and checks the result for leftover network
-  references before handing it over.
+  Convert a Markdown document into one strict, zero-script, zero-network
+  self-contained HTML file suitable for offline archival or email attachment.
+  Strips YAML frontmatter, embeds only verified local images inside the
+  document folder, refuses login/token URLs and executable HTML, and verifies
+  zero leftover network requests before writing.
 triggers:
-  - "single html file"
-  - "self-contained html"
-  - "make this an html page I can email"
-  - "standalone html version of this report"
-  - "offline html file"
+  - "convert markdown to an offline html file"
+  - "make this markdown an html page I can email"
+  - "export markdown as a self-contained html file"
+  - "strict zero-script single-file html"
+  - "offline html archive from markdown"
 tools:
   - exec
   - read
@@ -21,59 +21,41 @@ mutating: false
 proactive: on-request
 ---
 
-# Single-page HTML
+# Single-page HTML (strict Markdown archive)
 
-A PDF is fixed; a web page needs a server. A single self-contained HTML file
-sits between them: it opens in any browser with no network, reflows on a
-phone, and travels as one attachment. Use it for reports, briefings, memos
-and notes the user wants to share or keep offline, or offer it beside a PDF
-of the same Markdown.
+Convert Markdown into a single locked-down, zero-script HTML file that opens
+offline, travels cleanly as an email attachment, and makes zero network
+requests.
 
-## 1. Prepare the Markdown
+Choose a sibling skill when it fits better:
+- Hand-authored HTML layouts, custom CSS grids, or linting an existing HTML file -> `make-html`.
+- Printable PDF from Markdown -> `render-pdf` (or `brain-pdf` for a GBrain page).
+- Editable Word document -> `make-doc`.
 
-- Images must be Markdown images of local files next to the document (or
-  in a folder below it). The script reads the document first and stops,
-  before anything is rendered, if an image points at the web, outside the
-  document's folder (a `../` path or a symlink out of it) or at a missing
-  file. Ask the user before downloading anything; save the copies beside
-  the document and point the Markdown at them. Raw HTML that loads files
-  (`<img>`, `<script>`, frames, stylesheets, fonts, or attributes such as
-  `style`, `background` and `srcset`) is refused too; use a Markdown image
-  instead. So is anything that would run script when the page is opened: a
-  `<script>` tag, an `on...` attribute such as `onclick`, or a
-  `javascript:` link. A refusal names the raw HTML by its position in the
-  document ("raw HTML item 3"), never by quoting it.
-- A link or image address that carries a login (a user name, password,
-  token or signed address) stops the conversion, including an address
-  inside raw HTML such as `<a href>`. The script says so without printing
-  the address; remove the login and convert again.
-- Strip the frontmatter block from a notes page before converting if the
-  user doesn't want its fields in the file.
+## Prerequisites
+
+- **Node.js 20+** (zero npm packages).
+- **pandoc 2.19+** on `PATH` (if missing, tell the user to install it rather than silently switching tools).
+
+## 1. Input rules enforced before rendering
+
+- **Verified local images only:** every Markdown image must exist as a non-empty regular image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.avif`, `.bmp`, `.ico`, <= 20 MB) inside the source Markdown's folder (remote URLs, non-image extensions, `../` escapes, escaping symlinks, and SVGs containing scripts or external references are refused before rendering; ask the user before downloading any web image).
+- **No scripts or loading HTML:** raw HTML (outside harmless `<!-- ... -->` comments) that executes scripts (`<script>`, `on*` handlers, `javascript:` URIs) or loads external assets (`<img>`, `<link>`, `<iframe>`, etc.) is refused by item position.
+- **No credentials or tokens:** URLs (absolute, protocol-relative or relative) carrying a username, password, or secret query/hash parameter (`token`, `api_key`, `sig`, `password`, etc.; benign params like `?key=ENG-42` are allowed) are refused without echoing the secret.
+- **YAML frontmatter:** automatically stripped from a temporary copy before conversion (its `title:` sets the HTML title when `--title` is omitted; H1 detection inspects the parsed document outside fenced code blocks so `# comments` inside code samples never suppress the document's `<h1>`).
 
 ## 2. Convert
 
 ```bash
-node skills/single-page-html/scripts/single-html.mjs report.md report.html --title "Quarterly review"
+S=<this skill's folder>/scripts
+node "$S/single-html.mjs" report.md out/report.html [--title "Quarterly review"] [--overwrite]
 ```
 
-It runs pandoc (2.19 or newer) on a temporary folder that holds only the
-approved images, embeds them with a plain readable stylesheet, then scans
-the result for anything that would still load from the network (image,
-script, frame, stylesheet or font addresses). Ordinary links the reader can
-click are fine. The file appears only when every check passes, so a failed
-run never leaves a half-written page, and it refuses to replace an existing
-file unless you pass `--overwrite` because the user agreed.
-
-If pandoc is missing, tell the user to install it (`brew install pandoc` or
-their system's package) rather than switching tools silently.
+- Runs `pandoc` inside a clean temporary staging folder holding only approved local images, embeds them with a readable print-friendly stylesheet, and verifies zero scripts and zero external network loads (including SVG `href`/`xlink:href`, `<object data>`, `srcset`, `<base href>`, and `<meta http-equiv="refresh">`) before publishing atomically with exclusive creation unless `--overwrite` is passed.
+- Creates missing output parent directories cleanly and refuses to overwrite an existing `.html` file unless `--overwrite` is passed after user agreement.
+- Exit codes: `0` written cleanly, `1` refused or failed (nothing written), `2` invalid CLI flags or usage.
 
 ## 3. Check and deliver
 
-- Open the first part of the file to confirm the title and headings came
-  through, and confirm its size is reasonable (large images make large
-  files).
-- Save it under a new name where the user keeps their work. Sending or
-  sharing it beyond the user is their call. If they want it kept with a
-  page in their notes, link it from that page.
-- For a printable copy of the same document, use the brain-pdf skill on the
-  same Markdown.
+- Inspect the opening of the generated `.html` file to confirm title, headings and reasonable file size.
+- Hand over the output path as the delivered file; emailing or sharing it is the user's call.

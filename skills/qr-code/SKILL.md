@@ -2,15 +2,14 @@
 name: qr-code
 version: 1.0.0
 description: |
-  Make a scannable QR code for a link, any text, Wi-Fi login details or a
-  contact card, as a PNG or SVG file or as text art made of block characters
-  that can be pasted into a chat, a terminal or a code block. Runs locally with
-  no packages and no network.
+  Generate a scannable QR code for a link, text, Wi-Fi network or contact card
+  as PNG, SVG or block-character text art. Runs locally on Node 20+ with zero
+  packages and no network.
 triggers:
   - "make a qr code"
   - "qr code for this link"
   - "wifi qr code"
-  - "scannable code"
+  - "scannable qr code"
   - "qr code as text"
 tools:
   - exec
@@ -20,78 +19,59 @@ proactive: on-request
 
 # QR code
 
-Encodes any text as a standard QR code (byte mode, UTF-8) and writes it as a
-PNG, an SVG or block-character text art. The encoder is in the skill's own
-script, so it needs Node 20 or newer and nothing else, and the data never
-leaves the machine.
+Encodes UTF-8 text as a standard QR code (byte mode) and outputs PNG, SVG or
+monospace block-character text art. Needs **Node.js 20+** and nothing else;
+data never leaves the machine. Generates QR codes only (does not decode
+existing QR images or create 1D retail barcodes).
 
 ## Make one
 
 ```bash
-node skills/qr-code/scripts/qr.mjs "https://example.com/rsvp"                 # text art on stdout
-node skills/qr-code/scripts/qr.mjs "https://example.com/rsvp" --png rsvp.png   # image file
-node skills/qr-code/scripts/qr.mjs "https://example.com/rsvp" --svg rsvp.svg --text
+S=<this skill's folder>/scripts
+node "$S/qr.mjs" "https://example.com/rsvp"                          # text art on stdout
+node "$S/qr.mjs" "https://example.com/rsvp" --png rsvp.png           # PNG file
+node "$S/qr.mjs" "https://example.com/rsvp" --svg rsvp.svg --text    # SVG + text art
+node "$S/qr.mjs" -- "--literal-payload-starting-with-dashes"         # literal payload
 ```
 
-A summary line on stderr gives the QR version, the error-correction level and
-the size in modules. An output file is written to a temporary name first and
-moved into place only when it is complete. A link that carries a login (a name
-or password written into the address before an `@`) is refused, since anyone
-who scans the code would read it; ask for a link that needs no sign-in.
+- Prints a JSON summary (`version`, `level`, `size`, `png`, `svg`) on stderr.
+- Writes via exclusive temp file and atomic no-replace publication, pre-checking all requested output files and refusing to overwrite an existing `--png` or `--svg` unless `--overwrite` is passed (and refusing identical `--png`/`--svg` paths).
+- Refuses URLs carrying a login before `@` so credentials never leak into scannable codes.
+- Exit codes: `0` success, `2` invalid arguments/options (including invalid `--level`, unknown `-`/`--` flags, or extra positional args with `--wifi`/`--stdin`), `1` write or encoding failure.
 
 | Option | Use it for |
 |---|---|
-| `--level L\|M\|Q\|H` | error correction; `M` by default. Use `H` when the code will be printed small, laminated or partly covered by a logo |
-| `--border n` | quiet zone in modules: 4 by default for files, 2 for text art. Scanners need at least 2 |
-| `--scale n` | pixels per module in a PNG or SVG (default 10) |
-| `--invert` | text art for a dark terminal, where light characters print as ink |
+| `--level L\|M\|Q\|H` | Error correction (`M` default; use `H` for small print or overlays) |
+| `--border n` | Quiet zone in modules (`4` default per QR spec; smaller margins like `2` are non-standard for compact terminals) |
+| `--scale n` | Pixels per module in PNG/SVG (default `10`) |
+| `--invert` | Light-on-dark block text art for dark terminals |
+| `--stdin` | Read the payload from stdin instead of command-line arguments (recommended for vCards or private text) |
+| `--overwrite` | Explicitly replace an existing output file |
+| `--` | Stop option parsing so payloads starting with `-` or `--` encode literally |
 
-## Wi-Fi
+## Wi-Fi QR codes
 
 ```bash
-printf '%s' "$WIFI_PASSWORD" | node skills/qr-code/scripts/qr.mjs --wifi "Guest Network" --password-stdin --png guest-wifi.png
+printf "%s" "$WIFI_PASSWORD" | node "$S/qr.mjs" --wifi "Guest Network" --password-stdin --png guest-wifi.png
 ```
 
-`--password-stdin` reads the password from standard input, so it never shows up
-in the process list, shell history or the agent's tool log. There is no option
-that takes the password as an argument; `--password <p>` is refused.
+- `--password-stdin` reads the password from stdin (already set in an env var or local file); `--password` CLI args are refused. If the user only typed the password in chat, hand them the command to run locally instead of embedding the literal secret in a shell command.
+- `--security` accepts `WPA` (default, covers WPA2/WPA3), `WEP`, or `none`; add `--hidden` for hidden SSIDs. `WPA`/`WEP` require a non-empty password.
+- Protected Wi-Fi codes are written owner-only (`0600`) to `--png`/`--svg` and never printed as `--text`. Open (`--security none`) codes may use `--text`.
+- Remind the user that a Wi-Fi QR code encodes the password in plain text.
 
-A Wi-Fi code is only written to a file (`--png` or `--svg`) that only your
-user can read; it is never printed as text art, so the password can't end up
-in a terminal or chat log.
+## Contact cards and multi-line payloads
 
-`--security` is `WPA` (the default, which also covers WPA2 and WPA3), `WEP`
-or `none`; add `--hidden` for a network that does not broadcast its name.
-Special characters in the name or password are escaped for you. A Wi-Fi code
-carries the password in plain text, so say so when you hand it over, and do
-not post it anywhere public unless the user says to.
+Pipe a multi-line vCard or contact payload via `--stdin` so personal addresses and phone numbers never appear in process arguments or command logs:
 
-## Contact cards and other payloads
-
-Write the payload yourself and pass it as the text. A contact card is a vCard:
-
-```text
-BEGIN:VCARD
-VERSION:3.0
-N:Rivera;Sam
-FN:Sam Rivera
-TEL:+1-555-0100
-EMAIL:sam@example.com
-END:VCARD
+```bash
+node "$S/qr.mjs" --stdin --png card.png < card.vcf
 ```
 
-Other common forms: `mailto:name@example.com`, `tel:+15550100`,
-`geo:40.7128,-74.0060`, `SMSTO:+15550100:message`. Only put contact details in
-a code when they are the user's own or the user gave them for that purpose.
+Other common payloads: `mailto:name@example.com`, `tel:+15550100`, `geo:40.7128,-74.0060`, `SMSTO:+15550100:message`. Only encode contact details the user owns or explicitly supplied.
 
-## Delivering it
+## Deliver
 
-- In a chat or terminal, wrap the text art in a code block so the monospace grid
-  holds; phone cameras read it from a screen.
-- For print or email, send the PNG; for anything that will be resized, the SVG.
-- Long payloads make dense codes. If a URL is long, offer a shorter link the user
-  controls rather than a third-party shortener that could later redirect it.
-- After making a PNG, look at it once before sending it if you can view images.
-
-The most a code can hold is 2,331 bytes at level M (2,953 at L); the script
-says so and stops when the text is longer.
+- Wrap text art in a fenced code block so monospace columns align.
+- Send PNG for print/email and SVG for scalable assets; inspect PNGs before handing over when image viewing is available.
+- Capacity limit: 2,331 bytes at level `M` (2,953 at `L`).

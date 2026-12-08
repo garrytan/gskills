@@ -195,7 +195,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Read ~/Downloads/example-report.pdf into my notes."
 
-- **Skill:** [pdf-ingest](../skills/pdf-ingest/SKILL.md), in the media set. Read a PDF the user has (a book, report, paper, deck or long document) into the brain: full text with page numbers, figures, a synthesis page, and new facts added to the pages...
+- **Skill:** [pdf-ingest](../skills/pdf-ingest/SKILL.md), in the media set. Ingest a local PDF (report, research paper, PDF slide deck or long document) into GBrain: extracts page-marked text and figures locally, checks for scanned pages and restriction...
 - **Works:** standalone (no GBrain needed; included in a default 82-skill standalone install).
 - **It needs:** The PDF on this machine, and poppler (pdfinfo, pdftotext, pdfimages) installed.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
@@ -263,7 +263,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "I'm at the Example Film Festival from Friday to Sunday. What should I see?"
 
-- **Skill:** [festival-guide](../skills/festival-guide/SKILL.md), in the events set. Build a decision-grade guide to a film, music or arts festival for the dates the user is there: every screening or set they can actually get to, each work's identity and credits...
+- **Skill:** [festival-guide](../skills/festival-guide/SKILL.md), in the events set. For film festival attendees: build a decision-grade film festival guide for the exact dates the user attends—verified public screenings, checked film identities and credits,...
 - **Works:** standalone (no GBrain needed; included in a default 82-skill standalone install).
 - **It needs:** The festival, the dates you are there and what you like.
 - **Saves to your brain:** no.

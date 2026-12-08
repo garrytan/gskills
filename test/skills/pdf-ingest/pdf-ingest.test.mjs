@@ -105,4 +105,33 @@ describe("pdf-ingest: figures folders from before", () => {
     expect(r2.ok).toBe(false);
     expect(r2.error).toContain("already exists");
   });
+
+  test("protects unowned text.md, ignores paper titles like Confidential Computing, and handles zero-figure scans", async () => {
+    expect(markings(["Confidential Computing: A Survey\nbody", "Privileged access management\nbody"])).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "pi-txt-"));
+    writeFileSync(join(dir, "a.pdf"), "%PDF");
+    mkdirSync(join(dir, "out"), { recursive: true });
+    writeFileSync(join(dir, "out", "text.md"), "existing notes");
+    const run = async (f) => f === "pdfinfo" ? { code: 0, stdout: info } : f === "pdftotext" ? { code: 0, stdout: "   \f   \f   " } : { code: 0 };
+    const refused = await extract(join(dir, "a.pdf"), join(dir, "out"), { images: false, run });
+    expect(refused.ok).toBe(false);
+    expect(readFileSync(join(dir, "out", "text.md"), "utf8")).toBe("existing notes");
+    const ok = await extract(join(dir, "a.pdf"), join(dir, "fresh"), { images: false, run });
+    expect(ok.ok).toBe(true);
+    expect(ok.notes.some((n) => n.includes("no embedded raster figures"))).toBe(true);
+  });
+
+  test("catches wide -layout padded restriction headers and rejects unowned files inside owned figures dir", async () => {
+    const padded = "Q3 2026 Financial Review" + " ".repeat(50) + "CONFIDENTIAL - DO NOT DISTRIBUTE\nBody text here.";
+    expect(markings([padded]).length).toBeGreaterThan(0);
+    const dir = mkdtempSync(join(tmpdir(), "pi-l2-"));
+    writeFileSync(join(dir, "a.pdf"), "%PDF");
+    mkdirSync(join(dir, "out", "figures"), { recursive: true });
+    writeFileSync(join(dir, "out", "figures", ".pdf-ingest"), "made by pdf-ingest\n");
+    writeFileSync(join(dir, "out", "figures", "user-keep.txt"), "keep");
+    const run = async (f) => f === "pdfinfo" ? { code: 0, stdout: info } : f === "pdftotext" ? { code: 0, stdout: "Hello world text content" } : { code: 0 };
+    const r = await extract(join(dir, "a.pdf"), join(dir, "out"), { run });
+    expect(r.ok).toBe(false);
+    expect(existsSync(join(dir, "out", "figures", "user-keep.txt"))).toBe(true);
+  });
 });

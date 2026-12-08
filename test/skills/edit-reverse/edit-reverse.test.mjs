@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { analyze, build, buildArgs, compare, parseCuts, parseSilences, readEdl, shotsFrom, stats } from "../../../skills/edit-reverse/scripts/edit.mjs";
+import { analyze, build, buildArgs, compare, parseCuts, parseSilences, parseSub, readEdl, shotsFrom, stats } from "../../../skills/edit-reverse/scripts/edit.mjs";
 
 const filterOf = (args) => args[args.indexOf("-filter_complex") + 1];
 const ok = (stdout = "", stderr = "") => ({ status: 0, stdout, stderr });
@@ -274,5 +274,77 @@ describe("edit-reverse: no partial numbers, and nothing fetched", () => {
       expect(inputs.length).toBeGreaterThan(0);
       for (const i of inputs) expect(c.slice(i - 2, i)).toEqual(["-protocol_whitelist", "file"]);
     }
+  });
+});
+
+describe("edit-reverse: safety and input validation", () => {
+  test("rejects invalid size, missing binaries, and clears stale frames on overwrite without --frames", () => {
+    const d = video();
+    const a = join(d, "ref.mp4");
+    const { run } = fakeRun();
+    expect(build([{ src: a, in: 0, out: 2, caption: "" }], join(d, "out.mp4"), { size: "1080:1920", run }).ok).toBe(false);
+    expect(build([{ src: a, in: 0, out: 2, caption: "" }], join(d, "out.mp4"), { size: "1081x1920", run }).ok).toBe(false);
+    expect(analyze(a, join(d, "bad-t"), { threshold: 2, run }).ok).toBe(false);
+    const missingBin = () => ({ status: null, stdout: "", stderr: "", error: Object.assign(new Error("not found"), { code: "ENOENT" }) });
+    expect(analyze(a, join(d, "no-bin"), { run: missingBin }).error).toContain("ffprobe is not installed");
+
+    mkdirSync(join(d, "stale", "frames"), { recursive: true });
+    writeFileSync(join(d, "stale", "frames", "001.jpg"), "old");
+    expect(analyze(a, join(d, "stale"), { run, frames: false, overwrite: true }).ok).toBe(true);
+    expect(existsSync(join(d, "stale", "frames"))).toBe(false);
+  });
+
+  test("failed build with --overwrite leaves the existing output untouched", () => {
+    const d = video();
+    const a = join(d, "ref.mp4");
+    const out = join(d, "existing.mp4");
+    writeFileSync(out, "GOOD-PRIOR-CUT");
+    const run = (bin, args) => {
+      if (bin === "ffprobe") return ok(probeJson(true));
+      writeFileSync(args[args.length - 1], "PARTIAL");
+      return { status: 1, stdout: "", stderr: "encode boom" };
+    };
+    const r = build([{ src: a, in: 0, out: 2, caption: "" }], out, { overwrite: true, run });
+    expect(r.ok).toBe(false);
+    expect(readFileSync(out, "utf8")).toBe("GOOD-PRIOR-CUT");
+  });
+
+  test("escapes Windows colons and quotes in caption drawtext paths", () => {
+    const f = filterOf(buildArgs([{ src: "a.mp4", in: 0, out: 1, caption: "Hi" }], "out.mp4", { captionDir: "C:\\tmp\\it's" }));
+    expect(f).toContain("textfile='C\\:\\\\tmp\\\\it'\\\\''s");
+  });
+});
+
+describe("edit-reverse: loop 2 hardening", () => {
+  test("refuses input inside analyze outDir, validates compare stats & short shots, supports --font and strict flags", () => {
+    const d = mkdtempSync(join(tmpdir(), "er-sub-"));
+    mkdirSync(join(d, "out", "frames"), { recursive: true });
+    const inside = join(d, "out", "frames", "ref.mp4");
+    writeFileSync(inside, "video");
+    const blocked = analyze(inside, join(d, "out"), { overwrite: true, run: () => ok() });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("lives inside output folder");
+    expect(() => compare({}, { cuts_per_minute: 1, median_shot: 1, median_by_third: [1, 1, 1] })).toThrow("not a stats.json");
+    expect(() => compare({ cuts_per_minute: 10, median_shot: 1, median_by_third: ["1", 1, 1] }, { cuts_per_minute: 10, median_shot: 1, median_by_third: [1, 1, 1] })).toThrow("not a stats.json");
+    expect(() => readEdl("a.mp4\t\t2\thi")).toThrow("EDL line 1");
+    expect(readEdl("a.mp4\t1\t2\tcol1\tcol2")[0].caption).toBe("col1\tcol2");
+    const refVid = join(d, "ref.mp4");
+    writeFileSync(refVid, "video");
+    const refBlocked = build([{ src: refVid, in: 0, out: 2, caption: "" }], join(d, "newcut.mp4"), { references: [refVid], run: () => ok() });
+    expect(refBlocked.ok).toBe(false);
+    expect(refBlocked.error).toContain("matches reference");
+    mkdirSync(join(d, "userframes", "frames"), { recursive: true });
+    writeFileSync(join(d, "userframes", "frames", "001.jpg"), "gen");
+    writeFileSync(join(d, "userframes", "frames", "keep-me.txt"), "user");
+    const keepRes = analyze(refVid, join(d, "userframes"), { run: fakeRun().run, frames: false, overwrite: true });
+    expect(keepRes.ok).toBe(true);
+    expect(keepRes.threshold).toBe(0.3);
+    expect(existsSync(join(d, "userframes", "frames", "keep-me.txt"))).toBe(true);
+    expect(existsSync(join(d, "userframes", "frames", "001.jpg"))).toBe(false);
+    expect(() => readEdl("a.mp4\t1.0\t1.002")).toThrow("at least 0.05 s");
+    expect(() => parseSub(["--bogus"], { valueFlags: ["threshold"] })).toThrow("unknown option");
+    expect(parseSub(["ref.mp4", "--threshold=0.2"], { valueFlags: ["threshold"] }).values.threshold).toBe("0.2");
+    const args = buildArgs([{ src: "a.mp4", in: 0, out: 2, caption: "Hi" }], "out.mp4", { captionDir: "/tmp/c", font: "/tmp/font.ttf" });
+    expect(filterOf(args)).toContain("fontfile=");
   });
 });

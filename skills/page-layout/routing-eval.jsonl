@@ -1,6 +1,10 @@
-// Routing eval fixtures for skills/page-layout. Positive intents include a trigger phrase; null rows should load no skill.
+// Routing eval fixtures for skills/page-layout. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
 {"intent":"design a poster for the school science fair, A3, with the date and room big","expected_skill":"page-layout"}
-{"intent":"I need a print layout for the community garden newsletter with two photos and a short story","expected_skill":"page-layout"}
+{"intent":"I need a print layout for a poster or flyer for the community garden event","expected_skill":"page-layout"}
 {"intent":"design a brochure for the bake sale that I can print at the library","expected_skill":"page-layout"}
 {"intent":"a print-ready layout for the concert programme, four pages folded","expected_skill":"page-layout"}
+{"intent":"typeset a page for a two-page magazine spread","expected_skill":"page-layout"}
+{"intent":"lay out a two-page conference programme we can send to the print shop","expected_skill":"page-layout"}
+{"intent":"convert these markdown release notes into a plain PDF","expected_skill":"render-pdf"}
+{"intent":"build a responsive CSS layout for our SaaS web dashboard","expected_skill":null}
 {"intent":"what paper weight should I use for a poster","expected_skill":null}

@@ -1,6 +1,11 @@
-// Routing eval fixtures for skills/excalidraw. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"draw a diagram of how the webhook gets from Stripe to our worker queue","expected_skill":"excalidraw"}
-{"intent":"sketch the architecture of the home server setup as an excalidraw file","expected_skill":"excalidraw"}
-{"intent":"make a flowchart for the refund approval process","expected_skill":"excalidraw"}
-{"intent":"whiteboard diagram of the garage layout, the bench is 2 m long","expected_skill":"excalidraw"}
-{"intent":"is excalidraw free to use","expected_skill":null}
+// Routing eval fixtures for skills/excalidraw. Positive intents cover editable diagrams and Excalidraw scenes; sibling rows name their owning skill; null rows load no skill.
+{"intent":"draw an editable architecture diagram of our checkout, auth and billing services","expected_skill":"excalidraw"}
+{"intent":"create an .excalidraw flowchart of our deployment pipeline and render a PNG preview","expected_skill":"excalidraw"}
+{"intent":"sketch a system diagram I can drag around later and export local SVG and PNG previews","expected_skill":"excalidraw"}
+{"intent":"lint this existing .excalidraw scene for overlapping labels and arrows crossing text","expected_skill":"excalidraw"}
+{"intent":"make a whiteboard diagram file of our webhook ingestion queue with local layout checks","expected_skill":"excalidraw"}
+{"intent":"create a .tldr canvas file for this architecture so I can open it in tldraw","expected_skill":"tldraw-diagram"}
+{"intent":"take a full-page browser screenshot of https://example.com/dashboard","expected_skill":"web-screenshot"}
+{"intent":"build a single self-contained HTML comparison page with custom CSS styling","expected_skill":"make-html"}
+{"intent":"put a quick Mermaid sequence diagram inline in this Markdown README","expected_skill":null}
+{"intent":"what hex color codes have WCAG AA contrast on a white background?","expected_skill":null}

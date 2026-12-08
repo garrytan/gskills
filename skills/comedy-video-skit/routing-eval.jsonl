@@ -1,7 +1,10 @@
-// Routing eval fixtures for skills/comedy-video-skit. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"funny video prompt","expected_skill":"comedy-video-skit"}
-{"intent":"comedy skit for a video model","expected_skill":"comedy-video-skit"}
-{"intent":"meme video idea with a twist ending","expected_skill":"comedy-video-skit"}
-{"intent":"seedance comedy prompt","expected_skill":"comedy-video-skit"}
-{"intent":"short funny ai video","expected_skill":"comedy-video-skit"}
-{"intent":"what's the capital of Australia","expected_skill":null}
+// Routing eval fixtures for skills/comedy-video-skit. Positive intents paraphrase deadpan AI comedy skit prompts; sibling rows name their owning skill; null rows load no skill.
+{"intent":"help me draft a 15-second deadpan visual gag prompt for Sora where a serious barista reveal flips the scene","expected_skill":"comedy-video-skit"}
+{"intent":"build a two-shot 30-second comedic twist video prompt for Veo with a 15s max shot cap","expected_skill":"comedy-video-skit"}
+{"intent":"turn this absurd office premise into a timed 10-second funny video prompt for Kling","expected_skill":"comedy-video-skit"}
+{"intent":"write a Seedance prompt for a short deadpan sketch ending on an unexpected visual punchline","expected_skill":"comedy-video-skit"}
+{"intent":"script a short comedic AI video beat-by-beat with a one-second silent pause before the reveal","expected_skill":"comedy-video-skit"}
+{"intent":"punch up the jokes in my stand-up text draft and tighten the roast lines","expected_skill":"comedy-punch-up"}
+{"intent":"plan and script a 60-second startup product launch video with a shot list","expected_skill":"launch-video"}
+{"intent":"write a 15-second dramatic Veo prompt of storm waves hitting a lonely lighthouse at dusk","expected_skill":null}
+{"intent":"what frame rate do standard cinema films project at?","expected_skill":null}

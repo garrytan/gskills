@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // One ranking, published only when every gate passes, plus a readable results page per team.
 // Every score row is checked again against the packets on disk; a row bound to bytes that changed counts for nothing.
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadRoster } from "../../../lib/models.mjs";
 import { AXES, InputError, findLeaks, readJson, readJsonl, rosterTerms, sha256, teamText, validateEligibility, validateEvent, validateSubmissions, writeJson } from "./common.mjs";
@@ -77,12 +77,24 @@ export function rank({ event, submissions, eligibility, out, rows, roster, env =
 
 const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const cell = (s) => String(s).replace(/\|/g, "\\|").replace(/\n/g, " ");
+const safeProse = (s) => String(s ?? "").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
+const publicRepo = (url) => (/^https:\/\//i.test(String(url || "")) ? url : "(local copy)");
+
+export function publicBoard(board) {
+  const { not_ranked, ...rest } = board;
+  return {
+    ...rest,
+    ranking: (board.ranking || []).map((t) => ({ ...t, repo_url: publicRepo(t.repo_url) })),
+    not_ranked_count: Array.isArray(not_ranked) ? not_ranked.length : (board.not_ranked_count || 0),
+  };
+}
 
 export function renderPages(board) {
   const pages = {};
   const index = ["# " + board.title + ": results", "", "| Rank | Team | Score | " + AXES.join(" | ") + " |", "|---|---|---|" + AXES.map(() => "---|").join("")];
-  for (const t of board.ranking) index.push("| " + t.rank + " | [" + cell(t.team_name) + "](teams/" + t.team_id + ".md) | " + t.total.toFixed(2) + " | " + AXES.map((a) => fmt(t.axes[a].final)).join(" | ") + " |");
-  if (board.not_ranked.length) index.push("", "Not ranked (organiser decision): " + board.not_ranked.length + " team" + (board.not_ranked.length === 1 ? "" : "s") + ".");
+  for (const t of board.ranking) index.push("| " + t.rank + " | [" + cell(safeProse(t.team_name)) + "](teams/" + t.team_id + ".md) | " + t.total.toFixed(2) + " | " + AXES.map((a) => fmt(t.axes[a].final)).join(" | ") + " |");
+  const nrCount = Array.isArray(board.not_ranked) ? board.not_ranked.length : (board.not_ranked_count || 0);
+  if (nrCount) index.push("", "Not ranked (organiser decision): " + nrCount + " team" + (nrCount === 1 ? "" : "s") + ".");
   index.push("", "## How this was judged", "",
     "- Each team was judged on its repository at one accepted commit and on its demo video, by two models from different labs: " + board.judges.join(" and ") + ".",
     "- Names, links and email addresses were removed from the text judges saw. Demo frames were shown as recorded, after the organiser looked through them. Judges scored " + AXES.join(", ") + " from 1 to 5 against a fixed rubric, citing a file, frame or transcript line for each score.",
@@ -91,26 +103,57 @@ export function renderPages(board) {
     "- Judging config hash: " + board.inputs.config_sha256.slice(0, 16) + ".");
   pages["index.md"] = index.join("\n") + "\n";
   for (const t of board.ranking) {
-    const p = ["# " + t.team_name, "", "Rank " + t.rank + " of " + board.ranking.length + ", overall " + t.total.toFixed(2) + " out of 5.", "", "Judged at commit " + t.commit + " of " + t.repo_url + ".", ""];
+    const p = ["# " + safeProse(t.team_name), "", "Rank " + t.rank + " of " + board.ranking.length + ", overall " + t.total.toFixed(2) + " out of 5.", "", "Judged at commit " + t.commit + " of " + publicRepo(t.repo_url) + ".", ""];
     for (const a of AXES) {
       const x = t.axes[a];
       p.push("## " + a[0].toUpperCase() + a.slice(1) + ": " + fmt(x.final), "");
-      for (const r of x.judges) p.push("- **" + r.judge + "** gave " + r.score + " (" + r.confidence + " confidence): " + r.rationale + (r.cites.length ? " Evidence: " + r.cites.map((c) => "§" + c + "§").join(", ") + "." : ""));
-      if (x.adjudication) p.push("- **Settled by " + x.adjudication.by + "** (" + (x.adjudication.authority === "human" ? "a person" : "a third model" + (x.adjudication.caveat ? ", which " + x.adjudication.caveat : "")) + ") at " + x.adjudication.score + ": " + x.adjudication.rationale);
+      for (const r of x.judges) p.push("- **" + r.judge + "** gave " + r.score + " (" + r.confidence + " confidence): " + safeProse(r.rationale) + (r.cites.length ? " Evidence: " + r.cites.map((c) => "§" + c + "§").join(", ") + "." : ""));
+      if (x.adjudication) p.push("- **Settled by " + safeProse(x.adjudication.by) + "** (" + (x.adjudication.authority === "human" ? "a person" : "a third model" + (x.adjudication.caveat ? ", which " + x.adjudication.caveat : "")) + ") at " + x.adjudication.score + ": " + safeProse(x.adjudication.rationale));
       p.push("");
     }
-    if (t.questions.length) p.push("## Questions from the judges", "", ...t.questions.map((q) => "- " + q), "");
+    if (t.questions.length) p.push("## Questions from the judges", "", ...t.questions.map((q) => "- " + safeProse(q)), "");
     pages["teams/" + t.team_id + ".md"] = p.join("\n").replace(/§/g, String.fromCharCode(96));
   }
   return pages;
 }
 
-export function publish(board, dir) {
+const MANIFEST = ".hackathon-eval-manifest.json";
+
+export function publish(board, dir, { overwrite = false } = {}) {
   if (!board?.publishable) throw new Error("refusing to publish: the ranking has failing gates");
-  writeJson(join(dir, "leaderboard.json"), board);
-  for (const [name, text] of Object.entries(renderPages(board))) {
-    mkdirSync(join(dir, name, ".."), { recursive: true });
-    writeFileSync(join(dir, name), text);
+  const target = resolve(dir);
+  const manifestPath = join(target, MANIFEST);
+  const owned = existsSync(manifestPath) ? new Set((readJson(manifestPath).teams || []).map(String)) : null;
+  if (existsSync(target) && !owned && !overwrite) {
+    const existing = readdirSync(target).filter((n) => n !== MANIFEST);
+    if (existing.length) throw new InputError(dir + " is not empty and was not created by hackathon-eval; choose a fresh --results folder or pass --overwrite");
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  const stage = mkdtempSync(join(dirname(target), ".results-stage-"));
+  try {
+    const clean = publicBoard(board);
+    writeJson(join(stage, "leaderboard.json"), clean);
+    const pages = renderPages(clean);
+    for (const [name, text] of Object.entries(pages)) {
+      mkdirSync(join(stage, name, ".."), { recursive: true });
+      writeFileSync(join(stage, name), text);
+    }
+    mkdirSync(target, { recursive: true });
+    const stageTeams = join(stage, "teams");
+    const targetTeams = join(target, "teams");
+    const keepTeams = new Set(existsSync(stageTeams) ? readdirSync(stageTeams) : []);
+    mkdirSync(targetTeams, { recursive: true });
+    if (owned) {
+      for (const old of owned) {
+        if (old.endsWith(".md") && !keepTeams.has(old)) rmSync(join(targetTeams, old), { force: true });
+      }
+    }
+    for (const f of keepTeams) renameSync(join(stageTeams, f), join(targetTeams, f));
+    renameSync(join(stage, "index.md"), join(target, "index.md"));
+    renameSync(join(stage, "leaderboard.json"), join(target, "leaderboard.json"));
+    writeJson(manifestPath, { generator: "hackathon-eval", teams: [...keepTeams].sort() });
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -118,10 +161,10 @@ async function main() {
   const a = process.argv.slice(2);
   const get = (n) => { const i = a.indexOf("--" + n); return i < 0 ? undefined : a[i + 1]; };
   try {
-    if (!get("event") || !get("submissions") || !get("eligibility") || !get("out") || !get("results")) throw new InputError("usage: rank.mjs --event e.json --submissions s.jsonl --eligibility l.jsonl --out work/ --results results/ [--scores work/scores.jsonl]");
-    const board = rank({ event: readJson(get("event")), submissions: readJsonl(get("submissions")), eligibility: readJsonl(get("eligibility")), out: get("out"), rows: readJsonl(get("scores") || join(get("out"), "scores.jsonl"), { optional: true }) });
+    if (!get("event") || !get("submissions") || !get("eligibility") || !get("out") || !get("results")) throw new InputError("usage: rank.mjs --event e.json --submissions s.jsonl --eligibility l.jsonl --out work/ --results results/ [--scores work/scores.jsonl] [--overwrite]");
+    const board = rank({ event: readJson(get("event")), submissions: readJsonl(get("submissions")), eligibility: readJsonl(get("eligibility")), out: get("out"), rows: readJsonl(get("scores") || join(get("out"), "scores.jsonl"), { optional: true, skipTorn: true }) });
     if (!board.publishable) { console.log(JSON.stringify(board, null, 2)); process.exit(3); }
-    publish(board, get("results"));
+    publish(board, get("results"), { overwrite: a.includes("--overwrite") });
     console.log(JSON.stringify({ ok: true, published: get("results"), teams: board.ranking.length, not_ranked: board.not_ranked.length, ...(board.ignored_rulings ? { ignored_rulings: board.ignored_rulings } : {}) }, null, 2));
   } catch (err) {
     console.error(err.message);

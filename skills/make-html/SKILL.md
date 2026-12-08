@@ -2,17 +2,16 @@
 name: make-html
 version: 1.0.0
 description: |
-  Turn notes or a report into one self-contained HTML file that opens offline,
-  survives being emailed or moved, and prints cleanly: CSS in one style block,
-  images embedded as data, system fonts, no external scripts, stylesheets or
-  fonts. Builds from Markdown with pandoc, or checks a page written by hand
-  against the same single-file rules plus a short list of design mistakes.
+  Author, custom-style, or lint a standalone single-file HTML page that opens
+  offline and prints cleanly: inline CSS in one style block, embedded local
+  images, system fonts, and an automated offline/design linter. Supports
+  hand-written custom HTML layouts and pandoc Markdown builds.
 triggers:
-  - "make an html page"
-  - "standalone html"
-  - "single-file html"
-  - "turn this into a web page"
-  - "html version of this report"
+  - "make a styled single-file html page"
+  - "lint this standalone html file"
+  - "hand-written single-file html report"
+  - "check this html file for offline and design issues"
+  - "standalone html page with custom layout"
 tools:
   - exec
   - read
@@ -21,76 +20,70 @@ mutating: false
 proactive: on-request
 ---
 
-# Make a single-file HTML page
+# Make and lint a single-file HTML page
 
-A shareable HTML document has to work when it is opened from an email
-attachment, a USB stick or a folder with no internet: one file, nothing linked.
-Use this for reports, memos, tables and write-ups someone will open in a
-browser. For a PDF use `render-pdf`; for an editable Word file, `make-doc`. An
-interactive app or a designed marketing page is a different job: build it as a
-web project, and use this skill's check on the result only if it must be a
-single file.
+Use this skill when you need a **custom-styled or hand-authored single-file HTML
+page** (such as a comparison grid, styled report, or custom layout) or want to
+**lint an existing standalone HTML file** for offline self-containment and design
+mistakes.
+
+Choose a sibling skill when it fits better:
+- For quick, strict zero-script Markdown-to-emailable-HTML archival conversion, use `single-page-html`.
+- For a PDF, use `render-pdf`; for a print grid poster/flyer, use `page-layout`; for an editable Word file, use `make-doc`.
+- For a hosted interactive web app or multi-file site, build a normal web project.
+
+## Prerequisites
+
+- **Node.js 20+** (zero npm packages).
+- **pandoc 2.19+** on `PATH` (for `--sandbox`) only when building from Markdown via `build.mjs` (not needed for hand-written HTML + `check.mjs`).
 
 ## The single-file rules
 
-1. **CSS in one `<style>` block** in the head. No stylesheet links, no CDN, no
-   web fonts: a system font stack only.
-2. **No external JavaScript.** Documents need none; if a page truly needs
-   interaction, inline it.
-3. **Images embedded** as `data:` URIs, never relative paths or web addresses,
-   which break when the file moves.
-4. **Prints well:** an `@media print` block with black text, no screen chrome,
-   and sensible page breaks around headings, tables and figures.
-5. **Width-safe:** tables at `width: 100%` with wrapping cells; images at
-   `max-width: 100%`; a viewport meta tag so phones show it at the right size.
+1. **CSS in one `<style>` block** in `<head>`. No stylesheet links, CDN URLs or web fonts; system font stacks only.
+2. **No external JavaScript.** Documents need none; if minimal interaction is genuinely required, inline it.
+3. **Local images embedded** as `data:` URIs (confined to the input folder; SVG files containing scripts or external references are rejected).
+4. **Print-ready:** include an `@media print` block with clean print styling.
+5. **Width-safe:** `table { width: 100% }`, `img { max-width: 100% }`, and a `<meta name="viewport">` tag.
 
 ## From Markdown
 
 ```bash
-node skills/make-html/scripts/build.mjs notes/q3-review.md out/q3-review.html
+S=<this skill's folder>/scripts
+node "$S/build.mjs" notes/q3-review.md out/q3-review.html [--overwrite]
 ```
 
-It embeds local images as data (PNG, JPEG, GIF, WebP, SVG), turns web images
-into links with a warning (it never downloads anything), converts with pandoc
-in its sandbox mode, wraps the result in the skill's stylesheet
-([assets/page.css](assets/page.css): readable measure, one sans-serif face,
-quiet tables, a print block) and runs the check below. The title comes from the
-frontmatter `title`, else the first heading; when the dropped frontmatter
-looks like text (labels such as `Note:`), the report's `note` says so. A file whose links or images carry
-a login (a password before the `@`, or any name on a web address; `ssh`, `git`
-and `sftp` addresses may name a user, such as `git@`) is refused. It writes to a
-temporary file, checks it, and moves it into place only when the check finds no
-errors. Exit 0: clean; 3: written, with warnings to fix; 1: not written (the
-report says why, and an existing page is left as it was). It needs [pandoc](https://pandoc.org/installing.html).
+- Embeds local regular-file PNG, JPEG, GIF, WebP and clean SVG images (<= 20 MB) inside the input folder as `data:` URIs while leaving fenced and inline code samples untouched; remote images are never fetched (query strings are stripped from signed URLs so tokens never leak into HTML or warnings).
+- Refuses login URLs (password before `@` or username on web addresses; `ssh`, `git`, `sftp` usernames allowed), same input/output path, non-`.html`/`.htm` outputs, and overwriting an existing file unless `--overwrite` is passed (published atomically with exclusive creation when `--overwrite` is omitted).
+- Converts via `pandoc --sandbox`, wraps in [assets/page.css](assets/page.css), runs `check.mjs`, and writes the output only when error-free.
+- Exit codes (shared by `build.mjs` and `check.mjs`): `0` clean, `3` warnings to review, `1` errors (nothing written / check failed), `2` bad usage or unreadable input (JSON error on stdout, never a raw stack trace).
 
-## Written by hand
+## Written by hand (or linting existing HTML)
 
-When you write the HTML yourself (a custom layout, a comparison grid), start
-from the stylesheet above, keep to semantic tags (`h1` to `h3`, `p`,
-`table`, `figure`, `figcaption`) rather than nested `div`s, and check it:
+Start from this minimal shell and copy rules from [assets/page.css](assets/page.css), keeping semantic HTML (`h1`–`h3`, `p`, `table`, `figure`, `figcaption`):
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document title</title>
+<style>/* paste assets/page.css plus custom layout rules here */</style>
+</head>
+<body><main><h1>Document title</h1></main></body>
+</html>
+```
+
+Validate any hand-written or edited file:
 
 ```bash
-node skills/make-html/scripts/check.mjs out/page.html
+S=<this skill's folder>/scripts
+node "$S/check.mjs" out/page.html
 ```
 
-**Errors** (exit 3) break the single-file promise: external stylesheets,
-scripts, media (including `srcset` and `poster`), iframes, `@import`, CSS `url()` to anything but `data:`, and
-a missing charset, viewport or title.
+- **Errors (exit 1)** break offline self-containment: external stylesheets, external or SVG scripts (`src`, `href`, `xlink:href`), inline script network calls (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, remote dynamic `import()`), `<meta http-equiv="refresh">` redirects, `<base href>`, legacy `background=` attributes, media (`src`, `srcset`, `poster`), objects, SVG external refs, iframes, CSS `@import` / non-`data:` `url()` inside `<style>` or `style=`, or missing charset/viewport/title.
+- **Warnings (exit 3)** flag design issues: missing `@media print`, multiple `<style>` blocks or `<style>` inside `<body>`, tables/images without width caps, centred body text, emoji headings, visible placeholders (`lorem ipsum`, `TODO`, `TBD`, `{{var}}`), >2 text typefaces, or >20 inline `style=` attributes.
 
-**Warnings** are design mistakes to fix or justify: no print block, tables or
-images that can overflow, centred body text, emoji in headings, placeholders
-left in (lorem ipsum, TODO, `{{name}}`), more than two text typefaces, piles of
-inline `style=` attributes.
+## Visual check & deliver
 
-## Look at it
-
-Open the file in a browser, or take a screenshot with `web-screenshot`, at
-desktop and phone widths, and check it reads well before handing it over. The
-check reads the code; only a look catches a cramped table or an image that
-dwarfs the text.
-
-## Deliver
-
-Hand over the one file with its size. If the content is worth keeping, the
-Markdown or brain page stays the source of truth and the HTML is a rendering.
-Publishing it on the web or sending it to anyone is the user's call.
+Open the rendered file locally in a browser at desktop and mobile widths to verify layout (or, if you want an automated screenshot and have Chrome/Playwright installed, use `web-screenshot`, noting any paid vision inspection requires user approval). Hand over the single HTML file with its file size; publishing or emailing it is the user's call.

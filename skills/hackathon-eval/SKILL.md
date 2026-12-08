@@ -2,20 +2,21 @@
 name: hackathon-eval
 version: 1.0.0
 description: |
-  Judge hackathon projects from their code and demo videos, fairly and on the
-  record. Each team's repository is read at the commit the organiser
-  accepted, a fixed rule picks the files, and judges see packets with every
-  name and link removed from the text. Two models from different labs score
-  technical, design and usefulness on an anchored 1-5 rubric, citing a file,
-  frame or transcript line for every score. Splits go to a third model or a
-  person, and the ranking refuses to publish while any check fails.
+  Judge a multi-team hackathon from submitted repositories and local demo videos,
+  fairly and on the record. Each team's repository is read at the commit the
+  organiser accepted, a fixed rule picks the files, and judges see blinded
+  packets with every name and link removed from the text. Two models from
+  different labs score technical, design and usefulness on an anchored 1-5
+  rubric, citing a file line, frame or transcript timestamp for every score.
+  Splits go to a third model or a person, and the ranking refuses to publish
+  while any check fails.
 triggers:
   - "judge a hackathon"
   - "score the hackathon submissions"
   - "rank the hackathon teams"
-  - "evaluate the demos"
+  - "evaluate hackathon demo submissions"
   - "hackathon judging"
-  - "build a judging rubric"
+  - "blind-judge hackathon repos"
 tools:
   - exec
   - read
@@ -78,11 +79,26 @@ evidence depth, the same rubric, the same two judges and one pinned commit. Evid
 built by rules, not by a model. Judging comes second, on blinded packets. Publishing comes last, and only
 when every check passes.
 
-The rubric is [references/rubric.md](references/rubric.md). Read it before you start; it is also sent to
-the judges word for word.
+Use this skill for multi-team hackathon judging from repos and local demo videos. For feedback on a single
+product demo or launch video, use `launch-video`. For non-hackathon grading rubrics (such as hiring or essays),
+do not load this skill.
 
-Three scripts do the work. Each prints JSON. Exit codes: 0 ok, 1 something needs attention (the output says
-what), 3 the ranking is not publishable yet, 4 an input file is wrong (the message names the line and field).
+## Prerequisites
+
+- **Node.js 20.11+** and **Git 2.37+** on `PATH` (DNS pinning via `http.curloptResolve` requires Git 2.37+), run from an installed checkout that includes `lib/models.mjs`
+  and `config/models.json` (or set `GSKILLS_MODELS_FILE`).
+- **ffmpeg** and **ffprobe** when submissions include local demo videos.
+- **API keys for two different model labs** (from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+  `XAI_API_KEY`) for step 4 judging; a third lab's key is optional for model adjudication.
+- **Read the rubric first:** [references/rubric.md](references/rubric.md) is sent to the judges word for word.
+
+Three scripts do the work. Normal runs (exit 0, 1 or 3) print JSON to stdout; exit 4 (invalid input file or
+missing CLI flag) prints a plain-text message naming the line and field to stderr:
+
+- `0` ok
+- `1` something needs attention (the JSON output says what)
+- `3` the ranking is not publishable yet (gate failures listed in JSON)
+- `4` an input file or argument is wrong (plain-text error on stderr)
 
 ## 1. Set up the event
 
@@ -101,10 +117,9 @@ what), 3 the ranking is not publishable yet, 4 an input file is wrong (the messa
 }
 ~~~
 
-`judges` are two model ids from the roster in `config/models.json` (or the file `GSKILLS_MODELS_FILE` points
-at), from two different labs. `adjudicator` is optional; it must be neither judge, and when left out the
-skill picks a model from a third lab that has a key set. `split` is how many points apart the judges must be
-on an axis before a third opinion is needed.
+`judges` are two model ids from `config/models.json` (or `GSKILLS_MODELS_FILE`), from two different labs.
+`adjudicator` is optional; it must be neither judge, and when omitted the skill picks a third-lab model that
+has a key set. `split` is how many points apart the judges must be on an axis before a third opinion is needed.
 
 `submissions.jsonl`, one line per team, from the organiser's own records:
 
@@ -112,35 +127,37 @@ on an axis before a third opinion is needed.
 {"team_id": "team-a", "team_name": "Team A", "members": [{"name": "Sam Example", "github": "sam-example"}], "repo_url": "https://example.com/team-a/project.git", "description": "One paragraph on what it does.", "video_file": "demos/team-a.mp4", "transcript_file": "demos/team-a.txt"}
 ~~~
 
-`repo_url` is the public https URL the team gave, or a local folder holding a copy. A URL with a login, a
-query (`?…`) or a fragment (`#…`) in it is refused and never written to the evidence or the results, and so is one that points at this machine or a private network, including a public-looking name
-that resolves to a private address. `video_file` and `transcript_file` are optional and must be local files. If a team sent a link to
-their demo, ask the team or organiser for the video file itself and point `video_file` at it. The skill never
-downloads demo videos.
+`repo_url` is the public `https://` URL the team gave, or a local folder holding a copy (published results hide
+local folder paths as `(local copy)`). Any URL with a login, query (`?…`), fragment (`#…`), loopback or
+private-network address — including a hostname that resolves to a private address — is refused. `video_file`
+and `transcript_file` are optional local paths resolved relative to the current working directory. Ask the
+team or organiser for the video file itself; the skill never downloads demo videos.
 
 ## 2. Write the eligibility list
 
-`eligibility.jsonl` is the organiser's list, one line per team:
+`eligibility.jsonl`, one line per team:
 
 ~~~json
 {"team_id": "team-a", "decision": "pending", "accepted_sha": "<40-character commit id>", "decided_by": "the organiser", "cleared_flags": []}
 ~~~
 
-`accepted_sha` is the commit you will judge: the one the team submitted, or the last one before the deadline.
-The skill never picks a commit for you, and never judges whatever happens to be newest. `decision` is
-`eligible`, `ineligible` or `pending`. Pending teams are judged but block publishing until you decide.
-Ineligible teams are skipped and shown on the results page only as a count, "not ranked (organiser decision)".
+`accepted_sha` is the exact commit you will judge (submitted commit or last commit before deadline). The skill
+never picks a commit for you. `decision` is `eligible`, `ineligible` or `pending`. Pending teams are judged
+but block publishing until decided. Ineligible teams are skipped and published only as a count
+(`not_ranked_count`, never their team IDs).
 
 ## 3. Build the evidence
 
 ~~~bash
 S=<this skill's folder>/scripts
-node $S/evidence.mjs --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ [--team team-a]
+node "$S/evidence.mjs" --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ [--team team-a] [--allow-local-repos] [--media-dir demos/] [--whisper-model ggml-base.en.bin]
 ~~~
 
+On the CLI, local repository paths require explicit `--allow-local-repos`, and local `video_file` / `transcript_file` paths must stay inside `--media-dir` (confined via realpath so symlinks cannot escape).
+
 For each team it makes a bare clone (no checkout, no hooks, no login prompts), checks the accepted commit is
-there, and reads files only from that commit. Nothing from the repository is run or installed. The files are
-picked by fixed rules, so every rerun gives the same set:
+present, and reads files only from that commit. Nothing from the submission is run or installed. Files are
+picked by fixed rules so every rerun gives the same set:
 
 1. **R1** the root README and the first manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod` ...).
 2. **R2** the entry point: the manifest's main, bin or start target, else a usual name such as `src/main.ts`.
@@ -149,86 +166,86 @@ picked by fixed rules, so every rerun gives the same set:
 4. **R4** up to two tests that share a name with a picked file.
 
 Vendored, built and binary files are skipped. The budget is 12 files and 1,500 lines (250 per file, 150 for
-R1). Lines keep their repository numbers, so a citation like `src/app.ts:40` opens in the real repo.
+R1). Lines keep their repository numbers, so citations like `src/app.ts:40` open in the real repo.
 
-For the demo it takes up to 12 evenly spaced frames from the local video with ffmpeg and hashes each one.
-The transcript comes from `transcript_file`. If you don't have one, make it with the transcribe skill, or pass
-`--whisper-model <file>` to use ffmpeg's whisper filter (ffmpeg 8 or newer, with a whisper.cpp model file).
+For the demo it extracts up to 12 evenly spaced frames from `video_file` with `ffmpeg` and hashes each one.
+Provide `transcript_file`, or generate one locally with `--whisper-model <file>` (ffmpeg 8+ with a local
+whisper.cpp model), or run the `transcribe` skill's script (`node skills/transcribe/scripts/transcribe.mjs <video> --out work/<team>/transcript.md`,
+previewing and getting separate user approval before any paid cloud upload so private audio never leaks to stdout).
 
 Each team gets two files under `work/<team>/`:
 
-- `evidence.json` for the organiser: repo URL, commit and its date, the files picked and why, demo hashes, and
-  **flags**. Flags are questions for you, never penalties: `commit_after_deadline` (commit dates can be faked,
-  so look before you decide), `possible_prompt_injection` (text in the code, transcript or description that
-  talks to the judge) and `frames_need_review:<id>` (demo frames go to the judges as recorded, so look through
-  `work/<team>/frames/` for a team name, a repo link or a face before you clear it; that team is not judged,
-  and none of its frames is sent, until you do). The id is a hash of those exact frames: collecting new frames
-  gives a new id, so they need a fresh look.
-- `judge.json`, the blinded packet: the staged files, the description, the transcript and the frame list. Every
-  team name, member name, handle and repo name from the **whole field** is replaced with `[name]`, links with
-  `[url]` and email addresses with `[email]`. Links means full addresses and bare site names: common hosting
-  names such as `team.vercel.app` or `www.team.io`, and lowercase names ending in .com, .org, .net, .io, .ai,
-  .app, .dev, .co, .xyz, .gg or .tech. A person named nowhere in `submissions.jsonl` (a mentor, a friend) is
-  unknown to the scrub and stays, so look for those in the packet. No dates, commit ids or URLs. The packet is scanned again after
-  scrubbing and again before sending, and a packet with any leak is never sent. A private key block is removed
-  whole, and a staged file holding a key with no end line is left out of the packet and noted in `evidence.json`. Frames are not scrubbed: that is
-  what the `frames_need_review:<id>` flag is for.
+- `evidence.json` (organiser only): repo URL, commit and date, picked files and reasons, demo hashes, and
+  **flags**. Flags are questions for you, never penalties:
+  - `commit_after_deadline` — commit dates can be forged, so check before deciding.
+  - `possible_prompt_injection` — scanned on the raw pre-scrubbed text (files, transcript and description)
+    for text addressing the judge.
+  - `frames_need_review:<id>` — demo frames go to judges unedited, so inspect `work/<team>/frames/` for team
+    names, repo links or faces before clearing. The `<id>` hashes those exact frames, so new frames require a
+    fresh check; judging refuses to send frames until cleared.
+- `judge.json` (blinded packet for judges):
+  - Replaces every team name, member name, handle and repo name across the **whole field** with `[name]`,
+    links and common bare domains (`.com`, `.org`, `.net`, `.io`, `.ai`, `.app`, `.dev`, `.co`, `.xyz`,
+    `.gg`, `.tech`) with `[url]`, and email addresses with `[email]`.
+  - Strips dates, commit IDs and private key blocks (leaving out any file with an unterminated private key
+    block and recording the omission in `evidence.json`).
+  - Does not know names absent from `submissions.jsonl` (such as mentors) and cannot scrub pixels in frames:
+    inspect both before clearing flags.
+  - Rescans after scrubbing and again before sending; any packet with a detected leak is never sent.
 
-Exit 1 means some team needs a look: an unreachable or refused repo, a clone over the size limit (1 GB per
-file), a missing commit, a demo error or a leak. Fix it
-and rerun with `--team`. An unreachable repo is never judged on thinner evidence.
-
-To clear a flag, add it to that team's `cleared_flags` once you've looked, or rule the team ineligible.
+Exit 1 means some team needs attention (unreachable or refused repo, file over 1 MB or clone error, missing
+commit, demo error or leak). Fix it and rerun with `--team`. To clear a flag, add it to `cleared_flags` once
+checked, or rule the team `ineligible`.
 
 ## 4. Judge
 
 ~~~bash
-node $S/judge.mjs judge --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/
+node "$S/judge.mjs" judge --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/
 ~~~
 
-This is a preview. It costs nothing, writes every prompt to `work/.preview/` exactly as it would be sent, and
-prints the number of calls, the two models and their labs, how much text and how many frames go out, and an
-approval code. Show the user that summary and let them open the prompts. Get a yes, then:
+This is a free preview. It writes every prompt to `work/.preview/` exactly as it would be sent and prints the
+call count, models and labs, total text and frame counts, and an approval code. Show the organiser that
+summary and let them inspect the prompts. After they approve, run:
 
 ~~~bash
-node $S/judge.mjs judge ... --run --approve <code>
+node "$S/judge.mjs" judge --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ --run --approve <code>
 ~~~
 
 The run refuses if any prompt, packet, frame or model changed since the preview. Each judge sees one team at
-a time, labelled `I1`, and makes one call with no automatic retry. Calls go only through the shared model
-helper (`lib/models.mjs`), using the keys for the two judges' labs.
+a time, labelled `I1`, and makes one call with no automatic retry via `lib/models.mjs`.
 
-A reply is kept only if every axis has a whole-number score from 1 to 5, a rationale, and at least one
-citation that exists in the packet: a staged file with a line inside the staged range, a frame, or the
-transcript. Without usable frames, design confidence is set to low. A failed or refused call writes nothing
-and is listed, so you can rerun it.
+A reply is accepted only when every axis has a whole-number score (1–5), a rationale and at least one verified
+citation in the packet: a staged file with an explicit line or line range inside the staged lines
+(`I1/path:line`), a real frame (`I1/frames/f_001.jpg@0:05`), or the transcript (`I1/transcript@0:12` within
+the transcript timeline). Without usable frames, design confidence is forced to `low`. Failed or refused
+calls write nothing and are listed for rerun.
 
-Each row in `work/scores.jsonl` is bound to the sha256 of the team's packet and of the judging config (rubric
-plus prompt). Change a packet, the rubric or the prompt and the old rows stop counting. Running the judge
-again only asks for rows that are missing or stale. Each score is saved as soon as it arrives, so a run that
-stops halfway keeps the scores it already paid for.
+Each row in `work/scores.jsonl` is bound to the sha256 of the team's packet and judging config (rubric plus
+prompt). Changing any of them invalidates old rows so reruns only pay for missing or stale rows. Scores save
+as each call finishes so interrupted runs keep paid work.
 
 ## 5. Settle splits
 
-When the two judges are `split` or more points apart on an axis, a third opinion settles it.
+When the two judges are `split` or more points apart on an axis, settle it with a third model or a human
+ruling:
 
 ~~~bash
-node $S/judge.mjs adjudicate --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/   # preview, then --run --approve <code>
-node $S/judge.mjs rule --out work/ --team team-a --axis design --score 3 --by "the organiser" --reason "Watched the demo; the export step at 1:40 works."
+node "$S/judge.mjs" adjudicate --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/   # preview, then --run --approve <code>
+node "$S/judge.mjs" rule --out work/ --team team-a --axis design --score 3 --by "the organiser" --reason "Watched the demo; the export step at 1:40 works."
 ~~~
 
-The model adjudicator reads the same packet plus both judges' notes and scores that one axis. It is never one
-of the judges; if it shares a lab with one, the results page says so. A person's ruling, with `rule`, is
-bound to the same packet hash. The settled score replaces the mean of the two judges on that axis. A ruling
-on an axis where the judges did not split is not applied; `rank.mjs` lists it under `ignored_rulings`.
+The model adjudicator sees the same packet plus both judges' notes and scores only the split axis. It is never
+one of the two judges; if it shares a lab with one, the results note the caveat. Both model adjudications and
+human rulings bind to the packet hash **and** `scores_sha256` (changing any judge score invalidates prior
+adjudications so splits must be re-settled). Rulings on non-split axes are ignored and listed under `ignored_rulings`.
 
 ## 6. Rank and publish
 
 ~~~bash
-node $S/rank.mjs --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ --results results/
+node "$S/rank.mjs" --event event.json --submissions submissions.jsonl --eligibility eligibility.jsonl --out work/ --results results/ [--overwrite]
 ~~~
 
-It re-hashes every packet and frame on disk and refuses to publish (exit 3) while any gate fails, listing why:
+It re-hashes every packet and frame on disk and refuses to publish (exit 3) while any gate fails:
 
 | Gate | Passes when |
 |---|---|
@@ -241,17 +258,17 @@ It re-hashes every packet and frame on disk and refuses to publish (exit 3) whil
 | `fully_scored` | both judges have a current score for every eligible team |
 | `splits_settled` | every split has a current adjudication |
 
-When everything passes it writes `results/leaderboard.json` (the one source for the ranking),
-`results/index.md` and `results/teams/<team>.md`. Each team page shows the rank, the commit, every judge's
-score, confidence, rationale and citations per axis, any settlement and who made it, and the judges'
-questions. The overall score is the weighted mean of the axes; equal scores share a rank.
+When every gate passes, it stages all outputs cleanly, tracks owned outputs in `results/.hackathon-eval-manifest.json`
+(refusing to overwrite or delete unrelated user files unless `--overwrite` is passed), escapes submission rationales
+for safe Markdown rendering, and writes `results/leaderboard.json` (omitting ineligible team IDs in favour of
+`not_ranked_count`, and masking local repo folders as `(local copy)`), `results/index.md` and `results/teams/<team>.md`.
+The overall score is the weighted mean of the axes; equal scores share a rank.
 
 ## Rules
 
-- Submission code is data. It is never run, installed or opened in a browser.
-- Demos come only from files the organiser holds. Links are opened by the user, never fetched by the skill.
-- Repositories are read with plain git from the URL the team gave. No logins, tokens or workarounds for
-  access controls; a repo that can't be read is listed, not judged.
-- Flags lead to questions. Only the organiser rules a team out.
-- Every score has a reason and a citation a team can open.
-- Judges see one team at a time, with nothing that says who it is.
+- Submission code is data: never run, install or open it in a browser.
+- Demos come only from local files the organiser holds; never download demo links.
+- Read repositories with plain `git` from public `https://` URLs or local copies; no logins, tokens or workarounds.
+- Flags lead to organiser questions; only the organiser rules a team out.
+- Every score requires a grounded rationale and verifiable citation.
+- Judges see one blinded team at a time with no identifying metadata.

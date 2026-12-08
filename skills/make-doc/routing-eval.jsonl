@@ -1,6 +1,10 @@
-// Routing eval fixtures for skills/make-doc. Positive intents include a trigger phrase; null rows should load no skill.
+// Routing eval fixtures for skills/make-doc. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
 {"intent":"make a word doc from the grant draft so my co-writer can track changes","expected_skill":"make-doc"}
+{"intent":"convert markdown to docx for the committee notes in notes/minutes.md","expected_skill":"make-doc"}
 {"intent":"export to word: the meeting minutes in notes/minutes.md","expected_skill":"make-doc"}
-{"intent":"I need a google doc version of this proposal for the committee","expected_skill":"make-doc"}
-{"intent":"can you give me a docx of the volunteer handbook","expected_skill":"make-doc"}
+{"intent":"give me a docx I can import into Google Docs for this proposal","expected_skill":"make-doc"}
+{"intent":"my editor needs these Markdown notes in Word format","expected_skill":"make-doc"}
+{"intent":"edit this existing contract.docx and update clause 4","expected_skill":null}
+{"intent":"share the live Google Doc link with the committee and comment on paragraph 2","expected_skill":null}
+{"intent":"render these markdown notes as a print PDF","expected_skill":"render-pdf"}
 {"intent":"how do I turn on track changes in Word","expected_skill":null}

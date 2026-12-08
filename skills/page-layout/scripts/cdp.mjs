@@ -33,13 +33,13 @@ const listDirs = (root) => { try { return readdirSync(root).sort().reverse(); } 
 export function findChrome({ env = process.env, home = homedir() } = {}) {
   if (readEnv("GSKILLS_BROWSER", { env })) return findBrowser({ env });
   const found = [];
-  for (const root of [readEnv("PLAYWRIGHT_BROWSERS_PATH", { env }), join(home, ".cache", "ms-playwright")]) {
-    if (!root) continue;
-    for (const d of listDirs(root).filter((d) => d.startsWith("chromium-"))) found.push(join(root, d, "chrome-linux64", "chrome"), join(root, d, "chrome-linux", "chrome"), join(root, d, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"));
-  }
   for (const root of [join(home, "cft", "chrome"), join(home, ".cache", "puppeteer", "chrome")]) {
     const app = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
     for (const d of listDirs(root)) found.push(join(root, d, "chrome-linux64", "chrome"), join(root, d, "chrome-mac-arm64", app), join(root, d, "chrome-mac-x64", app));
+  }
+  for (const root of [readEnv("PLAYWRIGHT_BROWSERS_PATH", { env }), join(home, ".cache", "ms-playwright")]) {
+    if (!root) continue;
+    for (const d of listDirs(root).filter((d) => d.startsWith("chromium-"))) found.push(join(root, d, "chrome-linux64", "chrome"), join(root, d, "chrome-linux", "chrome"), join(root, d, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"));
   }
   return found.find((p) => existsSync(p)) || findBrowser({ env });
 }
@@ -75,7 +75,7 @@ export async function inlineIncludes(b, page) {
 
 // deadline: a DevTools call fails after that many ms instead of waiting forever on a page that stalls Chrome. The tools
 // that open a page someone wrote set one; page(method, params, ms) gives a long call its own. None by default.
-export async function launch({ noSandbox = false, env = process.env, deadline = Infinity } = {}) {
+export async function launch({ noSandbox = false, env = process.env, deadline = Infinity, allowedRoots = null } = {}) {
   const chrome = findChrome({ env });
   if (!chrome) throw new Error(NO_CHROME);
   const profile = mkdtempSync(join(tmpdir(), "page-layout-chrome-"));
@@ -121,20 +121,37 @@ export async function launch({ noSandbox = false, env = process.env, deadline = 
     await Promise.race([send("Browser.close").catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
     killAll(); unhook(); removeProfile();
   };
+  let chromeMajor = null;
   try {
-    await Promise.race([send("Browser.getVersion", {}, undefined, Infinity), new Promise((_, rej) => setTimeout(() => rej(new Error("Chrome did not answer within 20 s." + (stderr.trim() ? " Its last output: " + stderr.trim().split("\n").slice(-3).join(" | ") : ""))), 20000))]);
+    const ver = await Promise.race([send("Browser.getVersion", {}, undefined, Infinity), new Promise((_, rej) => setTimeout(() => rej(new Error("Chrome did not answer within 20 s." + (stderr.trim() ? " Its last output: " + stderr.trim().split("\n").slice(-3).join(" | ") : ""))), 20000))]);
+    const vm = String(ver?.product || "").match(/\/(\d+)\./);
+    if (vm) chromeMajor = Number(vm[1]);
   } catch (err) { await close(); throw err; }
   const { targetId } = await send("Target.createTarget", { url: "about:blank" }, undefined, Infinity);
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }, undefined, Infinity);
   const page = (method, params, ms) => send(method, params, sessionId, ms);
   const blocked = [];
+  const normRoots = Array.isArray(allowedRoots) ? allowedRoots.map((r) => { try { return realpathSync(r); } catch { return r; } }) : null;
+  const isAllowedFile = (rawUrl) => {
+    if (!normRoots) return true;
+    try {
+      const p = fileURLToPath(rawUrl);
+      const real = existsSync(p) ? realpathSync(p) : p;
+      return normRoots.some((root) => real === root || real.startsWith(root + sep));
+    } catch { return false; }
+  };
   listeners.push((m) => {
     if (m.method !== "Fetch.requestPaused" || m.sessionId !== sessionId) return;
-    const url = safeUrl(m.params.request.url);
+    const raw = m.params.request.url;
+    if (/^file:/i.test(raw) && isAllowedFile(raw)) {
+      page("Fetch.continueRequest", { requestId: m.params.requestId }).catch(() => {});
+      return;
+    }
+    const url = safeUrl(raw);
     if (!blocked.includes(url)) blocked.push(url);
     page("Fetch.failRequest", { requestId: m.params.requestId, errorReason: "BlockedByClient" }).catch(() => {});
   });
-  await page("Fetch.enable", { patterns: [{ urlPattern: "http*" }] }, Infinity);
+  await page("Fetch.enable", { patterns: normRoots ? [{ urlPattern: "http*" }, { urlPattern: "file:*" }] : [{ urlPattern: "http*" }] }, Infinity);
   // The text of the page's own style sheets (not its frames'), read through DevTools: with no file-to-file access a page cannot read the
   // rules of a sheet it links, and the tools need its @page rules.
   const sheets = new Map();
@@ -162,6 +179,6 @@ export async function launch({ noSandbox = false, env = process.env, deadline = 
   };
   await page("Page.enable", {}, Infinity); await page("Runtime.enable", {}, Infinity);
   const goto = async (url) => { const loaded = once("Page.loadEventFired", 60000); await page("Page.navigate", { url }); await loaded; };
-  return { page, evaluate, goto, close, blocked, styleSheets };
+  return { page, evaluate, goto, close, blocked, styleSheets, chromeMajor };
 }
 

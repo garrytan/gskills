@@ -24,7 +24,8 @@
 //   out of or in connection with the Software or the use or other dealings in the
 //   Software.
 import { randomBytes } from "node:crypto";
-import { chmodSync, readFileSync, renameSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -280,6 +281,7 @@ export function wifiPayload({ ssid, password = "", security = "WPA", hidden = fa
   const esc = (s) => String(s).replace(/([\\;,:"])/g, "\\$1");
   const type = security === "none" ? "nopass" : security;
   if (!["WPA", "WEP", "nopass"].includes(type)) throw new Error("security must be WPA, WEP or none");
+  if (type !== "nopass" && !String(password)) throw new Error("a " + type + " Wi-Fi code requires a non-empty password (pipe via --password-stdin, or pass --security none for an open network)");
   return "WIFI:T:" + type + ";S:" + esc(ssid) + ";" + (type === "nopass" ? "" : "P:" + esc(password) + ";") + (hidden ? "H:true;" : "") + ";";
 }
 
@@ -343,12 +345,34 @@ export function toPng(modules, { border = 4, scale = 10 } = {}) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-export function writeSafely(path, data, { ownerOnly = false } = {}) {
-  const tmp = path + ".tmp-" + randomBytes(8).toString("hex");
+export function writeSafely(path, data, { ownerOnly = false, overwrite = true } = {}) {
+  const target = resolve(path);
+  if (!overwrite && existsSync(target)) throw new Error("output file already exists: " + target + " (pass --overwrite to replace it)");
+  mkdirSync(dirname(target), { recursive: true });
+  const tmp = target + ".tmp-" + randomBytes(8).toString("hex");
   writeFileSync(tmp, data, { flag: "wx", ...(ownerOnly ? { mode: 0o600 } : {}) });
   try {
     if (ownerOnly) chmodSync(tmp, 0o600);
-    renameSync(tmp, path);
+    if (overwrite) {
+      renameSync(tmp, target);
+    } else {
+      try {
+        linkSync(tmp, target);
+        unlinkSync(tmp);
+      } catch (e) {
+        if (e && e.code === "EEXIST") throw new Error("output file already exists: " + target + " (pass --overwrite to replace it)");
+        if (e && (e.code === "EXDEV" || e.code === "EPERM" || e.code === "ENOSYS")) {
+          try { copyFileSync(tmp, target, constants.COPYFILE_EXCL); } catch (ce) {
+            if (ce && ce.code === "EEXIST") throw new Error("output file already exists: " + target + " (pass --overwrite to replace it)");
+            throw ce;
+          }
+          if (ownerOnly) chmodSync(target, 0o600);
+          unlinkSync(tmp);
+        } else {
+          throw e;
+        }
+      }
+    }
   } catch (err) {
     rmSync(tmp, { force: true });
     throw err;
@@ -356,37 +380,63 @@ export function writeSafely(path, data, { ownerOnly = false } = {}) {
 }
 
 const USAGE = [
-  "usage: qr.mjs <text or URL> [--png out.png] [--svg out.svg] [--text] [--level L|M|Q|H] [--border n] [--scale n] [--invert]",
+  "usage: qr.mjs [--png out.png] [--svg out.svg] [--text] [--stdin] [--level L|M|Q|H] [--border n] [--scale n] [--invert] [--overwrite] [--] <text or URL>",
   "       qr.mjs --wifi <network name> [--password-stdin] [--security WPA|WEP|none] [--hidden] [same output flags]",
 ].join("\n");
 
 export function parseArgs(argv, { readStdin = () => readFileSync(0, "utf8") } = {}) {
-  const o = { level: "M", text: false, invert: false, hidden: false };
+  const o = { level: "M", text: false, invert: false, hidden: false, overwrite: false, fromStdin: false };
   const rest = [];
+  let literalOnly = false;
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    const next = () => { if (i + 1 >= argv.length) throw new Error(a + " needs a value"); return argv[++i]; };
+    const rawArg = argv[i];
+    if (literalOnly) { rest.push(rawArg); continue; }
+    if (rawArg === "--") { literalOnly = true; continue; }
+    let a = rawArg, eqVal = null;
+    if (rawArg.startsWith("--") && rawArg.includes("=")) {
+      const idx = rawArg.indexOf("=");
+      a = rawArg.slice(0, idx);
+      eqVal = rawArg.slice(idx + 1);
+    }
+    const next = () => {
+      if (eqVal !== null) return eqVal;
+      if (i + 1 >= argv.length) throw new Error(a + " needs a value");
+      return argv[++i];
+    };
     if (a === "--png") o.png = next();
     else if (a === "--svg") o.svg = next();
     else if (a === "--text") o.text = true;
+    else if (a === "--stdin") o.fromStdin = true;
     else if (a === "--level") o.level = next().toUpperCase();
     else if (a === "--border") o.border = Number(next());
     else if (a === "--scale") o.scale = Number(next());
     else if (a === "--invert") o.invert = true;
+    else if (a === "--overwrite") o.overwrite = true;
     else if (a === "--wifi") o.wifi = next();
-    else if (a === "--password" || a.startsWith("--password=")) throw new Error("a password on the command line shows up in the process list, shell history and tool logs; pipe it in with --password-stdin");
+    else if (a === "--password") throw new Error("a password on the command line shows up in the process list, shell history and tool logs; pipe it in with --password-stdin");
     else if (a === "--password-stdin") o.password = readStdin().replace(/\r?\n$/, "");
     else if (a === "--security") o.security = next();
     else if (a === "--hidden") o.hidden = true;
-    else if (a.startsWith("--")) throw new Error("unknown option " + a.split("=")[0]);
-    else rest.push(a);
+    else if (a.startsWith("--") || (a.startsWith("-") && a.length > 1)) throw new Error("unknown option " + a);
+    else rest.push(rawArg);
   }
-  o.data = o.wifi ? wifiPayload({ ssid: o.wifi, password: o.password, security: o.security, hidden: o.hidden }) : rest.join(" ");
+  if (!["L", "M", "Q", "H"].includes(o.level)) throw new Error("--level must be L, M, Q or H");
+  if (!o.wifi && (o.password !== undefined || o.security !== undefined || o.hidden)) throw new Error("--password-stdin, --security and --hidden require --wifi");
+  if (o.wifi && rest.length) throw new Error("unexpected positional text with --wifi (pass --wifi alone without extra text)");
+  if (o.wifi && o.fromStdin) throw new Error("--stdin cannot be combined with --wifi (use --password-stdin for Wi-Fi passwords)");
+  if (o.fromStdin && rest.length) throw new Error("unexpected positional text with --stdin");
+  const stdinPayload = o.fromStdin ? readStdin().replace(/\r?\n$/, "") : "";
+  o.data = o.wifi ? wifiPayload({ ssid: o.wifi, password: o.password, security: o.security, hidden: o.hidden }) : (o.fromStdin ? stdinPayload : rest.join(" "));
+  if (o.png && o.svg && resolve(o.png) === resolve(o.svg)) throw new Error("--png and --svg must write to different file paths");
   if (o.border !== undefined && !(Number.isInteger(o.border) && o.border >= 0 && o.border <= 20)) throw new Error("--border must be a whole number from 0 to 20");
   if (o.scale !== undefined && !(Number.isInteger(o.scale) && o.scale >= 1 && o.scale <= 100)) throw new Error("--scale must be a whole number from 1 to 100");
   if (!o.data) throw new Error("nothing to encode");
-  o.secret = !!o.wifi || /^WIFI:/i.test(o.data);
+  const trimmedData = o.data.trimStart();
+  const isOpenWifi = o.wifi ? (o.security === "none") : /^WIFI:[^;]*T:nopass;/i.test(trimmedData) && !/;P:[^;]+;/i.test(trimmedData);
+  o.secret = (!isOpenWifi) && (!!o.wifi || /^WIFI:/i.test(trimmedData));
+  o.ownerOnly = o.secret || o.fromStdin || /^(?:BEGIN:VCARD|MECARD:)/i.test(trimmedData);
   if (!o.wifi && carriesLogin(o.data)) throw new Error("the address carries a login (a name or password before the @); remove it, anyone who scans the code would see it");
+  if (!o.wifi && /[?&#](?:(?:access|refresh|auth|session|bearer|api)[_-]?token|token|(?:client[_-]?)?secret|api[_-]?key|apikey|password|passwd|pwd|x-(?:amz|goog)-(?:signature|credential|security-token))=[^&#\s]+/i.test(o.data)) throw new Error("the address carries a secret token or password in its query string; remove it before encoding into a QR code");
   if (o.secret && (o.text || (!o.png && !o.svg))) throw new Error("a Wi-Fi code carries the password, so it is only written to a file: pass --png or --svg");
   if (!o.png && !o.svg) o.text = true;
   return o;
@@ -395,11 +445,16 @@ export function parseArgs(argv, { readStdin = () => readFileSync(0, "utf8") } = 
 function main() {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(e.message + "\n" + USAGE); process.exit(2); }
+  if (!o.overwrite) {
+    for (const p of [o.png, o.svg].filter(Boolean)) {
+      if (existsSync(resolve(p))) { console.error("output file already exists: " + resolve(p) + " (pass --overwrite to replace it)"); process.exit(1); }
+    }
+  }
   const qr = encode(o.data, { ecl: o.level });
   const opts = { ...(o.border >= 0 ? { border: o.border } : {}), ...(o.scale > 0 ? { scale: o.scale } : {}) };
-  if (o.png) writeSafely(o.png, toPng(qr.modules, opts), { ownerOnly: o.secret });
-  if (o.svg) writeSafely(o.svg, toSvg(qr.modules, opts), { ownerOnly: o.secret });
-  if (o.text) console.log(toText(qr.modules, { border: o.border >= 0 ? o.border : 2, invert: o.invert }));
+  if (o.png) writeSafely(o.png, toPng(qr.modules, opts), { ownerOnly: o.ownerOnly, overwrite: o.overwrite });
+  if (o.svg) writeSafely(o.svg, toSvg(qr.modules, opts), { ownerOnly: o.ownerOnly, overwrite: o.overwrite });
+  if (o.text) console.log(toText(qr.modules, { border: o.border >= 0 ? o.border : 4, invert: o.invert }));
   console.error(JSON.stringify({ version: qr.version, level: qr.ecl, size: qr.modules.length, png: o.png || null, svg: o.svg || null }));
 }
 

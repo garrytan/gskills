@@ -168,4 +168,31 @@ describe("render-pdf: symbols that are not emoji", () => {
   test("keeps the copyright, registered and trademark signs", () => {
     expect(sanitize("Acme\u00ae Widget\u2122 \u00a9 2026 \ud83d\ude80")).toBe("Acme\u00ae Widget\u2122 \u00a9 2026");
   });
+
+  test("preserves fenced code blocks and hard line breaks, skips code lines in QC, and protects existing PDFs without --overwrite", async () => {
+    expect(sanitize("line one  \n```py\n# ok ✅\ndef f(**kwargs): pass\n```")).toBe("line one  \n```py\n# ok ✅\ndef f(**kwargs): pass\n```");
+    expect(qcText(["# install deps\ndef f(**kwargs): pass"], { codeLines: new Set(["# install deps", "def f(**kwargs): pass"]) })).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "rp-over-"));
+    writeFileSync(join(dir, "a.md"), "# A\n\ntext\n");
+    writeFileSync(join(dir, "a.pdf"), "OLD");
+    const toPdf = async (_md, out) => { writeFileSync(out, "%PDF-" + "x".repeat(600)); return { ok: true, engine: "stub" }; };
+    const qc = async () => ({ pages: 1, warnings: [] });
+    expect((await renderPdf(join(dir, "a.md"), join(dir, "a.pdf"), { toPdf, qc, previews: false, overwrite: false })).ok).toBe(false);
+    expect(readFileSync(join(dir, "a.pdf"), "utf8")).toBe("OLD");
+    expect((await renderPdf(join(dir, "a.md"), join(dir, "a.pdf"), { toPdf, qc, previews: false, overwrite: true })).ok).toBe(true);
+  });
+});
+
+describe("render-pdf loop-2 hardening", () => {
+  test("preserves math arrows and inline code in sanitize, strips orphan skin-tone modifiers, and enforces same-file/PDF-ext/image confinement", async () => {
+    expect(sanitize("A \u2194 B and `x \u2194 y` \u25b6 play \u2139 info \u{1F44D}\u{1F3FD} 1\ufe0f\u20e3")).toBe("A \u2194 B and `x \u2194 y` \u25b6 play \u2139 info 1");
+    expect(absolutizeImages("```md\n![a](pic.png)\n```\n", "/base")).toBe("```md\n![a](pic.png)\n```\n");
+    const dir = mkdtempSync(join(tmpdir(), "rp-l2-"));
+    const md = join(dir, "doc.md");
+    writeFileSync(md, "# Hi\n");
+    expect((await renderPdf(md, md)).ok).toBe(false);
+    expect((await renderPdf(md, join(dir, "doc.txt"))).ok).toBe(false);
+    writeFileSync(md, "# Hi\n\n![esc](../secret.png)\n");
+    expect((await renderPdf(md, join(dir, "doc.pdf"))).ok).toBe(false);
+  });
 });

@@ -1,7 +1,11 @@
-// Routing eval fixtures for skills/audience-track-planning. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"plan the conference tracks","expected_skill":"audience-track-planning"}
-{"intent":"group these talks into tracks","expected_skill":"audience-track-planning"}
-{"intent":"check the schedule for audience clashes","expected_skill":"audience-track-planning"}
-{"intent":"build a room by slot grid for the event","expected_skill":"audience-track-planning"}
-{"intent":"which talks clash for the same audience","expected_skill":"audience-track-planning"}
-{"intent":"what's the capital of Australia","expected_skill":null}
+// Routing eval fixtures for skills/audience-track-planning. Positive intents paraphrase conference track planning; sibling rows name their owning skill; null rows load no skill.
+{"intent":"organize these 18 conference talks into three parallel rooms so founders and ML engineers don't miss their sessions","expected_skill":"audience-track-planning"}
+{"intent":"assign our summit speakers into rooms and time slots and catch any same-slot overlap for the same attendee persona","expected_skill":"audience-track-planning"}
+{"intent":"audit this two-track event schedule to make sure no audience group has to split across rooms","expected_skill":"audience-track-planning"}
+{"intent":"lay out a room-by-slot grid for our developer day and flag any double-booked rooms or competing talks","expected_skill":"audience-track-planning"}
+{"intent":"check which sessions in our three-room conference programme collide for data teams","expected_skill":"audience-track-planning"}
+{"intent":"plan our film festival itinerary for Toronto next weekend based on critic reviews and walk buffers","expected_skill":"festival-guide"}
+{"intent":"score and rank the 20 hackathon teams presenting across two demo rooms","expected_skill":"hackathon-eval"}
+{"intent":"prep me to host a fireside chat on stage at our annual conference","expected_skill":"stage-interview-prep"}
+{"intent":"find a 30-minute Zoom slot next Tuesday when all five of us on the team are free","expected_skill":null}
+{"intent":"which talks at tomorrow's conference should I personally attend as a guest?","expected_skill":null}

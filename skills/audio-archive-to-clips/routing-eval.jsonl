@@ -1,6 +1,11 @@
-// Routing eval fixtures for skills/audio-archive-to-clips. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"turn my recordings into clips: I have 80 episodes of my podcast and want a short-video series","expected_skill":"audio-archive-to-clips"}
-{"intent":"find clips in my podcast archive that would work as 60-second videos","expected_skill":"audio-archive-to-clips"}
-{"intent":"cut my talks into short videos, the recordings are in ~/talks","expected_skill":"audio-archive-to-clips"}
-{"intent":"pull clip-worthy moments from these lectures I gave with exact start and end times","expected_skill":"audio-archive-to-clips"}
-{"intent":"what's the best video length for short clips on social media","expected_skill":null}
+// Routing eval fixtures for skills/audio-archive-to-clips. Positive intents paraphrase audio archive clip mining; sibling rows name their owning skill; null rows load no skill.
+{"intent":"go through my folder of 20 recorded keynote talks and pull out the best 45-second audio clips with captions","expected_skill":"audio-archive-to-clips"}
+{"intent":"mine my back catalogue of podcast episodes for highlight moments and export .m4a audio cuts with .srt subtitles","expected_skill":"audio-archive-to-clips"}
+{"intent":"scan these five lecture recordings for punchy 30-second soundbites and build a clip queue in batches","expected_skill":"audio-archive-to-clips"}
+{"intent":"extract clip-worthy segments from my archived founder interviews and validate every title and hook against the transcript","expected_skill":"audio-archive-to-clips"}
+{"intent":"turn my library of past Q&A audio files into a scored series of short audio clips step by step","expected_skill":"audio-archive-to-clips"}
+{"intent":"cut a 45-second mp4 clip from 03:12 to 03:57 of this interview video","expected_skill":"video-clip"}
+{"intent":"transcribe this local interview audio file into a timestamped Markdown file with speaker labels","expected_skill":"transcribe"}
+{"intent":"save this quick solo voice memo about my startup idea into my brain","expected_skill":"voice-note-ingest"}
+{"intent":"summarize this single podcast transcript and file key quotes and ideas into my brain","expected_skill":"media-enrichment"}
+{"intent":"normalize the loudness of this single mp3 file to -16 LUFS using ffmpeg","expected_skill":null}
