@@ -29,6 +29,21 @@ Following other people's skills, and later sharing your own, use one set of exit
 
 `gskills follow fetch` and `gskills follow review` use the same codes: fetch exits 0 when every source was checked, 4 when some couldn't be, and the code of the failure when none could; review exits 0 after your yes, 5 after a no and 6 when it needs a terminal. None of these failures touches the install journal, so their fixes never point at `install.mjs --resume` or `--rollback`; a follow that stops part way has a journal of its own (see gskills_follow_incomplete). [Following other people's skills](../../docs/following.md) explains following.
 
+## Exit codes for skill scripts
+
+Skill CLI scripts built on [lib/skill-cli.mjs](../skill-cli.mjs) use one uniform exit-code contract, separate from runtime errors and findings, and emit structured error JSON strictly on `stderr` (with zero success payload on `stdout`):
+
+| Exit | Outcome | What it means |
+| --- | --- | --- |
+| 0 | clean | Command succeeded and all requested checks passed. |
+| 1 | runtime | Runtime, I/O, network, subprocess timeout/overflow, or unexpected internal error (writes a scrubbed trace under `~/.gskills/traces/`). |
+| 2 | usage | CLI usage error, input/spec schema validation error, or destination-exists no-clobber refusal (`GSKILLS_<PREFIX>_DEST_EXISTS` without `--force`). |
+| 3 | warnings | Completed with advisory warnings (findings below `--fail-on`, stale baseline `rules_version`, or downgraded unverified check). |
+| 4 | unavailable | Requested capability unavailable (missing or too-old host binary, unverified required tie-out, or insufficient source coverage). |
+| 5 | findings | Security or audit findings met or exceeded the active `--fail-on` threshold. |
+
+Surface-specific carve-outs kept for backward compatibility: installer commands use exit `3` for partial/conflict states such as `GSKILLS_GUARD_PARTIAL` (`lib/install/errors.mjs`), `gskills follow` uses exit `4` for partial and `5` for refused (table above), and `browser-use/scripts/run-task.mjs` uses exit `4` when `--yes` confirmation is required.
+
 Every install writes a journal to `~/.gskills/install-journal.json` before it changes anything. `install.mjs --resume` finishes an install that stopped, and `install.mjs --rollback` (or `gskills rollback`) restores every file the install changed.
 
 | Code | Exit | Changes made | Safe retries |
