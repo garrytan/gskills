@@ -1,0 +1,21 @@
+// Routing eval fixtures for skills/local-eda (independent cross-family authored; 10 positive + 10 negative, dev/heldout split).
+{"intent":"Profile customers.csv: missing values per column, inferred types, distinct counts and any outliers.","expected_skill":"local-eda","split":"dev"}
+{"intent":"just got this export from the CRM (leads.tsv), no idea what's in it. give me a rundown of the columns and data quality before I load it","expected_skill":"local-eda","split":"dev"}
+{"intent":"Run an EDA on transactions.jsonl and flag duplicate rows.","expected_skill":"local-eda","split":"dev"}
+{"intent":"Which columns in survey_responses.csv are mostly empty? Also show me a few sample rows with emails and phone numbers masked.","expected_skill":"local-eda","split":"dev"}
+{"intent":"Give me quantiles and outlier counts for every numeric column in sensor_readings.csv.","expected_skill":"local-eda","split":"dev"}
+{"intent":"Do a data quality report on vendor_master.csv: nulls, type mismatches, duplicate vendor IDs.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"Before I build a model on churn.csv, summarize the dataset's shape, column distributions and missingness.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"What does orders_export.tsv look like? Types, cardinality, anything weird.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"Scan patients_synthetic.jsonl for data quality issues and show a redacted preview of the first 10 records.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"Quick profiling pass over the three CSVs in data/raw/ so I know which fields are reliable.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"Write a SQL query joining orders.parquet and customers.csv to get revenue by segment.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"Run a Mann-Whitney U test on session length between the two cohorts in sessions.csv.","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"Audit the histogram in eda-report.html; the colors look indistinguishable for colorblind readers.","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"What is exploratory data analysis and why does it matter?","expected_skill":null,"split":"dev"}
+{"intent":"Write a pandas snippet that drops rows containing any NaN.","expected_skill":null,"split":"dev"}
+{"intent":"Run a window-function query over events.duckdb to compute retention by signup week.","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Fact-check the numbers cited in my data quality blog post against their sources.","expected_skill":"fact-check","split":"heldout"}
+{"intent":"Explain the difference between mean and median for skewed data.","expected_skill":null,"split":"heldout"}
+{"intent":"Set up a cron job that backs up /var/data nightly.","expected_skill":null,"split":"heldout"}
+{"intent":"Should CSV column names be snake_case or camelCase?","expected_skill":null,"split":"heldout"}

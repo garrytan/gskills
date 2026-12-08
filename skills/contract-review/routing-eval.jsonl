@@ -1,0 +1,21 @@
+// Routing eval fixtures for skills/contract-review (independent cross-family authored; 10 positive + 10 negative, dev/heldout split).
+{"intent":"Review this SaaS subscription agreement from Beacon Labs clause by clause and give me a risk table covering liability caps, indemnification and auto-renewal.","expected_skill":"contract-review","split":"dev"}
+{"intent":"procurement wants sign-off on vendor-msa.txt by friday. pull out anything off-playbook on termination for convenience and SLA credits, quote the clauses","expected_skill":"contract-review","split":"dev"}
+{"intent":"Check the attached DPA (acme-dpa.pdf) for audit rights and subprocessor liability, and flag deviations from our standard positions.","expected_skill":"contract-review","split":"dev"}
+{"intent":"Go through the consulting agreement and tell me who owns the IP in the deliverables and whether the indemnity is mutual.","expected_skill":"contract-review","split":"dev"}
+{"intent":"Do a commercial risk review of sow-q3-northwind.docx: payment terms, acceptance criteria, change orders and the fee cap.","expected_skill":"contract-review","split":"dev"}
+{"intent":"Our cloud vendor's MSA auto-renews for 3 years with a 120-day notice window. Review the whole thing and tell me which clauses are worst for us.","expected_skill":"contract-review","split":"heldout"}
+{"intent":"Build a deviation table for the Contoso reseller agreement against our playbook, with the exact clause text for each finding.","expected_skill":"contract-review","split":"heldout"}
+{"intent":"Is the limitation of liability in this software license agreement unusually low? Review the rest of it while you're at it.","expected_skill":"contract-review","split":"heldout"}
+{"intent":"Legal is out this week. Give me a clause-level risk read on the Fabrikam services agreement before I countersign.","expected_skill":"contract-review","split":"heldout"}
+{"intent":"Review the enterprise subscription terms in contracts/beacon-saas.txt for uptime SLA, service credits and termination rights, and cite the exact language.","expected_skill":"contract-review","split":"heldout"}
+{"intent":"Show me what changed between msa-v3.docx and msa-v4.docx with redline highlights.","expected_skill":"redline-diff","split":"dev"}
+{"intent":"Quick screen of this mutual NDA before our demo; anything odd in the residuals?","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Extract renewal dates, liability caps and change-of-control terms from all 60 customer contracts in /dataroom into one spreadsheet.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"What is the difference between indemnification and limitation of liability?","expected_skill":null,"split":"dev"}
+{"intent":"Write a SQL migration adding a contracts table with start_date and renewal_date columns.","expected_skill":null,"split":"dev"}
+{"intent":"Turn my contract review notes into a formatted Word memo for the CFO.","expected_skill":"make-doc","split":"heldout"}
+{"intent":"Rewrite my contract summary memo in plain English GOV.UK style.","expected_skill":"govuk-style","split":"heldout"}
+{"intent":"Explain what an MSA is versus an SOW.","expected_skill":null,"split":"heldout"}
+{"intent":"Fix the failing Jest test in src/billing/renewal.test.ts.","expected_skill":null,"split":"heldout"}
+{"intent":"Draft a polite email asking a vendor to extend the contract signature deadline by a week.","expected_skill":null,"split":"heldout"}

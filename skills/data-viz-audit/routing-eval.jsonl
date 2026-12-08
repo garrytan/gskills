@@ -1,0 +1,21 @@
+// Routing eval fixtures for skills/data-viz-audit (independent cross-family authored; 10 positive + 10 negative, dev/heldout split).
+{"intent":"Audit revenue-chart.svg for misleading axes. I think the y-axis is truncated.","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"this dashboard embed has two y-axes, revenue and users, and execs keep misreading it. can you check if the dual axis is a trap?","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"Check the Vega-Lite spec in charts/churn.vl.json for missing axis titles, units and a colorblind-safe palette.","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"Is our red/green status heatmap in status-heatmap.html readable for colorblind users?","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"Review the scatter plot in report/figures/latency.svg. It has 50k points and is totally overplotted; what should change?","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"Before the board deck goes out, audit every chart in charts/*.svg for visual integrity problems.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"The bar chart in q3-growth.html makes a 3% increase look like a doubling. Confirm it and tell me how to fix it.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"Lint this Vega-Lite JSON for perceptual issues: axis labels, scales, legend and palette.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"Our marketing infographic chart has no units on the axes and a rainbow palette. Grade it for honesty and accessibility.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"Check whether the line chart spec in dashboards/signups.vl.json uses a zero baseline and labels both axes.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"Grade these screenshots of our landing page for typography, spacing and hierarchy.","expected_skill":"visual-design-eval","split":"dev"}
+{"intent":"Check the print layout of the report PDF for margin overflow and grid alignment.","expected_skill":"page-layout","split":"dev"}
+{"intent":"Draw an architecture flowchart of our data pipeline as an Excalidraw file.","expected_skill":"excalidraw","split":"dev"}
+{"intent":"What's the best chart type for showing parts of a whole?","expected_skill":null,"split":"dev"}
+{"intent":"Write a React component that renders a line chart with Recharts.","expected_skill":null,"split":"dev"}
+{"intent":"Is the conversion difference shown in this chart actually statistically significant? The data is in ab.csv.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"Sketch a whiteboard diagram of the ETL flow as a .tldr file.","expected_skill":"tldraw-diagram","split":"heldout"}
+{"intent":"Explain why pie charts are often criticized.","expected_skill":null,"split":"heldout"}
+{"intent":"Fix the CSS so the dashboard sidebar doesn't overlap the content on mobile.","expected_skill":null,"split":"heldout"}
+{"intent":"How do I install matplotlib in a virtualenv?","expected_skill":null,"split":"heldout"}

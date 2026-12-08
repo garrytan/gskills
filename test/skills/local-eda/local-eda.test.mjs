@@ -1,0 +1,193 @@
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkSkill } from "../../../lib/load-check.mjs";
+import { copyLib } from "../../../lib/install/shared.mjs";
+import { profileFile, redactValue } from "../../../skills/local-eda/scripts/eda-profile.mjs";
+
+const REPO = path.resolve(import.meta.dir, "..", "..", "..");
+const SKILL_DIR = path.join(REPO, "skills", "local-eda");
+const SCRIPT = path.join(SKILL_DIR, "scripts", "eda-profile.mjs");
+
+describe("local-eda skill", () => {
+  test("passes checkSkill cleanly with lean SKILL.md <= 80 lines", () => {
+    const mdLines = fs.readFileSync(path.join(SKILL_DIR, "SKILL.md"), "utf8").trimEnd().split("\n").length;
+    expect(mdLines).toBeLessThanOrEqual(80);
+    const files = [];
+    const bytes = new Map();
+    const walk = (d, relBase) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const abs = path.join(d, e.name);
+        const rel = relBase ? relBase + "/" + e.name : e.name;
+        if (e.isDirectory()) walk(abs, rel);
+        else { const buf = fs.readFileSync(abs); files.push({ path: rel, kind: "file", size: buf.length }); bytes.set(rel, buf); }
+      }
+    };
+    walk(SKILL_DIR, "");
+    const ver = checkSkill({ name: "local-eda", dir: "", files }, { bytes, lookup: (r) => (fs.existsSync(path.join(SKILL_DIR, r)) ? { type: "file" } : null), bundled: true });
+    expect(ver.verdict).toBe("loads");
+    expect(ver.refusals).toEqual([]);
+  });
+
+  test("--selftest --json exits 0", () => {
+    const res = spawnSync(process.execPath, [SCRIPT, "--selftest", "--json"], { encoding: "utf8" });
+    expect(res.status, res.stderr).toBe(0);
+    const json = JSON.parse(res.stdout);
+    expect(json.ok).toBe(true);
+    expect(json.passed).toBeGreaterThanOrEqual(4);
+  });
+
+  test("reservoir sampling past --max-rows eliminates prefix bias on strictly sorted 10,000-row CSV", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eda-sorted-"));
+    try {
+      const f = path.join(tmp, "sorted.csv");
+      const lines = ["row_id,metric"];
+      for (let i = 1; i <= 10000; i += 1) lines.push(i + "," + i);
+      fs.writeFileSync(f, lines.join("\n") + "\n", "utf8");
+
+      const prof = profileFile(f, { maxRows: 500, seed: 42 });
+      expect(prof.total_rows).toBe(10000);
+      expect(prof.sampled).toBe(true);
+      expect(prof.sampling_method).toBe("reservoir");
+
+      const col = prof.columns.find((c) => c.name === "metric");
+      expect(col.numeric.min).toBe(1);
+      expect(col.numeric.max).toBe(10000);
+      expect(Math.abs(col.numeric.mean - 5000.5)).toBeLessThan(1e-3);
+      // Prefix-biased sample of first 500 rows would yield p50 ~ 250.5; reservoir must center near 5000
+      expect(col.numeric.quantiles.p50).toBeGreaterThan(4400);
+      expect(col.numeric.quantiles.p50).toBeLessThan(5600);
+      expect(col.numeric.quantiles.p25).toBeGreaterThan(2000);
+      expect(col.numeric.quantiles.p75).toBeGreaterThan(7000);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces pre-allocation bounds on record bytes, columns, and total accumulator bytes (CSV + JSONL)", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eda-bounds-"));
+    try {
+      // Record byte cap on CSV
+      const bigCsv = path.join(tmp, "big.csv");
+      fs.writeFileSync(bigCsv, "a,b\n1," + "z".repeat(1024) + "\n", "utf8");
+      const r1 = spawnSync(process.execPath, [SCRIPT, bigCsv, "--max-record-bytes", "256", "--json"], { encoding: "utf8" });
+      expect(r1.status).toBe(4);
+      expect(r1.stdout).toBe("");
+      expect(JSON.parse(r1.stderr).error.code).toBe("GSKILLS_EDA_RECORD_TOO_LARGE");
+
+      // Record byte cap on JSONL
+      const bigJsonl = path.join(tmp, "big.jsonl");
+      fs.writeFileSync(bigJsonl, JSON.stringify({ id: 1, blob: "y".repeat(1024) }) + "\n", "utf8");
+      const r2 = spawnSync(process.execPath, [SCRIPT, bigJsonl, "--max-record-bytes", "256", "--json"], { encoding: "utf8" });
+      expect(r2.status).toBe(4);
+      expect(JSON.parse(r2.stderr).error.code).toBe("GSKILLS_EDA_RECORD_TOO_LARGE");
+
+      // Column cap on CSV and JSONL
+      const wideCsv = path.join(tmp, "wide.csv");
+      fs.writeFileSync(wideCsv, "c1,c2,c3,c4,c5,c6\n1,2,3,4,5,6\n", "utf8");
+      const r3 = spawnSync(process.execPath, [SCRIPT, wideCsv, "--max-columns", "4", "--json"], { encoding: "utf8" });
+      expect(r3.status).toBe(4);
+      expect(JSON.parse(r3.stderr).error.code).toBe("GSKILLS_EDA_TOO_MANY_COLUMNS");
+
+      const wideJsonl = path.join(tmp, "wide.jsonl");
+      fs.writeFileSync(wideJsonl, JSON.stringify({ a: 1, b: 2 }) + "\n" + JSON.stringify({ c: 3, d: 4, e: 5 }) + "\n", "utf8");
+      const r4 = spawnSync(process.execPath, [SCRIPT, wideJsonl, "--max-columns", "4", "--json"], { encoding: "utf8" });
+      expect(r4.status).toBe(4);
+      expect(JSON.parse(r4.stderr).error.code).toBe("GSKILLS_EDA_TOO_MANY_COLUMNS");
+
+      // High-cardinality accumulator budget cleanly transitions to bounded KMV sketch
+      const hcCsv = path.join(tmp, "highcard.csv");
+      const rows = ["uid,bucket"];
+      for (let i = 0; i < 2500; i += 1) rows.push("user_token_" + i + "_" + "x".repeat(20) + "," + (i % 5));
+      fs.writeFileSync(hcCsv, rows.join("\n") + "\n", "utf8");
+      const prof = profileFile(hcCsv, { maxDistinct: 200, maxAccumulatorBytes: 32768 });
+      const uidCol = prof.columns.find((c) => c.name === "uid");
+      expect(uidCol.distinct_exact).toBe(false);
+      expect(uidCol.distinct_count).toBeGreaterThan(1500);
+      expect(uidCol.distinct_count).toBeLessThan(3500);
+      expect(prof.bounds.accumulator_bytes_used).toBeLessThanOrEqual(prof.bounds.max_accumulator_bytes + 8192);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("redacts PII by default, supports --no-redact for owner data, parses RFC-4180 CSV/TSV, and passes relocated copyLib install", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eda-pii-"));
+    try {
+      // Construct synthetic PII strings at runtime so committed source has zero literal PII
+      const email = "jordan" + "@" + "example" + ".com";
+      const phone = "555" + "-" + "014" + "-" + "7890";
+      const ssn = "123" + "-" + "45" + "-" + "6789";
+      const card = "4111" + "-" + "1111" + "-" + "1111" + "-" + "1111";
+      const ip = "192" + "." + "0" + "." + "2" + "." + "42";
+
+      expect(redactValue(email)).toBe("[REDACTED_EMAIL]");
+      expect(redactValue(phone)).toBe("[REDACTED_PHONE]");
+      expect(redactValue(ssn)).toBe("[REDACTED_SSN]");
+      expect(redactValue(card)).toBe("[REDACTED_CARD]");
+      expect(redactValue(ip)).toBe("[REDACTED_IP]");
+
+      // RFC-4180 CSV with UTF-8 BOM, quoted newline, escaped quote, duplicate row, and outlier
+      const csvPath = path.join(tmp, "crm.csv");
+      const csvText = "\ufeff" + [
+        "note,email,phone,amount",
+        '"Line 1\n""Quoted"", comma",' + email + "," + phone + ",10",
+        '"Line 1\n""Quoted"", comma",' + email + "," + phone + ",10",
+        "normal," + email + "," + phone + ",12",
+        "normal," + email + "," + phone + ",11",
+        "normal," + email + "," + phone + ",13",
+        "normal," + email + "," + phone + ",12",
+        "normal," + email + "," + phone + ",11",
+        "spike," + email + "," + phone + ",999",
+      ].join("\n") + "\n";
+      fs.writeFileSync(csvPath, csvText, "utf8");
+
+      const redRes = spawnSync(process.execPath, [SCRIPT, csvPath, "--json"], { encoding: "utf8" });
+      expect(redRes.status, redRes.stderr).toBe(0);
+      const redJson = JSON.parse(redRes.stdout);
+      expect(redJson.redacted).toBe(true);
+      expect(redJson.total_rows).toBe(8);
+      expect(redJson.duplicate_rows).toBe(3);
+      expect(redRes.stdout).not.toContain(email);
+      expect(redRes.stdout).not.toContain(phone);
+      expect(redJson.pii_columns).toContain("email");
+      expect(redJson.pii_columns).toContain("phone");
+      expect(redJson.columns.find((c) => c.name === "amount").numeric.iqr_outlier_sample_count).toBeGreaterThanOrEqual(1);
+
+      // --no-redact preserves owner data verbatim
+      const rawRes = spawnSync(process.execPath, [SCRIPT, csvPath, "--no-redact", "--json"], { encoding: "utf8" });
+      expect(rawRes.status, rawRes.stderr).toBe(0);
+      const rawJson = JSON.parse(rawRes.stdout);
+      expect(rawJson.redacted).toBe(false);
+      expect(rawRes.stdout).toContain(email);
+
+      // TSV check
+      const tsvPath = path.join(tmp, "items.tsv");
+      fs.writeFileSync(tsvPath, "sku\tqty\nA1\t5\nB2\t10\n", "utf8");
+      const tsvProf = profileFile(tsvPath);
+      expect(tsvProf.format).toBe("tsv");
+      expect(tsvProf.total_rows).toBe(2);
+
+      // No-clobber --out
+      const outPath = path.join(tmp, "out.json");
+      expect(spawnSync(process.execPath, [SCRIPT, tsvPath, "--out", outPath, "--json"], { encoding: "utf8" }).status).toBe(0);
+      const clobber = spawnSync(process.execPath, [SCRIPT, tsvPath, "--out", outPath, "--json"], { encoding: "utf8" });
+      expect(clobber.status).toBe(2);
+      expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_EDA_DEST_EXISTS");
+
+      // Strict copyLib relocated install
+      const reloc = path.join(tmp, "reloc");
+      copyLib(REPO, path.join(reloc, "lib"));
+      fs.cpSync(SKILL_DIR, path.join(reloc, "skills", "local-eda"), { recursive: true });
+      const relocRun = spawnSync(process.execPath, [path.join(reloc, "skills", "local-eda", "scripts", "eda-profile.mjs"), "--selftest", "--json"], {
+        cwd: reloc,
+        encoding: "utf8",
+      });
+      expect(relocRun.status, relocRun.stderr).toBe(0);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

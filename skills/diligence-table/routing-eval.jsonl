@@ -1,0 +1,21 @@
+// Routing eval fixtures for skills/diligence-table (independent cross-family authored; 10 positive + 10 negative, dev/heldout split).
+{"intent":"Build a due-diligence matrix across every contract in ./dataroom covering change of control, assignment, governing law and renewal dates.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"we're acquiring Beacon Labs and their data room has ~80 customer agreements. need one table showing which ones need change-of-control consent, with quotes","expected_skill":"diligence-table","split":"dev"}
+{"intent":"Extract the liability caps and termination notice periods from all the vendor agreements in vendors/ into a single comparison sheet.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"Run a vendor audit over these 25 MSAs and flag which ones are missing a DPA reference or an audit-rights clause.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"Normalize key terms across the customer contract portfolio (contracts/*.pdf) into a CSV: party, effective date, auto-renewal, cap, governing law.","expected_skill":"diligence-table","split":"dev"}
+{"intent":"For the Northwind acquisition, summarize every agreement in the shared folder into a diligence grid and mark any missing clauses.","expected_skill":"diligence-table","split":"heldout"}
+{"intent":"I have 12 supplier contracts. Tell me which renew in the next 90 days and which restrict assignment, in one table with clause citations.","expected_skill":"diligence-table","split":"heldout"}
+{"intent":"Put together a contract abstract table for the whole Acme portfolio, verifying every quoted clause against its source file.","expected_skill":"diligence-table","split":"heldout"}
+{"intent":"Buyer's counsel wants a schedule of all material contracts with change-of-control triggers. Build it from the docs in /dd/material-contracts.","expected_skill":"diligence-table","split":"heldout"}
+{"intent":"Batch-extract governing law and exclusivity provisions from these 30 distribution agreements into one matrix.","expected_skill":"diligence-table","split":"heldout"}
+{"intent":"Review this single MSA from Contoso for liability and indemnity risk.","expected_skill":"contract-review","split":"dev"}
+{"intent":"Triage the one NDA we just got from a prospect.","expected_skill":"nda-triage","split":"dev"}
+{"intent":"Diff the buyer's markup of the purchase agreement against our draft.","expected_skill":"redline-diff","split":"dev"}
+{"intent":"What does a change-of-control clause typically do in an acquisition?","expected_skill":null,"split":"dev"}
+{"intent":"Write a bash script that renames every PDF in a folder to lowercase.","expected_skill":null,"split":"dev"}
+{"intent":"Ingest these data room PDFs into my knowledge base so I can search them later.","expected_skill":"pdf-ingest","split":"heldout"}
+{"intent":"Render the diligence summary Markdown into a printable PDF for the board.","expected_skill":"render-pdf","split":"heldout"}
+{"intent":"Explain the usual stages of an M&A due diligence process.","expected_skill":null,"split":"heldout"}
+{"intent":"How do I write an S3 bucket policy for a read-only data room?","expected_skill":null,"split":"heldout"}
+{"intent":"Give me a checklist of documents that usually go into a data room.","expected_skill":null,"split":"heldout"}
