@@ -2,89 +2,96 @@
 name: phonetic-name-guard
 version: 1.0.0
 description: |
-  Read-only duplicate check before creating a new person page from a
-  transcript, meeting or voice note: compares sound-alike surname keys,
-  length-scaled spelling distance, aliases and first names against existing
-  GBrain people pages so misheard spellings do not split one person across two pages.
+  Before creating a new person page, check the name against the people pages
+  you already have, so a name a transcript misheard ("Eksample" for "Example",
+  "Sampull" for "Sample") doesn't become a second page for the same person.
+  A small local script compares sound-alike keys, spelling distance and first
+  names, and exits 3 when an existing page is probably the same person.
 triggers:
   - "check for a duplicate person page"
-  - "same person as an existing brain page"
+  - "is this the same person"
   - "before creating a person page"
   - "misheard name in the transcript"
-  - "transcript spelled the name differently"
+  - "name spelled differently"
 tools:
   - exec
   - read
   - search
-  - get_page
-  - list_pages
 mutating: false
 proactive: event
 ---
 
 # Phonetic name guard
 
-Speech-to-text often preserves sound while changing spelling. Creating a page
-from a misheard spelling splits one person across two pages. Run this
-**read-only** guard before creating any new person page from a transcript,
-meeting or voice note, then pass its recommendation back to the calling
-workflow.
+Speech-to-text gets names wrong in predictable ways: it keeps the sound and
+changes the spelling. A page made from the misheard spelling splits one person
+across two pages, and every later note goes to the wrong one. Run this check
+before creating any person page from a transcript, a meeting, a voice note or
+anything else that came through speech recognition.
 
-This skill never creates or edits brain pages itself — any page write,
-`aliases` update or transcript fix belongs to the calling mutating workflow
-under its own consent rules.
+## Run the script, don't eyeball it
 
-## Prerequisites
-
-- **Node.js 20+** (zero npm packages).
-- **Complete existing people inventory:**
-  - **Local Markdown brain folder (`--people-dir`):** walks `people/` (including subfolders, symlink-confined inside the directory) and reads each page's YAML `title:`, `aliases:`, first `#` heading, and filename stem.
-  - **Remote / hosted GBrain (`--names`):** export the **complete** `people/` inventory (paginate `list_pages` with `slug_prefix: "people/"` or `gbrain list --type person --limit 1000`, checking that no pages were truncated) into a temp file. `name-guard.mjs` accepts plain one-name-per-line titles, `people/<slug>` paths, or tab-separated listing rows. Always check `checked` in the JSON output to confirm the inventory was not empty or truncated before treating exit `0` as clear.
-
-## Run the check
+Two names that look different on screen can sound the same, and the script
+catches what a glance misses.
 
 ```bash
-S=<this skill's folder>/scripts
-
-# Option A: local Markdown brain folder (reads titles, aliases and subfolders)
-node "$S/name-guard.mjs" "Ann Eksample" --people-dir ~/brain/people --json
-
-# Option B: remote GBrain (paginate/export full inventory, then verify checked count)
-NAMES=$(mktemp)
-gbrain list --type person --limit 1000 > "$NAMES"
-node "$S/name-guard.mjs" "Ann Eksample" --names "$NAMES" --json
-rm -f "$NAMES"
+gbrain search "<surname>" > /dev/null   # optional: see what the brain already holds
+node skills/phonetic-name-guard/scripts/name-guard.mjs "Ann Eksample" --names people.txt
+node skills/phonetic-name-guard/scripts/name-guard.mjs "Ann Eksample" --people-dir ~/brain/people --json
 ```
 
-JSON output schema:
-- Normal run: `{ "candidate": "<string>", "checked": <number>, "matches": [{ "name": "<string>", "score": <number>, "reasons": ["..."] }] }`
-- Inconclusive run (exit `4`): adds `"inconclusive": true, "reason": "<string>"`.
-- Reason codes: `exact-name`, `same-surname`, `surname-sound-alike`, `surname-1-edit`, `surname-2-edits`, `same-first-name`, `first-name-short-form`, `first-name-close-spelling`, `first-name-sound-alike`, `first-name-missing`.
+- `--names <file>`: one existing name per line (export them from your brain's
+  people pages, for example with `gbrain search` or a listing of `people/`).
+- `--people-dir <dir>`: a folder of Markdown person pages; the name is the
+  frontmatter `title`, else the first heading, else the file name.
+- `--json`: machine-readable output.
 
 Exit codes:
 
-| Exit | Meaning | Action |
+| Exit | Meaning | What to do |
 |---|---|---|
-| `0` | No existing match found (checked non-empty Latin inventory) | Confirm `checked` matches full inventory size, then report clear to create a new person page |
-| `3` | One or more possible matches found | Inspect matched pages via `get_page` / `read` and return an identity recommendation (below) |
-| `4` | Inconclusive (empty inventory, blank candidate, or non-Latin script with no exact match) | Do not treat as clear; inspect existing brain pages manually |
-| `2` | Usage error or missing file/directory | Fix the command |
+| 0 | no existing page sounds like this name | create the page |
+| 3 | one or more pages probably name the same person | stop; read them and decide |
+| 2 | usage error | fix the command |
 
-## On exit 3 (read-only recommendation)
+## On exit 3
 
-1. Read each matched page (`get_page` or `read`) and compare company, role, meeting context and
-   co-attendees (checking any existing disambiguation notes on those pages).
-2. Return one of three recommendations to the calling workflow:
-   - **Same person:** recommend reusing the existing page, adding the misheard
-     spelling to `aliases`, and correcting the spelling in the draft note.
-   - **Different person:** recommend creating a distinct page with a brief
-     disambiguation note.
-   - **Uncertain:** ask the user, naming the candidate, matched pages and
-     context.
+1. Open each matched page and compare what you know: company, role, where
+   they came up, who they were with.
+2. Same person: add the new notes to the existing page. Record the misheard
+   spelling in an `aliases` field so the next search finds it, and fix the
+   spelling in the transcript note you are filing.
+3. Different person: create the new page, and add one line to both pages
+   saying they are different people despite the similar name, so the next run
+   doesn't ask again.
+4. Can't tell: ask the user, naming both pages and the evidence for each.
 
-## How it decides & limits
+## The other case: a misheard first name on an existing page
 
-- Checks exact normalized Unicode equality first (preserving non-Latin characters so distinct mixed-script names never collapse).
-- Supports `"Last, First"` format (without inverting trailing credentials like `Jane Doe, PhD` or `MD`), honorifics/suffixes (`Jr.`, `Sr.`, `PhD`, etc.), and hyphenated vs space-separated double surnames (`"Smith-Jones"` vs `"Smith Jones"`).
-- Compares surname sound-alike keys plus length-scaled edit distance (0 edits for <=3-letter surnames so `Li` vs `Xu` do not collide, <=1 edit for 4–5 letters, <=2 edits for 6+ letters) and requires agreeing first names (exact, 3+-char short form, 1-edit spelling, or sound-alike).
-- English-oriented phonetic keys: non-Latin or mixed-script names with no exact match exit `4` (inconclusive) rather than silently clearing.
+Sometimes the surname matches an existing page exactly and only the first name
+is off ("Jordyn" for "Jordan"). Don't rename the page and don't make a new one.
+Check whether the first names sound alike (the script reports this as
+`first-name-sound-alike`); if they do and the context fits, it's the same
+person and the transcript misheard.
+
+## How it decides
+
+For each existing name the script compares:
+
+- the surnames' sound-alike keys (a Soundex variant tuned for surnames);
+- the spelling distance between surnames, allowing swapped letters;
+- the first names: equal, one a short form of the other ("Rob" and
+  "Robert"), close in spelling, or sound-alike.
+
+A match needs the surname to sound alike or be within two edits, and the first
+names to agree (or one of them to be missing). It reports each match with the
+reasons, strongest first. It never edits a page.
+
+## Limits
+
+- It knows sounds in English spelling; names from other languages can sound
+  alike in ways it misses. When in doubt, search the brain for the surname.
+- It cannot tell two different people with the same name apart. That takes
+  context, which is your job on exit 3.
+
+See [hardening.md](hardening.md).

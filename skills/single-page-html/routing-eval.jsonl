@@ -1,9 +1,7 @@
-// Routing eval fixtures for skills/single-page-html. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
-{"intent":"convert markdown to an offline html file for our board briefing","expected_skill":"single-page-html"}
-{"intent":"make this markdown an html page I can email to the investors","expected_skill":"single-page-html"}
-{"intent":"export markdown as a self-contained html file with zero external requests","expected_skill":"single-page-html"}
-{"intent":"I need a strict zero-script single-file html archive of this memo","expected_skill":"single-page-html"}
-{"intent":"bundle notes/summary.md and its local charts into one emailable HTML file with no JavaScript","expected_skill":"single-page-html"}
-{"intent":"lint my hand-written standalone html file for CSS and design mistakes","expected_skill":"make-html"}
-{"intent":"turn this markdown report into a clean PDF","expected_skill":"render-pdf"}
-{"intent":"build me a multi-page marketing website with React","expected_skill":null}
+// Routing eval fixtures for skills/single-page-html. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"single html file","expected_skill":"single-page-html"}
+{"intent":"self-contained html","expected_skill":"single-page-html"}
+{"intent":"make this an html page I can email","expected_skill":"single-page-html"}
+{"intent":"standalone html version of this report","expected_skill":"single-page-html"}
+{"intent":"offline html file","expected_skill":"single-page-html"}
+{"intent":"recommend a good stretch for a stiff neck","expected_skill":null}

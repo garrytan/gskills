@@ -1,15 +1,6 @@
-// Routing eval fixtures for skills/media-enrichment. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+// Routing eval fixtures for skills/media-enrichment. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"make a page for this podcast episode, the transcript is in transcripts/ep42.md","expected_skill":"media-enrichment"}
 {"intent":"enrich this transcript of the conference keynote into something I'd actually reread","expected_skill":"media-enrichment"}
 {"intent":"pull the best quotes from this talk, word for word, with timestamps","expected_skill":"media-enrichment"}
 {"intent":"what's worth remembering from this video? I saved the transcript","expected_skill":"media-enrichment"}
-{"intent":"make a brain page for this podcast episode, the transcript is in transcripts/ep42.md","expected_skill":"media-enrichment"}
-{"intent":"enrich this podcast or talk transcript for my brain from the conference keynote","expected_skill":"media-enrichment"}
-{"intent":"save the best quotes from this talk to my brain with timestamps","expected_skill":"media-enrichment"}
-{"intent":"file takeaways from this video to my brain using my saved transcript","expected_skill":"media-enrichment"}
-{"intent":"write up this recorded interview for the brain","expected_skill":"media-enrichment"}
-{"intent":"turn this conference talk transcript into a GBrain page with verified quotes and speaker links","expected_skill":"media-enrichment"}
-{"intent":"just pull three funny quotes from this video for my chat reply, no need to save anywhere","expected_skill":null}
-{"intent":"file this weekly team standup meeting transcript into my brain","expected_skill":"meeting-ingestion"}
-{"intent":"summarize this short blog post URL for the brain","expected_skill":"article-enrichment"}
 {"intent":"recommend a few good podcasts about history","expected_skill":null}

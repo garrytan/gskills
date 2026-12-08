@@ -2,17 +2,19 @@
 name: tldraw-diagram
 version: 1.0.0
 description: |
-  Export a .tldr canvas file for the tldraw desktop app or web editor from a
-  small JSON spec (frames, geo nodes, bound arrows, free text and sticky
-  notes) using a zero-dependency script so the user can open and edit it
-  directly in tldraw.
+  Draw an editable whiteboard diagram as a .tldr file that opens in tldraw
+  (the free desktop app or tldraw.com): architecture sketches, flowcharts,
+  org charts, wireframes, timelines and brainstorm boards with boxes,
+  arrows that stay attached, frames, text and sticky notes. Written from a
+  small JSON spec by a script with no dependencies, so the user can keep
+  editing the diagram by hand.
 triggers:
-  - "make a .tldr file"
-  - "export this to tldraw"
-  - "tldraw canvas file"
-  - "open this in tldraw"
-  - "tldraw .tldr file of this system"
-  - "build a .tldr board"
+  - "draw a diagram in tldraw"
+  - "tldraw whiteboard"
+  - "editable architecture diagram"
+  - "flowchart I can edit in tldraw"
+  - "tldraw file of this system"
+  - "whiteboard sketch of this architecture"
 tools:
   - exec
   - read
@@ -23,20 +25,16 @@ proactive: on-request
 
 # tldraw diagram
 
-**Requires:** Node.js (>= 18). Fully self-contained: no external packages,
-repository imports, or network access needed.
-
 A diagram the user can drag around and change beats an image they can only
-look at. This skill writes `.tldr` JSON files that open in the tldraw
-desktop app (File -> Open, or drag the file in) and import at tldraw.com.
+look at. This skill writes `.tldr` files: tldraw's JSON format, which opens
+in the tldraw desktop app (File, then Open, or drag the file in) and imports
+at tldraw.com.
 
-## Boundaries
-
-Use this skill only when the user specifically wants an editable `.tldr`
-canvas for tldraw. For a generic editable diagram, whiteboard sketch, or
-local SVG/PNG export without a tldraw request, use `excalidraw`. For a
-quick diagram inside a chat reply or Markdown page, write a Mermaid block
-directly.
+Use it when the user asks for a diagram, flowchart, architecture sketch,
+wireframe, org chart, timeline or brainstorm board they will want to edit,
+or when an explanation would land better as a spatial layout. For a quick
+sketch inside a chat reply or a Markdown page, a Mermaid block is simpler;
+offer the canvas when they'll want to rearrange it.
 
 ## 1. Write the spec
 
@@ -58,73 +56,63 @@ directly.
 }
 ```
 
-- **ids** on frames and nodes must match `[A-Za-z0-9_-]{1,64}` and be unique.
-- **nodes** are shapes with optional string `label`. `geo`: rectangle
-  (default), ellipse, triangle, diamond, pentagon, hexagon, octagon, star,
-  rhombus, rhombus-2, oval, trapezoid, arrow-right, arrow-left, arrow-up,
-  arrow-down, x-box, check-box, cloud or heart. Optional `x`, `y`, positive
-  `w` (default 200), `h` (default 100), `color`, `fill`, `size`, `dash`.
-- **frames** group nodes: optional string `name`, `x`, `y`, positive `w`
-  (default 800), `h` (default 600), and `color`. A node with `parent` uses
-  frame-relative coordinates and must fit inside `[0, 0]..[frame.w, frame.h]`
-  so the frame does not clip it.
-- **edges** connect two distinct node ids (never frames, never self-loops)
-  and stay attached when moved. Optional string `label`, `kind`: arc
-  (default) or elbow, numeric `bend`, `color`, `dash`, and
-  `arrowheadStart` / `arrowheadEnd`: arrow, triangle, square, dot, pipe,
-  diamond, inverted, bar or none.
-- **texts** are free labels (required `text`, optional `x`, `y`, positive
-  `w`, `color`, `size`); **notes** are sticky notes (required `text`,
-  optional `x`, `y`, `color` defaulting to yellow, `size`).
-- **styles**: `color` is black, grey, light-violet, violet, blue, light-blue,
-  yellow, orange, green, light-green, light-red, red or white; `fill` (nodes)
-  is none, semi (default), solid, pattern or fill; `size` is s, m, l or xl;
-  `dash` is draw (default), solid, dashed or dotted.
-- Use `\n` for a line break inside a label (`\r\n` is normalized).
+- **nodes** are shapes with a label. `geo`: rectangle (default), ellipse,
+  triangle, diamond, pentagon, hexagon, octagon, star, rhombus, rhombus-2,
+  oval, trapezoid, arrow-right, arrow-left, arrow-up, arrow-down, x-box,
+  check-box, cloud or heart. Default size 200 by 100.
+- **frames** group nodes. A node with `parent` is placed relative to its
+  frame's top-left corner.
+- **edges** connect two nodes by id and stay attached when the user moves
+  them. `kind`: arc (default) or elbow for right angles; `bend` curves an
+  arc; `arrowheadStart` and `arrowheadEnd`: arrow, triangle, square, dot,
+  pipe, diamond, inverted, bar or none.
+- **texts** are free labels; **notes** are sticky notes (yellow by default).
+- `color`: black, grey, light-violet, violet, blue, light-blue, yellow,
+  orange, green, light-green, light-red, red or white. `fill` (nodes):
+  none, semi (default), solid, pattern or fill. `size`: s, m, l or xl.
+  `dash`: draw (default, the hand-drawn look), solid, dashed or dotted.
+- Use `\n` for a line break inside a label.
 
 ## 2. Generate the file
 
 ```bash
 node skills/tldraw-diagram/scripts/tldraw.mjs spec.json checkout-flow.tldr
-node skills/tldraw-diagram/scripts/tldraw.mjs spec.json checkout-flow.tldr --overwrite
 ```
 
-Run from the user's workspace directory (pointing to this skill's
-`scripts/tldraw.mjs` path) so relative input and output paths stay where the
-user expects. The script validates the entire spec upfront (rejecting unknown
-keys, empty specs with no shapes, bad ids, non-string names/labels,
-out-of-frame child nodes, unknown or self-loop edge targets, and invalid
-style values), refuses when input and output resolve to the same file,
-creates parent directories if needed, and publishes without overwriting an
-existing destination (atomic temp-file + link, with exclusive-create copy
-fallback on filesystems without hard links). Fix the spec, never the
-generated file.
-
-Exit codes: `0` file written; `1` spec validation error or existing
-destination without `--overwrite`; `2` CLI usage error, non-`.tldr` output
-extension, same-file refusal, or unreadable/invalid JSON spec.
+The script checks the spec first and names every problem (an edge to an
+unknown node, a colour that doesn't exist, a duplicate id), then writes the
+file in one step, so a failed run never writes half a file. Fix the spec,
+not the output.
 
 ## 3. Lay it out well
 
-- Think in screens of about 1600 by 900. Origin is top-left; y grows down.
-- Leave at least 80 pixels between nodes so arrows and labels have room, and
-  keep framed nodes at least 40 pixels inside frame edges.
+- Think in screens of about 1600 by 900. The origin is the top left and y
+  grows downwards.
+- Keep at least 80 pixels between nodes so arrows have room.
 - Flow left to right for pipelines and top to bottom for hierarchies.
-- Use frames for subsystems, a large title above the top frame, and sticky
-  notes for open questions or to-dos rather than core content.
-- Colour sparingly by meaning and keep the default `draw` look.
+- Use frames for subsystems and put a large title above the top frame.
+- Sticky notes are for open questions and to-dos, not core content.
+- Colour by meaning and sparingly: one colour per kind of thing.
+- Keep the hand-drawn look; perfect grids fight it.
 
 ## 4. Deliver
 
-Save under a new `.tldr` filename where the user keeps their work and tell
-them to open it in the tldraw desktop app. Pass `--overwrite` only when the
-user explicitly agreed to replace an existing file. Ask before importing a
-file into tldraw.com or any shared canvas, since that uploads its contents.
+Save the file under a new name where the user keeps their work and tell
+them to open it in the tldraw desktop app. The script refuses to replace an
+existing file; pass `--overwrite` only when the user agreed to replace it.
+If the diagram belongs with a page in their notes, link the file from that
+page. The files this script writes hold only shapes and text. Ask before
+importing one into tldraw.com or anywhere shared, since that uploads it.
 
 ## About the format
 
-The script emits plain JSON (`tldrawFileFormatVersion: 1`, `schemaVersion: 2`,
-`com.tldraw.store: 5`) matching an exported `.tldr` file and includes no
-third-party SDK or library code. If a newer desktop or web release rejects
-the file, update the schema table inside `scripts/tldraw.mjs` rather than
-hand-editing generated `.tldr` output.
+The script writes plain JSON in the shape tldraw's file format expects and
+includes no tldraw code. tldraw is a separate product under its own licence;
+the free desktop app and tldraw.com open these files. The format was checked
+against tldraw's published schema, version 5.6; if a future tldraw version
+refuses a file, it will usually say which field is wrong.
+
+## Hardening notes
+
+- **Boundaries:** Use specifically when the user asks for a `.tldr` tldraw diagram file (clean-room JSON writer with zero external SDK code); use `excalidraw` for general editable architecture diagrams or flowcharts unless `.tldr` is requested.
+- **Script hardening (`scripts/tldraw.mjs`):** Computes multi-line label heights so text does not overflow shape bounds, validates strictly positive finite coordinates/dimensions and binding IDs, requires `--overwrite` before replacing existing `.tldr` files, refuses input-equals-output aliasing, and exits with code 2 on invalid CLI flags.

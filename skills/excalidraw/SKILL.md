@@ -2,17 +2,18 @@
 name: excalidraw
 version: 1.0.0
 description: |
-  Author an editable architecture, system, flowchart, or whiteboard diagram as
-  an Excalidraw scene (.excalidraw JSON), render it locally to SVG and PNG,
-  and lint for overflowing labels, overlapping text, and arrows crossing
-  labels before delivery.
+  Draw an editable diagram (a flow, an architecture sketch, a process, a room
+  layout to scale) as an Excalidraw file the user can open and change at
+  excalidraw.com, then render it to SVG and PNG locally and look at it before
+  delivering. A checker flags labels that overflow their shapes, labels that
+  overlap and arrows that run through text, so the first diagram handed over
+  is clean.
 triggers:
-  - "make an excalidraw diagram"
-  - "draw an editable architecture diagram"
-  - "draw an architecture diagram as an .excalidraw file"
-  - "render a flowchart diagram as png and excalidraw"
-  - "editable diagram with local png preview"
-  - "export an excalidraw scene"
+  - "excalidraw"
+  - "draw a diagram"
+  - "sketch the architecture"
+  - "make a flowchart"
+  - "whiteboard diagram"
 tools:
   - exec
   - read
@@ -25,120 +26,100 @@ env:
 
 # Excalidraw diagrams: author, render, look, fix
 
-Writing diagram JSON blind produces overflowing labels, arrows cutting
-through text, and unbalanced whitespace. Author `.excalidraw`, render
-locally, inspect the output, and iterate until clean.
-
-## Boundaries
-
-Use `excalidraw` as the default for editable architecture/flow diagrams with
-local SVG/PNG layout checking (and whenever `.excalidraw` is requested). Use
-`tldraw-diagram` when the user specifically wants a `.tldr` file, and write a
-fenced text diagram directly when the user only wants an inline code block.
-
-## Prerequisites
-
-Node.js (>= 20.11). `--svg-only` and linting run completely standalone with
-zero external packages. PNG capture additionally requires an installed
-`lib/browser.mjs` (repository checkout or `~/.gskills/lib/`), local Chrome,
-Chromium, or Edge (override path via `GSKILLS_BROWSER`), and loopback TCP
-socket permission for the local browser proxy (if your sandbox forbids listening
-sockets, lacks a browser, or lacks `lib/browser.mjs`, the script still writes
-the SVG, reports `pngError`, and exits `3`—or pass `--svg-only`). Works with
-no GBrain required.
+Writing diagram JSON blind produces labels spilling out of boxes, arrows
+stabbing through titles and empty voids in the middle. So every diagram is
+rendered and looked at before anyone else sees it.
 
 ## 1. Author the scene
 
-Save a `.excalidraw` JSON file. Connector `points` on `arrow` / `line` /
-`freedraw` are **relative to the element's `x`/`y` origin** and must include
-at least two `[dx, dy]` coordinate pairs. Excalidraw fills optional app
-metadata (`seed`, `version`, `versionNonce`) on open, **not** text geometry:
-always give every `text` element explicit `x`, `y`, positive `width`/`height`,
-`originalText`, and `lineHeight` so labels survive opening in Excalidraw.
+Save a `.excalidraw` file (it is JSON):
 
 ```json
 { "type": "excalidraw", "version": 2, "source": "https://excalidraw.com",
-  "elements": [
-    { "id": "b1", "type": "rectangle", "x": 0, "y": 0, "width": 200, "height": 80,
-      "strokeColor": "#1e1e1e", "backgroundColor": "#a5d8ff", "fillStyle": "solid",
-      "strokeWidth": 2, "roughness": 1, "roundness": { "type": 3 },
-      "boundElements": [{ "type": "text", "id": "t1" }] },
-    { "id": "t1", "type": "text", "x": 60, "y": 28, "width": 80, "height": 24,
-      "text": "Web app", "originalText": "Web app", "fontSize": 18, "lineHeight": 1.25,
-      "fontFamily": 2, "containerId": "b1", "textAlign": "center", "verticalAlign": "middle" },
-    { "id": "b2", "type": "rectangle", "x": 360, "y": 0, "width": 200, "height": 80,
-      "strokeColor": "#1e1e1e", "backgroundColor": "#b2f2bb", "fillStyle": "solid",
-      "strokeWidth": 2, "roughness": 1, "roundness": { "type": 3 },
-      "boundElements": [{ "type": "text", "id": "t2" }] },
-    { "id": "t2", "type": "text", "x": 408, "y": 28, "width": 104, "height": 24,
-      "text": "API server", "originalText": "API server", "fontSize": 18, "lineHeight": 1.25,
-      "fontFamily": 2, "containerId": "b2", "textAlign": "center", "verticalAlign": "middle" },
-    { "id": "a1", "type": "arrow", "x": 200, "y": 40, "points": [[0, 0], [160, 0]],
-      "strokeColor": "#1e1e1e", "strokeWidth": 2, "endArrowhead": "arrow",
-      "boundElements": [{ "type": "text", "id": "at1" }] },
-    { "id": "at1", "type": "text", "x": 256, "y": 31, "width": 48, "height": 18,
-      "text": "HTTPS", "originalText": "HTTPS", "fontSize": 14, "lineHeight": 1.25,
-      "fontFamily": 2, "containerId": "a1" }
-  ],
-  "appState": { "viewBackgroundColor": "#ffffff" } }
+  "elements": [ ... ], "appState": { "viewBackgroundColor": "#ffffff" }, "files": {} }
 ```
 
-Authoring rules:
-- Give every element a unique `id`, numeric `x`/`y`, and positive `width`/
-  `height` on sized shapes (`rectangle`, `ellipse`, `diamond`, `frame`).
-- Use literal CSS colors only (`#hex`, `rgb()`, `hsl()`, named colors,
-  `transparent`); non-literal paint references such as `url(...)` are
-  stripped to safe defaults.
-- Bind box and connector labels in BOTH directions: `containerId` on the
-  text element AND `boundElements: [{ "type": "text", "id": "<text-id>" }]`
-  on the container.
-- Leave >= 60 px between boxes and >= 20 px padding inside containers for
-  labels; route connectors through open space so they never cross unrelated
-  text.
+A box with a label is two elements: the shape lists the text in
+`boundElements`, and the text points back with `containerId`.
 
-## 2. Render and lint
+```json
+{ "id": "api", "type": "rectangle", "x": 300, "y": 200, "width": 200, "height": 80,
+  "strokeColor": "#1971c2", "backgroundColor": "#a5d8ff", "fillStyle": "solid",
+  "strokeWidth": 2, "roughness": 0, "roundness": { "type": 3 },
+  "boundElements": [{ "type": "text", "id": "api-label" }] },
+{ "id": "api-label", "type": "text", "x": 310, "y": 225, "width": 180, "height": 25,
+  "text": "API server", "fontSize": 18, "fontFamily": 2, "strokeColor": "#1971c2",
+  "textAlign": "center", "verticalAlign": "middle", "containerId": "api" }
+```
 
-The CLI refuses to overwrite existing `.svg` / `.png` files by default;
-pass `--overwrite` only when re-rendering your active iteration or after
-user confirmation:
+An arrow is a start point plus offsets: `{ "type": "arrow", "x": 500, "y": 240,
+"points": [[0, 0], [120, 0]], "endArrowhead": "arrow" }`. A wall or divider is a
+`line` the same way. Other shapes: `ellipse`, `diamond`. Excalidraw fills in
+any property you leave out (`seed`, `version`, `updated`) when it opens the
+file.
+
+**Rules that keep it clean**
+
+- **Room for text.** Short labels, body text at 14 to 18, title 24 to 28, and
+  shapes sized generously around their labels. Text touching a border is the
+  most common flaw.
+- **Title at the top with space under it,** never crowded by the first shape.
+- **Arrows in open lanes:** straight horizontal or vertical runs between
+  shapes, never through text, arrowheads clear of labels.
+- **`roughness: 0`** for technical diagrams; `1` (hand-drawn) only for a casual
+  sketch. `fontFamily` 2 is a clean sans-serif, 1 the hand-drawn face, 3 monospace.
+- **Colour means something:** a neutral dark (`#1e1e1e`) for structure, a
+  blue (`#1971c2` on `#a5d8ff`) and a green (`#2f9e44` on `#b2f2bb`) for
+  two kinds of thing, red (`#e03131`) for risk or external, grey (`#868e96`) for
+  notes. Not a rainbow.
+- **Balanced:** no big empty middle; move content in or shrink the frame.
+- **To scale when sizes are known** (a floor plan, a rack), with the scale in
+  a subtitle ("1 m = 50 px"). An honest tight fit beats a pretty lie.
+
+## 2. Render and check
 
 ```bash
-node skills/excalidraw/scripts/render.mjs architecture.excalidraw
-node skills/excalidraw/scripts/render.mjs architecture.excalidraw --overwrite
-node skills/excalidraw/scripts/render.mjs architecture.excalidraw --svg-only
+node skills/excalidraw/scripts/render.mjs diagrams/signup-flow.excalidraw out/signup-flow.png
 ```
 
-Flags:
-- `--overwrite`: explicitly replace existing `<base>.svg` / `<base>.png`.
-- `--svg-only`: skip headless browser PNG capture (standalone, needs no
-  `lib/browser.mjs`; reports `stalePng` if an older `.png` exists beside it).
-- `--no-sandbox`: pass when running headless Chromium as root or inside a
-  Linux container where OS browser sandboxing is unavailable.
+It writes `out/signup-flow.svg` and `out/signup-flow.png` (through your local
+Chrome, Chromium or Edge; set `GSKILLS_BROWSER` if it is not on your PATH, or
+pass `--svg-only`), and prints a JSON report whose `issues` list:
 
-The script computes translation-invariant bounds, writes `<base>.svg` and
-(unless `--svg-only`) `<base>.png` with CSP network isolation, and prints a
-JSON report flagging: missing/duplicate `id`s, unsupported element types,
-connectors with < 2 valid points, overflowing bound labels, overlapping
-text, connectors crossing unrelated labels, broken bidirectional bindings,
-and imported `image` placeholders. If PNG capture throws or fails (including
-missing `lib/browser.mjs`), SVG is still written and `pngError` is reported
-with exit `3`. Exit codes: `0` clean; `3` lint issues or PNG failure; `1`
-invalid scene; `2` bad usage, unknown flag, or existing file without
-`--overwrite`.
+- a label larger than the space its shape leaves, with both sizes;
+- labels that overlap each other;
+- arrows and lines that run through a label they don't belong to;
+- a text whose container doesn't list it, or that points at a missing shape;
+- duplicate ids;
+- imported images, which the local render draws as a grey placeholder.
+
+A diagram wider or taller than 4,000 px gets a PNG scaled down to fit, and the
+report gives the scale (`pngScale`); the SVG is always full size. If the PNG
+can't be made, the SVG is still written and the report says so, including when
+an older PNG beside it no longer matches.
+
+Exit 0 means no issues; 3 means issues (or no PNG); 1 means the file isn't a
+valid scene. The local render uses clean system fonts, so it is close to what
+excalidraw.com shows but not pixel-identical; the hand-drawn face in particular
+looks different.
 
 ## 3. Look, fix, repeat
 
-- **With PNG:** Open the PNG and visually inspect spacing, alignment, and
-  reading order. Fix the `.excalidraw` JSON, re-render with `--overwrite`,
-  and re-inspect (2–3 rounds is normal).
-- **Browserless (`--svg-only`):** Verify zero lint issues, inspect the
-  generated SVG coordinates/text, and state honestly that PNG visual
-  inspection was skipped because no browser/loopback was available.
+Open the PNG and look at it yourself. The checker estimates text size; your
+eyes catch what it can't: cramped spacing, a confusing reading order, an
+unbalanced layout. Fix the JSON, render again, look again. Two or three rounds
+is normal. Deliver only a diagram you have looked at.
 
 ## 4. Deliver
 
-Deliver the `.excalidraw` source plus the verified PNG (or SVG when run with
-`--svg-only`). Users can open `.excalidraw` at excalidraw.com via File ->
-Open. Only if GBrain is installed and the diagram belongs in a brain page,
-keep the `.excalidraw` source beside the page and optionally upload the PNG
-with `brain-storage`. Sharing externally is the user's call.
+Give the user the PNG to see, and the `.excalidraw` file to edit (they open
+it at excalidraw.com with File, Open, or drag it onto the canvas). If the
+diagram belongs in a brain page, keep the `.excalidraw` source next to the
+page and embed the PNG; `brain-storage` can upload the image to the user's own
+bucket when they keep images there. Sharing the diagram anywhere else is the
+user's call.
+
+## Hardening notes
+
+- **Boundaries:** Owns editable `.excalidraw` architecture, flowchart, and whiteboard diagrams (MIT ecosystem). Use `tldraw-diagram` only when the user specifically wants a `.tldr` file, and `page-layout` / `render-pdf` for publication documents.
+- **Bound-text geometry & validation:** Compute explicit bound-text `width`/`height`/`x`/`y` coordinates and container padding so Excalidraw's real web app renders labels centered without clipping; `scripts/render.mjs` validates strictly positive finite numeric dimensions/coordinates/stroke widths, checks arrow binding integrity, rejects unknown flags, requires `--overwrite` to replace existing files, and refuses input-equals-output aliasing.

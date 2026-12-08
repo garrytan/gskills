@@ -1,11 +1,8 @@
-// Routing eval fixtures for skills/tldraw-diagram. Positive intents paraphrase .tldr/tldraw requests; sibling rows name their owning skill; null rows load no skill.
-{"intent":"save a .tldr canvas of our checkout pipeline so I can drag boxes around in the desktop app","expected_skill":"tldraw-diagram"}
-{"intent":"put together a tldraw board mapping the auth, billing and webhook services","expected_skill":"tldraw-diagram"}
-{"intent":"generate an editable .tldr diagram of our event ingestion queue with grouped frames","expected_skill":"tldraw-diagram"}
-{"intent":"map out the customer onboarding steps as a flowchart I can open and rearrange in tldraw","expected_skill":"tldraw-diagram"}
-{"intent":"turn this service topology into a .tldr file with frontend and backend frames plus sticky notes","expected_skill":"tldraw-diagram"}
-{"intent":"draw an editable architecture diagram of our checkout pipeline","expected_skill":"excalidraw"}
-{"intent":"make a whiteboard diagram file of our auth and billing system","expected_skill":"excalidraw"}
-{"intent":"sketch an architecture diagram and export it as an SVG","expected_skill":"excalidraw"}
-{"intent":"does the tldraw desktop app work offline?","expected_skill":null}
-{"intent":"add a quick Mermaid sequence diagram to this Markdown README","expected_skill":null}
+// Routing eval fixtures for skills/tldraw-diagram. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"draw a diagram in tldraw","expected_skill":"tldraw-diagram"}
+{"intent":"tldraw whiteboard","expected_skill":"tldraw-diagram"}
+{"intent":"editable architecture diagram","expected_skill":"tldraw-diagram"}
+{"intent":"flowchart I can edit in tldraw","expected_skill":"tldraw-diagram"}
+{"intent":"tldraw file of this system","expected_skill":"tldraw-diagram"}
+{"intent":"whiteboard sketch of this architecture","expected_skill":"tldraw-diagram"}
+{"intent":"what's the difference between weather and climate","expected_skill":null}

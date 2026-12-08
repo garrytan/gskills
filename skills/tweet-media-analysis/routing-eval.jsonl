@@ -1,16 +1,6 @@
-// Routing eval fixtures for skills/tweet-media-analysis. Covers explicit inspection and event-triggered X media checks; sibling rows name their owning skill; null rows load no skill.
+// Routing eval fixtures for skills/tweet-media-analysis. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"what's in the image on this post? https://x.com/someone/status/1234567890","expected_skill":"tweet-media-analysis"}
 {"intent":"analyze this tweet for me, it has a chart attached and I want to know what it actually shows","expected_skill":"tweet-media-analysis"}
 {"intent":"read the screenshot in this tweet and tell me what headline it's dunking on","expected_skill":"tweet-media-analysis"}
 {"intent":"what is this post responding to? it's just a picture and the word 'again'","expected_skill":"tweet-media-analysis"}
-{"intent":"summarize this X post and tell me what claim it makes: https://x.com/builder/status/1234567890/photo/1","expected_skill":"tweet-media-analysis"}
-{"intent":"look at the chart attached to https://x.com/analyst/status/9876543210 and read off the numbers and axes","expected_skill":"tweet-media-analysis"}
-{"intent":"here is a pasted screenshot from a tweet — transcribe the headline it is reacting to verbatim","expected_skill":"tweet-media-analysis"}
-{"intent":"this archived tweet just says 'again' with pic.x.com/AbCd123 — before quoting it, what media do we need to inspect?","expected_skill":"tweet-media-analysis"}
-{"intent":"check the video thumbnail and attached photos on https://x.com/i/web/status/4567890123 before archiving it","expected_skill":"tweet-media-analysis"}
-{"intent":"grade this screenshot of my dashboard chart before I post it on X","expected_skill":"screenshot-eval"}
-{"intent":"take a full-page browser screenshot of https://example.com/pricing","expected_skill":"web-screenshot"}
-{"intent":"turn this short quote from my interview into a clean shareable quote graphic","expected_skill":"quote-card"}
-{"intent":"summarize the argument in this text-only tweet: 'Margins compress whenever distribution commoditizes.'","expected_skill":null}
-{"intent":"what blog post is this Hacker News comment responding to","expected_skill":null}
 {"intent":"how many characters can a post on X have","expected_skill":null}

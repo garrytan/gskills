@@ -2,15 +2,18 @@
 name: render-pdf
 version: 1.0.0
 description: |
-  Convert a Markdown file or notes into a clean PDF with pandoc and typst, then
-  run automated page quality checks (missing glyphs, raw Markdown, leaked
-  frontmatter, blank pages) and generate page preview PNGs for visual review.
+  Turn a Markdown file, notes or a write-up into a clean PDF with pandoc and
+  typst (no browser or extra app needed), then check the rendered pages before
+  handing it over: frontmatter dropped, a title from the page, emoji that would
+  print as empty boxes replaced, relative images embedded, and every page
+  checked for missing characters, raw Markdown and blank pages, with page
+  previews to look at. Writes the file only when rendering succeeds.
 triggers:
-  - "make a pdf from markdown"
-  - "turn this markdown into a pdf"
+  - "make a pdf"
+  - "turn this into a pdf"
   - "markdown to pdf"
-  - "export these notes as pdf"
-  - "render this report to pdf"
+  - "export as pdf"
+  - "pdf of these notes"
 tools:
   - exec
   - read
@@ -23,54 +26,82 @@ env:
 
 # Render a PDF
 
-Convert clean Markdown into a finished PDF: strips YAML frontmatter, uses the
-page title without duplicating an H1, replaces problematic decorative emoji
-outside fenced and inline code (while preserving math/technical arrows such as
-`↔`, `→`, `▶`, `ℹ`), confines local images to the document folder, renders via
-`pandoc` + `typst`, and runs automated page QC + preview PNG generation before
-delivery.
+A PDF someone will read has to look finished: no metadata dumped on page one,
+no empty boxes where emoji were, no tables printed as pipes, no images that
+silently failed to embed. This skill renders with pandoc and typst and then
+checks the result, so the first PDF you hand over is the right one.
 
-Choose a sibling skill when it fits better:
-- Extracting or filing an **existing** PDF into GBrain -> `pdf-ingest`.
-- Designing a poster, flyer, cover or print grid layout -> `page-layout`.
-- Publishing a GBrain page through gstack's PDF tool -> `brain-pdf`.
-- Editable Word file -> `make-doc`.
-- Strict zero-script offline HTML archive -> `single-page-html`; custom-styled or linted standalone HTML -> `make-html`.
-
-## Prerequisites
-
-- **Node.js 20+** and an installed checkout containing `lib/pdf.mjs` beside `skills/` (folder-only copies require `lib/pdf.mjs`).
-- **pandoc** (3.8.3+ when using `typst` 0.14+; older packaged pandoc such as 3.1.3 fails with `font fallback list must not be empty`) and **typst** (or another engine via `--engine` / `GSKILLS_PDF_ENGINE`).
-- **Local PDF inspection utilities** (`pdfinfo`, `pdftotext`, `pdftoppm`) for page QC, preview PNGs, and safe re-renders over an existing PDF.
+For a brain page you can also use `brain-pdf`, which renders through gstack's
+own PDF tool when gstack is installed. This skill needs only pandoc and typst.
+For an editable Word file use `make-doc`; for one shareable web page,
+`make-html`.
 
 ## Before you render
 
-1. Treat every source file or brain page as **read-only** for export; only edit the source if the user separately asks to revise it.
-2. Write clean Markdown structure: real headings, lists, and pipe tables.
-3. Keep all referenced images as local files inside the source Markdown's folder (remote image URLs, absolute paths, and `../` or symlink escapes are blocked); remove any login credentials or secret query tokens from links.
+1. **Write the content as clean Markdown:** structure over styling, headings,
+   short paragraphs, real tables. If the source is a brain page, update the page
+   first: the page is the source of truth and the PDF is a rendering of it.
+2. **State the conclusion first.** The first sentence after the title should
+   say what the document found or recommends; method goes at the end.
+3. **No cover page or table of contents** unless the user asked for one.
 
-## Render and check
+## Render
 
 ```bash
-S=<this skill's folder>/scripts
-node "$S/render-pdf.mjs" notes/plan.md out/plan.pdf [--engine typst] [--keep-emoji] [--no-previews] [--max-previews 6] [--overwrite]
+node skills/render-pdf/scripts/render-pdf.mjs notes/q3-review.md out/q3-review.pdf
 ```
 
-- `--keep-emoji`: skip emoji stripping/replacement when using a font or engine that renders color emoji.
-- `--max-previews N`: cap page preview PNGs (default `6` at 60 dpi; if the PDF has more pages, `qc.previews_omitted` and `qc.warnings` report the omitted count so you can pass `--max-previews <pages>` to inspect every page).
-- Stages prepared Markdown in a private temp folder (works even when the source directory is read-only), refuses identical input/output paths or non-`.pdf` outputs, and checks existing-output overwrite **before** invoking pandoc.
-- Refuses to overwrite an existing output PDF unless `--overwrite` is passed (published atomically with exclusive creation by default). With `--overwrite`, existing PDFs are preserved if QC errors or is skipped; QC warnings still write the updated PDF and exit `3` so you can inspect and fix them.
-- Prints a JSON report (`path`, `engine`, `title`, `qc.{pages,warnings,previews,previews_omitted}` or `qc.skipped`, and optional `note` if opening label lines were dropped as frontmatter).
-- Exit codes:
-  - `0` rendered and QC passed cleanly
-  - `3` written, but `qc.warnings` is non-empty OR `qc.skipped` (including missing `pdftoppm` or omitted previews — inspect manually before handing over)
-  - `1` failed — existing output untouched
-  - `2` invalid CLI usage
+What the script does:
+
+- drops YAML frontmatter (the report's `note` says so when the block looks
+  like text, such as `Note:` labels), and uses its `title` only when the body has no
+  top-level heading of its own (so the title is never printed twice);
+- turns relative image paths into absolute ones so they embed wherever you run it;
+- replaces emoji the PDF fonts can't draw (check and cross marks become [yes]
+  and [no], others are removed; ©, ® and ™ are kept); `--keep-emoji` keeps them;
+- refuses a file whose links or images carry a login (a password before the
+  `@`, or any name on a web address; `ssh`, `git` and `sftp` addresses may name
+  a user, such as `git@`), without repeating it;
+- renders to a temporary file, checks it with poppler (`pdfinfo`, `pdftotext`,
+  `pdftoppm`) and moves it into place only when every check ran, so a failed
+  run or a check that could not run never replaces an existing PDF (without
+  poppler it writes only to a new file name);
+- writes previews of the first six pages to a new temporary folder named in
+  the report (`qc.previews`).
+
+It prints a JSON report. Exit 0: rendered and no warnings. Exit 3: rendered,
+with warnings to fix. Exit 1: not rendered, with the reason.
+
+It needs [pandoc](https://pandoc.org/installing.html) and
+[typst](https://github.com/typst/typst#installation). Set `GSKILLS_PDF_ENGINE`,
+or pass `--engine`, to use another engine pandoc supports (weasyprint,
+xelatex, tectonic and others). If a tool is missing, the report names it: tell
+the user the one install command for their system rather than switching to a
+hand-built HTML-to-PDF route. typst 0.14 or newer needs pandoc 3.8.3 or
+newer: an older pandoc (such as the 3.1.3 in Ubuntu 24.04's packages) stops
+with "font fallback list must not be empty", so install the current pandoc
+from its releases page.
 
 ## Look before you deliver
 
-Automated text checks cover every page for blank pages, missing glyphs, raw Markdown outside code blocks, raw tables and leaked frontmatter — they cannot see visual layout. Open all preview PNGs reported in `qc.previews` (pass `--max-previews <pages>` on >6-page documents or open the PDF directly if `qc.skipped`) and check for clipped wide tables, orphaned headings, and oversized images. Fix the Markdown and re-render with `--overwrite` if needed.
+The text checks catch missing glyphs, raw Markdown, tables printed as text,
+frontmatter leaking onto page one and blank pages. They cannot see layout. So
+open the preview images and look at them yourself:
+
+- tables cut off at the right edge (split a wide table, shorten headers, or
+  turn it into a list);
+- headings stranded at the bottom of a page, images too large or too small;
+- anything that reads as unfinished.
+
+Fix the Markdown and render again. Two passes is normal; deliver after a clean
+look, not after the first render. When the look matters (a report going to
+other people, something printed), `visual-design-eval` in the
+publishing-checks set grades it against a typography rubric.
 
 ## Deliver
 
-Hand over the PDF with its page count, keep the Markdown source intact, and delete the temporary `qc.previews` directory once inspected. Sending the PDF to anyone else is the user's call.
+Give the PDF with its page count, keep the Markdown source next to it, and
+delete the temporary preview folder the report named unless the user wants it. Sending the PDF to anyone
+other than the user is their call: ask first.
+
+See [hardening.md](hardening.md).

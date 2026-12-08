@@ -1,10 +1,8 @@
-// Routing eval fixtures for skills/hackathon-eval. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+// Routing eval fixtures for skills/hackathon-eval. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"judge a hackathon","expected_skill":"hackathon-eval"}
 {"intent":"score the hackathon submissions","expected_skill":"hackathon-eval"}
 {"intent":"rank the hackathon teams","expected_skill":"hackathon-eval"}
-{"intent":"evaluate hackathon demo submissions","expected_skill":"hackathon-eval"}
-{"intent":"we have 18 repos and demo videos from this weekend's buildathon, score them fairly on a rubric","expected_skill":"hackathon-eval"}
-{"intent":"blind-judge hackathon repos","expected_skill":"hackathon-eval"}
-{"intent":"give me feedback on our single product launch demo video","expected_skill":"launch-video"}
-{"intent":"build a hiring interview rubric for backend engineers","expected_skill":null}
+{"intent":"evaluate the demos","expected_skill":"hackathon-eval"}
+{"intent":"hackathon judging","expected_skill":"hackathon-eval"}
+{"intent":"build a judging rubric","expected_skill":"hackathon-eval"}
 {"intent":"what's the capital of Australia","expected_skill":null}

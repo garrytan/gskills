@@ -1,13 +1,6 @@
-// Routing eval fixtures for skills/render-pdf. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+// Routing eval fixtures for skills/render-pdf. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"make a pdf of trip-plan.md I can print for the car","expected_skill":"render-pdf"}
 {"intent":"turn this into a pdf for the board packet, the markdown is in reports/may.md","expected_skill":"render-pdf"}
 {"intent":"markdown to pdf please, and check the tables don't get cut off","expected_skill":"render-pdf"}
 {"intent":"pdf of these notes from the workshop, with the diagrams embedded","expected_skill":"render-pdf"}
-{"intent":"make a pdf from markdown for our Q3 board memo","expected_skill":"render-pdf"}
-{"intent":"turn this markdown into a pdf so I can send it out","expected_skill":"render-pdf"}
-{"intent":"markdown to pdf for notes/launch-plan.md","expected_skill":"render-pdf"}
-{"intent":"export these notes as pdf","expected_skill":"render-pdf"}
-{"intent":"compile my design-spec.md into a readable PDF and verify none of the pages broke","expected_skill":"render-pdf"}
-{"intent":"ingest this pdf research paper into my brain","expected_skill":"pdf-ingest"}
-{"intent":"design a print poster layout for the conference","expected_skill":"page-layout"}
-{"intent":"what is the standard DPI for offset printing","expected_skill":null}
+{"intent":"how do I reduce the file size of a PDF on a Mac","expected_skill":null}

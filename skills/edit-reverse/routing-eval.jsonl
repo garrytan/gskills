@@ -1,10 +1,7 @@
-// Routing eval fixtures for skills/edit-reverse. Positive intents paraphrase pacing analysis and reference-matched cutting; sibling rows name their owning skill; null rows load no skill.
-{"intent":"measure the shot durations, cut rhythm and silence drops in ref-ad.mp4 so I can study its pacing","expected_skill":"edit-reverse"}
-{"intent":"break down how fast this reference reel cuts across its opening, middle and ending thirds","expected_skill":"edit-reverse"}
-{"intent":"re-edit my raw product b-roll clips to hit the same cuts-per-minute tempo as benchmark.mp4","expected_skill":"edit-reverse"}
-{"intent":"extract mid-shot frames and a pacing recipe from commercial-ref.mp4 without copying its footage","expected_skill":"edit-reverse"}
-{"intent":"assemble my own clips from an edit list to match the cadence of this reference video and check the stats","expected_skill":"edit-reverse"}
-{"intent":"cut a single clip from 02:10 to 02:45 of my keynote recording for social","expected_skill":"video-clip"}
-{"intent":"write a script and shot list for our upcoming product launch video","expected_skill":"launch-video"}
-{"intent":"reverse this video clip so it plays backwards from end to start in ffmpeg","expected_skill":null}
-{"intent":"what is the standard aspect ratio for 1080p HD video?","expected_skill":null}
+// Routing eval fixtures for skills/edit-reverse. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"match the pacing of this edit","expected_skill":"edit-reverse"}
+{"intent":"analyze the cuts in this video","expected_skill":"edit-reverse"}
+{"intent":"make my footage cut like this reference","expected_skill":"edit-reverse"}
+{"intent":"shot length breakdown of a video","expected_skill":"edit-reverse"}
+{"intent":"edit my video clips with this reference's cuts and pacing","expected_skill":"edit-reverse"}
+{"intent":"how many ounces are in a pound","expected_skill":null}

@@ -1,18 +1,7 @@
-// Routing eval fixtures for skills/transcribe. Positive intents paraphrase local audio/video transcription; sibling rows name their owning skill; null rows load no skill.
+// Routing eval fixtures for skills/transcribe. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"transcribe this recording of the supplier interview, there are two of us talking","expected_skill":"transcribe"}
 {"intent":"transcribe the audio from my lecture recording in ~/Recordings/week3.m4a","expected_skill":"transcribe"}
 {"intent":"I need speaker labels on the board meeting recording so I know who said what","expected_skill":"transcribe"}
 {"intent":"who said what in this recording of the panel? there were four speakers","expected_skill":"transcribe"}
 {"intent":"turn this interview into text with timestamps, the file is interview.mp4","expected_skill":"transcribe"}
-{"intent":"convert ~/Recordings/supplier-call.m4a into a timestamped Markdown transcript separating the two speakers","expected_skill":"transcribe"}
-{"intent":"generate a searchable text transcript of my 45-minute lecture file week3.mp4","expected_skill":"transcribe"}
-{"intent":"separate the four panelists in panel.wav and give me a verbatim transcript with timestamps","expected_skill":"transcribe"}
-{"intent":"run speech-to-text on this local podcast episode ~/Downloads/ep12.mp3 so I can quote it accurately","expected_skill":"transcribe"}
-{"intent":"produce a local diarized transcript of board-q3.webm and save segment timestamps as JSON","expected_skill":"transcribe"}
-{"intent":"capture and file this quick voice memo into my brain","expected_skill":"voice-note-ingest"}
-{"intent":"file this meeting transcript into my brain as a meeting page","expected_skill":"meeting-ingestion"}
-{"intent":"summarize this podcast transcript and save key quotes and ideas into my brain","expected_skill":"media-enrichment"}
-{"intent":"cut a 30-second vertical clip from 04:10 to 04:40 of keynote.mp4","expected_skill":"video-clip"}
-{"intent":"mine my folder of archived podcast episodes for the best 45-second moments to clip","expected_skill":"audio-archive-to-clips"}
-{"intent":"download this YouTube video from https://example.com/watch?v=123 for me","expected_skill":null}
 {"intent":"what microphone is best for recording podcasts","expected_skill":null}

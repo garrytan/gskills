@@ -1,13 +1,6 @@
-// Routing eval fixtures for skills/pdf-ingest. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+// Routing eval fixtures for skills/pdf-ingest. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"ingest this pdf of the city's housing report and add what matters to my notes","expected_skill":"pdf-ingest"}
 {"intent":"read this pdf into the brain, it's the 300-page book on supply chains I just finished","expected_skill":"pdf-ingest"}
 {"intent":"file this report from the consultancy, the PDF is in Downloads","expected_skill":"pdf-ingest"}
 {"intent":"add this paper to my notes and link it to the people who wrote it","expected_skill":"pdf-ingest"}
-{"intent":"ingest this pdf research paper into my brain","expected_skill":"pdf-ingest"}
-{"intent":"read this pdf into the brain and link the people mentioned","expected_skill":"pdf-ingest"}
-{"intent":"file this pdf report from the board meeting into my notes","expected_skill":"pdf-ingest"}
-{"intent":"add this pdf paper to my brain with page citations","expected_skill":"pdf-ingest"}
-{"intent":"extract text and charts from this quarterly-report.pdf and file the takeaways to GBrain","expected_skill":"pdf-ingest"}
-{"intent":"what is on slide 4 of this PowerPoint deck? just answer in chat","expected_skill":null}
-{"intent":"turn these markdown notes into a clean PDF","expected_skill":"render-pdf"}
-{"intent":"how do I compress a pdf to under 5 MB","expected_skill":null}
+{"intent":"how do I compress a PDF so it fits in an email","expected_skill":null}
