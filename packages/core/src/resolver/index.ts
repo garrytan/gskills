@@ -7,7 +7,10 @@ export { readDeclaredJobs, type DeclaredJob } from './declared-jobs.js';
 export * from '../host.js';
 export type { SourceRead } from './sources.js';
 export { ResolverError, type ResolverErrorCode } from './errors.js';
-export { HARNESSES, BLOCK_TOKEN_CAP, LOAD_LINES, loadLine } from './block.js';
+export { HARNESSES, BLOCK_TOKEN_CAP, LOAD_LINES, loadLine, renderBlockGroups, type BlockGroup, type BlockLine, type ComposeGroupStatus } from './block.js';
+export { parseComposes, SKILL_COMPOSES_MAX, SKILL_COMPOSES_SECTIONS_MAX, SKILL_COMPOSES_SECTION_CHARS_MAX, SKILL_COMPOSES_ROLE_CHARS_MAX, COMPOSE_SKILL_ID_RE, type ComposeMode, type SkillCompose, type ParseComposesResult } from './frontmatter.js';
+export { composeSettings, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT, COMPOSE_MAX_DEPTH_MAX, COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT, COMPOSE_MAX_CHILDREN_MIN, COMPOSE_MAX_CHILDREN_MAX, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_MIN, COMPOSE_SKILL_TOKEN_BUDGET_MAX, UNKNOWN_SKILL_TOKENS_CONSERVATIVE, type ComposeSettings } from './config.js';
+export { bindComposeTarget, classifySkillTrust, composeFixFor, diagnoseLegacyComposeIndex, expandComposedSkills, resolveClaudeSkillActivation, PERMANENT_COMPOSE_DEFECTS, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult, type ComposeDiagnostic, type ComposeDiagnosticCode, type ComposeGroupReport, type ComposeTurnReport } from './compose.js';
 import type { HostRuntimeData } from '../host.js';
 import { gcSessionsAsync, resetSession, sessionKey } from './session.js';
 
@@ -26,7 +29,7 @@ import { gcSessionsAsync, resetSession, sessionKey } from './session.js';
  * turn input (block_reason weak_top_match), and gbrain_jobs on a catalog entry
  * (the jobs a skill does for gbrain propose; readDeclaredJobs).
  */
-export const RESOLVER_FEATURES: readonly string[] = ['min_match_strength', 'exclude_1024', 'mismatch_catalog_hash', 'named_past_budget', 'previous_user_message', 'harness_pi', 'harness_cursor', 'openclaw_skills_list', 'from_json_with_dirs', 'from_json_when_to_use', 'claude_plugins', 'open_catalog', 'build_off_thread', 'gc_sessions', 'harness_hermes_lane', 'codex_project_catalog', 'top_gate', 'gbrain_jobs'];
+export const RESOLVER_FEATURES: readonly string[] = ['min_match_strength', 'exclude_1024', 'mismatch_catalog_hash', 'named_past_budget', 'previous_user_message', 'harness_pi', 'harness_cursor', 'openclaw_skills_list', 'from_json_with_dirs', 'from_json_when_to_use', 'claude_plugins', 'open_catalog', 'build_off_thread', 'gc_sessions', 'harness_hermes_lane', 'codex_project_catalog', 'top_gate', 'gbrain_jobs', 'composes'];
 
 /** One bounded pass (at most 1,000 files, async I/O) deleting session files idle for 7 days; returns how many it deleted. Commits already run one at most every 10 minutes. */
 export async function gcSkillSessions(opts: { runtime: HostRuntimeData; now?: number }): Promise<number> {

@@ -312,7 +312,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
 
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router });
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});

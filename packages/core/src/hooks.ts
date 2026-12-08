@@ -15,6 +15,8 @@ import { hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { writeFileDurable } from './resolver/fsutil.js';
 import { noteActivated } from './dormancy.js';
+export { noteActivated };
+export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
 import { shellWords } from './util/shell-words.js';
@@ -193,21 +195,50 @@ export function editClaudeHooks(settings: string, target: HookInstall, remove = 
     if (JSON.stringify(doc) !== before) writeFileDurable(p, JSON.stringify(doc, null, 2) + '\n');
   });
 }
+const CLAUDE_SKILL_ID_RE = /^[\w.-]+(?::[\w.-]+)?$/;
+const CLAUDE_SESSION_ID_RE = /^[\x21-\x7e]{1,256}$/;
+
+export interface ClaudeSkillActivation {
+  id: string;
+  session_id?: string;
+  cwd?: string;
+  agent_id?: string;
+}
+
+/**
+ * Pure single-pass reader for Claude Code `PostToolUse:Skill` hook stdin.
+ * Returns validated `{ id, session_id?, cwd?, agent_id? }` without mutating
+ * dormancy files or emitting output, so callers can decouple dormancy writes
+ * from policy-gated composition injection.
+ */
+export async function claudeSkillActivation(
+  stream: Parameters<typeof readHookFields>[0],
+): Promise<ClaudeSkillActivation | null> {
+  const f = (
+    await readHookFields(
+      stream,
+      { strings: ['hook_event_name', 'tool_name', 'tool_input.skill', 'session_id', 'cwd', 'agent_id', 'subagent_id'] },
+      512,
+    )
+  )?.strings;
+  const id = f?.['tool_input.skill'];
+  if (f?.hook_event_name !== 'PostToolUse' || f.tool_name !== 'Skill' || !id || !CLAUDE_SKILL_ID_RE.test(id)) {
+    return null;
+  }
+  const session_id = f.session_id && CLAUDE_SESSION_ID_RE.test(f.session_id) ? f.session_id : undefined;
+  const cwd = f.cwd ? f.cwd : undefined;
+  const rawAgent = f.agent_id || f.subagent_id;
+  const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
+  return { id, ...(session_id ? { session_id } : {}), ...(cwd ? { cwd } : {}), ...(agent_id ? { agent_id } : {}) };
+}
+
 export async function recordClaudeActivation(
   home: string,
   stream: Parameters<typeof readHookFields>[0],
   now = new Date(),
 ): Promise<boolean> {
-  const f = (await readHookFields(stream, { strings: ['hook_event_name', 'tool_name', 'tool_input.skill'] }, 256))
-    ?.strings;
-  const id = f?.['tool_input.skill'];
-  return (
-    f?.hook_event_name === 'PostToolUse' &&
-    f.tool_name === 'Skill' &&
-    !!id &&
-    /^[\w.-]+(?::[\w.-]+)?$/.test(id) &&
-    (await noteActivated(home, id, 'claude-code', now))
-  );
+  const ev = await claudeSkillActivation(stream);
+  return Boolean(ev && (await noteActivated(home, ev.id, 'claude-code', now)));
 }
 export { codexTrustPrefix } from './util/codex-inventory.js';
 function shiftTables(text: string, prefixes: Set<string>, { moves, changed }: { moves: Moves; changed: Set<string> }) {

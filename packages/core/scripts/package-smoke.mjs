@@ -117,7 +117,7 @@ if (!compiled) {
 ` : '';
     writeFileSync(join(cwd, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
-import { buildSkillIndexOffThread, resolveSkills, PickerHttpError } from ${spec('resolver')};
+import { buildSkillIndexOffThread, parseComposes, PickerHttpError, RESOLVER_FEATURES, resolveSkills } from ${spec('resolver')};
 import { startLaneWorker } from ${spec('lane-worker')};
 import { startLaneWorker as hookLaneStartWorker } from ${spec('hook-lane')};
 import { startHookWorker } from ${spec('hook-worker')};
@@ -147,6 +147,8 @@ assert.ok(!serializeOptMemoryRecord({
 }).endsWith('\\n'));
 assert.ok(isSkillResolverCommand('GSKILLS_HOOK_LANE=skill-resolver gskills hook user-prompt'));
 assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length);
+assert.equal(RESOLVER_FEATURES.includes('composes'), true);
+assert.equal(parseComposes(['open-drafting-standard']).composes[0].mode, 'required');
 const parsedDoc = parseSkillDoc(['---', 'name: cred-smoke', 'description: Standalone credential check.', 'mutating: false', 'env:', '  - EXA_API_KEY', 'credentials:', '  - provider: exa', '    kind: api_key', '    scopes: [search:read]', '    mutating: false', '    offline_capable: true', '    via: direct', '    env_fallback: EXA_API_KEY', '---', 'Body'].join(String.fromCharCode(10)));
 assert.equal(parsedDoc.credentials?.length, 1);
 assert.equal(loadBoundedYaml('ok: true').ok, true);
