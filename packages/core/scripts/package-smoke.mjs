@@ -128,6 +128,7 @@ import { readJsonSource } from ${spec('packs')};
 import { readSurfaced } from ${spec('dormancy')};
 import { EnvCredentialProvider, GBrainCliCredentialProvider } from ${spec('credentials')};
 import { loadBoundedYaml, parseSkillDoc } from ${spec('yaml')};
+import { PRIORITY_OVERRIDE, DocumentConverterRegistry, DocumentConversionError, EpubConverter, PdfOcrConverter, probeIngestionTools, createDefaultConverterRegistry, writeZipArchive } from ${spec('converters')};
 ${packedImports}
 import { once } from 'node:events';
 import { dirname, join } from 'node:path';
@@ -149,6 +150,25 @@ assert.equal(readJsonSource(JSON.stringify(skills)).skills.length, skills.length
 const parsedDoc = parseSkillDoc(['---', 'name: cred-smoke', 'description: Standalone credential check.', 'mutating: false', 'env:', '  - EXA_API_KEY', 'credentials:', '  - provider: exa', '    kind: api_key', '    scopes: [search:read]', '    mutating: false', '    offline_capable: true', '    via: direct', '    env_fallback: EXA_API_KEY', '---', 'Body'].join(String.fromCharCode(10)));
 assert.equal(parsedDoc.credentials?.length, 1);
 assert.equal(loadBoundedYaml('ok: true').ok, true);
+assert.equal(PRIORITY_OVERRIDE, -1.0);
+assert.equal(typeof DocumentConverterRegistry, 'function');
+assert.equal(typeof EpubConverter, 'function');
+assert.equal(typeof PdfOcrConverter, 'function');
+assert.ok(new DocumentConversionError('document_unreadable', 'm', 's', 'r') instanceof Error);
+const convProbe = probeIngestionTools({ env: { PATH: '' }, cache: false });
+assert.equal(convProbe.text_ready, false);
+assert.equal(convProbe.ocr_ready, false);
+const convReg = createDefaultConverterRegistry({ pdf: { env: { PATH: '' } } });
+const epubSample = writeZipArchive([
+  ['mimetype', 'application/epub+zip'],
+  ['META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
+  ['OEBPS/content.opf', '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Smoke Book</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>'],
+  ['OEBPS/ch1.xhtml', '<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter&nbsp;1</h1><p>Alpha&mdash;Beta</p></body></html>'],
+]);
+const epubConv = await convReg.convert(epubSample, { filename: 'smoke.epub' });
+assert.equal(epubConv.title, 'Smoke Book');
+assert.ok(epubConv.markdown.includes('Chapter 1'));
+assert.ok(epubConv.markdown.includes('Alpha\u2014Beta'));
 const envCredReport = await new EnvCredentialProvider({ env: { EXA_API_KEY: 'smoke-val' } }).checkReadiness(parsedDoc.credentials);
 assert.equal(envCredReport.readiness, 'ready');
 assert.equal(JSON.stringify(envCredReport).includes('smoke-val'), false);
