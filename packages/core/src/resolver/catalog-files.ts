@@ -88,7 +88,11 @@ export function dirFingerprintSlice(home: string, name: string, cursor: number, 
 }
 
 export function bundledContentHash(skills: readonly SkillRecord[]): string {
-  const rows = skills.map(s => [s.name, createHash('sha256').update(JSON.stringify([s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing])).digest('hex')]);
+  const hasComposes = skills.some(s => Boolean(s.composes?.length));
+  const rows = skills.map(s => [s.name, createHash('sha256').update(JSON.stringify([
+    s.id,s.description,s.whenToUse,s.triggers,s.body,s.refs,s.refTriggers,s.refDescription,s.refBody,s.deprecated,s.replacedBy,s.audience,s.jobs,s.routing,
+    ...(hasComposes ? [s.composes ?? null, s.tok ?? null, s.tokTrunc ?? null, s.mutating ?? null, s.provider ?? null] : []),
+  ])).digest('hex')]);
   rows.sort(([a,h],[b,j]) => a<b?-1:a>b?1:h<j?-1:h>j?1:0);
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }

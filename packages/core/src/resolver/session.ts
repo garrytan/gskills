@@ -54,6 +54,10 @@ export interface SessionState {
   last: Record<string, number>;
   /** Skill ids already re-suggested once. */
   again: Record<string, 1>;
+  /** Composed-only dependency skill id -> turn it was last surfaced as a dependency (separate from primary `last`, omitted when empty). */
+  dep_last?: Record<string, number>;
+  /** Per-worker-context activated skill ids for PostToolUse:Skill dedupe (omitted when empty). */
+  activated?: Record<string, string[]>;
   /** Hermes: the conversation history length the last committed turn saw (a shorter one means Hermes compacted in place). */
   history?: number;
 }
@@ -72,15 +76,54 @@ export function loadSession(home: string, key: string): SessionState {
     if (statSync(p).size > STATE_CAP_BYTES) return freshState();
     const s = JSON.parse(readFileSync(p, 'utf8')) as SessionState;
     if (s?.v !== 1 || typeof s.turn !== 'number' || typeof s.spent !== 'number' || !s.last || typeof s.last !== 'object') return freshState();
-    return { v: 1, turn: s.turn, spent: s.spent, last: s.last, again: s.again && typeof s.again === 'object' ? s.again : {}, ...historyOf(s), picker_cache:s.picker_cache };
+    return { v: 1, turn: s.turn, spent: s.spent, last: s.last, again: s.again && typeof s.again === 'object' ? s.again : {}, ...depLastOf(s), ...activatedOf(s), ...historyOf(s), picker_cache:s.picker_cache };
   } catch {
     return freshState();
   }
 }
 
-export interface TurnDelta { picker_cache?: CacheReceipt; tokens: number; suggested: string[]; resuggested: string[]; reset: boolean; history?: number }
+export interface TurnDelta {
+  picker_cache?: CacheReceipt;
+  tokens: number;
+  suggested: string[];
+  resuggested: string[];
+  dep_suggested?: string[];
+  activated?: { ctx: string; ids: string[] };
+  activationOnly?: boolean;
+  reset: boolean;
+  history?: number;
+}
+
+const MAX_ACTIVATED_CONTEXTS = 64;
+const MAX_ACTIVATED_IDS_PER_CTX = 256;
 
 const historyOf = (s: { history?: unknown }) => (Number.isSafeInteger(s.history) && (s.history as number) >= 0 ? { history: s.history as number } : {});
+
+function depLastOf(s: { dep_last?: unknown }): { dep_last?: Record<string, number> } {
+  const raw = s.dep_last;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_SESSION_IDS) break;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) { out[k] = v; count++; }
+  }
+  return count > 0 ? { dep_last: out } : {};
+}
+
+function activatedOf(s: { activated?: unknown }): { activated?: Record<string, string[]> } {
+  const raw = s.activated;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  let contexts = 0;
+  for (const [ctx, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (contexts >= MAX_ACTIVATED_CONTEXTS) break;
+    if (!Array.isArray(list)) continue;
+    const clean = list.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 256).slice(0, MAX_ACTIVATED_IDS_PER_CTX);
+    if (clean.length > 0) { out[ctx] = clean; contexts++; }
+  }
+  return contexts > 0 ? { activated: out } : {};
+}
 
 /**
  * Whether a Hermes turn must start the session fresh: Hermes compacts in
@@ -124,10 +167,32 @@ async function commitSync(home: string, key: string, delta: TurnDelta): Promise<
 }
 
 function applyDelta(s: SessionState, delta: TurnDelta): SessionState {
-  s.turn += 1;
+  if (!delta.activationOnly) s.turn += 1;
   s.spent += delta.tokens;
   for (const id of delta.resuggested) s.again[id] = 1;
   for (const id of delta.suggested) if (id in s.last || Object.keys(s.last).length < MAX_SESSION_IDS) s.last[id] = s.turn;
+  if (delta.dep_suggested?.length) {
+    const dep = (s.dep_last ??= {});
+    for (const id of delta.dep_suggested) {
+      if (id in dep || Object.keys(dep).length < MAX_SESSION_IDS) dep[id] = s.turn;
+    }
+  }
+  if (delta.activated && delta.activated.ids.length > 0) {
+    const act = (s.activated ??= {});
+    const ctx = delta.activated.ctx.slice(0, 256);
+    if (!(ctx in act)) {
+      const keys = Object.keys(act);
+      if (keys.length >= MAX_ACTIVATED_CONTEXTS) delete act[keys[0]!];
+      act[ctx] = [];
+    }
+    const existing = new Set(act[ctx]!);
+    for (const id of delta.activated.ids) {
+      if (!existing.has(id) && act[ctx]!.length < MAX_ACTIVATED_IDS_PER_CTX) {
+        existing.add(id);
+        act[ctx]!.push(id);
+      }
+    }
+  }
   if (delta.picker_cache) s.picker_cache = delta.picker_cache;
   if (delta.history !== undefined) s.history = delta.history;
   return s;
@@ -167,7 +232,7 @@ async function commitAsync(home: string, key: string, delta: TurnDelta, hold: Co
         try {
           if ((await stat(p)).size <= STATE_CAP_BYTES) {
             const raw = JSON.parse(await readFile(p, 'utf8')) as SessionState;
-            if (raw?.v === 1 && typeof raw.turn === 'number' && typeof raw.spent === 'number' && raw.last && typeof raw.last === 'object') s = { v: 1, turn: raw.turn, spent: raw.spent, last: raw.last, again: raw.again && typeof raw.again === 'object' ? raw.again : {}, ...historyOf(raw), picker_cache:raw.picker_cache };
+            if (raw?.v === 1 && typeof raw.turn === 'number' && typeof raw.spent === 'number' && raw.last && typeof raw.last === 'object') s = { v: 1, turn: raw.turn, spent: raw.spent, last: raw.last, again: raw.again && typeof raw.again === 'object' ? raw.again : {}, ...depLastOf(raw), ...activatedOf(raw), ...historyOf(raw), picker_cache:raw.picker_cache };
           }
         } catch { /* none or unreadable: fresh */ }
       }

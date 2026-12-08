@@ -60,16 +60,22 @@ export function catalogSkillPaths(home: string, catalog: string): Map<string, st
   return catalogSkills(home, catalog)?.paths ?? null;
 }
 
-/** A built catalog's skill paths and the ids marked `audience: owner`, or null when it has no readable index. */
-export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string> } | null {
+/** A built catalog's skill paths, `audience: owner` ids, and optional composed child ids, or null when it has no readable index. */
+export function catalogSkills(home: string, catalog: string): { paths: Map<string, string>; ownerOnly: Set<string>; composes: Map<string, string[]> } | null {
   if (!validCatalogName(catalog)) return null;
   let ix: IndexReader | null = null;
   try {
     ix = IndexReader.openMeta(catalogFile(home, catalog, 'index.bin'));
     const paths = new Map<string, string>();
     const ownerOnly = new Set<string>();
-    for (let d = 0; d < ix.n; d++) { const m = ix.meta(d); paths.set(m.id, m.path ?? ''); if (m.aud) ownerOnly.add(m.id); }
-    return { paths, ownerOnly };
+    const composes = new Map<string, string[]>();
+    for (let d = 0; d < ix.n; d++) {
+      const m = ix.meta(d);
+      paths.set(m.id, m.path ?? '');
+      if (m.aud) ownerOnly.add(m.id);
+      if (m.cmp?.length) composes.set(m.id, m.cmp.map(c => c.id));
+    }
+    return { paths, ownerOnly, composes };
   } catch { return null; } finally { ix?.close(); }
 }
 
@@ -81,12 +87,27 @@ export function catalogSkills(home: string, catalog: string): { paths: Map<strin
  * that loads a skill by reading its file. With brief, it renders OpenClaw's
  * once-per-session list (<session_brief>) instead of the every-turn block.
  */
-export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; brief?: boolean }): PinnedBlock {
+export function renderPinnedBlock(pins: readonly Pin[], opts: { harness?: string; known: Set<string> | null; cap?: number; paths?: ReadonlyMap<string, string>; readRoot?: string; brief?: boolean; pinClass?: PinClass; ownerOnly?: ReadonlySet<string>; composes?: ReadonlyMap<string, readonly string[]> }): PinnedBlock {
   const cap = opts.cap ?? PIN_BLOCK_TOKEN_CAP;
   if (!opts.known) return { block: '', tokens: 0, ids: [], unknown: pins.map((p) => p.name), cut: [] };
-  const valid = pins.filter((p) => opts.known!.has(p.name));
+  const nonOwner = opts.pinClass === 'conversation';
+  const isOwnerOnly = (id: string): boolean => {
+    if (!opts.ownerOnly?.size) return false;
+    if (opts.ownerOnly.has(id)) return true;
+    if (!id.includes(':') && opts.ownerOnly.has(`gsk:${id}`)) return true;
+    const colon = id.indexOf(':');
+    if (colon > 0 && opts.ownerOnly.has(id.slice(colon + 1))) return true;
+    return false;
+  };
+  const visible = (p: Pin) => opts.known!.has(p.name) && !(nonOwner && isOwnerOnly(p.name));
+  const valid = pins.filter(visible);
   const unknown = pins.filter((p) => !opts.known!.has(p.name)).map((p) => p.name);
-  const lines = valid.map((p) => `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}`);
+  const lines = valid.map((p) => {
+    const rawDeps = opts.composes?.get(p.name) ?? [];
+    const safeDeps = nonOwner ? rawDeps.filter((d) => !isOwnerOnly(d)) : rawDeps;
+    const depPart = safeDeps.length ? ` composes: [${safeDeps.map(quoted).join(',')}]` : '';
+    return `- id: ${quoted(p.name)}${p.line ? ` when: ${quoted(p.line)}` : ''}${opts.paths?.get(p.name) ? ` path: ${quoted(opts.paths.get(p.name)!)}` : ''}${depPart}`;
+  });
   const pathed = opts.harness === 'claude-code' && valid.some((p) => opts.paths?.get(p.name));
   const head = `${opts.brief ? 'Skills for this session, chosen by this agent\'s operator, whether or not a skill list shows them.' : 'Always-available skills, chosen by this agent\'s operator, whether or not a skill list shows them.'} ${loadLine(opts.harness, undefined, { readRoot: opts.readRoot, paths: valid.map((p) => opts.paths?.get(p.name)) })}${pathed ? ' A skill listed with a path is outside Claude Code\'s skills folder: read the SKILL.md at its path instead.' : ''}`;
   const tag = opts.brief ? 'session_brief' : 'pinned_skills';

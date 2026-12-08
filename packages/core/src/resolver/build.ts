@@ -22,7 +22,7 @@ import { bundledContentHash, bundledStaleness, hostVersionStale, pickerVersionMa
 import { acquireLease, holdsLease, releaseLease, tryAcquireLease } from './lock.js';
 import { catalogDir, skillIndexRoot, assertCatalogName } from './paths.js';
 import { gcSessions, loadSession, sessionKey } from './session.js';
-import { applyRouting, JSON_INPUT_CAP_BYTES, mergeSkillFolders, readClaudePluginSources, readDirSources, readJsonSource, type SkillRecord, type SkippedSkill, type SourceRead } from './sources.js';
+import { applyRouting, JSON_INPUT_CAP_BYTES, mergeSkillFolders, normalizeBundledSource, readClaudePluginSources, readDirSources, readJsonSource, type SkillRecord, type SkippedSkill, type SourceRead } from './sources.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, HARNESSES } from './block.js';
 import { readResolverSettings } from './config.js';
@@ -70,6 +70,8 @@ export interface BuildReceipt {
     audiences?: 1;
     /** How many skills declare `gbrain_jobs`; absent when none does (or the catalog was built before jobs were recorded). */
     declared_jobs?: number;
+    /** 1 when the catalog contains composable skills and records `cmp`/`tok` metadata; absent on non-composable catalogs. */
+    composes?: 1;
   };
   ranker: { id: string; version: number; variant: Variant; params: (typeof VARIANT_PARAMS)[Variant]; calibration_split_sha256: string; tokenizer: string; k: number; hint_chars: number; trigger_share: number };
   index: { file: 'index.bin'; index_hash: string; size: number; n_terms: number; n_postings: number; truncated_skills: number };
@@ -86,10 +88,15 @@ const bodyHash = (s: SkillRecord) => sha(s.body);
 
 /** sha256 over every effective input that affects ranking, eligibility or loading. */
 export function catalogHash(skills: readonly SkillRecord[], skipped: readonly SkippedSkill[], routingRows: number, scope: string): string {
+  const hasComposes = skills.some(s => Boolean(s.composes?.length));
   const rows = skills.map(s => [s.id, s.name, s.description, s.whenToUse ?? '', s.triggers, s.routing, bodyHash(s), s.path ?? '', s.namespace ?? '',
     ...(s.refs?.length ? [{ refDocs: s.refs.map(r => [r.triggers, r.description, r.body ? sha(r.body) : '']) }] : s.refTriggers || s.refDescription || s.refBody ? [{ refs: [s.refTriggers ?? [], s.refDescription ?? '', s.refBody ? sha(s.refBody) : ''] }] : []),
-    ...(s.deprecated ? [{ deprecated: s.replacedBy ?? true }] : []), ...(s.audience ? [{ audience: s.audience }] : []), ...(s.jobs ? [{ jobs: s.jobs }] : [])]);
-  const skips = skipped.map(k => [k.reason, k.id ?? '', k.path ?? '', k.kept ?? '']).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    ...(s.deprecated ? [{ deprecated: s.replacedBy ?? true }] : []), ...(s.audience ? [{ audience: s.audience }] : []), ...(s.jobs ? [{ jobs: s.jobs }] : []),
+    ...(s.composes?.length ? [{ composes: s.composes }] : []),
+    ...(hasComposes && s.tok !== undefined ? [{ tok: s.tok, ...(s.tokTrunc ? { tokTrunc: true } : {}) }] : []),
+    ...(hasComposes && s.mutating !== undefined ? [{ mutating: s.mutating }] : []),
+    ...(hasComposes && s.provider ? [{ provider: s.provider }] : [])]);
+  const skips = skipped.map(k => (k.detail !== undefined ? [k.reason, k.id ?? '', k.path ?? '', k.kept ?? '', k.detail] : [k.reason, k.id ?? '', k.path ?? '', k.kept ?? ''])).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
   return sha(JSON.stringify({ v: 1, skills: rows, skipped: skips, routing_rows: routingRows, scope }));
 }
 
@@ -135,7 +142,7 @@ async function readSource(input: BuildInput, adapters?: HostAdapters): Promise<S
   if (input.fromJson === undefined && input.dirs?.length) return readDirSources(input.dirs, [], input.harness);
   if (input.bundled) {
     if (!adapters?.bundledSource) throw new ResolverError('skill_source_invalid', 'No bundled source is registered.', { suggestion: 'Register a bundled source or pass a catalog directory.' });
-    return adapters.bundledSource();
+    return normalizeBundledSource(await adapters.bundledSource());
   }
   const text = input.fromJsonStdin ? input.fromJson! : (() => {
     const b = readBounded(input.fromJson!, JSON_INPUT_CAP_BYTES);
@@ -234,6 +241,7 @@ export async function buildSkillIndex(input: BuildInput, opts: { runtime: HostRu
         fingerprint_sha256: p.source.fingerprint ? sha(JSON.stringify(p.source.fingerprint)) : null,
         skill_count: p.records.length, skipped: p.skipped, scope, hints: scope === 'project' ? 'names_only' : 'shown', harness: input.harness ?? null, routing: p.routing, audiences: 1,
         ...(p.records.some(s => s.jobs) ? { declared_jobs: p.records.filter(s => s.jobs).length } : {}),
+        ...(p.records.some(s => Boolean(s.composes?.length)) ? { composes: 1 as const } : {}),
       },
       ranker: { id: RANKER_ID, version: RANKER_VERSION, variant, params: VARIANT_PARAMS[variant], calibration_split_sha256: CALIBRATION_SPLIT_SHA256, tokenizer: TOKENIZER_ID, k: 5, hint_chars: HINT_CHARS, trigger_share: share },
       index: { file: 'index.bin', index_hash: sha(bytes), size: bytes.length, n_terms: header.n_terms, n_postings: header.n_postings, truncated_skills: truncatedSkills },
