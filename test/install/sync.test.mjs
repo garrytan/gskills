@@ -864,8 +864,48 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     const repairedGen = activeAppGeneration(paths);
     expect(repairedGen).toBeTruthy();
     expect(repairedGen).not.toBe(activeGen);
-    expect(fs.existsSync(activeGenDir)).toBe(false);
+    // Previous active generation is preserved on disk so journal rollback stays valid until pruned.
+    expect(fs.existsSync(activeGenDir)).toBe(true);
     expect(fs.existsSync(path.join(paths.gskills, 'app-generations', '.' + repairedGen + '.sha256'))).toBe(true);
+
+    // 10. Interrupted post-install phase (in_progress_sync_id set) blocks fast idle up_to_date shortcut and recovers cleanly.
+    updateSyncState(paths, env, (s) => {
+      s.in_progress_sync_id = 'interrupted-sync-test';
+      s.in_progress_commit = v3.commit;
+      return s;
+    });
+    const chkInterrupted = gskillsJson(['sync', '--check', '--channel', 'stable'], env);
+    expect(chkInterrupted.status, chkInterrupted.out).toBe(10);
+    expect(chkInterrupted.body.status).toBe('update_available');
+    const recSync = gskillsJson(['sync', '--channel', 'stable'], env);
+    expect(recSync.status, recSync.out).toBe(0);
+    expect(readSyncState(paths, env).in_progress_sync_id).toBeNull();
+
+    // 11. ack-shadow stores real 64-hex upstream digest (not an ISO timestamp) and refuses unknown skills.
+    const installedSkillName = Object.keys(readJson(paths.state).skills).sort()[0];
+    const ackOk = gskillsJson(['sync', 'ack-shadow', installedSkillName], env);
+    expect(ackOk.status, ackOk.out).toBe(0);
+    expect(readSyncState(paths, env).acknowledged_shadows[installedSkillName]).toMatch(/^[0-9a-f]{64}$/);
+    const ackBad = gskillsJson(['sync', 'ack-shadow', 'nonexistent-skill-xyz'], env);
+    expect(ackBad.status, ackBad.out).toBe(2);
+    expect(ackBad.err.code).toBe('GSKILLS_USAGE');
+
+    // 12. Fresh install into a home with leftover sync/state.json clears stale origin, rollback_hold, and pending_queue.
+    const freshHome = path.join(root, 'reinstall-reset-home');
+    const freshEnv = makeSelfContainedEnv(root, { GSKILLS_HOME: freshHome });
+    const freshPaths = gskillsPaths(freshEnv);
+    updateSyncState(freshPaths, freshEnv, (s) => {
+      s.config.origin = 'https://example.invalid/old-fork.git';
+      s.rollback_hold = { commit: v2.commit, blocked_commit: v2.commit, tag: 'v2.0.0', channel: 'stable' };
+      s.pending_queue = [{ item_id: 'old:item', skill: 'old', kind: 'merge_clash', human_only: false, attempts: 1 }];
+      return s;
+    });
+    const freshInst = install(runner, ['--release', 'v3.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], freshEnv);
+    expect(freshInst.status, freshInst.out).toBe(0);
+    const freshSyncState = readSyncState(freshPaths, freshEnv);
+    expect(freshSyncState.config.origin).toBeNull();
+    expect(freshSyncState.rollback_hold).toBeNull();
+    expect(freshSyncState.pending_queue).toEqual([]);
   });
 
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
