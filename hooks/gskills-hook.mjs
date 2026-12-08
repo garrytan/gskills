@@ -256,7 +256,29 @@ async function handleHermes(event, home, state) {
           }
         }
       } catch {}
-      const shadowSet = new Set(state.harnesses?.hermes?.shadowed_skills ?? []);
+      const shadowSet = new Set();
+      let postRefreshedShadows = false;
+      const postHermesHome = state.harnesses?.hermes?.home;
+      if (postHermesHome) {
+        try {
+          const localSkillsDir = path.join(postHermesHome, 'skills');
+          if (fs.existsSync(localSkillsDir)) fs.accessSync(localSkillsDir, fs.constants.R_OK);
+          const { scanHermesCollisions } = await import('../lib/install/hermes.mjs');
+          const ownDir = state.skills_dir || path.join(home, 'skills');
+          const liveCol = scanHermesCollisions(postHermesHome, ownDir, {
+            configFile: state.harnesses?.hermes?.config_file,
+          });
+          for (const s of liveCol.shadowed ?? []) {
+            if (typeof s === 'string' && s) shadowSet.add(s);
+          }
+          postRefreshedShadows = true;
+        } catch {}
+      }
+      if (!postRefreshedShadows) {
+        for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
+          if (typeof s === 'string' && s) shadowSet.add(s);
+        }
+      }
       const cfgFile = state.harnesses?.hermes?.config_file;
       const disabledSet = new Set(cfgFile ? inspectHermesConfig(cfgFile, { hermesHome: state.harnesses?.hermes?.home }).disabledSkills : []);
       const skillRoots = [state.skills_dir || path.join(home, 'skills'), path.join(home, 'hermes-followed', 'skills')].filter(Boolean);
@@ -327,9 +349,30 @@ async function handleHermes(event, home, state) {
     }
     const suppressRouting = isResolverOnly && policyUnreadable;
     const hiddenSet = new Set(disabledSet);
-    if (isResolverOnly) {
-      for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
-        if (typeof s === 'string' && s) hiddenSet.add(s);
+    if (isResolverOnly && !suppressRouting) {
+      let refreshedShadows = false;
+      const hermesHome = state.harnesses?.hermes?.home;
+      if (hermesHome) {
+        try {
+          const localSkillsDir = path.join(hermesHome, 'skills');
+          if (fs.existsSync(localSkillsDir)) fs.accessSync(localSkillsDir, fs.constants.R_OK);
+          const { scanHermesCollisions } = await import('../lib/install/hermes.mjs');
+          const ownDir = state.skills_dir || path.join(home, 'skills');
+          const liveCol = scanHermesCollisions(hermesHome, ownDir, {
+            configFile: state.harnesses?.hermes?.config_file,
+          });
+          for (const s of liveCol.shadowed ?? []) {
+            if (typeof s === 'string' && s) hiddenSet.add(s);
+          }
+          refreshedShadows = true;
+        } catch (e) {
+          logHookError(home, 'hermes', event, e);
+        }
+      }
+      if (!refreshedShadows) {
+        for (const s of state.harnesses?.hermes?.shadowed_skills ?? []) {
+          if (typeof s === 'string' && s) hiddenSet.add(s);
+        }
       }
     }
     const hiddenSkills = hiddenSet.size ? [...hiddenSet] : null;
@@ -348,7 +391,7 @@ async function handleHermes(event, home, state) {
     // 2. Multi-session LRU compression-epoch <pinned_skills> (zero SOUL.md edits in standalone)
     const stateRoot = state.resolver_state_root ?? home;
     const pinEpoch = suppressRouting
-      ? { deliver: false }
+      ? { deliver: false, commit() {} }
       : await shouldDeliverHermesPins(stateRoot, sessionId, {
         isFirstTurn: laneEvent.firstTurn,
         historyCount: laneEvent.history,

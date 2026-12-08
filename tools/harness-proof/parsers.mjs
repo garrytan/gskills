@@ -783,6 +783,7 @@ export function parseHermesEvents(rawText, {
     brainQueries: [],
     brainQueryOutputs: [],
     requestUsages: [],
+    requestUsageIncomplete: false,
     unconfirmedToolCalls: [],
     durationMs: null,
     numTurns: 0,
@@ -801,7 +802,7 @@ export function parseHermesEvents(rawText, {
       if (typeof row.ms === 'number' && Number.isFinite(row.ms)) {
         state.hookLatencyMs = Math.max(state.hookLatencyMs ?? 0, row.ms);
       }
-      if (row.injected || row.emitted || row.delivered || (Array.isArray(row.skills) && row.skills.length > 0)) {
+      if (row.outcome === 'delivered' || row.injected || row.emitted || row.delivered || (Array.isArray(row.skills) && row.skills.length > 0)) {
         state.hookDelivered = true;
       }
     }
@@ -836,6 +837,10 @@ export function parseHermesEvents(rawText, {
   let sawMaxTurns = false;
   let hasNonEmptyResponse = false;
   let invalidTokens = false;
+  const streamRequestUsages = [];
+  let streamRequestUsageInvalid = false;
+  let terminalRequestUsages = null;
+  let terminalRequestUsageInvalid = false;
 
   const inspectToolCall = (name, rawArgs, callId) => {
     const toolName = String(name || '');
@@ -894,9 +899,14 @@ export function parseHermesEvents(rawText, {
     }
 
     if (etype === 'turn' || etype === 'response' || etype === 'llm_usage' || etype === 'usage' || etype === 'assistant' || etype === 'message') {
-      const reqU = extractUsageTuple(ev.tokens ?? ev.usage ?? ev.message?.usage);
-      if (reqU && !reqU.invalid && reqU.total > 0) {
-        state.requestUsages.push(reqU);
+      const rawReqU = ev.tokens ?? ev.usage ?? ev.message?.usage;
+      if (rawReqU !== undefined && rawReqU !== null) {
+        const reqU = extractUsageTuple(rawReqU);
+        if (!reqU || reqU.invalid) {
+          streamRequestUsageInvalid = true;
+        } else if (reqU.total > 0) {
+          streamRequestUsages.push(reqU);
+        }
       }
     }
 
@@ -939,10 +949,16 @@ export function parseHermesEvents(rawText, {
       const perTurnList = Array.isArray(ev.per_turn_usage)
         ? ev.per_turn_usage
         : (Array.isArray(ev.turns_usage) ? ev.turns_usage : (Array.isArray(ev.requests) ? ev.requests : null));
-      if (perTurnList && state.requestUsages.length === 0) {
+      if (perTurnList) {
+        terminalRequestUsages = [];
+        terminalRequestUsageInvalid = false;
         for (const item of perTurnList) {
           const reqU = extractUsageTuple(item?.tokens ?? item?.usage ?? item);
-          if (reqU && !reqU.invalid && reqU.total > 0) state.requestUsages.push(reqU);
+          if (!reqU || reqU.invalid || reqU.total === 0) {
+            terminalRequestUsageInvalid = true;
+          } else {
+            terminalRequestUsages.push(reqU);
+          }
         }
       }
 
@@ -1019,6 +1035,10 @@ export function parseHermesEvents(rawText, {
     state.terminalStatus = 'completed';
   }
 
+  const useTerminalReqs = terminalRequestUsages !== null;
+  state.requestUsages = useTerminalReqs ? terminalRequestUsages : streamRequestUsages;
+  state.requestUsageIncomplete = useTerminalReqs ? terminalRequestUsageInvalid : streamRequestUsageInvalid;
+
   const base = finalizeParse('hermes', state, { exitCode, expectedSkill, malformedLines, empty });
   return {
     ...base,
@@ -1028,6 +1048,7 @@ export function parseHermesEvents(rawText, {
     brainQueries: state.brainQueries,
     brainQueryOutputs: state.brainQueryOutputs,
     requestUsages: state.requestUsages,
+    requestUsageIncomplete: state.requestUsageIncomplete,
     unconfirmedToolCalls: state.unconfirmedToolCalls,
   };
 }

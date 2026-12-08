@@ -1843,5 +1843,54 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     const aggMulti = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, { numTurns: 2 });
     expect(aggMulti.ok).toBe(false);
     expect(aggMulti.code).toBe('HP_TIERED_AGGREGATE_INDETERMINATE');
+
+    // Final-fix regressions:
+    // 1) Partial / inconsistent requestUsages MUST NOT understate spend (reconciles against terminal aggregate)
+    const partialMismatch = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 120_000, output: 100 }, {
+      requestUsages: [{ input: 60_000, output: 50 }],
+      numTurns: 2,
+    });
+    expect(partialMismatch.ok).toBe(false);
+    expect(partialMismatch.code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    const incompleteFlag = estimateModelUsd('anthropic:claude-haiku-5-5', { input: 60_000, output: 50 }, {
+      requestUsages: [{ input: 60_000, output: 50 }],
+      requestUsageIncomplete: true,
+    });
+    expect(incompleteFlag.ok).toBe(false);
+    expect(incompleteFlag.code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    // 2) parseHermesEvents prefers terminal per_turn_usage over partial intermediate usage and flags invalid entries
+    const streamWithTerminal = [
+      JSON.stringify({ type: 'assistant', usage: { input: 60_000, output: 50 }, text: 'working' }),
+      JSON.stringify({
+        type: 'result',
+        model: 'anthropic:claude-haiku-5-5',
+        response: 'done',
+        tokens: { input: 120_000, output: 100 },
+        per_turn_usage: [{ input: 60_000, output: 50 }, { input: 60_000, output: 50 }],
+      }),
+    ].join('\n');
+    const pTerm = parseHermesEvents(streamWithTerminal, { exitCode: 0 });
+    expect(pTerm.requestUsages.length).toBe(2);
+    expect(pTerm.requestUsageIncomplete).toBe(false);
+    expect(estimateModelUsd('anthropic:claude-haiku-5-5', pTerm.tokens, { requestUsages: pTerm.requestUsages, requestUsageIncomplete: pTerm.requestUsageIncomplete }).ok).toBe(true);
+
+    const streamWithBadRow = [
+      JSON.stringify({ type: 'assistant', usage: { input: 60_000, output: 50 }, text: 'working' }),
+      JSON.stringify({ type: 'assistant', usage: { input: -5, output: 10 }, text: 'bad' }),
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-haiku-5-5', response: 'done', tokens: { input: 120_000, output: 100 } }),
+    ].join('\n');
+    const pBadRow = parseHermesEvents(streamWithBadRow, { exitCode: 0 });
+    expect(pBadRow.requestUsageIncomplete).toBe(true);
+    expect(estimateModelUsd('anthropic:claude-haiku-5-5', pBadRow.tokens, { requestUsages: pBadRow.requestUsages, requestUsageIncomplete: pBadRow.requestUsageIncomplete }).code).toBe('HP_REQUEST_USAGE_MISMATCH');
+
+    // 3) parseHermesEvents recognizes shared hook-lane outcome: 'delivered' in hookLogText
+    const pHook = parseHermesEvents(
+      JSON.stringify({ type: 'result', model: 'anthropic:claude-opus-5-5', response: 'ok', tokens: { input: 100, output: 20 } }),
+      { exitCode: 0, hookLogText: JSON.stringify({ harness: 'hermes', event: 'pre-llm-call', outcome: 'delivered', ms: 14 }) + '\n' },
+    );
+    expect(pHook.hookDelivered).toBe(true);
+    expect(pHook.hookLatencyMs).toBe(14);
   });
 });

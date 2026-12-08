@@ -812,7 +812,7 @@ function priceSingleRequest(baseRow, modelId, usage, inputIncludesCache = null) 
   };
 }
 
-export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null, requestUsages = null, numTurns = null } = {}) {
+export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null, requestUsages = null, requestUsageIncomplete = false, numTurns = null } = {}) {
   if (!tokens || typeof tokens !== 'object') {
     return { ok: false, code: 'HP_EVENT_MALFORMED', usd: null, reason: 'missing token usage object' };
   }
@@ -826,19 +826,56 @@ export function estimateModelUsd(modelId, tokens, { inputIncludesCache = null, r
     };
   }
 
-  // Prefer per-request pricing when per-request usages are available so
-  // long_prompt thresholds are applied per model call rather than summed across turns.
+  // Refuse incomplete per-request usage breakdowns rather than pricing an understated subset.
+  if (requestUsageIncomplete === true) {
+    return {
+      ok: false,
+      code: 'HP_REQUEST_USAGE_MISMATCH',
+      usd: null,
+      reason: 'Incomplete or invalid per-request usage entries cannot be trusted for spend accounting',
+    };
+  }
+
+  // Prefer per-request pricing when per-request usages are available AND reconcile
+  // cleanly with the terminal aggregate tokens so partial breakdowns never understate spend.
   if (Array.isArray(requestUsages) && requestUsages.length > 0) {
     let totalUsd = 0;
     let totalPrompt = 0;
+    let sumIn = 0;
+    let sumCacheRead = 0;
+    let sumCacheWrite = 0;
+    let sumOut = 0;
     let anyLongPrompt = false;
     for (const reqU of requestUsages) {
       const r = priceSingleRequest(baseRow, modelId, reqU, inputIncludesCache);
       if (!r.ok) return r;
       totalUsd += r.usd;
       totalPrompt += r.promptTokens;
+      sumIn += Number(reqU.input ?? 0);
+      sumCacheRead += Number(reqU.cache_read ?? reqU.cached_input ?? 0);
+      sumCacheWrite += Number(reqU.cache_write ?? 0);
+      sumOut += Number(reqU.output ?? 0);
       if (r.longPromptTier) anyLongPrompt = true;
     }
+
+    const aggIn = Number(tokens.input ?? 0);
+    const aggCacheRead = Number(tokens.cache_read ?? tokens.cached_input ?? 0);
+    const aggCacheWrite = Number(tokens.cache_write ?? 0);
+    const aggOut = Number(tokens.output ?? 0);
+    const aggValid = ![aggIn, aggCacheRead, aggCacheWrite, aggOut].some((n) => !Number.isFinite(n) || n < 0);
+    const aggTotal = aggValid ? (aggIn + aggCacheRead + aggCacheWrite + aggOut) : 0;
+    if (aggValid && aggTotal > 0) {
+      const matchesAggregate = sumIn === aggIn && sumCacheRead === aggCacheRead && sumCacheWrite === aggCacheWrite && sumOut === aggOut;
+      if (!matchesAggregate) {
+        return {
+          ok: false,
+          code: 'HP_REQUEST_USAGE_MISMATCH',
+          usd: null,
+          reason: `Per-request usage totals (in=${sumIn}, cr=${sumCacheRead}, cw=${sumCacheWrite}, out=${sumOut}) disagree with terminal aggregate (in=${aggIn}, cr=${aggCacheRead}, cw=${aggCacheWrite}, out=${aggOut})`,
+        };
+      }
+    }
+
     return {
       ok: true,
       code: null,
@@ -2263,7 +2300,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               scenarioActualUsd += reportedActualUsd;
               if (scenarioCostStatus === 'unknown') scenarioCostStatus = 'actual';
             } else {
-              const estOpts = { requestUsages: parsed.requestUsages, numTurns: parsed.numTurns };
+              const estOpts = { requestUsages: parsed.requestUsages, requestUsageIncomplete: parsed.requestUsageIncomplete, numTurns: parsed.numTurns };
               const estDetail = harness === 'hermes' ? estimateModelUsd(pricingModelId, parsed.tokens, estOpts) : null;
               const est = estDetail ? (estDetail.ok ? estDetail.usd : null) : estimateUsd(harness, parsed.tokens, pricingModelId, estOpts);
               const isUnmeasured = isIncompleteTurn || est === null;

@@ -1926,5 +1926,92 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(st4After.pending_detach.hermes.gbrain_reindex_pending).toBe(true);
     expect(st4After.pending_detach.hermes.gbrain_pins_failed).toContain('fixture-plain-helper');
     expect(uninstRes.stdout + uninstRes.stderr).toContain('gbrain');
+
+    // Final-fix regressions:
+    // 1) Post-install local override in ~/.hermes/skills is live-refreshed in --resolver-only mode (and removing it un-hides)
+    const dir5 = testDir('hermes-live-shadow-and-suppressed');
+    const env5 = hermesEnv(dir5);
+    expect(install(src, ['--harness', 'hermes', '--resolver-only', '--level', '2', '--yes'], env5).status).toBe(0);
+    const hook5 = path.join(env5.HOME, '.gskills', 'app', 'hooks', 'gskills-hook.mjs');
+    const runHook5 = (payload) => run(
+      bun(),
+      ['--no-env-file', '--config=/dev/null', hook5, 'pre-llm-call', '--harness', 'hermes'],
+      env5,
+      { input: JSON.stringify(payload) },
+    );
+    // Add post-install local override for fixture-plain-helper
+    const postLocalDir = path.join(env5.HOME, '.hermes', 'skills', 'fixture-plain-helper');
+    fs.mkdirSync(postLocalDir, { recursive: true });
+    fs.writeFileSync(path.join(postLocalDir, 'SKILL.md'), '---\nname: fixture-plain-helper\ndescription: Post-install local override\n---\n# Override\n');
+    const rPostShad = runHook5({
+      event: 'pre_llm_call',
+      session_id: 'live-shad-1',
+      cwd: dir5,
+      extra: { user_message: 'Please run fixture-plain-helper to format a table right now', is_first_turn: true, platform: 'cli', conversation_history: [] },
+    });
+    expect(rPostShad.status).toBe(0);
+    const postShadCtx = rPostShad.stdout.trim() ? (JSON.parse(rPostShad.stdout).context ?? '') : '';
+    expect(postShadCtx).not.toContain('fixture-plain-helper/SKILL.md');
+
+    // Remove the local override -> fixture-plain-helper routes again without re-running install
+    fs.rmSync(postLocalDir, { recursive: true, force: true });
+    const rUnshad = runHook5({
+      event: 'pre_llm_call',
+      session_id: 'live-shad-2',
+      cwd: dir5,
+      extra: { user_message: 'Please run fixture-plain-helper to format a table right now', is_first_turn: true, platform: 'cli', conversation_history: [] },
+    });
+    expect(rUnshad.status).toBe(0);
+    const unshadCtx = rUnshad.stdout.trim() ? (JSON.parse(rUnshad.stdout).context ?? '') : '';
+    expect(unshadCtx).toContain('fixture-plain-helper/SKILL.md');
+
+    // 2) Suppressed unreadable-policy branch calls pinEpoch.commit() without throwing (zero hook-errors.log entry for commit)
+    const cfg5 = path.join(env5.HOME, '.hermes', 'config.yaml');
+    const extCfg5 = path.join(dir5, 'ext-cfg.yaml');
+    fs.copyFileSync(cfg5, extCfg5);
+    fs.unlinkSync(cfg5);
+    fs.symlinkSync(extCfg5, cfg5);
+    const rSup = runHook5({
+      event: 'pre_llm_call',
+      session_id: 'sup-commit-1',
+      cwd: dir5,
+      extra: { user_message: 'Please run fixture-plain-helper', is_first_turn: true, platform: 'cli', conversation_history: [] },
+    });
+    expect(rSup.status).toBe(0);
+    const errLog5 = fs.existsSync(path.join(env5.HOME, '.gskills', 'hook-errors.log'))
+      ? fs.readFileSync(path.join(env5.HOME, '.gskills', 'hook-errors.log'), 'utf8')
+      : '';
+    expect(errLog5).not.toContain('commit');
+    fs.unlinkSync(cfg5);
+    fs.copyFileSync(extCfg5, cfg5);
+
+    // 3) Full uninstall on a named-profile GBrain-linked install passes recorded HERMES_HOME to gbrain setup hermes --skills-index-only
+    //    and persists pending_detach.hermes if reindex fails (before state.json is deleted)
+    const dir6 = testDir('hermes-profile-reindex-fail');
+    const gbrainLog = path.join(dir6, 'gbrain-invocations.log');
+    const env6 = hermesEnv(dir6, {
+      extraBins: {
+        gbrain: [
+          'echo "HERMES_HOME=${HERMES_HOME:-} ARGS=$*" >> ' + JSON.stringify(gbrainLog),
+          'if [ "$1" = "setup" ] && [ "$2" = "hermes" ] && [ "$3" = "--skills-index-only" ]; then exit 1; fi',
+          'exit 0',
+        ].join('\n'),
+      },
+    });
+    const namedHome = path.join(dir6, 'named-hermes');
+    fs.mkdirSync(namedHome, { recursive: true });
+    expect(install(src, ['--harness', 'hermes', '--hermes-home', namedHome, '--yes'], env6).status).toBe(0);
+    const st6Path = path.join(env6.HOME, '.gskills', 'state.json');
+    const st6 = readJson(st6Path);
+    st6.install_profile = 'linked';
+    st6.harnesses.hermes.gbrain_coexistence = 'gbrain-split';
+    writeJson(st6Path, st6);
+    uninstallBin(src, ['--harness', 'hermes', '--yes'], env6);
+    const gbLines = fs.readFileSync(gbrainLog, 'utf8').trim().split('\n').filter(Boolean);
+    const reindexLines = gbLines.filter((l) => l.includes('setup hermes --skills-index-only'));
+    expect(reindexLines.length).toBe(1);
+    expect(reindexLines[0]).toContain('HERMES_HOME=' + namedHome);
+    const st6After = readJson(st6Path);
+    expect(st6After.pending_detach?.hermes?.gbrain_reindex_pending).toBe(true);
   });
 });
