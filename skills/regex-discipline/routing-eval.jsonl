@@ -1,5 +1,5 @@
-// Routing eval fixtures for skills/regex-discipline. Positive intents include a trigger phrase; null rows should load no skill.
 {"intent":"should I use a regex for sorting these support emails","expected_skill":"regex-discipline"}
 {"intent":"write a regex to score which of these headlines are good","expected_skill":"regex-discipline"}
 {"intent":"I want a keyword filter to classify these feedback notes","expected_skill":"regex-discipline"}
 {"intent":"can we auto-sort these with a pattern instead of reading them","expected_skill":"regex-discipline"}
+{"intent":"what is the boiling point of water in Celsius","expected_skill":null}

@@ -20,6 +20,8 @@ tools:
   - read
   - write
 mutating: true
+env:
+  - XDG_STATE_HOME
 proactive: event
 ---
 
@@ -156,3 +158,7 @@ date.
 After writing: where the PRECAP.md is, the End state paragraph, any open
 forks and how many assumptions are unverified. After a check: the verdict
 and the current step.
+
+## Hardening notes
+
+- **External workdir fallback and path containment:** `scripts/precap.mjs` falls back cleanly to `XDG_STATE_HOME` (or user state dir) when no writable repo-local `PRECAP.md` location exists, validates every referenced footprint path against repository containment, and refuses path traversal outside the workspace.

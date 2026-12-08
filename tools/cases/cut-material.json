@@ -3,17 +3,25 @@
   "about": "What tools/cases/cut.mjs treats as script material in each Phase 1 skill with scripts: the lines (or one sentence of a line) whose only content is how to run a script or what its output means. text-only removes them, tools-only adds them to the core text. A contract line is never removed, so none is listed here. kept_references lists every line text-only keeps that still names a removed script, its flags or its output, and why it stays. Line numbers are for the SKILL.md whose sha256 is given; the cut refuses any other.",
   "skills": {
     "task-hygiene": {
-      "skill_md_sha256": "89ccf5f362aae4312bc5fbc7a1a86acee5d1dc068f5fcb58d83f2fad9f03a720",
+      "skill_md_sha256": "a65a3eec9c22790a736676aa7f5adb957132e000c55e7d68a6cae0591847f863",
       "material": [
         {
           "lines": "59-62",
           "why": "the code block that runs scripts/audit.mjs"
+        },
+        {
+          "lines": "145",
+          "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
         {
           "line": 64,
           "why": "contract line 53 to 58: what audit.mjs prints, starting \"It prints\""
+        },
+        {
+          "line": 146,
+          "why": "contract line under Hardening notes mentioning script flags/outputs"
         }
       ]
     },
@@ -49,7 +57,7 @@
       ]
     },
     "catch-up": {
-      "skill_md_sha256": "7004913ecf3eb38d605b2e05fc084c6f0117165f0c62a11b1701f5986c2f4b6f",
+      "skill_md_sha256": "1e18ee5ffeacd8942d648e28788ce0a226b33f41352d1f83006ec0dea9a65f71",
       "material": [
         {
           "lines": "54-57",
@@ -117,6 +125,14 @@
         {
           "line": 140,
           "why": "contract line: the script's status unreadable"
+        },
+        {
+          "line": 157,
+          "why": "contract line under Hardening notes mentioning script flags/outputs"
+        },
+        {
+          "line": 158,
+          "why": "contract line under Hardening notes mentioning script flags/outputs"
         }
       ]
     },
