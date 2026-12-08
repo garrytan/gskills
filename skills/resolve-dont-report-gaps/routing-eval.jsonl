@@ -1,6 +1,5 @@
-{"intent":"fix stale local agent setup config instead of reporting it again","expected_skill":"resolve-dont-report-gaps"}
-{"intent":"resolve missing channel ID in local agent config and repair broken local agent configuration on the spot","expected_skill":"resolve-dont-report-gaps"}
-{"intent":"stop repeating local agent setup gaps and update moved local agent config path instead of flagging it","expected_skill":"resolve-dont-report-gaps"}
-{"intent":"apply resolve don't report local setup gaps to my stale agent config","expected_skill":"resolve-dont-report-gaps"}
-{"intent":"why does that TypeScript compiler warning keep showing up","expected_skill":null}
-{"intent":"what is the capital of Iceland","expected_skill":null}
+{"intent":"stop flagging the missing channel ID and fix it","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"you keep warning about the same stale setting, just fix it","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"just look up the folder ID yourself","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"fix the gap instead of reporting it again","expected_skill":"resolve-dont-report-gaps"}
+{"intent":"what is the boiling point of water in Celsius","expected_skill":null}

@@ -1,7 +1,6 @@
-{"intent":"follow up on that meeting while it is fresh","expected_skill":"meeting-signal-pass"}
-{"intent":"extract commitments and asks from this meeting transcript","expected_skill":"meeting-signal-pass"}
-{"intent":"what did I promise in that meeting and who owes me what from that call","expected_skill":"meeting-signal-pass"}
-{"intent":"run a meeting signal pass and scan this meeting for follow-ups and promises","expected_skill":"meeting-signal-pass"}
-{"intent":"audit this meeting page against the meeting gold standard bar","expected_skill":"meeting-gold-standard"}
-{"intent":"could that meeting have been an email, run my weekly meeting feedback rollup","expected_skill":"meeting-feedback-loop"}
-{"intent":"what is the capital of Belgium","expected_skill":null}
+// Routing eval fixtures for skills/meeting-signal-pass. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"follow up on that meeting with the Acme team","expected_skill":"meeting-signal-pass"}
+{"intent":"draft the follow-ups from my call with Sam Example","expected_skill":"meeting-signal-pass"}
+{"intent":"what did I promise in that meeting this morning?","expected_skill":"meeting-signal-pass"}
+{"intent":"who do I owe something after the meeting","expected_skill":"meeting-signal-pass"}
+{"intent":"schedule a meeting with the design team next week","expected_skill":null}

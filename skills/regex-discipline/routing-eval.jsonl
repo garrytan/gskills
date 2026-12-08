@@ -1,6 +1,5 @@
-{"intent":"decide regex vs model for text classification on inbound customer tickets","expected_skill":"regex-discipline"}
-{"intent":"should I filter inbound items with regex or an LLM using a keyword heuristic for text triage","expected_skill":"regex-discipline"}
-{"intent":"evaluate a keyword classifier vs LLM holdout before shipping a triage rule","expected_skill":"regex-discipline"}
-{"intent":"decide whether a pattern rule can pre-filter for an LLM to auto-sort inbox items","expected_skill":"regex-discipline"}
-{"intent":"convert 72 degrees Fahrenheit to Celsius","expected_skill":null}
-{"intent":"what is the atomic weight of helium","expected_skill":null}
+{"intent":"should I use a regex for sorting these support emails","expected_skill":"regex-discipline"}
+{"intent":"write a regex to score which of these headlines are good","expected_skill":"regex-discipline"}
+{"intent":"I want a keyword filter to classify these feedback notes","expected_skill":"regex-discipline"}
+{"intent":"can we auto-sort these with a pattern instead of reading them","expected_skill":"regex-discipline"}
+{"intent":"what is the boiling point of water in Celsius","expected_skill":null}

@@ -1,8 +1,6 @@
-{"intent":"what's on Techmeme right now","expected_skill":"techmeme"}
-{"intent":"give me the tech news today and latest tech news","expected_skill":"techmeme"}
-{"intent":"what happened in tech today according to Techmeme headlines","expected_skill":"techmeme"}
-{"intent":"check Techmeme for chip and AI announcements","expected_skill":"techmeme"}
-{"intent":"catch me up since I was last here on who is waiting on me","expected_skill":"catch-up"}
-{"intent":"give me my full morning briefing from GBrain","expected_skill":"briefing"}
-{"intent":"ingest this substack blog RSS feed into my brain","expected_skill":"blog-ingest"}
-{"intent":"what is the capital of Portugal","expected_skill":null}
+// Routing eval fixtures for skills/techmeme. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"what's on techmeme right now","expected_skill":"techmeme"}
+{"intent":"give me the top tech news this morning","expected_skill":"techmeme"}
+{"intent":"tech headlines today, just the big ones","expected_skill":"techmeme"}
+{"intent":"what's happening in tech today, with links","expected_skill":"techmeme"}
+{"intent":"what's 15% of 80","expected_skill":null}

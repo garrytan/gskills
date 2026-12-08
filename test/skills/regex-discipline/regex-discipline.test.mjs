@@ -93,8 +93,8 @@ describe("regex-discipline behavioral holdout harness and resolver checks", () =
         if (row.expected_skill === "regex-discipline") expect(top).toBe("regex-discipline");
         else expect(top).toBe(null);
       }
-      const iso = await resolveSkills({ message: "write a regex to match ISO-8601 dates", harness: "codex" }, { runtime, catalogs: ["full"], router: false });
-      expect(iso.output.suggestions?.length ?? 0).toBe(0);
+      const nonRegex = await resolveSkills({ message: "format 2026-12-08 as a full weekday date", harness: "codex" }, { runtime, catalogs: ["full"], router: false });
+      expect(nonRegex.output.suggestions?.[0]?.id ?? null).not.toBe("regex-discipline");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

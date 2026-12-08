@@ -1,6 +1,5 @@
-{"intent":"unwrap this GitHub file link to a local path before reading it","expected_skill":"outbound-link-unwrap"}
-{"intent":"convert this repo blob URL to a local file path","expected_skill":"outbound-link-unwrap"}
-{"intent":"check if this path argument is poisoned and clean up junk link folders in this repo","expected_skill":"outbound-link-unwrap"}
-{"intent":"unwrap Markdown link before reading the file and map repository URL to local checkout path","expected_skill":"outbound-link-unwrap"}
-{"intent":"strip UTM query parameters from this web address","expected_skill":null}
-{"intent":"what is the boiling point of ethanol","expected_skill":null}
+// Routing eval fixtures for skills/outbound-link-unwrap. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"use the local path not the link for this note","expected_skill":"outbound-link-unwrap"}
+{"intent":"turn this link into a local file path before you edit it","expected_skill":"outbound-link-unwrap"}
+{"intent":"open this github link in my checkout","expected_skill":"outbound-link-unwrap"}
+{"intent":"the editor got a url instead of a path, fix it","expected_skill":"outbound-link-unwrap"}

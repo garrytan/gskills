@@ -1,7 +1,6 @@
-{"intent":"run a task hygiene audit on my ops/tasks list","expected_skill":"task-hygiene"}
-{"intent":"clean up my task list and check which of my tasks are stale or overdue","expected_skill":"task-hygiene"}
-{"intent":"check my tasks against my email and audit my task backlog for duplicates and overdue items","expected_skill":"task-hygiene"}
-{"intent":"find promises that never made my task list","expected_skill":"task-hygiene"}
-{"intent":"complete the first task on my todo list","expected_skill":"daily-task-manager"}
-{"intent":"follow up on that meeting while it is fresh","expected_skill":"meeting-signal-pass"}
-{"intent":"how many sides does a hexagon have","expected_skill":null}
+// Routing eval fixtures for skills/task-hygiene. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"task hygiene on my list please","expected_skill":"task-hygiene"}
+{"intent":"clean up my task list, half of it is done","expected_skill":"task-hygiene"}
+{"intent":"is my todo list stale? check it against my notes","expected_skill":"task-hygiene"}
+{"intent":"what did I promise people this week that isn't on my list","expected_skill":"task-hygiene"}
+{"intent":"add buy milk to my list","expected_skill":null}

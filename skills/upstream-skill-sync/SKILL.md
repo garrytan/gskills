@@ -2,139 +2,115 @@
 name: upstream-skill-sync
 version: 1.0.0
 description: |
-  Merge new upstream gskills releases into a user's locally customized
-  (customised) skill copies without losing their edits: handles three-way
-  merges, conflict resolution, safety disclosures, and backups.
+  Bring upstream fixes into skills the user has edited. When a gskills
+  upgrade keeps the user's version of a skill because they changed it, this
+  merges the new version's changes into their copy, file by file, against
+  the earlier upstream version closest to their copy: their changes stay,
+  the fixes come in, and every real clash is shown to them to decide.
 triggers:
-  - "update my customized skills"
+  - "merge the skill update into my edited skill"
+  - "gskills upgrade kept my edited skill"
   - "update my customised skills"
-  - "merge upstream skill changes"
-  - "resolve skill upgrade conflict"
-  - "merge my local skill edits with the new release"
-  - "sync my modified gskills"
+  - "upstream skill changes conflict with my edits"
+  - "three-way merge a skill"
 tools:
   - exec
   - read
-  - edit
   - write
 mutating: true
+proactive: on-request
 env:
   - GSKILLS_HOME
   - GSKILLS_SAFETY_AUDIT_MODEL
-proactive: on-request
-audience: owner
 ---
 
 # Upstream skill sync
 
-When you edit an installed skill locally, a later `gskills updates` /
-`install.mjs` run leaves your copy untouched and queues the upstream release.
-This skill merges your edits with the new release cleanly, never overwrites
-silently, and asks once before replacing the live folder.
+When you upgrade gskills, a skill you edited is kept as yours (unless you
+pass `--take-upstream`). When the installer asks you about it, or stops
+because it can't ask, it writes `$GSKILLS_HOME/upgrade-diffs/<skill>.patch`
+(`GSKILLS_HOME` is `~/.gskills` unless you set it).
+That patch is a review aid: it shows your copy against the new upstream
+copy, so your edits and upstream's changes appear together. Read it to see
+what differs; it is not a merge input. Keeping your copy also keeps out the
+fixes in the new version. This skill merges the two.
 
-Out of scope: syncing arbitrary git code branches, plain updates with no local
-edits (`gskills updates`), followed third-party skill feeds, or auditing a
-skill's claims.
+A merge needs three copies: **yours** (`$GSKILLS_HOME/skills/<skill>`), the
+**new** one (`$GSKILLS_HOME/app/skills/<skill>`) and a **base**, the upstream
+version your edits started from. The installer doesn't record that
+version: when it keeps an edited skill it records the new version's digest.
+So `find` collects every earlier upstream copy it can see (the runtime
+backups each install leaves under `$GSKILLS_HOME/journal/`, and with
+`--checkout` every committed version of `skills/<skill>` in your gskills
+checkout), picks the one with the fewest changed lines against your copy
+(the older one on a tie), and says which it chose and why. Each committed
+version is written to a temporary folder; `find` deletes all of them except
+the chosen base. If it finds no earlier version, a three-way merge isn't
+possible: it stops and says so.
 
-## Prerequisites
-
-- **Node 20.11+ (or Bun)** and **`git`** (`git merge-file`).
-- Helper script: `<this skill's folder>/scripts/merge.mjs` (define `M` inside
-  each shell block below; never assume variables persist across separate shell
-  calls).
-- Exit codes: `0` success (always verify JSON `"ok": true` before proceeding);
-  `1` runtime/merge/check failure (prints JSON `{ "ok": false, "error": "..." }`);
-  `2` usage or unknown flag (`0` on `-h`/`--help`).
-
-## Step 1 — Save local edits & check waiting updates (fast path when clean)
-
-1. Save any uncommitted local skill edits first so `apply` never fails with
-   `GSKILLS_MINE_MERGE_CONFLICT` on an unsaved change:
-   `gskills mine save <skill>`
-2. Run `gskills mine merge` (no skill name) to list waiting upstream updates.
-3. If an update is listed as **clean** and the user wants to apply it directly,
-   check whether `GSKILLS_SAFETY_AUDIT_MODEL` is set (never print its value),
-   give the remote-audit disclosure in Step 5 if set, get an explicit yes, and
-   run `gskills mine merge <skill>` (passing `--author-model <your-model-id>`
-   so cross-family Layer 2 safety isolation holds). Stop if it succeeds.
-
-## Step 2 — Locate your copy, base version, and new upstream version
+## Steps
 
 ```bash
-M="<this skill's folder>/scripts/merge.mjs"
-node "$M" find <skill>
-# If find reports no journal backup, re-run with your gskills checkout:
-# node "$M" find <skill> --checkout "<path-to-gskills-checkout>"
+S=<this skill's folder>/scripts/merge.mjs
+node $S find <skill> [--checkout <your gskills checkout>]  # yours, new, the chosen base and why
+node $S merge <yours> <base> <new> /tmp/<skill>-merged      # writes a new folder; touches nothing else
+node $S check /tmp/<skill>-merged                          # frontmatter, named files, no markers or .new files
+node $S apply <skill> /tmp/<skill>-merged <yours_digest>    # only on the user's yes
 ```
 
-Verify `"ok": true`. Check `base_source`:
-- `"recorded"`: proven ancestry from `refs/gskills/base/<skill>`.
-- `"heuristic"`: closest earlier snapshot, **not** proven ancestry — tell the
-  user which candidate was matched and confirm before auto-resolving conflicts.
-- If no base exists, use `--no-base` explicitly in Step 3.
+1. **List what's waiting.** The skills in `${GSKILLS_HOME:-$HOME/.gskills}/upgrade-diffs/`, or the
+   ones the upgrade said it kept. Take them one at a time, oldest first, at
+   most eight in one go.
+2. **Find the three copies** with `find`. Tell the user which base it chose
+   and why. If it found none, merge by hand with the `.patch` as your guide
+   and say there was no base.
+3. **Merge.** Files only you changed stay yours; files only upstream
+   changed come in, including a change to whether a file is executable;
+   files both changed are merged line by line with `git merge-file`. A
+   clash is left marked `<<<<<<< yours` / `>>>>>>> new`, and a file that
+   isn't text or has no base keeps yours with the new one beside it as
+   `<file>.new`. A file one side removed and the other changed is kept, with
+   a `<file>.removed` note beside it. A skill that contains a symlink in any of the three copies
+   is refused: replace the link with the file it points to, or merge by
+   hand. So is a skill where a path is a file in one copy and a folder in
+   another: it lists each such path, writes no merged folder, and the user
+   decides those by hand. The JSON it prints includes `yours_digest`, which `apply` needs.
+4. **Resolve each clash with the user.** Read what upstream changed and why
+   (a new command or flag, a fixed step, a new safety check, a corrected
+   path), keep their local choices (their paths, names, wording, extra
+   steps), and ask when the two really disagree. A change upstream made
+   only for its own setup can be skipped; say so and why. Fold each
+   `.new` file into its partner and delete it. For each `.removed` note,
+   keep or delete the file with the user, then delete the note.
+5. **Check**, which fails while any conflict marker, `.new` file or
+   `.removed` note is left,
+   then show the user the diff between their current copy and the merged
+   folder (`diff -ru "${GSKILLS_HOME:-$HOME/.gskills}/skills/<skill>" /tmp/<skill>-merged`).
+6. **Apply it only on a yes.** `apply` refuses if the merged folder fails
+   the check, if your live copy changed since the merge (its digest no
+   longer matches `yours_digest`), or if a gskills install is running. It
+   moves your copy to `$GSKILLS_HOME/merge-backups/<skill>-<time>-<random>/`,
+   puts the merged folder in its place exactly (files removed upstream are
+   gone, nothing is nested), and removes the `.patch`.
+7. **Refresh Claude Code's copy.** Claude Code doesn't read
+   `$GSKILLS_HOME/skills`: the installer copies the skills into a local plugin
+   and installs it with `claude plugin install`, so Claude Code keeps the old
+   copy until you run `install.mjs` again from the same gskills checkout, at
+   the same version.
+   That run keeps the merged copy as your edited version and rebuilds the
+   plugin. Codex loads `$GSKILLS_HOME/skills` through GBrain directly, so it sees
+   the merge in its next session. The next upgrade will see the skill as
+   edited again, which is right: it is still theirs.
 
-## Step 3 — Compute the three-way merge into a fresh temporary folder
+GBrain's own skills that gskills ships come through the same path, so the
+same steps apply.
 
-Create a cross-platform temporary parent directory with Node, then merge into
-`"$OUT/merged"`:
+## Report
 
-```bash
-M="<this skill's folder>/scripts/merge.mjs"
-OUT=$(node -e 'const fs=require("node:fs"),os=require("node:os"),p=require("node:path");console.log(fs.mkdtempSync(p.join(os.tmpdir(),"uss-")))') || exit 1
-echo "OUT=$OUT"
-node "$M" merge "<mine>" "<base-or---no-base>" "<new>" "$OUT/merged"
-```
+One line per skill: merged clean, merged after N decisions (and what was
+decided), or left as it was and why, with the base used. Then how many are
+still waiting.
 
-Verify `"ok": true` and save `yours_digest` and `toward` (plus `OUT`).
+## Hardening notes
 
-## Step 4 — Resolve conflicts and verify with `check`
-
-- Resolve every marked `<<<<<<< yours / >>>>>>> new` block, `.new` file, and
-  `.removed` note inside `"$OUT/merged"` (ask the user whenever intent
-  conflicts).
-- Run `check` and confirm `"ok": true` with `"problems": []`:
-
-```bash
-M="<this skill's folder>/scripts/merge.mjs"
-node "$M" check "<out>/merged"
-```
-
-## Step 5 — Disclose exact apply path & safety scope, then ask once
-
-Show a clear summary (local edits kept, upstream updates adopted, conflicts
-resolved) and disclose the exact apply path before asking:
-
-- **Pending `mine` update path (`gskills mine merge <skill> --apply`):**
-  1. Backs up your live skill to `$GSKILLS_HOME/merge-backups/`, updates your
-     `mine` history, and refreshes installed harness copies (including Claude
-     Code plugin/marketplace copies).
-  2. **Remote safety-audit disclosure:** check `safety_audit_model_set` from
-     Step 2 (never print `GSKILLS_SAFETY_AUDIT_MODEL`). If `true`, inform the
-     user that `gskills mine merge` sends the **full before and after text of
-     the skill folder** (including unchanged files; secret-pattern redaction is
-     not general privacy redaction) to the configured audit model, and offer to
-     decline if that scope is unacceptable.
-- **Legacy non-pending swap path:** state plainly that this path runs offline
-  Layer 1 structural checks (no remote LLM safety-diff check), takes
-  `install.lock`, backs up the live folder to `$GSKILLS_HOME/merge-backups/`,
-  swaps the folder atomically with rollback on rename failure, and removes any
-  stale `.patch` file (remind the user to refresh any extra harness/marketplace
-  copies with `gskills mine save <skill>` or `install.mjs` if applicable).
-
-### Apply (only after explicit owner yes)
-
-```bash
-M="<this skill's folder>/scripts/merge.mjs"
-node "$M" apply <skill> "<out>/merged" "<yours_digest>" --author-model "<provider/model>"
-```
-
-Verify `"ok": true`. (`apply` reads `<out>/merged.gskills-merge.json`
-automatically; for hand-rebuilt folders without a sidecar, run
-`node "$M" sidecar "<out>/merged" "<new>"` or pass `--toward "<toward>"` —
-`apply` translates digests to match `gskills mine merge --apply`.)
-
-### Clean up
-
-Delete `<out>` (which removes `<out>/merged` and `<out>/merged.gskills-merge.json`)
-after `apply` succeeds or if the user declines. Delete `base` **only** when
-Step 2 returned `"base_temporary": true` — never delete a `journal/` backup.
+- **Digest translation and offline policy checks:** `scripts/merge.mjs` translates `--toward` digests cleanly across custom and upstream trees, verifies relative link containment (rejecting traversal such as `../../etc/passwd`), ignores macOS junk files like `.DS_Store`, and runs offline content-policy checks before reporting a merge clean.

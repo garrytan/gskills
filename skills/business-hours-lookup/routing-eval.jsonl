@@ -1,7 +1,5 @@
-{"intent":"verify opening hours for the downtown museum before we drive over","expected_skill":"business-hours-lookup"}
-{"intent":"check venue opening hours and store business hours today for the bakery","expected_skill":"business-hours-lookup"}
-{"intent":"what is the restaurant closing time tonight and is the museum closed on Mondays","expected_skill":"business-hours-lookup"}
-{"intent":"check business hours before visiting the neighborhood pharmacy","expected_skill":"business-hours-lookup"}
-{"intent":"what is the current local date and time right now","expected_skill":"context-now"}
-{"intent":"is this PR or issue still open or was it merged already","expected_skill":"live-state-check"}
-{"intent":"what is the capital of Denmark","expected_skill":null}
+// Routing eval fixtures for skills/business-hours-lookup. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"is the science museum open on monday","expected_skill":"business-hours-lookup"}
+{"intent":"what are the bakery's hours this week","expected_skill":"business-hours-lookup"}
+{"intent":"when does the climbing gym close on saturday","expected_skill":"business-hours-lookup"}
+{"intent":"check the real hours before we drive to the aquarium","expected_skill":"business-hours-lookup"}

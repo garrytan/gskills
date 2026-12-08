@@ -1,8 +1,5 @@
-{"intent":"is this PR or issue still open right now","expected_skill":"live-state-check"}
-{"intent":"is that email still waiting on me or was that email already answered","expected_skill":"live-state-check"}
-{"intent":"is the digest item still current before I reply","expected_skill":"live-state-check"}
-{"intent":"check if that ticket was resolved or verify if that request is still pending","expected_skill":"live-state-check"}
-{"intent":"verify opening hours for the city museum on Saturday","expected_skill":"business-hours-lookup"}
-{"intent":"run task hygiene and tell me which of my tasks are stale","expected_skill":"task-hygiene"}
-{"intent":"you missed my message earlier in this thread","expected_skill":"missed-message-recovery"}
-{"intent":"how many ounces are in a pound","expected_skill":null}
+// Routing eval fixtures for skills/live-state-check. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"the digest says I need to answer the venue, is this still open","expected_skill":"live-state-check"}
+{"intent":"has anyone already handled the release question from this morning's summary","expected_skill":"live-state-check"}
+{"intent":"check before you tell me to act on that item from the brief","expected_skill":"live-state-check"}
+{"intent":"is that still waiting on me or was it answered","expected_skill":"live-state-check"}

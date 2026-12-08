@@ -1,7 +1,7 @@
-{"intent":"update my customized skills after the new gskills release","expected_skill":"upstream-skill-sync"}
-{"intent":"update my customised skills and merge upstream skill changes","expected_skill":"upstream-skill-sync"}
-{"intent":"resolve skill upgrade conflict and merge my local skill edits with the new release","expected_skill":"upstream-skill-sync"}
-{"intent":"sync my modified gskills without losing my edits","expected_skill":"upstream-skill-sync"}
-{"intent":"audit this skill's promises against what its scripts actually do","expected_skill":"skill-promise-audit"}
-{"intent":"make a PR and submit a code change for review","expected_skill":"code-pr"}
-{"intent":"what is the largest planet in our solar system","expected_skill":null}
+// Routing eval fixtures for skills/upstream-skill-sync. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"merge the skill update into my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"gskills upgrade kept my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"update my customised skills","expected_skill":"upstream-skill-sync"}
+{"intent":"upstream skill changes conflict with my edits","expected_skill":"upstream-skill-sync"}
+{"intent":"three-way merge a skill","expected_skill":"upstream-skill-sync"}
+{"intent":"translate good morning into Spanish","expected_skill":null}

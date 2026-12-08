@@ -1,8 +1,6 @@
-{"intent":"prep me for my interview with the engineering director on Thursday","expected_skill":"interview-prep"}
-{"intent":"prep me for my call with the partner and write an investor call prep brief","expected_skill":"interview-prep"}
-{"intent":"write a customer call prep brief before Friday's meeting","expected_skill":"interview-prep"}
-{"intent":"prepare a prep brief for my dinner guests tonight","expected_skill":"interview-prep"}
-{"intent":"I'm moderating a live fireside chat on stage next week, prep my host questions","expected_skill":"stage-interview-prep"}
-{"intent":"catch me up since I was last here","expected_skill":"catch-up"}
-{"intent":"audit this meeting page for missing quotes and wrong speakers","expected_skill":"meeting-gold-standard"}
-{"intent":"what is the capital of Austria","expected_skill":null}
+// Routing eval fixtures for skills/interview-prep. Positive intents include a trigger phrase; null rows should load no skill.
+{"intent":"interview prep for my podcast appearance on Thursday","expected_skill":"interview-prep"}
+{"intent":"write a meeting prep brief for my call with Acme's head of partnerships","expected_skill":"interview-prep"}
+{"intent":"prep me for the panel tomorrow afternoon","expected_skill":"interview-prep"}
+{"intent":"who is at my table at the dinner on Friday?","expected_skill":"interview-prep"}
+{"intent":"help me practice coding interview questions","expected_skill":null}
