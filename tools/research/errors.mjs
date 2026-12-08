@@ -31,6 +31,11 @@ export const RESEARCH_CODES = Object.freeze({
     stage: 'stage',
     fix: 'Inspect the existing file and rerun with --force to replace it, or use --dry-run to preview.',
   },
+  GSKILLS_RESEARCH_LOCKED: {
+    exit: EXITS.fail,
+    stage: 'journal',
+    fix: 'Wait for the active research generation process on this skill to finish, then rerun.',
+  },
   GSKILLS_RESEARCH_SECRET_REFUSED: {
     exit: EXITS.fail,
     stage: 'hygiene',
@@ -54,7 +59,7 @@ export const RESEARCH_CODES = Object.freeze({
   GSKILLS_RESEARCH_URL_INVALID: {
     exit: EXITS.fail,
     stage: 'sources',
-    fix: 'Use a public http(s) URL without embedded credentials, signed query parameters, or private network hosts.',
+    fix: 'Use a public http(s) URL without embedded credentials, signed query parameters, private network hosts, or sensitive path segments.',
   },
   GSKILLS_RESEARCH_URL_UNVERIFIED: {
     exit: EXITS.fail,
@@ -64,7 +69,7 @@ export const RESEARCH_CODES = Object.freeze({
   GSKILLS_RESEARCH_LICENSE_REJECTED: {
     exit: EXITS.fail,
     stage: 'hygiene',
-    fix: 'Use only sources in the positive permissive allowlist (license_class: permissive, public_spec, official_docs, or paper; permissive SPDX IDs when specified).',
+    fix: 'Use only sources in the positive permissive allowlist (license_class: permissive, public_spec, official_docs, or paper; permissive SPDX IDs when specified), or pass --allow-host / --sources-file for verified official docs.',
   },
   GSKILLS_RESEARCH_CAP_EXCEEDED: {
     exit: EXITS.fail,
@@ -74,7 +79,7 @@ export const RESEARCH_CODES = Object.freeze({
   GSKILLS_RESEARCH_SCHEMA_INVALID: {
     exit: EXITS.fail,
     stage: 'validate',
-    fix: 'Fix RESEARCH.md frontmatter, required headings, sequential EC-1..EC-N edge cases, caps, or source entries.',
+    fix: 'Fix RESEARCH.md frontmatter, required headings, sequential EC-1..EC-N edge cases, caps, dates, or source entries.',
   },
   GSKILLS_RESEARCH_JOURNAL_CONFLICT: {
     exit: EXITS.fail,
@@ -84,7 +89,7 @@ export const RESEARCH_CODES = Object.freeze({
   GSKILLS_RESEARCH_JOURNAL_IO: {
     exit: EXITS.fail,
     stage: 'journal',
-    fix: 'Verify filesystem permissions and disk space for the repository and --state-dir, then rerun with --recover.',
+    fix: 'Verify filesystem permissions, state directory ownership, and root/skill binding, then rerun with --recover.',
   },
   E_RESEARCH_AUDIT_INCOMPLETE: {
     exit: EXITS.incomplete,

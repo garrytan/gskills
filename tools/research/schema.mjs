@@ -1,5 +1,6 @@
 import {
   ALLOWED_LICENSE_CLASSES,
+  redactUrlForError,
   scanOutboundText,
   validateSourceLicense,
   validateSourceUrl,
@@ -161,7 +162,7 @@ export function parseResearchFrontmatter(text) {
         if (/^[A-Za-z_]/.test(cur)) break;
         const itemMatch = /^\s+-\s*(.*)$/.exec(cur);
         if (!itemMatch) {
-          return { error: `malformed entry under sources`, line: i + 1 };
+          return { error: 'malformed entry under sources', line: i + 1 };
         }
         const tail = itemMatch[1].trim();
         i++;
@@ -221,14 +222,28 @@ export function extractEdgeCases(body) {
     section.push({ line: i + 1, text: lines[i] });
   }
   const cases = [];
-  const ecRe = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?(?:\s*\(([^)]+)\))?(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
+  // Handles titles that contain nested parentheses such as "Timeouts (HTTP 504)" or "Calling foo() twice".
+  const ecWithTitle = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?\s+\((.+)\)(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
+  const ecPlain = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
   for (const row of section) {
-    const m = ecRe.exec(row.text.trim());
-    if (!m) continue;
-    const id = m[1];
-    const num = Number(m[2]);
-    const rawTitle = (m[3] || '').trim();
-    const rest = m[4].replace(/^\*\*\s*/, '').trim();
+    const trimmed = row.text.trim();
+    let id;
+    let num;
+    let rawTitle = '';
+    let rest;
+    const mTitled = ecWithTitle.exec(trimmed);
+    if (mTitled) {
+      id = mTitled[1];
+      num = Number(mTitled[2]);
+      rawTitle = mTitled[3].trim();
+      rest = mTitled[4].replace(/^\*\*\s*/, '').trim();
+    } else {
+      const mPlain = ecPlain.exec(trimmed);
+      if (!mPlain) continue;
+      id = mPlain[1];
+      num = Number(mPlain[2]);
+      rest = mPlain[3].replace(/^\*\*\s*/, '').trim();
+    }
     let title = rawTitle;
     let summary = rest;
     if (!title) {
@@ -245,7 +260,30 @@ export function extractEdgeCases(body) {
   return cases;
 }
 
-export function validateResearchDoc(text, { expectedSkill = null } = {}) {
+function extractUrlsFromSourceSection(body) {
+  const bodyLines = String(body ?? '').split(/\r?\n/);
+  const srcStart = bodyLines.findIndex((l) => l.trim() === '## Verified Primary Sources');
+  if (srcStart < 0) return new Set();
+  const collected = [];
+  for (let i = srcStart + 1; i < bodyLines.length; i++) {
+    if (/^##\s+/.test(bodyLines[i])) break;
+    collected.push(bodyLines[i]);
+  }
+  const text = collected.join('\n');
+  const urls = new Set();
+  for (const m of text.matchAll(/\]\(\s*<?(https?:\/\/[^\s)>]+)>?\s*\)/g)) {
+    urls.add(m[1]);
+  }
+  for (const m of text.matchAll(/(?:^|\s)<(https?:\/\/[^\s>]+)>/gm)) {
+    urls.add(m[1]);
+  }
+  for (const m of text.matchAll(/(?:^|\s)(https?:\/\/[^\s)"'<>\]]+)/gm)) {
+    urls.add(m[1].replace(/[.,;:]+$/, ''));
+  }
+  return urls;
+}
+
+export function validateResearchDoc(text, { expectedSkill = null, nowDate = null } = {}) {
   const errors = [];
   const push = (code, message, fix) => errors.push({ code, message, fix });
 
@@ -278,8 +316,15 @@ export function validateResearchDoc(text, { expectedSkill = null } = {}) {
     push('GSKILLS_RESEARCH_INVALID_TIER', `frontmatter.tier must be "full" or "pointer" (got "${tier}")`, 'Set tier: full or tier: pointer.');
   }
 
-  if (!isValidIsoDate(String(fm.last_researched ?? ''))) {
-    push('GSKILLS_RESEARCH_SCHEMA_INVALID', `frontmatter.last_researched must be a valid YYYY-MM-DD date`, 'Set last_researched: YYYY-MM-DD.');
+  const lastResearchedStr = String(fm.last_researched ?? '');
+  if (!isValidIsoDate(lastResearchedStr)) {
+    push('GSKILLS_RESEARCH_SCHEMA_INVALID', 'frontmatter.last_researched must be a valid YYYY-MM-DD date', 'Set last_researched: YYYY-MM-DD.');
+  } else if (nowDate && isValidIsoDate(nowDate) && diffIsoDays(lastResearchedStr, nowDate) < 0) {
+    push(
+      'GSKILLS_RESEARCH_SCHEMA_INVALID',
+      `frontmatter.last_researched (${lastResearchedStr}) is in the future relative to ${nowDate}`,
+      `Set last_researched to a real verification date <= ${nowDate}.`,
+    );
   }
 
   const cadence = Number(fm.refresh_cadence_days);
@@ -300,13 +345,21 @@ export function validateResearchDoc(text, { expectedSkill = null } = {}) {
       const label = `sources[${idx}]`;
       const urlRes = validateSourceUrl(src?.url);
       if (!urlRes.ok) {
-        push('GSKILLS_RESEARCH_URL_INVALID', `${label}.url is invalid: ${urlRes.reason}`, 'Replace with a clean public http(s) URL.');
+        push('GSKILLS_RESEARCH_URL_INVALID', `${label}.url (${redactUrlForError(src?.url)}) is invalid: ${urlRes.reason}`, 'Replace with a clean public http(s) URL.');
       }
       if (typeof src?.title !== 'string' || !src.title.trim()) {
         push('GSKILLS_RESEARCH_SCHEMA_INVALID', `${label}.title must be a non-empty string`, 'Add a descriptive title for the source.');
       }
-      if (!isValidIsoDate(String(src?.checked_at ?? ''))) {
-        push('GSKILLS_RESEARCH_SCHEMA_INVALID', `${label}.checked_at must be a valid YYYY-MM-DD date`, 'Set checked_at: YYYY-MM-DD.');
+      const checkedStr = String(src?.checked_at ?? '');
+      const allowUnverified = tier === 'pointer' && checkedStr === 'unverified';
+      if (!allowUnverified && !isValidIsoDate(checkedStr)) {
+        push('GSKILLS_RESEARCH_SCHEMA_INVALID', `${label}.checked_at must be a valid YYYY-MM-DD date${tier === 'pointer' ? ' (or "unverified" for offline pointer cards)' : ''}`, 'Set checked_at: YYYY-MM-DD after live URL verification.');
+      } else if (isValidIsoDate(checkedStr) && nowDate && isValidIsoDate(nowDate) && diffIsoDays(checkedStr, nowDate) < 0) {
+        push(
+          'GSKILLS_RESEARCH_SCHEMA_INVALID',
+          `${label}.checked_at (${checkedStr}) is in the future relative to ${nowDate}`,
+          `Set ${label}.checked_at to a verified date <= ${nowDate}.`,
+        );
       }
       const licRes = validateSourceLicense(src);
       if (!licRes.ok) {
@@ -395,23 +448,14 @@ export function validateResearchDoc(text, { expectedSkill = null } = {}) {
   }
 
   if (Array.isArray(fm.sources) && fm.sources.length > 0) {
-    const bodyLines = body.split(/\r?\n/);
-    const srcStart = bodyLines.findIndex((l) => l.trim() === '## Verified Primary Sources');
-    let srcSection = '';
-    if (srcStart >= 0) {
-      const collected = [];
-      for (let i = srcStart + 1; i < bodyLines.length; i++) {
-        if (/^##\s+/.test(bodyLines[i])) break;
-        collected.push(bodyLines[i]);
-      }
-      srcSection = collected.join('\n');
-    }
+    const listedUrls = extractUrlsFromSourceSection(body);
     for (const src of fm.sources) {
-      if (typeof src?.url === 'string' && src.url.trim() && !srcSection.includes(src.url.trim())) {
+      const u = typeof src?.url === 'string' ? src.url.trim() : '';
+      if (u && !listedUrls.has(u)) {
         push(
           'GSKILLS_RESEARCH_SCHEMA_INVALID',
-          `Source URL "${src.url}" in frontmatter is missing from ## Verified Primary Sources`,
-          'List every frontmatter source URL in ## Verified Primary Sources.',
+          `Source URL (${redactUrlForError(u)}) in frontmatter is missing as an exact link in ## Verified Primary Sources`,
+          'List every frontmatter source URL verbatim in ## Verified Primary Sources.',
         );
       }
     }
@@ -479,7 +523,10 @@ export function renderResearchDoc({
       '',
       '## Verified Primary Sources',
       '',
-      ...sources.map((s) => `- [${s.title}](${s.url}) (${s.license_class}, checked ${s.checked_at})`),
+      ...sources.map((s) => {
+        const statusText = s.checked_at === 'unverified' ? 'unverified offline' : `checked ${s.checked_at}`;
+        return `- [${s.title}](${s.url}) (${s.license_class}, ${statusText})`;
+      }),
       '',
     ];
     return [...fmLines, ...bodyLines].join('\n');

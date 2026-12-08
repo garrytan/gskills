@@ -6,7 +6,10 @@ import { EXITS, ResearchError, formatError } from './errors.mjs';
 import { verifyUrlsBatch } from './http.mjs';
 import {
   ALLOWED_LICENSE_CLASSES,
+  assertNoSymlinkAncestors,
   assertOutboundClean,
+  redactUrlForError,
+  scanOutboundText,
   validateSourceLicense,
   validateSourceUrl,
 } from './hygiene.mjs';
@@ -17,6 +20,7 @@ import {
   recoverJournal,
   sha256Buffer,
   sha256File,
+  withSkillLock,
 } from './journal.mjs';
 import {
   LIMITS,
@@ -30,6 +34,62 @@ import {
 const EXA_SEARCH_URL = 'https://api.exa.ai/search';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+export const TRUSTED_PAPER_HOSTS = Object.freeze([
+  'arxiv.org',
+  'aclanthology.org',
+  'openreview.net',
+  'dl.acm.org',
+  'ieeexplore.ieee.org',
+]);
+
+export const TRUSTED_PUBLIC_SPEC_HOSTS = Object.freeze([
+  'datatracker.ietf.org',
+  'rfc-editor.org',
+  'w3.org',
+  'tc39.es',
+  'spec.commonmark.org',
+  'whatwg.org',
+  'unicode.org',
+  'json-schema.org',
+  'spec.openapis.org',
+  'yaml.org',
+]);
+
+export const TRUSTED_OFFICIAL_DOCS_HOSTS = Object.freeze([
+  'developer.mozilla.org',
+  'nodejs.org',
+  'docs.python.org',
+  'docs.github.com',
+  'docs.docker.com',
+  'docs.anthropic.com',
+  'platform.openai.com',
+  'ai.google.dev',
+  'docs.browser-use.com',
+  'browser-use.com',
+  'docs.exa.ai',
+  'playwright.dev',
+  'bun.sh',
+  'qrcode.com',
+  'sqlite.org',
+  'postgresql.org',
+  'redis.io',
+  'docs.aws.amazon.com',
+  'cloud.google.com',
+  'learn.microsoft.com',
+  'kubernetes.io',
+  'rust-lang.org',
+  'go.dev',
+  'developer.apple.com',
+  'web.dev',
+  'docs.cloudflare.com',
+  'docs.stripe.com',
+  'ffmpeg.org',
+  'imagemagick.org',
+  'graphviz.org',
+  'tldraw.dev',
+  'docs.excalidraw.com',
+]);
+
 const USAGE = `usage: node tools/research/generate.mjs --skill <slug> [options]
 
 Generate or refresh skills/<slug>/RESEARCH.md (tier: full or pointer) and optional
@@ -40,9 +100,11 @@ Options:
   --tier <full|pointer>    Output tier (default: pointer with --links-only, else full)
   --links-only             Zero-LLM baseline mode: no Exa or LLM API calls
   --offline                With --links-only/--tier pointer, skip live HTTP probes
+                           (records checked_at: unverified unless pre-verified in --sources-file)
   --url <url|title|url>    Curated primary source URL (repeatable; optional "Title|https://...")
   --license-class <class>  License class for --url entries (${ALLOWED_LICENSE_CLASSES.join('|')})
   --spdx <id>              Optional permissive SPDX identifier for --url entries
+  --allow-host <domain>    Additional trusted official-docs domain for Exa discovery (repeatable)
   --sources-file <path>    JSON file with curated sources and optional sections
   --cadence <90|180>       Refresh cadence in days (default: 90 full, 180 pointer)
   --scope <text>           One-line research scope override
@@ -54,7 +116,7 @@ Options:
   --recover                Reconcile/roll back an unfinished staging journal and exit
   --accept-conflicts       With --recover, clear conflict journal while keeping edited files
   --root <dir>             Repository root (default: current working directory)
-  --state-dir <dir>        Journal and stub-reconciliation state directory
+  --state-dir <dir>        Persistent journal and lock directory (default: XDG state dir)
   --now <YYYY-MM-DD>       Override verification date (default: UTC today)
   --timeout-ms <ms>        Per-URL HTTP timeout in ms (default: 8000)
   --retries <0..5>         URL verification retry count (default: 2)
@@ -68,6 +130,7 @@ export function parseArgs(argv) {
     linksOnly: false,
     offline: false,
     urls: [],
+    allowHosts: [],
     licenseClass: 'official_docs',
     spdx: null,
     sourcesFile: null,
@@ -103,6 +166,7 @@ export function parseArgs(argv) {
     else if (a === '--links-only') opts.linksOnly = true;
     else if (a === '--offline') opts.offline = true;
     else if (a === '--url') opts.urls.push(next(a));
+    else if (a === '--allow-host') opts.allowHosts.push(next(a).toLowerCase().trim());
     else if (a === '--license-class') opts.licenseClass = next(a);
     else if (a === '--spdx') opts.spdx = next(a);
     else if (a === '--sources-file') opts.sourcesFile = next(a);
@@ -162,7 +226,7 @@ export async function callExaSearch(
     timeoutMs = 30000,
   } = {},
 ) {
-  assertOutboundClean(query, { context: 'Exa search query', skill });
+  assertOutboundClean(query, { context: 'Exa search query', skill, preDispatch: true });
   const key = typeof env?.EXA_API_KEY === 'string' ? env.EXA_API_KEY.trim() : '';
   if (!key) {
     throw new ResearchError(
@@ -176,6 +240,7 @@ export async function callExaSearch(
   try {
     res = await fetchImpl(EXA_SEARCH_URL, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'x-api-key': key,
         'content-type': 'application/json',
@@ -188,6 +253,14 @@ export async function callExaSearch(
       'GSKILLS_RESEARCH_EXA_FAILED',
       `Exa search request failed: ${err?.message || String(err)}`,
       { skill, cause: err },
+    );
+  }
+
+  if (res.status >= 300 && res.status < 400) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_EXA_FAILED',
+      `Exa search returned unexpected HTTP ${res.status} redirect; refusing to follow redirects with credentials.`,
+      { skill, details: { http_status: res.status } },
     );
   }
 
@@ -225,6 +298,7 @@ export async function callExaSearch(
 
 function readSkillMetadata(root, skill) {
   const skillPath = path.join(root, 'skills', skill, 'SKILL.md');
+  assertNoSymlinkAncestors(root, skillPath, { skill });
   if (!fs.existsSync(skillPath)) {
     throw new ResearchError(
       'GSKILLS_RESEARCH_SKILL_NOT_FOUND',
@@ -269,6 +343,40 @@ function readSkillMetadata(root, skill) {
   };
 }
 
+function hostMatchesDomain(host, domain) {
+  const d = String(domain || '').toLowerCase().replace(/^\.+/, '');
+  if (!d) return false;
+  return host === d || host.endsWith('.' + d);
+}
+
+/**
+ * Positive provenance classifier for discovered URLs. Returns an allowlisted
+ * license_class ONLY when the host matches the explicit trusted spec/paper/
+ * official-docs list (or caller-supplied --allow-host domains). Unrecognized
+ * hosts return 'unverified_source' and are rejected by validateSourceLicense.
+ */
+export function inferLicenseClassFromUrl(rawUrl, allowHosts = []) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (TRUSTED_PAPER_HOSTS.some((d) => hostMatchesDomain(host, d))) {
+      return 'paper';
+    }
+    if (TRUSTED_PUBLIC_SPEC_HOSTS.some((d) => hostMatchesDomain(host, d))) {
+      return 'public_spec';
+    }
+    if (
+      TRUSTED_OFFICIAL_DOCS_HOSTS.some((d) => hostMatchesDomain(host, d)) ||
+      (allowHosts || []).some((d) => hostMatchesDomain(host, d))
+    ) {
+      return 'official_docs';
+    }
+    return 'unverified_source';
+  } catch {
+    return 'unverified_source';
+  }
+}
+
 function parseUrlFlag(spec, { licenseClass, spdx, checkedAt }) {
   const pipeIdx = spec.indexOf('|');
   let title = '';
@@ -283,7 +391,7 @@ function parseUrlFlag(spec, { licenseClass, spdx, checkedAt }) {
       const tail = u.pathname.split('/').filter(Boolean).slice(-2).join('/');
       title = tail ? `${u.hostname} — ${tail}` : u.hostname;
     } catch {
-      title = url;
+      title = 'Primary Source';
     }
   }
   return {
@@ -295,7 +403,7 @@ function parseUrlFlag(spec, { licenseClass, spdx, checkedAt }) {
   };
 }
 
-function loadSourcesFile(filePath, checkedAt) {
+function loadSourcesFile(filePath, defaultCheckedAt) {
   let raw;
   try {
     raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -310,7 +418,8 @@ function loadSourcesFile(filePath, checkedAt) {
   const sources = list.map((s) => ({
     url: String(s?.url ?? '').trim(),
     title: String(s?.title ?? '').trim(),
-    checked_at: String(s?.checked_at || checkedAt),
+    checked_at: s?.checked_at ? String(s.checked_at) : defaultCheckedAt,
+    supplied_checked_at: Boolean(s?.checked_at && isValidIsoDate(String(s.checked_at))),
     license_class: s?.license_class,
     ...(s?.spdx ? { spdx: s.spdx } : {}),
     ...(Array.isArray(s?.highlights) ? { highlights: s.highlights } : {}),
@@ -321,30 +430,6 @@ function loadSourcesFile(filePath, checkedAt) {
     edgeCases: Array.isArray(raw?.edgeCases) ? raw.edgeCases : null,
     guardrails: Array.isArray(raw?.guardrails) ? raw.guardrails : null,
   };
-}
-
-function inferLicenseClassFromUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    if (host === 'arxiv.org' || host.endsWith('.arxiv.org') || host === 'aclanthology.org') {
-      return 'paper';
-    }
-    if (
-      host === 'datatracker.ietf.org' ||
-      host === 'www.rfc-editor.org' ||
-      host === 'www.w3.org' ||
-      host === 'tc39.es' ||
-      host === 'spec.commonmark.org' ||
-      host === 'whatwg.org' ||
-      host.endsWith('.whatwg.org')
-    ) {
-      return 'public_spec';
-    }
-    return 'official_docs';
-  } catch {
-    return 'official_docs';
-  }
 }
 
 function cleanSnippet(text, maxLen = 190) {
@@ -399,56 +484,60 @@ function synthesizeFullSections({ skill, meta, sources, supplied }) {
   return { stateOfTheArt, edgeCases, guardrails };
 }
 
-function readStubState(stateDir) {
-  const p = path.join(stateDir, 'stub-state.json');
-  if (!fs.existsSync(p)) return { schema_version: 1, managed_tasks: {} };
-  try {
-    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (parsed && typeof parsed.managed_tasks === 'object') return parsed;
-  } catch {
-    // Fall back to empty state
-  }
-  return { schema_version: 1, managed_tasks: {} };
+export function computeStubDigest(stubObj) {
+  const { generated_sha256: _ignored, ...rest } = stubObj;
+  return sha256Buffer(Buffer.from(JSON.stringify(rest, null, 2) + '\n', 'utf8'));
 }
 
-function writeStubState(stateDir, state) {
-  fs.mkdirSync(stateDir, { recursive: true });
-  const p = path.join(stateDir, 'stub-state.json');
-  const tmp = `${p}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmp, p);
+function isUnmodifiedGeneratedStub(parsed) {
+  return (
+    parsed &&
+    parsed.generated_by === 'tools/research/generate.mjs' &&
+    typeof parsed.generated_sha256 === 'string' &&
+    parsed.generated_sha256 === computeStubDigest(parsed)
+  );
 }
 
-export function planStubTasks({ root, skill, edgeCases, stateDir }) {
+export function planStubTasks({ root, skill, edgeCases }) {
   const tasksDir = path.join(root, 'skills', skill, 'evals', 'tasks');
-  const stubState = readStubState(stateDir);
+  assertNoSymlinkAncestors(root, tasksDir, { skill });
+
   const existingByEdge = new Map();
+  const existingFiles = [];
 
   if (fs.existsSync(tasksDir)) {
     for (const name of fs.readdirSync(tasksDir).filter((f) => f.endsWith('.json')).sort()) {
       const abs = path.join(tasksDir, name);
+      assertNoSymlinkAncestors(root, abs, { skill });
       const rel = path.relative(root, abs).split(path.sep).join('/');
       try {
         const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
         const edges = Array.isArray(parsed?.edges) ? parsed.edges : [];
+        const managed = isUnmodifiedGeneratedStub(parsed);
+        const rec = { rel, abs, parsed, edges, managed };
+        existingFiles.push(rec);
         for (const e of edges) {
-          if (!existingByEdge.has(e)) existingByEdge.set(e, { rel, abs, parsed });
+          if (!existingByEdge.has(e)) existingByEdge.set(e, rec);
         }
       } catch {
-        // Ignore non-JSON or malformed existing files without clobbering them
+        // Ignore malformed existing files without clobbering them
       }
     }
   }
 
+  const activeEdgeIds = new Set(edgeCases.map((ec) => ec.id));
+  const orphanedStubs = existingFiles
+    .filter((f) => f.managed && f.edges.length > 0 && f.edges.every((e) => !activeEdgeIds.has(e)))
+    .map((f) => ({ rel_path: f.rel, edges: f.edges, action: 'orphaned' }));
+
   const plannedWrites = [];
   const summary = [];
-  const nextManaged = { ...stubState.managed_tasks };
 
   for (const ec of edgeCases) {
     const numStr = String(ec.num).padStart(2, '0');
     const defaultRel = `skills/${skill}/evals/tasks/t${numStr}-ec-${ec.num}.json`;
     const defaultAbs = path.join(root, defaultRel);
-    const stubObj = {
+    const stubBody = {
       schema_version: 2,
       id: `t${numStr}-ec-${ec.num}`,
       skill,
@@ -464,68 +553,87 @@ export function planStubTasks({ root, skill, edgeCases, stateDir }) {
         },
       ],
     };
+    const stubObj = { ...stubBody, generated_sha256: computeStubDigest(stubBody) };
     const content = JSON.stringify(stubObj, null, 2) + '\n';
-    const intendedSha = sha256Buffer(Buffer.from(content, 'utf8'));
 
     const existing = existingByEdge.get(ec.id);
     if (existing) {
-      const currentSha = sha256File(existing.abs);
-      const managed = stubState.managed_tasks[existing.rel];
-      if (!managed || currentSha !== managed.sha256) {
+      if (!existing.managed) {
         summary.push({ rel_path: existing.rel, edge: ec.id, action: 'preserved' });
         continue;
       }
-      if (currentSha === intendedSha) {
+      if (existing.parsed.generated_sha256 === stubObj.generated_sha256) {
         summary.push({ rel_path: existing.rel, edge: ec.id, action: 'unchanged' });
         continue;
       }
-      plannedWrites.push({ rel_path: existing.rel, abs_path: existing.abs, content, edge: ec.id, action: 'update' });
+      const priorSha = sha256File(existing.abs);
+      plannedWrites.push({
+        rel_path: existing.rel,
+        abs_path: existing.abs,
+        content,
+        expected_prior_sha256: priorSha,
+        edge: ec.id,
+        action: 'update',
+      });
       summary.push({ rel_path: existing.rel, edge: ec.id, action: 'update', bytes: Buffer.byteLength(content, 'utf8') });
-      nextManaged[existing.rel] = { edge_id: ec.id, sha256: intendedSha };
       continue;
     }
 
     if (fs.existsSync(defaultAbs)) {
-      const currentSha = sha256File(defaultAbs);
-      const managed = stubState.managed_tasks[defaultRel];
-      if (!managed || currentSha !== managed.sha256) {
+      let existingDefault = null;
+      try {
+        existingDefault = JSON.parse(fs.readFileSync(defaultAbs, 'utf8'));
+      } catch {
+        existingDefault = null;
+      }
+      if (!isUnmodifiedGeneratedStub(existingDefault)) {
         summary.push({ rel_path: defaultRel, edge: ec.id, action: 'preserved' });
         continue;
       }
+      const priorSha = sha256File(defaultAbs);
+      plannedWrites.push({
+        rel_path: defaultRel,
+        abs_path: defaultAbs,
+        content,
+        expected_prior_sha256: priorSha,
+        edge: ec.id,
+        action: 'update',
+      });
+      summary.push({ rel_path: defaultRel, edge: ec.id, action: 'update', bytes: Buffer.byteLength(content, 'utf8') });
+      continue;
     }
 
-    plannedWrites.push({ rel_path: defaultRel, abs_path: defaultAbs, content, edge: ec.id, action: 'create' });
+    plannedWrites.push({
+      rel_path: defaultRel,
+      abs_path: defaultAbs,
+      content,
+      expected_prior_sha256: null,
+      edge: ec.id,
+      action: 'create',
+    });
     summary.push({ rel_path: defaultRel, edge: ec.id, action: 'create', bytes: Buffer.byteLength(content, 'utf8') });
-    nextManaged[defaultRel] = { edge_id: ec.id, sha256: intendedSha };
   }
 
-  return { plannedWrites, summary, nextManaged };
+  return { plannedWrites, summary, orphanedStubs };
 }
 
-export async function generateResearch(
+async function generateResearchUnlocked(
   options,
   {
-    env = process.env,
-    fetchImpl = globalThis.fetch,
-    sleepImpl = undefined,
-    hooks = null,
-  } = {},
+    root,
+    stateDir,
+    env,
+    fetchImpl,
+    lookupImpl,
+    sleepImpl,
+    hooks,
+  },
 ) {
   const skill = options.skill;
-  if (!skill || !SLUG_RE.test(skill)) {
-    throw new ResearchError(
-      'GSKILLS_RESEARCH_USAGE',
-      'Missing or invalid --skill <slug> (expected lowercase kebab-case slug).',
-    );
-  }
-
-  const root = path.resolve(options.root || process.cwd());
-  const stateDir = options.stateDir
-    ? path.resolve(options.stateDir)
-    : defaultStateDir(root, skill);
 
   if (options.recover) {
     const recovery = recoverJournal(stateDir, {
+      root,
       skill,
       acceptConflicts: Boolean(options.acceptConflicts),
     });
@@ -561,28 +669,25 @@ export async function generateResearch(
       { skill },
     );
   }
+  if (options.offline && tier === 'full') {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_USAGE',
+      '--offline cannot write tier=full RESEARCH.md without live URL verification; use --tier pointer or run online.',
+      { skill },
+    );
+  }
 
-  // Reconcile any interrupted previous run automatically (without requiring --force)
-  // before checking overwrite conflicts on disk.
-  const recovery = options.dryRun ? { recovered: false, had_journal: false, rolled_back: [], conflicts: [] } : recoverJournal(stateDir, { skill });
+  const recovery = options.dryRun
+    ? { recovered: false, had_journal: false, rolled_back: [], conflicts: [] }
+    : recoverJournal(stateDir, { root, skill });
 
   const meta = readSkillMetadata(root, skill);
   const targetRel = `skills/${skill}/RESEARCH.md`;
   const targetAbs = path.join(root, targetRel);
-  let targetStat = null;
-  try {
-    targetStat = fs.lstatSync(targetAbs);
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err;
-  }
-  if (targetStat?.isSymbolicLink()) {
-    throw new ResearchError(
-      'GSKILLS_RESEARCH_SCHEMA_INVALID',
-      `${targetRel} is a symbolic link; refusing to write through symlinks.`,
-      { skill, fix: `Remove the symbolic link at ${targetRel} and rerun.` },
-    );
-  }
-  const targetExists = Boolean(targetStat);
+  assertNoSymlinkAncestors(root, targetAbs, { skill });
+
+  const initialTargetSha = sha256File(targetAbs);
+  const targetExists = initialTargetSha !== null;
 
   if (targetExists && !options.force && !options.dryRun) {
     throw new ResearchError(
@@ -593,82 +698,118 @@ export async function generateResearch(
   }
 
   const scope = (options.scope || meta.description).replace(/\s+/g, ' ').trim().slice(0, 220);
-  assertOutboundClean(scope, { context: 'research_scope', skill });
+  assertOutboundClean(scope, { context: 'research_scope', skill, preDispatch: true });
 
-  const supplied = options.sourcesFile ? loadSourcesFile(options.sourcesFile, today) : null;
+  const defaultCheckedAt = options.offline ? 'unverified' : today;
+  const allowHosts = Array.isArray(options.allowHosts) ? options.allowHosts : [];
+  const supplied = options.sourcesFile ? loadSourcesFile(options.sourcesFile, defaultCheckedAt) : null;
   const flagSources = (options.urls || []).map((u) =>
-    parseUrlFlag(u, { licenseClass: options.licenseClass || 'official_docs', spdx: options.spdx, checkedAt: today }),
+    parseUrlFlag(u, {
+      licenseClass: options.licenseClass || 'official_docs',
+      spdx: options.spdx,
+      checkedAt: defaultCheckedAt,
+    }),
   );
   let candidateSources = [...(supplied?.sources || []), ...flagSources];
   let sourceOrigin = candidateSources.length > 0 ? 'curated' : 'none';
+  let droppedExaUnallowlisted = 0;
+  let droppedExaHygiene = 0;
 
   if (candidateSources.length === 0) {
     if (isBaseline) {
       candidateSources = meta.extractedUrls.map((u) => ({
         url: u,
-        title: parseUrlFlag(u, { licenseClass: inferLicenseClassFromUrl(u), checkedAt: today }).title,
-        checked_at: today,
-        license_class: inferLicenseClassFromUrl(u),
+        title: parseUrlFlag(u, { licenseClass: 'official_docs', checkedAt: defaultCheckedAt }).title,
+        checked_at: defaultCheckedAt,
+        license_class: inferLicenseClassFromUrl(u, allowHosts),
       }));
       sourceOrigin = 'skill_links';
     } else {
       const query = options.query || `${skill} official documentation specification edge cases best practices: ${scope}`;
-      assertOutboundClean(query, { context: 'Exa search query', skill });
+      assertOutboundClean(query, { context: 'Exa search query', skill, preDispatch: true });
       const exa = await callExaSearch(query, {
         skill,
         maxResults: options.maxResults,
         env,
         fetchImpl,
       });
-      candidateSources = exa.results
-        .filter((r) => validateSourceUrl(r.url).ok)
-        .map((r) => ({
+      candidateSources = [];
+      for (const r of exa.results) {
+        if (!validateSourceUrl(r.url).ok) continue;
+        const inferredClass = inferLicenseClassFromUrl(r.url, allowHosts);
+        if (!validateSourceLicense({ license_class: inferredClass }).ok) {
+          droppedExaUnallowlisted++;
+          continue;
+        }
+        const metaScan = scanOutboundText(`${r.title} ${(r.highlights || []).join(' ')}`);
+        if (!metaScan.ok) {
+          droppedExaHygiene++;
+          continue;
+        }
+        candidateSources.push({
           url: r.url,
-          title: r.title || r.url,
+          title: r.title || redactUrlForError(r.url),
           checked_at: today,
-          license_class: inferLicenseClassFromUrl(r.url),
+          license_class: inferredClass,
           highlights: r.highlights,
-        }));
+        });
+      }
       sourceOrigin = 'exa';
     }
   }
 
   if (candidateSources.length === 0) {
+    if (sourceOrigin === 'exa' && droppedExaUnallowlisted > 0) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_LICENSE_REJECTED',
+        `Dropped ${droppedExaUnallowlisted} Exa candidate(s) whose host is not in the positive official-docs/spec/paper allowlist.`,
+        {
+          skill,
+          details: { dropped_unallowlisted: droppedExaUnallowlisted, dropped_hygiene: droppedExaHygiene },
+        },
+      );
+    }
     throw new ResearchError(
       'GSKILLS_RESEARCH_NO_SOURCES',
       `No primary sources available for ${skill}.`,
-      { skill },
+      { skill, details: { dropped_unallowlisted: droppedExaUnallowlisted, dropped_hygiene: droppedExaHygiene } },
     );
   }
 
-  // Validate URLs and positive permissive-only allowlist on every candidate source.
+  // Validate URLs, positive permissive-only allowlist, and hygiene on every candidate source.
   const validatedSources = [];
-  for (const src of candidateSources) {
+  for (let idx = 0; idx < candidateSources.length; idx++) {
+    const src = candidateSources[idx];
+    const safeUrlLabel = redactUrlForError(src.url);
     const urlRes = validateSourceUrl(src.url);
     if (!urlRes.ok) {
       throw new ResearchError(
         'GSKILLS_RESEARCH_URL_INVALID',
-        `Invalid source URL "${src.url}": ${urlRes.reason}`,
-        { skill, details: { url: src.url } },
+        `Source #${idx + 1} (${safeUrlLabel}) is invalid: ${urlRes.reason}`,
+        { skill, details: { source_index: idx, redacted_url: safeUrlLabel } },
       );
     }
     const licRes = validateSourceLicense(src);
     if (!licRes.ok) {
       throw new ResearchError(
         'GSKILLS_RESEARCH_LICENSE_REJECTED',
-        `Source "${src.url}" rejected (${licRes.reason}): ${licRes.detail}`,
-        { skill, details: { url: src.url, reason: licRes.reason } },
+        `Source #${idx + 1} (${safeUrlLabel}) rejected (${licRes.reason}): ${licRes.detail}`,
+        { skill, details: { source_index: idx, redacted_url: safeUrlLabel, reason: licRes.reason } },
       );
     }
-    const title = String(src.title || '').trim() || urlRes.url;
+    const title = String(src.title || '').trim() || safeUrlLabel;
     assertOutboundClean(`${title} ${(src.highlights || []).join(' ')}`, {
-      context: 'source metadata',
+      context: `source #${idx + 1} metadata`,
       skill,
+      preDispatch: sourceOrigin !== 'exa',
     });
+    const resolvedCheckedAt = options.offline
+      ? (src.supplied_checked_at ? src.checked_at : 'unverified')
+      : (isValidIsoDate(src.checked_at) ? src.checked_at : today);
     validatedSources.push({
       url: urlRes.url,
       title,
-      checked_at: isValidIsoDate(src.checked_at) ? src.checked_at : today,
+      checked_at: resolvedCheckedAt,
       license_class: licRes.license_class,
       ...(licRes.spdx ? { spdx: licRes.spdx } : {}),
       ...(src.highlights ? { highlights: src.highlights } : {}),
@@ -690,6 +831,7 @@ export async function generateResearch(
       verifiedSources.map((s) => s.url),
       {
         fetchImpl,
+        lookupImpl,
         timeoutMs: options.timeoutMs ?? 8000,
         retries: options.retries ?? 2,
         retryDelayMs: options.retryDelayMs ?? 250,
@@ -701,9 +843,14 @@ export async function generateResearch(
     for (const s of verifiedSources) {
       const probe = probeResults.get(s.url);
       if (probe?.state === 'ok' && probe.http_status === 200) {
-        passed.push(s);
+        passed.push({ ...s, checked_at: today });
       } else {
-        failed.push({ url: s.url, state: probe?.state || 'unverified_network', http_status: probe?.http_status ?? null, error: probe?.error || 'unreachable' });
+        failed.push({
+          redacted_url: redactUrlForError(s.url),
+          state: probe?.state || 'unverified_network',
+          http_status: probe?.http_status ?? null,
+          error: probe?.error || 'unreachable',
+        });
       }
     }
     if (sourceOrigin === 'exa') {
@@ -711,14 +858,14 @@ export async function generateResearch(
       if (verifiedSources.length === 0) {
         throw new ResearchError(
           'GSKILLS_RESEARCH_URL_UNVERIFIED',
-          `None of the Exa candidate URLs returned HTTP 200 for ${skill}.`,
+          `None of the allowlisted Exa candidate URLs returned HTTP 200 for ${skill}.`,
           { skill, details: { failed } },
         );
       }
     } else if (failed.length > 0) {
       throw new ResearchError(
         'GSKILLS_RESEARCH_URL_UNVERIFIED',
-        `${failed.length} source URL(s) failed HTTP 200 verification: ${failed.map((f) => `${f.url} (${f.error})`).join(', ')}`,
+        `${failed.length} source URL(s) failed HTTP 200 verification: ${failed.map((f) => `${f.redacted_url} (${f.error})`).join(', ')}`,
         { skill, details: { failed } },
       );
     }
@@ -740,7 +887,7 @@ export async function generateResearch(
     guardrails: sections.guardrails,
   });
 
-  const validation = validateResearchDoc(rendered, { expectedSkill: skill });
+  const validation = validateResearchDoc(rendered, { expectedSkill: skill, nowDate: today });
   if (!validation.ok) {
     const first = validation.errors[0];
     throw new ResearchError(first.code, first.message, {
@@ -755,6 +902,7 @@ export async function generateResearch(
       rel_path: targetRel,
       abs_path: targetAbs,
       content: rendered,
+      expected_prior_sha256: initialTargetSha,
       action: targetExists ? 'overwrite' : 'create',
       lines: validation.stats.lines,
       bytes: validation.stats.bytes,
@@ -762,19 +910,19 @@ export async function generateResearch(
     },
   ];
 
-  let stubPlan = { plannedWrites: [], summary: [], nextManaged: null };
+  let stubPlan = { plannedWrites: [], summary: [], orphanedStubs: [] };
   if (options.withStubs && tier === 'full') {
     stubPlan = planStubTasks({
       root,
       skill,
       edgeCases: validation.edgeCases,
-      stateDir,
     });
     for (const w of stubPlan.plannedWrites) {
       plannedFiles.push({
         rel_path: w.rel_path,
         abs_path: w.abs_path,
         content: w.content,
+        expected_prior_sha256: w.expected_prior_sha256,
         action: w.action,
         lines: w.content.split('\n').length - 1,
         bytes: Buffer.byteLength(w.content, 'utf8'),
@@ -802,8 +950,9 @@ export async function generateResearch(
       has_pending_journal: pendingJournal,
       sources_count: verifiedSources.length,
       edge_cases_count: validation.edgeCases.length,
-      planned: plannedFiles.map(({ content: _c, abs_path: _a, ...rest }) => rest),
+      planned: plannedFiles.map(({ content: _c, abs_path: _a, expected_prior_sha256: _e, ...rest }) => rest),
       stubs: stubPlan.summary,
+      orphaned_stubs: stubPlan.orphanedStubs,
     };
   }
 
@@ -814,10 +963,6 @@ export async function generateResearch(
     files: plannedFiles,
     hooks,
   });
-
-  if (stubPlan.nextManaged) {
-    writeStubState(stateDir, { schema_version: 1, managed_tasks: stubPlan.nextManaged });
-  }
 
   return {
     ok: true,
@@ -832,7 +977,38 @@ export async function generateResearch(
     stats: validation.stats,
     written: commit.written,
     stubs: stubPlan.summary,
+    orphaned_stubs: stubPlan.orphanedStubs,
   };
+}
+
+export async function generateResearch(
+  options,
+  {
+    env = process.env,
+    fetchImpl = globalThis.fetch,
+    lookupImpl = undefined,
+    sleepImpl = undefined,
+    hooks = null,
+  } = {},
+) {
+  const skill = options.skill;
+  if (!skill || !SLUG_RE.test(skill)) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_USAGE',
+      'Missing or invalid --skill <slug> (expected lowercase kebab-case slug).',
+    );
+  }
+  const root = path.resolve(options.root || process.cwd());
+  const stateDir = options.stateDir
+    ? path.resolve(options.stateDir)
+    : defaultStateDir(root, skill);
+
+  if (options.dryRun) {
+    return generateResearchUnlocked(options, { root, stateDir, env, fetchImpl, lookupImpl, sleepImpl, hooks });
+  }
+  return withSkillLock(stateDir, { skill }, () =>
+    generateResearchUnlocked(options, { root, stateDir, env, fetchImpl, lookupImpl, sleepImpl, hooks }),
+  );
 }
 
 function formatSuccess(res, { json = false } = {}) {
@@ -858,6 +1034,11 @@ function formatSuccess(res, { json = false } = {}) {
   for (const w of res.written) {
     lines.push(`  wrote ${w.rel_path} (${w.bytes} bytes, sha256=${w.sha256.slice(0, 12)})`);
   }
+  if (res.orphaned_stubs?.length) {
+    for (const o of res.orphaned_stubs) {
+      lines.push(`  orphaned stub: ${o.rel_path} (edges: ${o.edges.join(', ')})`);
+    }
+  }
   return lines.join('\n');
 }
 
@@ -868,16 +1049,17 @@ async function main(argv) {
     json = opts.json;
     if (opts.help) {
       console.log(USAGE);
-      process.exit(EXITS.ok);
+      process.exitCode = EXITS.ok;
+      return;
     }
     const res = await generateResearch(opts);
     console.log(formatSuccess(res, { json }));
-    process.exit(EXITS.ok);
+    process.exitCode = EXITS.ok;
   } catch (err) {
     const output = formatError(err, { json });
     if (json) console.log(output);
     else console.error(output);
-    process.exit(err instanceof ResearchError ? err.exitCode : EXITS.fail);
+    process.exitCode = err instanceof ResearchError ? err.exitCode : EXITS.fail;
   }
 }
 

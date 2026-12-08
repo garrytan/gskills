@@ -3,6 +3,7 @@ import { buildExaSearchPayload } from '../../tools/research/generate.mjs';
 import {
   ALLOWED_LICENSE_CLASSES,
   ALLOWED_PERMISSIVE_SPDX,
+  redactUrlForError,
   scanOutboundText,
   validateSourceLicense,
   validateSourceUrl,
@@ -101,20 +102,30 @@ describe('research schema & hygiene', () => {
     expect(res.frontmatter.sources.length).toBe(2);
   });
 
-  test('extractEdgeCases handles common bold and numbered Markdown formats', () => {
+  test('extractEdgeCases handles common bold, numbered, and parenthesized title formats', () => {
     const body = [
       '## Edge Cases & Failure Modes',
       '',
-      '- **EC-1 (First case):** Handle empty input cleanly.',
-      '- **EC-2 (Second case)**: Reject malformed headers.',
+      '- **EC-1 (Timeouts (HTTP 504)):** Handle gateway timeouts cleanly.',
+      '- **EC-2 (Calling foo() twice)**: Reject duplicate idempotency keys.',
       '- **EC-3:** Reject oversized payloads.',
       '4. EC-4: Enforce explicit timeouts.',
       '### EC-5: Boundary check — clamp values safely.',
     ].join('\n');
     const ecs = extractEdgeCases(body);
     expect(ecs.map((e) => e.id)).toEqual(['EC-1', 'EC-2', 'EC-3', 'EC-4', 'EC-5']);
-    expect(ecs[0].title).toBe('First case');
-    expect(ecs[1].title).toBe('Second case');
+    expect(ecs[0].title).toBe('Timeouts (HTTP 504)');
+    expect(ecs[1].title).toBe('Calling foo() twice');
+
+    const roundTrip = sampleFullDoc({
+      edgeCases: [
+        { title: 'Timeouts (HTTP 504)', summary: 'Retry idempotent requests only.' },
+        { title: 'Calling foo() twice', summary: 'Guard against double invocation.' },
+      ],
+    });
+    const checked = validateResearchDoc(roundTrip, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(checked.ok).toBe(true);
+    expect(checked.edgeCases.map((e) => e.title)).toEqual(['Timeouts (HTTP 504)', 'Calling foo() twice']);
   });
 
   test('rejects non-sequential EC numbering and missing required headings', () => {
@@ -201,8 +212,14 @@ describe('research schema & hygiene', () => {
     expect(badSpdx.reason).toBe('non_permissive');
   });
 
-  test('validates source URLs and refuses credentials, signed links, and private hosts', () => {
+  test('validates source URLs, allows fc/fd public domains, and refuses IPv6 ULA/credentials/secrets', () => {
     expect(validateSourceUrl('https://docs.example.com/guide#section').ok).toBe(true);
+    expect(validateSourceUrl('https://fcc.gov/').ok).toBe(true);
+    expect(validateSourceUrl('https://www.fda.gov/docs').ok).toBe(true);
+    expect(validateSourceUrl('https://fdic.gov/resources').ok).toBe(true);
+    expect(validateSourceUrl('http://[fd00::1]/').ok).toBe(false);
+    expect(validateSourceUrl('http://[fc00::1]/').ok).toBe(false);
+    expect(validateSourceUrl('http://[fe80::1]/').ok).toBe(false);
     expect(validateSourceUrl('ftp://docs.example.com/file').ok).toBe(false);
     expect(validateSourceUrl('https://alice:pw@docs.example.com/guide').ok).toBe(false);
     expect(validateSourceUrl('https://docs.example.com/file?x-amz-signature=abc123').ok).toBe(false);
@@ -214,6 +231,28 @@ describe('research schema & hygiene', () => {
     expect(validateSourceUrl('http://[::ffff:' + ['127', '0', '0', '1'].join('.') + ']/internal').ok).toBe(false);
     expect(validateSourceUrl('http://[::ffff:' + ['10', '0', '0', '1'].join('.') + ']/internal').ok).toBe(false);
     expect(validateSourceUrl('https://host.example.' + 'ts.net/docs').ok).toBe(false);
+
+    const tokenSeg = ['ghp', '_'].join('') + 'a1b2c3d4e5'.repeat(4);
+    expect(validateSourceUrl(`https://docs.example.com/p/${tokenSeg}`).ok).toBe(false);
+    const redacted = redactUrlForError('https://alice:supersecret@docs.example.com/guide?token=abc');
+    expect(redacted).not.toContain('supersecret');
+    expect(redacted).not.toContain('token=abc');
+    expect(redacted).toContain('docs.example.com');
+  });
+
+  test('enforces exact URL matching in Verified Primary Sources and rejects future dates', () => {
+    const doc = sampleFullDoc().replace(
+      'https://datatracker.ietf.org/doc/html/rfc3986)',
+      'https://datatracker.ietf.org/doc/html/rfc3986-extra)',
+    );
+    const subRes = validateResearchDoc(doc, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(subRes.ok).toBe(false);
+    expect(subRes.errors.some((e) => e.message.includes('exact link'))).toBe(true);
+
+    const futureDoc = sampleFullDoc({ lastResearched: '2099-01-01' });
+    const futRes = validateResearchDoc(futureDoc, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(futRes.ok).toBe(false);
+    expect(futRes.errors.some((e) => e.message.includes('future'))).toBe(true);
   });
 
   test('outbound scanner catches credentials, private contacts, private IPs, and sealed markers without echoing values', () => {

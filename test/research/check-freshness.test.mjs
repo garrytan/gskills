@@ -274,6 +274,68 @@ describe('tools/research/check-freshness.mjs', () => {
     expect(res.docs[0].status).toBe('dead_link');
   });
 
+  test('flags symlinked, dangling, and directory RESEARCH.md entries as invalid in full scan', async () => {
+    const root = makeTree();
+    fs.mkdirSync(path.join(root, 'skills/dangling'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'nonexistent.md'), path.join(root, 'skills/dangling/RESEARCH.md'));
+
+    fs.mkdirSync(path.join(root, 'skills/dir-doc/RESEARCH.md'), { recursive: true });
+
+    const res = await checkFreshness({ root, strict: true, offline: true, now: '2026-12-07' });
+    expect(res.ok).toBe(false);
+    expect(res.counts.invalid).toBe(2);
+    expect(res.docs.map((d) => d.skill)).toEqual(['dangling', 'dir-doc']);
+  });
+
+  test('rejects future dates and flags offline unverified pointer cards as expired', async () => {
+    const root = makeTree();
+    writeDoc(root, 'future-skill', makePointer('future-skill', { date: '2099-01-01', cadence: 90, url: 'https://docs.example.com/future' }));
+    const futRes = await checkFreshness({ root, strict: true, offline: true, now: '2026-12-07' });
+    expect(futRes.ok).toBe(false);
+    expect(futRes.counts.invalid).toBe(1);
+
+    const root2 = makeTree();
+    writeDoc(
+      root2,
+      'offline-pointer',
+      renderResearchDoc({
+        skill: 'offline-pointer',
+        tier: 'pointer',
+        lastResearched: '2026-12-07',
+        cadenceDays: 180,
+        scope: 'Offline baseline pointer',
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Standards',
+            checked_at: 'unverified',
+            license_class: 'official_docs',
+          },
+        ],
+      }),
+    );
+    const offRes = await checkFreshness({ root: root2, strict: true, offline: true, now: '2026-12-07' });
+    expect(offRes.ok).toBe(false);
+    expect(offRes.counts.expired).toBe(1);
+    expect(offRes.docs[0].status).toBe('expired');
+  });
+
+  test('blocks DNS resolution to loopback IP as dead_link without calling fetch', async () => {
+    const root = makeTree();
+    writeDoc(root, 'rebind-skill', makePointer('rebind-skill', { date: '2026-12-01', cadence: 90, url: 'https://rebind.example.org/docs' }));
+    let fetched = 0;
+    const res = await checkFreshness(
+      { root, strict: true, now: '2026-12-07', retries: 0, retryDelayMs: 0 },
+      {
+        fetchImpl: async () => { fetched++; return new Response(null, { status: 200 }); },
+        lookupImpl: async () => [{ address: ['127', '0', '0', '1'].join('.'), family: 4 }],
+      },
+    );
+    expect(fetched).toBe(0);
+    expect(res.ok).toBe(false);
+    expect(res.counts.dead_link).toBe(1);
+  });
+
   test('CLI emits structured JSON and proper exit codes', () => {
     const root = makeTree();
     writeDoc(root, 'stale-skill', makePointer('stale-skill', { date: '2026-01-01', cadence: 90, url: 'https://docs.example.com/old' }));

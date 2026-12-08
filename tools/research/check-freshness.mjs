@@ -66,19 +66,32 @@ export function parseArgs(argv) {
   return opts;
 }
 
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
 export function discoverResearchDocs(root, skill = null) {
   const skillsDir = path.join(root, 'skills');
   if (skill) {
     if (!SLUG_RE.test(skill)) {
       throw new ResearchError('GSKILLS_RESEARCH_USAGE', `Invalid --skill slug "${skill}".`);
     }
-    const abs = path.join(skillsDir, skill, 'RESEARCH.md');
-    let st = null;
-    try {
-      st = fs.lstatSync(abs);
-    } catch (err) {
-      if (err?.code !== 'ENOENT') throw err;
+    const skillDirSt = lstatOrNull(path.join(skillsDir, skill));
+    if (skillDirSt?.isSymbolicLink()) {
+      return [{
+        skill,
+        rel_path: `skills/${skill}/RESEARCH.md`,
+        abs_path: path.join(skillsDir, skill, 'RESEARCH.md'),
+        fs_error: `skills/${skill} is a symbolic link; refusing to follow symlinks.`,
+      }];
     }
+    const abs = path.join(skillsDir, skill, 'RESEARCH.md');
+    const st = lstatOrNull(abs);
     if (!st) {
       throw new ResearchError(
         'GSKILLS_RESEARCH_SKILL_NOT_FOUND',
@@ -87,25 +100,46 @@ export function discoverResearchDocs(root, skill = null) {
       );
     }
     if (!st.isFile()) {
-      throw new ResearchError(
-        'GSKILLS_RESEARCH_SCHEMA_INVALID',
-        `skills/${skill}/RESEARCH.md must be a regular file, not a symlink or directory.`,
-        { skill },
-      );
+      return [{
+        skill,
+        rel_path: `skills/${skill}/RESEARCH.md`,
+        abs_path: abs,
+        fs_error: `skills/${skill}/RESEARCH.md must be a regular file, not a symlink or directory.`,
+      }];
     }
-    return [{ skill, rel_path: `skills/${skill}/RESEARCH.md`, abs_path: abs }];
+    return [{ skill, rel_path: `skills/${skill}/RESEARCH.md`, abs_path: abs, fs_error: null }];
   }
+
   if (!fs.existsSync(skillsDir)) return [];
   const entries = fs.readdirSync(skillsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
+    .filter((d) => d.isDirectory() || d.isSymbolicLink())
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   const docs = [];
-  for (const name of entries) {
+  for (const dirent of entries) {
+    const name = dirent.name;
     const abs = path.join(skillsDir, name, 'RESEARCH.md');
-    if (fs.existsSync(abs) && fs.lstatSync(abs).isFile()) {
-      docs.push({ skill: name, rel_path: `skills/${name}/RESEARCH.md`, abs_path: abs });
+    if (dirent.isSymbolicLink()) {
+      docs.push({
+        skill: name,
+        rel_path: `skills/${name}/RESEARCH.md`,
+        abs_path: abs,
+        fs_error: `skills/${name} is a symbolic link; refusing to follow symlinks.`,
+      });
+      continue;
     }
+    const st = lstatOrNull(abs);
+    if (!st) continue;
+    if (!st.isFile()) {
+      docs.push({
+        skill: name,
+        rel_path: `skills/${name}/RESEARCH.md`,
+        abs_path: abs,
+        fs_error: `skills/${name}/RESEARCH.md must be a regular file, not a symlink or directory.`,
+      });
+      continue;
+    }
+    docs.push({ skill: name, rel_path: `skills/${name}/RESEARCH.md`, abs_path: abs, fs_error: null });
   }
   return docs;
 }
@@ -121,6 +155,7 @@ export async function checkFreshness(
   options = {},
   {
     fetchImpl = globalThis.fetch,
+    lookupImpl = undefined,
     sleepImpl = undefined,
     clock = () => new Date(),
   } = {},
@@ -145,8 +180,25 @@ export async function checkFreshness(
   const allUrls = [];
 
   for (const t of targets) {
+    if (t.fs_error) {
+      parsedDocs.push({
+        ...t,
+        validation: {
+          ok: false,
+          frontmatter: null,
+          errors: [
+            {
+              code: 'GSKILLS_RESEARCH_SCHEMA_INVALID',
+              message: t.fs_error,
+              fix: `Replace ${t.rel_path} with a regular file inside a real directory.`,
+            },
+          ],
+        },
+      });
+      continue;
+    }
     const text = fs.readFileSync(t.abs_path, 'utf8');
-    const validation = validateResearchDoc(text, { expectedSkill: t.skill });
+    const validation = validateResearchDoc(text, { expectedSkill: t.skill, nowDate });
     parsedDocs.push({ ...t, validation });
     if (validation.ok && !offline) {
       for (const s of validation.frontmatter.sources) {
@@ -159,6 +211,7 @@ export async function checkFreshness(
     ? new Map()
     : await verifyUrlsBatch(allUrls, {
         fetchImpl,
+        lookupImpl,
         timeoutMs,
         retries,
         retryDelayMs,
@@ -210,8 +263,9 @@ export async function checkFreshness(
     const unverifiedSources = [];
 
     for (const s of fm.sources) {
-      const srcAge = diffIsoDays(String(s.checked_at), nowDate);
-      const srcExpired = srcAge > cadence;
+      const srcUnverifiedDate = String(s.checked_at) === 'unverified';
+      const srcAge = srcUnverifiedDate ? null : diffIsoDays(String(s.checked_at), nowDate);
+      const srcExpired = srcUnverifiedDate || srcAge > cadence;
       if (srcExpired) isExpired = true;
 
       if (offline) {
@@ -354,18 +408,19 @@ async function main(argv) {
     json = opts.json;
     if (opts.help) {
       console.log(USAGE);
-      process.exit(EXITS.ok);
+      process.exitCode = EXITS.ok;
+      return;
     }
     const report = await checkFreshness(opts);
     const formatted = formatFreshnessReport(report, { json });
     if (json || report.ok) console.log(formatted);
     else console.error(formatted);
-    process.exit(report.exit_code);
+    process.exitCode = report.exit_code;
   } catch (err) {
     const output = formatError(err, { json });
     if (json) console.log(output);
     else console.error(output);
-    process.exit(err instanceof ResearchError ? err.exitCode : EXITS.fail);
+    process.exitCode = err instanceof ResearchError ? err.exitCode : EXITS.fail;
   }
 }
 

@@ -36,6 +36,8 @@ function makeRepo(skillSlug = 'qr-code', skillContent = null) {
       ].join('\n'),
   );
   const stateDir = path.join(root, '.state', skillSlug);
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(stateDir, 0o700);
   return { root, stateDir, skillDir };
 }
 
@@ -66,12 +68,13 @@ describe('tools/research/generate.mjs', () => {
         const body = JSON.parse(init.body);
         expect('startPublishedDate' in body).toBe(false);
         expect('endPublishedDate' in body).toBe(false);
+        expect(init.redirect).toBe('error');
         return new Response(
           JSON.stringify({
             requestId: 'req_01',
             results: [
               {
-                url: 'https://docs.browser-use.example.org/cloud-api',
+                url: 'https://docs.browser-use.com/cloud-api',
                 title: 'Browser Use Cloud API Docs',
                 highlights: ['Prefer plain HTTP fetch before invoking a cloud browser session.'],
               },
@@ -80,12 +83,22 @@ describe('tools/research/generate.mjs', () => {
                 title: 'RFC 9110 HTTP Semantics',
                 highlights: ['Safe idempotent methods support retries without duplicating side effects.'],
               },
+              {
+                url: 'https://random-blog.untrusted.dev/post',
+                title: 'Random Unverified Blog',
+                highlights: ['Should be dropped by positive provenance allowlist.'],
+              },
+              {
+                url: 'https://docs.github.com/en/security',
+                title: 'GitHub Docs',
+                highlights: ['Contact ' + ['security', 'vendor-real.io'].join('@') + ' for reports.'],
+              },
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       },
-      'https://docs.browser-use.example.org/cloud-api': (_url, init) =>
+      'https://docs.browser-use.com/cloud-api': (_url, init) =>
         init.method === 'HEAD'
           ? new Response(null, { status: 405 })
           : new Response('ok', { status: 200 }),
@@ -295,6 +308,11 @@ describe('tools/research/generate.mjs', () => {
     const handEdited = JSON.stringify({ schema_version: 2, id: 't01-ec-1', edges: ['EC-1'], custom: true }, null, 2) + '\n';
     fs.writeFileSync(t01Path, handEdited);
 
+    // Re-run with a brand-new empty stateDir (simulating another clone) and verify
+    // self-verifying generated_sha256 still recognizes t02 as tool-managed while preserving t01.
+    const freshStateDir = path.join(root, '.state-fresh', 'qr-code');
+    fs.mkdirSync(freshStateDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(freshStateDir, 0o700);
     const rerun = await generateResearch(
       {
         skill: 'qr-code',
@@ -303,7 +321,7 @@ describe('tools/research/generate.mjs', () => {
         withStubs: true,
         force: true,
         root,
-        stateDir,
+        stateDir: freshStateDir,
         now: FIXED_DATE,
         retryDelayMs: 0,
       },
@@ -314,6 +332,38 @@ describe('tools/research/generate.mjs', () => {
       { rel_path: 'skills/qr-code/evals/tasks/t02-ec-2.json', edge: 'EC-2', action: 'unchanged' },
     ]);
     expect(fs.readFileSync(t01Path, 'utf8')).toBe(handEdited);
+
+    // Removing EC-2 reports t02-ec-2.json as an orphaned managed stub.
+    fs.writeFileSync(
+      sourcesFile,
+      JSON.stringify({
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Code Standards Overview',
+            license_class: 'official_docs',
+          },
+        ],
+        edgeCases: [{ title: 'Credential URI block', summary: 'Refuse userinfo in URI payloads.' }],
+      }),
+    );
+    const orphanRun = await generateResearch(
+      {
+        skill: 'qr-code',
+        tier: 'full',
+        sourcesFile,
+        withStubs: true,
+        force: true,
+        root,
+        stateDir: freshStateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl },
+    );
+    expect(orphanRun.orphaned_stubs).toEqual([
+      { rel_path: 'skills/qr-code/evals/tasks/t02-ec-2.json', edges: ['EC-2'], action: 'orphaned' },
+    ]);
   });
 
   test('refuses secrets and sealed markers before Exa dispatch (0 outbound calls)', async () => {
@@ -488,7 +538,139 @@ describe('tools/research/generate.mjs', () => {
     expect(fs.existsSync(path.join(root, 'skills/qr-code/RESEARCH.md'))).toBe(false);
   });
 
-  test('CLI supports --links-only --offline, --dry-run, JSON output, and actionable error envelopes', () => {
+  test('rejects unrecognized Exa hosts, DNS-to-private SSRF, symlinked skill dirs, and credential URL echo', async () => {
+    const { root, stateDir } = makeRepo('browser-use');
+    const { fetchImpl: untrustedExa } = makeMockFetch({
+      'https://api.exa.ai/search': () =>
+        new Response(
+          JSON.stringify({
+            results: [{ url: 'https://random-personal-blog.example.dev/notes', title: 'Blog', highlights: ['hello'] }],
+          }),
+          { status: 200 },
+        ),
+    });
+
+    let exaLicErr = null;
+    try {
+      await generateResearch(
+        { skill: 'browser-use', tier: 'full', root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+        { env: { EXA_API_KEY: 'unused' }, fetchImpl: untrustedExa },
+      );
+    } catch (e) {
+      exaLicErr = e;
+    }
+    expect(exaLicErr).toBeInstanceOf(ResearchError);
+    expect(exaLicErr.code).toBe('GSKILLS_RESEARCH_LICENSE_REJECTED');
+
+    // DNS resolution to private IP must block before fetchImpl is called.
+    const { fetchImpl: neverCalledFetch, calls: dnsCalls } = makeMockFetch({
+      '*': () => new Response(null, { status: 200 }),
+    });
+    let dnsErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          linksOnly: true,
+          urls: ['https://rebind.example.org/docs'],
+          root,
+          stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        {
+          env: {},
+          fetchImpl: neverCalledFetch,
+          lookupImpl: async () => [{ address: ['169', '254', '169', '254'].join('.'), family: 4 }],
+        },
+      );
+    } catch (e) {
+      dnsErr = e;
+    }
+    expect(dnsErr).toBeInstanceOf(ResearchError);
+    expect(dnsErr.code).toBe('GSKILLS_RESEARCH_URL_UNVERIFIED');
+    expect(dnsCalls.length).toBe(0);
+
+    // Credential-bearing URL error must redact credentials in message and details.
+    let credErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          linksOnly: true,
+          urls: ['https://bob:topsecretpass@docs.example.com/private?sig=xyz'],
+          root,
+          stateDir,
+          now: FIXED_DATE,
+        },
+        { env: {}, fetchImpl: neverCalledFetch },
+      );
+    } catch (e) {
+      credErr = e;
+    }
+    expect(credErr).toBeInstanceOf(ResearchError);
+    expect(credErr.code).toBe('GSKILLS_RESEARCH_URL_INVALID');
+    expect(JSON.stringify(credErr.toEnvelope())).not.toContain('topsecretpass');
+    expect(JSON.stringify(credErr.toEnvelope())).not.toContain('sig=xyz');
+
+    // Symlinked skill directory must be refused.
+    const externalDir = path.join(root, 'outside-skill');
+    fs.mkdirSync(externalDir, { recursive: true });
+    fs.writeFileSync(path.join(externalDir, 'SKILL.md'), '---\nname: linked\ndescription: test\n---\n');
+    fs.symlinkSync(externalDir, path.join(root, 'skills/linked'));
+    let symDirErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'linked',
+          linksOnly: true,
+          offline: true,
+          urls: ['https://www.qrcode.com/en/about/standards.html'],
+          root,
+          stateDir: path.join(root, '.state-linked'),
+          now: FIXED_DATE,
+        },
+        { env: {}, fetchImpl: neverCalledFetch },
+      );
+    } catch (e) {
+      symDirErr = e;
+    }
+    expect(symDirErr).toBeInstanceOf(ResearchError);
+    expect(symDirErr.code).toBe('GSKILLS_RESEARCH_SCHEMA_INVALID');
+  });
+
+  test('detects concurrent file creation during network probe without overwriting', async () => {
+    const { root, stateDir } = makeRepo('qr-code');
+    const target = path.join(root, 'skills/qr-code/RESEARCH.md');
+    const fetchImpl = async () => {
+      // Simulate an editor creating RESEARCH.md while URL verification is in flight.
+      fs.writeFileSync(target, 'editor created this during network wait\n');
+      return new Response(null, { status: 200 });
+    };
+
+    let raceErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'qr-code',
+          linksOnly: true,
+          urls: ['https://www.qrcode.com/en/about/standards.html'],
+          root,
+          stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl },
+      );
+    } catch (e) {
+      raceErr = e;
+    }
+    expect(raceErr).toBeInstanceOf(ResearchError);
+    expect(raceErr.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
+    expect(fs.readFileSync(target, 'utf8')).toBe('editor created this during network wait\n');
+  });
+
+  test('CLI supports --links-only --offline (records checked_at: unverified), --dry-run, JSON output, and actionable error envelopes', () => {
     const { root, stateDir } = makeRepo('qr-code');
     const dry = spawnSync(
       process.execPath,
@@ -528,6 +710,9 @@ describe('tools/research/generate.mjs', () => {
       { encoding: 'utf8' },
     );
     expect(writeRes.status).toBe(0);
+    const offlineWritten = fs.readFileSync(path.join(root, 'skills/qr-code/RESEARCH.md'), 'utf8');
+    expect(offlineWritten).toContain('checked_at: "unverified"');
+    expect(offlineWritten).toContain('unverified offline');
 
     // Second run without --force must fail with GSKILLS_RESEARCH_EXISTS and fix line on stderr.
     const dupRes = spawnSync(

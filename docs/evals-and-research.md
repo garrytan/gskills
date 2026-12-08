@@ -7,7 +7,7 @@ Start with two zero-key commands on a real skill such as [qr-code](../skills/qr-
 ./runner/bin/gskills-eval check --skill qr-code
 ```
 
-> **Rollout note:** `tools/research/generate.mjs` and `tools/research/check-freshness.mjs` are live in this repository today. The `gskills-eval init` and `gskills-eval check` commands ship alongside the co-located eval plumbing and runner updates.
+> **Rollout note:** `tools/research/generate.mjs` and `tools/research/check-freshness.mjs` are live in this repository today. The `gskills-eval init` / `gskills-eval check` commands and the installer/manifest `evals/` exclusion boundary ship alongside the co-located eval plumbing and runner updates; do not commit `skills/<slug>/evals/` files until that exclusion lands.
 
 Try the research tooling right now with zero API keys:
 
@@ -35,7 +35,7 @@ skills/<slug>/
   routing-eval.jsonl           # Offline catalog routing queries
   scripts/                     # Runtime scripts (distributed)
   references/                  # Runtime references indexed by the skill resolver
-  evals/                       # Never installed on user machines; stripped at install & manifest boundaries
+  evals/                       # Co-located eval suite (install/manifest stripping ships with the eval plumbing PR)
     manifest.json              # Tier, research eligibility, flagship flag, task index
     precheck.mjs               # Dual-mode deterministic $0 grader (static <dir> | grade on stdin)
     tasks/                     # Public eval tasks referencing EC-1..EC-N via edges[]
@@ -120,7 +120,8 @@ Key flags:
 | `--skill <slug>` | Target skill directory under `skills/<slug>/` (required) |
 | `--tier <full\|pointer>` | Output format (`pointer` by default with `--links-only`, else `full`) |
 | `--links-only` | Zero-LLM baseline mode: makes zero Exa or model API calls |
-| `--offline` | Allowed only with `--links-only` / `--tier pointer`; skips live HTTP probes and records `url_verification: "skipped_offline"` |
+| `--offline` | Allowed only with `--links-only` / `--tier pointer`; skips live HTTP probes and writes `checked_at: "unverified"` unless pre-verified in `--sources-file` |
+| `--allow-host <domain>` | Repeatable trusted official-docs domain for live Exa source discovery (unknown Exa hosts are dropped rather than auto-approved) |
 | `--url "<title>\|<url>"` | Repeatable curated source URL (`--url <url>` also works) |
 | `--license-class <class>` | Positive allowlist class for `--url` entries (default `official_docs`) |
 | `--spdx <id>` | Optional permissive SPDX identifier for `--url` entries |
@@ -128,13 +129,13 @@ Key flags:
 | `--cadence <90\|180>` | Refresh interval in days (default `90` for full, `180` for pointer) |
 | `--scope <text>` | Override one-line `research_scope` |
 | `--query <text>` | Override Exa search query (full mode only) |
-| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs for `EC-1..EC-N`, preserving any hand-authored or hand-edited task files |
+| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs) |
 | `--dry-run` | Compute planned paths, line counts, byte sizes, and digests without writing |
 | `--force` | Allow replacing an existing `RESEARCH.md` |
 | `--recover` | Roll back unchanged generated paths from an interrupted staging journal without requiring `--force` |
 | `--accept-conflicts` | With `--recover`, clear the conflict journal while keeping externally modified files intact |
 | `--root <dir>` | Repository root (default current working directory) |
-| `--state-dir <dir>` | Directory for `.research-generate-journal.json`, rollback snapshots, and `stub-state.json` |
+| `--state-dir <dir>` | Persistent private (`0700`) directory for `.research-generate-journal.json`, per-skill lock, and rollback snapshots (defaults to `$XDG_STATE_HOME/gskills-research` or `~/.local/state/gskills-research`) |
 | `--json` | Machine-readable JSON output |
 
 #### Journaled multi-file recovery
@@ -187,6 +188,7 @@ Key flags:
 | `GSKILLS_RESEARCH_INVALID_TIER` | 2 | `cli` | Pass `--tier full` or `--tier pointer`. |
 | `GSKILLS_RESEARCH_INVALID_CADENCE` | 2 | `cli` | Pass `--cadence 90` or `--cadence 180`. |
 | `GSKILLS_RESEARCH_EXISTS` | 1 | `stage` | Inspect the existing `RESEARCH.md` and rerun with `--force` or preview with `--dry-run`. |
+| `GSKILLS_RESEARCH_LOCKED` | 1 | `journal` | Wait for the active generator run on this skill to finish, then rerun. |
 | `GSKILLS_RESEARCH_SECRET_REFUSED` | 1 | `hygiene` | Remove credentials, tokens, private contact info, private hosts, or sealed markers before running. |
 | `GSKILLS_RESEARCH_EXA_KEY_MISSING` | 1 | `exa` | Set `EXA_API_KEY` for live Exa mode, or pass `--links-only` / `--tier pointer` for keyless mode. |
 | `GSKILLS_RESEARCH_EXA_FAILED` | 1 | `exa` | Check network connectivity and Exa API status, or supply curated URLs via `--links-only`. |

@@ -4,8 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { ResearchError } from '../../tools/research/errors.mjs';
 import {
+  acquireSkillLock,
   commitJournaledFiles,
+  defaultStateDir,
   journalPathFor,
+  lockPathFor,
   recoverJournal,
 } from '../../tools/research/journal.mjs';
 
@@ -14,6 +17,8 @@ const tempDirs = [];
 function makeSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-journal-test-'));
   const stateDir = path.join(root, '.state');
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(stateDir, 0o700);
   tempDirs.push(root);
   return { root, stateDir };
 }
@@ -83,7 +88,7 @@ describe('journaled multi-file staging & crash recovery', () => {
     expect(fs.existsSync(f2)).toBe(false);
     expect(fs.existsSync(journalPathFor(stateDir))).toBe(true);
 
-    const rec = recoverJournal(stateDir, { skill: 'demo' });
+    const rec = recoverJournal(stateDir, { root, skill: 'demo' });
     expect(rec.recovered).toBe(true);
     expect(rec.conflicts).toEqual([]);
     expect(rec.rolled_back).toEqual([{ rel_path: 'skills/demo/RESEARCH.md', action: 'removed_generated' }]);
@@ -126,7 +131,7 @@ describe('journaled multi-file staging & crash recovery', () => {
     expect(fs.readFileSync(f1, 'utf8')).toBe('updated v2 research\n');
     expect(fs.readFileSync(f2, 'utf8')).toBe('{"version":1}\n');
 
-    const rec = recoverJournal(stateDir, { skill: 'demo' });
+    const rec = recoverJournal(stateDir, { root, skill: 'demo' });
     expect(rec.recovered).toBe(true);
     expect(rec.rolled_back).toEqual([{ rel_path: 'skills/demo/RESEARCH.md', action: 'restored_prior' }]);
     expect(fs.readFileSync(f1, 'utf8')).toBe('prior v1 research\n');
@@ -166,7 +171,7 @@ describe('journaled multi-file staging & crash recovery', () => {
 
     let conflictErr = null;
     try {
-      recoverJournal(stateDir, { skill: 'demo' });
+      recoverJournal(stateDir, { root, skill: 'demo' });
     } catch (e) {
       conflictErr = e;
     }
@@ -186,7 +191,7 @@ describe('journaled multi-file staging & crash recovery', () => {
     expect(fs.existsSync(journalPathFor(stateDir))).toBe(true);
 
     // Explicit --accept-conflicts clears journal while keeping human edits.
-    const accepted = recoverJournal(stateDir, { skill: 'demo', acceptConflicts: true });
+    const accepted = recoverJournal(stateDir, { root, skill: 'demo', acceptConflicts: true });
     expect(accepted.accepted_conflicts).toBe(true);
     expect(fs.readFileSync(f1, 'utf8')).toBe('human edited research notes\n');
     expect(fs.existsSync(journalPathFor(stateDir))).toBe(false);
@@ -224,5 +229,110 @@ describe('journaled multi-file staging & crash recovery', () => {
     expect(err.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
     expect(fs.existsSync(f1)).toBe(false);
     expect(fs.readFileSync(f2, 'utf8')).toBe('{"hand":"created concurrently"}\n');
+  });
+
+  test('refuses cross-root, cross-skill, or path-escaping planted journals without deleting victim files', () => {
+    const { root, stateDir } = makeSandbox();
+    const victim = path.join(root, 'README.md');
+    fs.writeFileSync(victim, 'important file\n');
+    const crypto = require('node:crypto');
+    const victimSha = crypto.createHash('sha256').update('important file\n').digest('hex');
+
+    // Plant a malicious journal pointing outside skills/demo/
+    fs.writeFileSync(
+      journalPathFor(stateDir),
+      JSON.stringify({
+        schema_version: 1,
+        run_id: '20261208T000000Z-deadbeef',
+        skill: 'demo',
+        root,
+        status: 'applying',
+        entries: [
+          {
+            rel_path: 'README.md',
+            abs_path: victim,
+            temp_path: victim + '.tmp',
+            backup_path: null,
+            existed_before: false,
+            prior_sha256: null,
+            intended_sha256: victimSha,
+            state: 'applied',
+          },
+        ],
+      }),
+    );
+
+    let err = null;
+    try {
+      recoverJournal(stateDir, { root, skill: 'demo' });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ResearchError);
+    expect(err.code).toBe('GSKILLS_RESEARCH_JOURNAL_IO');
+    expect(fs.existsSync(victim)).toBe(true);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('important file\n');
+
+    // Cross-root refusal
+    let crossErr = null;
+    try {
+      recoverJournal(stateDir, { root: path.join(root, 'other-checkout'), skill: 'demo' });
+    } catch (e) {
+      crossErr = e;
+    }
+    expect(crossErr).toBeInstanceOf(ResearchError);
+    expect(crossErr.code).toBe('GSKILLS_RESEARCH_JOURNAL_IO');
+  });
+
+  test('serializes concurrent runs with exclusive per-skill lock and cleans stale dead-PID locks', () => {
+    const { root, stateDir } = makeSandbox();
+    expect(defaultStateDir(root, 'demo').startsWith(os.tmpdir())).toBe(false);
+
+    const release = acquireSkillLock(stateDir, { skill: 'demo' });
+    let lockErr = null;
+    try {
+      acquireSkillLock(stateDir, { skill: 'demo' });
+    } catch (e) {
+      lockErr = e;
+    }
+    expect(lockErr).toBeInstanceOf(ResearchError);
+    expect(lockErr.code).toBe('GSKILLS_RESEARCH_LOCKED');
+    release();
+
+    // Plant a stale lock with a non-existent PID and confirm automatic takeover.
+    fs.writeFileSync(lockPathFor(stateDir), JSON.stringify({ pid: 99999999, skill: 'demo' }) + '\n');
+    const release2 = acquireSkillLock(stateDir, { skill: 'demo' });
+    expect(fs.existsSync(lockPathFor(stateDir))).toBe(true);
+    release2();
+    expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
+  });
+
+  test('refuses to overwrite file created before commit when expected_prior_sha256 is null', () => {
+    const { root, stateDir } = makeSandbox();
+    const f1 = path.join(root, 'skills/demo/RESEARCH.md');
+    fs.mkdirSync(path.dirname(f1), { recursive: true });
+    fs.writeFileSync(f1, 'created by editor during probe\n');
+
+    let err = null;
+    try {
+      commitJournaledFiles({
+        root,
+        skill: 'demo',
+        stateDir,
+        files: [
+          {
+            rel_path: 'skills/demo/RESEARCH.md',
+            abs_path: f1,
+            content: 'generated\n',
+            expected_prior_sha256: null,
+          },
+        ],
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ResearchError);
+    expect(err.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
+    expect(fs.readFileSync(f1, 'utf8')).toBe('created by editor during probe\n');
   });
 });

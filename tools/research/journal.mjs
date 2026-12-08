@@ -3,8 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ResearchError } from './errors.mjs';
+import { assertNoSymlinkAncestors } from './hygiene.mjs';
 
 export const JOURNAL_FILENAME = '.research-generate-journal.json';
+export const LOCK_FILENAME = '.research-generate.lock';
+const RUN_ID_RE = /^[A-Za-z0-9_-]{8,80}$/;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 export function sha256Buffer(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
@@ -16,12 +20,135 @@ export function sha256File(filePath) {
 }
 
 export function defaultStateDir(root, skill) {
-  const repoHash = crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12);
-  return path.join(os.tmpdir(), 'gskills-research-state', repoHash, skill);
+  const repoHash = crypto.createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 16);
+  const xdg = process.env.XDG_STATE_HOME && path.isAbsolute(process.env.XDG_STATE_HOME)
+    ? process.env.XDG_STATE_HOME
+    : path.join(os.homedir(), '.local', 'state');
+  return path.join(xdg, 'gskills-research', repoHash, skill);
 }
 
 export function journalPathFor(stateDir) {
   return path.join(stateDir, JOURNAL_FILENAME);
+}
+
+export function lockPathFor(stateDir) {
+  return path.join(stateDir, LOCK_FILENAME);
+}
+
+export function ensureSecureStateDir(stateDir, { skill = null } = {}) {
+  const abs = path.resolve(stateDir);
+  if (fs.existsSync(abs)) {
+    const st = fs.lstatSync(abs);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `State directory must be a real directory, not a symlink or file: ${abs}`,
+        { skill },
+      );
+    }
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Refusing state directory owned by another user: ${abs}`,
+        { skill },
+      );
+    }
+    if ((st.mode & 0o022) !== 0) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Refusing group- or world-writable state directory: ${abs}`,
+        { skill },
+      );
+    }
+    return abs;
+  }
+  fs.mkdirSync(abs, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(abs, 0o700);
+  } catch {
+    // Ignore on platforms without POSIX chmod
+  }
+  return abs;
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+export function acquireSkillLock(stateDir, { skill = null } = {}) {
+  ensureSecureStateDir(stateDir, { skill });
+  const lp = lockPathFor(stateDir);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lp, 'wx', 0o600);
+      try {
+        fs.writeFileSync(
+          fd,
+          JSON.stringify({ pid: process.pid, skill, acquired_at: new Date().toISOString() }) + '\n',
+        );
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      return () => {
+        try {
+          const cur = JSON.parse(fs.readFileSync(lp, 'utf8'));
+          if (cur?.pid === process.pid) fs.unlinkSync(lp);
+        } catch {
+          // Best-effort unlock
+        }
+      };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') {
+        throw new ResearchError(
+          'GSKILLS_RESEARCH_JOURNAL_IO',
+          `Unable to acquire per-skill lock at ${lp}: ${err.message}`,
+          { skill, cause: err },
+        );
+      }
+      let holder = null;
+      try {
+        holder = JSON.parse(fs.readFileSync(lp, 'utf8'));
+      } catch {
+        holder = null;
+      }
+      if (holder && isPidAlive(holder.pid)) {
+        throw new ResearchError(
+          'GSKILLS_RESEARCH_LOCKED',
+          `Skill "${skill || 'unknown'}" is locked by active process pid=${holder.pid}.`,
+          { skill, details: { lock_path: lp, pid: holder.pid, acquired_at: holder.acquired_at ?? null } },
+        );
+      }
+      // Lock holder PID is gone; remove stale lock and retry once.
+      try {
+        fs.unlinkSync(lp);
+      } catch {
+        // Retry loop handles race cleanly
+      }
+    }
+  }
+
+  throw new ResearchError(
+    'GSKILLS_RESEARCH_LOCKED',
+    `Unable to acquire exclusive lock for skill "${skill || 'unknown'}" due to concurrent contention.`,
+    { skill, details: { lock_path: lp } },
+  );
+}
+
+export async function withSkillLock(stateDir, opts, fn) {
+  const release = acquireSkillLock(stateDir, opts);
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
 }
 
 function writeFileDurable(filePath, data, mode = 0o600) {
@@ -38,7 +165,7 @@ function writeFileDurable(filePath, data, mode = 0o600) {
 function writeJsonAtomic(filePath, obj) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  writeFileDurable(tmp, JSON.stringify(obj, null, 2) + '\n');
+  writeFileDurable(tmp, JSON.stringify(obj, null, 2) + '\n', 0o600);
   fs.renameSync(tmp, filePath);
 }
 
@@ -46,6 +173,8 @@ export function readJournal(stateDir) {
   const jp = journalPathFor(stateDir);
   if (!fs.existsSync(jp)) return null;
   try {
+    const st = fs.lstatSync(jp);
+    if (!st.isFile()) throw new Error('journal is not a regular file');
     const parsed = JSON.parse(fs.readFileSync(jp, 'utf8'));
     if (!parsed || parsed.schema_version !== 1 || !Array.isArray(parsed.entries)) {
       throw new Error('unexpected journal schema');
@@ -60,19 +189,120 @@ export function readJournal(stateDir) {
   }
 }
 
-function cleanupTemp(tempPath) {
-  if (tempPath && fs.existsSync(tempPath)) {
-    try {
-      fs.unlinkSync(tempPath);
-    } catch {
-      // Best-effort cleanup of temp file
+function isInsideDir(parentDir, candidatePath) {
+  const parent = path.resolve(parentDir);
+  const child = path.resolve(candidatePath);
+  const rel = path.relative(parent, child);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function validateAndBindJournal(journal, { root, skill, stateDir }) {
+  const expectedRoot = path.resolve(root);
+  const expectedStateDir = path.resolve(stateDir);
+
+  if (!SLUG_RE.test(String(skill ?? ''))) {
+    throw new ResearchError('GSKILLS_RESEARCH_JOURNAL_IO', 'Recovery requires a valid skill slug.', { skill });
+  }
+  if (!RUN_ID_RE.test(String(journal.run_id ?? ''))) {
+    throw new ResearchError('GSKILLS_RESEARCH_JOURNAL_IO', 'Journal contains an invalid run_id.', { skill });
+  }
+  if (journal.skill !== skill) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_JOURNAL_IO',
+      `Journal belongs to skill "${journal.skill}", not "${skill}".`,
+      { skill },
+    );
+  }
+  if (path.resolve(String(journal.root ?? '')) !== expectedRoot) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_JOURNAL_IO',
+      `Journal belongs to a different repository root and cannot be applied here.`,
+      { skill },
+    );
+  }
+
+  const skillDir = path.resolve(expectedRoot, 'skills', skill);
+  const runBackupDir = path.resolve(expectedStateDir, 'backups', journal.run_id);
+  const validatedEntries = [];
+
+  for (const entry of journal.entries) {
+    const rel = String(entry?.rel_path ?? '');
+    if (!rel.startsWith(`skills/${skill}/`) || rel.includes('..') || path.isAbsolute(rel)) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Journal entry path "${rel}" escapes skills/${skill}/.`,
+        { skill },
+      );
     }
+    const derivedAbs = path.resolve(expectedRoot, rel);
+    if (!isInsideDir(skillDir, derivedAbs)) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Journal entry resolved outside skills/${skill}/.`,
+        { skill },
+      );
+    }
+    if (entry.abs_path && path.resolve(entry.abs_path) !== derivedAbs) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Journal entry abs_path does not match rel_path "${rel}".`,
+        { skill },
+      );
+    }
+    assertNoSymlinkAncestors(expectedRoot, derivedAbs, { skill });
+
+    const expectedTemp = path.join(path.dirname(derivedAbs), `.${path.basename(derivedAbs)}.${journal.run_id}.tmp`);
+    if (entry.temp_path && path.resolve(entry.temp_path) !== path.resolve(expectedTemp)) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Journal entry temp_path is outside expected target directory for "${rel}".`,
+        { skill },
+      );
+    }
+
+    let safeBackup = null;
+    if (entry.backup_path) {
+      const resolvedBackup = path.resolve(entry.backup_path);
+      if (!isInsideDir(runBackupDir, resolvedBackup)) {
+        throw new ResearchError(
+          'GSKILLS_RESEARCH_JOURNAL_IO',
+          `Journal entry backup_path escapes state directory backups for "${rel}".`,
+          { skill },
+        );
+      }
+      safeBackup = resolvedBackup;
+    }
+
+    validatedEntries.push({
+      ...entry,
+      rel_path: rel,
+      abs_path: derivedAbs,
+      temp_path: expectedTemp,
+      backup_path: safeBackup,
+    });
+  }
+
+  return {
+    journal: { ...journal, entries: validatedEntries },
+    runBackupDir,
+  };
+}
+
+function cleanupTemp(tempPath) {
+  if (!tempPath) return;
+  try {
+    const st = fs.lstatSync(tempPath);
+    if (st.isFile()) fs.unlinkSync(tempPath);
+  } catch {
+    // Best-effort cleanup of temp file
   }
 }
 
 function cleanupBackups(stateDir, runId) {
-  if (!runId) return;
-  const backupDir = path.join(stateDir, 'backups', runId);
+  if (!RUN_ID_RE.test(String(runId ?? ''))) return;
+  const backupsBase = path.resolve(stateDir, 'backups');
+  const backupDir = path.resolve(backupsBase, runId);
+  if (!isInsideDir(backupsBase, backupDir)) return;
   if (fs.existsSync(backupDir)) {
     try {
       fs.rmSync(backupDir, { recursive: true, force: true });
@@ -84,17 +314,29 @@ function cleanupBackups(stateDir, runId) {
 
 /**
  * Reconcile or roll back an unfinished staging journal without requiring --force.
- * Only paths whose current SHA-256 matches the journal's intended_sha256 (unchanged
- * generated output) are rolled back. Any path whose current SHA-256 matches neither
- * prior_sha256 nor intended_sha256 is left untouched and returned as a conflict for
- * human repair.
+ * Strictly binds recovery to { root, skill } and validates every entry's path containment
+ * before touching disk. Only unchanged generated paths (matching intended_sha256) are
+ * rolled back; externally modified files are preserved and reported as conflicts.
  */
-export function recoverJournal(stateDir, { skill = null, acceptConflicts = false } = {}) {
+export function recoverJournal(stateDir, { root, skill, acceptConflicts = false } = {}) {
   const jp = journalPathFor(stateDir);
-  const journal = readJournal(stateDir);
-  if (!journal) {
+  const rawJournal = readJournal(stateDir);
+  if (!rawJournal) {
     return { recovered: false, had_journal: false, rolled_back: [], preserved_prior: [], conflicts: [] };
   }
+  ensureSecureStateDir(stateDir, { skill });
+
+  const effectiveRoot = root ? path.resolve(root) : null;
+  if (!effectiveRoot || !skill) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_JOURNAL_IO',
+      'Journal recovery requires both root and skill to enforce path containment.',
+      { skill: skill ?? null },
+    );
+  }
+
+  const { journal } = validateAndBindJournal(rawJournal, { root: effectiveRoot, skill, stateDir });
+
   if (journal.status === 'committed' || journal.status === 'rolled_back') {
     for (const entry of journal.entries) cleanupTemp(entry.temp_path);
     cleanupBackups(stateDir, journal.run_id);
@@ -193,7 +435,7 @@ export function recoverJournal(stateDir, { skill = null, acceptConflicts = false
       'GSKILLS_RESEARCH_JOURNAL_CONFLICT',
       `Interrupted run recovery preserved ${conflicts.length} externally modified file(s) and rolled back ${rolledBack.length} unchanged generated path(s).`,
       {
-        skill: skill ?? journal.skill,
+        skill,
         details: {
           run_id: journal.run_id,
           journal_path: jp,
@@ -205,22 +447,6 @@ export function recoverJournal(stateDir, { skill = null, acceptConflicts = false
     );
   }
 
-  if (conflicts.length > 0 && acceptConflicts) {
-    journal.status = 'rolled_back';
-    writeJsonAtomic(jp, journal);
-    cleanupBackups(stateDir, journal.run_id);
-    try { fs.unlinkSync(jp); } catch {}
-    return {
-      recovered: true,
-      had_journal: true,
-      accepted_conflicts: true,
-      run_id: journal.run_id,
-      rolled_back: rolledBack,
-      preserved_prior: preservedPrior,
-      conflicts,
-    };
-  }
-
   journal.status = 'rolled_back';
   writeJsonAtomic(jp, journal);
   cleanupBackups(stateDir, journal.run_id);
@@ -229,38 +455,78 @@ export function recoverJournal(stateDir, { skill = null, acceptConflicts = false
   return {
     recovered: true,
     had_journal: true,
+    ...(conflicts.length > 0 ? { accepted_conflicts: true } : {}),
     run_id: journal.run_id,
     rolled_back: rolledBack,
     preserved_prior: preservedPrior,
-    conflicts: [],
+    conflicts,
   };
 }
 
 /**
  * Execute a journaled multi-file replacement.
- * Each planned file is { rel_path, abs_path, content }.
+ * Each planned file is { rel_path, abs_path, content, expected_prior_sha256? }.
  * Optional hooks ({ beforeRename, afterRename }) allow deterministic crash-injection tests.
  */
 export function commitJournaledFiles({ root, skill, stateDir, files, hooks = null }) {
+  const absRoot = path.resolve(root);
+  const skillDir = path.resolve(absRoot, 'skills', skill);
+  ensureSecureStateDir(stateDir, { skill });
+
   const jp = journalPathFor(stateDir);
   const runId = `${new Date().toISOString().replace(/[-:.]/g, '')}-${crypto.randomBytes(4).toString('hex')}`;
   const backupDir = path.join(stateDir, 'backups', runId);
 
   const entries = files.map((file, idx) => {
+    const absTarget = path.resolve(file.abs_path);
+    if (!file.rel_path.startsWith(`skills/${skill}/`) || !isInsideDir(skillDir, absTarget)) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_IO',
+        `Planned write "${file.rel_path}" escapes skills/${skill}/.`,
+        { skill },
+      );
+    }
+    assertNoSymlinkAncestors(absRoot, absTarget, { skill });
+
     const buf = Buffer.isBuffer(file.content) ? file.content : Buffer.from(String(file.content), 'utf8');
-    const existed = fs.existsSync(file.abs_path);
-    const priorBuf = existed ? fs.readFileSync(file.abs_path) : null;
+    const existed = fs.existsSync(absTarget);
+    const priorBuf = existed ? fs.readFileSync(absTarget) : null;
     const priorSha = priorBuf ? sha256Buffer(priorBuf) : null;
+
+    if (Object.hasOwn(file, 'expected_prior_sha256') && priorSha !== file.expected_prior_sha256) {
+      throw new ResearchError(
+        'GSKILLS_RESEARCH_JOURNAL_CONFLICT',
+        `Target file ${file.rel_path} changed on disk while preparing generation; refusing to overwrite.`,
+        {
+          skill,
+          details: {
+            conflicts: [
+              {
+                rel_path: file.rel_path,
+                abs_path: absTarget,
+                prior_sha256: file.expected_prior_sha256,
+                intended_sha256: sha256Buffer(buf),
+                actual_sha256: priorSha,
+                reason: file.expected_prior_sha256 === null
+                  ? 'file was created externally before commit'
+                  : 'file was modified externally before commit',
+              },
+            ],
+          },
+        },
+      );
+    }
+
     let backupPath = null;
     if (existed) {
       backupPath = path.join(backupDir, `${idx}.bak`);
-      writeFileDurable(backupPath, priorBuf);
+      writeFileDurable(backupPath, priorBuf, 0o600);
     }
-    const base = path.basename(file.abs_path);
-    const tempPath = path.join(path.dirname(file.abs_path), `.${base}.${runId}.tmp`);
+    const base = path.basename(absTarget);
+    const tempPath = path.join(path.dirname(absTarget), `.${base}.${runId}.tmp`);
     return {
       rel_path: file.rel_path,
-      abs_path: file.abs_path,
+      abs_path: absTarget,
       temp_path: tempPath,
       backup_path: backupPath,
       existed_before: existed,
@@ -279,7 +545,7 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
     schema_version: 1,
     run_id: runId,
     skill,
-    root: path.resolve(root),
+    root: absRoot,
     status: 'prepared',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -290,6 +556,7 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
 
   try {
     for (const entry of entries) {
+      assertNoSymlinkAncestors(absRoot, entry.abs_path, { skill });
       writeFileDurable(entry.temp_path, entry._buf, 0o644);
       entry.state = 'staged';
     }
@@ -300,6 +567,7 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
 
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
+      assertNoSymlinkAncestors(absRoot, entry.abs_path, { skill });
       const liveSha = sha256File(entry.abs_path);
       if (liveSha !== entry.prior_sha256) {
         throw new ResearchError(
@@ -348,14 +616,11 @@ export function commitJournaledFiles({ root, skill, stateDir, files, hooks = nul
       })),
     };
   } catch (err) {
-    // If hooks simulated an abrupt crash (simulatedCrash: true), leave journal intact
-    // on disk exactly as an OS kill/power loss would, so recovery can be tested.
     if (err?.simulatedCrash) {
       throw err;
     }
-    // Otherwise attempt immediate clean rollback of unchanged generated paths.
     try {
-      recoverJournal(stateDir, { skill });
+      recoverJournal(stateDir, { root: absRoot, skill });
     } catch (recErr) {
       if (recErr instanceof ResearchError && recErr.code === 'GSKILLS_RESEARCH_JOURNAL_CONFLICT') {
         throw recErr;
