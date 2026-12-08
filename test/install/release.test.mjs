@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dirSource } from '../../lib/install/manifest.mjs';
 import { doctor } from '../../lib/install/receipt.mjs';
-import { fetchRelease, INSTALLER_PARTS, releaseOrigin } from '../../lib/install/release.mjs';
+import { checkUpdates, compareAncestry, DEFAULT_ORIGIN, fetchBranch, fetchRelease, fetchVerifiedTree, INSTALLER_PARTS, isLocalOrigin, localOriginPath, releaseOrigin, resolveEffectiveOrigin } from '../../lib/install/release.mjs';
 import { gskillsPaths, hashTree, notJunk } from '../../lib/install/util.mjs';
 import { bun, commitAll, configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
 
@@ -420,5 +420,149 @@ describe('the installer that runs brings everything it imports', () => {
     expect(fs.existsSync(path.join(paths.app, 'lib', 'core', 'chunk-CZUNNXUR.js'))).toBe(false);
     expect(fs.existsSync(path.join(paths.lib, 'core', 'chunk-CZUNNXUR.js'))).toBe(false);
     expect(fs.existsSync(path.join(paths.lib, 'only-in-old-release.mjs'))).toBe(true);
+  });
+});
+
+describe('origin precedence, verified tree equality, fetchBranch, and bounded ancestry', () => {
+  test('isLocalOrigin and localOriginPath classify filesystem paths and file:// URLs uniformly', () => {
+    expect(isLocalOrigin('/tmp/foo-repo')).toBe(true);
+    expect(isLocalOrigin('file:///tmp/foo-repo')).toBe(true);
+    expect(isLocalOrigin('file://localhost/tmp/foo-repo')).toBe(true);
+    expect(isLocalOrigin('https://github.com/garrytan/gskills.git')).toBe(false);
+    expect(isLocalOrigin('git@example.com:owner/gskills.git')).toBe(false);
+    expect(localOriginPath('file:///tmp/foo%20bar')).toBe('/tmp/foo bar');
+    expect(localOriginPath('/tmp/foo-repo')).toBe('/tmp/foo-repo');
+    expect(localOriginPath('https://github.com/garrytan/gskills.git')).toBe(null);
+  });
+
+  test('resolveEffectiveOrigin obeys 5-level precedence and reports missing local origins', () => {
+    const root = testDir('origin-precedence');
+    const missing = path.join(root, 'gone-repo');
+    const present = path.join(root, 'present-repo');
+    fs.mkdirSync(present, { recursive: true });
+    const receipt = { source: { kind: 'release', origin: missing } };
+    const syncConfig = { origin: present };
+
+    expect(resolveEffectiveOrigin({ cliOrigin: 'https://example.invalid/cli.git', env: { GSKILLS_ORIGIN: present }, syncConfig, receipt }))
+      .toMatchObject({ origin: 'https://example.invalid/cli.git', source: 'cli', local: false, exists: null });
+    expect(resolveEffectiveOrigin({ env: { GSKILLS_ORIGIN: 'file://' + missing }, syncConfig, receipt }))
+      .toMatchObject({ origin: 'file://' + missing, source: 'env', local: true, exists: false });
+    expect(resolveEffectiveOrigin({ env: {}, syncConfig, receipt }))
+      .toMatchObject({ origin: present, source: 'sync_config', local: true, exists: true });
+    expect(resolveEffectiveOrigin({ env: {}, syncConfig: { origin: null }, receipt }))
+      .toMatchObject({ origin: missing, source: 'receipt', local: true, exists: false });
+    expect(resolveEffectiveOrigin({ env: {}, syncConfig: { origin: null }, receipt: { source: { kind: 'checkout', path: missing } } }))
+      .toMatchObject({ origin: DEFAULT_ORIGIN, source: 'default', local: false, exists: null });
+  });
+
+  test('checkUpdates diagnoses stale-local-origin with exact winning-source remediation and supports --channel main', () => {
+    const root = testDir('updates-stale-local');
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.gskills, { recursive: true });
+    fs.writeFileSync(paths.state, JSON.stringify({ skills: {} }));
+    const gone = path.join(root, 'deleted-origin');
+    fs.writeFileSync(paths.receipt, JSON.stringify({
+      schema_version: 1,
+      source: { kind: 'release', origin: gone, tag: 'v1.0.0', commit: 'a'.repeat(40) },
+    }));
+
+    const fromReceipt = checkUpdates(paths, env, { homeCmd: (sub) => 'gskills ' + sub });
+    expect(fromReceipt).toMatchObject({
+      status: 'stale',
+      reason: 'stale-local-origin',
+      origin: gone,
+      origin_source: 'receipt',
+      default_origin: DEFAULT_ORIGIN,
+    });
+    expect(fromReceipt.fix).toContain('origin reset');
+
+    const fromEnv = checkUpdates(paths, { ...env, GSKILLS_ORIGIN: 'file://' + gone }, { homeCmd: (sub) => 'gskills ' + sub });
+    expect(fromEnv).toMatchObject({ status: 'stale', reason: 'stale-local-origin', origin_source: 'env' });
+    expect(fromEnv.fix).toContain('unset GSKILLS_ORIGIN');
+
+    const pub = publish(root, 'v1.0.0', 'skills-v1');
+    git(pub.origin, 'update-ref', 'refs/heads/main', pub.commit);
+    fs.writeFileSync(paths.receipt, JSON.stringify({
+      schema_version: 1,
+      source: { kind: 'branch', origin: pub.origin, branch: 'main', commit: 'b'.repeat(40) },
+    }));
+    const onMain = checkUpdates(paths, env, { channel: 'main', homeCmd: (sub) => 'gskills ' + sub });
+    expect(onMain).toMatchObject({
+      status: 'newer',
+      channel: 'main',
+      origin: pub.origin,
+      target: { branch: 'main', commit: pub.commit },
+    });
+    expect(onMain.sync_command).toContain('--channel main');
+    expect(onMain.sync_command).toContain(pub.commit);
+  });
+
+  test('fetchVerifiedTree resolves stable -> manifest/vX.Y.Z, enforces exact bidirectional manifest file equality, and gates installer_min', () => {
+    const root = testDir('verified-tree');
+    const v1 = publish(root, 'v1.0.0', 'skills-v1');
+    git(v1.origin, 'tag', 'stable', 'v1.0.0^{}');
+
+    const ok = fetchVerifiedTree({ tag: 'stable', origin: v1.origin, expectCommit: v1.commit, env: process.env });
+    try {
+      expect(ok.tag).toBe('v1.0.0');
+      expect(ok.commit).toBe(v1.commit);
+      expect(ok.manifest.tag).toBe('v1.0.0');
+    } finally {
+      ok.cleanup();
+    }
+
+    // Tamper manifest: omit one tracked file so tree has an unmanifested extra file -> MUST refuse.
+    const rawManifest = JSON.parse(git(v1.origin, 'cat-file', 'blob', 'manifest/v1.0.0'));
+    const trimmed = { ...rawManifest, files: rawManifest.files.filter((f) => f.path !== 'levels.json') };
+    const badFile = path.join(root, 'bad-manifest.json');
+    fs.writeFileSync(badFile, JSON.stringify(trimmed, null, 2) + '\n');
+    const badBlob = git(v1.origin, 'hash-object', '-w', badFile);
+    git(v1.origin, 'tag', '-f', 'manifest/v1.0.0', badBlob);
+    expect(() => fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, env: process.env })).toThrow(/differs from the manifest|not listed in manifest/i);
+
+    // Future installer_min: rejected when allowIncompatible=false, allowed when allowIncompatible=true.
+    const future = { ...rawManifest, installer_min: 999 };
+    const futFile = path.join(root, 'future-manifest.json');
+    fs.writeFileSync(futFile, JSON.stringify(future, null, 2) + '\n');
+    const futBlob = git(v1.origin, 'hash-object', '-w', futFile);
+    git(v1.origin, 'tag', '-f', 'manifest/v1.0.0', futBlob);
+    expect(() => fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, allowIncompatible: false, env: process.env })).toThrow(/manifest format 999/i);
+    const allowed = fetchVerifiedTree({ tag: 'v1.0.0', origin: v1.origin, allowIncompatible: true, env: process.env });
+    try {
+      expect(allowed.manifest.installer_min).toBe(999);
+    } finally {
+      allowed.cleanup();
+    }
+  });
+
+  test('fetchBranch safely materializes main via writeTree and validates structure; compareAncestry detects ancestor/descendant/same', () => {
+    const root = testDir('fetch-branch-ancestry');
+    const bad = publish(root, 'v0.9.9', 'skills-v1');
+    expect(() => fetchBranch({ branch: 'main', origin: bad.origin, expectCommit: bad.commit, env: process.env })).toThrow(/missing required file sets\.json/i);
+
+    const withSets = (dir) => {
+      fs.writeFileSync(path.join(dir, 'sets.json'), JSON.stringify({ schema_version: 1, sets: { default: { description: 'Default skills.', skills: [] } } }, null, 2) + '\n');
+    };
+    const v1 = publish(root, 'v1.0.0', 'skills-v1', { edit: withSets });
+    git(v1.origin, 'tag', 'stable', 'v1.0.0^{}');
+    const v2 = publish(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, edit: withSets });
+    git(v1.origin, 'update-ref', 'refs/heads/main', v2.commit);
+
+    const fetched = fetchBranch({ branch: 'main', origin: v1.origin, expectCommit: v2.commit, env: process.env });
+    try {
+      expect(fetched.kind).toBe('branch');
+      expect(fetched.branch).toBe('main');
+      expect(fetched.commit).toBe(v2.commit);
+      expect(fs.existsSync(path.join(fetched.dir, 'gskills.json'))).toBe(true);
+      expect(fs.existsSync(path.join(fetched.dir, 'sets.json'))).toBe(true);
+      expect(fs.existsSync(path.join(fetched.dir, 'skills'))).toBe(true);
+    } finally {
+      fetched.cleanup();
+    }
+
+    expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v1.commit, env: process.env }).relation).toBe('same');
+    expect(compareAncestry({ origin: v1.origin, fromCommit: v1.commit, toCommit: v2.commit, env: process.env }).relation).toBe('ancestor');
+    expect(compareAncestry({ origin: v1.origin, fromCommit: v2.commit, toCommit: v1.commit, env: process.env }).relation).toBe('descendant');
   });
 });
