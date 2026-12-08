@@ -15,14 +15,36 @@ export function wrapPage(title, body, css) {
   return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>" + escHtml(title) + "</title>\n<style>\n" + css + "</style>\n</head>\n<body>\n" + body + "</body>\n</html>\n";
 }
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  "access_token", "refresh_token", "id_token", "auth_token", "session_token", "bearer_token", "api_token",
+  "token", "secret", "client_secret", "api_key", "apikey", "sig", "signature", "password", "passwd", "pwd",
+  "x_amz_signature", "x_amz_credential", "x_amz_security_token",
+  "x_goog_signature", "x_goog_credential", "x_goog_security_token",
+]);
+
+function carriesQuerySecret(tail) {
+  const idx = tail.search(/[?#]/);
+  if (idx < 0) return false;
+  for (const part of tail.slice(idx + 1).split(/[&?#]/)) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim().toLowerCase().replace(/-/g, "_");
+    const val = part.slice(eq + 1).trim();
+    if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
 export function hasLoginUrl(text) {
-  const s = String(text).replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, "").replace(/\bmailto:\S+/gi, "");
-  for (const m of s.matchAll(/(?:\b([a-z][a-z0-9+.-]*):)?\/\/([^\s/?#()<>"'\]]+)/gi)) {
+  const s = String(text).replace(/\bmailto:\S+/gi, "");
+  for (const m of s.matchAll(/(?:\b([a-z][a-z0-9+.-]*):)?\/\/([^\s/?#()<>"'\]]+)([^\s()<>"'\]]*)/gi)) {
     const at = m[2].lastIndexOf("@");
-    if (at <= 0) continue;
-    let user = m[2].slice(0, at);
-    try { user = decodeURIComponent(user); } catch {}
-    if (!/^(ssh|git|git\+ssh|sftp)$/i.test(m[1] || "") || !/^[\w.-]+$/.test(user)) return true;
+    if (at > 0) {
+      let user = m[2].slice(0, at);
+      try { user = decodeURIComponent(user); } catch {}
+      if (!/^(ssh|git|git\+ssh|sftp)$/i.test(m[1] || "") || !/^[\w.-]+$/.test(user)) return true;
+    }
+    if (m[3] && carriesQuerySecret(m[3])) return true;
   }
   return false;
 }

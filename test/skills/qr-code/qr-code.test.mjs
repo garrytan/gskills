@@ -185,5 +185,9 @@ describe("qr-code licence notice", () => {
     expect(() => parseArgs(["--wifi", "Guest", "--security", "none", "extra", "--png", "a.png"])).toThrow(/positional/);
     expect(parseArgs(["--level=H", "--png=out.png", "hello"])).toMatchObject({ level: "H", png: "out.png", data: "hello" });
     expect(parseArgs(["--stdin", "--png", "card.png"], { readStdin: () => "BEGIN:VCARD\nFN:Ada\nEND:VCARD\n" }).data).toContain("BEGIN:VCARD");
+    expect(() => parseArgs(["https://example.com/r?access_token=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?X-Amz-Signature=deadbeef"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r#token=abc123"])).toThrow(/secret token/);
+    expect(parseArgs(["https://example.com/r?page=1&sort=asc"]).data).toBe("https://example.com/r?page=1&sort=asc");
   });
 });

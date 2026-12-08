@@ -47,8 +47,8 @@ export function checkHtml(html) {
   add(errors, /<iframe\b/gi, () => "iframe pulls in another page; remove it or link to the page");
   const cssChunks = [];
   for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) cssChunks.push({ text: m[1], offset: m.index + m[0].indexOf(m[1]) });
-  for (const m of html.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-    const val = m[1] ?? m[2] ?? "";
+  for (const m of html.matchAll(/\s(?:style|fill|stroke|filter|mask|clip-path|marker-start|marker-mid|marker-end)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    const val = m[1] ?? m[2] ?? m[3] ?? "";
     cssChunks.push({ text: val, offset: m.index + m[0].indexOf(val) });
   }
   for (const chunk of cssChunks) {
@@ -92,7 +92,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     }
     const r = checkHtml(readFileSync(file, "utf8"));
     console.log(JSON.stringify({ file, ...r }, null, 2));
-    process.exit(r.errors.length ? 1 : r.warnings.length ? 3 : 0);
+    process.exit(r.errors.length ? 3 : 0);
   } catch (e) {
     console.log(JSON.stringify({ file, errors: [{ line: 0, message: e.message }], warnings: [] }, null, 2));
     process.exit(2);

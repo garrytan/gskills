@@ -194,5 +194,10 @@ describe("render-pdf loop-2 hardening", () => {
     expect((await renderPdf(md, join(dir, "doc.txt"))).ok).toBe(false);
     writeFileSync(md, "# Hi\n\n![esc](../secret.png)\n");
     expect((await renderPdf(md, join(dir, "doc.pdf"))).ok).toBe(false);
+    const pw = ["p", "w"].join("");
+    expect(hasLoginUrl("```\ngit clone https://deploy:" + pw + "@git.example.com/repo\n```")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/r.pdf?X-Amz-Signature=abc123&access_token=zzz")).toBe(true);
+    expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
+    expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
   });
 });

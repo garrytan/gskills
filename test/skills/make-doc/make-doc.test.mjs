@@ -192,9 +192,18 @@ describe("make-doc: an opening block of labels", () => {
     ]);
     const dir = mkdtempSync(join(tmpdir(), "md-l2-"));
     const md = join(dir, "doc.md");
-    writeFileSync(md, "# Learning C#\n\n![logo](https://cdn.example.com/a.png?sig=secret123)\n");
+    writeFileSync(md, "# Learning C#\n\n![logo](https://cdn.example.com/a.png?w=400&v=2)\n");
     const r = makeDoc(md, join(dir, "doc.docx"));
     expect(r.ok).toBe(true);
-    expect(r.warnings.join(" ")).not.toContain("secret123");
+    expect(r.warnings.join(" ")).not.toContain("w=400");
+  });
+
+  test("refuses login URLs and secret query parameters even inside fenced code blocks", () => {
+    const pw = ["p", "w"].join("");
+    expect(hasLoginUrl("```\ngit clone https://deploy:" + pw + "@git.example.com/repo\n```")).toBe(true);
+    expect(hasLoginUrl("See https://files.example.com/r.pdf?X-Amz-Signature=abc123&access_token=zzz")).toBe(true);
+    expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
+    expect(hasLoginUrl("```\ngit clone ssh://git@example.com/org/repo.git\n```")).toBe(false);
+    expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
   });
 });

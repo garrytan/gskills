@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOMAIN_RE, appendJsonl, findLeaks, packetText, readJsonl, rosterTerms, scrub, teamText, validateEligibility, validateEvent } from "../../../skills/hackathon-eval/scripts/common.mjs";
-import { checkRepoUrl, collect, demoEvidence, fetchRepo, repoHostCheck, runCommand, selectFiles, srtToTranscript, stage } from "../../../skills/hackathon-eval/scripts/evidence.mjs";
+import { checkRepoUrl, collect, confineMediaFile, demoEvidence, fetchRepo, repoHostCheck, runCommand, selectFiles, srtToTranscript, stage } from "../../../skills/hackathon-eval/scripts/evidence.mjs";
 import { adjudicatorFor, citeOk, humanRuling, judge, judgesFor, parseScores } from "../../../skills/hackathon-eval/scripts/judge.mjs";
 import { publish, rank, renderPages } from "../../../skills/hackathon-eval/scripts/rank.mjs";
 
@@ -656,5 +656,32 @@ describe("hackathon-eval: what reaches the evidence, the packets and the results
     publish(b2, resDir);
     expect(existsSync(join(resDir, "teams", "team-a.md"))).toBe(false);
     expect(JSON.parse(readFileSync(join(resDir, "leaderboard.json"), "utf8")).not_ranked_count).toBe(1);
+  });
+
+  test("local repo paths require --allow-local-repos and media files stay confined to --media-dir", () => {
+    const base = tmp("confinement");
+    const allowed = join(base, "allowed");
+    const insideRepo = join(allowed, "team-repo");
+    const outsideRepo = join(base, "outside-repo");
+    const mediaDir = join(base, "media");
+    mkdirSync(insideRepo, { recursive: true });
+    mkdirSync(outsideRepo, { recursive: true });
+    mkdirSync(mediaDir, { recursive: true });
+
+    expect(checkRepoUrl(insideRepo, { allowLocalRepos: false })).toMatch(/--allow-local-repos/);
+    expect(checkRepoUrl(outsideRepo, { allowLocalRepos: allowed })).toMatch(/escapes --allow-local-repos/);
+    expect(checkRepoUrl(insideRepo, { allowLocalRepos: allowed })).toBeNull();
+
+    const goodVideo = join(mediaDir, "demo.mp4");
+    const secretFile = join(base, "secret.mp4");
+    const escLink = join(mediaDir, "link.mp4");
+    writeFileSync(goodVideo, "ok");
+    writeFileSync(secretFile, "secret");
+    symlinkSync(secretFile, escLink);
+
+    expect(confineMediaFile("demo.mp4", mediaDir).error).toBeUndefined();
+    expect(confineMediaFile("../secret.mp4", mediaDir).error).toMatch(/escapes --media-dir/);
+    expect(confineMediaFile(secretFile, mediaDir).error).toMatch(/absolute paths are not allowed/);
+    expect(confineMediaFile("link.mp4", mediaDir).error).toMatch(/symlink escapes --media-dir/);
   });
 });

@@ -190,5 +190,14 @@ describe("make-html: an opening block of labels", () => {
     expect(errs).toContain("legacy background");
     expect(errs).toContain("external script");
     expect(errs).toContain("external network request");
+    const svgBad = wrapPage("T", '<svg><rect fill="url(https://evil.example/p.svg#g)" filter="url(https://evil.example/f.svg#x)"/></svg>', "@media print {}");
+    const svgErrs = checkHtml(svgBad).errors.map((e) => e.message).join("\n");
+    expect(svgErrs).toContain("https://evil.example/p.svg#g");
+    expect(svgErrs).toContain("https://evil.example/f.svg#x");
+    const pw = ["p", "w"].join("");
+    expect(hasLoginUrl("```\ngit clone https://deploy:" + pw + "@git.example.com/repo\n```")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/r.pdf?X-Amz-Signature=abc123&access_token=zzz")).toBe(true);
+    expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
+    expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
   });
 });
