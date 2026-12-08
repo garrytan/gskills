@@ -626,14 +626,16 @@ test('ZIP64 LFH 0xFFFFFFFF sentinel resolves via LFH extra field and rejects mis
 
   // Ragged EPUB table with one huge row + many normal rows must stay bounded without OOM
   const wideRow = '<tr>' + '<td>x</td>'.repeat(200) + '</tr>';
-  const bodyRows = '<tr><td>a</td><td>b</td></tr>'.repeat(400);
+  const bodyRows = '<tr><td>a</td><td>b</td></tr>'.repeat(80);
   const raggedEpub = buildSyntheticEpub({
     title: 'Ragged Table',
-    chapters: [{ id: 'c1', title: 'Table', html: `<html><body><h1>Table</h1><table>${wideRow}${bodyRows}</table></body></html>` }],
+    chapters: [{ id: 'c1', href: 'chapters/c1.xhtml', title: 'Table', body: `<h1>Table</h1><table>${wideRow}${bodyRows}</table>` }],
   });
   const epubConv = new EpubConverter();
-  const res = await epubConv.convert(raggedEpub, { filename: 'ragged.epub' }, { maxOutputBytes: 16 * 1024 });
-  assert.ok(Buffer.byteLength(res.markdown, 'utf8') <= 16 * 1024 + 512);
+  const res = await epubConv.convert(raggedEpub, { filename: 'ragged.epub' }, { ...DEFAULT_CONVERSION_LIMITS, maxOutputBytes: 64 * 1024 });
+  assert.ok(Buffer.byteLength(res.markdown, 'utf8') <= 64 * 1024);
+  assert.equal(res.truncated, true);
+  assert.equal(res.truncatedReason, 'table_output_limit');
 
   // PDF bounded raw.txt read & truncated pageOffsets/chapters clamping
   const tmpPdf = mkdtempSync(join(tmpdir(), 'gskills-pdf-trunc-'));

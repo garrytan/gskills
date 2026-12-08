@@ -316,18 +316,22 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(offSkipped.status, offSkipped.out).toBe(0);
     expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
 
-    // 4b. Upgrading from legacy standalone OpenClaw state (missing workspace_* ownership lists) updates managed lib/files cleanly without spurious GSKILLS_USAGE conflict
-    const legacyState = readJson(paths.state);
-    delete legacyState.harnesses.openclaw.workspace_skills;
-    delete legacyState.harnesses.openclaw.workspace_lib_files;
-    delete legacyState.harnesses.openclaw.workspace_config_files;
-    fs.writeFileSync(paths.state, JSON.stringify(legacyState, null, 2));
-    fs.appendFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), '\n// older revision\n');
-    const insLegacy = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
-    expect(insLegacy.status, insLegacy.out).toBe(0);
-    expect(fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8')).not.toContain('// older revision');
-    expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
-    expect(Array.isArray(readJson(paths.state).harnesses.openclaw.workspace_lib_files)).toBe(true);
+    // 4b. Missing workspace_* ownership lists (e.g., interrupted partial install) fail closed: never overwrite modified workspace files or existing user skills on resume/reinstall
+    const origState = fs.readFileSync(paths.state, 'utf8');
+    const origQueue = fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8');
+    const partialState = JSON.parse(origState);
+    delete partialState.harnesses.openclaw.workspace_skills;
+    delete partialState.harnesses.openclaw.workspace_lib_files;
+    delete partialState.harnesses.openclaw.workspace_config_files;
+    fs.writeFileSync(paths.state, JSON.stringify(partialState, null, 2));
+    fs.appendFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), '\n// local edit\n');
+    const insPartial = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    expect(insPartial.status).not.toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), 'utf8')).toContain('// local edit');
+    expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
+    // Restore clean state & file before rollback test
+    fs.writeFileSync(paths.state, origState);
+    fs.writeFileSync(path.join(ws, 'lib', 'books', 'queue.mjs'), origQueue);
 
     // 5. install.mjs --rollback succeeds on a clean standalone OpenClaw workspace install and preserves user files
     const ins3 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
@@ -383,10 +387,10 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(ins1.status, ins1.out).toBe(0);
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
 
-    // 2. Switching to ws2 MUST NOT inherit ws1's ownership list to clobber unmanaged ws2/lib/skill-cli.mjs
+    // 2. Switching to ws2 while ws1 still has managed files is refused cleanly (preserving ws1 and ws2)
     const insWs2 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws2, '--yes'], env);
     expect(insWs2.status).not.toBe(0);
-    expect(insWs2.out).toMatch(/Refusing to overwrite unmanaged file/);
+    expect(insWs2.out).toMatch(/already installed into standalone OpenClaw workspace/);
     expect(fs.readFileSync(path.join(ws2, 'lib', 'skill-cli.mjs'), 'utf8')).toBe('// custom unmanaged file in ws2\n');
 
     // 3. Disable a skill -> reinstall/upgrade -> re-enable preserves OpenClaw workspace ownership
@@ -421,11 +425,22 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(insSym.status).not.toBe(0);
     expect(insSym.out).toMatch(/symlink/i);
 
-    // 6. Uninstall removes managed workspace files without needing gateway openclaw binary and keeps unmanaged files
+    // 5b. skills off refuses deleting a sole surviving workspace copy when primary ~/.gskills/skills/<name> is missing
+    const savedActive = path.join(tmp, 'saved-active-qc');
+    fs.renameSync(path.join(paths.skills, 'quote-card'), savedActive);
+    const offMissingActive = gskills(['skills', 'off', 'quote-card', '--json'], env);
+    expect(offMissingActive.status).not.toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
+    fs.renameSync(savedActive, path.join(paths.skills, 'quote-card'));
+
+    // 6. Uninstall removes unmodified managed workspace files, keeps locally edited managed files, and keeps unmanaged files
+    const editedLibPath = path.join(ws1, 'lib', 'books', 'slug.mjs');
+    fs.appendFileSync(editedLibPath, '\n// operator customization\n');
     const unRes = gskills(['uninstall', '--yes'], env);
     expect(unRes.status, unRes.out).toBe(0);
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card'))).toBe(false);
     expect(fs.existsSync(path.join(ws1, 'lib', 'skill-cli.mjs'))).toBe(false);
+    expect(fs.readFileSync(editedLibPath, 'utf8')).toContain('// operator customization');
     expect(fs.readFileSync(path.join(ws1, 'lib', 'keep.mjs'), 'utf8')).toBe('export const keep = 1;\n');
   });
 });

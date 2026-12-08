@@ -149,7 +149,7 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     expect(badRes.ok).toBe(false);
     expect(badRes.errors.some((e) => e.includes('mutating: false'))).toBe(true);
 
-    // exportCandidateBrief fails closed when sourceChunks is empty
+    // exportCandidateBrief fails closed on empty sourceChunks AND on restricted/shared sourceAtoms
     const emptyEval = exportCandidateBrief({
       domainSlug: 'reliability-checklist',
       problemClasses: ['durable writes'],
@@ -158,6 +158,22 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     });
     expect(emptyEval.ok).toBe(false);
     expect(emptyEval.hygiene.checks.source_corpus_present.ok).toBe(false);
+
+    const restrictedBrief = exportCandidateBrief({
+      domainSlug: 'reliability-checklist',
+      problemClasses: ['durable writes'],
+      invariants: ['verify checksum before replay'],
+      sourceChunks: ['Unrelated English chapter text about bridges and rivers.'],
+      sourceAtoms: [{ slug: 'atoms/2025-01-01-r', visibility: 'restricted', sensitivity: 'private' }],
+    });
+    expect(restrictedBrief.ok).toBe(false);
+    expect(restrictedBrief.hygiene.checks.private_visibility_leak.ok).toBe(false);
+
+    // Unicode/Cyrillic verbatim copy overlap is detected (not stripped as non-ASCII)
+    const cyrillicSentence = 'Первый важный инженерный принцип требует полной проверки контрольной суммы перед каждой записью состояния на диск всегда';
+    const cyrillicOverlap = checkShingleOverlap(cyrillicSentence, [cyrillicSentence], { windowSize: 12, maxConsecutiveHits: 0 });
+    expect(cyrillicOverlap.ok).toBe(false);
+    expect(cyrillicOverlap.total_hits).toBeGreaterThan(0);
 
     // writeDistilledSkillDir sets 0600 on private skills and blocks tracked git worktrees
     const privDir = path.join(root, 'priv-skill');

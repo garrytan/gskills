@@ -404,14 +404,14 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(fs.readFileSync(sp.libraryFile, 'utf8')).toContain('Do not overwrite me.');
     fs.unlinkSync(sp.libraryFile);
 
-    // 3. Slug collision disambiguation (same basename with different extensions in same shelf)
-    fs.writeFileSync(path.join(booksRoot, 'inbox', 'guide.md'), '# Guide MD\n\nMarkdown version.\n');
-    fs.writeFileSync(path.join(booksRoot, 'inbox', 'guide.txt'), 'Guide TXT\n\nPlaintext version.\n');
-    const scanned = scanBooks(booksRoot);
-    const slugs = scanned.map((b) => b.shelf_slug);
-    expect(new Set(slugs).size).toBe(slugs.length);
-    expect(slugs.some((s) => s === 'inbox/guide-md')).toBe(true);
-    expect(slugs.some((s) => s === 'inbox/guide-txt')).toBe(true);
+    // 3. Colliding basenames in the same shelf fail closed instead of drifting identities across sibling files
+    const dupA = path.join(booksRoot, 'inbox', 'guide.md');
+    const dupB = path.join(booksRoot, 'inbox', 'guide.txt');
+    fs.writeFileSync(dupA, '# Guide MD\n\nMarkdown version.\n');
+    fs.writeFileSync(dupB, 'Guide TXT\n\nPlaintext version.\n');
+    expect(() => scanBooks(booksRoot)).toThrow(/normalize to the same shelf\/slug/);
+    fs.unlinkSync(dupB);
+    expect(scanBooks(booksRoot).some((b) => b.shelf_slug === 'inbox/guide')).toBe(true);
 
     // 4. Corrupt lock file fails closed instead of allowing takeover
     fs.mkdirSync(sp.stateDir, { recursive: true });

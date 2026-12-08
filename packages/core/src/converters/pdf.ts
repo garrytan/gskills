@@ -607,6 +607,16 @@ export async function extractPdfWithOcr(
               );
             }
             chmodSync(ocrTxtPath, 0o600);
+            const ocrTxtSize = statSync(ocrTxtPath).size;
+            if (ocrTxtSize > maxRawTxtBytes) {
+              throw new DocumentConversionError(
+                'document_limit_exceeded',
+                `Post-OCR extracted text (${ocrTxtSize} bytes) exceeds extraction budget (${maxRawTxtBytes} bytes).`,
+                'Split the PDF into smaller volumes before OCR.',
+                'ocr_output_limit',
+                { detail: { ocr_bytes: ocrTxtSize, max_bytes: maxRawTxtBytes } },
+              );
+            }
             const ocrExtractedPages = splitFormFeedPages(readFileSync(ocrTxtPath, 'utf8'), pages.length);
             for (const p of uncachedFlagged) {
               const recovered = ocrExtractedPages[p - 1] ?? '';

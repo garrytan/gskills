@@ -532,9 +532,10 @@ export function xhtmlToMarkdown(
   xhtml: string,
   entryName: string,
   limits: ConversionBudgetLimits = DEFAULT_CONVERSION_LIMITS,
-): { markdown: string; heading?: string } {
+): { markdown: string; heading?: string; tableTruncated?: boolean } {
   const tokens = tokenizeBoundedXhtml(xhtml, entryName, limits);
   const out: string[] = [];
+  let tableTruncated = false;
   let skipDepth = 0;
   let preDepth = 0;
   let codeInline = false;
@@ -549,14 +550,24 @@ export function xhtmlToMarkdown(
   let inCell = false;
   let blockquoteDepth = 0;
 
-  const pushBreak = (double = true) => {
-    const joined = out.join('');
-    if (!joined) return;
-    if (double) {
-      if (!joined.endsWith('\n\n')) {
-        out.push(joined.endsWith('\n') ? '\n' : '\n\n');
+  const trailingNewlines = (): number => {
+    let count = 0;
+    for (let i = out.length - 1; i >= 0 && count < 2; i--) {
+      const s = out[i];
+      for (let j = s.length - 1; j >= 0 && count < 2; j--) {
+        if (s[j] === '\n') count++;
+        else return count;
       }
-    } else if (!joined.endsWith('\n')) {
+    }
+    return count;
+  };
+
+  const pushBreak = (double = true) => {
+    if (out.length === 0) return;
+    const nl = trailingNewlines();
+    if (double) {
+      if (nl < 2) out.push(nl === 1 ? '\n' : '\n\n');
+    } else if (nl < 1) {
       out.push('\n');
     }
   };
@@ -564,7 +575,9 @@ export function xhtmlToMarkdown(
   const emitTable = () => {
     if (!tableRows.length) return;
     const maxCols = 128;
-    const cols = Math.min(maxCols, Math.max(...tableRows.map((r) => r.length)));
+    const rawMaxCols = Math.max(...tableRows.map((r) => r.length));
+    const cols = Math.min(maxCols, rawMaxCols);
+    if (rawMaxCols > maxCols) tableTruncated = true;
     if (cols === 0) {
       tableRows = [];
       return;
@@ -585,7 +598,10 @@ export function xhtmlToMarkdown(
     tableBytes += header.length + sep.length;
     for (let r = 1; r < tableRows.length; r++) {
       const line = padRow(tableRows[r]) + '\n';
-      if (tableBytes + line.length > maxTableBytes) break;
+      if (tableBytes + line.length > maxTableBytes) {
+        tableTruncated = true;
+        break;
+      }
       out.push(line);
       tableBytes += line.length;
     }
@@ -733,7 +749,7 @@ export function xhtmlToMarkdown(
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  return { markdown: md, heading: firstHeading };
+  return { markdown: md, heading: firstHeading, tableTruncated };
 }
 
 export class EpubConverter implements DocumentConverter {
@@ -828,8 +844,19 @@ export class EpubConverter implements DocumentConverter {
     for (let idx = 0; idx < opf.spinePaths.length; idx++) {
       const spinePath = opf.spinePaths[idx];
       const itemBuf = contentZip.entries.get(spinePath);
-      if (!itemBuf) continue;
-      const { markdown: rawMd, heading } = xhtmlToMarkdown(itemBuf.toString('utf8'), spinePath, limits);
+      if (!itemBuf) {
+        throw new DocumentConversionError(
+          'document_unreadable',
+          `EPUB spine references missing archive member: ${spinePath}`,
+          'Verify the EPUB archive is complete and uncorrupted.',
+          'epub_missing_spine_member',
+        );
+      }
+      const { markdown: rawMd, heading, tableTruncated: chTableTrunc } = xhtmlToMarkdown(itemBuf.toString('utf8'), spinePath, limits);
+      if (chTableTrunc) {
+        truncated = true;
+        truncatedReason = truncatedReason ?? 'table_output_limit';
+      }
       const safeMd = neutralizeExtractedMarkdownBody(rawMd);
       if (!safeMd) continue;
 
