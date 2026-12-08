@@ -75,7 +75,7 @@ describe("optional-set arm installation (build-home.sh + arms.ts)", () => {
       seed: "/seed",
     };
     const fakeBuild = (hasSkill: boolean): ArmBuild => ({
-      key: "abcd1234",
+      key: "0".repeat(8),
       loadout: baseLoadout,
       home: "/tmp/h",
       image: "gskills-eval-arm:abcd1234",

@@ -22,6 +22,7 @@ import {
   type EscalationCandidate,
 } from "../../runner/src/escalation.ts";
 import { readPlainOrZstd, toolResults } from "../../runner/src/record.ts";
+import { runnerArms } from "../../runner/src/rig.ts";
 
 const git = () => "0".repeat(40);
 
@@ -246,5 +247,36 @@ describe("7-lever cost-engineering runner primitives", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("runnerArms preserves optional-set loadout provenance and strips skill on bare arms", () => {
+    const build = {
+      key: "0".repeat(8),
+      loadout: {
+        schema_version: 1 as const,
+        arm: "full" as const,
+        host: "claude" as const,
+        gbrain: "v0.10.0",
+        gskills: "0".repeat(40),
+        sets: ["default", "documents"],
+        remove: [],
+        mask: [],
+        replace: null,
+        told: null,
+        level: 2,
+        seed: "/seed",
+      },
+      home: "/tmp/arm-home",
+      image: "gskills-eval-arm:00000000",
+      gbrain_version: "0.10.0",
+      gbrain_tree_sha256: "0".repeat(64),
+      home_tree_sha256: "1".repeat(64),
+      copies: [{ dir: ".claude/plugins/gskills/skills/qr-code", name: "qr-code" }],
+      skill: { dir: ".claude/plugins/gskills/skills/qr-code", name: "qr-code" },
+    };
+    const arms = runnerArms({ before: build, none: build }, [{ name: "before", kind: "overlay" }, { name: "none", kind: "bare" }]);
+    expect(arms.before!.skill).toEqual(build.skill);
+    expect(arms.none!.skill).toBeNull();
+    expect(arms.before!.provenance.loadout.sets).toEqual(["default", "documents"]);
   });
 });

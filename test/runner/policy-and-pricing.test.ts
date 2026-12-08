@@ -150,11 +150,7 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     const emptyExit = await main(["check-keys", "--tier", "1"], {});
     expect(emptyExit).toBe(2);
 
-    const syntheticEnv = {
-      ANTHROPIC_API_KEY: "test-placeholder-a",
-      OPENAI_API_KEY: "test-placeholder-o",
-      OPENROUTER_API_KEY: "test-placeholder-r",
-    };
+    const syntheticEnv = Object.fromEntries(reqTier1.map((name) => [name, "present"]));
     const okExit = await main(["check-keys", "--tier", "1"], syntheticEnv);
     expect(okExit).toBe(0);
   });
