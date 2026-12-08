@@ -8,6 +8,7 @@ import {
   editHermesConfigFile,
   hermesHookCommand,
   inspectHermesAllowlist,
+  isHermesApprovalMtimeFresh,
   inspectHermesConfig,
   inspectHermesConfigText,
   isGskillsHermesHookCommand,
@@ -176,6 +177,22 @@ test('hermes-yaml preserves GBrain turn-rule markers and detects managed overlay
   const rem = spliceHermesConfigText(twoText, { hooks: { action: 'remove', ownedTuples: [{ event: 'pre_llm_call', command: cmdA }] } }, { hermesHome: dir });
   assert.equal(rem.hooksRemoved.length, 1);
   assert.ok(rem.text.includes('/tmp/gskills-b/app/hooks/gskills-hook.mjs'));
+
+  // YAML merge key <<: *anchor under skills: is refused on add and preserved on remove
+  const mergeYaml = 'defaults: &d\n  external_dirs:\n    - /tmp/base\n  disabled: true\nskills:\n  <<: *d\n';
+  assert.throws(
+    () => spliceHermesConfigText(mergeYaml, { externalDir: { action: 'add', dir: '/tmp/gskills-skills' } }, { hermesHome: dir }),
+    (err) => err?.code === 'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+  );
+  const mergeWithExt = 'defaults: &d\n  disabled: true\nskills:\n  <<: *d\n  external_dirs:\n    - /tmp/gskills-skills\n';
+  const mergeRem = spliceHermesConfigText(mergeWithExt, { externalDir: { action: 'remove', dir: '/tmp/gskills-skills' } }, { hermesHome: dir });
+  assert.ok(mergeRem.text.includes('<<: *d'), 'merge key <<: *d must survive uninstall: ' + mergeRem.text);
+  assert.ok(!mergeRem.text.includes('/tmp/gskills-skills'));
+
+  // Arbitrary env vars like LD_PRELOAD before bun never count as gskills' own hook
+  const ldPreload = 'hooks:\n  pre_llm_call:\n    - command: "env LD_PRELOAD=/tmp/x.so GSKILLS_HOME=/tmp/g /usr/bin/bun /tmp/g/app/hooks/gskills-hook.mjs pre-llm-call --harness hermes"\n';
+  const ldInsp = inspectHermesConfigText(ldPreload, { hermesHome: dir });
+  assert.equal(ldInsp.hooks[0].isGskills, false);
 });
 
 test('hermes-allowlist performs locked RMW in Python flock, respects Hermes schema, and preserves user revocations', (t) => {
@@ -207,6 +224,20 @@ test('hermes-allowlist performs locked RMW in Python flock, respects Hermes sche
   assert.equal(doc1.approvals.length, 3);
   const preRec = doc1.approvals.find((a) => a.command === preCmd);
   assert.ok(preRec && typeof preRec.approved_at === 'string' && /(?:Z|\+00:00)$/.test(preRec.approved_at));
+  assert.equal(isHermesApprovalMtimeFresh(preRec), true, 'freshly approved hook mtime must validate');
+
+  // Python -I isolation: a hostile shlex.py in cwd or PYTHONPATH must never execute
+  const poisonDir = join(dir, 'poison');
+  mkdirSync(poisonDir, { recursive: true });
+  writeFileSync(join(poisonDir, 'shlex.py'), 'raise RuntimeError("CWD_POISON_EXECUTED")\n', 'utf8');
+  const prevCwd = process.cwd();
+  process.chdir(poisonDir);
+  try {
+    const isoRes = updateHermesAllowlist(alPath, { mode: 'approve', approvals: [{ event: 'pre_llm_call', command: preCmd }], dryRun: true }, { env: { ...process.env, PYTHONPATH: poisonDir } });
+    assert.equal(isoRes.alreadyPresent.length, 1);
+  } finally {
+    process.chdir(prevCwd);
+  }
 
   // Simulate user revoking post_tool_call from allowlist, then upgrading gskills
   doc1.approvals = doc1.approvals.filter((a) => a.command !== postCmd);

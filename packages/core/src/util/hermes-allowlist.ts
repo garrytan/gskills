@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export const HERMES_ALLOWLIST_MAX_BYTES = 1024 * 1024;
@@ -103,6 +104,64 @@ export function resolveHermesPython(hermesBin?: string | null, env: NodeJS.Proce
     } catch { /* fall through */ }
   }
   return findOnPath('python3', env) ?? findOnPath('python', env);
+}
+
+const SCRIPT_EXTS = ['.sh', '.bash', '.zsh', '.fish', '.py', '.pyw', '.rb', '.pl', '.lua', '.js', '.mjs', '.cjs', '.ts'];
+
+function splitShellWordsSimple(command: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === quote) { quote = null; continue; }
+      if (quote === '"' && ch === '\\' && i + 1 < command.length) { cur += command[++i]!; continue; }
+      cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '\\' && i + 1 < command.length) { cur += command[++i]!; continue; }
+    if (/\s/.test(ch)) {
+      if (cur) { out.push(cur); cur = ''; }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out.length ? out : [command];
+}
+
+function commandScriptPath(command: string): string {
+  const parts = splitShellWordsSimple(command);
+  for (const p of parts) {
+    const lo = p.toLowerCase();
+    if (SCRIPT_EXTS.some((ext) => lo.endsWith(ext))) return p;
+  }
+  for (const p of parts) {
+    if (p.includes('/') || p.startsWith('~')) return p;
+  }
+  return parts[0] ?? command;
+}
+
+/**
+ * Passively check whether a recorded approval's script_mtime_at_approval still matches disk.
+ * Returns true if fresh (or no recorded mtime / non-file command), false if the target script changed on disk.
+ */
+export function isHermesApprovalMtimeFresh(entry: HermesApprovalRecord | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!entry || !entry.script_mtime_at_approval) return true;
+  const recordedMs = Date.parse(String(entry.script_mtime_at_approval));
+  if (!Number.isFinite(recordedMs)) return false;
+  let p = commandScriptPath(entry.command);
+  if (!p) return true;
+  if (p.startsWith('~/')) p = join(env.HOME || homedir(), p.slice(2));
+  try {
+    const st = statSync(p);
+    // Python stores microsecond ISO timestamps while JS Date.parse rounds to milliseconds (allow 2ms tolerance)
+    return Math.abs(st.mtimeMs - recordedMs) <= 2;
+  } catch {
+    return false;
+  }
 }
 
 /** Read-only inspection of shell-hooks-allowlist.json. Does not invent or require a top-level version key. */
@@ -413,9 +472,9 @@ export function updateHermesAllowlist(
   const python = resolveHermesPython(opts.hermesBin, env);
   if (!python) {
     throw new HermesAllowlistError(
-      'GSKILLS_HERMES_LOCK_BUSY',
-      'Cannot acquire Hermes allowlist POSIX flock: python3 was not found on PATH.',
-      { allowlistPath },
+      'GSKILLS_HERMES_ALLOWLIST_REFUSED',
+      'Cannot update Hermes allowlist: python3 was not found beside hermes or on PATH. Install Python 3 or put Hermes venv on PATH.',
+      { allowlistPath, missingPython: true },
     );
   }
 
@@ -432,10 +491,13 @@ export function updateHermesAllowlist(
     dryRun: Boolean(ops.dryRun),
   });
 
-  const r = spawnSync(python, ['-c', PYTHON_FLOCK_RMW], {
+  const parentDir = dirname(allowlistPath);
+  const safeCwd = existsSync(parentDir) ? parentDir : undefined;
+  const r = spawnSync(python, ['-I', '-c', PYTHON_FLOCK_RMW], {
     input: payload,
     encoding: 'utf8',
     env,
+    ...(safeCwd ? { cwd: safeCwd } : {}),
     timeout: Math.max(10_000, timeoutMs + 5_000),
   });
 

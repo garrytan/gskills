@@ -461,7 +461,7 @@ function scanChildSections(lines: readonly string[], section: TopSection): {
     if (ind === 0) break;
     if (childIndent < 0) childIndent = ind;
     if (ind === childIndent) {
-      const kv = /^\s*([A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s*):(.*)$/.exec(line);
+      const kv = /^\s*(<<|[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s*):(.*)$/.exec(line);
       if (kv) {
         const key = unquoteKey(kv[1]!);
         if (children.has(key)) {
@@ -868,6 +868,13 @@ export function spliceHermesConfigText(
           throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', 'Hermes config.yaml "skills" key must be a YAML mapping.', { key: 'skills' });
         } else {
           const { children, childIndent } = scanChildSections(lines, skillsSec);
+          if (children.has('<<')) {
+            throw new HermesYamlError(
+              'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+              'Refusing to edit skills section containing a YAML merge key ("<<"); use --config-plan.',
+              { key: 'skills.<<' },
+            );
+          }
           const extChild = children.get('external_dirs');
           const pad = ' '.repeat(childIndent);
           const itemPad = ' '.repeat(childIndent + 2);
@@ -968,8 +975,8 @@ export function spliceHermesConfigText(
                 const finalScan = scanTopSections(lines).sections.get('skills');
                 if (finalScan && afterSkillKids.length <= 1) {
                   const { ordered: remKids } = scanChildSections(lines, finalScan);
-                  const hasComments = lines.slice(finalScan.startLine + 1, finalScan.contentEndLine).some((l) => l.trim().startsWith('#'));
-                  if (remKids.length === 0 && !hasComments) {
+                  const hasRemaining = lines.slice(finalScan.startLine + 1, finalScan.contentEndLine).some((l) => l.trim().length > 0);
+                  if (remKids.length === 0 && !hasRemaining) {
                     let rmStart = finalScan.startLine;
                     let rmEnd = finalScan.contentEndLine;
                     if (rmStart > 0 && lines[rmStart - 1]!.trim() === '' && rmEnd >= lines.length) rmStart--;
@@ -985,8 +992,8 @@ export function spliceHermesConfigText(
           const finalScan = scanTopSections(lines).sections.get('skills');
           if (finalScan) {
             const { ordered: remKids } = scanChildSections(lines, finalScan);
-            const hasComments = lines.slice(finalScan.startLine + 1, finalScan.contentEndLine).some((l) => l.trim().startsWith('#'));
-            if (remKids.length === 0 && !hasComments) {
+            const hasRemaining = lines.slice(finalScan.startLine + 1, finalScan.contentEndLine).some((l) => l.trim().length > 0);
+            if (remKids.length === 0 && !hasRemaining) {
               let rmStart = finalScan.startLine;
               const rmEnd = finalScan.contentEndLine;
               if (rmStart > 0 && lines[rmStart - 1]!.trim() === '' && rmEnd >= lines.length) rmStart--;
@@ -1065,6 +1072,13 @@ export function spliceHermesConfigText(
             throw new HermesYamlError('GSKILLS_HERMES_CONFIG_REFUSED', 'Hermes config.yaml "hooks" key must be a YAML mapping.', { key: 'hooks' });
           }
           const { children, childIndent } = scanChildSections(lines, hooksSec);
+          if (children.has('<<')) {
+            throw new HermesYamlError(
+              'GSKILLS_HERMES_CONFIG_UNSUPPORTED',
+              'Refusing to edit hooks section containing a YAML merge key ("<<"); use --config-plan.',
+              { key: 'hooks.<<' },
+            );
+          }
           const evChild = children.get(ev);
           const pad = ' '.repeat(childIndent);
           if (!evChild) {
@@ -1168,8 +1182,8 @@ export function spliceHermesConfigText(
       const finalHooks = scanTopSections(lines).sections.get('hooks');
       if (finalHooks && hooksRemoved.length > 0) {
         const { ordered: remKids } = scanChildSections(lines, finalHooks);
-        const hasComments = lines.slice(finalHooks.startLine + 1, finalHooks.contentEndLine).some((l) => l.trim().startsWith('#'));
-        if (remKids.length === 0 && !hasComments) {
+        const hasRemaining = lines.slice(finalHooks.startLine + 1, finalHooks.contentEndLine).some((l) => l.trim().length > 0);
+        if (remKids.length === 0 && !hasRemaining) {
           let rmStart = finalHooks.startLine;
           const rmEnd = finalHooks.contentEndLine;
           if (rmStart > 0 && lines[rmStart - 1]!.trim() === '' && rmEnd >= lines.length) rmStart--;

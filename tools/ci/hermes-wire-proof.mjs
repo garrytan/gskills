@@ -308,7 +308,13 @@ async function runConcurrencyBench(bunBin, hookScript, env) {
       },
     );
     const ms = Math.round(performance.now() - t0);
-    return { status: r.status, ms, bytes: Buffer.byteLength(r.stdout), stdout: r.stdout.trim() };
+    const trimmed = r.stdout.trim();
+    let validContext = false;
+    try {
+      const parsed = JSON.parse(trimmed);
+      validContext = typeof parsed?.context === 'string' && parsed.context.length > 0;
+    } catch {}
+    return { status: r.status, ms, bytes: Buffer.byteLength(r.stdout), stdout: trimmed, validContext };
   };
 
   // 1x sequential warm runs (5 samples)
@@ -323,7 +329,7 @@ async function runConcurrencyBench(bunBin, hookScript, env) {
     const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
     return {
       count: arr.length,
-      failures: arr.filter((x) => x.status !== 0).length,
+      failures: arr.filter((x) => x.status !== 0 || !x.validContext).length,
       p50_ms: p50,
       p95_ms: p95,
       max_ms: sorted.at(-1) ?? 0,
