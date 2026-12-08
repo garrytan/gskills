@@ -457,8 +457,8 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     ...(s.composes?.length ? { cmp: s.composes.map(c => ({ id: c.skill, req: c.mode === 'required' ? 1 as const : 0 as const, ...(c.sections?.length ? { sec: c.sections } : {}), ...(c.role ? { role: c.role } : {}) })) } : {}),
     ...(hasComposes && s.tok !== undefined ? { tok: s.tok } : {}),
     ...(hasComposes && s.tokTrunc ? { tok_trunc: 1 as const } : {}),
-    ...(hasComposes && s.mutating === true ? { mut: 1 as const } : {}),
-    ...(hasComposes && s.provider ? { prov: s.provider } : {}),
+    ...(s.mutating === true ? { mut: 1 as const } : {}),
+    ...(s.provider ? { prov: s.provider } : {}),
   }));
   const enc = new TextEncoder();
   const metaParts = metaLines.map(l => enc.encode(l));

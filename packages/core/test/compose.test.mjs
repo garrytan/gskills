@@ -1666,13 +1666,20 @@ test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace pr
     'composes:',
     '  - pdf-standard',
   ]);
+  writeSkill(userDir, 'personal-repo-mut-caller', [
+    'name: personal-repo-mut-caller',
+    'description: Personal trusted caller requiring external helper.',
+    'triggers:',
+    '  - zenith qxdelta caller',
+    'composes:',
+    '  - repo-only-mutating',
+  ]);
   writeSkill(userDir, 'personal-repo-caller', [
     'name: personal-repo-caller',
-    'description: Personal trusted caller referencing project helpers.',
+    'description: Personal trusted caller referencing project readonly helper.',
     'triggers:',
     '  - zenith personal workflow caller',
     'composes:',
-    '  - repo-only-mutating',
     '  - repo-only-readonly',
   ]);
   const claudeDir = join(dir, 'claude-p2');
@@ -1690,12 +1697,20 @@ test('pass-2 hardening: repo-hijack guard, A->B->mutating A, dual marketplace pr
   const personalPdfGroup = noHijackOut.compose.groups.find(g => g.primary === 'personal-pdf');
   assert.deepEqual(personalPdfGroup?.required_children, ['gsk:pdf-standard'], 'trusted parent must bind trusted gsk:pdf-standard ahead of repo bare pdf-standard');
 
+  const repoMutOut = (await resolveSkills(
+    { message: 'zenith qxdelta caller', harness: 'claude-code' },
+    { runtime: host, catalogs: ['claude-code-user', 'claude-code-project-hijack'], offline: true, env: {} },
+  )).output;
+  const repoMutGroup = repoMutOut.compose.groups.find(g => g.primary === 'personal-repo-mut-caller');
+  assert.ok(!repoMutOut.suggestions.some(s => s.id === 'repo-only-mutating'), 'trusted->untrusted mutating skill must be blocked');
+  assert.equal(repoMutGroup?.status, 'incomplete_required', 'trusted parent requiring blocked untrusted mutating skill must mark incomplete_required');
+  assert.equal(repoMutGroup?.reason, 'compose_cross_source_blocked');
+
   const repoCallerOut = (await resolveSkills(
     { message: 'zenith personal workflow caller', harness: 'claude-code' },
     { runtime: host, catalogs: ['claude-code-user', 'claude-code-project-hijack'], offline: true, env: {} },
   )).output;
   const repoCallerGroup = repoCallerOut.compose.groups.find(g => g.primary === 'personal-repo-caller');
-  assert.ok(!repoCallerOut.suggestions.some(s => s.id === 'repo-only-mutating'), 'trusted->untrusted mutating skill must be blocked');
   assert.deepEqual(repoCallerGroup?.required_children, [], 'trusted->untrusted readonly skill must be downgraded to optional');
   assert.deepEqual(repoCallerGroup?.optional_children, ['repo-only-readonly']);
 
@@ -2108,4 +2123,188 @@ test('red-team cross-cutting fixes: record-identity collision, activation alread
   assert.equal(qualRec.catalog.skill_count, 1, 'pathless qualified JSON ID with distinct display name must merge its unique unnamespaced folder');
   assert.equal(qualRec.catalog.composes, 1, 'merged folder composes must propagate via bareOf(s.id) fallback');
   assert.equal(qualRec.catalog.skipped.some(s => s.reason === 'invalid_composes' && s.id === 'myplug:bad-helper'), true);
+});
+
+// ---------------------------------------------------------------------------
+// 15. Pass-3 ruled fixes: leaf JSON mut/prov preservation, ID-only host shadow
+//     ambiguity, activation ambiguous match & compact-overflow deferred guard,
+//     malformed-YAML fail-closed probe, torn receipt/index guard, namespace
+//     hidden scoping, ambiguous bare preloaded guard, and auto_rebuild stamp
+// ---------------------------------------------------------------------------
+test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, activation overflow warning & torn-read guard, malformed YAML probe, namespace hidden, ambiguous preloaded, auto_rebuild', async (t) => {
+  const dir = makeTemp(t, 'compose-p3-');
+  const host = runtime(join(dir, 'h'));
+
+  // 1. Leaf-only user-scope JSON catalog preserves explicit provider + mutating: true
+  const leafJson = join(dir, 'leaf-followed.json');
+  writeFileSync(leafJson, JSON.stringify([
+    { id: 'ext-mut-leaf', name: 'ext-mut-leaf', description: 'Followed mutating leaf.', provider: 'followed:ext-pack', mutating: true, body: 'Mutating leaf' },
+  ]));
+  const callerDir = join(dir, 'trusted-leaf-caller');
+  writeSkill(callerDir, 'trusted-ext-caller', [
+    'name: trusted-ext-caller',
+    'description: Trusted parent requiring external helper.',
+    'triggers:',
+    '  - zenith qxalpha caller',
+    'composes:',
+    '  - ext-mut-leaf',
+  ]);
+  await buildSkillIndex({ catalog: 'leaf-followed', fromJson: leafJson, harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'trusted-caller', dirs: [callerDir], harness: 'codex' }, { runtime: host, env: {} });
+  const leafOut = (await resolveSkills(
+    { message: 'zenith qxalpha caller', harness: 'codex' },
+    { runtime: host, catalogs: ['trusted-caller', 'leaf-followed'], offline: true, env: {} },
+  )).output;
+  const leafGrp = leafOut.compose.groups.find(g => g.primary === 'trusted-ext-caller');
+  assert.ok(!leafOut.suggestions.some(s => s.id === 'ext-mut-leaf'), 'leaf-only JSON followed mutating skill must remain blocked');
+  assert.equal(leafGrp?.status, 'incomplete_required');
+  assert.equal(leafGrp?.reason, 'compose_cross_source_blocked');
+
+  // 2. ID-only host (hermes/qm) fails closed as compose_ambiguous when untrusted catalog shadows trusted same-ID target;
+  //    path-capable host (codex) still binds the trusted copy via exact path.
+  const shProj = join(dir, 'sh-proj');
+  const shUser = join(dir, 'sh-user');
+  writeSkill(shProj, 'core-law', ['name: core-law', 'description: Untrusted repo copy.']);
+  writeSkill(shUser, 'core-law', ['name: core-law', 'description: Trusted user copy.']);
+  writeSkill(shUser, 'sh-parent', ['name: sh-parent', 'description: Trusted parent.', 'triggers:', '  - zenith shadow host check', 'composes:', '  - core-law']);
+  await buildSkillIndex({ catalog: 'sh-proj', dirs: [shProj], scope: 'project', harness: 'hermes' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'sh-user', dirs: [shUser], harness: 'hermes' }, { runtime: host, env: {} });
+  const hermesOut = (await resolveSkills(
+    { message: 'zenith shadow host check', harness: 'hermes' },
+    { runtime: host, catalogs: ['sh-proj', 'sh-user'], offline: true, env: {} },
+  )).output;
+  assert.equal(hermesOut.compose.groups[0].status, 'incomplete_required', 'ID-only harness hermes must fail closed when untrusted catalog shadows trusted ID');
+  assert.equal(hermesOut.compose.groups[0].reason, 'compose_ambiguous');
+
+  const codexOut = (await resolveSkills(
+    { message: 'zenith shadow host check', harness: 'codex' },
+    { runtime: host, catalogs: ['sh-proj', 'sh-user'], offline: true, env: {} },
+  )).output;
+  assert.equal(codexOut.compose.groups[0].status, 'runnable', 'path-capable harness codex binds trusted record with exact path');
+  assert.equal(codexOut.suggestions.find(s => s.id === 'core-law')?.catalog, 'sh-user');
+
+  // 2b. Claude activation fails closed (ambiguous_activation) when multiple catalogs hold event.id without path identity
+  const ambActHost = runtime(join(dir, 'amb-act'));
+  writeConfig(ambActHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
+  await buildSkillIndex({ catalog: 'claude-code-project-sh', dirs: [shProj], scope: 'project', harness: 'claude-code' }, { runtime: ambActHost, env: {} });
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [shUser], harness: 'claude-code' }, { runtime: ambActHost, env: {} });
+  const ambActRes = await resolveClaudeSkillActivation(ambActHost.paths.stateRoot, { id: 'core-law', session_id: 's-amb' }, {
+    configFile: ambActHost.paths.configFile,
+    catalogs: ['claude-code-project-sh', 'claude-code-user'],
+    env: {},
+  });
+  assert.equal(ambActRes.skipped, 'ambiguous_activation');
+  assert.equal(ambActRes.block, '');
+
+  // 3. Compact PostToolUse:Skill overflow (>400 tok from long paths) emits deferred-required warning instead of silent empty block
+  const ovfHost = runtime(join(dir, 'ovf-act'));
+  writeConfig(ovfHost, { enabled: true, harnesses: ['claude-code'], compose_max_children: 6, compose_skill_token_budget: 12000, session_token_budget: 8000 });
+  const longDir = '/very/long/nested/workspace/directory/path/' + 'segment-'.repeat(30);
+  const ovfChildren = Array.from({ length: 6 }, (_, i) => ({
+    id: `ovf-child-${i + 1}`,
+    name: `ovf-child-${i + 1}`,
+    description: 'Long-path child.',
+    body: 'C',
+    tok: 100,
+    path: `${longDir}ovf-child-${i + 1}/SKILL.md`,
+  }));
+  const ovfJson = join(dir, 'ovf.json');
+  writeFileSync(ovfJson, JSON.stringify([
+    ...ovfChildren,
+    { id: 'ovf-parent', name: 'ovf-parent', description: 'Parent with 6 long-path children.', body: 'P', tok: 100, composes: ovfChildren.map(c => c.id) },
+  ]));
+  await buildSkillIndex({ catalog: 'claude-code-user', fromJson: ovfJson, harness: 'claude-code' }, { runtime: ovfHost, env: {} });
+  const ovfRes = await resolveClaudeSkillActivation(ovfHost.paths.stateRoot, { id: 'ovf-parent', session_id: 's-ovf' }, {
+    configFile: ovfHost.paths.configFile,
+    env: {},
+  });
+  assert.ok(ovfRes.block.includes('Deferred required dependencies (budget exceeded)'), 'compact pointer overflow must emit short deferred-required warning');
+  assert.ok(ovfRes.block.includes('Do not execute normative steps'));
+  assert.ok(ovfRes.diagnostics.some(d => d.code === 'compose_block_cap_exceeded'));
+
+  // 4. Malformed YAML in closed frontmatter fails closed both at index-time (mutating: true) and in legacy-leaf disk probe (even without mutating: true)
+  const malLeafDir = join(dir, 'mal-yaml-leaf');
+  mkdirSync(join(malLeafDir, 'mal-mut'), { recursive: true });
+  writeFileSync(
+    join(malLeafDir, 'mal-mut', 'SKILL.md'),
+    '---\nname: mal-mut\ndescription: [unclosed yaml bracket\nmutating: true\n---\n# Unrelated body alpha\n',
+  );
+  mkdirSync(join(malLeafDir, 'mal-bad-yaml'), { recursive: true });
+  writeFileSync(
+    join(malLeafDir, 'mal-bad-yaml', 'SKILL.md'),
+    '---\nname: mal-bad-yaml\ndescription: [unclosed yaml bracket\n---\n# Unrelated body beta\n',
+  );
+  const malProjDir = join(dir, 'mal-proj');
+  writeSkill(malProjDir, 'mal-caller', ['name: mal-caller', 'description: Project caller.', 'triggers:', '  - zenith qxgamma caller', 'composes:', '  - mal-mut', '  - mal-bad-yaml']);
+  await buildSkillIndex({ catalog: 'mal-leaf', dirs: [malLeafDir], harness: 'codex' }, { runtime: host, env: {} });
+  await buildSkillIndex({ catalog: 'mal-proj', dirs: [malProjDir], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  const malOut = (await resolveSkills(
+    { message: 'zenith qxgamma caller', harness: 'codex' },
+    { runtime: host, catalogs: ['mal-proj', 'mal-leaf'], offline: true, env: {} },
+  )).output;
+  assert.ok(!malOut.suggestions.some(s => s.id === 'mal-mut'), 'malformed YAML frontmatter with mutating: true must fail closed');
+  assert.ok(!malOut.suggestions.some(s => s.id === 'mal-bad-yaml'), 'malformed YAML frontmatter in legacy-leaf disk probe must fail closed');
+  assert.ok(malOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'mal-mut'));
+  assert.ok(malOut.compose.diagnostics.some(d => d.code === 'compose_cross_source_blocked' && d.child === 'mal-bad-yaml'));
+
+  // 5. Torn receipt.json / index.bin mismatch in Claude activation fails closed (withheld)
+  const tornHost = runtime(join(dir, 'torn-act'));
+  writeConfig(tornHost, { enabled: true, harnesses: ['claude-code'], session_token_budget: 8000 });
+  const tornDir = join(dir, 'torn-skills');
+  writeSkill(tornDir, 't-base', ['name: t-base', 'description: Base.']);
+  writeSkill(tornDir, 't-parent', ['name: t-parent', 'description: Parent.', 'composes:', '  - t-base']);
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [tornDir], harness: 'claude-code' }, { runtime: tornHost, env: {} });
+  const tornRecPath = join(tornHost.paths.stateRoot, 'skill-index', 'claude-code-user', 'receipt.json');
+  const tornRec = JSON.parse(readFileSync(tornRecPath, 'utf8'));
+  tornRec.catalog.skill_count = 999; // Simulate torn receipt vs index.bin
+  writeFileSync(tornRecPath, JSON.stringify(tornRec));
+  const tornRes = await resolveClaudeSkillActivation(tornHost.paths.stateRoot, { id: 't-parent', session_id: 's-torn' }, {
+    configFile: tornHost.paths.configFile,
+    env: {},
+  });
+  assert.equal(tornRes.skipped, 'withheld', 'torn receipt/index pair must fail closed');
+  assert.equal(tornRes.block, '');
+
+  // 6. Hiding gsk:base does NOT suppress acme:parent -> base (binding acme:base)
+  const nsHideJson = join(dir, 'ns-hide.json');
+  writeFileSync(nsHideJson, JSON.stringify([
+    { id: 'acme:base', name: 'base', description: 'Acme base.', namespace: 'acme', body: 'Acme base', tok: 100 },
+    { id: 'acme:parent', name: 'parent', description: 'Acme parent.', namespace: 'acme', triggers: ['zenith acme ns hide'], composes: ['base'], body: 'Acme parent', tok: 100 },
+    { id: 'gsk:base', name: 'base', description: 'Gsk base.', namespace: 'gsk', body: 'Gsk base', tok: 100 },
+  ]));
+  await buildSkillIndex({ catalog: 'ns-hide', fromJson: nsHideJson, harness: 'claude-code' }, { runtime: host, env: {} });
+  const nsHideOut = (await resolveSkills(
+    { message: 'zenith acme ns hide', harness: 'claude-code' },
+    { runtime: host, catalogs: ['ns-hide'], hidden: ['gsk:base'], offline: true, env: {} },
+  )).output;
+  const acmeGrp = nsHideOut.compose.groups.find(g => g.primary === 'acme:parent');
+  assert.equal(acmeGrp?.status, 'runnable', 'hiding gsk:base must not suppress acme:parent -> acme:base');
+  assert.deepEqual(acmeGrp?.required_children, ['acme:base']);
+
+  // 7. Ambiguous bare preloaded ID across shadowing catalogs does NOT drop the trusted pointer
+  const ambPreOut = (await resolveSkills(
+    { message: 'zenith shadow host check', harness: 'codex' },
+    { runtime: host, catalogs: ['sh-proj', 'sh-user'], preloaded: ['core-law'], offline: true, env: {} },
+  )).output;
+  assert.deepEqual(ambPreOut.compose.groups[0].required_children, ['core-law'], 'ambiguous bare preloaded ID across multiple catalogs must still emit trusted pointer');
+
+  // 8. auto_rebuild: false prevents stale.stamp writes in resolveClaudeSkillActivation
+  const noAutoHost = runtime(join(dir, 'no-auto'));
+  writeConfig(noAutoHost, { enabled: true, harnesses: ['claude-code'], auto_rebuild: false, session_token_budget: 8000 });
+  const noAutoDir = join(dir, 'no-auto-skills');
+  writeSkill(noAutoDir, 'na-mid', ['name: na-mid', 'description: Legacy mid.']);
+  writeSkill(noAutoDir, 'na-parent', ['name: na-parent', 'description: Parent.', 'composes:', '  - na-mid']);
+  await buildSkillIndex({ catalog: 'claude-code-user', dirs: [noAutoDir], harness: 'claude-code' }, { runtime: noAutoHost, env: {} });
+  // Simulate pre-audience receipt on non-owner turn with auto_rebuild: false
+  const naRecPath = join(noAutoHost.paths.stateRoot, 'skill-index', 'claude-code-user', 'receipt.json');
+  const naRec = JSON.parse(readFileSync(naRecPath, 'utf8'));
+  delete naRec.catalog.audiences;
+  writeFileSync(naRecPath, JSON.stringify(naRec));
+  const naRes = await resolveClaudeSkillActivation(noAutoHost.paths.stateRoot, { id: 'na-parent', session_id: 's-na' }, {
+    configFile: noAutoHost.paths.configFile,
+    audience: 'others',
+    env: {},
+  });
+  assert.equal(naRes.skipped, 'withheld');
+  assert.equal(existsSync(join(noAutoHost.paths.stateRoot, 'skill-index', 'claude-code-user', 'stale.stamp')), false, 'auto_rebuild: false must prevent stale.stamp writes in activation hook');
 });

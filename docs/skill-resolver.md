@@ -116,7 +116,7 @@ After ranking primary skills (with zero change to BM25F/vector scoring), the res
 | **OpenClaw** | Yes (`148`-tok group fit; 1st atomic group up to `400` tok) | Host-adapter owned | Linked/post-soak rollout; defaults to depth `1`, children `2` |
 | **Hermes (standalone)** | Yes (`pre_llm_call`, `skill_view(name)`) | No | Loads by skill `id` |
 | **QM / Pi / Cursor (SDK)** | Yes via `@gskills/core` | Host-owned | Core SDK support |
-| **Grok Build / Muse Code** | No (hookless) | No | Install-time closure and fallback prose only |
+| **Grok Build / Muse Code** | No (hookless) | No | Install-time dependency closure lands in a follow-up release; select each dependency's set explicitly for now |
 | **Linked GBrain catalogs** | After GBrain index rebuild | Yes (when index includes `composes`) | Pre-upgrade GBrain indexes still serve uncomposed blocks, mark `index_stale: true`, and schedule a rebuild (`composes_missing`) |
 
 ### Configuration and instant kill switch
@@ -132,7 +132,7 @@ Invalid `compose_*` values disable composition only (`compose_config_invalid`) a
 ### Group status and troubleshooting
 
 - `runnable`: every required dependency resolved and fit within budgets (cycles whose nodes all resolved stay `runnable` with a `compose_cycle_broken` diagnostic).
-- `incomplete_required`: a permanent defect prevented a required dependency (`compose_missing`, `compose_audience_blocked`, `compose_excluded`, `compose_deprecated`, `compose_ambiguous`, `compose_invalid`). Non-owner turns blocked by `audience: owner` show a generic unavailable-prerequisite notice with zero disclosure of the hidden skill ID or path.
+- `incomplete_required`: a permanent defect prevented a required dependency (`compose_missing`, `compose_audience_blocked`, `compose_excluded`, `compose_deprecated`, `compose_ambiguous`, `compose_invalid`, `compose_cross_source_blocked`). Non-owner turns blocked by `audience: owner` show a generic unavailable-prerequisite notice with zero disclosure of the hidden skill ID or path.
 - `deferred`: a transient turn limit prevented a required dependency (`compose_depth_capped`, `compose_children_capped`, `compose_required_budget_exceeded`, `compose_block_cap_exceeded`).
 - `optional_omitted`: all required dependencies loaded, while one or more optional dependencies were omitted, or cross-source trust policy.
 - `composes_missing`: a legacy index was built without composition metadata while a matched `SKILL.md` declares `composes:`. The turn still serves the uncomposed block, marks `index_stale: true`, and prints the exact rebuild command.

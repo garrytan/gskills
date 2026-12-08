@@ -65,6 +65,7 @@ export interface SkillDoc {
   /** The valid `gbrain_jobs` entries; a skill without the key declares none. */
   jobs?: SkillJob[];
   mutating?: boolean;
+  frontmatterInvalid?: true;
   pinLine?: string;
   proactive?: string;
   env?: string[];
@@ -245,12 +246,18 @@ export function parseSkillDoc(input: string): SkillDoc {
   const raw = m ? (m[1] ?? '') : unclosedFence ? text.slice(text.indexOf('\n') + 1) : '';
   let fm: Record<string, unknown> | null = null;
   let fmRejectedByLimit = unclosedFence;
+  let fmInvalid = unclosedFence;
   if (m) {
     try {
       const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false });
-      fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        fm = v as Record<string, unknown>;
+      } else if (raw.trim().length > 0) {
+        fmInvalid = true;
+      }
     } catch (err) {
       fm = null;
+      fmInvalid = true;
       const reason =
         err && typeof err === 'object' && typeof (err as { reason?: unknown }).reason === 'string'
           ? (err as { reason: string }).reason
@@ -269,7 +276,9 @@ export function parseSkillDoc(input: string): SkillDoc {
       ? fm.mutating
       : fm && (fm.mutating === 'true' || fm.mutating === 'false')
         ? fm.mutating === 'true'
-        : undefined;
+        : fmInvalid && /^\s*["']?mutating["']?\s*:\s*["']?true["']?\s*(?:#.*)?$/im.test(raw)
+          ? true
+          : undefined;
   const pinLine = fm && typeof fm['pin-line'] === 'string' ? cleanText(fm['pin-line']) : '';
   const proactive = fm && typeof fm.proactive === 'string' ? cleanText(fm.proactive) : '';
   const env = fm && Array.isArray(fm.env) ? stringList(fm.env) : [];
@@ -312,6 +321,7 @@ export function parseSkillDoc(input: string): SkillDoc {
     ...(ownerOnly(text, m ? raw : null, fm) ? { audience: 'owner' as const } : {}),
     ...(jobs.length ? { jobs } : {}),
     ...(mutating !== undefined ? { mutating } : {}),
+    ...(fmInvalid ? { frontmatterInvalid: true as const } : {}),
     ...(pinLine ? { pinLine } : {}),
     ...(proactive ? { proactive } : {}),
     ...(env.length ? { env } : {}),

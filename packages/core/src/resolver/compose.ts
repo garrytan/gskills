@@ -21,7 +21,7 @@
  *   where harness policy allows; zero bounded markdown digest slicing).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
@@ -69,6 +69,7 @@ export const PERMANENT_COMPOSE_DEFECTS: ReadonlySet<ComposeDiagnosticCode> = new
   'compose_deprecated',
   'compose_ambiguous',
   'compose_invalid',
+  'compose_cross_source_blocked',
 ]);
 
 export interface ComposeDiagnostic {
@@ -118,6 +119,8 @@ export function composeFixFor(code: ComposeDiagnosticCode, target?: string, extr
       return target ? `qualify the dependency as <namespace>:${target} in composes:` : 'qualify the dependency with its namespace in composes:';
     case 'compose_invalid':
       return 'fix the invalid composes: entry and rebuild the skill index';
+    case 'compose_cross_source_blocked':
+      return 'install a trusted version of this required dependency or remove it from composes:';
     case 'compose_depth_capped':
       return 'increase skills.resolver.compose_max_depth or flatten the skill chain';
     case 'compose_children_capped':
@@ -281,11 +284,12 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
 }
 
 /**
- * Determine whether a cross-source target skill is mutating or lacks verifiable
- * non-mutating metadata. Preserves byte-identical leaf-only catalogs while
- * failing closed on legacy or unreadable targets.
+ * Determine whether a cross-source target skill declares `mutating: true` or has
+ * unreadable, unclosed, or malformed frontmatter (failing closed on parse errors
+ * while preserving byte-identical leaf-only catalogs for clean skills).
  */
 const FRONTMATTER_CLOSED_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+const PATH_LOAD_HARNESSES = new Set<string>(['codex', 'openclaw', 'pi', 'cursor', 'claude-code']);
 
 function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
   if (target.meta.mut === 1) return true;
@@ -302,7 +306,7 @@ function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
         const startsFm = /^---[ \t]*\r?\n/.test(text);
         if (!startsFm || FRONTMATTER_CLOSED_RE.test(text)) {
           const doc = parseSkillDoc(text);
-          blocked = doc.mutating === true;
+          blocked = doc.frontmatterInvalid === true || doc.mutating === true;
         }
       }
     } catch {
@@ -371,12 +375,20 @@ export function bindComposeTarget(
   const parentNs = namespaceOf(parentMeta);
   const parentTrust = parentCatalog ? classifySkillTrust(parentMeta, parentCatalog) : null;
   const trustedOnly = (t: BoundTarget) => classifySkillTrust(t.meta, t.catalog).trusted;
+  const verifyShadowLoadable = (target: BoundTarget): BindResult => {
+    const first = findExactInLoaded(loaded, target.meta.id, check);
+    if (first && (first.c !== target.c || first.doc !== target.doc)) {
+      const canLoadByPath = Boolean(target.meta.path) && harness !== undefined && PATH_LOAD_HARNESSES.has(harness);
+      if (!canLoadByPath) return { ok: false, reason: 'compose_ambiguous' };
+    }
+    return { ok: true, target };
+  };
   const colon = ref.indexOf(':');
 
   if (colon > 0) {
     if (parentTrust?.trusted) {
       const exactTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
-      if (exactTrusted) return { ok: true, target: exactTrusted };
+      if (exactTrusted) return verifyShadowLoadable(exactTrusted);
     }
     const exact = findExactInLoaded(loaded, ref, check);
     if (exact) return { ok: true, target: exact };
@@ -384,7 +396,7 @@ export function bindComposeTarget(
     if (ref.startsWith('gsk:') && (harness === 'codex' || (!parentNs && !loaded.some(l => l.name === CLAUDE_PLUGINS_CATALOG)))) {
       if (parentTrust?.trusted) {
         const bareTrusted = findExactInLoaded(loaded, ref.slice(4), check, trustedOnly);
-        if (bareTrusted) return { ok: true, target: bareTrusted };
+        if (bareTrusted) return verifyShadowLoadable(bareTrusted);
       }
       const bare = findExactInLoaded(loaded, ref.slice(4), check);
       if (bare) return { ok: true, target: bare };
@@ -397,13 +409,13 @@ export function bindComposeTarget(
   if (parentTrust?.trusted) {
     if (parentNs) {
       const sameNs = findExactInLoaded(loaded, `${parentNs}:${ref}`, check, trustedOnly);
-      if (sameNs) return { ok: true, target: sameNs };
+      if (sameNs) return verifyShadowLoadable(sameNs);
     }
     const bareTrusted = findExactInLoaded(loaded, ref, check, trustedOnly);
-    if (bareTrusted) return { ok: true, target: bareTrusted };
+    if (bareTrusted) return verifyShadowLoadable(bareTrusted);
     if (!parentNs) {
       const gskTrusted = findExactInLoaded(loaded, `gsk:${ref}`, check, trustedOnly);
-      if (gskTrusted) return { ok: true, target: gskTrusted };
+      if (gskTrusted) return verifyShadowLoadable(gskTrusted);
     }
   }
 
@@ -551,8 +563,11 @@ function expandSinglePrimary(
     if (hidden.has(ref)) return true;
     const pNs = namespaceOf(parentMeta);
     if (!ref.includes(':')) {
-      if (pNs && hidden.has(`${pNs}:${ref}`)) return true;
-      if (hidden.has(`gsk:${ref}`)) return true;
+      if (pNs) {
+        if (hidden.has(`${pNs}:${ref}`)) return true;
+      } else if (hidden.has(`gsk:${ref}`)) {
+        return true;
+      }
     } else if (ref.startsWith('gsk:') && hidden.has(ref.slice(4))) {
       return true;
     }
@@ -640,12 +655,16 @@ function expandSinglePrimary(
         if (vMeta.aud === 1 || isTargetMutatingOrUnknown(target)) {
           hadCrossSourceBlocked = true;
           if (edgeReq) blockedRequiredFrom.add(u);
-          diagnostics.push({
-            code: 'compose_cross_source_blocked',
-            parent: u,
-            child: vId,
-            detail: `cross-source guard (${restrictingProv} -> ${vTrust.provider}) blocked privileged/mutating skill`,
-          });
+          if (crossTrustedToUntrusted && edgeReq) {
+            unresolved.push({ from: u, rawRef: '', req: true, reason: 'compose_cross_source_blocked', hidden: true });
+          } else {
+            diagnostics.push({
+              code: 'compose_cross_source_blocked',
+              parent: u,
+              child: vId,
+              detail: `cross-source guard (${restrictingProv} -> ${vTrust.provider}) blocked privileged/mutating skill`,
+            });
+          }
           continue;
         }
         if (edgeReq) {
@@ -669,7 +688,16 @@ function expandSinglePrimary(
         continue;
       }
 
-      const isPreloaded = opts.preloadedMatch ? opts.preloadedMatch(target) : Boolean(preloaded?.has(vId));
+      const isIdUniqueInLoaded = (id: string): boolean => {
+        let count = 0;
+        for (let ci = 0; ci < loaded.length; ci++) {
+          if (loaded[ci]!.ix.docOfId(id, check) >= 0) {
+            if (++count > 1) return false;
+          }
+        }
+        return count === 1;
+      };
+      const isPreloaded = opts.preloadedMatch ? opts.preloadedMatch(target) : Boolean(preloaded?.has(vId) && isIdUniqueInLoaded(vId));
       // Explicit caller exclusion (excluding already-preloaded SessionStart pins).
       if (!isPreloaded && excluded.has(vId)) {
         unresolved.push({ from: u, rawRef: vId, req: edgeReq, reason: 'compose_excluded' });
@@ -1268,14 +1296,47 @@ export async function resolveClaudeSkillActivation(
     }
   };
 
+  const stampStaleActivation = (c: ComposeCatalogView, reason: string) => {
+    if (!settings.autoRebuild || !c.receipt.build?.rebuild_argv) return;
+    const stamp = catalogFile(stateRoot, c.name, 'stale.stamp');
+    if (!existsSync(stamp)) {
+      try { writeFileAtomic(stamp, `${JSON.stringify({ reason })}\n`); } catch { /* best-effort stamp */ }
+    }
+  };
+
   try {
     for (const name of candidateCatalogs) {
-      const receipt = readReceipt(stateRoot, name);
-      if (!receipt) continue;
-      try {
-        const ix = IndexReader.openMeta(catalogFile(stateRoot, name, 'index.bin'));
-        opened.push({ name, receipt, ix });
-      } catch { /* skip unreadable catalog */ }
+      const initial = readReceipt(stateRoot, name);
+      if (!initial) continue;
+      const indexPath = catalogFile(stateRoot, name, 'index.bin');
+      let consistent: ComposeCatalogView | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const r1 = attempt === 0 ? initial : readReceipt(stateRoot, name);
+        if (!r1) break;
+        let ix: IndexReader;
+        try {
+          ix = IndexReader.openMeta(indexPath);
+        } catch {
+          continue;
+        }
+        const r2 = readReceipt(stateRoot, name);
+        let sizeOk = false;
+        try { sizeOk = r2 !== null && statSync(indexPath).size === r2.index.size; } catch { sizeOk = false; }
+        if (
+          r2
+          && r1.build.generation === r2.build.generation
+          && r1.catalog.catalog_hash === r2.catalog.catalog_hash
+          && r1.index.index_hash === r2.index.index_hash
+          && ix.n === r2.catalog.skill_count
+          && sizeOk
+        ) {
+          consistent = { name, receipt: r2, ix };
+          break;
+        }
+        ix.close();
+      }
+      if (!consistent) return silent('withheld');
+      opened.push(consistent);
     }
     if (opened.length === 0) return silent('no_catalog');
 
@@ -1284,9 +1345,7 @@ export async function resolveClaudeSkillActivation(
     if (others) {
       const unrecorded = opened.filter(c => c.receipt.catalog.audiences !== 1);
       if (unrecorded.length > 0) {
-        for (const c of unrecorded) {
-          try { writeFileAtomic(catalogFile(stateRoot, c.name, 'stale.stamp'), 'audiences_missing\n'); } catch { /* best-effort stamp */ }
-        }
+        for (const c of unrecorded) stampStaleActivation(c, 'audiences_missing');
         return silent('withheld');
       }
     }
@@ -1305,7 +1364,16 @@ export async function resolveClaudeSkillActivation(
     };
 
     // Locate activated skill by exact id, else gsk:<id> when invoked with bare slug.
-    let found: BoundTarget | null = findExactInLoaded(opened, event.id, check);
+    // If multiple catalogs hold event.id without exact path identity (e.g. untrusted shadowing trusted),
+    // fail closed rather than binding or crediting a shadowed record.
+    const exactMatches: BoundTarget[] = [];
+    for (let c = 0; c < opened.length; c++) {
+      const catalog = opened[c]!;
+      const doc = catalog.ix.docOfId(event.id, check);
+      if (doc >= 0) exactMatches.push({ c, doc, meta: catalog.ix.meta(doc), catalog });
+    }
+    if (exactMatches.length > 1) return silent('ambiguous_activation');
+    let found: BoundTarget | null = exactMatches[0] ?? null;
     if (!found && !event.id.includes(':')) {
       found = findExactInLoaded(opened, `gsk:${event.id}`, check);
     }
@@ -1349,9 +1417,7 @@ export async function resolveClaudeSkillActivation(
     });
 
     if (exp.legacyChildren.length > 0) {
-      for (const lc of exp.legacyChildren) {
-        try { writeFileAtomic(catalogFile(stateRoot, opened[lc.c]!.name, 'stale.stamp'), 'composes_missing\n'); } catch { /* best-effort stamp */ }
-      }
+      for (const lc of exp.legacyChildren) stampStaleActivation(opened[lc.c]!, 'composes_missing');
     }
 
     if (exp.error) {
@@ -1414,7 +1480,27 @@ export async function resolveClaudeSkillActivation(
       block = wrap(unactivated.map(c => formatPtr(c, true)));
       tokens = estimateTokens(block);
     }
-    if (tokens > cap) return silent('budget_exhausted', exp.diagnostics);
+    if (tokens > cap) {
+      const deferredIds = unactivated.map(c => quoted(c.id)).join(', ');
+      const warnFull = [
+        `<composed_skills parent=${quoted(found!.meta.id)}>`,
+        `Deferred required dependencies (budget exceeded): ${deferredIds} reason: "compose_block_cap_exceeded" fix: ${quoted(composeFixFor('compose_block_cap_exceeded'))}`,
+        'Do not execute normative steps until required dependencies are loaded.',
+        '</composed_skills>',
+      ].join('\n');
+      const warnShort = [
+        `<composed_skills parent=${quoted(found!.meta.id)}>`,
+        `Deferred required dependencies (budget exceeded): ${unactivated.length} required skill(s) omitted. Do not execute normative steps until required dependencies are loaded.`,
+        '</composed_skills>',
+      ].join('\n');
+      const warn = estimateTokens(warnFull) <= cap ? warnFull : estimateTokens(warnShort) <= cap ? warnShort : '';
+      const overflowDiags: ComposeDiagnostic[] = [
+        ...exp.diagnostics,
+        { code: 'compose_block_cap_exceeded', parent: found!.meta.id, fix: composeFixFor('compose_block_cap_exceeded') },
+      ];
+      if (warn) return await finalizeBlock(warn, estimateTokens(warn), overflowDiags);
+      return silent('budget_exhausted', overflowDiags);
+    }
 
     return await finalizeBlock(block, tokens, exp.diagnostics);
   } catch (e) {
