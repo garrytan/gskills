@@ -549,4 +549,52 @@ describe('Hermes Agent native Tier 1 installer', () => {
     expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
     expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
   });
+
+  test('GBrain-linked profile rebind preserves global per_harness.hermes.dirs and ownership', () => {
+    const root = testDir('hermes-gbrain-rebind');
+    const env = hermesEnv(root, { linked: true });
+    const src = makeHermesSource(root, 'skills-v1');
+    const profileA = path.join(env.HOME, '.hermes');
+    const profileB = path.join(profileA, 'profiles', 'work');
+    fs.mkdirSync(profileA, { recursive: true });
+    fs.mkdirSync(profileB, { recursive: true });
+    fs.writeFileSync(path.join(profileA, 'config.yaml'), 'model: a\n', 'utf8');
+    fs.writeFileSync(path.join(profileB, 'config.yaml'), 'model: b\n', 'utf8');
+
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+    expect(install(src, ['--harness', 'hermes', '--hermes-profile', 'work', '--yes'], env).status).toBe(0);
+
+    const gbDirs = run('gbrain', ['config', 'get', 'skills.resolver.per_harness.hermes.dirs'], env);
+    expect(gbDirs.status).toBe(0);
+    expect(gbDirs.stdout).toContain(path.join(env.HOME, '.gskills', 'skills'));
+    const st = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(st.harnesses.hermes.home).toBe(profileB);
+    expect(st.harnesses.hermes.owned.gbrain_resolver_dirs_added).toContain(path.join(env.HOME, '.gskills', 'skills'));
+  });
+
+  test('--config-plan for another profile keeps prior profile tracked in state so uninstall still removes it', () => {
+    const root = testDir('hermes-config-plan-rebind');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    const profileA = path.join(env.HOME, '.hermes');
+    const profileB = path.join(profileA, 'profiles', 'work');
+    fs.mkdirSync(profileA, { recursive: true });
+    fs.mkdirSync(profileB, { recursive: true });
+    fs.writeFileSync(path.join(profileA, 'config.yaml'), 'model: a\n', 'utf8');
+    fs.writeFileSync(path.join(profileB, 'config.yaml'), 'model: b\n', 'utf8');
+
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+    const planRes = install(src, ['--harness', 'hermes', '--hermes-profile', 'work', '--config-plan', '--yes'], env);
+    expect(planRes.status).toBe(0);
+    expect(planRes.out).toContain('external_dirs:');
+
+    const st = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(st.harnesses.hermes.home).toBe(profileA);
+    expect(fs.readFileSync(path.join(profileB, 'config.yaml'), 'utf8')).toBe('model: b\n');
+
+    const un = uninstallBin(src, ['--yes'], env);
+    expect(un.status).toBe(0);
+    expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
+    expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+  });
 });
