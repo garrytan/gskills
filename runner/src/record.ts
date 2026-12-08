@@ -100,8 +100,12 @@ export function readPlainOrZstd(plainPath: string, zstFallbackPath?: string): st
   if (existsSync(plainPath)) return readFileSync(plainPath, "utf8");
   const zst = zstFallbackPath ?? plainPath + ".zst";
   if (!existsSync(zst)) return null;
-  const raw = zstdDecompressSync(readFileSync(zst), { maxOutputLength: MAX_ZSTD_DECOMPRESS_BYTES });
-  return Buffer.from(raw).toString("utf8");
+  try {
+    const raw = zstdDecompressSync(readFileSync(zst), { maxOutputLength: MAX_ZSTD_DECOMPRESS_BYTES });
+    return Buffer.from(raw).toString("utf8");
+  } catch {
+    return null;
+  }
 }
 
 const parseLines = (text: string): any[] => text.split("\n").flatMap((line) => {

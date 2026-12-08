@@ -322,11 +322,9 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      // Inline precheck.mjs runs against the live grade dir; skipping symlinks or excluded directories
-      // can diverge from fresh grading, so mark truncated: true to fail closed to a cache miss on regrade.
+      // Match readWorkspaceOutputFromDir's walk exclusions (trial.ts seeds .gstack-home into every grade dir);
+      // any agent-touched path under these dirs or any agent-created symlink is caught by the delta check below.
       if (entry.isSymbolicLink() || entry.name === ".git" || entry.name === ".gstack-home" || entry.name === "node_modules") {
-        truncated = true;
-        dropped++;
         continue;
       }
       const nextRel = rel ? join(rel, entry.name) : entry.name;
@@ -357,7 +355,17 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
     for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
       if (typeof r !== "string") continue;
       const norm = r.replace(/^\/+/, "").split(sep).join("/");
-      if (norm && !Object.prototype.hasOwnProperty.call(files, norm)) {
+      if (!norm) continue;
+      const absDelta = resolve(workDir, norm);
+      if (absDelta !== resolve(workDir) && !absDelta.startsWith(resolve(workDir) + sep)) {
+        truncated = true;
+        dropped++;
+        continue;
+      }
+      const st = lstatSync(absDelta, { throwIfNoEntry: false });
+      // importDelta records newly created directories on delta.added; directories carry no file bytes.
+      if (st && st.isDirectory() && !st.isSymbolicLink()) continue;
+      if (!Object.prototype.hasOwnProperty.call(files, norm)) {
         truncated = true;
         dropped++;
       }
@@ -1621,16 +1629,36 @@ export async function runManagedRealHost(options: {
   // or archive-regraded verdicts without missing-workspace degradation.
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
   const freshJournal = [...readJournal(out).values()];
-  const persisted = persistControlCacheEntries({
-    ctx: cacheCtx,
-    journalEntries: freshJournal,
-    taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
-    archivedControlWorkspaces,
-    out,
-  });
+  let persistedWrites = 0;
+  let persistError: string | null = null;
+  try {
+    const persisted = persistControlCacheEntries({
+      ctx: cacheCtx,
+      journalEntries: freshJournal,
+      taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
+      archivedControlWorkspaces,
+      out,
+    });
+    persistedWrites = persisted.writes;
+  } catch (err) {
+    // Control-cache persistence is best-effort: never abort verdict.json / record.json after spend settled.
+    persistError = String((err as Error)?.message ?? err);
+    io.err("WARN control-cache write skipped: " + persistError);
+  }
   replaceFile(
     join(out, "gskills-control-cache.json"),
-    JSON.stringify({ schema_version: 1, mode: options.controlCache.mode, hits: hydrated.hits, misses: hydrated.misses, writes: persisted.writes }, null, 2) + "\n",
+    JSON.stringify(
+      {
+        schema_version: 1,
+        mode: options.controlCache.mode,
+        hits: hydrated.hits,
+        misses: hydrated.misses,
+        writes: persistedWrites,
+        ...(persistError ? { write_error: persistError } : {}),
+      },
+      null,
+      2,
+    ) + "\n",
   );
 
   const judged = tasks.some((t: any) => t.judge);

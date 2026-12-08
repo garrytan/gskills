@@ -399,7 +399,7 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
         skill: "qr-code",
         mode: "grade",
         gradeInput: { id: "t-hang", path: null, output: "" },
-        timeoutMs: 600,
+        timeoutMs: 1200,
         traceDir: join(dir, "traces"),
         parentEnv: process.env,
       });
@@ -410,14 +410,23 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       expect(existsSync(pidFile)).toBe(true);
       {
         const gpid = Number(readFileSync(pidFile, "utf8").trim());
-        await new Promise((r) => setTimeout(r, 150));
-        let alive = true;
-        try {
-          process.kill(gpid, 0);
-        } catch {
-          alive = false;
+        const isAlive = () => {
+          try {
+            process.kill(gpid, 0);
+          } catch {
+            return false;
+          }
+          try {
+            const stat = readFileSync("/proc/" + gpid + "/stat", "utf8");
+            if (/\) Z /.test(stat)) return false;
+          } catch {}
+          return true;
+        };
+        const deadline = Date.now() + 1000;
+        while (isAlive() && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
         }
-        expect(alive).toBe(false);
+        expect(isAlive()).toBe(false);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

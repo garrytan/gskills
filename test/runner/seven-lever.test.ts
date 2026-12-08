@@ -1018,23 +1018,33 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(skills.find((s) => s.slug === "brain-ingest")!.keywords).toEqual(["ingest note", "import markdown"]);
       expect(skills.find((s) => s.slug === "qr-code")!.keywords).toEqual(["qr code", "scannable barcode"]);
 
-      // archiveWorkspaceDir marks truncated: true on .git/symlinks or missing delta paths.
-      const wsGit = join(root, "ws-git");
-      mkdirSync(join(wsGit, ".git"), { recursive: true });
-      writeFileSync(join(wsGit, "out.txt"), "ok\n");
-      expect(archiveWorkspaceDir(wsGit).truncated).toBe(true);
+      // archiveWorkspaceDir stays non-truncated with seeded .gstack-home and delta-listed directories,
+      // while failing closed (truncated: true) when delta lists an omitted file/symlink or .gstack-home file.
+      const wsSeeded = join(root, "ws-seeded");
+      mkdirSync(join(wsSeeded, ".gstack-home"), { recursive: true });
+      mkdirSync(join(wsSeeded, "subdir"), { recursive: true });
+      writeFileSync(join(wsSeeded, ".gstack-home", "state.json"), "{}\n");
+      writeFileSync(join(wsSeeded, "subdir", "out.txt"), "ok\n");
+      expect(archiveWorkspaceDir(wsSeeded, { added: ["subdir", "subdir/out.txt"], changed: [] }).truncated).toBe(false);
+      // Agent-modified file inside .gstack-home or omitted delta symlink triggers truncated: true.
+      expect(archiveWorkspaceDir(wsSeeded, { added: [".gstack-home/state.json"], changed: [] }).truncated).toBe(true);
 
       const wsSym = join(root, "ws-sym");
       mkdirSync(wsSym, { recursive: true });
       writeFileSync(join(wsSym, "real.txt"), "ok\n");
       symlinkSync(join(wsSym, "real.txt"), join(wsSym, "alias.txt"));
-      expect(archiveWorkspaceDir(wsSym).truncated).toBe(true);
+      expect(archiveWorkspaceDir(wsSym, { added: ["alias.txt"], changed: [] }).truncated).toBe(true);
 
       const wsDelta = join(root, "ws-delta");
       mkdirSync(wsDelta, { recursive: true });
       writeFileSync(join(wsDelta, "present.txt"), "ok\n");
       expect(archiveWorkspaceDir(wsDelta, { added: ["present.txt", "missing.txt"], changed: [] }).truncated).toBe(true);
       expect(archiveWorkspaceDir(wsDelta, { added: ["present.txt"], changed: [] }).truncated).toBe(false);
+
+      // Corrupt zstd transcript returns null (LEAK_UNCHECKED) instead of crashing record.ts.
+      const badZst = join(root, "corrupt.jsonl.zst");
+      writeFileSync(badZst, Buffer.from("not-valid-zstd-bytes"));
+      expect(readPlainOrZstd(join(root, "missing.ndjson"), badZst)).toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
