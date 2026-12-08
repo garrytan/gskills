@@ -1,0 +1,12 @@
+{
+  "type": "compare",
+  "kicker": "Options",
+  "title": "Three ways to ship the report",
+  "caption": "Figure 6. The middle option is the default for anything read on a screen.",
+  "highlight": 1,
+  "columns": [
+    { "title": "PDF", "points": ["Fixed pages that print the same everywhere", "Hard to read on a phone", "Best for signing and filing"] },
+    { "title": "Web page", "points": ["Reflows to any screen", "Opens offline as one file", "Best for reading and sharing"] },
+    { "title": "Word file", "points": ["Editable by the recipient", "Layout shifts between apps", "Best for drafts under review"] }
+  ]
+}
