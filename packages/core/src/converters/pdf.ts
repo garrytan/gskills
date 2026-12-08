@@ -703,13 +703,22 @@ export async function extractPdfWithOcr(
           }
         }
 
-        // Re-run garble gate on post-OCR output
+        // Re-run garble gate on post-OCR output (both document-level and hard per-page garble)
         finalMetrics = analyzePdfPages(pages, opts.thresholds);
-        if (finalMetrics.document_triggered) {
-          const affected = formatPageRanges(finalMetrics.flagged_pages);
+        const minPageCharsFinal = opts.thresholds?.minPageChars ?? DEFAULT_GARBLE_THRESHOLDS.minPageChars;
+        const postOcrHardGarbledPages = finalMetrics.per_page
+          .filter((p) => p.reasons.some((r) => r !== `chars_under_${minPageCharsFinal}`))
+          .map((p) => p.page);
+        if (finalMetrics.document_triggered || postOcrHardGarbledPages.length > 0) {
+          const affectedList = finalMetrics.flagged_pages.length > 0 ? finalMetrics.flagged_pages : postOcrHardGarbledPages;
+          const affected = formatPageRanges(affectedList);
+          const reasons = [
+            ...finalMetrics.document_reasons,
+            ...(postOcrHardGarbledPages.length > 0 ? [`garbled_pages_${postOcrHardGarbledPages.join(',')}`] : []),
+          ];
           throw new DocumentConversionError(
             'document_unreadable',
-            `GSKILLS_BOOKS_GARBLE_AFTER_OCR: PDF output remained sparse or garbled after OCR (pages: ${affected || 'all'}; reasons: ${finalMetrics.document_reasons.join(', ')}).`,
+            `GSKILLS_BOOKS_GARBLE_AFTER_OCR: PDF output remained sparse or garbled after OCR (pages: ${affected || 'all'}; reasons: ${reasons.join(', ')}).`,
             'Inspect scan quality or provide a cleaner source PDF.',
             'garble_after_ocr',
             {

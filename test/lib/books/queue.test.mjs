@@ -9,6 +9,7 @@ import {
   assertNotTrackedGitWorktree,
   computeStoreId,
   resolveBookRoot,
+  resolveStateRoot,
   storePaths,
 } from '../../../lib/books/paths.mjs';
 import {
@@ -281,5 +282,96 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(tr.verified).toBe(true);
     expect(tr.source_path).toBe(fs.realpathSync(movedPath));
     expect(tr.original_source_sha256).toBe(srcSha);
+  });
+
+  test('resolveStateRoot falls back to homedir, uppercase extensions strip cleanly, markDone binds receipt to lease, and approval CLI/matrix invariants hold', async () => {
+    // 1. resolveStateRoot works with empty env (no GSKILLS_HOME / GSKILLS_STATE_ROOT)
+    const fallbackRoot = resolveStateRoot({});
+    expect(typeof fallbackRoot).toBe('string');
+    expect(fallbackRoot.endsWith(path.join('.gskills'))).toBe(true);
+
+    // 2. Uppercase extensions normalize identically to lowercase shelf slugs
+    const { booksRoot, env } = makeWorkspace('books-regressions');
+    const upperMd = path.join(booksRoot, 'inbox', 'SYSTEMS-DESIGN.MD');
+    fs.writeFileSync(upperMd, '# Systems Design\n\nClean architectural boundaries isolate failure modes cleanly before propagating across production services.\n');
+    const otherMd = path.join(booksRoot, 'inbox', 'other-book.md');
+    fs.writeFileSync(otherMd, '# Other Book\n\nIndependent content.\n');
+
+    const scanned = scanBooks(booksRoot);
+    const upperEntry = scanned.find((b) => path.basename(b.path) === 'SYSTEMS-DESIGN.MD');
+    expect(upperEntry?.shelf_slug).toBe('inbox/systems-design');
+
+    // 3. markDone rejects a verify receipt belonging to a different book than the held lease
+    const claimA = claimBook({ root: booksRoot, file: upperMd, env });
+    expect(claimA.book.shelf_slug).toBe('inbox/systems-design');
+    const wrongReceipt = path.join(booksRoot, 'wrong-verify.json');
+    fs.writeFileSync(wrongReceipt, JSON.stringify({
+      ok: true,
+      shelf_slug: 'inbox/other-book',
+      book_path: fs.realpathSync(otherMd),
+      verified_count: 1,
+      rejected_count: 0,
+    }));
+    expect(() => markDone({ root: booksRoot, leaseId: claimA.lease.lease_id, fromVerifyPath: wrongReceipt, env })).toThrow(BookPipelineError);
+    releaseLease({ root: booksRoot, leaseId: claimA.lease.lease_id, env });
+
+    // 4. Approval state-matrix cells: approve mismatch keeps pending; re-preflight resets approved -> pending
+    const shaA = createHash('sha256').update('source-a').digest('hex');
+    const shaB = createHash('sha256').update('source-b').digest('hex');
+    const pre = preflightApproval({ root: booksRoot, originalSourceSha256: shaA, stage: 'stage3', maxChunks: 5, env });
+    expect(() => approveRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: shaB, env })).toThrow(BookPipelineError);
+    expect(getApprovalStatus({ root: booksRoot, runId: pre.run_id, env }).status).toBe('pending');
+
+    // CLI --approve and --approval-status without --stage accept a non-stage2 preflighted run
+    const cliEnv = { ...process.env, ...env };
+    const queueScript = path.resolve(import.meta.dir, '../../../lib/books/queue.mjs');
+    const approveCli = spawnSync(process.execPath, [queueScript, '--approve', '--root', booksRoot, '--run-id', pre.run_id, '--json'], { env: cliEnv, encoding: 'utf8' });
+    expect(approveCli.status, approveCli.stderr).toBe(0);
+    expect(JSON.parse(approveCli.stdout.trim()).status).toBe('approved');
+
+    const statusCli = spawnSync(process.execPath, [queueScript, '--approval-status', '--root', booksRoot, '--run-id', pre.run_id, '--json'], { env: cliEnv, encoding: 'utf8' });
+    expect(statusCli.status, statusCli.stderr).toBe(0);
+    expect(JSON.parse(statusCli.stdout.trim()).authorized).toBe(true);
+
+    // Re-preflighting the same run_id resets an approved run back to pending (unauthorized)
+    const rePre = preflightApproval({ root: booksRoot, runId: pre.run_id, originalSourceSha256: shaA, stage: 'stage3', maxChunks: 5, env });
+    expect(rePre.status).toBe('pending');
+    expect(resumeApprovedRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: shaA, stage: 'stage3', maxChunks: 5, env }).authorized).toBe(false);
+
+    // 5. End-to-end CLI smoke check across queue-precheck, ingest, verify, distill, and distill-check
+    const booksBinDir = path.resolve(import.meta.dir, '../../../lib/books');
+    const precheckCli = spawnSync(process.execPath, [path.join(booksBinDir, 'queue-precheck.mjs'), '--root', booksRoot, '--json'], { env: cliEnv, encoding: 'utf8' });
+    expect(precheckCli.status, precheckCli.stderr).toBe(0);
+    expect(JSON.parse(precheckCli.stdout.trim()).pending_count).toBeGreaterThanOrEqual(2);
+
+    const ingestCli = spawnSync(process.execPath, [path.join(booksBinDir, 'ingest.mjs'), '--file', upperMd, '--root', booksRoot, '--json'], { env: cliEnv, encoding: 'utf8' });
+    expect(ingestCli.status, ingestCli.stderr).toBe(0);
+    const ingestJson = JSON.parse(ingestCli.stdout.trim());
+    expect(ingestJson.manifest.shelf_slug).toBe('inbox/systems-design');
+
+    const candPath = path.join(booksRoot, 'cands.json');
+    const verifyOutPath = path.join(booksRoot, 'verified.json');
+    const chunk0Id = ingestJson.manifest.chunks[0].chunk_id;
+    fs.writeFileSync(candPath, JSON.stringify([
+      {
+        title: 'Isolate Failure Modes With Clean Boundaries',
+        atom_type: 'insight',
+        technical_kind: 'principle',
+        body: 'Clean architectural boundaries isolate failure modes across subsystems.',
+        lesson: 'Keep module boundaries explicit so failures stay contained.',
+        concepts: ['boundaries', 'reliability'],
+        chunk_id: chunk0Id,
+        book_quote: 'Clean architectural boundaries isolate failure modes cleanly before propagating across production services.',
+      },
+    ]));
+    const verifyCli = spawnSync(process.execPath, [
+      path.join(booksBinDir, 'verify.mjs'),
+      '--manifest', ingestJson.manifest_path,
+      '--candidates', candPath,
+      '--out', verifyOutPath,
+      '--json',
+    ], { env: cliEnv, encoding: 'utf8' });
+    expect(verifyCli.status, verifyCli.stderr).toBe(0);
+    expect(JSON.parse(verifyCli.stdout.trim()).atoms_verified).toBe(1);
   });
 });

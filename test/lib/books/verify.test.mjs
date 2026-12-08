@@ -198,5 +198,53 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(putCalls).toBe(1);
     expect(recordedLinks.length).toBe(1);
     expect(fs.existsSync(ledgerPath)).toBe(true);
+
+    // An updated write plan with new content (new request_id) for the same slug MUST execute rather than being suppressed by prior confirmed ledger
+    const updatedAtom = { ...atom, body: 'Validate every trust boundary before durable state mutation (updated revision).' };
+    const updatedPlan = buildGbrainWritePlan({
+      digestSlug: 'media/books/inbox/resilient-craft',
+      digestContent: '---\ntype: media\nsubtype: book-digest\ndream_generated: true\nextract_atoms: false\ntitle: Resilient Craft v2\n---\n\n# Resilient Craft v2\n',
+      atoms: [updatedAtom],
+    });
+    expect(updatedPlan.put_pages_batch.request_id).not.toBe(plan.put_pages_batch.request_id);
+    const appliedV2 = await applyGbrainWritePlan(updatedPlan, { ledgerPath, client, verifyReadBack: true });
+    expect(appliedV2.ok).toBe(true);
+    expect(putCalls).toBe(2);
+    expect(storedPages.get('media/books/inbox/resilient-craft')).toContain('Resilient Craft v2');
+  });
+
+  test('verifyBookAtoms strictly clamps candidate visibility and sensitivity to never exceed book visibility', () => {
+    const chunkText = 'Always keep private source material bounded to local visibility levels.';
+    const chunkId = 'chunk-0001';
+    const manifest = {
+      canonical_source_slug: 'media/books/inbox/private-memoir',
+      original_source_ref: 'inbox/private-memoir.md',
+      original_source_sha256: sha256('private-memoir'),
+      normalizer_version: 'books-norm-v1',
+      chunks: [{ chunk_id: chunkId, sha256: sha256(chunkText), start_offset: 0, end_offset: chunkText.length }],
+    };
+    const chunkTextById = new Map([[chunkId, chunkText]]);
+    const candidate = {
+      title: 'Bound Private Material',
+      atom_type: 'insight',
+      technical_kind: 'principle',
+      body: 'Keep private source material bounded to local visibility.',
+      lesson: 'Clamp candidate metadata to the source book visibility.',
+      concepts: ['privacy'],
+      chunk_id: chunkId,
+      book_quote: 'Always keep private source material bounded to local visibility levels.',
+      visibility: 'public',
+      sensitivity: 'public',
+    };
+
+    const privRes = verifyBookAtoms({ manifest, chunksById: chunkTextById, candidates: [candidate], visibility: 'private', sensitivity: 'private' });
+    expect(privRes.atoms.length).toBe(1);
+    expect(privRes.atoms[0].visibility).toBe('private');
+    expect(privRes.atoms[0].sensitivity).toBe('private');
+
+    const sharedRes = verifyBookAtoms({ manifest, chunksById: chunkTextById, candidates: [candidate], visibility: 'shared', sensitivity: 'shared' });
+    expect(sharedRes.atoms.length).toBe(1);
+    expect(sharedRes.atoms[0].visibility).toBe('shared');
+    expect(sharedRes.atoms[0].sensitivity).toBe('shared');
   });
 });

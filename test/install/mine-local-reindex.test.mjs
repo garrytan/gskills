@@ -15,8 +15,10 @@ function standaloneMachine(label, { harnesses = { codex: 'echo "codex-cli 0.170.
     ['node', whichReal('node')],
     ['git', whichReal('git')],
     ['env', whichReal('env')],
+    ['sh', whichReal('sh')],
+    ['bash', whichReal('bash')],
   ]) {
-    if (!fs.existsSync(path.join(shim, name))) fs.symlinkSync(bin, path.join(shim, name));
+    if (bin && !fs.existsSync(path.join(shim, name))) fs.symlinkSync(bin, path.join(shim, name));
   }
   const env = makeEnv(root, {
     PATH: shim,
@@ -189,8 +191,8 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
         'echo "null"',
       ].join('\n'),
     });
-    for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) {
-      fs.symlinkSync(bin, path.join(shim1, name));
+    for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')], ['sh', whichReal('sh')], ['bash', whichReal('bash')]]) {
+      if (bin) fs.symlinkSync(bin, path.join(shim1, name));
     }
     const env1 = makeEnv(root1, {
       PATH: shim1,
@@ -221,8 +223,8 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     fs.mkdirSync(wsA, { recursive: true });
     fs.mkdirSync(wsB, { recursive: true });
     const shim2 = shimBin(root2, {});
-    for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) {
-      fs.symlinkSync(bin, path.join(shim2, name));
+    for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')], ['sh', whichReal('sh')], ['bash', whichReal('bash')]]) {
+      if (bin) fs.symlinkSync(bin, path.join(shim2, name));
     }
     const env2 = makeEnv(root2, {
       PATH: shim2,
@@ -265,5 +267,89 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(linked.out).toContain('sample-book');
     expect(linked.out).toContain('--rehydrate');
     expect(fs.readFileSync(bookStateFile, 'utf8')).toBe(bookStateBefore);
+  });
+
+  test('standalone OpenClaw preserves unmanaged workspace files & skipped skills across upgrades, supports rollback, and guards unsaved copies on skills off', () => {
+    const root = testDir('oc-standalone-safety');
+    const ws = path.join(root, 'ws');
+    fs.mkdirSync(path.join(ws, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(ws, 'config'), { recursive: true });
+    fs.mkdirSync(path.join(ws, 'skills', 'quote-card'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'export const keepMe = true;\n');
+    fs.writeFileSync(path.join(ws, 'config', 'user-settings.json'), '{"owner":"custom"}\n');
+    fs.writeFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), '---\nname: quote-card\ndescription: User custom quote-card.\n---\nCustom user copy.\n');
+
+    const shim = shimBin(root, {});
+    for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')], ['sh', whichReal('sh')], ['bash', whichReal('bash')]]) {
+      if (bin) fs.symlinkSync(bin, path.join(shim, name));
+    }
+    const env = makeEnv(root, { PATH: shim, GSKILLS_HOME: path.join(root, 'gskills-oc-safe') });
+    const paths = gskillsPaths(env);
+
+    // 1. Initial install preserves unrelated lib/ & config/ files AND skips pre-existing quote-card skill
+    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    expect(ins1.status, ins1.out).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
+    expect(fs.readFileSync(path.join(ws, 'config', 'user-settings.json'), 'utf8')).toBe('{"owner":"custom"}\n');
+    expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
+    expect(readJson(paths.state).skills['quote-card']?.left_out).toContain('openclaw');
+
+    // 2. Re-install/upgrade still never overwrites the skipped pre-existing quote-card skill
+    const ins2 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    expect(ins2.status, ins2.out).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
+
+    // 3. skills off on an OWNED workspace skill refuses if the workspace copy has unsaved edits differing from ~/.gskills/skills
+    const ownedSkill = readJson(paths.state).harnesses.openclaw.workspace_skills.find((n) => n !== 'quote-card');
+    expect(ownedSkill).toBeTruthy();
+    const wsOwnedMd = path.join(ws, 'skills', ownedSkill, 'SKILL.md');
+    const origOwnedMd = fs.readFileSync(wsOwnedMd, 'utf8');
+    fs.appendFileSync(wsOwnedMd, '\nUnsaved workspace edit.\n');
+    const blockedOff = gskills(['skills', 'off', ownedSkill, '--json'], env);
+    expect(blockedOff.status).not.toBe(0);
+    expect(fs.readFileSync(wsOwnedMd, 'utf8')).toContain('Unsaved workspace edit.');
+    // Restore identical content so rollback check sees clean install state
+    fs.writeFileSync(wsOwnedMd, origOwnedMd);
+
+    // 4. skills off on the skipped quote-card NEVER deletes the user's unmanaged workspace folder
+    const offSkipped = gskills(['skills', 'off', 'quote-card', '--json'], env);
+    expect(offSkipped.status, offSkipped.out).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
+
+    // 5. install.mjs --rollback succeeds on a clean standalone OpenClaw workspace install and preserves user files
+    const ins3 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws, '--yes'], env);
+    expect(ins3.status, ins3.out).toBe(0);
+    const rb = install(REPO, ['--rollback'], env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(fs.readFileSync(path.join(ws, 'lib', 'user-helper.mjs'), 'utf8')).toBe('export const keepMe = true;\n');
+    expect(fs.readFileSync(path.join(ws, 'skills', 'quote-card', 'SKILL.md'), 'utf8')).toContain('Custom user copy.');
+  });
+
+  test('local-only mine save syncs active Claude Code plugin copy and reinstall keeps local-only skills in Claude Code plugin', () => {
+    const { root, env, paths } = standaloneMachine('mine-local-claude', {
+      harnesses: {
+        claude: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
+      },
+    });
+    const ins1 = install(REPO, ['--harness', 'claude-code', '--yes'], env);
+    expect(ins1.status, ins1.out).toBe(0);
+
+    const skillDir = makeSkillFolder(root, 'book-local-claude', 'Initial local-only guidance.');
+    const added = gskills(['mine', 'add', skillDir, '--local-only', '--json'], env);
+    expect(added.status, added.out).toBe(0);
+    const pluginMd = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'book-local-claude', 'SKILL.md');
+    expect(fs.existsSync(pluginMd)).toBe(true);
+
+    // Editing ~/.gskills/skills/book-local-claude and running mine save syncs the Claude Code plugin copy too
+    fs.appendFileSync(path.join(paths.skills, 'book-local-claude', 'SKILL.md'), '\nSecond local revision.\n');
+    const saved = gskills(['mine', 'save', 'book-local-claude', '--json'], env);
+    expect(saved.status, saved.out).toBe(0);
+    expect(fs.readFileSync(pluginMd, 'utf8')).toContain('Second local revision.');
+
+    // Reinstalling Claude Code preserves the local-only personal skill inside the Claude plugin bundle
+    const ins2 = install(REPO, ['--harness', 'claude-code', '--yes'], env);
+    expect(ins2.status, ins2.out).toBe(0);
+    expect(fs.existsSync(pluginMd)).toBe(true);
+    expect(fs.readFileSync(pluginMd, 'utf8')).toContain('Second local revision.');
   });
 });

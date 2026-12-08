@@ -396,6 +396,35 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
       }),
       (err) => err instanceof DocumentConversionError && err.code === 'document_unreadable',
     );
+
+    // Post-OCR validation must reject a multi-page PDF if ANY page stays garbled after OCR,
+    // even when other pages produce abundant clean text that clears whole-document averages.
+    const mixedGarbleBin = join(dir, 'bin-mixed-garble');
+    mkdirSync(mixedGarbleBin, { recursive: true });
+    writeShim(mixedGarbleBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 2"\necho "Encrypted: no"');
+    writeShim(mixedGarbleBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nprintf "\f" > "$out"');
+    writeShim(mixedGarbleBin, 'pdftoppm', [
+      'if [ "$1" = "-v" ]; then echo "pdftoppm version 24.02.0" >&2; exit 0; fi',
+      'prefix=""',
+      'for arg in "$@"; do prefix="$arg"; done',
+      'printf "PNGDATA" > "${prefix}-1.png"',
+      'printf "PNGDATA" > "${prefix}-2.png"',
+    ].join('\n'));
+    writeShim(mixedGarbleBin, 'tesseract', [
+      'if [ "$1" = "--version" ]; then echo "tesseract 5.3.4"; exit 0; fi',
+      'if [ "$1" = "--list-langs" ]; then printf "List of available languages (1):\neng\n"; exit 0; fi',
+      'case "$1" in',
+      '  *page-1*.png) printf "Clean page one prose with abundant readable English sentences and plenty of verified words so the whole document average looks healthy across six hundred characters of well-formed engineering guidance about verification, determinism, rollback safety, atomic storage, checksums, and clear failure contracts for production software systems. Furthermore, reliable distributed workflows require explicit invariants, replay-safe ledgers, bounded subprocess execution, and strict validation before writing durable state to disk across every supported platform and runtime environment without exception. " ;;',
+      '  *) printf "####@@@@%%%%^^^^&&&&****~~~~!!!!$$$$####@@@@%%%%^^^^&&&&****~~~~!!!!$$$$####@@@@%%%%^^^^&&&&****~~~~!!!!$$$$" ;;',
+      'esac',
+    ].join('\n'));
+    clearCapabilityProbeCache();
+    await assert.rejects(
+      () => extractPdfWithOcr(pdfBytes, {
+        env: { ...process.env, PATH: mixedGarbleBin + ':/usr/bin:/bin' },
+      }),
+      (err) => err instanceof DocumentConversionError && err.code === 'document_unreadable' && err.message.includes('garbled_pages_2') && !err.message.includes('total_chars_under_500'),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
