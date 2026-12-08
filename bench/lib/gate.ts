@@ -6,6 +6,21 @@ const REPO = resolve(import.meta.dir, '..', '..');
 /** The inputs besides bench/ that a counted run measures: a run counts only for a tree where they match its recorded commit (Amendments 13 and 14). */
 export const GATE_INPUTS = ['skills', 'sets.json', 'coverage/gbrain-skills.json'];
 
+const NON_ROUTING_SKILL_SIDECAR = /^skills\/[^/]+\/(?:evals\/.+|RESEARCH\.md)$/;
+
+/**
+ * True when a repo-relative path under skills/ is a non-routing sidecar
+ * (co-located skills/<slug>/evals/** or skill-root skills/<slug>/RESEARCH.md)
+ * that the resolver never indexes and that cannot alter counted routing results.
+ */
+export function isNonRoutingSkillSidecar(relPath: string): boolean {
+  if (typeof relPath !== 'string' || !relPath) return false;
+  const norm = relPath.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (norm.startsWith('skills/conventions/')) return false;
+  if (norm.split('/').includes('..')) return false;
+  return NON_ROUTING_SKILL_SIDECAR.test(norm);
+}
+
 /** True when a receipt marks the run as excluded from the deterministic gate or run with a model router/picker (anything other than absent or boolean false). */
 export function isGateExcluded(receipt: any): boolean {
   const excluded = receipt?.gate_excluded;
@@ -13,16 +28,17 @@ export function isGateExcluded(receipt: any): boolean {
   return (excluded !== undefined && excluded !== false) || (router !== undefined && router !== false);
 }
 
-/** Why a run wasn't measured on the tree being gated: its recorded commit is in the tree's history and skills/, sets.json and the coverage file are unchanged since, committed or not, counting files git ignores. */
+/** Why a run wasn't measured on the tree being gated: its recorded commit is in the tree's history and skills/ (excluding non-routing sidecars), sets.json and the coverage file are unchanged since, committed or not, counting files git ignores. */
 export function staleRun(head: unknown, label: string, tree = REPO): string[] {
   const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { encoding: 'utf8' });
   if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return ['GATE_RUN_NO_COMMIT: ' + label + ' records no commit'];
   const at = head.slice(0, 12);
   if (git('cat-file', '-e', head + '^{commit}').status !== 0) return ['GATE_RUN_COMMIT_UNKNOWN: ' + label + ' was measured at ' + at + ', which is not in this checkout (fetch it)'];
   if (git('merge-base', '--is-ancestor', head, 'HEAD').status !== 0) return ['GATE_RUN_NOT_ANCESTOR: ' + label + ' was measured at ' + at + ', which is not in the history of the tree being gated'];
-  const diff = git('diff', '--name-only', head, '--', ...GATE_INPUTS), extra = git('ls-files', '--others', '--', ...GATE_INPUTS);
+  const diff = git('diff', '--no-renames', '--name-only', '-z', head, '--', ...GATE_INPUTS);
+  const extra = git('ls-files', '--others', '-z', '--', ...GATE_INPUTS);
   if (diff.status !== 0 || extra.status !== 0) return ['GATE_RUN_COMMIT_UNKNOWN: cannot compare the tree being gated with ' + at + ': ' + (diff.stderr || extra.stderr).trim()];
-  const changed = [...diff.stdout.split('\n'), ...extra.stdout.split('\n')].filter(Boolean);
+  const changed = [...new Set([...diff.stdout.split('\0'), ...extra.stdout.split('\0')].filter((p) => p && !isNonRoutingSkillSidecar(p)))];
   if (changed.length) return ['GATE_RUN_STALE: ' + changed.slice(0, 5).join(', ') + (changed.length > 5 ? ' and ' + (changed.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated'];
   return [];
 }
