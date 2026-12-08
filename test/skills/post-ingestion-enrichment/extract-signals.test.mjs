@@ -252,10 +252,11 @@ test("loop2: parses block YAML aliases, excludes private concepts under --skip-p
   expect(titles).not.toContain("Private Thesis");
   writeFileSync(join(dir, "sources", "articles", "dated.md"), "---\ntitle: Old Essay\ndate: 2019-03-04\nvisibility: world\n---\nJordan Lee discussed sk-" + "A".repeat(24) + ".");
   const work = mkdtempSync(join(tmpdir(), "work-l2-"));
-  let seenPrompt = "";
-  await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: async (_r, p) => { seenPrompt = p; return { ok: true, text: reply }; }, now: new Date("2026-12-07T12:00:00Z") }));
-  expect(seenPrompt).not.toContain("Private Thesis");
-  expect(seenPrompt).toContain("[redacted-secret]");
+  const seenPrompts = [];
+  await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: async (_r, p) => { seenPrompts.push(p); return { ok: true, text: reply }; }, now: new Date("2026-12-07T12:00:00Z") }));
+  const allPrompts = seenPrompts.join("\n");
+  expect(allPrompts).not.toContain("Private Thesis");
+  expect(allPrompts).toContain("[redacted-secret]");
   expect(readFileSync(join(dir, "people", "jordan-lee.md"), "utf8")).toContain("**2019-03-04** | Discussed in [Old Essay]");
 });
 

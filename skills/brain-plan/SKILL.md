@@ -2,16 +2,15 @@
 name: brain-plan
 version: 1.0.0
 description: |
-  Write a PR-ready technical implementation spec in nine fixed sections
-  (summary, problem, prior art, design, phases, tests, rollout, open
-  questions, references) and save it as a durable GBrain project plan page.
-  Not for opening pull requests directly (use code-pr) or weekly personal
-  schedules.
+  Write a technical implementation spec in nine fixed sections (summary,
+  problem, prior art, design, phases, tests, rollout, open questions,
+  references) and save it as a durable GBrain project plan page. Not for
+  weekly personal schedules or shipping code directly.
 triggers:
   - "write a brain plan"
   - "brain plan"
   - "pasteable implementation spec in my brain"
-  - "save a PR-ready feature spec to my brain"
+  - "save a feature spec to my brain"
   - "technical design spec page in my notes"
   - "feature plan page for a coding agent"
 tools:

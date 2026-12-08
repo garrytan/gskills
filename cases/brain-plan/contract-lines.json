@@ -1,60 +1,60 @@
 [
   {
-    "id": "B:SKILL:0042",
+    "id": "B:SKILL:0041",
     "file": "SKILL.md",
     "text": "Linked GBrain via MCP tools (list_pages, search, query, get_page, put_page, edit_page) or local gbrain CLI (BRAIN_DIR=\"${BRAIN_DIR:-$(gbrain config get sync.repo_path)}\"). If neither brain write route is available, deliver the verified spec in chat or write to a user-named local file path instead of failing silently.",
     "text_sha256": "432ff7da064aa1393978a8e974a16792dabc05587ddc35bc8355a244b41f62e7"
   },
   {
-    "id": "B:SKILL:0048",
+    "id": "B:SKILL:0047",
     "file": "SKILL.md",
     "text": "Before writing, check BOTH fuzzy search (search / gbrain search) AND exact target existence (get_page on SLUG, or [ -e \"$BRAIN_DIR/$SLUG.md\" ] locally) so an existing plan is never overwritten unseen:",
     "text_sha256": "1703319cc69d6a6cba719e54c6c1bcd13ecb74a2035ad6a6e5896a13f976e536"
   },
   {
-    "id": "B:SKILL:0049",
+    "id": "B:SKILL:0048",
     "file": "SKILL.md",
     "text": "Minor update to an active plan: revise sections in place (edit_page or local edit) after user approval and bump updated: YYYY-MM-DD (git keeps history).",
     "text_sha256": "223b0af796805601edd96900f83517d12c8da3a56b7e4a2d09b6bc9bb0d2a612"
   },
   {
-    "id": "B:SKILL:0050",
+    "id": "B:SKILL:0049",
     "file": "SKILL.md",
     "text": "Major redesign or new direction: choose a fresh unused slug (get_page confirms absent), write with put_page, and list the previous slug under supersedes:.",
     "text_sha256": "0567136d7143638f248513d0ba083b06fbd76a4ab34c346eb767e2539cf207e2"
   },
   {
-    "id": "B:SKILL:0054",
+    "id": "B:SKILL:0053",
     "file": "SKILL.md",
     "text": "Read the target repository: its README, agent instructions (CLAUDE.md, AGENTS.md), files the feature touches, and test layout. Every file path in the plan must exist, or be explicitly marked (new).",
     "text_sha256": "f4293f2fc8975c861bb2ef3915b1789a0dbc020790481febb4884c9fb9308fff"
   },
   {
-    "id": "B:SKILL:0056",
+    "id": "B:SKILL:0055",
     "file": "SKILL.md",
     "text": "Keep private notes out of the pasteable PR brief: summarize engineering requirements cleanly in sections 1–8 without copying private contact info, credentials, or confidential meeting quotes into the spec body; keep internal brain links in section 9 (References) so pasting sections 1–8 into a coding agent or public PR never leaks private brain content.",
     "text_sha256": "7102d069898db209793a339a9a41b3e9d0b069b4261b6bae41adc6769e6ff762"
   },
   {
-    "id": "B:SKILL:0076",
+    "id": "B:SKILL:0075",
     "file": "SKILL.md",
     "text": "Problem: a concrete failing case (commands, output, inputs), root cause with links to source files, and who is affected and how often.",
     "text_sha256": "676f052ec2ed98e571946fd9e1cf3b539db18ef9178a2929490ade366298126e"
   },
   {
-    "id": "B:SKILL:0103",
+    "id": "B:SKILL:0102",
     "file": "SKILL.md",
     "text": "Saving to the brain can cost money. GBrain's fact extraction is on by default: when GBrain has a key for a chat model (Anthropic, OpenAI, or a provider you set up), each page you write or change can start a paid model call that reads the new text. gbrain config set facts.extraction_enabled false turns it off for the whole brain. Before the first save in a session, tell the user that and ask once; after a yes, save without asking again (a yes that starts a routine covers that routine's saves; if nobody is there to answer, don't save and report the draft instead).",
     "text_sha256": "f2b3ae6ff0a8d8f7db3e3db38b2ef49af19d198dfe093820c390179e29fdbde8"
   },
   {
-    "id": "B:SKILL:0106",
+    "id": "B:SKILL:0105",
     "file": "SKILL.md",
     "text": "MCP host: after confirming exact slug status with get_page, write new plans with put_page (or revise an existing plan in place with edit_page; never append a duplicate set of the nine sections).",
     "text_sha256": "290da02cdcde16ddbc8b8cfd323182680c7e482ec0e8505eeaa3c8be4ab8e2c0"
   },
   {
-    "id": "B:SKILL:0107",
+    "id": "B:SKILL:0106",
     "file": "SKILL.md",
     "text": "Local GBrain CLI host: normalize SLUG, validate it stays strictly under $BRAIN_DIR/projects/ (no ..), create parent directories, write $BRAIN_DIR/$SLUG.md, commit only that file, and sync without embeddings:",
     "text_sha256": "f9ff43063339cb50c09b2dd4588c7f40350b4c2098167146aea7869793064575"
