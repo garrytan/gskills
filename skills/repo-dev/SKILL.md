@@ -22,6 +22,7 @@ tools:
   - write
 mutating: true
 proactive: on-request
+env: []
 ---
 
 # A clean workspace for every task

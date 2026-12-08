@@ -26,7 +26,7 @@ tools:
   - edit
   - write
 mutating: true
-proactive: on-request
+proactive: event
 ---
 
 # Cron feedback loop: one complaint, one targeted fix

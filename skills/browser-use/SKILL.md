@@ -21,7 +21,7 @@ tools:
   - exec
   - read
   - write
-mutating: true
+mutating: false
 proactive: on-request
 env:
   - BROWSER_USE_API_KEY

@@ -21,6 +21,7 @@ tools:
   - write
 mutating: true
 proactive: on-request
+env: []
 ---
 
 # Refactor: report first, change only what's approved

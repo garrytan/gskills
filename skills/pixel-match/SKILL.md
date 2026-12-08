@@ -20,7 +20,7 @@ tools:
   - exec
   - read
   - write
-mutating: true
+mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
