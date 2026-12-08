@@ -11,6 +11,8 @@ import {
   updateSyncState,
 } from '../../lib/install/sync-state.mjs';
 import { DEFAULT_ORIGIN } from '../../lib/install/release.mjs';
+import { takeLock } from '../../lib/install/main.mjs';
+import { checkSkill, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
 import { doctor as cronDoctor } from '../../skills/cron-doctor/scripts/doctor.mjs';
 import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
 import {
@@ -725,6 +727,145 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(secDrift.status, secDrift.out).toBe(7);
     expect(secDrift.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
     expect(fs.readFileSync(path.join(secDir, 'SKILL.md'), 'utf8')).toContain('Secondary workspace local edit.');
+  });
+
+  test('pass-2 hardening: main --expect-commit mismatch, --expect-manifest on main, verified-source gate, takeLock env isolation, corrupt state fail-closed, status lock fields, failed-journal idle guard, checkSkill .git & symlink preservation, and corrupt generation repair', () => {
+    const root = testDir('sync-pass2-hardening');
+    const runner = makeSource(root, 'skills-v1');
+    const editSkill = (d, note) => {
+      const skDir = fs.readdirSync(path.join(d, 'skills')).sort()[0];
+      const sk = path.join(d, 'skills', skDir, 'SKILL.md');
+      fs.appendFileSync(sk, '\n' + note + '\n');
+    };
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true, main: true });
+    const v2 = publishRelease(root, 'v2.0.0', 'skills-v2', { origin: v1.origin, stable: true, main: true, edit: (d) => editSkill(d, 'v2 pass2 note') });
+    const env = makeSelfContainedEnv(root);
+    const paths = gskillsPaths(env);
+
+    // Install v2 directly on main tracking v1.origin
+    expect(install(runner, ['--release', 'v2.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    expect(gskillsJson(['sync', 'config', '--channel', 'main'], env).status).toBe(0);
+
+    // 1. --channel main --expect-commit <older v1> fails closed with GSKILLS_RELEASE_DIGEST_MISMATCH
+    //    (never bypasses no-downgrade/rollback guards).
+    const mismatchMain = gskillsJson(['sync', '--channel', 'main', '--expect-commit', v1.commit], env);
+    expect(mismatchMain.status, mismatchMain.out).toBe(1);
+    expect(mismatchMain.err.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
+    expect(readJson(paths.receipt).source.commit).toBe(v2.commit);
+
+    const mismatchCheck = gskillsJson(['sync', '--check', '--channel', 'main', '--expect-commit', v1.commit], env);
+    expect(mismatchCheck.status, mismatchCheck.out).toBe(1);
+    expect(mismatchCheck.err.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
+
+    // 2. --channel main --expect-manifest is rejected upfront with GSKILLS_USAGE (exit 2).
+    const mainManifest = gskillsJson(['sync', '--channel', 'main', '--expect-manifest', 'a'.repeat(64)], env);
+    expect(mainManifest.status, mainManifest.out).toBe(2);
+    expect(mainManifest.err.code).toBe('GSKILLS_USAGE');
+
+    // 3. Direct --verified-source without active sync.lock + reexec marker is refused (exit 2).
+    const fakeDesc = path.join(root, 'fake-verified.json');
+    fs.writeFileSync(fakeDesc, JSON.stringify({ kind: 'branch', origin: v1.origin, branch: 'main', commit: v2.commit }));
+    const spoofed = install(runner, ['--verified-source', fakeDesc, '--sync-lock-token', 'badtoken', '--yes', '--harness', 'codex', '--json'], env);
+    expect(spoofed.status).toBe(2);
+    expect(jsonError(spoofed).code).toBe('GSKILLS_USAGE');
+
+    // 4. takeLock(paths, env) never mistakes process.env keys named 'token'/'env' for options or leaks them to install.lock.
+    const lockTestHome = path.join(root, 'lock-env-home');
+    const lockPaths = gskillsPaths({ ...env, GSKILLS_HOME: lockTestHome });
+    const envWithExtra = { ...env };
+    envWithExtra['token'] = 'example-env-marker';
+    envWithExtra['env'] = 'prod';
+    const unlock = takeLock(lockPaths, envWithExtra);
+    try {
+      const lockRaw = fs.readFileSync(path.join(lockPaths.gskills, 'install.lock'), 'utf8');
+      expect(lockRaw).not.toContain('example-env-marker');
+      expect(lockRaw.trim()).toBe(String(process.pid));
+    } finally {
+      unlock();
+    }
+
+    // 5. sync status accurately reports live lock holder pid/mode/started_at (and null when unlocked).
+    const unlockedStatus = gskillsJson(['sync', 'status'], env);
+    expect(unlockedStatus.status, unlockedStatus.out).toBe(0);
+    expect(unlockedStatus.body.data.lock).toBeNull();
+    const heldLock = acquireSyncLock(paths, env, { mode: 'sync' });
+    try {
+      const lockedStatus = gskillsJson(['sync', 'status'], env);
+      expect(lockedStatus.status, lockedStatus.out).toBe(0);
+      expect(lockedStatus.body.data.lock).toMatchObject({
+        pid: process.pid,
+        mode: 'sync',
+        stale_suspect: false,
+      });
+      expect(typeof lockedStatus.body.data.lock.started_at).toBe('string');
+    } finally {
+      heldLock.release();
+    }
+
+    // 6. Corrupt sync/state.json fails closed inside updateSyncState instead of wiping rollback_hold/config.
+    const sp = syncPaths(paths, env);
+    const savedStateRaw = fs.readFileSync(sp.stateFile, 'utf8');
+    fs.writeFileSync(sp.stateFile, '{corrupt json!!!');
+    expect(() => updateSyncState(paths, env, (s) => s)).toThrow(/corrupt or unreadable/);
+    fs.writeFileSync(sp.stateFile, savedStateRaw);
+
+    // 7. Fast idle up_to_date shortcut does NOT trigger when paths.journal has status === 'failed'.
+    const savedJournal = fs.existsSync(paths.journal) ? fs.readFileSync(paths.journal, 'utf8') : null;
+    fs.writeFileSync(paths.journal, JSON.stringify({ id: 'j-failed-test', status: 'failed', touched: [] }));
+    const checkWithFailedJournal = gskillsJson(['sync', '--check', '--channel', 'main'], env);
+    expect(checkWithFailedJournal.status, checkWithFailedJournal.out).toBe(10);
+    expect(checkWithFailedJournal.body.status).toBe('update_available');
+    // Routine sync --check fix command does not inadvertently pin --expect-commit, while pinned_sync_command preserves it.
+    expect(checkWithFailedJournal.body.fix).not.toContain('--expect-commit');
+    expect(checkWithFailedJournal.body.data.pinned_sync_command).toContain('--expect-commit ' + v2.commit);
+    if (savedJournal !== null) fs.writeFileSync(paths.journal, savedJournal);
+    else fs.rmSync(paths.journal, { force: true });
+
+    // 8. checkSkill rejects .git inside a skill folder, and materializeConflictWorkdir preserves symlinks without dereferencing.
+    const dotGitSkill = path.join(root, 'dotgit-skill');
+    fs.mkdirSync(path.join(dotGitSkill, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(dotGitSkill, 'SKILL.md'), '---\nname: dotgit-skill\ndescription: test\n---\nBody\n');
+    const chk = checkSkill(dotGitSkill);
+    expect(chk.ok).toBe(false);
+    expect(chk.problems.some((p) => p.includes('.git'))).toBe(true);
+
+    const secretTarget = path.join(root, 'outside-secret.txt');
+    fs.writeFileSync(secretTarget, 'SENSITIVE-OUTSIDE-DATA\n');
+    const symMine = path.join(root, 'sym-mine');
+    const symTheirs = path.join(root, 'sym-theirs');
+    fs.mkdirSync(symMine, { recursive: true });
+    fs.mkdirSync(symTheirs, { recursive: true });
+    fs.writeFileSync(path.join(symMine, 'SKILL.md'), '---\nname: sym-skill\ndescription: mine\n---\nMine\n');
+    fs.symlinkSync(secretTarget, path.join(symMine, 'link.txt'));
+    fs.writeFileSync(path.join(symTheirs, 'SKILL.md'), '---\nname: sym-skill\ndescription: theirs\n---\nTheirs\n');
+    const mat = materializeConflictWorkdir({
+      workDir: path.join(root, 'sym-work'),
+      evidenceDir: path.join(root, 'sym-ev'),
+      skill: 'sym-skill',
+      mineDir: symMine,
+      theirsDir: symTheirs,
+    });
+    expect(fs.lstatSync(path.join(mat.work_dir, 'yours', 'link.txt')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(mat.evidence_dir, 'yours', 'link.txt')).isSymbolicLink()).toBe(true);
+
+    // 9. Corrupt existing app-generations/<genId> is detected by sentinel digest verification and replaced cleanly.
+    const v3 = publishRelease(root, 'v3.0.0', 'skills-v2', { origin: v1.origin, stable: true, main: true, edit: (d) => editSkill(d, 'v3 gen verify note') });
+    const s3 = gskillsJson(['sync', '--channel', 'stable'], env);
+    expect(s3.status, s3.out).toBe(0);
+    const activeGen = activeAppGeneration(paths);
+    expect(activeGen).toBeTruthy();
+    const sentinel = path.join(paths.gskills, 'app-generations', '.' + activeGen + '.sha256');
+    expect(fs.existsSync(sentinel)).toBe(true);
+    // Tamper with a file inside the active generation dir, then force re-sync at v3 via --expect-commit.
+    const activeGenDir = path.join(paths.gskills, 'app-generations', activeGen);
+    fs.appendFileSync(path.join(activeGenDir, 'gskills.json'), '\n');
+    const repairSync = gskillsJson(['sync', '--channel', 'stable', '--expect-commit', v3.commit], env);
+    expect(repairSync.status, repairSync.out).toBe(0);
+    const repairedGen = activeAppGeneration(paths);
+    expect(repairedGen).toBeTruthy();
+    expect(repairedGen).not.toBe(activeGen);
+    expect(fs.existsSync(activeGenDir)).toBe(false);
+    expect(fs.existsSync(path.join(paths.gskills, 'app-generations', '.' + repairedGen + '.sha256'))).toBe(true);
   });
 
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
