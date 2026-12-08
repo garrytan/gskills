@@ -104,3 +104,8 @@ Go in order and stop at the first step that explains it:
 - Retry the same oversized command and hope.
 - Tell the user a task is blocked when it was one `tail -40` away from done.
 - Miss that an earlier run already succeeded because its result was long.
+
+## Hardening notes
+
+- **Private capture and pipeline status:** Set `umask 077` before `mktemp` so captured command output is owner-readable only (`0600`) and trap cleanup on exit. Capture both producer and consumer stderr and preserve every stage's exit code via `PIPESTATUS` (`ps=("${PIPESTATUS[@]}")`).
+- **Byte bounds, secret safety, and Windows portability:** Cap slices by bytes (e.g., `tail -c 4096`) as well as lines so minified blobs cannot flood context; inspect malformed JSON by byte count and first character class without printing raw secret bodies. On Windows or non-POSIX shells, use Node `spawnSync` with bounded file capture instead of bash redirection.

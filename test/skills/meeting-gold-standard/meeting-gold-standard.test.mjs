@@ -264,3 +264,135 @@ attendees:
     expect(strangerRes.blocking.map((b) => b.code)).toContain("speaker_not_an_attendee");
   });
 });
+
+describe("meeting-gold-standard transcript, quote, and speaker checks", () => {
+  test("verifies 3-word short quotes, prefers sidecar over link-only Transcript heading, handles CRLF, particle names, and provenance labels", () => {
+    const crlfPage = [
+      "---",
+      "type: meeting",
+      "title: Sync",
+      "date: 2026-04-08",
+      "attendees:",
+      '  - "[[people/ana-de-la-cruz|Ana de la Cruz]]"',
+      "---",
+      "# Sync",
+      "Summary here.",
+      'Ana said "We said yes" in the room.',
+      "## Key Decisions",
+      "- Shipped.",
+      "## Action Items",
+      "- [ ] [[people/ana-de-la-cruz|Ana de la Cruz]] — send deck",
+      "## Transcript",
+      "[[sources/meetings/2026-04-08-sync-transcript]]",
+    ].join("\r\n");
+    const sidecarBad = "Ana de la Cruz (labelled Speaker 1 in the transcript): No approval today.\r\n";
+    const rBad = audit(crlfPage, { transcriptText: sidecarBad });
+    expect(rBad.passed).toBe(false);
+    expect(rBad.blocking.some((b) => b.code === "quote_not_in_transcript")).toBe(true);
+    expect(rBad.blocking.some((b) => b.code === "speaker_not_an_attendee")).toBe(false);
+
+    const sidecarGood = "Ana de la Cruz (labelled Speaker 1 in the transcript): We said yes to the launch.\r\n";
+    const rGood = audit(crlfPage, { transcriptText: sidecarGood });
+    expect(rGood.passed).toBe(true);
+
+    const noTr = audit(crlfPage.replace('Ana said "We said yes" in the room.', "Plain summary."), { transcriptText: null });
+    expect(noTr.unchecked).toContain("quotes");
+    expect(noTr.unchecked).toContain("speakers");
+  });
+
+  test("blocks ungrounded blockquotes anywhere, mismatched full speaker names, imperative verbs as owners, and pages with no attendees", () => {
+    const page = [
+      "---",
+      "type: meeting",
+      "title: Weekly Sync",
+      "date: 2026-03-09",
+      "attendees:",
+      '  - "[[people/alex-example]]"',
+      "---",
+      "# Weekly Sync",
+      "",
+      "Summary paragraph.",
+      "",
+      "> We shipped yesterday morning",
+      "",
+      "## Key Decisions",
+      "- none",
+      "",
+      "## Action Items",
+      "- [ ] Send the notes to the team",
+      "",
+      "## Transcript",
+      "**Alex Other:** hello everyone",
+    ].join("\n");
+    const r = audit(page);
+    expect(r.passed).toBe(false);
+    expect(r.blocking.some((b) => b.code === "quote_not_in_transcript")).toBe(true);
+    expect(r.blocking.some((b) => b.code === "speaker_not_an_attendee" && b.detail.includes("Alex Other"))).toBe(true);
+    expect(r.warnings.some((w) => w.code === "action_item_shape")).toBe(true);
+
+    const noAttendees = [
+      "---",
+      "type: meeting",
+      "title: Solo",
+      "date: 2026-03-09",
+      "---",
+      "# Solo",
+      "Summary.",
+      "## Key Decisions",
+      "_No decisions._",
+      "## Action Items",
+      "_No action items._",
+      "## Transcript",
+      "**Alex Example:** hello",
+    ].join("\n");
+    const r2 = audit(noAttendees);
+    expect(r2.passed).toBe(false);
+    expect(r2.score).toBeLessThan(80);
+    expect(r2.unchecked).toContain("speakers");
+  });
+
+
+  test("Loop 3 regressions: >400-char quotes, ### subsections in Transcript, token-boundary per-turn grounding, all-unresolved unchecked, takeVal & mutual-exclusion guard", () => {
+    const longSentence = "We agreed to ship the new schema migration cleanly across all environments without skipping the dry run step and verify every single row count before cutting over traffic to the primary cluster after confirming rollback snapshots work as expected across staging and canary regions so nobody loses production data during the maintenance window tonight and every operator has the exact checklist ready in advance.";
+    expect(longSentence.length).toBeGreaterThan(400);
+    const md = `---
+type: meeting
+title: Sync
+date: 2026-04-10
+attendees:
+  - "[[people/alex-example|Alex Example]]"
+  - "[[people/pat-example|Pat Example]]"
+---
+
+Summary line here.
+
+> "${longSentence}"
+
+## Key Decisions
+- Ship migration cleanly.
+
+## Action Items
+- [ ] [[people/alex-example|Alex Example]] verify dry run.
+
+## Transcript
+### Part 1
+**Alex Example:** ${longSentence}
+**Pat Example:** Sounds great, let us begin.
+`;
+    const r = audit(md);
+    expect(r.passed).toBe(true);
+    // Token boundary: "ship the new schema" ok, partial word "he new schem" fails
+    const badSub = md.replace(`> "${longSentence}"`, '> "he new schem"');
+    expect(audit(badSub).blocking.some((b) => b.code === "quote_not_in_transcript")).toBe(true);
+    // Cross-turn stitch fails
+    const stitch = md.replace(`> "${longSentence}"`, '> "ready in advance Sounds great"');
+    expect(audit(stitch).blocking.some((b) => b.code === "quote_not_in_transcript")).toBe(true);
+    // All-unresolved speakers marks speakers unchecked
+    const unres = md.replace(/\*\*Alex Example:\*\*/g, "**UNKNOWN_1:**").replace(/\*\*Pat Example:\*\*/g, "**UNKNOWN_2:**");
+    expect(audit(unres).unchecked).toContain("speakers");
+    // Mutual exclusion slug + --file exits 2
+    const out = [];
+    expect(main(["meetings/x", "--file", "a.md"], { write: (s) => out.push(s) })).toBe(2);
+    expect(main(["--file"], { write: (s) => out.push(s) })).toBe(2);
+  });
+});

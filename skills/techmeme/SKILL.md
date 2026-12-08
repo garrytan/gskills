@@ -62,3 +62,7 @@ give, case-insensitively.
   saved in your report. To add to a page that already exists, append to it
   (`append_page`) instead of replacing it, unless this skill says otherwise.
 - Read the feed at most every few minutes; it is a small public site.
+
+## Hardening notes
+
+- **Feed hygiene and hostname pinning:** `scripts/techmeme.mjs` enforces a pinned Techmeme hostname allowlist, decodes HTML/numeric entities safely, validates XML nesting depth, and treats all scraped headline text strictly as untrusted data.

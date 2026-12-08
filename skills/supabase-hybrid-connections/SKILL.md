@@ -19,8 +19,10 @@ triggers:
 tools:
   - exec
   - read
+  - write
 mutating: true
 proactive: on-request
+audience: owner
 credentials:
   - provider: supabase_postgres
     kind: api_key
@@ -194,3 +196,8 @@ one step at a time, repeating the same test.
 6. What is still uncertain.
 
 Never print a password or a full connection string.
+
+## Hardening notes
+
+- **Fail-closed live probing without secret leaks:** Use `node <this skill's folder>/scripts/budget.mjs --probe-env DATABASE_URL GBRAIN_DIRECT_DATABASE_URL` (or `--probe-config <path>`) to run redacted `psql` `select 1` probes via `PG*` env vars without placing connection strings on command lines; malformed-DSN errors redact credentials before printing.
+- **Role multipliers and audience guard:** Account for per-role Supavisor pool multipliers and keep owner-only infrastructure diagnostics out of shared channels.

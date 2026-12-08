@@ -21,6 +21,7 @@ mutating: true
 proactive: on-request
 env:
   - GSKILLS_HOME
+  - GSKILLS_SAFETY_AUDIT_MODEL
 ---
 
 # Upstream skill sync
@@ -109,3 +110,7 @@ same steps apply.
 One line per skill: merged clean, merged after N decisions (and what was
 decided), or left as it was and why, with the base used. Then how many are
 still waiting.
+
+## Hardening notes
+
+- **Digest translation and offline policy checks:** `scripts/merge.mjs` translates `--toward` digests cleanly across custom and upstream trees, verifies relative link containment (rejecting traversal such as `../../etc/passwd`), ignores macOS junk files like `.DS_Store`, and runs offline content-policy checks before reporting a merge clean.

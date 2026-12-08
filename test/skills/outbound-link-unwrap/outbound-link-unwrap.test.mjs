@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseRoots, poisoned, scanJunk, unwrap } from "../../../skills/outbound-link-unwrap/scripts/path-guard.mjs";
+import { main, parseRoots, poisoned, scanJunk, unwrap , parseRef } from "../../../skills/outbound-link-unwrap/scripts/path-guard.mjs";
 
 const NOTES = ["", "home", "user", "notes"].join("/");
 const roots = { "example-org/notes": NOTES };
@@ -147,5 +147,87 @@ describe("outbound-link-unwrap", () => {
     expect(found.length).toBe(1);
     expect(found[0].bytes).toBe(8);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("outbound-link-unwrap URI, Bitbucket, containment, and stdin checks", () => {
+  test("rejects non-HTTP URI schemes, supports Bitbucket Cloud URLs, expands ~ roots, preserves # in existing paths, enforces link containment, and supports --stdin", () => {
+    expect(poisoned("mailto:alex@example.com")).toContain("URI scheme");
+    expect(poisoned("vscode://file/tmp/a.md")).toContain("URI scheme");
+    expect(unwrap("mailto:alex@example.com", opts).ok).toBe(false);
+    expect(unwrap("vscode://file/tmp/a.md", opts).ok).toBe(false);
+
+    const bb = unwrap("https://bitbucket.org/example-org/notes/src/main/docs/a.md", {
+      ...opts,
+      roots: { "bitbucket.org/example-org/notes": NOTES },
+    });
+    expect(bb.ok).toBe(true);
+    expect(bb.path).toBe(NOTES + "/docs/a.md");
+    expect(bb.ref).toBe("main");
+
+    const tilde = parseRoots("example-org/notes=~/my-notes");
+    expect(tilde["example-org/notes"]).not.toContain("~");
+
+    const dir = mkdtempSync(join(tmpdir(), "unwrap-l2-"));
+    try {
+      mkdirSync(join(dir, "src", "C#"), { recursive: true });
+      writeFileSync(join(dir, "src", "C#", "Program.cs"), "class P {}\n");
+      const hashPath = unwrap("src/C#/Program.cs", { cwd: dir, roots: {} });
+      expect(hashPath.ok).toBe(true);
+      expect(hashPath.path).toBe(join(dir, "src", "C#", "Program.cs"));
+      expect(hashPath.exists).toBe(true);
+
+      // Relative Markdown link escaping workspace must be refused
+      expect(unwrap("[outside](../../etc/passwd)", { cwd: dir, roots: {} }).ok).toBe(false);
+      // Stdin mode avoids shell quoting on apostrophes
+      expect(main(["check", "--stdin"], { readStdin: () => "notes/it's-fine.md\n" })).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("never falls back to untrusted Markdown labels on non-repo URLs, handles balanced parens and refs/heads raw URLs, and allows Next.js bracket routes", () => {
+    expect(unwrap("[/etc/passwd](https://example.com/blog/post)", opts).ok).toBe(false);
+    expect(poisoned("[slug]/page.tsx")).toBe(null);
+    const paren = unwrap("[page](https://github.com/example-org/notes/blob/main/app/(auth)/page.tsx)", opts);
+    expect(paren.ok).toBe(true);
+    expect(paren.path).toBe(NOTES + "/app/(auth)/page.tsx");
+    const rawRefs = unwrap("https://raw.githubusercontent.com/example-org/notes/refs/heads/main/a/b.md", {
+      ...opts,
+      roots: { "github.com/example-org/notes": NOTES },
+    });
+    expect(rawRefs.ok).toBe(true);
+    expect(rawRefs.path).toBe(NOTES + "/a/b.md");
+    expect(rawRefs.ref).toBe("main");
+
+    const dir = mkdtempSync(join(tmpdir(), "unwrap-nextjs-"));
+    mkdirSync(join(dir, "app", "[slug]"), { recursive: true });
+    writeFileSync(join(dir, "app", "[slug]", "page.tsx"), "export default null;");
+    expect(scanJunk(dir)).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+
+  test("Loop 3 regressions: rejects unknown post-subcommand flags, supports --, handles README.md:10, preserves # in non-existent plain paths, CommonMark angle brackets, empty stdin JSON exit 1", () => {
+    expect(parseRef("README.md:10")).toMatchObject({ path: "README.md", line: 10, via: "path" });
+    expect(parseRef("   ").error).toBe("empty");
+    expect(parseRef("src/C#/NewFile.cs").path).toBe("src/C#/NewFile.cs");
+    expect(parseRef("[doc](<docs/my file.md>)")).toMatchObject({ path: "docs/my file.md", via: "link" });
+    expect(main(["unwrap", "--bogus"])).toBe(2);
+    expect(main(["unwrap", "--stdin", "--json"], { readStdin: () => "   \n" })).toBe(1);
+
+    // Fix #9: split #/? before decoding on links (%23 preserved), and bare README.md#installation resolves existing README.md
+    const pLink = parseRef("[source](src/C%23/Program.cs#L10)");
+    expect(pLink).toMatchObject({ path: "src/C#/Program.cs", line: 10, via: "link" });
+    const fragDir = mkdtempSync(join(tmpdir(), "unwrap-frag-"));
+    try {
+      writeFileSync(join(fragDir, "README.md"), "# Hi\n");
+      const u = unwrap("README.md#installation", { cwd: fragDir, roots: {} });
+      expect(u.ok).toBe(true);
+      expect(u.path).toBe(join(fragDir, "README.md"));
+      expect(u.exists).toBe(true);
+    } finally {
+      rmSync(fragDir, { recursive: true, force: true });
+    }
   });
 });
