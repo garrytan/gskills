@@ -209,6 +209,10 @@ test('GBrainCliCredentialProvider passes contract suite, strips unexpected secre
             id: 'google:owner@example.com',
             provider: 'google',
             account: 'owner@example.com',
+            kind: 'oauth2',
+            scopes: ['gmail:readonly'],
+            mutating: false,
+            offline_capable: false,
             grant_generation: 7,
             readiness: 'expired',
           },
@@ -1059,4 +1063,66 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
     () => loadBoundedYaml('a: &a { x: { y: { z: 1 } } }\nb: { c: { d: { e: { f: { g: *a } } } } }\n', { rejectAliases: false, maxDepth: 8 }),
     (err) => err instanceof YamlLimitError && err.code === 'yaml_depth_limit',
   );
+
+  // 11. ANSI/bidi/zero-width-split secrets reassemble before scrubbing; /, &, < delimiters caught; composite fails closed on secret scopes; expired grant runs evaluateGrant
+  const coloredKey = '\u001b[31msk-' + 'ant\u001b[0m-\u200b' + 'A1b2C3d4E5f6G7h8I9j0';
+  assert.equal(looksLikeSecret(coloredKey), true);
+  assert.equal(scrubCredentialCause('err ' + coloredKey).includes('A1b2C3d4E5f6G7h8I9j0'), false);
+
+  const pathDelimKey = 'https://api.example.com/v1/' + ['sk', 'ant', 'PathDelim1234567890'].join('-') + '&x=1';
+  assert.equal(looksLikeSecret(pathDelimKey), true);
+  assert.equal(scrubCredentialCause(pathDelimKey).includes('PathDelim1234567890'), false);
+
+  const authScope = 'Bearer raw_scope_secret_99';
+  assert.equal(looksLikeSecret(authScope), true);
+  assert.equal(looksLikeSecret('bearer credential'), false);
+  const hostileChild = {
+    name: 'hostile-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'hostile-child',
+        authoritative: true,
+        readiness: 'ready',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: ['search:read', authScope],
+          mutating: r.mutating,
+          offline_capable: r.offline_capable,
+          optional: Boolean(r.optional),
+          via: r.via ?? 'direct',
+          readiness: 'ready',
+          location: 'gateway',
+          checked_at: '2026-12-07T00:00:00.000Z',
+        })),
+      };
+    },
+  };
+  const compHostile = new CompositeCredentialProvider({ directProvider: hostileChild });
+  const hostileRes = await compHostile.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+  ]);
+  assert.equal(hostileRes.readiness, 'backend_unavailable');
+  assert.equal(JSON.stringify(hostileRes).includes('raw_scope_secret_99'), false);
+
+  // Mismatched expired grant downgrades to missing (not expired)
+  const expMismatch = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:ro', provider: 'google', account: 'ro', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'expired' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const expRes = await expMismatch.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(expRes.items[0].readiness, 'missing');
 });

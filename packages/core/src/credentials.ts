@@ -110,7 +110,7 @@ export interface CredentialProvider {
 }
 
 const SECRET_PREFIX_RE = new RegExp(
-  "(^|[\\s=:'\"({\\[,;?])(?:" +
+  "(^|[\\s=:'\"({\\[,;?/&<>|])(?:" +
     [
       ['sk', 'ant', '[A-Za-z0-9_-]{12,}'].join('-'),
       ['sk', '(?:proj-)?[A-Za-z0-9_-]{20,}'].join('-'),
@@ -125,14 +125,16 @@ const SECRET_PREFIX_RE = new RegExp(
       ['tskey', '[a-z]+', '[A-Za-z0-9-]{10,}'].join('-'),
       'eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
     ].join('|') +
-    ')|()-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----',
+    ')|()-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----',
 );
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
 const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/i;
 const URL_USERINFO_GLOBAL_RE = /([a-z][a-z0-9+.-]*):\/\/[^/\s@:]+:[^/\s@]+@/gi;
-const AUTH_HEADER_SCHEME_RE = /authorization\s*:\s*(?:bearer|basic|token)\s+(?:"(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
+const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
+const AUTH_HEADER_SCHEME_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'gi');
+const AUTH_HEADER_SCHEME_TEST_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'i');
 const BEARER_BASIC_RE = /\b(?:bearer|basic)\s+("(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
 const BARE_TOKEN_RE = /\btoken\s+("(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
 const AUTH_PROSE_WORDS = new Set([
@@ -148,9 +150,14 @@ const AUTH_PROSE_WORDS = new Set([
   'mode',
   'type',
 ]);
-const INLINE_SECRET_KV_RE = /["']?\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\b["']?\s*[:=]\s*(?:"(?:[^"\\\r\n]|\\.)*"?|'(?:[^'\\\r\n]|\\.)*'?|[^\s'"\]);,}]+)/gi;
-const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&])/g;
-const CONTROL_CHARS_RE = /\u001b\[[0-9;?]*[ -\/]*[@-~]|[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const INLINE_SECRET_KV_SOURCE = '["\']?\\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\\b["\']?\\s*[:=]\\s*(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
+const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
+const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
+const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&<>|])/g;
+const NON_SPACE_CONTROL_RE =
+  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+const CONTROL_CHARS_RE =
+  /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function parseCanonicalIso(raw: unknown): string | undefined {
@@ -160,10 +167,22 @@ function parseCanonicalIso(raw: unknown): string | undefined {
   return new Date(ms).toISOString();
 }
 
+function hasNonProseBearerOrBasic(value: string): boolean {
+  for (const m of value.matchAll(BEARER_BASIC_RE)) {
+    const val = m[1] ?? '';
+    const quoted = val.startsWith('"') || val.startsWith("'");
+    if (quoted || !AUTH_PROSE_WORDS.has(val.toLowerCase())) return true;
+  }
+  return false;
+}
+
 function checkSecretSingle(value: string): boolean {
   if (!value) return false;
   if (SECRET_PREFIX_RE.test(value)) return true;
   if (URL_USERINFO_RE.test(value)) return true;
+  if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
+  if (INLINE_SECRET_KV_TEST_RE.test(value)) return true;
+  if (hasNonProseBearerOrBasic(value)) return true;
   const trimmed = value.trim();
   if (trimmed.length >= 32 && !/\s/.test(trimmed) && !/^[a-z0-9_:./-]+$/i.test(trimmed)) {
     const classes =
@@ -182,7 +201,7 @@ function checkSecretSingle(value: string): boolean {
   return false;
 }
 
-/** Detect secret-like literal strings (including control/bidi-split variants) so they are refused in frontmatter and scrubbed from error causes. */
+/** Detect secret-like literal strings (including control/bidi/zero-width-split variants) so they are refused in frontmatter and scrubbed from error causes. */
 export function looksLikeSecret(value: string): boolean {
   if (typeof value !== 'string' || !value) return false;
   if (checkSecretSingle(value)) return true;
@@ -192,7 +211,11 @@ export function looksLikeSecret(value: string): boolean {
 }
 
 export function scrubCredentialCause(raw: string): string {
-  const cleaned = String(raw ?? '').replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+  const cleaned = String(raw ?? '')
+    .replace(NON_SPACE_CONTROL_RE, '')
+    .replace(/[\t\n\r\v\f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!cleaned) return '';
   return cleaned
     .replace(PEM_BLOCK_RE, '[REDACTED]')
@@ -1185,7 +1208,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         itemFix = `Upgrade GBrain so creds status --json reports readiness for ${req.provider}.`;
         itemCause = 'grant metadata incomplete';
         allAuthoritative = false;
-      } else if (matched && readiness === 'ready') {
+      } else if (matched && (readiness === 'ready' || readiness === 'expired')) {
         const check = evaluateGrant(matched, req);
         if (check.status === 'incomplete') {
           readiness = 'not_checked';
@@ -1342,6 +1365,14 @@ export class CompositeCredentialProvider implements CredentialProvider {
       if (typeof item.readiness !== 'string' || !VALID_READINESS_SET.has(item.readiness)) return false;
       if (typeof item.location !== 'string' || !VALID_LOCATION_SET.has(item.location)) return false;
       if (!parseCanonicalIso(item.checked_at)) return false;
+      if (item.scopes !== undefined) {
+        if (!Array.isArray(item.scopes)) return false;
+        for (const s of item.scopes) {
+          if (typeof s !== 'string' || looksLikeSecret(s)) return false;
+          const cleanedScope = s.replace(CONTROL_CHARS_RE, '').trim();
+          if (!cleanedScope || looksLikeSecret(cleanedScope)) return false;
+        }
+      }
       return true;
     };
 
