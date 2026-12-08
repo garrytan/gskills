@@ -20,12 +20,14 @@ import * as contractLines from "./rules/contract-lines.mjs";
 import * as releaseManifest from "./rules/release-manifest.mjs";
 import * as harnessTernary from "./rules/harness-ternary.mjs";
 import * as pageTypes from "./rules/page-types.mjs";
+import * as evalAndResearchHygiene from "./rules/eval-and-research-hygiene.mjs";
+import * as composes from "./rules/composes.mjs";
 import * as catalog from "../catalog/rule.mjs";
 import * as guard from "../guard/rule.mjs";
 import * as jobs from "../jobs/rule.mjs";
 import * as issueForm from "../issue-form/rule.mjs";
 
-export const RULES = [contract, frontmatter, helperClosure, linkClosure, skillLocalRefs, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, pageTypes];
+export const RULES = [contract, frontmatter, composes, helperClosure, linkClosure, skillLocalRefs, envKeys, sensitiveData, ownerPhrasing, datedIncident, contentPolicy, installSets, brainModes, actionPins, catalog, guard, jobs, issueForm, contractLines, releaseManifest, harnessTernary, pageTypes, evalAndResearchHygiene];
 
 const USAGE = "usage: node tools/check/run.mjs [--root DIR] [--only rule,rule] [--release] [--require-gbrain] [--gbrain PATH] [--manifest FILE] [--list-keys] [--json] [--list-rules]";
 
@@ -33,7 +35,16 @@ export function loadAllow(root) {
   const path = join(root, "tools/check/allow.json");
   if (!existsSync(path)) return [];
   const list = JSON.parse(readFileSync(path, "utf8"));
-  for (const a of list) if (!a.rule || !a.path || typeof a.reason !== "string" || a.reason.trim().length < 10) throw new Error("tools/check/allow.json: each entry needs rule, path and a reason of at least 10 characters");
+  for (const a of list) {
+    if (!a.rule || !a.path || typeof a.reason !== "string" || a.reason.trim().length < 10) {
+      throw new Error("tools/check/allow.json: each entry needs rule, path and a reason of at least 10 characters");
+    }
+    if (a.rule === "composes" || a.rule.startsWith("composes/")) {
+      if (a.rule !== "composes" || a.code !== "composes/duplication" || typeof a.child !== "string" || !a.child.trim() || a.path.endsWith("/")) {
+        throw new Error('tools/check/allow.json: composes entries must specify { rule: "composes", code: "composes/duplication", path (exact file), child, reason }');
+      }
+    }
+  }
   return list;
 }
 
@@ -47,7 +58,16 @@ export function check(root, options = {}) {
   for (const rule of RULES) {
     if (only && !only.has(rule.id)) continue;
     for (const f of rule.run(ctx)) {
-      const allowed = allow.some((a) => (a.rule === f.rule || a.rule === f.rule.split("/")[0]) && (a.path === f.path || (a.path.endsWith("/") && f.path.startsWith(a.path))));
+      const allowed = allow.some((a) => {
+        if (f.rule === "composes" || f.rule.startsWith("composes/")) {
+          return a.rule === "composes" &&
+            a.code === "composes/duplication" &&
+            f.code === "composes/duplication" &&
+            a.path === f.path &&
+            a.child === f.child;
+        }
+        return (a.rule === f.rule || a.rule === f.rule.split("/")[0]) && (a.path === f.path || (a.path.endsWith("/") && f.path.startsWith(a.path)));
+      });
       if (!allowed) findings.push(f);
     }
   }

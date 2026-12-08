@@ -18,10 +18,12 @@ triggers:
 tools:
   - exec
   - read
+  - write
   - search
   - query
 mutating: true
 proactive: event
+audience: owner
 ---
 
 # Resolve, don't report: fix the gaps you can fix
@@ -81,3 +83,8 @@ Report instead of fixing, and say what you tried and what is blocking, when:
 - it is risky or expensive enough that a quick yes first is worth it.
 
 Then the report carries a recommendation, not a bare warning.
+
+## Hardening notes
+
+- **Owner-only backups and secret redaction:** Before editing local config, copy the original to an owner-only `0700` backup directory outside git checkouts and drop-in config folders with mode `0600` (excluding `*.bak-*` from live scans). Never print raw credentials in status lines—log `(value redacted)`.
+- **Cross-directory rename detection:** Use `git log -M --diff-filter=R --name-status --format=%h -n 500 -- ":/"` so moved files are found even when running from a subdirectory, and pass search needles via `process.argv` instead of shell interpolation.

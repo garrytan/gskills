@@ -7,7 +7,7 @@
  * skills/conventions/ and every file directly in skills/) must each match
  * GBrain's file at the same path.
  * Usage:
- *   bun coverage/identity.ts --gbrain-root <GBrain checkout at the tag> --tag <tag> [--skills skills] [--map coverage/gbrain-skills.json] [--ignore <file name>]...
+ *   bun coverage/identity.ts --gbrain-root <GBrain checkout at the tag> --tag <tag> [--skills skills] [--map coverage/gbrain-skills.json] [--ignore <file name>]... [--ignore-dir <dir name>]...
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -18,16 +18,20 @@ import { loadMap, type CoverageMap } from './check.ts';
 
 export interface SkillIdentity { skill: string; status: 'identical' | 'differs' | 'missing-upstream'; problems: string[] }
 
-function files(dir: string, ignore: Set<string>): string[] {
+function files(dir: string, ignore: Set<string>, ignoreDirs: Set<string> = new Set()): string[] {
   const out: string[] = [];
-  const walk = (d: string) => {
+  const walk = (d: string, depth: number) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (!ignore.has(e.name)) out.push(relative(dir, p));
+      if (e.isDirectory()) {
+        if (depth === 0 && ignoreDirs.has(e.name)) continue;
+        walk(p, depth + 1);
+      } else if (!ignore.has(e.name)) {
+        out.push(relative(dir, p).replaceAll('\\', '/'));
+      }
     }
   };
-  walk(dir);
+  walk(dir, 0);
   return out.sort();
 }
 
@@ -37,13 +41,35 @@ function firstDiff(a: Buffer, b: Buffer): number {
   return n;
 }
 
-/** Compare one gskills skill folder with GBrain's copy of the same skill. */
-export function compareSkill(skill: string, ours: string, upstream: string, ignore: Set<string> = new Set()): SkillIdentity {
+/** Validate a single top-level directory name passed to --ignore-dir. */
+export function isValidIgnoreDir(name: string): boolean {
+  return Boolean(name) && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\') && !name.includes('\0');
+}
+
+/**
+ * Compare one gskills skill folder with GBrain's copy of the same skill.
+ * ignoreDirs is intentionally asymmetric: matching top-level directories are
+ * ignored ONLY on the local gskills side. If upstream GBrain ever ships files
+ * inside an ignored directory name, comparison fails closed.
+ */
+export function compareSkill(
+  skill: string,
+  ours: string,
+  upstream: string,
+  ignore: Set<string> = new Set(),
+  ignoreDirs: Set<string> = new Set(),
+): SkillIdentity {
   if (!existsSync(upstream) || !statSync(upstream).isDirectory()) return { skill, status: 'missing-upstream', problems: [`GBrain has no skills/${skill}/ at this release`] };
   const problems: string[] = [];
-  const mine = files(ours, ignore);
+  const mine = files(ours, ignore, ignoreDirs);
   const theirs = files(upstream, ignore);
   for (const f of theirs) {
+    const slash = f.indexOf('/');
+    const topDir = slash > 0 ? f.slice(0, slash) : '';
+    if (topDir && ignoreDirs.has(topDir)) {
+      problems.push(`upstream GBrain ships ${f} inside ignored dir "${topDir}" (--ignore-dir is gskills-only)`);
+      continue;
+    }
     if (!mine.includes(f)) { problems.push(`missing ${f}`); continue; }
     const a = readFileSync(join(ours, f));
     const b = readFileSync(join(upstream, f));
@@ -66,10 +92,16 @@ export function partitionMoveNames(map: CoverageMap): { checked: string[]; maint
 }
 
 /** Every skill folder in skillsDir that the map says moves from GBrain, compared with GBrain's skills/ folder. */
-export function checkIdentity(skillsDir: string, gbrainSkills: string, moveNames: string[], ignore: Set<string> = new Set()): SkillIdentity[] {
+export function checkIdentity(
+  skillsDir: string,
+  gbrainSkills: string,
+  moveNames: string[],
+  ignore: Set<string> = new Set(),
+  ignoreDirs: Set<string> = new Set(),
+): SkillIdentity[] {
   if (!existsSync(skillsDir)) return [];
   const present = readdirSync(skillsDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
-  return moveNames.filter(n => present.includes(n)).sort().map(n => compareSkill(n, join(skillsDir, n), join(gbrainSkills, n), ignore));
+  return moveNames.filter(n => present.includes(n)).sort().map(n => compareSkill(n, join(skillsDir, n), join(gbrainSkills, n), ignore, ignoreDirs));
 }
 
 /** Every shared file gskills carries (each file in skillsDir/conventions/ and each file directly in skillsDir), compared with GBrain's file at the same path. */
@@ -106,8 +138,12 @@ if (import.meta.main) {
     skills: { type: 'string', default: join(import.meta.dir, '..', 'skills') },
     map: { type: 'string', default: join(import.meta.dir, 'gbrain-skills.json') },
     ignore: { type: 'string', multiple: true, default: [] },
+    'ignore-dir': { type: 'string', multiple: true, default: [] },
   } });
-  if (!values['gbrain-root'] || !values.tag) { console.error('usage: bun coverage/identity.ts --gbrain-root <dir> --tag <tag> [--skills <dir>]'); process.exit(2); }
+  if (!values['gbrain-root'] || !values.tag) { console.error('usage: bun coverage/identity.ts --gbrain-root <dir> --tag <tag> [--skills <dir>] [--ignore-dir <dir>]...'); process.exit(2); }
+  for (const d of values['ignore-dir']!) {
+    if (!isValidIgnoreDir(d)) { console.error(`identity: invalid --ignore-dir value ${JSON.stringify(d)} (must be a single directory name)`); process.exit(2); }
+  }
   const root = resolve(values['gbrain-root']);
   if (!existsSync(join(root, '.git'))) { console.error(`identity: ${root} is not a git checkout, so its tag can't be confirmed`); process.exit(2); }
   {
@@ -118,7 +154,8 @@ if (import.meta.main) {
   }
   const map = loadMap(values.map!);
   const { checked: move, maintainedInGskills } = partitionMoveNames(map);
-  const skills = checkIdentity(resolve(values.skills!), join(root, 'skills'), move, new Set(values.ignore));
+  const ignoreDirs = new Set(values['ignore-dir']);
+  const skills = checkIdentity(resolve(values.skills!), join(root, 'skills'), move, new Set(values.ignore), ignoreDirs);
   const shared = checkShared(resolve(values.skills!), join(root, 'skills'), new Set(values.ignore));
   const results = [...skills, ...shared];
   for (const r of results) {

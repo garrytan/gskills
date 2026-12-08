@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { driftFor, unshelved, unindexed, drift, fix, main } from "../../../skills/brain-librarian/scripts/librarian.mjs";
+import { driftFor, unshelved, unindexed, drift, fix, parseArgs, main } from "../../../skills/brain-librarian/scripts/librarian.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" });
 
@@ -127,4 +127,79 @@ test("the sync it runs on its own never embeds, so it spends nothing", () => {
   fix(dir, { unindexed: { checked: 1, total: 1, missing: ["people/a.md"], lookupErrors: [] } }, run);
   const sync = calls.find((c) => c[0] === "gbrain" && c[1] === "sync");
   expect(sync).toEqual(["gbrain", "sync", "--no-pull", "--no-embed"]);
+});
+
+test("main exits 0 after --fix repairs all uncommitted notes and rejects invalid args", () => {
+  const dir = repo();
+  writeFileSync(join(dir, "people", "new-note.md"), "# New Note\n");
+  const logs = [], errs = [];
+  const ol = console.log, oe = console.error;
+  console.log = (s) => logs.push(s); console.error = (s) => errs.push(s);
+  try {
+    expect(main(["--brain", dir, "--fix"], { run: fakeRun() })).toBe(0);
+    expect(main(["--brain", dir, "--sample", "nope"], { run: fakeRun() })).toBe(2);
+    expect(main(["--brain", dir, "--bogus"], { run: fakeRun() })).toBe(2);
+    expect(main(["--brain", dir, "--all", "--json"], { run: fakeRun() })).toBe(1);
+  } finally { console.log = ol; console.error = oe; }
+  expect(logs[0]).toContain("clean after repairs");
+  expect(driftFor("concepts/acme-concept.md", "---\ntype: concept\n---\n" + "a".repeat(5200))).toEqual([]);
+  expect(driftFor("companies/acme-seed-round.md", "---\ntype: company\n---\n" + "a".repeat(5200))).toEqual([]);
+  expect(() => parseArgs(["--limit", "0"])).toThrow(/positive integer/);
+});
+
+test("unshelved routes partially staged and root instruction files to review", () => {
+  const dir = repo();
+  writeFileSync(join(dir, "AGENTS.md"), "# Agent rules\n");
+  writeFileSync(join(dir, "people", "jordan-lee.md"), "# Jordan v1\n");
+  git(dir, "add", "people/jordan-lee.md");
+  writeFileSync(join(dir, "people", "jordan-lee.md"), "# Jordan v2\n");
+  const u = unshelved(dir, fakeRun());
+  expect(u.files).toEqual([]);
+  expect(u.review).toContainEqual({ path: "AGENTS.md", change: "repository root file" });
+  expect(u.review).toContainEqual({ path: "people/jordan-lee.md", change: "partially staged" });
+});
+
+test("loop2: --only rejects unapproved files, --page rejects missing paths, meeting under sources/ flags drift, and post-commit sync runs when unindexed present", () => {
+  expect(driftFor("sources/q4.md", "---\ntype: meeting\n---\n# Q4\n").some((s) => s.signal === "source-is-entity")).toBe(true);
+  expect(() => parseArgs(["--taxonomy", "--fix"])).toThrow(/--all/);
+  expect(() => parseArgs(["--page", "a.md"])).toThrow(/--taxonomy/);
+  expect(() => parseArgs(["--only", "a.md"])).toThrow(/--fix/);
+  const calls = [];
+  const stub = (cmd, args) => { calls.push([cmd, ...args]); return { code: 0, out: "" }; };
+  const subset = fix("/tmp", { unshelved: { files: ["a.md", "b.md"] }, unindexed: { missing: [] } }, stub, { allowFiles: ["a.md"] });
+  expect(subset[0].ok).toBe(true);
+  expect(subset[0].files).toBe(1);
+  const unknown = fix("/tmp", { unshelved: { files: ["a.md"] }, unindexed: { missing: [] } }, stub, { allowFiles: ["nope.md"] });
+  expect(unknown[0].ok).toBe(false);
+  expect(unknown[0].error).toContain("nope.md");
+  const toctou = fix("/tmp", { unshelved: { files: ["a.md", "b.md"] }, unindexed: { missing: [] } }, stub, { allowFiles: ["a.md"], seenFiles: ["a.md"] });
+  expect(toctou[0].ok).toBe(false);
+  expect(toctou[0].error).toContain("b.md");
+  const synced = fix("/tmp", { unshelved: { files: ["a.md"] }, unindexed: { missing: [] } }, stub, { allowFiles: ["a.md"] });
+  expect(synced.some((s) => s.step === "sync" && s.ok === true)).toBe(true);
+  expect(calls.some((c) => c[0] === "gbrain" && c[1] === "sync" && c.includes("--no-embed"))).toBe(true);
+});
+
+test("loop3: db_only inline comments and fail-closed YAML, symlink ancestor containment on --page, and pre-mutation --page validation", async () => {
+  const { symlinkSync, rmSync } = await import("node:fs");
+  const { dbOnlyPrefixes } = await import("../../../skills/brain-librarian/scripts/librarian.mjs");
+  const dir = repo();
+  const outside = mkdtempSync(join(tmpdir(), "outside-"));
+  try {
+    writeFileSync(join(dir, "gbrain.yml"), "storage:\n  db_only: [\"raw/posts\", \"transcripts\"] # keep out of git\n");
+    expect(dbOnlyPrefixes(dir)).toEqual({ prefixes: ["raw/posts/", "transcripts/"] });
+    writeFileSync(join(dir, "gbrain.yml"), "storage:\n  db_only: [\"unclosed\n");
+    expect(dbOnlyPrefixes(dir).error).toContain("malformed");
+    expect(unshelved(dir, fakeRun()).error).toContain("malformed");
+    unlinkSync(join(dir, "gbrain.yml"));
+    writeFileSync(join(outside, "secret.md"), "# Outside\n");
+    symlinkSync(outside, join(dir, "linked-dir"));
+    const d = drift(dir, { page: "linked-dir/secret.md", run: fakeRun() });
+    expect(d.error).toContain("outside");
+    writeFileSync(join(dir, "people", "uncommitted.md"), "# Uncommitted\n");
+    const calls = [];
+    const code = main(["--brain", dir, "--all", "--fix", "--page", "missing.md"], { run: fakeRun(new Set(), calls) });
+    expect(code).toBe(2);
+    expect(calls.some((c) => c[0] === "git" && c[1] === "commit")).toBe(false);
+  } finally { rmSync(outside, { recursive: true, force: true }); }
 });

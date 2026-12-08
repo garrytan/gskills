@@ -4,13 +4,15 @@
 // way to delete, and it re-checks the snapshot, the source and the guards first. Dry run by default.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const home = () => process.env.GSKILLS_HOME || join(homedir(), ".gskills");
 export const manifestPath = () => process.env.GSKILLS_ARCHIVE_MANIFEST || join(home(), "archive", "manifest.jsonl");
+export const stageBaseDir = (stageDir) => resolve(stageDir || process.env.GSKILLS_ARCHIVE_STAGE_DIR || join(home(), "archive"));
+function freeBytesAt(dir) { try { let p = dir; while (!existsSync(p) && dirname(p) !== p) p = dirname(p); const s = statfsSync(p); return Number(s.bavail) * Number(s.bsize); } catch { return null; } }
 
 export function real(p) {
   p = resolve(p);
@@ -19,7 +21,7 @@ export function real(p) {
 }
 
 export function protectedPaths(h = homedir(), extra = []) {
-  const deep = [join(h, ".ssh"), join(h, ".gnupg"), join(h, ".config"), join(h, ".claude"), join(h, ".codex"), join(h, ".gbrain"), join(h, ".gskills"), join(h, ".aws"), home(), dirname(manifestPath()), "/etc", "/usr", "/bin", "/sbin", "/boot", "/proc", "/sys"];
+  const deep = [join(h, ".ssh"), join(h, ".gnupg"), join(h, ".config"), join(h, ".claude"), join(h, ".codex"), join(h, ".agents"), join(h, ".gbrain"), join(h, ".gskills"), join(h, ".aws"), home(), dirname(manifestPath()), "/etc", "/usr", "/bin", "/sbin", "/boot", "/proc", "/sys"];
   return { roots: ["/", h, "/home", "/Users", "/var", "/opt"].map(real), deep: deep.concat((process.env.GSKILLS_ARCHIVE_PROTECT || "").split(":").filter(Boolean), extra).map(real) };
 }
 
@@ -55,7 +57,12 @@ export function lifeline(path) {
   try { repo = repoAddress(); } catch {}
   const scheme = /^([a-z0-9]+):/.exec(repo)?.[1];
   const keys = [["the restic password file", process.env.RESTIC_PASSWORD_FILE], ["the program RESTIC_PASSWORD_COMMAND runs", commandFile(process.env.RESTIC_PASSWORD_COMMAND)], ["the storage credentials file", process.env.AWS_SHARED_CREDENTIALS_FILE || join(homedir(), ".aws")], ["the Google credentials file", process.env.GOOGLE_APPLICATION_CREDENTIALS], ["the restic repository file", process.env.RESTIC_REPOSITORY_FILE], ["the restic repository", !scheme ? repo : scheme === "local" ? repo.slice(6) : ""], ["the restic cache", process.env.RESTIC_CACHE_DIR]];
-  for (const [what, p] of keys) if (p && within(real(p), path)) return "refused: " + what + " is inside it, and deleting it would lose the way into the archive";
+  for (const [what, p] of keys) {
+    if (!p) continue;
+    const rp = real(p);
+    if (within(rp, path)) return "refused: " + what + " is inside it, and deleting it would lose the way into the archive";
+    if (within(path, rp)) return "refused: it is inside " + what + ", and archiving or deleting it would damage the archive";
+  }
   return null;
 }
 
@@ -97,9 +104,12 @@ export function firstDiff(a, b) {
 }
 
 export function gitWork(root, run = sh) {
-  if (!lstatSync(root).isDirectory()) return [];
   const found = [];
+  const checked = new Set();
   const check = (repo) => {
+    const key = real(repo);
+    if (checked.has(key)) return null;
+    checked.add(key);
     const git = (...a) => run("git", ["-C", repo, ...a]);
     const head = git("symbolic-ref", "-q", "HEAD");
     if (head.code === 1) return { repo, problem: "detached HEAD" };
@@ -109,6 +119,10 @@ export function gitWork(root, run = sh) {
     const dirty = status.stdout.trim(), unpushed = log.stdout.trim();
     return dirty || unpushed ? { repo, uncommitted: dirty ? dirty.split("\n").length : 0, unpushed: unpushed ? unpushed.split("\n").length : 0 } : null;
   };
+  const startDir = lstatSync(root).isDirectory() ? root : dirname(root);
+  const top = run("git", ["-C", startDir, "rev-parse", "--show-toplevel"]);
+  if (top.code === 0 && top.stdout.trim()) found.push(check(top.stdout.trim()));
+  if (!lstatSync(root).isDirectory()) return found.filter(Boolean);
   const visit = (dir) => {
     const names = readdirSync(dir);
     if (["HEAD", "objects", "refs"].every((n) => names.includes(n))) return found.push({ repo: dir, problem: "bare repository" });
@@ -139,14 +153,34 @@ export function resticError(stderr) {
   return (classes.find(([, re]) => re.test(stderr)) || ["other"])[0];
 }
 
-export function readManifest(file = manifestPath()) {
-  if (!existsSync(file)) return [];
+export function readManifestStrict(file = manifestPath()) {
+  if (!existsSync(file)) return { items: [], invalidLines: [], missing: true, file };
   const latest = new Map();
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try { const r = JSON.parse(line); latest.set(r.id, { ...(latest.get(r.id) || {}), ...r }); } catch {}
+  const invalidLines = [];
+  const lines = readFileSync(file, "utf8").replace(/^\uFEFF/, "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const r = JSON.parse(line);
+      if (!r || typeof r !== "object" || typeof r.id !== "string" || !r.id) { invalidLines.push(i + 1); continue; }
+      latest.set(r.id, { ...(latest.get(r.id) || {}), ...r });
+    } catch { invalidLines.push(i + 1); }
   }
-  return [...latest.values()];
+  return { items: [...latest.values()], invalidLines, missing: false, file };
+}
+
+export function readManifest(file = manifestPath()) {
+  return readManifestStrict(file).items;
+}
+
+export function appendManifestRecord(record, file = manifestPath(), opts) {
+  let prefix = "";
+  if (existsSync(file)) {
+    const cur = readFileSync(file, "utf8");
+    if (cur.length > 0 && !cur.endsWith("\n")) prefix = "\n";
+  }
+  appendFileSync(file, prefix + JSON.stringify(record) + "\n", opts);
 }
 
 export const list = () => readManifest().map((r) => (r.verified ? r : { ...r, unverified: true }));
@@ -161,11 +195,18 @@ export function plan(opts, { run = sh } = {}) {
   if (why) return { ok: false, error: "refused: " + why };
   const lost = lifeline(path);
   if (lost) return { ok: false, error: lost };
-  const id = opts.id ? slug(opts.id) : slug(path.split(sep).pop()) + "-" + new Date().toISOString().slice(0, 10);
+  const baseSlug = opts.id ? slug(opts.id) : slug(path.split(sep).pop());
+  if (!baseSlug) return { ok: false, error: "--id or folder name must contain at least one letter or digit" };
+  const id = opts.id ? baseSlug : baseSlug + "-" + new Date().toISOString().slice(0, 10);
   if (readManifest().some((r) => r.id === id && r.verified)) return { ok: false, error: "an archived item already has the id " + id + "; pass another --id" };
   const files = walk(path).filter((e) => e.type === "file");
   const git = gitWork(path, run);
-  return { ok: true, id, path, files: files.length, bytes: files.reduce((n, f) => n + f.size, 0), git_with_unsaved_work: git, repository: repoKind(), password_set: Boolean(process.env.RESTIC_PASSWORD_FILE || process.env.RESTIC_PASSWORD || process.env.RESTIC_PASSWORD_COMMAND), can_remove: git.length === 0 };
+  let repoFingerprint = null;
+  try { const addr = repoAddress(); if (addr) repoFingerprint = createHash("sha256").update(addr).digest("hex").slice(0, 12); } catch {}
+  const bytes = files.reduce((n, f) => n + f.size, 0);
+  const stageDir = stageBaseDir(opts.stageDir);
+  const stageFree = freeBytesAt(stageDir);
+  return { ok: true, id, path, files: files.length, bytes, stage_dir: stageDir, stage_free_bytes: stageFree, git_with_unsaved_work: git, repository: repoKind(), repo_fingerprint: repoFingerprint, password_set: Boolean(process.env.RESTIC_PASSWORD_FILE || process.env.RESTIC_PASSWORD || process.env.RESTIC_PASSWORD_COMMAND), can_remove: git.length === 0 };
 }
 
 export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
@@ -173,6 +214,7 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   if (!p.ok) return p;
   if (!p.repository || !p.password_set) return { ...p, ok: false, error: "set RESTIC_REPOSITORY (or RESTIC_REPOSITORY_FILE) and RESTIC_PASSWORD_FILE to the user's own restic repository first" };
   if (!opts.run) return { ...p, dry_run: true };
+  if (p.stage_free_bytes !== null && p.bytes > 0 && p.stage_free_bytes < p.bytes) return { ...p, ok: false, error: "not enough free disk space in staging directory " + p.stage_dir + " (" + p.stage_free_bytes + " bytes free, need at least " + p.bytes + "); pass --stage-dir or set GSKILLS_ARCHIVE_STAGE_DIR to a larger volume before uploading" };
   const before = await tree(p.path);
   const listFile = join(home(), "archive", "listings", p.id + ".jsonl");
   mkdirSync(dirname(listFile), { recursive: true, mode: 0o700 });
@@ -184,18 +226,22 @@ export async function archive(opts, { run = sh, now = () => new Date() } = {}) {
   const snapshot = summary?.snapshot_id;
   if (!snapshot) return { ok: false, id: p.id, error: "restic did not report a snapshot id; nothing was removed" };
   const after = await tree(p.path);
-  const v = after.digest !== before.digest ? { ok: false, error: "the source changed during the backup; archive it again when nothing is writing to it" } : await verify({ snapshot, path: p.path, listFile, want: before }, { run });
+  const v = after.digest !== before.digest ? { ok: false, error: "the source changed during the backup; archive it again when nothing is writing to it" } : await verify({ snapshot, path: p.path, listFile, want: before, stageDir: opts.stageDir, bytes: p.bytes }, { run });
   const record = { id: p.id, title: opts.title || p.id, aliases: opts.aliases || [], reason: opts.reason || "", path: p.path, host: hostname(), files: p.files, bytes: p.bytes, tree_sha256: before.digest, listing: listFile, protect: (opts.protect || []).map((x) => resolve(x)), snapshot, repository: p.repository, archived_at: now().toISOString(), verified: v.ok, removed: false };
   mkdirSync(dirname(manifestPath()), { recursive: true, mode: 0o700 });
-  appendFileSync(manifestPath(), JSON.stringify(record) + "\n", { mode: 0o600 });
+  appendManifestRecord(record, manifestPath(), { mode: 0o600 });
   if (!v.ok) return { ...record, ok: false, error: "verification failed: " + v.error + "; the local copy is untouched" };
   return { ...record, ok: true, note: "verified; once the user says yes, delete the local copy with --remove " + p.id };
 }
 
-export async function verify({ snapshot, path, listFile, want }, { run = sh } = {}) {
+export async function verify({ snapshot, path, listFile, want, stageDir, bytes = 0 }, { run = sh } = {}) {
+  const base = stageBaseDir(stageDir);
+  const free = freeBytesAt(base);
+  if (free !== null && bytes > 0 && free < bytes) return { ok: false, error: "not enough free disk space in staging directory " + base + " (" + free + " bytes free, need at least " + bytes + "); pass --stage-dir or set GSKILLS_ARCHIVE_STAGE_DIR to a larger volume" };
   const check = run("restic", ["check"]);
   if (check.code !== 0) return { ok: false, error: "restic check failed (" + resticError(check.stderr) + ")" };
-  const stage = mkdtempSync(join(home(), "archive", "verify-"));
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const stage = mkdtempSync(join(base, "verify-"));
   try {
     const r = run("restic", ["restore", snapshot, "--target", stage]);
     if (r.code !== 0) return { ok: false, error: "test restore failed (" + resticError(r.stderr) + ")" };
@@ -206,12 +252,18 @@ export async function verify({ snapshot, path, listFile, want }, { run = sh } = 
     if (got.text !== want.text) return { ok: false, error: "the test restore differs at " + firstDiff(want.text, got.text) };
     return { ok: true };
   } finally {
+    const makeWritable = (d) => { try { const st = lstatSync(d); if (st.isDirectory()) { chmodSync(d, (st.mode & 0o7777) | 0o700); for (const n of readdirSync(d)) makeWritable(join(d, n)); } } catch {} };
+    makeWritable(stage);
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
-export async function remove({ id, protect = [] }, { run = sh, now = () => new Date(), hash = fileHash, rm = rmSync } = {}) {
-  const rec = readManifest().find((r) => r.id === id);
+export async function remove({ id, protect = [], stageDir }, { run = sh, now = () => new Date(), hash = fileHash, rm = rmSync } = {}) {
+  const manifest = readManifestStrict();
+  if (manifest.invalidLines.length) {
+    return { ok: false, id, manifest: manifest.file, invalid_lines: manifest.invalidLines, error: "manifest at " + manifest.file + " has malformed JSON on line(s) " + manifest.invalidLines.join(", ") + "; fix the manifest before removing so restore-data can read it" };
+  }
+  const rec = manifest.items.find((r) => r.id === id);
   if (!rec) return { ok: false, error: "no archived item with id " + id };
   if (rec.removed) return { ok: true, id, removed: true, note: "already removed" };
   if (!rec.verified) return { ok: false, id, error: "not verified; the local copy stays" };
@@ -225,9 +277,9 @@ export async function remove({ id, protect = [] }, { run = sh, now = () => new D
   try { kept = JSON.parse(snaps.stdout).some((s) => (s.id === rec.snapshot || s.short_id === rec.snapshot) && (s.paths || []).includes(rec.path)); } catch {}
   if (snaps.code !== 0 || !kept) return { ok: false, id, error: "can't confirm snapshot " + rec.snapshot + " is still in the repository" + (snaps.code ? " (" + resticError(snaps.stderr) + ")" : "") + "; the local copy stays" };
   const git = gitWork(rec.path, run);
-  if (git.length) return { ok: false, id, git_with_unsaved_work: git, error: "a git repository inside has uncommitted, unpushed or unknown work; push it or make a git bundle first" };
+  if (git.length) return { ok: false, id, git_with_unsaved_work: git, error: "a git repository inside has uncommitted, unpushed, or unknown work; push it, resolve it, or make a git bundle stored outside the folder first" };
   if (!existsSync(rec.listing)) return { ok: false, id, error: "the listing taken at archive time is missing; the local copy stays" };
-  const v = await verify({ snapshot: rec.snapshot, path: rec.path, listFile: rec.listing, want: { text: readFileSync(rec.listing, "utf8") } }, { run });
+  const v = await verify({ snapshot: rec.snapshot, path: rec.path, listFile: rec.listing, want: { text: readFileSync(rec.listing, "utf8") }, stageDir, bytes: rec.bytes || 0 }, { run });
   if (!v.ok) return { ok: false, id, error: "the archive no longer passes a full test restore: " + v.error + "; the local copy stays" };
   const now1 = await tree(rec.path, hash);
   if (now1.digest !== rec.tree_sha256 || now1.seen !== JSON.stringify(walk(rec.path))) return { ok: false, id, error: "the folder changed since it was archived; archive it again before removing" };
@@ -240,31 +292,45 @@ export async function remove({ id, protect = [] }, { run = sh, now = () => new D
     try { renameSync(aside, rec.path); } catch (e) { return { ok: false, id, error: "the folder changed while it was being removed and moving it back failed (" + e.code + "); everything is at " + aside }; }
     return { ok: false, id, error: "the folder changed while it was being removed; archive it again before removing" };
   }
+  const mw = (d) => { try { const st = lstatSync(d); if (st.isDirectory()) { chmodSync(d, (st.mode & 0o7777) | 0o700); for (const n of readdirSync(d)) mw(join(d, n)); } } catch {} };
+  mw(aside);
   rm(aside, { recursive: true, force: true });
-  appendFileSync(manifestPath(), JSON.stringify({ id, removed: true, removed_at: now().toISOString() }) + "\n");
+  appendManifestRecord({ id, removed: true, removed_at: now().toISOString() });
   return { ok: true, id, removed: true, path: rec.path, bytes_freed: rec.bytes };
 }
 
-async function main() {
-  const a = process.argv.slice(2);
+export function parseCliArgs(a) {
   const opts = { aliases: [], protect: [] };
+  const need = (k, i) => {
+    const v = a[i + 1];
+    if (v === undefined || v === "" || v.startsWith("--")) throw new Error(k + " requires a value");
+    return v;
+  };
   for (let i = 0; i < a.length; i++) {
-    const k = a[i], v = a[i + 1];
-    if (k === "--path") { opts.path = v; i++; }
-    else if (k === "--id") { opts.id = v; i++; }
-    else if (k === "--title") { opts.title = v; i++; }
-    else if (k === "--alias") { opts.aliases.push(v); i++; }
-    else if (k === "--reason") { opts.reason = v; i++; }
-    else if (k === "--protect") { opts.protect.push(v); i++; }
-    else if (k === "--limit-upload") { opts.limitUpload = v; i++; }
-    else if (k === "--remove") { opts.removeId = v; i++; }
+    const k = a[i];
+    if (k === "--path") { opts.path = need(k, i); i++; }
+    else if (k === "--id") { opts.id = need(k, i); i++; }
+    else if (k === "--title") { opts.title = need(k, i); i++; }
+    else if (k === "--alias") { opts.aliases.push(need(k, i)); i++; }
+    else if (k === "--reason") { opts.reason = need(k, i); i++; }
+    else if (k === "--protect") { opts.protect.push(need(k, i)); i++; }
+    else if (k === "--limit-upload") { opts.limitUpload = need(k, i); i++; }
+    else if (k === "--stage-dir") { opts.stageDir = need(k, i); i++; }
+    else if (k === "--remove") { opts.removeId = need(k, i); i++; }
     else if (k === "--run") opts.run = true;
-    else if (k === "--list") { console.log(JSON.stringify(list(), null, 2)); return; }
-    else { console.error("unknown option " + k); process.exit(2); }
+    else if (k === "--list") opts.listOnly = true;
+    else throw new Error("unknown option " + k);
   }
-  if (opts.limitUpload !== undefined && !/^[1-9]\d*$/.test(opts.limitUpload)) { console.error("--limit-upload takes a whole number of KiB/s"); process.exit(2); }
-  if (opts.removeId !== undefined && (opts.run || opts.path)) { console.error("--remove <id> runs on its own, after a verified --run"); process.exit(2); }
-  const out = opts.removeId !== undefined ? await remove({ id: opts.removeId, protect: opts.protect }) : await archive(opts);
+  if (opts.limitUpload !== undefined && !/^[1-9]\d*$/.test(opts.limitUpload)) throw new Error("--limit-upload takes a whole number of KiB/s");
+  if (opts.removeId !== undefined && (opts.run || opts.path)) throw new Error("--remove <id> runs on its own, after a verified --run");
+  return opts;
+}
+
+async function main() {
+  let opts;
+  try { opts = parseCliArgs(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(2); }
+  if (opts.listOnly) { console.log(JSON.stringify(list(), null, 2)); return; }
+  const out = opts.removeId !== undefined ? await remove({ id: opts.removeId, protect: opts.protect, stageDir: opts.stageDir }) : await archive(opts);
   console.log(JSON.stringify(out, null, 2));
   process.exit(out.ok ? 0 : 1);
 }

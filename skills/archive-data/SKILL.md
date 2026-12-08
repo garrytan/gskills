@@ -33,6 +33,7 @@ env:
   - RESTIC_CACHE_DIR
   - AWS_SHARED_CREDENTIALS_FILE
   - GOOGLE_APPLICATION_CREDENTIALS
+  - GSKILLS_ARCHIVE_STAGE_DIR
 credentials:
   - provider: restic
     kind: api_key
@@ -207,3 +208,9 @@ Snapshot: <snapshot id> in <repository kind>; verified by a full test restore of
 Local copy: kept | removed (freed <size>)
 Bring it back: restore-data, "<alias>"
 ```
+
+## Hardening notes
+
+- **Added flags and env:** `--stage-dir <path>` (or `GSKILLS_ARCHIVE_STAGE_DIR`) selects the verification restore staging folder; staging must never overlap the source path, the target repository, or any protected path.
+- **Refusal and safety guards:** `scripts/archive.mjs` rejects symlinks or realpath escapes into protected system or credential folders, checks free disk space before full test restore, verifies every entry (mode bits, symlinks, checksums, and manifest JSONL append) before reporting proof, and never deletes the source without a separate explicit user confirmation after proof succeeds.
+- **Recovery:** If a test restore fails partway, leave the local source untouched, remove only the temporary staging folder, and report the failing entry and restic exit code.

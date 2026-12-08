@@ -167,3 +167,8 @@ End each session with: files crawled, by tier; files written; pages created and 
 - Photos and video: the media skill the user has, and `brain-image-embed` for showing images on pages.
 - Meetings and recordings: `meeting-ingestion`.
 - A single PDF the user wants read: the PDF reading skill, or `brain-pdf` to render a page as PDF.
+
+## Hardening notes
+
+- **Added flags:** `scripts/crawl.mjs` supports `--exclude <glob>`, `--manifest <path>`, `--tier <name>`, `--limit <n>`, and `--status` for resumable, bounded crawling.
+- **Safety and bounds:** Rejects symlink escapes outside the source archive root, skips binary or oversized files beyond configured caps with explicit manifest entries, writes manifest checkpoints atomically, and pauses for user consent before sending archive text to any hosted model.

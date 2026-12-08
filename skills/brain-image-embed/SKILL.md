@@ -66,3 +66,9 @@ Saving to the brain can cost money. GBrain's fact extraction is on by default: w
 - Uploading an image and never touching the page.
 - Linking the original site's image URL directly.
 - A signed link pasted into a page; it works today and fails next week.
+
+## Hardening notes
+
+- **Added flags:** `scripts/check-images.mjs` supports `--check-full-links`, `--allow-hosts <csv>`, `--overwrite`, `--max-mb <n>`, and `--out <path>`.
+- **Network and SSRF guards:** Image downloads block private, loopback, and link-local hosts unless explicitly permitted via `--allow-hosts`, enforce byte caps (`--max-mb`), validate image magic bytes and extensions, and refuse path traversal outside the target media folder.
+- **Privacy and recovery:** Never embed images containing unredacted secrets or private tokens into public pages; if an image fetch fails or exceeds the size limit, keep the note's prose intact and record the skipped asset clearly.

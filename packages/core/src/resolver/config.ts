@@ -82,10 +82,32 @@ export const SESSION_START_TOKEN_CAP = 600;
 /** The harnesses whose user catalog setup builds and whose hook lane has a SessionStart entry, so the only ones a dirs or session_start key applies to. */
 const DIRS_HARNESSES = ['claude-code', 'codex'];
 
+export const COMPOSE_MAX_DEPTH_DEFAULT = 2;
+export const COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT = 1;
+export const COMPOSE_MAX_DEPTH_MAX = 3;
+export const COMPOSE_MAX_CHILDREN_DEFAULT = 6;
+export const COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT = 2;
+export const COMPOSE_MAX_CHILDREN_MIN = 1;
+export const COMPOSE_MAX_CHILDREN_MAX = 12;
+export const COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT = 6000;
+export const COMPOSE_SKILL_TOKEN_BUDGET_MIN = 1000;
+export const COMPOSE_SKILL_TOKEN_BUDGET_MAX = 16_000;
+export const UNKNOWN_SKILL_TOKENS_CONSERVATIVE = 1500;
+
+export interface ComposeSettings {
+  maxDepth: number;
+  maxChildren: number;
+  skillTokenBudget: number;
+  disabled: boolean;
+  explicitlyDisabled: boolean;
+  invalid: string | null;
+}
+
 export interface ResolverSettings {
   sessionTokenBudget: number;
   autoRebuild: boolean;
   router: RouterSettings;
+  compose: ComposeSettings;
 }
 
 export const ROUTER_TIMEOUT_MS_MIN = 200;
@@ -200,12 +222,96 @@ export function readResolverSection(configFile: string): Record<string, unknown>
   return {};
 }
 
-export function readResolverSettings(configFile: string, env: NodeJS.ProcessEnv = process.env, harness?: string): ResolverSettings {
+function validateComposeDepth(v: unknown, key: string): number {
+  if (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= COMPOSE_MAX_DEPTH_MAX) return v as number;
+  throw configInvalid(key, `must be an integer from 0 to ${COMPOSE_MAX_DEPTH_MAX} (0 disables composition)`);
+}
+
+function validateComposeChildren(v: unknown, key: string): number {
+  if (Number.isInteger(v) && (v as number) >= COMPOSE_MAX_CHILDREN_MIN && (v as number) <= COMPOSE_MAX_CHILDREN_MAX) return v as number;
+  throw configInvalid(key, `must be an integer from ${COMPOSE_MAX_CHILDREN_MIN} to ${COMPOSE_MAX_CHILDREN_MAX}`);
+}
+
+function validateComposeSkillTokenBudget(v: unknown, key: string): number {
+  if (Number.isInteger(v) && (v as number) >= COMPOSE_SKILL_TOKEN_BUDGET_MIN && (v as number) <= COMPOSE_SKILL_TOKEN_BUDGET_MAX) return v as number;
+  throw configInvalid(key, `must be an integer from ${COMPOSE_SKILL_TOKEN_BUDGET_MIN} to ${COMPOSE_SKILL_TOKEN_BUDGET_MAX}`);
+}
+
+/**
+ * Composition settings for `harness`. Never throws: invalid `compose_*` keys
+ * disable ONLY composition (`invalid` set), never silencing the resolver.
+ * Global `compose_max_depth: 0` ALWAYS overrides built-in and `per_harness` values.
+ */
+export function composeSettings(section: Record<string, unknown>, harness?: string): ComposeSettings {
+  const p = 'skills.resolver.';
+  const defaultDepth = harness === 'openclaw' ? COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT : COMPOSE_MAX_DEPTH_DEFAULT;
+  const defaultChildren = harness === 'openclaw' ? COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT : COMPOSE_MAX_CHILDREN_DEFAULT;
+  try {
+    const globalDepth = section.compose_max_depth !== undefined
+      ? validateComposeDepth(section.compose_max_depth, `${p}compose_max_depth`)
+      : undefined;
+    const globalChildren = section.compose_max_children !== undefined
+      ? validateComposeChildren(section.compose_max_children, `${p}compose_max_children`)
+      : undefined;
+    const globalBudget = section.compose_skill_token_budget !== undefined
+      ? validateComposeSkillTokenBudget(section.compose_skill_token_budget, `${p}compose_skill_token_budget`)
+      : undefined;
+    const per = section.per_harness;
+    const mine = harness && per && typeof per === 'object' && !Array.isArray(per)
+      ? (per as Record<string, unknown>)[harness]
+      : undefined;
+    const rec = mine && typeof mine === 'object' && !Array.isArray(mine) ? (mine as Record<string, unknown>) : null;
+    const perDepth = rec?.compose_max_depth !== undefined
+      ? validateComposeDepth(rec.compose_max_depth, `${p}per_harness.${harness}.compose_max_depth`)
+      : undefined;
+    const perChildren = rec?.compose_max_children !== undefined
+      ? validateComposeChildren(rec.compose_max_children, `${p}per_harness.${harness}.compose_max_children`)
+      : undefined;
+    const perBudget = rec?.compose_skill_token_budget !== undefined
+      ? validateComposeSkillTokenBudget(rec.compose_skill_token_budget, `${p}per_harness.${harness}.compose_skill_token_budget`)
+      : undefined;
+    const maxChildren = perChildren ?? globalChildren ?? defaultChildren;
+    const skillTokenBudget = perBudget ?? globalBudget ?? COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT;
+    if (globalDepth === 0) {
+      return { maxDepth: 0, maxChildren, skillTokenBudget, disabled: true, explicitlyDisabled: true, invalid: null };
+    }
+    const maxDepth = perDepth ?? globalDepth ?? defaultDepth;
+    return {
+      maxDepth,
+      maxChildren,
+      skillTokenBudget,
+      disabled: maxDepth === 0,
+      explicitlyDisabled: perDepth === 0,
+      invalid: null,
+    };
+  } catch (e) {
+    return {
+      maxDepth: 0,
+      maxChildren: defaultChildren,
+      skillTokenBudget: COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT,
+      disabled: true,
+      explicitlyDisabled: false,
+      invalid: (e as Error).message,
+    };
+  }
+}
+
+export function readResolverSettings(
+  configFile: string,
+  env: NodeJS.ProcessEnv = process.env,
+  harness?: string,
+  composeHarness?: string,
+): ResolverSettings {
   const section = readResolverSection(configFile);
   const budget = section.session_token_budget === undefined ? DEFAULT_SESSION_TOKEN_BUDGET
     : validateSessionTokenBudget(section.session_token_budget, 'skills.resolver.session_token_budget');
   const autoRebuild = env.GBRAIN_SKILLS_NO_AUTOREBUILD === '1' || env.GSKILLS_SKILLS_NO_AUTOREBUILD === '1' ? false : section.auto_rebuild !== false;
-  return { sessionTokenBudget: budget, autoRebuild, router: routerSettings(section, harness) };
+  return {
+    sessionTokenBudget: budget,
+    autoRebuild,
+    router: routerSettings(section, harness),
+    compose: composeSettings(section, composeHarness ?? harness),
+  };
 }
 
 /** What the hook lane adds to each turn's input. */
@@ -274,7 +380,7 @@ export function laneTurnSettings(section: Record<string, unknown>, harness: stri
     const key = `${p}per_harness.${h}`;
     if (!(HARNESSES as readonly string[]).includes(h)) throw configInvalid(key, `names no harness (one of ${HARNESSES.join(', ')})`);
     if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
-    if (Object.keys(o).some(k => k !== 'top_k' && k !== 'min_match' && k !== 'top_gate' && k !== 'dirs' && k !== 'session_start' && (k !== 'owner_sender_ids' || h !== 'hermes') && (k !== 'router' || h !== 'openclaw'))) throw configInvalid(key, `may hold only top_k, min_match, top_gate, dirs and session_start`);
+    if (Object.keys(o).some(k => k !== 'top_k' && k !== 'min_match' && k !== 'top_gate' && k !== 'dirs' && k !== 'session_start' && k !== 'compose_max_depth' && k !== 'compose_max_children' && k !== 'compose_skill_token_budget' && (k !== 'owner_sender_ids' || h !== 'hermes') && (k !== 'router' || h !== 'openclaw'))) throw configInvalid(key, `may hold only top_k, min_match, top_gate, dirs, session_start and compose_* keys`);
     const r = o as Record<string, unknown>;
     if (r.dirs !== undefined) {
       if (!DIRS_HARNESSES.includes(h)) throw configInvalid(`${key}.dirs`, `applies only to ${DIRS_HARNESSES.join(' and ')}, whose user catalog setup builds`);

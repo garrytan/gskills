@@ -1,6 +1,17 @@
-// Routing eval fixtures for skills/web-screenshot. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"screenshot this page at a size I can post https://example.com/dashboard","expected_skill":"web-screenshot"}
-{"intent":"take a screenshot of this chart on example.org","expected_skill":"web-screenshot"}
-{"intent":"take a screenshot of the network diagram on this site","expected_skill":"web-screenshot"}
-{"intent":"capture this visualization so the labels are readable","expected_skill":"web-screenshot"}
-{"intent":"my phone screenshots are filling up storage, help","expected_skill":null}
+{"intent":"Screenshot this webpage at https://example.com/pricing so I can put the PNG in a deck.","expected_skill":"web-screenshot"}
+{"intent":"Take a screenshot of this chart URL https://example.com/metrics and retake until readable.","expected_skill":"web-screenshot"}
+{"intent":"Capture a clean PNG screenshot of this public dashboard URL at 1440x900.","expected_skill":"web-screenshot"}
+{"intent":"Screenshot this site https://example.com/status cleanly without cutting off the legend.","expected_skill":"web-screenshot"}
+{"intent":"Take a web screenshot of https://example.com/report and check that the labels are legible.","expected_skill":"web-screenshot"}
+{"intent":"Capture a clean screenshot of this web page visualization for my presentation.","expected_skill":"web-screenshot"}
+{"intent":"Grab a readable PNG capture of https://example.com/benchmarks with headless Chrome.","expected_skill":"web-screenshot"}
+{"intent":"Screenshot this public URL https://example.com/changelog so the headline stands alone.","expected_skill":"web-screenshot"}
+{"intent":"Archive this web page as a lasting offline HTML file with a SHA-256 receipt.","expected_skill":"web-archive","ambiguous_with":["web-screenshot"]}
+{"intent":"Log into our staging dashboard, click through the filters, and inspect the result.","expected_skill":"browser-use","ambiguous_with":["web-screenshot"]}
+{"intent":"Turn this quote from my reading notes into a shareable dark-mode quote card image.","expected_skill":"quote-card","ambiguous_with":["web-screenshot"]}
+{"intent":"Grade this already-saved PNG screenshot ./hero.png to see if it is ready to post.","expected_skill":"screenshot-eval","ambiguous_with":["web-screenshot"]}
+{"intent":"Build clean HTML and CSS that faithfully recreates this design mockup image.","expected_skill":"pixel-match","ambiguous_with":["web-screenshot"]}
+{"intent":"Critique the visual hierarchy and typography of our checkout page redesign.","expected_skill":"visual-design-eval","ambiguous_with":["web-screenshot"]}
+{"intent":"Search the web for recent pricing benchmarks and return links.","expected_skill":"exa"}
+{"intent":"Take a screenshot of my local desktop Terminal app window.","expected_skill":null}
+{"intent":"Delete screenshots taking up storage on my iPhone.","expected_skill":null}

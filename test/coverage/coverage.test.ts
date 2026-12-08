@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, cpSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkCoverage, loadMap, manifestNames, type CoverageMap } from '../../coverage/check.ts';
-import { checkIdentity, checkShared, compareSkill, identityVerdict, partitionMoveNames } from '../../coverage/identity.ts';
+import { checkIdentity, checkShared, compareSkill, identityVerdict, isValidIgnoreDir, partitionMoveNames } from '../../coverage/identity.ts';
 
 const FIX = join(import.meta.dir, 'fixtures');
 const MAP = join(import.meta.dir, '..', '..', 'coverage', 'gbrain-skills.json');
@@ -150,5 +151,107 @@ describe('shared files beside the skills', () => {
     expect(r.find(x => x.skill === 'conventions/kept.md')!.problems).toEqual(['differs at byte 3 (ours 4 bytes, GBrain 4)']);
     expect(r.find(x => x.skill === 'conventions/invented.md')!.status).toBe('missing-upstream');
     expect(identityVerdict([...checkIdentity(ours, theirs, ['sample-mover']), ...r]).failing.map(x => x.skill)).toEqual(['conventions/invented.md', 'conventions/kept.md']);
+  });
+});
+
+describe('asymmetric --ignore-dir support', () => {
+  const upstreamFixture = join(FIX, 'gbrain-tag', 'skills');
+  const makePair = () => {
+    const ours = mkdtempSync(join(tmpdir(), 'identity-ours-'));
+    const upstream = mkdtempSync(join(tmpdir(), 'identity-upstream-'));
+    cpSync(upstreamFixture, ours, { recursive: true });
+    cpSync(upstreamFixture, upstream, { recursive: true });
+    return { ours, upstream };
+  };
+
+  test('local skills/<locked>/evals/ passes with ignoreDirs=["evals"] and fails without it', () => {
+    const { ours, upstream } = makePair();
+    mkdirSync(join(ours, 'sample-mover', 'evals', 'tasks'), { recursive: true });
+    writeFileSync(join(ours, 'sample-mover', 'evals', 'precheck.mjs'), '// local eval\n');
+    writeFileSync(join(ours, 'sample-mover', 'evals', 'tasks', 't01.json'), '{}\n');
+
+    const withoutIgnore = compareSkill('sample-mover', join(ours, 'sample-mover'), join(upstream, 'sample-mover'));
+    expect(withoutIgnore.status).toBe('differs');
+    expect(withoutIgnore.problems.some(p => p.includes('evals/precheck.mjs'))).toBe(true);
+
+    const withIgnore = checkIdentity(ours, upstream, ['sample-mover', 'other-mover'], new Set(), new Set(['evals']));
+    expect(identityVerdict(withIgnore).ok).toBe(true);
+    expect(withIgnore.map(x => [x.skill, x.status])).toEqual([['other-mover', 'identical'], ['sample-mover', 'identical']]);
+  });
+
+  test('upstream adding evals/ FAILS CLOSED even when local also has identical evals/ (asymmetric)', () => {
+    const { ours, upstream } = makePair();
+    mkdirSync(join(upstream, 'sample-mover', 'evals'), { recursive: true });
+    writeFileSync(join(upstream, 'sample-mover', 'evals', 'upstream.json'), '{"from":"upstream"}\n');
+
+    const onlyUpstream = compareSkill('sample-mover', join(ours, 'sample-mover'), join(upstream, 'sample-mover'), new Set(), new Set(['evals']));
+    expect(onlyUpstream.status).toBe('differs');
+    expect(onlyUpstream.problems[0]).toMatch(/upstream GBrain ships evals\/upstream\.json/);
+
+    mkdirSync(join(ours, 'sample-mover', 'evals'), { recursive: true });
+    writeFileSync(join(ours, 'sample-mover', 'evals', 'upstream.json'), '{"from":"upstream"}\n');
+    const bothSides = compareSkill('sample-mover', join(ours, 'sample-mover'), join(upstream, 'sample-mover'), new Set(), new Set(['evals']));
+    expect(bothSides.status).toBe('differs');
+    expect(bothSides.problems[0]).toMatch(/gskills-only/);
+  });
+
+  test('editing upstream-tracked files or adding non-ignored files inside a locked skill still FAILS', () => {
+    const { ours, upstream } = makePair();
+    mkdirSync(join(ours, 'sample-mover', 'evals'), { recursive: true });
+    writeFileSync(join(ours, 'sample-mover', 'evals', 'precheck.mjs'), '// ok\n');
+    writeFileSync(join(ours, 'sample-mover', 'SKILL.md'), 'edited upstream file\n');
+    writeFileSync(join(ours, 'other-mover', 'RESEARCH.md'), '# extra file\n');
+
+    const res = checkIdentity(ours, upstream, ['sample-mover', 'other-mover'], new Set(), new Set(['evals']));
+    expect(res.find(x => x.skill === 'sample-mover')!.status).toBe('differs');
+    expect(res.find(x => x.skill === 'sample-mover')!.problems[0]).toMatch(/SKILL\.md differs/);
+    expect(res.find(x => x.skill === 'other-mover')!.status).toBe('differs');
+    expect(res.find(x => x.skill === 'other-mover')!.problems[0]).toMatch(/extra RESEARCH\.md/);
+  });
+
+  test('CLI wires --ignore-dir evals asymmetrically and rejects path-traversal ignore-dir names', () => {
+    expect(isValidIgnoreDir('evals')).toBe(true);
+    expect(isValidIgnoreDir('../evals')).toBe(false);
+    expect(isValidIgnoreDir('a/b')).toBe(false);
+    expect(isValidIgnoreDir('')).toBe(false);
+
+    const gbrainRepo = mkdtempSync(join(tmpdir(), 'identity-cli-gbrain-'));
+    const oursRoot = mkdtempSync(join(tmpdir(), 'identity-cli-ours-'));
+    const mapFile = join(oursRoot, 'map.json');
+    cpSync(upstreamFixture, join(gbrainRepo, 'skills'), { recursive: true });
+    cpSync(upstreamFixture, join(oursRoot, 'skills'), { recursive: true });
+    mkdirSync(join(oursRoot, 'skills', 'sample-mover', 'evals'), { recursive: true });
+    writeFileSync(join(oursRoot, 'skills', 'sample-mover', 'evals', 'precheck.mjs'), '// local\n');
+    writeFileSync(mapFile, JSON.stringify({
+      schema_version: 1,
+      skills: {
+        'sample-mover': { disposition: 'move', reason: 'test' },
+        'other-mover': { disposition: 'move', reason: 'test' },
+      },
+    }));
+
+    const git = (...a: string[]) => spawnSync('git', ['-C', gbrainRepo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'v0.1.0');
+    git('tag', 'v0.1.0');
+
+    const identityScript = join(import.meta.dir, '..', '..', 'coverage', 'identity.ts');
+    const runCli = (extraArgs: string[]) => spawnSync(process.execPath, [identityScript, '--gbrain-root', gbrainRepo, '--tag', 'v0.1.0', '--skills', join(oursRoot, 'skills'), '--map', mapFile, ...extraArgs], { encoding: 'utf8' });
+
+    const pass = runCli(['--ignore-dir', 'evals']);
+    expect(pass.status, pass.stdout + pass.stderr).toBe(0);
+
+    const badArg = runCli(['--ignore-dir', 'a/b']);
+    expect(badArg.status).toBe(2);
+
+    mkdirSync(join(gbrainRepo, 'skills', 'sample-mover', 'evals'), { recursive: true });
+    writeFileSync(join(gbrainRepo, 'skills', 'sample-mover', 'evals', 'upstream.json'), '{}\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'upstream adds evals');
+    git('tag', 'v0.2.0');
+    const failUpstream = spawnSync(process.execPath, [identityScript, '--gbrain-root', gbrainRepo, '--tag', 'v0.2.0', '--skills', join(oursRoot, 'skills'), '--map', mapFile, '--ignore-dir', 'evals'], { encoding: 'utf8' });
+    expect(failUpstream.status).toBe(1);
+    expect(failUpstream.stdout).toMatch(/upstream GBrain ships evals\/upstream\.json/);
   });
 });

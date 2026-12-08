@@ -4,8 +4,8 @@
 // quotes that really appear in the transcript, and speakers who were really
 // in the meeting. Prints a score, what blocks, and where; changes nothing.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 function defaultRun(cmd, args) {
   try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
@@ -13,7 +13,9 @@ function defaultRun(cmd, args) {
 }
 
 const squash = (s) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
-const clean = (s) => s.replace(/\*\*/g, "").trim();
+const clean = (s) => s.replace(/\*\*/g, "").replace(/:$/, "").trim();
+const EMPTY_ITEM = /^\s*[-*]\s+(\[[ xX]\]\s*)?_?(none|no action items|no decisions|n\/a)_?(?:\s|$|[.—–-])/i;
+const IMPERATIVE_VERB = /^(?:add|ask|book|build|call|cancel|check|clean|close|confirm|create|cut|draft|edit|email|file|find|fix|follow|get|give|investigate|keep|link|list|log|make|merge|move|notify|open|order|ping|plan|post|prep|prepare|publish|reach|read|remove|reply|report|research|review|run|save|schedule|send|set|share|ship|start|submit|sync|take|test|track|update|verify|wait|write)\b/i;
 
 function stripYamlVal(raw) {
   const s = raw.trim();
@@ -46,7 +48,19 @@ function splitTopLevel(s, { parens = false } = {}) {
   return out;
 }
 
-function parse(md) {
+const stripProvenance = (s) => String(s || "").replace(/\s*\((?:labelled|labeled)\s+[^)]+\)\s*$/i, "").trim();
+const PLAIN_SPEAKER_RE = /^\s*(?:\[[\d:]+\]\s*)?(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|\p{Lu}[\p{L}'.-]*(?:\s+(?:(?:de|da|di|du|del|della|van|von|der|den|la|le|el|al|bin|ibn|st\.?)|\p{Lu}[\p{L}'.-]*)){0,4}(?:\s*\((?:labelled|labeled)\s+[^)]+\))?)\s*:\s+/u;
+const META_SPEAKER_RE = /^(date|time|attendees|participants|organizer|duration|title|location|source|note|notes|summary|agenda|transcript|recording|status|context|project|goal|topic|owner|link|links)$/i;
+function extractSpeakerFromLine(lineText) {
+  const m = /^\s*\*\*\[[\d:]+\]\s+([^*:]{1,80}?)(?::\*\*|\*\*\s*:)\s+\S/.exec(lineText)
+    ?? /^\s*\*\*([^*:]{1,80})(?::\*\*|\*\*\s*(?:\([\d:]+\))?\s*:)/.exec(lineText)
+    ?? PLAIN_SPEAKER_RE.exec(lineText);
+  const sp = m ? stripProvenance(clean(m[1])) : null;
+  return sp && !META_SPEAKER_RE.test(sp) ? sp : null;
+}
+
+function parse(rawMd) {
+  const md = String(rawMd || "").replace(/\r\n?/g, "\n");
   const lines = md.split("\n");
   const fmEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
   const fm = {};
@@ -72,11 +86,21 @@ function parse(md) {
     }
   }
   const sections = [];
-  let cur = { name: "", start: fmEnd + 2, lines: [] };
+  let cur = { name: "", level: 0, start: fmEnd + 2, lines: [] };
   lines.forEach((raw, i) => {
     if (i <= fmEnd) return;
-    const h = /^#{2,3}\s+(.*)$/.exec(raw);
-    if (h) { sections.push(cur); cur = { name: h[1].trim(), start: i + 1, lines: [] }; return; }
+    const h = /^(#{2,3})\s+(.*)$/.exec(raw);
+    if (h) {
+      const level = h[1].length;
+      // Keep ### subsections inside an active ## Transcript section so part headings do not truncate transcript checks.
+      if (level === 3 && cur.level === 2 && /transcript/i.test(cur.name)) {
+        cur.lines.push({ n: i + 1, text: raw });
+        return;
+      }
+      sections.push(cur);
+      cur = { name: h[2].trim(), level, start: i + 1, lines: [] };
+      return;
+    }
     cur.lines.push({ n: i + 1, text: raw });
   });
   sections.push(cur);
@@ -85,6 +109,26 @@ function parse(md) {
 
 const SIDECAR = /sources\/meetings\/[\w-]+-transcript/;
 const fromSlug = (s) => s.replace(/^people\//, "").replace(/\.md$/, "").replace(/-/g, " ");
+
+function hasActionOwner(text) {
+  const body = text.replace(/^\s*[-*]\s+\[[ xX]\]\s*/, "").trim();
+  if (!body) return false;
+  if (/→|->|@|\bowner\s*:|\[\[people\//i.test(body)) return true;
+  if (/^[A-Z][a-z]+\b/.test(body) && !IMPERATIVE_VERB.test(body)) return true;
+  return false;
+}
+
+function speakerMatchesKnown(speaker, known) {
+  const s = stripProvenance(speaker).toLowerCase();
+  const sTokens = s.split(/\s+/).filter(Boolean);
+  for (const k of known) {
+    if (k === s) return true;
+    const kTokens = k.split(/\s+/).filter(Boolean);
+    if (sTokens.length === 1 && kTokens[0] === sTokens[0]) return true;
+    if (kTokens.length === 1 && sTokens[0] === kTokens[0]) return true;
+  }
+  return false;
+}
 
 export function audit(md, { transcriptText = null } = {}) {
   const { fm, sections, fmEnd } = parse(md);
@@ -163,7 +207,6 @@ export function audit(md, { transcriptText = null } = {}) {
     if (a.targetSlug && b.targetSlug) return a.targetSlug === b.targetSlug;
     const aLabels = labelSetOf(a), bLabels = labelSetOf(b);
     for (const x of aLabels) if (bLabels.has(x)) return true;
-    // Allow unlinked single-word first name (e.g. "Alice") to match a full name ("Alice Example").
     if (!a.targetSlug && a.label && !/\s/.test(a.label)) {
       const f = a.label.toLowerCase();
       for (const y of bLabels) if (y.split(/\s+/)[0] === f) return true;
@@ -210,8 +253,8 @@ export function audit(md, { transcriptText = null } = {}) {
   const text = body.map((l) => l.text).join("\n");
   const bodyLinked = (entry) => {
     const slug = entry.targetSlug ?? ("people/" + entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-"));
-    const escSlug = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const escLabel = entry.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escSlug = slug.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+    const escLabel = entry.label.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
     return new RegExp("\\[\\[" + escSlug + "(?:\\|[^\\]]+)?\\]\\]", "i").test(text)
       || new RegExp("\\]\\((?:\\.\\./)*" + escSlug + "(?:\\.md)?\\)", "i").test(text)
       || new RegExp("\\[" + escLabel + "\\]\\((?:\\.\\./)*people/[^)]+\\)", "i").test(text)
@@ -221,86 +264,158 @@ export function audit(md, { transcriptText = null } = {}) {
   if (entries.length) {
     score += Math.round((linked.length / entries.length) * 20);
     for (const e of entries.filter((x) => !linked.includes(x))) warnings.push({ code: "attendee_unlinked", line: statedLine?.n ?? attendeeSec?.start ?? 1, detail: "attendee has no link to a people page: " + e.label });
-  } else score += 20;
+  }
 
   const summary = sections[0].lines.some((l) => l.text.trim() && !/^#|^(\*\*)?(date|attendees|organizer|duration):/i.test(l.text)) || !!find(/summary|overview|tl;?dr/i);
   if (summary) score += 5; else warnings.push({ code: "no_summary", line: fmEnd + 2, detail: "no summary before the first section" });
-  if (find(/decisions?/i)) score += 5; else warnings.push({ code: "no_decisions_section", line: fmEnd + 2, detail: "no Key Decisions section (write 'none' if there were none)" });
+  if (find(/decisions?/i)) score += 5; else warnings.push({ code: "no_decisions_section", line: fmEnd + 2, detail: "no Key Decisions section (write '_No decisions — <reason>._' if there were none)" });
   const actions = find(/action items?|next steps/i);
   if (actions) {
-    const items = actions.lines.filter((l) => /^\s*[-*]\s+/.test(l.text));
-    const ownerless = items.filter((l) => !/\[[ xX]\]/.test(l.text) || !/\b[A-Z][a-z]+\b|→|->|@/.test(l.text.replace(/^\s*[-*]\s+\[[ xX]\]\s*/, "")));
+    const items = actions.lines.filter((l) => /^\s*[-*]\s+/.test(l.text) && !EMPTY_ITEM.test(l.text));
+    const ownerless = items.filter((l) => !/\[[ xX]\]/.test(l.text) || !hasActionOwner(l.text));
     score += ownerless.length ? 2 : 5;
     for (const l of ownerless) warnings.push({ code: "action_item_shape", line: l.n, detail: "an action item needs a checkbox and an owner" });
-  } else warnings.push({ code: "no_action_items_section", line: fmEnd + 2, detail: "no Action Items section (write 'none' if there were none)" });
+  } else warnings.push({ code: "no_action_items_section", line: fmEnd + 2, detail: "no Action Items section (write '_No action items — <reason>._' if there were none)" });
   const transcript = find(/transcript/i);
+  const isLinkOnlyLine = (s) => {
+    const t = s.trim();
+    if (!t) return true;
+    return /^(?:[-*]\s*)?(?:see\s+|full\s+transcript\s*:\s*|transcript\s*:\s*|source\s*:\s*)?(?:\[\[sources\/[^\]]+\]\]|\[[^\]]*\]\([^)]*sources\/[^)]+\)|sources\/meetings\/[\w-]+-transcript)[.,;]?$/i.test(t);
+  };
+  const inlineHasSpeakerTurns = Boolean(transcript && transcript.lines.some((l) => extractSpeakerFromLine(l.text) !== null));
+  const transcriptHasDialogue = inlineHasSpeakerTurns || Boolean(transcript && transcript.lines.some((l) => !isLinkOnlyLine(l.text)));
   const sourceLink = /\]\((\.\.\/)*sources\/|\[\[sources\//.test(text) || SIDECAR.test(text);
   if (transcript || sourceLink) score += 5; else warnings.push({ code: "no_transcript", line: fmEnd + 2, detail: "no transcript section and no link to the source transcript" });
-  const tSource = transcript ? transcript.lines : transcriptText !== null ? transcriptText.split("\n").map((t, i) => ({ n: i + 1, text: t })) : null;
-  if (!transcript && sourceLink && transcriptText === null) warnings.push({ code: "transcript_unreadable", line: fmEnd + 2, detail: "the page links a transcript that could not be read, so quotes and speakers were not checked" });
+  const normTranscriptText = transcriptText !== null ? String(transcriptText).replace(/\r\n?/g, "\n") : null;
+  const preferInline = inlineHasSpeakerTurns || (transcriptHasDialogue && normTranscriptText === null);
+  const tSource = preferInline ? transcript.lines : normTranscriptText !== null ? normTranscriptText.split("\n").map((t, i) => ({ n: i + 1, text: t })) : null;
+  const tLocation = preferInline ? "inline" : normTranscriptText !== null ? "sidecar" : null;
+  if (!preferInline && sourceLink && normTranscriptText === null) warnings.push({ code: "transcript_unreadable", line: fmEnd + 2, detail: "the page links a transcript that could not be read, so quotes and speakers were not checked" });
 
-  const tLines = tSource ? tSource.map((l) => squash(l.text)).join(" ") : null;
-  const quoted = (l) => [...l.text.matchAll(/["\u201c]([^"\u201d]{20,400})["\u201d]/g)].map((m) => ({ n: l.n, q: m[1] }));
+  // Group transcript lines into per-turn squashed strings so a quote cannot stitch across two different speakers,
+  // and enforce token boundaries so partial words never satisfy a quote check.
+  const tTurnStrings = [];
+  if (tSource) {
+    let curTurn = "";
+    for (const l of tSource) {
+      const sp = extractSpeakerFromLine(l.text);
+      const bodyOnly = sp
+        ? l.text
+            .replace(/^\s*\*\*\[[\d:]+\]\s+[^*:]{1,80}?(?::\*\*|\*\*\s*:)\s*/, "")
+            .replace(/^\s*\*\*[^*:]{1,80}(?::\*\*\s*(?:\([\d:]+\))?|\*\*\s*(?:\([\d:]+\))?\s*:)\s*/, "")
+            .replace(PLAIN_SPEAKER_RE, "")
+        : l.text;
+      if (sp) {
+        if (curTurn) tTurnStrings.push(" " + squash(curTurn) + " ");
+        curTurn = bodyOnly;
+      } else {
+        curTurn = curTurn ? curTurn + " " + bodyOnly : bodyOnly;
+      }
+    }
+    if (curTurn) tTurnStrings.push(" " + squash(curTurn) + " ");
+  }
+  const tFullBounded = tSource ? " " + tSource.map((l) => squash(l.text)).filter(Boolean).join(" ") + " " : null;
+  const quoteAppearsInTranscript = (q) => {
+    const needle = " " + squash(q) + " ";
+    if (!needle.trim()) return false;
+    if (tTurnStrings.length > 0 && tTurnStrings.some((turn) => turn.includes(needle))) return true;
+    // Fallback to single-turn raw line check only when transcript has no speaker labels at all.
+    return tTurnStrings.length <= 1 && Boolean(tFullBounded && tFullBounded.includes(needle));
+  };
+  const quoted = (l) => [...l.text.matchAll(/["\u201c]([^"\u201d]{3,})["\u201d]/g)].map((m) => ({ n: l.n, q: m[1] }));
   const blockquote = (l) => {
-    const t = l.text.replace(/^\s*>\s?/, "").replace(/^\*\*[^*]{1,80}:?\*\*:?\s*/, "").replace(/\s+[\u2014\u2013-]+\s*[^\u2014\u2013-]{1,80}$/, "").trim();
+    const t = l.text
+      .replace(/^\s*>\s?/, "")
+      .replace(/^\*\*[^*]{1,80}:?\*\*:?\s*/, "")
+      .replace(/\s+(?:[\u2014\u2013]|--)\s*[A-Z][\w\s.,()-]{0,50}$/, "")
+      .trim();
     return t ? [{ n: l.n, q: t }] : [];
   };
   const quotes = sections.filter((s) => s !== transcript).flatMap((s) => s.lines.flatMap((l) => {
     const marked = quoted(l);
-    return marked.length || !/quote/i.test(s.name) || !/^\s*>/.test(l.text) ? marked : blockquote(l);
+    return marked.length || !/^\s*>/.test(l.text) ? marked : blockquote(l);
   }));
+  const checkableQuotes = [];
+  let skippedShortQuotes = 0;
   let ungrounded = 0;
-  for (const { n, q } of quotes) {
-    if (q.split(/\s+/).length < 5) continue;
-    if (tLines === null) { warnings.push({ code: "quote_unverifiable", line: n, detail: "a quote with no transcript on the page to check it against" }); continue; }
-    if (!tLines.includes(squash(q))) { ungrounded++; blocking.push({ code: "quote_not_in_transcript", line: n, detail: "a quote that does not appear in the transcript; fix it from the transcript or remove the quote marks" }); }
+  for (const item of quotes) {
+    const wordsCount = item.q.split(/\s+/).filter(Boolean).length;
+    if (wordsCount < 3) { skippedShortQuotes++; continue; }
+    checkableQuotes.push(item);
+    if (tFullBounded === null) { warnings.push({ code: "quote_unverifiable", line: item.n, detail: "a quote with no transcript on the page to check it against" }); continue; }
+    if (!quoteAppearsInTranscript(item.q)) { ungrounded++; blocking.push({ code: "quote_not_in_transcript", line: item.n, detail: "a quote that does not appear in the transcript; fix it from the transcript or remove the quote marks" }); }
   }
-  score += quotes.length && tLines !== null ? Math.round(((quotes.length - ungrounded) / quotes.length) * 25) : 25;
+  score += checkableQuotes.length && tFullBounded !== null ? Math.round(((checkableQuotes.length - ungrounded) / checkableQuotes.length) * 25) : 25;
 
+  let speakersUnchecked = !tSource;
   if (tSource) {
     const speakers = new Set();
     for (const l of tSource) {
-      const m = /^\s*\*\*\[[\d:]+\]\s+([^*:]{1,80}?)(?::\*\*|\*\*\s*:)\s+\S/.exec(l.text)
-        ?? /^\s*\*\*([^*]{1,80})\*\*\s*(?:\([\d:]+\))?\s*:/.exec(l.text)
-        ?? /^\s*(?:\[[\d:]+\]\s*)?(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|[A-Z][A-Za-z'.-]*(?: [A-Z][A-Za-z'.-]*){0,2})\s*:\s+/.exec(l.text);
-      if (m && !/^(date|time|attendees|organizer|duration|title|location|source|note|notes|summary|agenda|transcript|recording)$/i.test(clean(m[1]))) speakers.add(clean(m[1]));
+      const sp = extractSpeakerFromLine(l.text);
+      if (sp) speakers.add(sp);
     }
     const known = names.map((n) => n.toLowerCase());
     const isUnresolvedSpeaker = (s) => /^(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|Unknown speaker)$/i.test(s);
-    const odd = [...speakers].filter((s) => !isUnresolvedSpeaker(s) && known.length && !known.some((k) => k === s.toLowerCase() || k.split(/\s+/)[0] === s.toLowerCase().split(/\s+/)[0]));
-    const at = transcript ? transcript.start : 1;
-    for (const s of odd) blocking.push({ code: "speaker_not_an_attendee", line: at, detail: (transcript ? "" : "in the linked transcript: ") + "a transcript speaker who is not among the attendees: " + s + "; check the speaker labels against the recording before trusting the page" });
-    const unresolved = [...speakers].filter(isUnresolvedSpeaker);
-    if (unresolved.length) warnings.push({ code: "speakers_unresolved", line: at, detail: unresolved.length + " unresolved speaker labels" });
-    score += odd.length ? 0 : 15;
+    if (speakers.size === 0 || known.length === 0) {
+      speakersUnchecked = true;
+      if (known.length > 0 && speakers.size === 0) score += 15;
+    } else {
+      const odd = [...speakers].filter((s) => !isUnresolvedSpeaker(s) && !speakerMatchesKnown(s, known));
+      const at = tLocation === "inline" && transcript ? transcript.start : 1;
+      for (const s of odd) blocking.push({ code: "speaker_not_an_attendee", line: at, detail: (tLocation === "inline" ? "" : "in the linked transcript: ") + "a transcript speaker who is not among the attendees: " + s + "; check the speaker labels against the recording before trusting the page" });
+      const unresolved = [...speakers].filter(isUnresolvedSpeaker);
+      if (unresolved.length) warnings.push({ code: "speakers_unresolved", line: at, detail: unresolved.length + " unresolved speaker labels" });
+      if (unresolved.length === speakers.size) speakersUnchecked = true;
+      score += odd.length ? 0 : 15;
+    }
   } else score += 15;
 
-  const unchecked = tSource ? [] : [...(quotes.some((q) => q.q.split(/\s+/).length >= 5) ? ["quotes"] : []), "speakers"];
+  const unchecked = [
+    ...(!tSource ? ["quotes"] : []),
+    ...(skippedShortQuotes ? ["short_quotes"] : []),
+    ...(speakersUnchecked ? ["speakers"] : []),
+  ];
   return { score: Math.min(100, score), passed: blocking.length === 0 && score >= 80, blocking, warnings, ...(unchecked.length ? { unchecked } : {}) };
 }
 
 export function main(argv = process.argv.slice(2), { run = defaultRun, write = (s) => process.stdout.write(s + "\n") } = {}) {
   let file = null, slug = null, tfile = null;
+  const takeVal = (flag, idx) => {
+    const val = argv[idx];
+    if (!val || val.startsWith("-")) { write("missing value for " + flag); return null; }
+    return val;
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--file") file = argv[++i];
-    else if (argv[i] === "--transcript") tfile = argv[++i];
+    if (argv[i] === "--file") { const v = takeVal(argv[i], ++i); if (v === null) return 2; file = v; }
+    else if (argv[i] === "--transcript") { const v = takeVal(argv[i], ++i); if (v === null) return 2; tfile = v; }
     else if (argv[i] === "-h" || argv[i] === "--help") { write("usage: audit.mjs <meeting-slug> | --file <page.md> [--transcript <transcript.md>]"); return 0; }
     else if (!argv[i].startsWith("-") && !slug) slug = argv[i];
     else { write("unknown option: " + argv[i]); return 2; }
   }
+  if (file && slug) { write("pass either a meeting slug or --file, not both"); return 2; }
   let md;
   if (file) { try { md = readFileSync(file, "utf8"); } catch { write(JSON.stringify({ ok: false, problem: "could not read the file" })); return 1; } }
   else if (slug) { const r = run("gbrain", ["get", slug]); if (r.code !== 0) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "that page could not be read" })); return 1; } md = r.out; }
   else { write("give a meeting page slug or --file"); return 2; }
   let transcriptText = null;
   if (tfile) { try { transcriptText = readFileSync(tfile, "utf8"); } catch { write(JSON.stringify({ ok: false, problem: "could not read the transcript file" })); return 1; } }
-  else {
-    const sidecar = SIDECAR.exec(md)?.[0];
-    if (sidecar) { const t = run("gbrain", ["get", sidecar]); if (t.code === 0) transcriptText = t.out.replace(/^---\n[\s\S]*?\n---\n/, ""); }
+  else if (!file) {
+    const parsedPage = parse(md);
+    const tSec = parsedPage.sections.find((s) => /transcript/i.test(s.name));
+    const hasInlineTurns = Boolean(tSec && tSec.lines.some((l) => extractSpeakerFromLine(l.text) !== null));
+    if (!hasInlineTurns) {
+      const sidecar = SIDECAR.exec(md)?.[0];
+      if (sidecar) { const t = run("gbrain", ["get", sidecar]); if (t.code === 0) transcriptText = t.out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""); }
+    }
   }
   const r = audit(md, { transcriptText });
   write(JSON.stringify({ ok: true, ...r }, null, 2));
   return r.passed ? 0 : 3;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) process.exitCode = main();
+function isMain() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+}
+
+if (isMain()) process.exitCode = main();

@@ -14,6 +14,8 @@ mutating: false
 writes_pages: false
 proactive: on-request
 audience: owner
+env:
+  - BRAIN_DIR
 ---
 
 # Brain export: a folder of notes as a zip
@@ -47,3 +49,9 @@ unzip -l "$out"
 - Absolute paths inside the archive.
 - A tarball when the user asked for a zip.
 - Delivering without saying what is inside.
+
+## Hardening notes
+
+- **Added flags and env:** `scripts/export-check.mjs` supports `--strict` (fails on any secret, credential pattern, private contact detail, or symlink escape inside the staging tree) and `--root <dir>` (honors `BRAIN_DIR` when configured).
+- **Safe staging and cleanup:** Stage exports in a `0700` directory, verify `export-check.mjs --strict` passes before creating or transferring the archive, and wipe one-time credential or key files only after transfer finishes (avoiding premature `EXIT` traps that race with transfer commands).
+- **PEM and secret scanning:** Scan patterns use `grep -e` (or the Node scanner in `export-check.mjs`) so patterns beginning with `-----BEGIN` are never parsed as flags.

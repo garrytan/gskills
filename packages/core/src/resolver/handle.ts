@@ -42,10 +42,10 @@ export function openCatalog(catalogs: string[], opts: CatalogHandleOptions): Cat
     if (e.refs <= 0) { entryOf.delete(e.c.ix); e.c.ix.close(); }
   };
   const source: TurnSource = {
-    settings(configFile, env, harness) {
-      const key = `${configFile}|${fileId(configFile)}|${(env ?? process.env).GSKILLS_SKILLS_NO_AUTOREBUILD}|${(env ?? process.env).GBRAIN_SKILLS_NO_AUTOREBUILD}|${harness ?? ''}`;
+    settings(configFile, env, harness, composeHarness) {
+      const key = `${configFile}|${fileId(configFile)}|${(env ?? process.env).GSKILLS_SKILLS_NO_AUTOREBUILD}|${(env ?? process.env).GBRAIN_SKILLS_NO_AUTOREBUILD}|${harness ?? ''}|${composeHarness ?? ''}`;
       if (settings?.key !== key) {
-        try { settings = { key, value: readResolverSettings(configFile, env, harness) }; } catch (error) { settings = { key, error }; }
+        try { settings = { key, value: readResolverSettings(configFile, env, harness, composeHarness) }; } catch (error) { settings = { key, error }; }
       }
       if (settings.error !== undefined) throw settings.error;
       return settings.value!;
