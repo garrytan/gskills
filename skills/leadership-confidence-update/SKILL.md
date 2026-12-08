@@ -101,3 +101,5 @@ Check that sentence one gives an earned verdict, the cause explains the
 misses without excusing them, owner and dates are concrete, and the last
 sentence sets the checkpoint. Delete any sentence that doesn't add
 confidence. Hand the draft to the user; they send it.
+
+See [hardening.md](hardening.md).

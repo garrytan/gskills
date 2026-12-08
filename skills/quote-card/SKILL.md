@@ -82,3 +82,5 @@ Open the image and compare the words with the source, one by one. Confirm the
 highlight covers only quoted words and the attribution is right. A card is a
 publishing act: posting or sending it is the user's decision, so give them the
 file and the source link and let them choose.
+
+See [hardening.md](hardening.md).
