@@ -10,6 +10,7 @@ import {
   emitError,
   emitJson,
   errorDocsLink,
+  hasJsonFlag,
   makeErrorCode,
   normalizeError,
   parseFlags,
@@ -424,5 +425,88 @@ describe("lib/skill-cli.mjs", () => {
     expect(exitCode).toBe(EXIT_CODES.WARNINGS);
     expect(envelope.context).toEqual({ from: "0.9.0", to: "1.0.0" });
     expect(envelope.trace).toBeUndefined();
+  });
+
+  test("runSubprocess resolves timedOut cleanly on pre-aborted and mid-run AbortSignal without leaking listeners", async () => {
+    const beforeExit = process.listenerCount("exit");
+    const beforeTerm = process.listenerCount("SIGTERM");
+    let cleaned = 0;
+    const pre = await runSubprocess(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+      signal: AbortSignal.abort(),
+      cleanup: () => { cleaned++; },
+    });
+    expect(pre.ok).toBe(false);
+    expect(pre.timedOut).toBe(true);
+    expect(cleaned).toBe(1);
+    expect(process.listenerCount("exit")).toBe(beforeExit);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeTerm);
+
+    const ac = new AbortController();
+    const p = runSubprocess(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+      signal: ac.signal,
+      cleanup: () => { cleaned++; },
+    });
+    setTimeout(() => ac.abort(), 30);
+    const mid = await p;
+    expect(mid.ok).toBe(false);
+    expect(mid.timedOut).toBe(true);
+    expect(cleaned).toBe(2);
+    expect(process.listenerCount("exit")).toBe(beforeExit);
+    expect(process.listenerCount("SIGTERM")).toBe(beforeTerm);
+  });
+
+  test("runSubprocess normalizes Infinity, NaN, and >2^31-1 timeoutMs without TimeoutOverflowWarning or premature kill", async () => {
+    const inf = await runSubprocess(process.execPath, ["-e", "process.stdout.write('ok')"], { timeoutMs: Infinity });
+    expect(inf.ok).toBe(true);
+    expect(inf.timedOut).toBe(false);
+    expect(inf.stdout).toBe("ok");
+
+    const huge = await runSubprocess(process.execPath, ["-e", "process.stdout.write('ok')"], { timeoutMs: 3e9 });
+    expect(huge.ok).toBe(true);
+    expect(huge.timedOut).toBe(false);
+    expect(huge.stdout).toBe("ok");
+
+    const nan = await runSubprocess(process.execPath, ["-e", "process.stdout.write('ok')"], { timeoutMs: Number.NaN });
+    expect(nan.ok).toBe(true);
+    expect(nan.timedOut).toBe(false);
+  });
+
+  test("writeFileAtomic with force:true preserves existing restrictive mode when mode is omitted", () => {
+    const dest = join(root, "secret-mode.txt");
+    writeFileAtomic(dest, "v1\n", { mode: 0o600 });
+    expect(lstatSync(dest).mode & 0o777).toBe(0o600);
+
+    writeFileAtomic(dest, "v2\n", { force: true });
+    expect(readFileSync(dest, "utf8")).toBe("v2\n");
+    expect(lstatSync(dest).mode & 0o777).toBe(0o600);
+  });
+
+  test("hasJsonFlag and runCli agree on --json=1, --json=0, and --no-json", async () => {
+    expect(hasJsonFlag(["--json=1"])).toBe(true);
+    expect(hasJsonFlag(["--json=1", "--json=0"])).toBe(false);
+    expect(hasJsonFlag(["--json", "--no-json"])).toBe(false);
+    expect(hasJsonFlag(["--", "--json=1"])).toBe(false);
+
+    const out = makeBufferStream();
+    const err = makeBufferStream();
+    const code = await runCli({
+      skill: "skill-security-audit",
+      argv: ["--json=1"],
+      stdout: out,
+      stderr: err,
+      traceDir: join(root, "traces-json1"),
+      main: () => {
+        throw new SkillError("GSKILLS_AUDIT_FAIL", "Structured failure on --json=1.", {
+          skill: "skill-security-audit",
+          exitCode: EXIT_CODES.USAGE,
+          fix: "Adjust input flags.",
+        });
+      },
+    });
+    expect(code).toBe(EXIT_CODES.USAGE);
+    expect(out.text()).toBe("");
+    const parsed = JSON.parse(err.text());
+    expect(parsed.error.code).toBe("GSKILLS_AUDIT_FAIL");
+    expect(parsed.error.retries_safe).toBe(0);
   });
 });

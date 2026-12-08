@@ -320,5 +320,26 @@ describe("lib/ooxml-zip.mjs", () => {
     const allowed = validateOoxmlPackage(extPkg, { allowExternalRels: true });
     expect(allowed.externalRels).toHaveLength(1);
     expect(allowed.externalRels[0].target).toBe("https://example.com/sheet.xlsx");
+
+    // Namespace-prefixed <r:Relationship> external target is also caught.
+    const prefixedRels = '<?xml version="1.0"?><r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships"><r:Relationship Id="rId1" Type="t" Target="https://remote.invalid/tpl.dotx" TargetMode="External"/></r:Relationships>';
+    const prefixedPkg = readZip(writeZip([
+      ["[Content_Types].xml", contentTypes],
+      ["_rels/.rels", rootRels],
+      ["xl/workbook.xml", "<workbook/>"],
+      ["xl/_rels/workbook.xml.rels", prefixedRels],
+    ]));
+    expectZipError(() => validateOoxmlPackage(prefixedPkg), "OOXML_EXTERNAL_REL");
+    expect(validateOoxmlPackage(prefixedPkg, { allowExternalRels: true }).externalRels).toHaveLength(1);
+
+    // Uppercase .RELS part name is also inspected case-insensitively.
+    const upperPkg = readZip(writeZip([
+      ["[Content_Types].xml", contentTypes],
+      ["_rels/.rels", rootRels],
+      ["xl/workbook.xml", "<workbook/>"],
+      ["xl/_rels/workbook.xml.RELS", extRels],
+    ]));
+    expectZipError(() => validateOoxmlPackage(upperPkg), "OOXML_EXTERNAL_REL");
+    expect(validateOoxmlPackage(upperPkg, { allowExternalRels: true }).externalRels).toHaveLength(1);
   });
 });

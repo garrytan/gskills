@@ -465,3 +465,42 @@ test("pinnedFetch supports accept and maxBytes options over plain and gzip respo
   }
 });
 
+test("fetchPage returns { ok: false } on invalid headers instead of throwing and strips all credential headers on cross-origin redirect", async () => {
+  const invalid = await fetchPage("https://example.com/", {
+    headers: { "x-bad": "line1\nline2" },
+    lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+    fetchImpl: async () => new Response("never"),
+  });
+  expect(invalid.ok).toBe(false);
+  expect(invalid.blocked).toBe(false);
+  expect(invalid.error).toContain("invalid request header");
+
+  const seen = [];
+  const res = await fetchPage("https://a.example.com/start", {
+    allowCrossSite: true,
+    headers: {
+      Authorization: "Bearer tok",
+      "X-API-Key": "k-123",
+      "X-Auth-Token": "at-456",
+      "Private-Token": "pt-789",
+      "Accept-Language": "en-US",
+    },
+    lookup: async () => [{ address: "203.0.113.10", family: 4 }],
+    fetchImpl: async (url, init) => {
+      seen.push({ url, headers: { ...init.headers } });
+      if (url.startsWith("https://a.example.com")) {
+        return new Response("", { status: 302, headers: { location: "https://b.other.org/target" } });
+      }
+      return new Response("hello cross-origin text " + "z".repeat(300), { status: 200, headers: { "content-type": "text/plain" } });
+    },
+  });
+  expect(res.ok).toBe(true);
+  expect(seen).toHaveLength(2);
+  expect(seen[0].headers["x-api-key"]).toBe("k-123");
+  expect(seen[1].headers.authorization).toBeUndefined();
+  expect(seen[1].headers["x-api-key"]).toBeUndefined();
+  expect(seen[1].headers["x-auth-token"]).toBeUndefined();
+  expect(seen[1].headers["private-token"]).toBeUndefined();
+  expect(seen[1].headers["accept-language"]).toBe("en-US");
+});
+
