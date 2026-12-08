@@ -327,7 +327,7 @@ interface BoundTarget {
 
 type BindResult =
   | { ok: true; target: BoundTarget }
-  | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' | 'compose_audience_blocked'; hidden?: true };
+  | { ok: false; reason: 'compose_missing' | 'compose_ambiguous' | 'compose_invalid' | 'compose_audience_blocked' | 'compose_excluded'; hidden?: true };
 
 function findExactInLoaded(
   loaded: readonly ComposeCatalogView[],
@@ -371,6 +371,7 @@ export function bindComposeTarget(
   others: boolean,
   check: () => void,
   parentCatalog?: ComposeCatalogView,
+  hidden?: ReadonlySet<string>,
 ): BindResult {
   if (!COMPOSE_SKILL_ID_RE.test(ref)) return { ok: false, reason: 'compose_invalid' };
   const parentNs = namespaceOf(parentMeta);
@@ -383,6 +384,9 @@ export function bindComposeTarget(
       if (!canLoadByPath) {
         if (others && (target.meta.aud === 1 || first.meta.aud === 1)) {
           return { ok: false, reason: 'compose_audience_blocked', hidden: true };
+        }
+        if (hidden?.has(target.meta.id) || hidden?.has(first.meta.id)) {
+          return { ok: false, reason: 'compose_excluded', hidden: true };
         }
         return { ok: false, reason: 'compose_ambiguous' };
       }
@@ -452,6 +456,7 @@ export function bindComposeTarget(
       if (seenIds.has(id)) continue;
       seenIds.add(id);
       if (!id.endsWith(suffix)) continue;
+      if (hidden?.has(id)) continue;
       const m = ix.meta(doc);
       if (others && m.aud === 1) continue;
       const ns = id.slice(0, id.length - suffix.length);
@@ -583,13 +588,13 @@ function expandSinglePrimary(
   const safeReplacedBy = (depMeta: SkillMeta): string | undefined => {
     const rep = depMeta.rep;
     if (!rep) return undefined;
-    if (hidden?.has(rep) || isRawRefHidden(depMeta, rep)) return undefined;
-    if (others) {
-      const exact = findExactInLoaded(loaded, rep, check);
-      if (exact && (exact.meta.aud === 1 || hidden?.has(exact.meta.id))) return undefined;
-      const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check);
-      if (boundRep.ok && (boundRep.target.meta.aud === 1 || hidden?.has(boundRep.target.meta.id))) return undefined;
+    const boundRep = bindComposeTarget(loaded, depMeta, rep, harness, false, check, undefined, hidden);
+    if (boundRep.ok) {
+      if (hidden?.has(boundRep.target.meta.id)) return undefined;
+      if (others && boundRep.target.meta.aud === 1) return undefined;
+      return rep;
     }
+    if (boundRep.hidden || isRawRefHidden(depMeta, rep)) return undefined;
     return rep;
   };
 
@@ -619,16 +624,16 @@ function expandSinglePrimary(
       const rawEdge = cmp[ei]!;
       let edgeReq = rawEdge.req === 1;
 
-      // Host-hidden check BEFORE binding or trust diagnostics: zero hidden-ID disclosure even when absent from index.
-      if (isRawRefHidden(uNode.meta, rawEdge.id)) {
-        const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
-        unresolved.push({ from: u, rawRef: '', req: effUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
-        continue;
-      }
-
-      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog);
+      const bound = bindComposeTarget(loaded, uNode.meta, rawEdge.id, harness, others, check, uNode.catalog, hidden);
       if (!bound.ok) {
-        unresolved.push({ from: u, rawRef: bound.hidden ? '' : rawEdge.id, req: edgeReq, reason: bound.reason, ...(bound.hidden ? { hidden: true } : {}) });
+        const effUntrusted = !uNode.trust.trusted || !uNode.governingTrust.trusted;
+        if (bound.hidden) {
+          unresolved.push({ from: u, rawRef: '', req: effUntrusted && bound.reason === 'compose_excluded' ? false : edgeReq, reason: bound.reason, hidden: true });
+        } else if (bound.reason === 'compose_missing' && isRawRefHidden(uNode.meta, rawEdge.id)) {
+          unresolved.push({ from: u, rawRef: '', req: effUntrusted ? false : edgeReq, reason: 'compose_excluded', hidden: true });
+        } else {
+          unresolved.push({ from: u, rawRef: rawEdge.id, req: edgeReq, reason: bound.reason });
+        }
         continue;
       }
       const { target } = bound;

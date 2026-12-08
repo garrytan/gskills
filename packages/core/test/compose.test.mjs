@@ -2391,21 +2391,44 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
   assert.equal(tornRes.skipped, 'withheld', 'same-size/same-count torn receipt/index pair must fail closed via fd sha256 check');
   assert.equal(tornRes.block, '');
 
-  // 6. Hiding gsk:base does NOT suppress acme:parent -> base (binding acme:base)
+  // 6. Hidden-ID checks apply to the resolved canonical target ID (no alias collisions),
+  //    while unavailable/unindexed hidden targets stay redacted as compose_excluded with zero disclosure.
   const nsHideJson = join(dir, 'ns-hide.json');
   writeFileSync(nsHideJson, JSON.stringify([
     { id: 'acme:base', name: 'base', description: 'Acme base.', namespace: 'acme', body: 'Acme base', tok: 100 },
     { id: 'acme:parent', name: 'parent', description: 'Acme parent.', namespace: 'acme', triggers: ['zenith acme ns hide'], composes: ['base'], body: 'Acme parent', tok: 100 },
+    { id: 'base', name: 'base', description: 'Bare base.', body: 'Bare base', tok: 100 },
+    { id: 'bare-parent', name: 'bare-parent', description: 'Bare parent.', triggers: ['zenith bare alias hide'], composes: ['base'], body: 'Bare parent', tok: 100 },
+    { id: 'missing-hidden-parent', name: 'missing-hidden-parent', description: 'Missing hidden parent.', triggers: ['zenith missing hidden fallback'], composes: ['secret-unindexed'], body: 'Parent', tok: 100 },
     { id: 'gsk:base', name: 'base', description: 'Gsk base.', namespace: 'gsk', body: 'Gsk base', tok: 100 },
   ]));
   await buildSkillIndex({ catalog: 'ns-hide', fromJson: nsHideJson, harness: 'claude-code' }, { runtime: host, env: {} });
-  const nsHideOut = (await resolveSkills(
-    { message: 'zenith acme ns hide', harness: 'claude-code' },
+  for (const hiddenList of [['gsk:base'], ['base']]) {
+    const nsHideOut = (await resolveSkills(
+      { message: 'zenith acme ns hide', harness: 'claude-code' },
+      { runtime: host, catalogs: ['ns-hide'], hidden: hiddenList, offline: true, env: {} },
+    )).output;
+    const acmeGrp = nsHideOut.compose.groups.find(g => g.primary === 'acme:parent');
+    assert.equal(acmeGrp?.status, 'runnable', `hiding ${hiddenList[0]} must not suppress acme:parent -> acme:base`);
+    assert.deepEqual(acmeGrp?.required_children, ['acme:base']);
+  }
+  const bareAliasOut = (await resolveSkills(
+    { message: 'zenith bare alias hide', harness: 'claude-code' },
     { runtime: host, catalogs: ['ns-hide'], hidden: ['gsk:base'], offline: true, env: {} },
   )).output;
-  const acmeGrp = nsHideOut.compose.groups.find(g => g.primary === 'acme:parent');
-  assert.equal(acmeGrp?.status, 'runnable', 'hiding gsk:base must not suppress acme:parent -> acme:base');
-  assert.deepEqual(acmeGrp?.required_children, ['acme:base']);
+  const bareGrp = bareAliasOut.compose.groups.find(g => g.primary === 'bare-parent');
+  assert.equal(bareGrp?.status, 'runnable', 'hiding gsk:base must not suppress unnamespaced parent -> visible bare base');
+  assert.deepEqual(bareGrp?.required_children, ['base']);
+
+  const unindexedHiddenOut = (await resolveSkills(
+    { message: 'zenith missing hidden fallback', harness: 'claude-code' },
+    { runtime: host, catalogs: ['ns-hide'], hidden: ['secret-unindexed'], offline: true, env: {} },
+  )).output;
+  const unidxGrp = unindexedHiddenOut.compose.groups.find(g => g.primary === 'missing-hidden-parent');
+  assert.equal(unidxGrp?.status, 'incomplete_required');
+  assert.equal(unidxGrp?.reason, 'compose_excluded');
+  assert.ok(!unindexedHiddenOut.block.includes('secret-unindexed'), 'unindexed hidden target must not leak in block');
+  assert.ok(!JSON.stringify(unindexedHiddenOut.compose.diagnostics).includes('secret-unindexed'), 'unindexed hidden target must not leak in diagnostics');
 
   // 7. Ambiguous bare preloaded ID across shadowing catalogs does NOT drop the trusted pointer
   const ambPreOut = (await resolveSkills(
