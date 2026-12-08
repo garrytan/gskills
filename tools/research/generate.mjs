@@ -36,6 +36,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 export const TRUSTED_PAPER_HOSTS = Object.freeze([
   'arxiv.org',
+  'www.arxiv.org',
   'aclanthology.org',
   'openreview.net',
   'dl.acm.org',
@@ -44,11 +45,18 @@ export const TRUSTED_PAPER_HOSTS = Object.freeze([
 
 export const TRUSTED_PUBLIC_SPEC_HOSTS = Object.freeze([
   'datatracker.ietf.org',
+  'www.rfc-editor.org',
   'rfc-editor.org',
+  'www.w3.org',
   'w3.org',
   'tc39.es',
   'spec.commonmark.org',
   'whatwg.org',
+  'spec.whatwg.org',
+  'html.spec.whatwg.org',
+  'url.spec.whatwg.org',
+  'fetch.spec.whatwg.org',
+  'www.unicode.org',
   'unicode.org',
   'json-schema.org',
   'spec.openapis.org',
@@ -66,29 +74,39 @@ export const TRUSTED_OFFICIAL_DOCS_HOSTS = Object.freeze([
   'ai.google.dev',
   'docs.browser-use.com',
   'browser-use.com',
+  'www.browser-use.com',
   'docs.exa.ai',
   'playwright.dev',
   'bun.sh',
+  'www.qrcode.com',
   'qrcode.com',
   'sqlite.org',
+  'www.sqlite.org',
+  'www.postgresql.org',
   'postgresql.org',
   'redis.io',
   'docs.aws.amazon.com',
   'cloud.google.com',
   'learn.microsoft.com',
   'kubernetes.io',
-  'rust-lang.org',
+  'doc.rust-lang.org',
+  'www.rust-lang.org',
   'go.dev',
   'developer.apple.com',
   'web.dev',
   'docs.cloudflare.com',
   'docs.stripe.com',
   'ffmpeg.org',
+  'www.ffmpeg.org',
   'imagemagick.org',
   'graphviz.org',
   'tldraw.dev',
   'docs.excalidraw.com',
 ]);
+
+const TRUSTED_PAPER_SET = new Set(TRUSTED_PAPER_HOSTS);
+const TRUSTED_SPEC_SET = new Set(TRUSTED_PUBLIC_SPEC_HOSTS);
+const TRUSTED_DOCS_SET = new Set(TRUSTED_OFFICIAL_DOCS_HOSTS);
 
 const USAGE = `usage: node tools/research/generate.mjs --skill <slug> [options]
 
@@ -115,6 +133,7 @@ Options:
   --force                  Overwrite existing RESEARCH.md
   --recover                Reconcile/roll back an unfinished staging journal and exit
   --accept-conflicts       With --recover, clear conflict journal while keeping edited files
+  --break-lock             With --recover, explicitly break an unreadable or orphaned lock
   --root <dir>             Repository root (default: current working directory)
   --state-dir <dir>        Persistent journal and lock directory (default: XDG state dir)
   --now <YYYY-MM-DD>       Override verification date (default: UTC today)
@@ -143,6 +162,7 @@ export function parseArgs(argv) {
     force: false,
     recover: false,
     acceptConflicts: false,
+    breakLock: false,
     root: process.cwd(),
     stateDir: null,
     now: null,
@@ -179,6 +199,7 @@ export function parseArgs(argv) {
     else if (a === '--force') opts.force = true;
     else if (a === '--recover') opts.recover = true;
     else if (a === '--accept-conflicts') opts.acceptConflicts = true;
+    else if (a === '--break-lock') opts.breakLock = true;
     else if (a === '--root') opts.root = next(a);
     else if (a === '--state-dir') opts.stateDir = next(a);
     else if (a === '--now') opts.now = next(a);
@@ -343,32 +364,24 @@ function readSkillMetadata(root, skill) {
   };
 }
 
-function hostMatchesDomain(host, domain) {
-  const d = String(domain || '').toLowerCase().replace(/^\.+/, '');
-  if (!d) return false;
-  return host === d || host.endsWith('.' + d);
-}
-
 /**
- * Positive provenance classifier for discovered URLs. Returns an allowlisted
- * license_class ONLY when the host matches the explicit trusted spec/paper/
- * official-docs list (or caller-supplied --allow-host domains). Unrecognized
- * hosts return 'unverified_source' and are rejected by validateSourceLicense.
+ * Positive provenance classifier for discovered URLs. Uses exact hostname
+ * matching against the explicit trusted spec/paper/official-docs sets (and
+ * caller-supplied --allow-host hostnames) so hosting subdomains such as
+ * third-party module registries are never auto-approved.
  */
 export function inferLicenseClassFromUrl(rawUrl, allowHosts = []) {
   try {
     const u = new URL(rawUrl);
     const host = u.hostname.toLowerCase();
-    if (TRUSTED_PAPER_HOSTS.some((d) => hostMatchesDomain(host, d))) {
+    if (TRUSTED_PAPER_SET.has(host)) {
       return 'paper';
     }
-    if (TRUSTED_PUBLIC_SPEC_HOSTS.some((d) => hostMatchesDomain(host, d))) {
+    if (TRUSTED_SPEC_SET.has(host)) {
       return 'public_spec';
     }
-    if (
-      TRUSTED_OFFICIAL_DOCS_HOSTS.some((d) => hostMatchesDomain(host, d)) ||
-      (allowHosts || []).some((d) => hostMatchesDomain(host, d))
-    ) {
+    const extraSet = new Set((allowHosts || []).map((d) => String(d || '').toLowerCase().trim()).filter(Boolean));
+    if (TRUSTED_DOCS_SET.has(host) || extraSet.has(host)) {
       return 'official_docs';
     }
     return 'unverified_source';
@@ -511,10 +524,12 @@ export function planStubTasks({ root, skill, edgeCases }) {
       assertNoSymlinkAncestors(root, abs, { skill });
       const rel = path.relative(root, abs).split(path.sep).join('/');
       try {
-        const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
+        const rawBuf = fs.readFileSync(abs);
+        const fileSha = sha256Buffer(rawBuf);
+        const parsed = JSON.parse(rawBuf.toString('utf8'));
         const edges = Array.isArray(parsed?.edges) ? parsed.edges : [];
         const managed = isUnmodifiedGeneratedStub(parsed);
-        const rec = { rel, abs, parsed, edges, managed };
+        const rec = { rel, abs, parsed, edges, managed, fileSha };
         existingFiles.push(rec);
         for (const e of edges) {
           if (!existingByEdge.has(e)) existingByEdge.set(e, rec);
@@ -566,12 +581,11 @@ export function planStubTasks({ root, skill, edgeCases }) {
         summary.push({ rel_path: existing.rel, edge: ec.id, action: 'unchanged' });
         continue;
       }
-      const priorSha = sha256File(existing.abs);
       plannedWrites.push({
         rel_path: existing.rel,
         abs_path: existing.abs,
         content,
-        expected_prior_sha256: priorSha,
+        expected_prior_sha256: existing.fileSha,
         edge: ec.id,
         action: 'update',
       });
@@ -581,8 +595,11 @@ export function planStubTasks({ root, skill, edgeCases }) {
 
     if (fs.existsSync(defaultAbs)) {
       let existingDefault = null;
+      let defaultSha = null;
       try {
-        existingDefault = JSON.parse(fs.readFileSync(defaultAbs, 'utf8'));
+        const rawBuf = fs.readFileSync(defaultAbs);
+        defaultSha = sha256Buffer(rawBuf);
+        existingDefault = JSON.parse(rawBuf.toString('utf8'));
       } catch {
         existingDefault = null;
       }
@@ -590,12 +607,11 @@ export function planStubTasks({ root, skill, edgeCases }) {
         summary.push({ rel_path: defaultRel, edge: ec.id, action: 'preserved' });
         continue;
       }
-      const priorSha = sha256File(defaultAbs);
       plannedWrites.push({
         rel_path: defaultRel,
         abs_path: defaultAbs,
         content,
-        expected_prior_sha256: priorSha,
+        expected_prior_sha256: defaultSha,
         edge: ec.id,
         action: 'update',
       });
@@ -717,12 +733,20 @@ async function generateResearchUnlocked(
 
   if (candidateSources.length === 0) {
     if (isBaseline) {
-      candidateSources = meta.extractedUrls.map((u) => ({
-        url: u,
-        title: parseUrlFlag(u, { licenseClass: 'official_docs', checkedAt: defaultCheckedAt }).title,
-        checked_at: defaultCheckedAt,
-        license_class: inferLicenseClassFromUrl(u, allowHosts),
-      }));
+      candidateSources = [];
+      for (const u of meta.extractedUrls) {
+        const inferredClass = inferLicenseClassFromUrl(u, allowHosts);
+        if (!validateSourceLicense({ license_class: inferredClass }).ok) {
+          droppedExaUnallowlisted++;
+          continue;
+        }
+        candidateSources.push({
+          url: u,
+          title: parseUrlFlag(u, { licenseClass: inferredClass, checkedAt: defaultCheckedAt }).title,
+          checked_at: defaultCheckedAt,
+          license_class: inferredClass,
+        });
+      }
       sourceOrigin = 'skill_links';
     } else {
       const query = options.query || `${skill} official documentation specification edge cases best practices: ${scope}`;
@@ -759,10 +783,10 @@ async function generateResearchUnlocked(
   }
 
   if (candidateSources.length === 0) {
-    if (sourceOrigin === 'exa' && droppedExaUnallowlisted > 0) {
+    if ((sourceOrigin === 'exa' || sourceOrigin === 'skill_links') && droppedExaUnallowlisted > 0) {
       throw new ResearchError(
         'GSKILLS_RESEARCH_LICENSE_REJECTED',
-        `Dropped ${droppedExaUnallowlisted} Exa candidate(s) whose host is not in the positive official-docs/spec/paper allowlist.`,
+        `Dropped ${droppedExaUnallowlisted} discovered candidate(s) whose host is not in the positive official-docs/spec/paper allowlist.`,
         {
           skill,
           details: { dropped_unallowlisted: droppedExaUnallowlisted, dropped_hygiene: droppedExaHygiene },
@@ -843,6 +867,26 @@ async function generateResearchUnlocked(
     for (const s of verifiedSources) {
       const probe = probeResults.get(s.url);
       if (probe?.state === 'ok' && probe.http_status === 200) {
+        // For discovered sources (Exa or skill_links), recheck positive host provenance on the
+        // final redirect destination so a redirect from an official host to an unlisted publisher is rejected.
+        if (
+          (sourceOrigin === 'exa' || sourceOrigin === 'skill_links') &&
+          probe.final_url &&
+          probe.final_url !== s.url
+        ) {
+          const finalClass = inferLicenseClassFromUrl(probe.final_url, allowHosts);
+          if (!validateSourceLicense({ license_class: finalClass }).ok) {
+            failed.push({
+              redacted_url: redactUrlForError(probe.final_url),
+              state: 'license_rejected',
+              http_status: 200,
+              error: 'redirect destination host is not in the positive allowlist',
+            });
+            continue;
+          }
+          passed.push({ ...s, license_class: finalClass, checked_at: today });
+          continue;
+        }
         passed.push({ ...s, checked_at: today });
       } else {
         failed.push({
@@ -868,6 +912,8 @@ async function generateResearchUnlocked(
         `${failed.length} source URL(s) failed HTTP 200 verification: ${failed.map((f) => `${f.redacted_url} (${f.error})`).join(', ')}`,
         { skill, details: { failed } },
       );
+    } else {
+      verifiedSources = passed;
     }
   }
 
@@ -1003,10 +1049,24 @@ export async function generateResearch(
     ? path.resolve(options.stateDir)
     : defaultStateDir(root, skill);
 
+  if (options.dryRun && options.recover) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_USAGE',
+      '--dry-run cannot be combined with --recover; run --recover alone to reconcile an unfinished journal.',
+      { skill },
+    );
+  }
+  if (options.breakLock && !options.recover) {
+    throw new ResearchError(
+      'GSKILLS_RESEARCH_USAGE',
+      '--break-lock is allowed only with --recover.',
+      { skill },
+    );
+  }
   if (options.dryRun) {
     return generateResearchUnlocked(options, { root, stateDir, env, fetchImpl, lookupImpl, sleepImpl, hooks });
   }
-  return withSkillLock(stateDir, { skill }, () =>
+  return withSkillLock(stateDir, { skill, breakLock: Boolean(options.breakLock) }, () =>
     generateResearchUnlocked(options, { root, stateDir, env, fetchImpl, lookupImpl, sleepImpl, hooks }),
   );
 }

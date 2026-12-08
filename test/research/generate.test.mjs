@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ResearchError } from '../../tools/research/errors.mjs';
-import { generateResearch } from '../../tools/research/generate.mjs';
+import { generateResearch, inferLicenseClassFromUrl } from '../../tools/research/generate.mjs';
+import { pinnedNodeRequest } from '../../tools/research/http.mjs';
 import { validateResearchDoc } from '../../tools/research/schema.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -668,6 +669,101 @@ describe('tools/research/generate.mjs', () => {
     expect(raceErr).toBeInstanceOf(ResearchError);
     expect(raceErr.code).toBe('GSKILLS_RESEARCH_JOURNAL_CONFLICT');
     expect(fs.readFileSync(target, 'utf8')).toBe('editor created this during network wait\n');
+  });
+
+  test('enforces exact host provenance, rechecks redirect destination, updates curated checked_at, rejects --dry-run --recover, and enforces pinnedNodeRequest deadline + address list', async () => {
+    expect(inferLicenseClassFromUrl('https://go.dev/doc/effective_go')).toBe('official_docs');
+    expect(inferLicenseClassFromUrl('https://pkg.go.dev/example.com/thirdparty')).toBe('unverified_source');
+
+    const { root, stateDir } = makeRepo('browser-use');
+
+    let comboErr = null;
+    try {
+      await generateResearch({ skill: 'browser-use', dryRun: true, recover: true, root, stateDir });
+    } catch (e) {
+      comboErr = e;
+    }
+    expect(comboErr).toBeInstanceOf(ResearchError);
+    expect(comboErr.code).toBe('GSKILLS_RESEARCH_USAGE');
+
+    const { fetchImpl: redirToUnlisted } = makeMockFetch({
+      'https://api.exa.ai/search': () =>
+        new Response(
+          JSON.stringify({
+            results: [{ url: 'https://docs.browser-use.com/moved', title: 'Moved', highlights: ['moved'] }],
+          }),
+          { status: 200 },
+        ),
+      'https://docs.browser-use.com/moved': () =>
+        new Response(null, { status: 302, headers: { location: 'https://unlisted-publisher.example.dev/page' } }),
+      'https://unlisted-publisher.example.dev/page': () => new Response('ok', { status: 200 }),
+    });
+    let redirProvErr = null;
+    try {
+      await generateResearch(
+        { skill: 'browser-use', tier: 'full', root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+        { env: { EXA_API_KEY: 'unused' }, fetchImpl: redirToUnlisted },
+      );
+    } catch (e) {
+      redirProvErr = e;
+    }
+    expect(redirProvErr).toBeInstanceOf(ResearchError);
+    expect(redirProvErr.code).toBe('GSKILLS_RESEARCH_URL_UNVERIFIED');
+
+    const curatedPath = path.join(root, 'curated.json');
+    fs.writeFileSync(
+      curatedPath,
+      JSON.stringify({
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Standards',
+            checked_at: '2026-01-01',
+            license_class: 'official_docs',
+          },
+        ],
+      }),
+    );
+    const { fetchImpl: okFetch } = makeMockFetch({
+      'https://www.qrcode.com/en/about/standards.html': () => new Response(null, { status: 200 }),
+    });
+    await generateResearch(
+      { skill: 'browser-use', tier: 'pointer', sourcesFile: curatedPath, root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+      { env: {}, fetchImpl: okFetch },
+    );
+    const refreshedDoc = fs.readFileSync(path.join(root, 'skills/browser-use/RESEARCH.md'), 'utf8');
+    expect(refreshedDoc).toContain(`checked_at: "${FIXED_DATE}"`);
+
+    let capturedAll = null;
+    const okPinned = await pinnedNodeRequest('https://docs.example.com/test', 'HEAD', {
+      addresses: [
+        { address: '198.51.100.10', family: 4 },
+        { address: '198.51.100.11', family: 4 },
+      ],
+      timeoutMs: 200,
+      requestImpl: (_url, opts, onRes) => {
+        expect(opts.autoSelectFamily).toBe(true);
+        opts.lookup('docs.example.com', { all: true }, (_err, list) => {
+          capturedAll = list;
+        });
+        queueMicrotask(() => onRes({ statusCode: 200, headers: {}, resume() {}, destroy() {} }));
+        return { on() {}, end() {}, destroy() {} };
+      },
+    });
+    expect(okPinned.status).toBe(200);
+    expect(capturedAll.length).toBe(2);
+
+    let timedOut = false;
+    try {
+      await pinnedNodeRequest('https://docs.example.com/hang', 'HEAD', {
+        addresses: [{ address: '198.51.100.10', family: 4 }],
+        timeoutMs: 25,
+        requestImpl: () => ({ on() {}, end() {}, destroy() {} }),
+      });
+    } catch (e) {
+      timedOut = /deadline|timed out/i.test(e.message);
+    }
+    expect(timedOut).toBe(true);
   });
 
   test('CLI supports --links-only --offline (records checked_at: unverified), --dry-run, JSON output, and actionable error envelopes', () => {

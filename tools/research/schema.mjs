@@ -138,7 +138,7 @@ export function parseResearchFrontmatter(text) {
     }
     const m = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/.exec(line);
     if (!m) {
-      return { error: `invalid frontmatter line: "${line.slice(0, 60)}"`, line: i + 1 };
+      return { error: 'invalid frontmatter syntax (expected top-level key: value pair)', line: i + 1 };
     }
     const key = m[1];
     const rest = (m[2] ?? '').trim();
@@ -223,7 +223,7 @@ export function extractEdgeCases(body) {
   }
   const cases = [];
   // Handles titles that contain nested parentheses such as "Timeouts (HTTP 504)" or "Calling foo() twice".
-  const ecWithTitle = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?\s+\((.+)\)(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
+  const ecWithTitle = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?\s+\((.+?)\)(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
   const ecPlain = /^(?:[-*]|\d+\.|###)\s*(?:\*\*)?(EC-(\d+))(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*(.+)$/;
   for (const row of section) {
     const trimmed = row.text.trim();
@@ -271,7 +271,7 @@ function extractUrlsFromSourceSection(body) {
   }
   const text = collected.join('\n');
   const urls = new Set();
-  for (const m of text.matchAll(/\]\(\s*<?(https?:\/\/[^\s)>]+)>?\s*\)/g)) {
+  for (const m of text.matchAll(/\]\(\s*<?(https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)>?\s*\)/g)) {
     urls.add(m[1]);
   }
   for (const m of text.matchAll(/(?:^|\s)<(https?:\/\/[^\s>]+)>/gm)) {

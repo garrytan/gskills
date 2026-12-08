@@ -121,7 +121,7 @@ Key flags:
 | `--tier <full\|pointer>` | Output format (`pointer` by default with `--links-only`, else `full`) |
 | `--links-only` | Zero-LLM baseline mode: makes zero Exa or model API calls |
 | `--offline` | Allowed only with `--links-only` / `--tier pointer`; skips live HTTP probes and writes `checked_at: "unverified"` unless pre-verified in `--sources-file` |
-| `--allow-host <domain>` | Repeatable trusted official-docs domain for live Exa source discovery (unknown Exa hosts are dropped rather than auto-approved) |
+| `--allow-host <host>` | Repeatable exact trusted official-docs hostname for Exa and `--links-only` discovery (unlisted hosts are dropped rather than auto-approved) |
 | `--url "<title>\|<url>"` | Repeatable curated source URL (`--url <url>` also works) |
 | `--license-class <class>` | Positive allowlist class for `--url` entries (default `official_docs`) |
 | `--spdx <id>` | Optional permissive SPDX identifier for `--url` entries |
@@ -134,6 +134,7 @@ Key flags:
 | `--force` | Allow replacing an existing `RESEARCH.md` |
 | `--recover` | Roll back unchanged generated paths from an interrupted staging journal without requiring `--force` |
 | `--accept-conflicts` | With `--recover`, clear the conflict journal while keeping externally modified files intact |
+| `--break-lock` | With `--recover`, explicitly clear an unreadable or orphaned per-skill lock file |
 | `--root <dir>` | Repository root (default current working directory) |
 | `--state-dir <dir>` | Persistent private (`0700`) directory for `.research-generate-journal.json`, per-skill lock, and rollback snapshots (defaults to `$XDG_STATE_HOME/gskills-research` or `~/.local/state/gskills-research`) |
 | `--json` | Machine-readable JSON output |

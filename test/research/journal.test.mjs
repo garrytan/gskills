@@ -305,6 +305,28 @@ describe('journaled multi-file staging & crash recovery', () => {
     expect(fs.existsSync(lockPathFor(stateDir))).toBe(true);
     release2();
     expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
+
+    // An empty or half-written lock file created moments ago must be treated as HELD (never unlinked).
+    fs.writeFileSync(lockPathFor(stateDir), '');
+    let emptyErr = null;
+    try {
+      acquireSkillLock(stateDir, { skill: 'demo' });
+    } catch (e) {
+      emptyErr = e;
+    }
+    expect(emptyErr).toBeInstanceOf(ResearchError);
+    expect(emptyErr.code).toBe('GSKILLS_RESEARCH_LOCKED');
+
+    // Explicit breakLock clears an unreadable lock cleanly.
+    const release3 = acquireSkillLock(stateDir, { skill: 'demo', breakLock: true });
+    release3();
+    expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
+
+    // A stale container lock carrying our own PID from a prior run is reclaimed safely.
+    fs.writeFileSync(lockPathFor(stateDir), JSON.stringify({ pid: process.pid, token: 'prior-run', skill: 'demo' }) + '\n');
+    const release4 = acquireSkillLock(stateDir, { skill: 'demo' });
+    release4();
+    expect(fs.existsSync(lockPathFor(stateDir))).toBe(false);
   });
 
   test('refuses to overwrite file created before commit when expected_prior_sha256 is null', () => {

@@ -19,48 +19,77 @@ async function cancelBody(res) {
   }
 }
 
-async function resolveAndValidateHost(hostname, lookupImpl) {
+function withDeadline(promise, remainingMs, label) {
+  if (remainingMs <= 0) {
+    return Promise.reject(new Error(`${label} timed out`));
+  }
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${remainingMs}ms`)), remainingMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+}
+
+async function resolveAndValidateHost(hostname, lookupImpl, remainingMs) {
   const cleanHost = String(hostname || '').replace(/^\[|\]$/g, '');
   if (isPrivateHostname(cleanHost)) {
     return { ok: false, reason: 'loopback, private-network, and local hostnames are refused' };
   }
   if (!lookupImpl) {
-    return { ok: true, pinned: null };
+    return { ok: true, addresses: [] };
   }
-  const records = await lookupImpl(cleanHost, { all: true, verbatim: true });
+  const records = await withDeadline(
+    Promise.resolve(lookupImpl(cleanHost, { all: true, verbatim: true })),
+    remainingMs,
+    'DNS lookup',
+  );
   const list = Array.isArray(records) ? records : records ? [records] : [];
   if (list.length === 0) {
     throw new Error(`DNS lookup returned no addresses for ${cleanHost}`);
   }
+  const validated = [];
   for (const rec of list) {
     if (isPrivateHostname(rec.address)) {
       return { ok: false, reason: 'hostname resolved to a private or loopback network address' };
     }
+    validated.push({ address: rec.address, family: rec.family });
   }
-  return { ok: true, pinned: { address: list[0].address, family: list[0].family } };
+  return { ok: true, addresses: validated };
 }
 
-function pinnedNodeRequest(urlStr, method, { pinned, timeoutMs }) {
+export function pinnedNodeRequest(urlStr, method, { addresses = [], timeoutMs, requestImpl = null } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
     const mod = parsed.protocol === 'https:' ? https : http;
-    const req = mod.request(
+    const doRequest = requestImpl || mod.request.bind(mod);
+    const controller = new AbortController();
+    let settled = false;
+
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(wallTimer);
+      fn(val);
+    };
+
+    const req = doRequest(
       parsed,
       {
         method,
         headers: { 'user-agent': DEFAULT_USER_AGENT },
-        timeout: timeoutMs,
-        ...(pinned
+        signal: controller.signal,
+        autoSelectFamily: true,
+        ...(addresses.length > 0
           ? {
               lookup: (_host, opts, cb) => {
                 if (typeof opts === 'function') {
-                  opts(null, pinned.address, pinned.family);
+                  opts(null, addresses[0].address, addresses[0].family);
                   return;
                 }
                 if (opts && opts.all) {
-                  cb(null, [{ address: pinned.address, family: pinned.family }]);
+                  cb(null, addresses.map((a) => ({ address: a.address, family: a.family })));
                 } else {
-                  cb(null, pinned.address, pinned.family);
+                  cb(null, addresses[0].address, addresses[0].family);
                 }
               },
             }
@@ -68,28 +97,34 @@ function pinnedNodeRequest(urlStr, method, { pinned, timeoutMs }) {
       },
       (res) => {
         const status = Number(res.statusCode || 0);
-        const location = typeof res.headers.location === 'string' ? res.headers.location : null;
-        res.resume();
-        res.destroy();
-        resolve({ status, location, finalUrl: urlStr });
+        const location = typeof res.headers?.location === 'string' ? res.headers.location : null;
+        res.resume?.();
+        res.destroy?.();
+        finish(resolve, { status, location, finalUrl: urlStr });
       },
     );
-    req.on('timeout', () => {
-      req.destroy(new Error(`request timed out after ${timeoutMs}ms`));
-    });
-    req.on('error', reject);
-    req.end();
+
+    const wallTimer = setTimeout(() => {
+      controller.abort();
+      req.destroy?.(new Error(`request exceeded wall-clock deadline of ${timeoutMs}ms`));
+      finish(reject, new Error(`request exceeded wall-clock deadline of ${timeoutMs}ms`));
+    }, Math.max(1, timeoutMs));
+
+    req.on?.('error', (err) => finish(reject, err));
+    req.end?.();
   });
 }
 
 async function fetchWithValidatedRedirects(startUrl, method, { fetchImpl, lookupImpl, timeoutMs }) {
   const headers = { 'user-agent': DEFAULT_USER_AGENT };
   const usePinnedNode = fetchImpl === globalThis.fetch && !fetchImpl.__isMock;
+  const deadlineAt = Date.now() + Math.max(100, timeoutMs);
   let current = startUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const remDns = deadlineAt - Date.now();
     const parsed = new URL(current);
-    const dnsCheck = await resolveAndValidateHost(parsed.hostname, lookupImpl);
+    const dnsCheck = await resolveAndValidateHost(parsed.hostname, lookupImpl, remDns);
     if (!dnsCheck.ok) {
       return {
         status: 0,
@@ -98,12 +133,20 @@ async function fetchWithValidatedRedirects(startUrl, method, { fetchImpl, lookup
       };
     }
 
+    const remReq = deadlineAt - Date.now();
+    if (remReq <= 0) {
+      throw new Error(`request exceeded wall-clock deadline of ${timeoutMs}ms`);
+    }
+
     let status;
     let location = null;
     let finalUrl = current;
 
     if (usePinnedNode) {
-      const out = await pinnedNodeRequest(current, method, { pinned: dnsCheck.pinned, timeoutMs });
+      const out = await pinnedNodeRequest(current, method, {
+        addresses: dnsCheck.addresses,
+        timeoutMs: remReq,
+      });
       status = out.status;
       location = out.location;
       finalUrl = out.finalUrl;
@@ -112,7 +155,7 @@ async function fetchWithValidatedRedirects(startUrl, method, { fetchImpl, lookup
         method,
         redirect: 'manual',
         headers,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(remReq),
       });
       status = Number(res.status);
       location = res.headers?.get?.('location') ?? null;

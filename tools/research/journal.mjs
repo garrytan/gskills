@@ -81,30 +81,30 @@ function isPidAlive(pid) {
   }
 }
 
-export function acquireSkillLock(stateDir, { skill = null } = {}) {
+const UNPARSEABLE_LOCK_GRACE_MS = 5000;
+const PROCESS_INSTANCE_ID = crypto.randomBytes(8).toString('hex');
+
+export function acquireSkillLock(stateDir, { skill = null, breakLock = false } = {}) {
   ensureSecureStateDir(stateDir, { skill });
   const lp = lockPathFor(stateDir);
+  const host = os.hostname();
+  const token = crypto.randomBytes(8).toString('hex');
+  const payload = JSON.stringify({
+    pid: process.pid,
+    instance_id: PROCESS_INSTANCE_ID,
+    host,
+    token,
+    skill,
+    acquired_at: new Date().toISOString(),
+  }) + '\n';
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    const tmp = `${lp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    let linked = false;
     try {
-      const fd = fs.openSync(lp, 'wx', 0o600);
-      try {
-        fs.writeFileSync(
-          fd,
-          JSON.stringify({ pid: process.pid, skill, acquired_at: new Date().toISOString() }) + '\n',
-        );
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-      return () => {
-        try {
-          const cur = JSON.parse(fs.readFileSync(lp, 'utf8'));
-          if (cur?.pid === process.pid) fs.unlinkSync(lp);
-        } catch {
-          // Best-effort unlock
-        }
-      };
+      writeFileDurable(tmp, payload, 0o600);
+      fs.linkSync(tmp, lp);
+      linked = true;
     } catch (err) {
       if (err?.code !== 'EEXIST') {
         throw new ResearchError(
@@ -113,31 +113,103 @@ export function acquireSkillLock(stateDir, { skill = null } = {}) {
           { skill, cause: err },
         );
       }
-      let holder = null;
-      try {
-        holder = JSON.parse(fs.readFileSync(lp, 'utf8'));
-      } catch {
-        holder = null;
-      }
-      if (holder && isPidAlive(holder.pid)) {
+    } finally {
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+
+    if (linked) {
+      return () => {
+        try {
+          const cur = JSON.parse(fs.readFileSync(lp, 'utf8'));
+          if (cur?.token === token) fs.unlinkSync(lp);
+        } catch {
+          // Best-effort unlock
+        }
+      };
+    }
+
+    let st = null;
+    try {
+      st = fs.lstatSync(lp);
+    } catch {
+      continue;
+    }
+
+    let holder = null;
+    try {
+      holder = JSON.parse(fs.readFileSync(lp, 'utf8'));
+    } catch {
+      holder = null;
+    }
+
+    if (!breakLock) {
+      if (!holder || typeof holder.pid !== 'number') {
+        const ageMs = Date.now() - st.mtimeMs;
+        if (ageMs < UNPARSEABLE_LOCK_GRACE_MS) {
+          throw new ResearchError(
+            'GSKILLS_RESEARCH_LOCKED',
+            `Skill "${skill || 'unknown'}" lock at ${lp} is being initialized by another process.`,
+            { skill, details: { lock_path: lp } },
+          );
+        }
         throw new ResearchError(
           'GSKILLS_RESEARCH_LOCKED',
-          `Skill "${skill || 'unknown'}" is locked by active process pid=${holder.pid}.`,
-          { skill, details: { lock_path: lp, pid: holder.pid, acquired_at: holder.acquired_at ?? null } },
+          `Skill "${skill || 'unknown'}" has an unreadable lock at ${lp}; inspect it and pass --break-lock if no writer is running.`,
+          { skill, details: { lock_path: lp } },
         );
       }
-      // Lock holder PID is gone; remove stale lock and retry once.
-      try {
-        fs.unlinkSync(lp);
-      } catch {
-        // Retry loop handles race cleanly
+
+      const sameHost = !holder.host || holder.host === host;
+      const isPriorProcessSamePid =
+        sameHost && holder.pid === process.pid && holder.instance_id !== PROCESS_INSTANCE_ID;
+      if (sameHost && !isPriorProcessSamePid && isPidAlive(holder.pid)) {
+        throw new ResearchError(
+          'GSKILLS_RESEARCH_LOCKED',
+          `Skill "${skill || 'unknown'}" is locked by active process pid=${holder.pid} (${lp}).`,
+          { skill, details: { lock_path: lp, pid: holder.pid, host: holder.host ?? null, acquired_at: holder.acquired_at ?? null } },
+        );
       }
+    }
+
+    // Reclaim stale lock safely by moving it aside before unlinking, then re-checking its metadata.
+    const staleTmp = `${lp}.stale.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    try {
+      fs.renameSync(lp, staleTmp);
+    } catch {
+      continue;
+    }
+    try {
+      if (!breakLock) {
+        let movedHolder = null;
+        try {
+          movedHolder = JSON.parse(fs.readFileSync(staleTmp, 'utf8'));
+        } catch {
+          movedHolder = null;
+        }
+        const sameHost = !movedHolder?.host || movedHolder.host === host;
+        const isPriorSamePid =
+          sameHost && movedHolder?.pid === process.pid && movedHolder?.instance_id !== PROCESS_INSTANCE_ID;
+        const stillLive = movedHolder && typeof movedHolder.pid === 'number' &&
+          sameHost && !isPriorSamePid && isPidAlive(movedHolder.pid);
+        if (stillLive) {
+          // Another process replaced the lock right before rename; restore it and fail locked.
+          try { fs.linkSync(staleTmp, lp); } catch {}
+          try { fs.unlinkSync(staleTmp); } catch {}
+          throw new ResearchError(
+            'GSKILLS_RESEARCH_LOCKED',
+            `Skill "${skill || 'unknown'}" is locked by active process pid=${movedHolder.pid} (${lp}).`,
+            { skill, details: { lock_path: lp, pid: movedHolder.pid } },
+          );
+        }
+      }
+    } finally {
+      try { fs.unlinkSync(staleTmp); } catch {}
     }
   }
 
   throw new ResearchError(
     'GSKILLS_RESEARCH_LOCKED',
-    `Unable to acquire exclusive lock for skill "${skill || 'unknown'}" due to concurrent contention.`,
+    `Unable to acquire exclusive lock for skill "${skill || 'unknown'}" (${lp}) due to concurrent contention.`,
     { skill, details: { lock_path: lp } },
   );
 }

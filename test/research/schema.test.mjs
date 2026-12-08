@@ -126,6 +126,40 @@ describe('research schema & hygiene', () => {
     const checked = validateResearchDoc(roundTrip, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
     expect(checked.ok).toBe(true);
     expect(checked.edgeCases.map((e) => e.title)).toEqual(['Timeouts (HTTP 504)', 'Calling foo() twice']);
+
+    // Title capture stops at its own closing paren even when the summary has parentheticals followed by '-' or ':'.
+    const summaryParens = extractEdgeCases(
+      '## Edge Cases & Failure Modes\n\n- **EC-1 (Timeouts):** Retry (2s, 4s) - then fail.\n- **EC-2 (Size):** Reject (see RFC 1234): oversized.\n',
+    );
+    expect(summaryParens[0].title).toBe('Timeouts');
+    expect(summaryParens[0].summary).toBe('Retry (2s, 4s) - then fail.');
+    expect(summaryParens[1].title).toBe('Size');
+    expect(summaryParens[1].summary).toBe('Reject (see RFC 1234): oversized.');
+  });
+
+  test('source URL with balanced parentheses round-trips render->validate and malformed frontmatter does not echo secrets', () => {
+    const parenDoc = renderResearchDoc({
+      skill: 'qr-code',
+      tier: 'pointer',
+      lastResearched: SAMPLE_DATE,
+      cadenceDays: 180,
+      scope: 'Reference with parenthesized URL',
+      sources: [
+        {
+          url: 'https://en.wikipedia.org/wiki/QR_code_(disambiguation)',
+          title: 'QR Code Overview',
+          checked_at: SAMPLE_DATE,
+          license_class: 'official_docs',
+        },
+      ],
+    });
+    expect(validateResearchDoc(parenDoc, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE }).ok).toBe(true);
+
+    const secretish = ['sk', 'ant', 'notreal0123456789abcdef012345'].join('-');
+    const badFm = ['---', `not a valid line ${secretish}`, '---', ''].join('\n');
+    const parsed = parseResearchFrontmatter(badFm);
+    expect(parsed.error).toBeTruthy();
+    expect(parsed.error).not.toContain(secretish);
   });
 
   test('rejects non-sequential EC numbering and missing required headings', () => {
