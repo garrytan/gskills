@@ -295,3 +295,14 @@ test("review fix: BOM manifest parses identically in archive and restore, and re
   expect(restoreReadStrict(mf).invalidLines).toEqual([]);
   expect(archiveReadStrict(mf).invalidLines).toEqual([]);
 });
+
+test("review fix: accepts legacy leading-hyphen date-only manifest IDs via CLI and plan while rejecting traversal", async () => {
+  const { parseArgs } = await import("../../../skills/restore-data/scripts/restore.mjs");
+  expect(parseArgs(["--id", "-2026-11-22", "--run"])).toMatchObject({ id: "-2026-11-22", run: true });
+  expect(parseArgs(["--id=-2026-11-22-2"])).toMatchObject({ id: "-2026-11-22-2" });
+  expect(() => parseArgs(["--id", "--run"])).toThrow(/non-empty value/);
+  const items = readManifest().map((r) => ({ ...r, id: "-2026-11-22" }));
+  expect(plan({ id: "-2026-11-22" }, { items, free: plenty })).toMatchObject({ ok: true, item: "-2026-11-22" });
+  const bad = readManifest().map((r) => ({ ...r, id: "../escape" }));
+  expect(plan({ id: "../escape" }, { items: bad, free: plenty })).toMatchObject({ ok: false, status: "failed" });
+});

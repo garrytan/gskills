@@ -120,3 +120,10 @@ test("loop3: balanced parens in inline links pass check and unsafe destinations 
   expect(c2.ok).toBe(false);
   expect(JSON.stringify(c2)).not.toContain(secret);
 });
+
+test("review fix: camelCase and unseparated secret query params are refused while benign params pass", () => {
+  for (const k of ["sessionToken", "shareToken", "resetToken", "userPassword", "clientsecret", "secretKey", "awsSecretKey", "oauthSignature"]) {
+    expect(() => addSource(empty, "k-" + k, "https://example.com/doc?" + k + "=abcdef123456")).toThrow(/carries/);
+  }
+  expect(addSource(empty, "benign", "https://example.com/doc?tokenizer=bpe&max_tokens=100").existed).toBe(false);
+});

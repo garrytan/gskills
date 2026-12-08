@@ -8,7 +8,8 @@ const KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const PLACEHOLDER = /\{\{cite:([^}]*)\}\}/g;
 const URL_IN_TEXT = /https?:\/\/[^\s<>\[\]"'`]+/gi;
 const TRACKING = /^(?:utm_[a-z]+|fbclid|gclid|mc_cid|mc_eid)$/i;
-const SECRET_PARAM = /^(?:api[_-]?key|apikey|access[_-]?token|id[_-]?token|refresh[_-]?token|auth(?:[_-]?token)?|token|secret|passw(?:or)?d|pwd|signature|sig|jwt|key|code|credential|session(?:[_-]?id)?|sid|x-amz-[a-z-]+|x-goog-[a-z-]+)$|[_-](?:api[_-]?)?(?:key|token|secret|password|passwd|signature|credential)$/i;
+const BENIGN_PARAM = /^(?:tokenizer|max[_-]?tokens|min[_-]?tokens|total[_-]?tokens|token[_-]?count|token[_-]?limit|author|authority|keyboard|keyword|keywords|keyframe|keynote|keystone|primary[_-]?key|foreign[_-]?key|sort[_-]?key|cache[_-]?key|s3[_-]?key|object[_-]?key|row[_-]?key|routing[_-]?key|lookup[_-]?key|idempotency[_-]?key|code[_-]?block|code[_-]?lang|zip[_-]?code|postal[_-]?code|country[_-]?code|currency[_-]?code|status[_-]?code|error[_-]?code|lang[_-]?code|language[_-]?code)$/i;
+const SECRET_PARAM = /(?:token|secret|passw(?:or)?d|passwd|signature|credential|apikey|api[_-]?key|auth)|^(?:pwd|sig|jwt|key|code|session(?:[_-]?id)?|sid|x-amz-[a-z-]+|x-goog-[a-z-]+)$|[_-](?:key|sig|jwt|pwd|sid)$/i;
 
 // A footnote gets published, so an address that carries a login or a token is never recorded.
 export function secretInUrl(url) {
@@ -19,7 +20,7 @@ export function secretInUrl(url) {
   const qIdx = hash.indexOf("?");
   if (qIdx !== -1) names.push(...new URLSearchParams(hash.slice(qIdx + 1)).keys());
   if (hash.includes("=")) names.push(...new URLSearchParams(hash).keys());
-  const hit = names.find((k) => SECRET_PARAM.test(k));
+  const hit = names.find((k) => !BENIGN_PARAM.test(k) && SECRET_PARAM.test(k));
   return hit ? "a token in its \"" + hit + "\" parameter" : null;
 }
 

@@ -21,23 +21,28 @@ const PUBLIC_SENS = new Set(["public", "none", "low"]);
 const RESTRICTED_KEYS = new Set(["visibility", "sensitivity", "audience", "readable_by", "readers"]);
 
 function inspectFrontmatter(text) {
-  if (!/^---\r?\n/.test(text)) return { markers: [], malformed: false };
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  const clean = text.replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(clean)) return { markers: [], malformed: false };
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(clean);
   if (!m) return { markers: [], malformed: true };
   const markers = [];
   let malformed = false;
   const lines = m[1].split(/\r?\n/);
+  const firstContent = lines.find((l) => { const t = l.trim(); return t && !t.startsWith("#"); });
+  const baseIndent = firstContent ? /^([ \t]*)/.exec(firstContent)[1].length : 0;
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
     const line = rawLine.trim();
-    if (!line || line.startsWith("#") || /^\s/.test(rawLine)) continue;
+    if (!line || line.startsWith("#")) continue;
+    const indent = /^([ \t]*)/.exec(rawLine)[1].length;
+    if (indent > baseIndent) continue;
     const kv = /^(["']?)([A-Za-z0-9_-]+)\1\s*:(.*)$/.exec(line);
     if (!kv) { malformed = true; continue; }
     const key = kv[2].toLowerCase();
     let val = kv[3].replace(/\s+#.*$/, "").trim();
     const blockLines = [];
     if (!val || /^[>|][+-]?\d*$/.test(val)) {
-      while (i + 1 < lines.length && (/^\s+/.test(lines[i + 1]) || !lines[i + 1].trim())) {
+      while (i + 1 < lines.length && (!lines[i + 1].trim() || /^([ \t]*)/.exec(lines[i + 1])[1].length > indent)) {
         i++;
         const t = lines[i].trim();
         if (t && !t.startsWith("#")) blockLines.push(t.replace(/^-\s+/, "").replace(/^["']|["']$/g, ""));
@@ -63,6 +68,19 @@ function inspectFrontmatter(text) {
   return { markers: [...new Set(markers)], malformed };
 }
 
+function sanitizeRemoteUrl(raw) {
+  try {
+    const u = new URL(raw);
+    u.username = "";
+    u.password = "";
+    u.search = "";
+    u.hash = "";
+    return u.href;
+  } catch {
+    return raw.split(/[?#]/)[0].replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i, "$1");
+  }
+}
+
 function scanMarkdownMedia(relFile, text, rootReal) {
   const localAttachments = new Set();
   const remoteImages = new Set();
@@ -72,7 +90,7 @@ function scanMarkdownMedia(relFile, text, rootReal) {
     const raw = m[2].split(/[?#]/)[0];
     if (!raw || raw.startsWith("#")) continue;
     if (/^https?:/i.test(raw)) {
-      if (isEmbed) remoteImages.add(raw);
+      if (isEmbed) remoteImages.add(sanitizeRemoteUrl(m[2]));
       continue;
     }
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) continue;
@@ -86,7 +104,7 @@ function scanMarkdownMedia(relFile, text, rootReal) {
     if (relTarget.startsWith("attachments/") && !hasDotSegment(relTarget)) localAttachments.add(relTarget);
   }
   for (const m of text.matchAll(/\[([^\]]*)\]\(\s*<?(https?:\/\/[^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) {
-    const label = m[1].trim(), url = m[2].split(/[?#]/)[0];
+    const label = m[1].trim(), url = sanitizeRemoteUrl(m[2]);
     if (/^(?:open|view|full|original|high[- ]?res)/i.test(label) || /\.(png|jpe?g|gif|webp|svg|avif|heic|bmp|tiff?)$/i.test(url)) {
       remoteImages.add(url);
     }
@@ -126,7 +144,7 @@ function collect(rootReal, rawTargets) {
     if (st.isSymbolicLink()) throw new Error("refusing symlink target: " + clean);
     const realAbs = realpathSync(abs);
     if (!within(realAbs, rootReal)) throw new Error("target escapes notes root: " + clean);
-    visit(abs, relative(rootReal, abs).split(sep).join("/"));
+    visit(realAbs, relative(rootReal, realAbs).split(sep).join("/"));
   }
   return { files: files.sort(), skipped_symlinks: skipped_symlinks.sort() };
 }

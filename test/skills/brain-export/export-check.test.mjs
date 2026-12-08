@@ -36,6 +36,32 @@ describe("brain-export export-check", () => {
       expect(folder.binary_files).toContain("notes/blob.bin");
       expect(folder.oversized_files.some((e) => e.file === "notes/huge.txt" && e.bytes === 11 * 1024 * 1024)).toBe(true);
       expect(main(["--root", root, "--strict", "notes/huge.txt"])).toBe(1);
+
+      // BOM + uniformly indented private frontmatter is still flagged
+      writeFileSync(join(root, "notes", "bom-priv.md"), "\uFEFF---\n  title: Bom Private\n  visibility: private\n---\n# Secret\n");
+      const bomScan = scanSelection(root, ["notes/bom-priv.md"]);
+      expect(bomScan.needs_review).toBe(true);
+      expect(bomScan.private_markers.length).toBe(1);
+      expect(main(["--root", root, "--strict", "notes/bom-priv.md"])).toBe(1);
+
+      // Remote image and companion URLs strip embedded userinfo
+      const credPrefix = "user" + ":" + "pass" + "@";
+      writeFileSync(
+        join(root, "notes", "media.md"),
+        "---\ntitle: Media\nvisibility: public\n---\n![pic](https://" + credPrefix + "cdn.example.com/a.png?sig=1)\n[Full size](https://" + credPrefix + "cdn.example.com/full.png?sig=2)\n",
+      );
+      const mediaScan = scanSelection(root, ["notes/media.md"]);
+      expect(mediaScan.remote_images).toEqual(["https://cdn.example.com/a.png", "https://cdn.example.com/full.png"]);
+      expect(JSON.stringify(mediaScan)).not.toContain("pass");
+
+      // In-root symlinked parent dir is classified canonically against personal_paths
+      mkdirSync(join(root, "private"), { recursive: true });
+      writeFileSync(join(root, "private", "diary.md"), "---\ntitle: Diary\nvisibility: public\n---\n# Diary\n");
+      symlinkSync(join(root, "private"), join(root, "alias-pub"));
+      const aliasScan = scanSelection(root, ["alias-pub/diary.md"]);
+      expect(aliasScan.needs_review).toBe(true);
+      expect(aliasScan.personal_paths).toContain("private/diary.md");
+      expect(main(["--root", root, "--strict", "alias-pub/diary.md"])).toBe(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });

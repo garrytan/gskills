@@ -297,3 +297,29 @@ test("review fix: persists new-concepts-pending.json even if writing state.json 
   expect(pending.length).toBeGreaterThan(0);
   expect(pending.some((p) => p.slug === "liquidity-cliffs")).toBe(true);
 });
+
+test("review fix: --skip-private blocks articles and concept titles with restricted sensitivity or audience", async () => {
+  const { isPublicForExternalSend } = await import("../../../skills/post-ingestion-enrichment/scripts/extract-signals.mjs");
+  const sensDoc = "---\ntitle: Sensitive World Note\nvisibility: world\nsensitivity: high\n---\n# Secret\n";
+  const audDoc = "---\ntitle: Team World Note\nvisibility: world\naudience: internal\n---\n# Internal\n";
+  const okDoc = "---\ntitle: Open Note\nvisibility: world\nsensitivity: low\naudience: public\n---\n# Open\n";
+  expect(isPublicForExternalSend(sensDoc)).toBe(false);
+  expect(isPublicForExternalSend(audDoc)).toBe(false);
+  expect(isPublicForExternalSend(okDoc)).toBe(true);
+
+  const dir = brain();
+  writeFileSync(join(dir, "concepts", "sens-concept.md"), sensDoc);
+  writeFileSync(join(dir, "concepts", "aud-concept.md"), audDoc);
+  writeFileSync(join(dir, "concepts", "ok-concept.md"), okDoc);
+  const { titles } = conceptIndex(dir, { excludePrivateTitles: true });
+  expect(titles).toContain("Open Note");
+  expect(titles).not.toContain("Sensitive World Note");
+  expect(titles).not.toContain("Team World Note");
+
+  writeFileSync(join(dir, "sources", "articles", "sens-article.md"), sensDoc);
+  const work = mkdtempSync(join(tmpdir(), "work-sens-"));
+  const prompts = [];
+  const recAsk = async (role, prompt) => { prompts.push(prompt); return { ok: true, text: reply }; };
+  expect(await quiet(() => main(["--brain", dir, "--all", "--skip-private", "--work", work], { ask: recAsk }))).toBe(0);
+  expect(prompts.join("\n")).not.toContain("Sensitive World Note");
+});

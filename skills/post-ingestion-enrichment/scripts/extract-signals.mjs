@@ -78,8 +78,26 @@ function articleDate(text, fallbackDate) {
   return fallbackDate;
 }
 
+const PUBLIC_SENS = new Set(["public", "none", "low"]);
+const PUBLIC_AUDIENCE = new Set(["world", "public"]);
+
+export function isPublicForExternalSend(text) {
+  if (!sourceIsNamed(text)) return false;
+  const data = front(text);
+  if (Object.hasOwn(data, "readers")) return false;
+  if (Object.hasOwn(data, "sensitivity")) {
+    const s = typeof data.sensitivity === "string" ? data.sensitivity.trim().toLowerCase() : "";
+    if (!PUBLIC_SENS.has(s)) return false;
+  }
+  if (Object.hasOwn(data, "audience")) {
+    const a = typeof data.audience === "string" ? data.audience.trim().toLowerCase() : "";
+    if (a && !PUBLIC_AUDIENCE.has(a)) return false;
+  }
+  return true;
+}
+
 function isConceptPrivate(text) {
-  return !sourceIsNamed(text);
+  return !isPublicForExternalSend(text);
 }
 
 export function conceptIndex(brain, { excludePrivateTitles = false } = {}) {
@@ -346,7 +364,7 @@ async function run(a, brainReal, work, { ask, env, now, lock, token }) {
     const mtime = statSync(full).mtimeMs;
     if (mtime < cutoff && !state.failed[rel]) continue;
     const text = readFileSync(full, "utf8");
-    if (a.skipPrivate && !sourceIsNamed(text)) continue;
+    if (a.skipPrivate && !isPublicForExternalSend(text)) continue;
     const hash = createHash("sha256").update(text).digest("hex");
     if (state.processed[rel] === hash) continue;
     if (failed(rel)?.hash === hash && failed(rel).tries >= MAX_TRIES) continue;

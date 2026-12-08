@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
 
 export const manifestPath = () => process.env.GSKILLS_ARCHIVE_MANIFEST || join(process.env.GSKILLS_HOME || join(homedir(), ".gskills"), "archive", "manifest.jsonl");
 
-const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const LEGACY_DATE_ID = /^-\d{4}-\d{2}-\d{2}(?:-[0-9A-Za-z]+)?$/;
+const SAFE_ID = /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127}|-\d{4}-\d{2}-\d{2}(?:-[0-9A-Za-z]+)?)$/;
 const SAFE_SNAPSHOT = /^(?!latest$)[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/i;
 const SAFE_SHA256 = /^[0-9a-f]{64}$/i;
 
@@ -350,13 +351,14 @@ export function parseArgs(a) {
   if (a.includes("-h") || a.includes("--help")) return { help: true };
   const opts = {};
   const rest = [];
-  const need = (flag, i) => {
+  const need = (flag, i, allowLegacyId = false) => {
     const v = a[i + 1];
-    if (v === undefined || v === "" || v.startsWith("-")) throw new Error(flag + " requires a non-empty value");
+    if (v === undefined || v === "" || (v.startsWith("-") && !(allowLegacyId && LEGACY_DATE_ID.test(v)))) throw new Error(flag + " requires a non-empty value");
     return v;
   };
   for (let i = 0; i < a.length; i++) {
-    if (a[i] === "--id") { opts.id = need(a[i], i); i++; }
+    if (a[i] === "--id") { opts.id = need(a[i], i, true); i++; }
+    else if (a[i].startsWith("--id=")) { const v = a[i].slice(5); if (!v) throw new Error("--id requires a non-empty value"); opts.id = v; }
     else if (a[i] === "--to") { opts.to = need(a[i], i); i++; }
     else if (a[i] === "--allow-unverified") opts.allowUnverified = true;
     else if (a[i] === "--run") opts.run = true;
