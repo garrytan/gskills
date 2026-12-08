@@ -1,7 +1,8 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chooseSets, resolveSetClosure } from '../../lib/install/sets.mjs';
+import { loadSkillsFromDirs } from '../../lib/compose-check.mjs';
+import { checkBlockedClosureWarnings, chooseSets, resolveSetClosure } from '../../lib/install/sets.mjs';
 import { fetchRelease, INSTALLER_PARTS } from '../../lib/install/release.mjs';
 import { readMuseInstalled } from '../../lib/install/muse.mjs';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
@@ -167,6 +168,15 @@ describe('sets.mjs opt_in_only & transitive composes closure', () => {
       extra: { description: 'Extra.', skills: ['b'] },
     };
     expect(chooseSets(legacySets, null, { profile: 'standalone' })).toEqual({ names: ['default', 'extra'], all: true });
+
+    // Upgrade of a prior all_sets: true standalone install keeps new opt_in_only sets unselected,
+    // while retaining any opt_in_only set the user had explicitly chosen.
+    const upgradePriorAll = chooseSets(sets, { all_sets: true, sets: ['default', 'standard'] }, { profile: 'standalone' });
+    expect(upgradePriorAll.names).toEqual(['default', 'standard']);
+    expect(upgradePriorAll.all).toBe(false);
+
+    const upgradeKeptOptIn = chooseSets(sets, { all_sets: true, sets: ['default', 'drafting-reference'] }, { profile: 'standalone' });
+    expect(upgradeKeptOptIn.names).toEqual(['default', 'standard', 'drafting-reference']);
   });
 
   test('dry-run emits applied: false without mutating disk; real install pulls transitive required closure (parent -> mid -> base), warns on optional without force-installing, and cleans up closure-only deps on remove', () => {
@@ -467,6 +477,135 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
       );
     } finally {
       fetched.cleanup();
+    }
+  });
+
+  test('Pass-1 hardening: --explain-target, text group child counts, offline embed isolation, --catalog source binding, leaf-only non-legacy, optional-branch missing, upgrade removal warning, and doctor EACCES resilience', () => {
+    const root = testDir('cli-pass1-hardening');
+    const env = makeHarnessEnv(root, 'codex');
+    const { src } = makeComposableCheckout(root);
+    expect(install(src, ['--harness', 'codex', '--set', 'parent-pack', '--yes'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    // 1. Offline ephemeral --dir build never calls an embedding provider even when config.json configures one + API key is in env.
+    const cfgPath = path.join(paths.gskills, 'config.json');
+    const cfg = readJson(cfgPath, {});
+    cfg.embedding_model = 'openai:text-embedding-3-small';
+    cfg.provider_base_urls = { openai: 'http://127.0.0.1:1' };
+    writeJson(cfgPath, cfg);
+
+    const privateDir = path.join(root, 'private-skills');
+    fs.mkdirSync(path.join(privateDir, 'priv-base'), { recursive: true });
+    fs.mkdirSync(path.join(privateDir, 'priv-parent'), { recursive: true });
+    fs.writeFileSync(path.join(privateDir, 'priv-base', 'SKILL.md'), '---\nname: priv-base\ndescription: Private base rules.\n---\n\n# Priv Base\n');
+    fs.writeFileSync(
+      path.join(privateDir, 'priv-parent', 'SKILL.md'),
+      '---\nname: priv-parent\ndescription: Private parent spec sheet generator.\ntriggers:\n  - build private spec sheet\ncomposes:\n  - skill: priv-base\n    mode: required\n---\n\n# Priv Parent\n',
+    );
+    const offRes = run(
+      bun(),
+      [CLI, 'skills', 'resolve', '--text', 'build private spec sheet', '--dir', privateDir, '--explain-target', 'priv-parent', '--top-gate', '0', '--json'],
+      { ...env, OPENAI_API_KEY: 'unused-local-placeholder' },
+    );
+    expect(offRes.status, offRes.out).toBe(0);
+    const offJson = JSON.parse(offRes.stdout.trim());
+    // 2. --explain-target returns non-null explanation in JSON and text outputs
+    expect(offJson.explain).not.toBeNull();
+    expect(offJson.explain.target).toBe('priv-parent');
+
+    // 3. Text prompt output renders required_children count and explain line
+    const textPrompt = run(
+      bun(),
+      [CLI, 'skills', 'resolve', '--text', 'build private spec sheet', '--dir', privateDir, '--explain-target', 'priv-parent', '--top-gate', '0'],
+      env,
+    );
+    expect(textPrompt.status, textPrompt.out).toBe(0);
+    expect(textPrompt.stdout).toContain('group priv-parent: runnable (required: 1, optional: 0)');
+    expect(textPrompt.stdout).toContain('explain priv-parent:');
+
+    // 4. Slug/tree --catalog honors the named catalog and rejects nonexistent catalogs or --catalog + --dir
+    const badCatalog = run(bun(), [CLI, 'skills', 'resolve', 'comp-parent', '--catalog', 'does-not-exist', '--json'], env);
+    expect(badCatalog.status).toBe(1);
+    expect(jsonError(badCatalog).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+
+    const conflictFlags = run(bun(), [CLI, 'skills', 'resolve', 'comp-parent', '--catalog', 'codex-user', '--dir', privateDir, '--json'], env);
+    expect(conflictFlags.status).toBe(2);
+    expect(jsonError(conflictFlags).code).toBe('GSKILLS_USAGE');
+
+    const customCatDir = path.join(paths.gskills, 'skill-index', 'custom-cat');
+    fs.mkdirSync(customCatDir, { recursive: true });
+    writeJson(path.join(customCatDir, 'receipt.json'), {
+      schema_version: 1,
+      catalog: { name: 'custom-cat', source: { kind: 'dir', dirs: [privateDir] }, composes: 1 },
+      build: { rebuild_argv: ['gskills', 'skills', 'index', 'build', '--catalog', 'custom-cat'] },
+    });
+    const catSlug = run(bun(), [CLI, 'skills', 'resolve', 'priv-parent', '--catalog', 'custom-cat', '--json'], env);
+    expect(catSlug.status, catSlug.out).toBe(0);
+    expect(JSON.parse(catSlug.stdout.trim()).resolved.map((d) => d.slug)).toEqual(['priv-base']);
+
+    // 5. Leaf-only catalog (no skills declaring composes) is NOT labeled legacy composes_unsupported_by_index
+    const leafDir = path.join(root, 'leaf-only-skills');
+    fs.mkdirSync(path.join(leafDir, 'leaf-a'), { recursive: true });
+    fs.writeFileSync(path.join(leafDir, 'leaf-a', 'SKILL.md'), '---\nname: leaf-a\ndescription: Leaf skill without composes.\n---\n\n# Leaf A\n');
+    const leafCatDir = path.join(paths.gskills, 'skill-index', 'leaf-cat');
+    fs.mkdirSync(leafCatDir, { recursive: true });
+    writeJson(path.join(leafCatDir, 'receipt.json'), {
+      schema_version: 1,
+      catalog: { name: 'leaf-cat', source: { kind: 'dir', dirs: [leafDir] } },
+      build: { rebuild_argv: ['gskills', 'skills', 'index', 'build', '--catalog', 'leaf-cat'] },
+    });
+    const leafRes = run(bun(), [CLI, 'skills', 'resolve', 'leaf-a', '--catalog', 'leaf-cat', '--json'], env);
+    expect(leafRes.status, leafRes.out).toBe(0);
+    expect(JSON.parse(leafRes.stdout.trim()).legacy_warnings).toEqual([]);
+
+    // 6. Missing required dep reachable ONLY through an optional branch gives status: optional_omitted
+    const optBranchDir = path.join(root, 'opt-branch');
+    fs.mkdirSync(path.join(optBranchDir, 'root-skill'), { recursive: true });
+    fs.mkdirSync(path.join(optBranchDir, 'opt-mid'), { recursive: true });
+    fs.writeFileSync(
+      path.join(optBranchDir, 'root-skill', 'SKILL.md'),
+      '---\nname: root-skill\ndescription: Root with optional mid.\ncomposes:\n  - skill: opt-mid\n    mode: optional\n---\n\n# Root\n',
+    );
+    fs.writeFileSync(
+      path.join(optBranchDir, 'opt-mid', 'SKILL.md'),
+      '---\nname: opt-mid\ndescription: Mid requiring missing leaf.\ncomposes:\n  - skill: absent-leaf\n    mode: required\n---\n\n# Mid\n',
+    );
+    const optRes = run(bun(), [CLI, 'skills', 'resolve', 'root-skill', '--dir', optBranchDir, '--json'], env);
+    expect(optRes.status, optRes.out).toBe(0);
+    const optJson = JSON.parse(optRes.stdout.trim());
+    expect(optJson.status).toBe('optional_omitted');
+    expect(optJson.missing).toHaveLength(1);
+    expect(optJson.missing[0].mode).toBe('required');
+    expect(optJson.missing[0].effective_mode).toBe('optional');
+
+    // 7. Upgrade removal of an installed required dependency emits GSKILLS_COMPOSE_MISSING (removed_in_upgrade)
+    const remWarnings = checkBlockedClosureWarnings(
+      [{ name: 'priv-parent', dir: path.join(privateDir, 'priv-parent') }],
+      { removed: ['priv-base'], dryRun: false },
+    );
+    expect(remWarnings.some((w) => w.code === 'GSKILLS_COMPOSE_MISSING' && w.reason === 'removed_in_upgrade' && w.child === 'priv-base')).toBe(true);
+
+    // 8. loadSkillsFromDirs skips unreadable SKILL.md (EACCES) and doctor() never crashes when compose check encounters unreadable config
+    const eaccesDir = path.join(root, 'eacces-skills');
+    fs.mkdirSync(path.join(eaccesDir, 'locked-skill'), { recursive: true });
+    fs.mkdirSync(path.join(eaccesDir, 'open-skill'), { recursive: true });
+    const lockedMd = path.join(eaccesDir, 'locked-skill', 'SKILL.md');
+    fs.writeFileSync(lockedMd, '---\nname: locked-skill\ndescription: Locked.\n---\n');
+    fs.writeFileSync(path.join(eaccesDir, 'open-skill', 'SKILL.md'), '---\nname: open-skill\ndescription: Open.\n---\n');
+    fs.chmodSync(lockedMd, 0o000);
+    try {
+      const loaded = loadSkillsFromDirs([eaccesDir]);
+      expect(loaded.map((r) => r.slug)).toEqual(['open-skill']);
+    } finally {
+      fs.chmodSync(lockedMd, 0o644);
+    }
+    fs.chmodSync(cfgPath, 0o000);
+    try {
+      const docEacces = run(bun(), [CLI, 'doctor', '--json'], env);
+      expect(docEacces.status, docEacces.out).toBe(0);
+      expect(JSON.parse(docEacces.stdout.trim().split('\n').pop()).doctor.status).toBe('ok');
+    } finally {
+      fs.chmodSync(cfgPath, 0o600);
     }
   });
 });

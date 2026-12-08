@@ -190,6 +190,11 @@ describe('frontmatter', () => {
     expect(fm.problems).toEqual([]);
     expect(fm.data.description).toBe('Two lines of text.');
   });
+  test('a numeric-led multi-line plain scalar stays a string', () => {
+    const fm = readFrontmatter('---\nname: x\ndescription: 2024\n  annual review helper\n---\nb\n');
+    expect(fm.problems).toEqual([]);
+    expect(fm.data.description).toBe('2024 annual review helper');
+  });
   test('escape sequences in a description are refused and never printed raw', async () => {
     const v = await check({ 'SKILL.md': '---\nname: demo\ndescription: "Hi \\u001b[31mred"\n---\n' });
     expect(rules(v)).toEqual(['b/control-chars']);
