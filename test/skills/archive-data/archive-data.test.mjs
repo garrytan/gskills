@@ -355,3 +355,19 @@ describe("archive-data: a quoted password command", () => {
     expect(plan({ path: shed }).error).toContain("RESTIC_PASSWORD_COMMAND");
   });
 });
+
+describe("archive-data: strict manifest consistency with restore-data", () => {
+  test("--remove refuses and keeps local source intact when manifest.jsonl contains any malformed JSON line", async () => {
+    const { appendFileSync, existsSync } = await import("node:fs");
+    const { readManifestStrict } = await import("../../../skills/archive-data/scripts/archive.mjs");
+    const { run } = fakeRestic();
+    const res = await archive({ path: shed, id: "strict-check", run: true }, { run });
+    expect(res.ok).toBe(true);
+    appendFileSync(readManifestStrict().file, "{not valid json\n");
+    expect(readManifestStrict().invalidLines.length).toBe(1);
+    const rem = await remove({ id: "strict-check" }, { run });
+    expect(rem.ok).toBe(false);
+    expect(rem.error).toContain("malformed JSON");
+    expect(existsSync(shed)).toBe(true);
+  });
+});

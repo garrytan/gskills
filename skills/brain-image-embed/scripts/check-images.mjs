@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { checkTarget, pinnedFetch } from "../../../lib/fetch-page.mjs";
@@ -87,6 +88,31 @@ async function fetchPublic(url, fetchFor, method, timeoutMs, lookup, { allowHost
   return { status: 0 };
 }
 
+const EXT_FORMATS = new Map([
+  [".png", "png"], [".jpg", "jpeg"], [".jpeg", "jpeg"], [".gif", "gif"],
+  [".webp", "webp"], [".svg", "svg"], [".bmp", "bmp"], [".avif", "avif"], [".heic", "heic"],
+]);
+
+export function detectImageFormat(buf) {
+  if (!buf || buf.length < 2) return null;
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return "png";
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpeg";
+  if (buf.length >= 6) {
+    const h6 = buf.subarray(0, 6).toString("ascii");
+    if (h6 === "GIF87a" || h6 === "GIF89a") return "gif";
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "webp";
+  if (buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = buf.subarray(8, 12).toString("ascii").toLowerCase();
+    if (brand.startsWith("avi")) return "avif";
+    if (brand.startsWith("hei") || brand === "mif1") return "heic";
+  }
+  if (buf.length >= 6 && buf[0] === 0x42 && buf[1] === 0x4d) return "bmp";
+  const head = buf.subarray(0, Math.min(buf.length, 512)).toString("utf8").trimStart();
+  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg\b/i.test(head)) return "svg";
+  return null;
+}
+
 export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, overwrite = false, allowHosts = null, fetchFor = pinnedFetch, timeoutMs = 20000, lookup = dnsLookup } = {}) {
   if (!overwrite && existsSync(dest)) return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
   let startHost;
@@ -110,11 +136,31 @@ export async function downloadImage(url, dest, { maxBytes = 10 * 1024 * 1024, ov
     chunks.push(chunk);
   }
   const buf = Buffer.concat(chunks);
+  const detected = detectImageFormat(buf);
+  if (!detected) return { ok: false, error: "downloaded bytes are empty or not a recognized image format" };
+  const destExt = extname(dest).toLowerCase();
+  const expectedFmt = EXT_FORMATS.get(destExt);
+  if (expectedFmt && expectedFmt !== detected) {
+    return { ok: false, error: "downloaded image format (" + detected + ") does not match destination extension " + destExt };
+  }
   mkdirSync(dirname(resolve(dest)), { recursive: true });
-  const tmp = dest + ".tmp-" + process.pid;
-  writeFileSync(tmp, buf);
-  renameSync(tmp, dest);
-  return { ok: true, path: dest, bytes: buf.length, contentType: type.split(";")[0] };
+  const tmp = dest + ".tmp-" + process.pid + "-" + randomBytes(4).toString("hex");
+  writeFileSync(tmp, buf, { flag: "wx" });
+  try {
+    if (overwrite) {
+      renameSync(tmp, dest);
+    } else {
+      try {
+        linkSync(tmp, dest);
+      } catch (e) {
+        if (e && e.code === "EEXIST") return { ok: false, error: "refusing to overwrite existing file " + dest + "; pass --overwrite to replace" };
+        throw e;
+      }
+    }
+  } finally {
+    try { unlinkSync(tmp); } catch {}
+  }
+  return { ok: true, path: dest, bytes: buf.length, format: detected, contentType: type.split(";")[0] };
 }
 
 export async function checkUrls(text, { fetchFor = pinnedFetch, timeoutMs = 15000, lookup = dnsLookup, allowHosts = null } = {}) {

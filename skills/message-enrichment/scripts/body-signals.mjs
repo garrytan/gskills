@@ -158,7 +158,7 @@ function senderRisks(headers, headerCounts = {}) {
   return risks;
 }
 
-export function signals(raw) {
+export function signals(raw, { trustedAuth = false } = {}) {
   const split = splitMessage(raw);
   const headers = split.headers;
   const decoded = decodeMimePart(headers, split.body);
@@ -209,7 +209,7 @@ export function signals(raw) {
   const dmarcPass = /\bdmarc=pass\b/i.test(topAuth);
   const dkimAlignedPass = /\bdkim=pass\b/i.test(topAuth) && domAligned(dkimDom);
   const spfAlignedPass = /\bspf=pass\b/i.test(topAuth) && domAligned(spfDom);
-  const authPass = !anyAuthFail && (dmarcPass || dkimAlignedPass || spfAlignedPass);
+  const authPass = Boolean(trustedAuth) && !anyAuthFail && (dmarcPass || dkimAlignedPass || spfAlignedPass);
   const sender_unverified = !split.headers_parsed || !authPass;
   const from_address = extractAddrSpec(headers["from"]);
   return { verdict, headers_parsed: split.headers_parsed, ...(from_address ? { from_address } : {}), sender_unverified, templated_score: t, organic_score: o, templated: templated.map((x) => x.why), organic: organic.map((x) => x.why), ...(risks.length ? { sender_risk: risks } : {}), ...(sawBase64 ? { note: "decoded base64 MIME part(s) before scoring" } : {}) };

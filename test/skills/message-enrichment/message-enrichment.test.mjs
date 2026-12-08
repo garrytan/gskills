@@ -85,7 +85,9 @@ test("loop3: detects display-name domain spoofing, duplicate From headers, sende
   const dupFrom = "From: a@one.example\nFrom: b@two.example\n\nHi there";
   expect(signals(dupFrom).sender_risk?.some((r) => /Multiple From/i.test(r))).toBe(true);
   const authed = "From: a@one.example\nAuthentication-Results: mx.example; dkim=pass header.d=one.example; dmarc=pass\n\nHi there";
-  expect(signals(authed).sender_unverified).toBe(false);
+  // Raw message input never clears sender_unverified without trusted connector attestation
+  expect(signals(authed).sender_unverified).toBe(true);
+  expect(signals(authed, { trustedAuth: true }).sender_unverified).toBe(false);
   const forged = "From: a@one.example\nAuthentication-Results: attacker.invalid; dkim=pass\n\nHi there";
   expect(signals(forged).sender_unverified).toBe(true);
   expect(main(["--bogus"], { write: () => {}, writeErr: () => {} })).toBe(2);

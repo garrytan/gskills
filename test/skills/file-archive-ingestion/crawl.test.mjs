@@ -130,3 +130,47 @@ test("loop3: --exclude prunes subtrees, PERSONAL uses word boundaries, overlappi
     expect(merge(prev, cur)).toEqual([]);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(out, { recursive: true, force: true }); }
 });
+
+test("review fixes: --exclude supports globs, unpacked inside work dir succeeds, and concurrent mark preserves both receipts", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  const { spawn } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const { crawl, main } = await import("../../../skills/file-archive-ingestion/scripts/crawl.mjs");
+  const work = mkdtempSync(join(tmpdir(), "fai-rev-"));
+  const unpacked = join(work, "unpacked");
+  try {
+    mkdirSync(join(unpacked, "private", "nested"), { recursive: true });
+    mkdirSync(join(unpacked, "notes"), { recursive: true });
+    writeFileSync(join(unpacked, "private", "nested", "a.txt"), "secret");
+    writeFileSync(join(unpacked, "notes", "keep.md"), "hello world");
+    writeFileSync(join(unpacked, "notes", "drop.secret"), "top secret");
+    writeFileSync(join(unpacked, "notes", "second.md"), "second doc");
+
+    const c = await crawl(unpacked, { excludes: ["*.secret", "private/**"] });
+    expect(c.files.map((f) => f.path).sort()).toEqual(["notes/keep.md", "notes/second.md"]);
+
+    expect(await main([unpacked, "--out", work, "--exclude", "*.secret", "--exclude", "private/**"])).toBe(0);
+    expect(await main([unpacked, "--out", join(unpacked, "sub")])).toBe(2);
+
+    const manifestPath = join(work, "manifest.json");
+    const script = resolve("skills/file-archive-ingestion/scripts/crawl.mjs");
+    const runMark = (rel, page) => new Promise((ok, fail) => {
+      const child = spawn(process.execPath, [script, "mark", rel, "--manifest", manifestPath, "--status", "written", "--page", page]);
+      child.on("exit", (code) => (code === 0 ? ok(0) : fail(new Error("mark exited " + code))));
+      child.on("error", fail);
+    });
+    await Promise.all([
+      runMark("notes/keep.md", "notes/keep"),
+      runMark("notes/second.md", "notes/second"),
+    ]);
+    const finalM = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const byPath = new Map(finalM.files.map((f) => [f.path, f]));
+    expect(byPath.get("notes/keep.md")?.status).toBe("written");
+    expect(byPath.get("notes/keep.md")?.page).toBe("notes/keep");
+    expect(byPath.get("notes/second.md")?.status).toBe("written");
+    expect(byPath.get("notes/second.md")?.page).toBe("notes/second");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

@@ -8,6 +8,7 @@ import { checkFiles } from "../../../lib/privacy-check.mjs";
 
 const PERSONAL_DIRS = new Set(["personal", "journal", "journals", "health", "finance", "money", "private"]);
 const TEXT_EXTS = new Set([".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".csv", ".tsv", ".toml", ".html", ".htm", ".xml", ".svg"]);
+const MAX_SCAN_BYTES = 10 * 1024 * 1024;
 
 const within = (child, parent) => child === parent || child.startsWith(parent === sep ? sep : parent + sep);
 
@@ -53,8 +54,8 @@ function inspectFrontmatter(text) {
       else if (!PUBLIC_SENS.has(norm)) markers.push("sensitivity: " + norm);
     } else if (key === "audience") {
       if (norm && !PUBLIC_VIS.has(norm)) markers.push("audience: " + norm);
-    } else if ((key === "readable_by" || key === "readers") && norm && norm !== "[]" && norm !== "world" && norm !== "public") {
-      markers.push(key + ": " + norm);
+    } else if (key === "readable_by" || key === "readers") {
+      if (!PUBLIC_VIS.has(norm)) markers.push(key + ": " + (norm || "(empty)"));
     } else if (RESTRICTED_KEYS.has(key) && !norm) {
       malformed = true;
     }
@@ -138,16 +139,24 @@ export function scanSelection(rootDir, targets) {
   const malformed_frontmatter = [];
   const personal_paths = [];
   const binary_files = [];
+  const oversized_files = [];
+  const privacy_findings = [];
   const referenced_attachments = new Set();
   const remote_images = new Set();
-  const checkInputs = [];
   for (const rel of files) {
     const dirSegments = rel.split("/").slice(0, -1).map((s) => s.toLowerCase());
     if (dirSegments.some((seg) => PERSONAL_DIRS.has(seg))) personal_paths.push(rel);
     const abs = join(rootReal, rel);
-    const buf = readFileSync(abs);
-    checkInputs.push({ path: rel, data: buf });
+    const st = statSync(abs);
     const ext = extname(rel).toLowerCase();
+    if (st.size > MAX_SCAN_BYTES) {
+      oversized_files.push({ file: rel, bytes: st.size });
+      if (!TEXT_EXTS.has(ext)) binary_files.push(rel);
+      continue;
+    }
+    const buf = readFileSync(abs);
+    const fileFindings = checkFiles([{ path: rel, data: buf }]);
+    if (fileFindings.length) privacy_findings.push(...fileFindings);
     const isText = TEXT_EXTS.has(ext) && !buf.includes(0);
     if (!isText) {
       binary_files.push(rel);
@@ -163,8 +172,7 @@ export function scanSelection(rootDir, targets) {
       }
     }
   }
-  const privacy_findings = checkFiles(checkInputs);
-  const needs_review = private_markers.length > 0 || malformed_frontmatter.length > 0 || personal_paths.length > 0 || privacy_findings.length > 0 || binary_files.length > 0 || skipped_symlinks.length > 0;
+  const needs_review = private_markers.length > 0 || malformed_frontmatter.length > 0 || personal_paths.length > 0 || privacy_findings.length > 0 || binary_files.length > 0 || oversized_files.length > 0 || skipped_symlinks.length > 0;
   return {
     ok: true,
     root: rootReal,
@@ -175,6 +183,7 @@ export function scanSelection(rootDir, targets) {
     personal_paths,
     privacy_findings,
     binary_files,
+    oversized_files,
     skipped_symlinks,
     referenced_attachments: [...referenced_attachments].sort(),
     remote_images: [...remote_images].sort(),

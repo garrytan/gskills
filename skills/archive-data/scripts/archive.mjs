@@ -153,14 +153,25 @@ export function resticError(stderr) {
   return (classes.find(([, re]) => re.test(stderr)) || ["other"])[0];
 }
 
-export function readManifest(file = manifestPath()) {
-  if (!existsSync(file)) return [];
+export function readManifestStrict(file = manifestPath()) {
+  if (!existsSync(file)) return { items: [], invalidLines: [], missing: true, file };
   const latest = new Map();
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try { const r = JSON.parse(line); latest.set(r.id, { ...(latest.get(r.id) || {}), ...r }); } catch {}
+  const invalidLines = [];
+  const lines = readFileSync(file, "utf8").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const r = JSON.parse(line);
+      if (!r || typeof r !== "object" || typeof r.id !== "string" || !r.id) { invalidLines.push(i + 1); continue; }
+      latest.set(r.id, { ...(latest.get(r.id) || {}), ...r });
+    } catch { invalidLines.push(i + 1); }
   }
-  return [...latest.values()];
+  return { items: [...latest.values()], invalidLines, missing: false, file };
+}
+
+export function readManifest(file = manifestPath()) {
+  return readManifestStrict(file).items;
 }
 
 export const list = () => readManifest().map((r) => (r.verified ? r : { ...r, unverified: true }));
@@ -239,7 +250,11 @@ export async function verify({ snapshot, path, listFile, want, stageDir, bytes =
 }
 
 export async function remove({ id, protect = [], stageDir }, { run = sh, now = () => new Date(), hash = fileHash, rm = rmSync } = {}) {
-  const rec = readManifest().find((r) => r.id === id);
+  const manifest = readManifestStrict();
+  if (manifest.invalidLines.length) {
+    return { ok: false, id, manifest: manifest.file, invalid_lines: manifest.invalidLines, error: "manifest at " + manifest.file + " has malformed JSON on line(s) " + manifest.invalidLines.join(", ") + "; fix the manifest before removing so restore-data can read it" };
+  }
+  const rec = manifest.items.find((r) => r.id === id);
   if (!rec) return { ok: false, error: "no archived item with id " + id };
   if (rec.removed) return { ok: true, id, removed: true, note: "already removed" };
   if (!rec.verified) return { ok: false, id, error: "not verified; the local copy stays" };

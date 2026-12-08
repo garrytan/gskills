@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,11 +59,37 @@ function normExclude(p) {
   return String(p).split(sep).join("/").replace(/^\/+|\/+$/g, "");
 }
 
+function compileExclude(raw) {
+  const ex = normExclude(raw);
+  if (!ex) return null;
+  if (!/[*?]/.test(ex)) {
+    return (rel) => rel === ex || rel.startsWith(ex + "/");
+  }
+  let reSrc = "^";
+  for (let i = 0; i < ex.length; i++) {
+    const ch = ex[i];
+    if (ch === "*" && ex[i + 1] === "*") {
+      if (ex[i + 2] === "/") { reSrc += "(?:.*/)?"; i += 2; }
+      else { reSrc += ".*"; i += 1; }
+    } else if (ch === "*") {
+      reSrc += "[^/]*";
+    } else if (ch === "?") {
+      reSrc += "[^/]";
+    } else {
+      reSrc += ch.replace(/[.+^$|()\[\]{}\\]/g, "\\$&");
+    }
+  }
+  const fullRe = new RegExp(reSrc + "(?:/.*)?$");
+  const baseOnly = !ex.includes("/");
+  const segRe = baseOnly ? new RegExp(reSrc + "$") : null;
+  return (rel) => fullRe.test(rel) || (segRe ? rel.split("/").some((part) => segRe.test(part)) : false);
+}
+
 export async function crawl(root, { maxDepth = 10, maxHashBytes = 50 * 1024 * 1024, excludeDir, excludes = [] } = {}) {
   const base = realpathSync(resolve(root));
   const excl = excludeDir ? resolve(excludeDir) : null;
-  const relExcludes = excludes.map(normExclude).filter(Boolean);
-  const isRelExcluded = (rel) => relExcludes.some((ex) => rel === ex || rel.startsWith(ex + "/"));
+  const excludeMatchers = excludes.map(compileExclude).filter(Boolean);
+  const isRelExcluded = (rel) => excludeMatchers.some((fn) => fn(rel));
   const files = [], skipped = [];
   const walk = (dir, depth) => {
     let entries;
@@ -223,7 +249,40 @@ function readManifestJson(path) {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new Error("could not parse manifest " + path + ": " + e.message); }
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function withManifestLock(manifestPath, fn, { timeoutMs = 5000, staleMs = 30000 } = {}) {
+  const lockPath = manifestPath + ".lock";
+  const deadline = Date.now() + timeoutMs;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + "\n", { mode: 0o600, flag: "wx" });
+      acquired = true;
+    } catch (e) {
+      if (!e || e.code !== "EEXIST") throw e;
+      try {
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          try { unlinkSync(lockPath); } catch {}
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) throw new Error("timed out waiting for manifest lock at " + lockPath);
+      sleepSync(15);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try { unlinkSync(lockPath); } catch {}
+  }
+}
+
 function writeManifest(path, data) {
+  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("refusing to write through symlink manifest: " + path);
   const tmp = path + "." + process.pid + "." + randomBytes(6).toString("hex") + ".tmp";
   writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   try { chmodSync(tmp, 0o600); } catch {}
@@ -245,14 +304,19 @@ export async function main(argv = process.argv.slice(2)) {
   if (a.cmd === "mark") {
     const rel = a.positional[0];
     if (!rel || !a.manifest || !existsSync(a.manifest) || !a.status) { console.error("usage: node crawl.mjs mark <rel-path> --manifest <manifest.json> --status <status> [--page <slug>] [--error <msg>]"); return 2; }
-    let m;
-    try { m = readManifestJson(a.manifest); } catch (e) { console.error(e.message); return 1; }
     try {
-      const updated = markEntry(m, rel, { status: a.status, page: a.page, error: a.error });
-      writeManifest(a.manifest, m);
-      console.log(JSON.stringify({ ok: true, entry: updated, stats: m.stats }));
+      const out = withManifestLock(a.manifest, () => {
+        const m = readManifestJson(a.manifest);
+        const updated = markEntry(m, rel, { status: a.status, page: a.page, error: a.error });
+        writeManifest(a.manifest, m);
+        return { ok: true, entry: updated, stats: m.stats };
+      });
+      console.log(JSON.stringify(out));
       return 0;
-    } catch (e) { console.error(e.message); return 2; }
+    } catch (e) {
+      console.error(e.message);
+      return /could not parse manifest|timed out waiting for manifest lock/.test(e.message) ? 1 : 2;
+    }
   }
   if (!a.root || !a.out) { console.error(USAGE); return 2; }
   if (!existsSync(a.root) || lstatSync(a.root).isSymbolicLink() || !lstatSync(a.root).isDirectory()) { console.error("not a folder (a symlink to a folder is refused; pass the real path): " + a.root); return 2; }
@@ -276,28 +340,36 @@ export async function main(argv = process.argv.slice(2)) {
     const ost = lstatSync(outAbs);
     if (ost.isSymbolicLink() || !ost.isDirectory()) { console.error("--out must be a real directory (symlinks and files are refused): " + a.out); return 2; }
     outReal = realpathSync(outAbs);
-    if (within(outReal, rootReal) || within(rootReal, outReal)) { console.error("--out must not overlap the archive source directory"); return 2; }
+    if (within(outReal, rootReal)) { console.error("--out must not be inside or equal to the archive source directory"); return 2; }
   } else {
     outReal = canonFuture(outAbs);
-    if (within(outReal, rootReal) || within(rootReal, outReal)) { console.error("--out must not overlap the archive source directory"); return 2; }
+    if (within(outReal, rootReal)) { console.error("--out must not be inside or equal to the archive source directory"); return 2; }
     mkdirSync(outReal, { recursive: true, mode: 0o700 });
     try { chmodSync(outReal, 0o700); } catch {}
     outReal = realpathSync(outReal);
-    if (within(outReal, rootReal) || within(rootReal, outReal)) { console.error("--out must not overlap the archive source directory"); return 2; }
+    if (within(outReal, rootReal)) { console.error("--out must not be inside or equal to the archive source directory"); return 2; }
   }
   const manifestPath = join(outReal, "manifest.json");
-  let previous = null;
+  let initialPrev = null;
   if (existsSync(manifestPath)) {
-    try { previous = readManifestJson(manifestPath); } catch (e) { console.error(e.message); return 1; }
+    try { initialPrev = readManifestJson(manifestPath); } catch (e) { console.error(e.message); return 1; }
   }
-  if (previous && previous.root !== rootReal && previous.root !== resolve(a.root)) { console.error("this work folder belongs to another archive (" + previous.root + "); use a new --out"); return 2; }
-  const excludes = [...new Set([...(previous?.excludes || []), ...a.excludes].map(normExclude).filter(Boolean))];
+  if (initialPrev && initialPrev.root !== rootReal && initialPrev.root !== resolve(a.root)) { console.error("this work folder belongs to another archive (" + initialPrev.root + "); use a new --out"); return 2; }
+  const excludes = [...new Set([...(initialPrev?.excludes || []), ...a.excludes].map(normExclude).filter(Boolean))];
   let current;
-  try { current = await crawl(rootReal, { maxDepth: a.maxDepth, maxHashBytes: a.maxMb * 1024 * 1024, excludeDir: outReal, excludes }); } catch (e) { console.error(e.message); return 1; }
-  const files = merge(previous, current);
-  const manifest = { crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes, stats: summarize(files), skipped: current.skipped, files };
-  writeManifest(manifestPath, manifest);
-  console.log(JSON.stringify({ manifest: manifestPath, excludes, ...manifest.stats }));
+  try { current = await crawl(rootReal, { maxDepth: a.maxDepth, maxHashBytes: a.maxMb * 1024 * 1024, excludeDir: within(outReal, rootReal) ? outReal : null, excludes }); } catch (e) { console.error(e.message); return 1; }
+  const statsOut = withManifestLock(manifestPath, () => {
+    const latestPrev = existsSync(manifestPath) ? readManifestJson(manifestPath) : null;
+    if (latestPrev && latestPrev.root !== rootReal && latestPrev.root !== resolve(a.root)) {
+      throw new Error("this work folder belongs to another archive (" + latestPrev.root + "); use a new --out");
+    }
+    const mergedExcludes = [...new Set([...(latestPrev?.excludes || []), ...excludes].map(normExclude).filter(Boolean))];
+    const files = merge(latestPrev, current);
+    const manifest = { crawledAt: new Date().toISOString(), source: a.source || basename(rootReal), root: rootReal, excludes: mergedExcludes, stats: summarize(files), skipped: current.skipped, files };
+    writeManifest(manifestPath, manifest);
+    return { manifest: manifestPath, excludes: mergedExcludes, ...manifest.stats };
+  });
+  console.log(JSON.stringify(statsOut));
   return 0;
 }
 

@@ -280,3 +280,12 @@ test("loop3: fail-closed concept visibility under --skip-private, strips YAML co
   expect(typeof dry.privateRewrites).toBe("number");
   expect(dry.conceptTitlesSent).toBe(1);
 });
+
+test("review fix: persists pending.json before marking article processed in state.json", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync("skills/post-ingestion-enrichment/scripts/extract-signals.mjs", "utf8");
+  const loopIdx = src.indexOf("state.processed[f.rel] = f.hash;");
+  expect(loopIdx).toBeGreaterThan(0);
+  const before = src.slice(loopIdx - 120, loopIdx);
+  expect(before).toContain("writeJson(pendingPath, pending);");
+});

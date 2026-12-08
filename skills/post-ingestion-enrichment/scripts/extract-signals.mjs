@@ -396,16 +396,16 @@ async function run(a, brainReal, work, { ask, env, now, lock, token }) {
       pending.push({ slug, name: c.name, why: c.why || "", article: f.rel, seenAt: now.toISOString() });
       stats.newConcepts++;
     }
+    writeJson(pendingPath, pending);
     state.processed[f.rel] = f.hash;
     writeJson(statePath, state);
-    writeJson(pendingPath, pending);
   }
   const hidden = hidePrivateSources(brainReal, a.articles, { date: runDate });
   stats.privateRewrites = hidden.length;
   for (const p of hidden) changed.add(p);
   stats.missingEntities = missing.length;
-  writeJson(statePath, state);
   writeJson(pendingPath, pending);
+  writeJson(statePath, state);
   const summary = { ...stats, ...(firstError ? { firstError } : {}), workDir: work, changed: [...changed], missing, pendingNewConcepts: pending.length };
   writeJson(join(work, "last-run.json"), summary);
   console.log(JSON.stringify(summary));

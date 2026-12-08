@@ -152,3 +152,41 @@ test("checkUrls flags unapproved cross-host redirects and downloadImage refuses 
   const d2 = await downloadImage("https://cdn.example.com/pic.png", "/tmp/never-written-bie.png", { fetchFor, lookup });
   expect(d2.ok).toBe(false); expect(d2.error).toContain("unapproved host");
 });
+
+test("review fixes: downloadImage validates magic bytes/extension and uses atomic no-overwrite link", async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { detectImageFormat } = await import("../../../skills/brain-image-embed/scripts/check-images.mjs");
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  expect(detectImageFormat(pngBytes)).toBe("png");
+  expect(detectImageFormat(jpgBytes)).toBe("jpeg");
+  expect(detectImageFormat(Buffer.from("not an image"))).toBeNull();
+
+  const dir = mkdtempSync(join(tmpdir(), "bie-rev-"));
+  const lookup = async () => [{ address: [93, 184, 216, 34].join("."), family: 4 }];
+  try {
+    const fakeFetch = () => async () => new Response("<html>login</html>", { status: 200, headers: { "content-type": "image/png" } });
+    const bad = await downloadImage("https://cdn.example.com/a.png", join(dir, "a.png"), { fetchFor: fakeFetch, lookup });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("recognized image format");
+
+    const jpgFetch = () => async () => new Response(jpgBytes, { status: 200, headers: { "content-type": "image/jpeg" } });
+    const mis = await downloadImage("https://cdn.example.com/b.jpg", join(dir, "b.png"), { fetchFor: jpgFetch, lookup });
+    expect(mis.ok).toBe(false);
+    expect(mis.error).toContain("does not match destination extension");
+
+    const dest = join(dir, "race.png");
+    const racingFetch = () => async () => {
+      writeFileSync(dest, "existing-owner-file");
+      return new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+    };
+    const raced = await downloadImage("https://cdn.example.com/race.png", dest, { fetchFor: racingFetch, lookup, overwrite: false });
+    expect(raced.ok).toBe(false);
+    expect(raced.error).toContain("refusing to overwrite");
+    expect(readFileSync(dest, "utf8")).toBe("existing-owner-file");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
