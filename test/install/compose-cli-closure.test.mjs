@@ -938,16 +938,17 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(missingHarnessRun.status).not.toBe(0);
     expect(jsonError(missingHarnessRun).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
 
-    // Explicit hookless --harness grok / muse with --text succeeds via ephemeral local view using a supported resolver adapter
-    for (const hookless of ['grok', 'muse']) {
+    // Explicit no-catalog harnesses (grok, muse, openclaw) with --text succeed via ephemeral local view even when other catalogs exist (and without --dir)
+    fs.cpSync(catSkillsDir, catPaths.skills, { recursive: true });
+    for (const noCatHarness of ['grok', 'muse', 'openclaw']) {
       const hlRun = run(
         bun(),
-        [CLI, 'skills', 'resolve', '--text', 'unannotated parent mutating child', '--harness', hookless, '--dir', catSkillsDir, '--top-gate', '0', '--json'],
+        [CLI, 'skills', 'resolve', '--text', 'unannotated parent mutating child', '--harness', noCatHarness, '--top-gate', '0', '--json'],
         catEnv,
       );
       expect(hlRun.status, hlRun.out).toBe(0);
       const hlOut = JSON.parse(hlRun.stdout.trim());
-      expect(hlOut.harness).toBe(hookless);
+      expect(hlOut.harness).toBe(noCatHarness);
       expect(hlOut.ephemeral_view).toBe(true);
       expect(hlOut.catalog).toBe('ephemeral-local');
     }
