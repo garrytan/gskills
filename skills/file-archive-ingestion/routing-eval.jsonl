@@ -1,5 +1,11 @@
-// Routing eval fixtures for skills/file-archive-ingestion. Each positive intent contains at least one trigger phrase.
-{"intent":"Ingest my archive from the old hard drive backup in ~/Backups/2014.","expected_skill":"file-archive-ingestion"}
-{"intent":"I have a PST file from my old job and an mbox export from college; turn them into pages.","expected_skill":"file-archive-ingestion"}
-{"intent":"Go through my dropbox archive: decades of files, letters and essays.","expected_skill":"file-archive-ingestion"}
-{"intent":"what is a PST file?","expected_skill":null}
+// Routing eval fixtures for skills/file-archive-ingestion. Negatives separate pdf-ingest, brain-pdf, bulk-ingestion, conversation-archive, archive-data, and media-enrichment.
+{"intent":"Ingest my 15 GB Dropbox archive into my GBrain knowledge base over the next few days.","expected_skill":"file-archive-ingestion"}
+{"intent":"Walk my Google Takeout export, build a resumable manifest, and file key notes into my brain.","expected_skill":"file-archive-ingestion"}
+{"intent":"Ingest decades of documents and mailboxes from my old laptop into my brain notes.","expected_skill":"file-archive-ingestion"}
+{"intent":"Ingest this single 12-page PDF research report into my brain.","expected_skill":"pdf-ingest","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"Render my existing brain page projects/q3/plan to a printable PDF.","expected_skill":"brain-pdf","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"Back up ~/Projects/old-archive to restic and free up disk space.","expected_skill":"archive-data","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"Transcribe this 45-minute podcast recording into a brain note.","expected_skill":"media-enrichment","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"Archive today's AI coding chat transcript into a durable markdown log.","expected_skill":"conversation-archive","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"What is the manifest pattern for building a custom structured bulk importer in GBrain?","expected_skill":"bulk-ingestion","ambiguous_with":["file-archive-ingestion"]}
+{"intent":"List the largest files in ~/Downloads.","expected_skill":null}

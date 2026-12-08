@@ -84,3 +84,9 @@ the specific thing, not a homepage or a profile.
 
 The gate checks that links come from your sources. It does not check that a
 source says what you claim; for that use `fact-check`.
+
+## Hardening notes
+
+- **Added flags:** `scripts/cite.mjs` supports `--help` and enforces fail-closed checks on every placeholder and raw URL in the draft before rendering or passing the gate.
+- **Secret and credential URL stripping:** Rejects any URL containing embedded credentials, auth tokens, or signed query parameters even if already present in the registry, and refuses path traversal or symlink escapes on registry and draft files.
+- **Recovery:** When a source cannot be fetched, mark the claim unverified or drop it rather than inserting an unregistered URL.

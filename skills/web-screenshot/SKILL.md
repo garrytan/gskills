@@ -133,3 +133,8 @@ Give the image with: source URL, capture time, viewport, method, score and any
 limitation. If the page asked for a login, payment or a human check, stop and
 say so; capture only what anyone can see. Posting the image anywhere public is
 the user's call: ask first.
+
+## Hardening notes
+
+- **Added flags:** `scripts/capture.mjs` and `scripts/check.mjs` support `--model`, `--attempt`, `--no-overwrite`, `--no-sandbox` (only when explicitly required by container environment), and `--help`.
+- **SSRF and retake bounds:** Blocks private, loopback, and link-local URLs and credential-bearing URLs, enforces a maximum of three graded retake attempts, avoids overwriting existing captures when `--no-overwrite` is passed, and returns the sanitized URL, viewport, and legibility score.

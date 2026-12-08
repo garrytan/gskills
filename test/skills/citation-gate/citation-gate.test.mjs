@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addSource, check, render, trimUrl } from "../../../skills/citation-gate/scripts/cite.mjs";
+import { addSource, check, parseArgs, render, trimUrl } from "../../../skills/citation-gate/scripts/cite.mjs";
 
 const empty = { sources: [] };
 
@@ -84,4 +84,46 @@ describe("citation-gate: logins and tokens", () => {
     expect(c.ok).toBe(false);
     expect(JSON.stringify(c)).not.toContain(secret);
   });
+});
+
+test("parseArgs rejects missing flag values and unknown options, and invalid URL errors never echo secrets", () => {
+  expect(() => parseArgs(["add", "k", "https://example.com", "--title"])).toThrow(/requires a value/);
+  expect(() => parseArgs(["render", "a.md", "--registry", "--inline"])).toThrow(/requires a value/);
+  expect(() => parseArgs(["list", "--bogus"])).toThrow(/unknown option/);
+  const secret = "topsecret999";
+  try { addSource(empty, "bad", "not a url " + secret); } catch (e) { expect(e.message).not.toContain(secret); }
+});
+
+test("loop2: distinct anchors and www get distinct footnotes, check catches HTTPS/protocol-relative/unsafe links, and SPA hash-route secrets are refused", () => {
+  let { reg } = addSource(empty, "a1", "https://example.com/a#one", "One");
+  ({ reg } = addSource(reg, "a2", "https://example.com/a#two", "Two"));
+  ({ reg } = addSource(reg, "aw", "https://www.example.com/a#one", "WWW"));
+  const r = render("{{cite:a1}} {{cite:a2}} {{cite:aw}}", reg);
+  expect(r.text).toContain("[^1] [^2] [^3]");
+  expect(r.text).toContain("[^2]: [Two](https://example.com/a#two)");
+  expect(r.text).toContain("[^3]: [WWW](https://www.example.com/a#one)");
+  expect(check("See [x](HTTPS://evil.example/p)", reg).ok).toBe(false);
+  expect(check("See [x](//evil.example/p)", reg).ok).toBe(false);
+  expect(check("See [x](ftp://evil.example/p)", reg).ok).toBe(false);
+  expect(() => addSource(empty, "spa", "https://app.example.com/#/oauth?code=s3cr3tvalue")).toThrow(/carries/);
+  expect(addSource(empty, "tok", "https://example.com/docs?tokenizer=bpe").existed).toBe(false);
+});
+
+test("loop3: balanced parens in inline links pass check and unsafe destinations redact secrets", () => {
+  const { reg } = addSource(empty, "w", "https://en.example.org/wiki/Thing_(idea)", "Thing");
+  expect(check("See [Thing](https://en.example.org/wiki/Thing_(idea))", reg).ok).toBe(true);
+  const secret = "s3cr3tvalue";
+  const c1 = check("See [x](//user:" + secret + "@evil.example/p)", reg);
+  expect(c1.ok).toBe(false);
+  expect(JSON.stringify(c1)).not.toContain(secret);
+  const c2 = check("See [x](ftp://user:" + secret + "@evil.example/file)", reg);
+  expect(c2.ok).toBe(false);
+  expect(JSON.stringify(c2)).not.toContain(secret);
+});
+
+test("review fix: camelCase and unseparated secret query params are refused while benign params pass", () => {
+  for (const k of ["sessionToken", "shareToken", "resetToken", "userPassword", "clientsecret", "secretKey", "awsSecretKey", "oauthSignature"]) {
+    expect(() => addSource(empty, "k-" + k, "https://example.com/doc?" + k + "=abcdef123456")).toThrow(/carries/);
+  }
+  expect(addSource(empty, "benign", "https://example.com/doc?tokenizer=bpe&max_tokens=100").existed).toBe(false);
 });

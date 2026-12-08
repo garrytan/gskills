@@ -1,5 +1,8 @@
-// Routing eval fixtures for skills/brain-librarian. Each positive intent contains at least one trigger phrase.
+// Routing eval fixtures for skills/brain-librarian. Adversarial rows separate GBrain maintain, brain-storage, and ordinary code git status.
 {"intent":"Run the brain librarian and tell me if there are uncommitted notes.","expected_skill":"brain-librarian"}
 {"intent":"Some pages seem missing from the index; check brain integrity.","expected_skill":"brain-librarian"}
 {"intent":"Look for misfiled pages and anything with an outgrown title.","expected_skill":"brain-librarian"}
+{"intent":"Audit broken wikilinks, stale citations, and outdated facts across my brain.","expected_skill":null}
+{"intent":"Which storage tier should I use for 200 MB audio recordings in my brain?","expected_skill":"brain-storage","ambiguous_with":["brain-librarian"]}
+{"intent":"Run git status on my React frontend repo and commit my changes.","expected_skill":null}
 {"intent":"what time is it in Tokyo?","expected_skill":null}

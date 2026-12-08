@@ -1,8 +1,8 @@
-// Routing eval fixtures for skills/codex-gbrain-access. Positive intents include a trigger phrase; null rows should load no skill.
-{"intent":"connect codex to my remote gbrain","expected_skill":"codex-gbrain-access"}
-{"intent":"give codex access to my brain","expected_skill":"codex-gbrain-access"}
-{"intent":"codex gbrain oauth client","expected_skill":"codex-gbrain-access"}
-{"intent":"let codex read my gbrain over mcp","expected_skill":"codex-gbrain-access"}
-{"intent":"renew codex's gbrain token","expected_skill":"codex-gbrain-access"}
-{"intent":"revoke codex's gbrain access","expected_skill":"codex-gbrain-access"}
-{"intent":"how many ounces are in a pound","expected_skill":null}
+// Routing eval fixtures for skills/codex-gbrain-access. Negatives separate local setup, other harnesses, and querying notes.
+{"intent":"Connect Codex to my remote GBrain over HTTPS with a read-only OAuth client.","expected_skill":"codex-gbrain-access"}
+{"intent":"Set up remote GBrain MCP access in Codex on my laptop.","expected_skill":"codex-gbrain-access"}
+{"intent":"Revoke the codex-laptop GBrain OAuth client and remove its MCP entry.","expected_skill":"codex-gbrain-access"}
+{"intent":"Renew my expiring Codex GBrain token and verify whoami.","expected_skill":"codex-gbrain-access"}
+{"intent":"Set up Codex with GBrain running locally on this same machine.","expected_skill":null}
+{"intent":"Connect Claude Code and OpenClaw to my remote GBrain MCP server.","expected_skill":null}
+{"intent":"Search my GBrain notes for last week's architecture decisions.","expected_skill":"recall","ambiguous_with":["codex-gbrain-access"]}
