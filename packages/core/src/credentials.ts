@@ -135,19 +135,26 @@ const SENSITIVE_QUERY_PARAM_RE =
   /(?:^|&)(?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|signature|sig|token|access_token|id_token|refresh_token|api_key|apikey|key|secret|auth|password|passwd|sas|se|sp|sv)=/i;
 
 function splitBalancedTrailingBrackets(raw: string): { url: string; suffix: string } {
-  let u = raw;
-  let suffix = '';
-  while (u.endsWith(']')) {
-    const opens = (u.match(/\[/g) ?? []).length;
-    const closes = (u.match(/\]/g) ?? []).length;
-    if (closes > opens) {
-      suffix = ']' + suffix;
-      u = u.slice(0, -1);
-    } else {
-      break;
+  let end = raw.length;
+  if (raw.endsWith(']')) {
+    let excess = 0;
+    for (let i = 0; i < end; i++) {
+      if (raw[i] === ']') excess++;
+      else if (raw[i] === '[') excess--;
     }
+    while (excess > 0 && raw[end - 1] === ']') { end--; excess--; }
   }
-  return { url: u, suffix };
+  return { url: raw.slice(0, end), suffix: raw.slice(end) };
+}
+
+function diagnosticUrlParts(url: string) {
+  const schemeEnd = url.indexOf('://') + 3;
+  const path = url.indexOf('/', schemeEnd);
+  const at = url.lastIndexOf('@', path === -1 ? url.length : path);
+  const host = at >= schemeEnd ? at + 1 : schemeEnd;
+  const query = url.indexOf('?', host);
+  const fragment = url.indexOf('#', host);
+  return { schemeEnd, host, query, fragment };
 }
 
 function hasSecretUrl(value: string): boolean {
@@ -156,21 +163,8 @@ function hasSecretUrl(value: string): boolean {
   let m: RegExpExecArray | null;
   while ((m = URL_TOKEN_RE.exec(value)) !== null) {
     const { url: u } = splitBalancedTrailingBrackets(m[0]);
-    const schemeEnd = u.indexOf('://') + 3;
-    const qIdx = u.indexOf('?', schemeEnd);
-    const hIdx = u.indexOf('#', schemeEnd);
-    const cutIdx = qIdx !== -1 && hIdx !== -1 ? Math.min(qIdx, hIdx) : qIdx !== -1 ? qIdx : hIdx;
-    const base = cutIdx === -1 ? u : u.slice(0, cutIdx);
-    const slashIdx = base.indexOf('/', schemeEnd);
-    const authority = base.slice(schemeEnd, slashIdx === -1 ? base.length : slashIdx);
-    const atIdx = authority.lastIndexOf('@');
-    if (atIdx !== -1) {
-      const userinfo = authority.slice(0, atIdx);
-      const colonIdx = userinfo.indexOf(':');
-      if ((colonIdx !== -1 && colonIdx < userinfo.length - 1) || userinfo.length >= 24) {
-        return true;
-      }
-    }
+    const { schemeEnd, host, query: qIdx, fragment: hIdx } = diagnosticUrlParts(u);
+    if (host !== schemeEnd) return true;
     if (qIdx !== -1) {
       const query = hIdx !== -1 && hIdx > qIdx ? u.slice(qIdx + 1, hIdx) : u.slice(qIdx + 1);
       if (SENSITIVE_QUERY_PARAM_RE.test(query)) return true;
@@ -188,24 +182,10 @@ function scrubUrlsInCause(text: string): string {
   URL_TOKEN_RE.lastIndex = 0;
   return text.replace(URL_TOKEN_RE, (raw) => {
     const { url: u, suffix } = splitBalancedTrailingBrackets(raw);
-    const schemeEnd = u.indexOf('://') + 3;
-    const qIdx = u.indexOf('?', schemeEnd);
-    const hIdx = u.indexOf('#', schemeEnd);
-    const cutIdx = qIdx !== -1 && hIdx !== -1 ? Math.min(qIdx, hIdx) : qIdx !== -1 ? qIdx : hIdx;
-    let base = u;
-    let tail = '';
-    if (cutIdx !== -1) {
-      base = u.slice(0, cutIdx);
-      tail = u[cutIdx]! + '[REDACTED]';
-    }
-    const slashIdx = base.indexOf('/', schemeEnd);
-    const authEnd = slashIdx === -1 ? base.length : slashIdx;
-    const authority = base.slice(schemeEnd, authEnd);
-    const atIdx = authority.lastIndexOf('@');
-    if (atIdx !== -1) {
-      base = base.slice(0, schemeEnd) + '[REDACTED]@' + authority.slice(atIdx + 1) + base.slice(authEnd);
-    }
-    return base + tail + suffix;
+    const { schemeEnd, host, query, fragment } = diagnosticUrlParts(u);
+    const cut = Math.min(query < 0 ? u.length : query, fragment < 0 ? u.length : fragment);
+    return u.slice(0, schemeEnd) + (host === schemeEnd ? '' : '[REDACTED]@') +
+      u.slice(host, cut) + (cut === u.length ? '' : u[cut] + '[REDACTED]') + suffix;
   });
 }
 const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
@@ -339,15 +319,16 @@ export function looksLikeSecretScope(value: string): boolean {
 }
 
 export function scrubCredentialCause(raw: string): string {
-  const cleaned = String(raw ?? '')
-    .replace(NON_SPACE_CONTROL_RE, '')
+  if (typeof raw !== 'string' || !raw) return '';
+  if (raw.length > MAX_SCRUB_INPUT_CHARS) return '[REDACTED]';
+  const cleaned = raw.replace(NON_SPACE_CONTROL_RE, '')
+    .replace(/\b(?:set-cookie|cookie)[ \t]*:[^\r\n]*/gi, '[REDACTED]')
     .replace(/[\t\n\r\v\f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
   const afterPem = /private key/i.test(cleaned) ? cleaned.replace(PEM_BLOCK_RE, '[REDACTED]') : cleaned;
-  const bounded = afterPem.length > MAX_SCRUB_INPUT_CHARS ? afterPem.slice(0, MAX_SCRUB_INPUT_CHARS) : afterPem;
-  const afterUrl = scrubUrlsInCause(bounded);
+  const afterUrl = scrubUrlsInCause(afterPem);
   return afterUrl
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
     .replace(BEARER_BASIC_RE, (full, val: string) => {
@@ -933,6 +914,7 @@ function missingEnvFix(req: CredentialRequirement, candidates: readonly string[]
 
 export interface EnvCredentialProviderOptions {
   env?: Record<string, string | undefined>;
+  accountByEnvVar?: Readonly<Record<string, string>>;
   now?: () => Date;
 }
 
@@ -944,10 +926,12 @@ export interface EnvCredentialProviderOptions {
 export class EnvCredentialProvider implements CredentialProvider {
   readonly name = 'env';
   private readonly env: Record<string, string | undefined>;
+  private readonly accounts: ReadonlyMap<string, string>;
   private readonly now: () => Date;
 
   constructor(opts: EnvCredentialProviderOptions = {}) {
     this.env = opts.env ?? process.env;
+    this.accounts = new Map(Object.entries(opts.accountByEnvVar ?? {}));
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -983,7 +967,10 @@ export class EnvCredentialProvider implements CredentialProvider {
           fix: missingEnvFix(req, []),
         };
       }
-      const candidates = resolveEnvCandidates(req, reqs, ctx);
+      const candidates = resolveEnvCandidates(req, reqs, ctx).filter((name) => (this.accounts.get(name) ?? 'default') === account);
+      if (account !== 'default' && !candidates.length) {
+        return { ...base, readiness: 'not_checked', location: 'none', fix: 'Use a credential backend bound to the requested account.' };
+      }
       const ready = candidates.some((name) => hasEnvValue(this.env, name));
       if (!ready && via === 'cli_auth') {
         return {
@@ -1342,7 +1329,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
     }
 
     const hasCredentialsField = Array.isArray(payload.credentials) || isRecord(payload.credentials);
-    if (payload.ok !== true || payload.authoritative === false || !hasCredentialsField) {
+    if (payload.ok !== true || (payload.authoritative !== undefined && payload.authoritative !== true) || !hasCredentialsField) {
       return unavailable('gbrain creds status reported incomplete or non-authoritative state');
     }
 
@@ -1358,7 +1345,8 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       byProvider.set(entry.provider, list);
     }
 
-    const reportTime = parseCanonicalIso(payload.checked_at) ?? checkedAt;
+    const received = this.now();
+    const reportTime = parseCanonicalIso(payload.checked_at) ?? received.toISOString();
 
     const evaluateGrant = (
       entry: GBrainCredsStatusEntry,
@@ -1398,7 +1386,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       return { status: 'ok' };
     };
 
-    const nowMs = Date.parse(checkedAt);
+    const nowMs = received.getTime();
     const effectiveState = (m: GBrainCredsStatusEntry): ReadinessState | undefined => {
       if (m.readiness === 'ready' && m.expiry && Date.parse(m.expiry) <= nowMs) return 'expired';
       return m.readiness;
@@ -1419,17 +1407,27 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
         (!requestedAccount || exactCandidate.account === undefined || exactCandidate.account === account)
           ? exactCandidate
           : undefined;
-      const pickBest = (candidates: readonly GBrainCredsStatusEntry[]): GBrainCredsStatusEntry | undefined =>
-        candidates.find((m) => effectiveState(m) === 'ready' && evaluateGrant(m, req).status === 'ok') ??
-        candidates.find((m) => effectiveState(m) === 'expired' && evaluateGrant(m, req).status === 'ok') ??
-        candidates.find(
-          (m) =>
-            (effectiveState(m) === 'ready' || effectiveState(m) === 'expired') &&
-            evaluateGrant(m, req).status === 'incomplete',
-        ) ??
-        candidates.find((m) => effectiveState(m) === 'ready') ??
-        candidates.find((m) => effectiveState(m) === 'expired') ??
-        candidates[0];
+      const rank = (entry: GBrainCredsStatusEntry): number => {
+        const state = effectiveState(entry);
+        if (state === 'missing') return 6;
+        if (state === undefined) return 3;
+        const check = evaluateGrant(entry, req);
+        if (check.status === 'incomplete') return 2;
+        return (check.status === 'ok' ? 0 : 4) + Number(state === 'expired');
+      };
+      const pickBest = (candidates: readonly GBrainCredsStatusEntry[]) => {
+        let best: GBrainCredsStatusEntry | undefined;
+        let bestRank = Infinity;
+        for (const entry of candidates) {
+          const score = rank(entry);
+          if (!best || score < bestRank || (score === bestRank &&
+              (entry.id === exactId || (best.id !== exactId && entry.id < best.id)))) {
+            best = entry;
+            bestRank = score;
+          }
+        }
+        return best;
+      };
       let matched: GBrainCredsStatusEntry | undefined;
       if (requestedAccount) {
         const acctMatches = [
@@ -1688,8 +1686,8 @@ export class CompositeCredentialProvider implements CredentialProvider {
       let resolvedGrantId = item.grant_id.replace(CONTROL_CHARS_RE, '').trim();
       let readiness: ReadinessState = item.readiness;
       let location: CredentialLocation = item.location;
-      let safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
-      let safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
+      let safeFix = item.fix && readiness !== 'ready' ? `Check the ${req.kind} credential for ${req.provider}.` : '';
+      let safeCause = item.cause ? 'Credential backend reported a diagnostic.' : '';
 
       if (readiness === 'ready') {
         if (requestedAccount !== undefined && cleanAccount !== requestedAccount) {
@@ -1774,11 +1772,8 @@ export class CompositeCredentialProvider implements CredentialProvider {
         directIdx.forEach((origIdx, i) => {
           items[origIdx] = bindReqMeta(directReport.items[i]!, directReqs[i]!);
         });
-        authoritative = authoritative && Boolean(directReport.authoritative);
-        if (typeof directReport.cause === 'string') {
-          const scrubbed = scrubCredentialCause(directReport.cause);
-          if (scrubbed) causes.push(scrubbed);
-        }
+        authoritative = authoritative && directReport.authoritative === true;
+        if (directReport.cause) causes.push('Direct credential backend reported a diagnostic.');
       } else {
         const cause = `${this.directProvider.name} credential check failed`;
         const fallback = makeFallbackItems(directReqs, cause);
@@ -1796,11 +1791,8 @@ export class CompositeCredentialProvider implements CredentialProvider {
         connectorIdx.forEach((origIdx, i) => {
           items[origIdx] = bindReqMeta(connectorReport.items[i]!, connectorReqs[i]!);
         });
-        authoritative = authoritative && Boolean(connectorReport.authoritative);
-        if (typeof connectorReport.cause === 'string') {
-          const scrubbed = scrubCredentialCause(connectorReport.cause);
-          if (scrubbed) causes.push(scrubbed);
-        }
+        authoritative = authoritative && connectorReport.authoritative === true;
+        if (connectorReport.cause) causes.push('Connector credential backend reported a diagnostic.');
       } else {
         const cause = `${this.connectorProvider.name} credential check failed`;
         const fallback = makeFallbackItems(connectorReqs, cause);

@@ -26,6 +26,53 @@ import { ResolverError } from '@gskills/core/resolver';
 import { assessSkillSafetyDiff } from '@gskills/core/safety';
 import { runCredentialProviderContractTests } from '@gskills/core/testing';
 
+test('connection diagnostics hide ambiguous userinfo, cookies and oversized messages', () => {
+  for (const delimiter of ['?', '#']) {
+    const diagnostic = `postgres://demo:private${delimiter}part@example.org/database`;
+    assert.equal(looksLikeSecret(diagnostic), true);
+    assert.equal(scrubCredentialCause(diagnostic), 'postgres://[REDACTED]@example.org/database');
+  }
+  const diagnostic = 'Set-Cookie: session=00000000-0000-0000-0000-000000000000; Path=/';
+  assert.equal(scrubCredentialCause(diagnostic), '[REDACTED]');
+  assert.equal(scrubCredentialCause('a'.repeat(4090) + diagnostic), '[REDACTED]');
+  const short = 'https://[::1]/page';
+  assert.equal(scrubCredentialCause(`[${short}]`), `[${short}]`);
+  const input = 'https://example.org/page' + ']'.repeat(60 * 1024);
+  const start = performance.now();
+  assert.equal(looksLikeSecret(input), false);
+  assert.ok(performance.now() - start < 500, 'bounded frontmatter should not stall the resolver');
+});
+
+test('environment account selection requires an independent binding', async () => {
+  const req = [{ provider: 'demo', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: false, env_fallback: 'DEMO_KEY' }];
+  const provider = new EnvCredentialProvider({ env: { DEMO_KEY: 'configured' } });
+  const result = await provider.checkReadiness(req, { accountByProvider: { demo: 'work' } });
+  assert.equal(result.readiness, 'not_checked');
+  assert.equal(result.authoritative, false);
+  assert.equal((await provider.checkReadiness(req)).readiness, 'ready');
+});
+
+test('gateway readiness uses typed authority, response-time expiry and deterministic grant selection', async () => {
+  const req = [{ provider: 'demo', kind: 'api_key', scopes: ['read'], mutating: false, offline_capable: false }];
+  const grant = { id: 'demo:work', provider: 'demo', account: 'work', kind: 'api_key', scopes: ['read'], mutating: false, readiness: 'ready' };
+  const check = async (credentials, meta = {}) => {
+    let ms = Date.UTC(2026, 0, 1);
+    return new GBrainCliCredentialProvider({
+      now: () => new Date(ms),
+      exec: async () => { ms += 2000; return { stdout: JSON.stringify({ ok: true, credentials, ...meta }), stderr: '' }; },
+    }).checkReadiness(req);
+  };
+  assert.equal((await check([grant], { authoritative: 'false' })).authoritative, false);
+  assert.equal((await check([grant], { authoritative: true })).readiness, 'ready');
+  assert.equal((await check([{ ...grant, expiry: '2026-01-01T00:00:01Z' }])).readiness, 'expired');
+  const missing = { ...grant, readiness: 'missing' };
+  const unchecked = { ...grant, account: 'other', id: 'demo:other', readiness: undefined };
+  const result = await check([missing, unchecked]);
+  assert.equal(result.readiness, 'not_checked');
+  assert.equal(result.authoritative, false);
+  assert.deepEqual(await check([unchecked, missing]), result);
+});
+
 test('PROVIDER_SLUG_RE allows 1-char slug "x" and rejects invalid slugs', () => {
   for (const ok of ['x', 'exa', 'google_gemini', 'aws_s3', 'backblaze_b2', 'my-provider-1']) {
     assert.equal(PROVIDER_SLUG_RE.test(ok), true, ok);
@@ -100,7 +147,10 @@ test('EnvCredentialProvider passes full contract suite and handles blank-as-unse
       const varName = scenario.envVarByProvider[provider];
       if (varName) env[varName] = blankVal;
     }
-    return new EnvCredentialProvider({ env, now: () => new Date('2026-12-07T00:00:00.000Z') });
+    const accountByEnvVar = Object.fromEntries(Object.entries(scenario.accountByProvider ?? {}).map(
+      ([provider, account]) => [scenario.envVarByProvider[provider], account],
+    ));
+    return new EnvCredentialProvider({ env, accountByEnvVar, now: () => new Date('2026-12-07T00:00:00.000Z') });
   });
   assert.equal(result.providerName, 'env');
   assert.ok(result.passed.includes('any_of_group'));

@@ -41,6 +41,11 @@ test("a declared list that matches the code passes", () => {
   expect(run(files, "env-keys")).toEqual([]);
 });
 
+test("non-string YAML env entries return findings instead of terminating the check", () => {
+  const result = run({ "skills/demo/SKILL.md": skill("demo", "env: [true]\n") }, "env-keys");
+  expect(result.map((f) => f.message)).toEqual(["env entries must be environment variable names"]);
+});
+
 test("an undeclared read and a stale declaration both fire", () => {
   const f = run({
     ...files,

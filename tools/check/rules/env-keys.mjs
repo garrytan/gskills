@@ -20,6 +20,7 @@ const NON_SECRET_CONFIG = new Set([
 const SECRET_VAR_RE = /(?:^|_)(?:API_KEY|KEY|KEY_ID|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS)(?:_|$)/;
 
 export function isSecretEnvVar(name) {
+  if (typeof name !== "string") return false;
   if (NON_SECRET_CONFIG.has(name)) return false;
   if (name.startsWith("GSKILLS_") && !SECRET_VAR_RE.test(name)) return false;
   return SECRET_VAR_RE.test(name);
@@ -91,7 +92,10 @@ export function run(ctx) {
     const rel = "skills/" + dir + "/SKILL.md";
     const fm = parseFrontmatter(ctx.text(rel) || "");
     if (fm.error) continue;
-    const declared = Array.isArray(fm.data.env) ? fm.data.env : [];
+    const declared = Array.isArray(fm.data.env) ? fm.data.env.filter((v) => typeof v === "string") : [];
+    if (Array.isArray(fm.data.env) && declared.length !== fm.data.env.length) {
+      out.push(finding(id, rel, fm.lineOfKey.env || 1, "env entries must be environment variable names"));
+    }
     const read = new Set(reads.map((r) => r.name));
     const reported = new Set();
     for (const r of reads) if (!declared.includes(r.name) && !reported.has(r.name)) { reported.add(r.name); out.push(finding(id, r.path, r.line, dir + " reads " + r.name + " but its SKILL.md env list does not name it")); }

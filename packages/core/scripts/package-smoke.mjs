@@ -93,7 +93,10 @@ const contractRes = await runCredentialProviderContractTests((scenario) => {
   const env = {};
   for (const [p, v] of Object.entries(scenario.configured)) if (scenario.envVarByProvider[p]) env[scenario.envVarByProvider[p]] = v;
   for (const [p, v] of Object.entries(scenario.blank ?? {})) if (scenario.envVarByProvider[p]) env[scenario.envVarByProvider[p]] = v;
-  return new EnvCredentialProvider({ env });
+  const accountByEnvVar = Object.fromEntries(Object.entries(scenario.accountByProvider ?? {}).map(
+    ([provider, account]) => [scenario.envVarByProvider[provider], account],
+  ));
+  return new EnvCredentialProvider({ env, accountByEnvVar });
 });
 assert.equal(contractRes.providerName, 'env');
 assert.equal(typeof resolverAll.createBudgetLedger, 'function');
