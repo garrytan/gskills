@@ -31,6 +31,12 @@ function rulesFingerprint(rules) {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
+function canonicalSource(src) {
+  if (!src) return src;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(src) || /^[^/\s]+@[^:\s]+:/i.test(src)) return src;
+  return resolve(src);
+}
+
 export function unsafeSource(src) {
   const bad = "the source address may carry credentials; use a plain address with a credential helper or SSH key, never a token in the address";
   if (src.startsWith("-")) return "the source address can't start with \"-\", which git would read as an option";
@@ -166,6 +172,7 @@ export async function run(cmd, opt) {
     if (!opt.source) throw new Error("--source <remote address> is required");
     const bad = unsafeSource(opt.source);
     if (bad) throw new Error(bad);
+    opt = { ...opt, source: canonicalSource(opt.source) };
     if (existsSync(work) && readdirSync(work).length) throw new Error("the work folder must be new or empty; give a fresh one for each attempt");
     fr = checkFilterRepo();
     if (!fr.ok) throw new Error(fr.error);
@@ -213,11 +220,17 @@ export async function run(cmd, opt) {
     const now = git(["ls-remote", "--heads", "--tags", s.source]).trim().split("\n").filter(Boolean).map((l) => { const [sha, ref] = l.split("\t"); return ref + " " + sha; }).filter((l) => !l.includes("^{}")).sort().join("\n");
     const was = s.before.trim().split("\n").filter(Boolean).sort().join("\n");
     if (now !== was) throw new Error("the remote changed since the clone (something pushed in the meantime); pause whatever writes to it and run rewrite again");
-    if (!opt.yes) return { ok: false, needsYes: true, message: "this force-pushes every branch and tag of " + s.source + ", replacing its history; everyone must re-clone afterwards. Get the user's yes, then rerun with --yes" };
-    log("force-pushing branches and tags");
     const beforeEntries = s.before.trim().split("\n").filter(Boolean).map((l) => l.split(" "));
     const afterSet = new Set(String(s.scanned || "").trim().split("\n").filter(Boolean).map((l) => l.split(" ")[0]));
-    const prunedDeletes = beforeEntries.filter(([ref]) => !afterSet.has(ref)).map(([ref]) => ":" + ref);
+    const prunedRefs = beforeEntries.filter(([ref]) => !afterSet.has(ref)).map(([ref]) => ref);
+    const prunedDeletes = prunedRefs.map((ref) => ":" + ref);
+    if (!opt.yes) return {
+      ok: false,
+      needsYes: true,
+      ...(prunedRefs.length ? { pruned_refs: prunedRefs } : {}),
+      message: "this force-pushes every branch and tag of " + s.source + ", replacing its history" + (prunedRefs.length ? " and deleting " + prunedRefs.length + " pruned ref(s): " + prunedRefs.join(", ") : "") + "; everyone must re-clone afterwards. Get the user's yes, then rerun with --yes",
+    };
+    log("force-pushing branches and tags");
     const leases = beforeEntries.map(([ref, sha]) => "--force-with-lease=" + ref + ":" + sha);
     git(["--git-dir", mirror, "push", "--atomic", ...leases, s.source, "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*", ...prunedDeletes]);
     log("pushed; now verify from a fresh clone");
@@ -229,15 +242,21 @@ export async function run(cmd, opt) {
     if (!saved && !opt.diagnostic) {
       throw new Error("no completed rewrite state.json found in " + work + "; run rewrite first (or pass --diagnostic --source <address> for an unbound diagnostic scan)");
     }
+    const missingFingerprint = Boolean(saved && !saved.rules_sha256);
+    if (missingFingerprint && !opt.diagnostic) {
+      throw new Error("state.json has no rules_sha256 fingerprint (created by an older version); run rewrite again, or pass --diagnostic for an unbound scan");
+    }
     if (saved?.rules_sha256 && rulesFingerprint(rules) !== saved.rules_sha256) {
       throw new Error("--rules does not match the rules used during rewrite; pass the original rules file");
     }
-    const isAlternateSource = Boolean(opt.source && saved?.source && opt.source !== saved.source);
+    const optSourceCanon = opt.source ? canonicalSource(opt.source) : null;
+    const savedSourceCanon = saved?.source ? canonicalSource(saved.source) : null;
+    const isAlternateSource = Boolean(optSourceCanon && savedSourceCanon && optSourceCanon !== savedSourceCanon);
     if (isAlternateSource && !opt.diagnostic) {
       throw new Error("--source differs from the rewritten remote saved in state.json; omit --source to verify the rewritten remote (or pass --diagnostic for an alternate-source scan)");
     }
-    const isDiagnostic = Boolean(!saved || isAlternateSource || opt.diagnostic);
-    const src = opt.source || saved?.source || null;
+    const isDiagnostic = Boolean(!saved || missingFingerprint || isAlternateSource || opt.diagnostic);
+    const src = optSourceCanon || savedSourceCanon || null;
     if (!src) throw new Error("--source is required");
     const bad = unsafeSource(src);
     if (bad) throw new Error(bad);

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { askModel, modelFor, panel } from "../../../lib/models.mjs";
+import { askModel, loadRoster, modelFor, panel } from "../../../lib/models.mjs";
 
 export const DIMENSIONS = ["instruction_fidelity", "reasoning", "voice_fit", "specificity", "judgment"];
 export const ANSWER_TOKENS = 4000;
@@ -128,8 +128,12 @@ export async function bakeoff({ task, modelIds, prices, maxDollars, maxOutputTok
   if (task.length > MAX_TASK_CHARS) return { ok: false, error: "keep the task under " + MAX_TASK_CHARS + " characters" };
   const posInt = (v) => Number.isInteger(v) && v >= 200 && v <= 64000;
   if (!posInt(answerTokens) || !posInt(judgeTokens)) return { ok: false, error: "--answer-tokens and --judge-tokens must be integers between 200 and 64000" };
+  const resolvedRoster = pick === modelFor || defaults === panel ? loadRoster({ env }) : undefined;
   let models;
-  try { models = (modelIds?.length ? modelIds : defaults().map((m) => m.id ?? m)).map((id) => ({ ...pick(id), ask: id })); } catch (err) { return { ok: false, error: err.message }; }
+  try {
+    const ids = modelIds?.length ? modelIds : (defaults === panel ? panel(resolvedRoster) : defaults()).map((m) => m.id ?? m);
+    models = ids.map((id) => ({ ...(pick === modelFor ? modelFor(id, resolvedRoster) : pick(id)), ask: id }));
+  } catch (err) { return { ok: false, error: err.message }; }
   if (models.length < 2) return { ok: false, error: "a bake-off needs at least two models" };
   if (models.length > MAX_MODELS) return { ok: false, error: "at most " + MAX_MODELS + " models per run" };
   if (new Set(models.map((m) => m.id)).size !== models.length) return { ok: false, error: "each model may appear once" };
@@ -148,7 +152,7 @@ export async function bakeoff({ task, modelIds, prices, maxDollars, maxOutputTok
 
   const answers = await Promise.all(models.map(async (m) => {
     try {
-      const r = await ask(m.ask, task, { maxTokens: answerTokens, retries: 0 });
+      const r = await ask(m.ask, task, { maxTokens: answerTokens, retries: 0, ...(ask === askModel ? { env, roster: resolvedRoster } : {}) });
       if (r.refused) return { id: m.id, refused: true, reason: r.reason || "" };
       if (r.truncated) return { id: m.id, truncated: true, text: r.text || "", error: "hit the output limit (" + answerTokens + " tokens; raise --answer-tokens)" };
       if (!r.ok) return { id: m.id, error: "request failed", detail: r.error || "" };
@@ -166,7 +170,7 @@ export async function bakeoff({ task, modelIds, prices, maxDollars, maxOutputTok
     const ordered = [...blind.slice(shift), ...blind.slice(0, shift)];
     const prompt = judgePrompt(task, ordered.map(({ label, text }) => ({ label, text })));
     try {
-      const r = await ask(m.ask, prompt, { maxTokens: judgeTokens, retries: 0 });
+      const r = await ask(m.ask, prompt, { maxTokens: judgeTokens, retries: 0, ...(ask === askModel ? { env, roster: resolvedRoster } : {}) });
       if (r.refused) return { judge: m.id, refused: true, reason: r.reason || "" };
       if (r.truncated) return { judge: m.id, truncated: true, rawText: r.text || "", error: "hit the output limit (" + judgeTokens + " tokens; raise --judge-tokens)" };
       if (!r.ok) return { judge: m.id, error: "request failed", detail: r.error || "" };

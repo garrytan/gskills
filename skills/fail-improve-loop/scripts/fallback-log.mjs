@@ -238,6 +238,31 @@ export function markHandled(dir, skill, fn, through, { now = new Date() } = {}) 
   append(dir, skill, "handled.jsonl", { fn, through: new Date(through).toISOString(), at: now.toISOString() });
 }
 
+function partitionPruneLines(file, cutoffMs) {
+  const keptLines = [];
+  let removed = 0;
+  let malformed = 0;
+  let undated = 0;
+  for (const raw of readFileSync(file, "utf8").split("\n")) {
+    if (!raw.trim()) continue;
+    let obj;
+    try { obj = JSON.parse(raw); } catch {
+      malformed++;
+      keptLines.push(raw);
+      continue;
+    }
+    const ms = Date.parse(obj?.t);
+    if (!Number.isFinite(ms)) {
+      undated++;
+      keptLines.push(raw);
+      continue;
+    }
+    if (ms < cutoffMs) removed++;
+    else keptLines.push(raw);
+  }
+  return { keptLines, removed, kept: keptLines.length, malformed, undated };
+}
+
 export function pruneCalls(dir, skill, before, { dryRun = false } = {}) {
   validateSkill(skill);
   const cutoffMs = Date.parse(before);
@@ -245,19 +270,17 @@ export function pruneCalls(dir, skill, before, { dryRun = false } = {}) {
   const cutoff = new Date(cutoffMs).toISOString();
   const skillDir = join(expand(dir), skill);
   const file = join(skillDir, "calls.jsonl");
-  if (!existsSync(file)) return { dryRun, before: cutoff, removed: 0, kept: 0, malformed: 0 };
+  if (!existsSync(file)) return { dryRun, before: cutoff, removed: 0, kept: 0, malformed: 0, undated: 0 };
   if (dryRun) {
-    const { rows, malformed } = readLinesWithStats(file);
-    const kept = rows.filter((c) => { const ms = Date.parse(c?.t); return Number.isFinite(ms) && ms >= cutoffMs; });
-    return { dryRun: true, before: cutoff, removed: rows.length - kept.length, kept: kept.length, malformed };
+    const { removed, kept, malformed, undated } = partitionPruneLines(file, cutoffMs);
+    return { dryRun: true, before: cutoff, removed, kept, malformed, undated };
   }
   return withSkillLock(skillDir, () => {
-    const { rows, malformed } = readLinesWithStats(file);
-    const kept = rows.filter((c) => { const ms = Date.parse(c?.t); return Number.isFinite(ms) && ms >= cutoffMs; });
+    const { keptLines, removed, kept, malformed, undated } = partitionPruneLines(file, cutoffMs);
     const tmp = file + "." + process.pid + ".tmp";
-    writeFileSync(tmp, kept.map((c) => JSON.stringify(c)).join("\n") + (kept.length ? "\n" : ""), { mode: 0o600 });
+    writeFileSync(tmp, keptLines.join("\n") + (keptLines.length ? "\n" : ""), { mode: 0o600 });
     renameSync(tmp, file);
-    return { dryRun: false, before: cutoff, removed: rows.length - kept.length, kept: kept.length, malformed };
+    return { dryRun: false, before: cutoff, removed, kept, malformed, undated };
   });
 }
 
@@ -335,6 +358,7 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exitCode = 2; }
 }

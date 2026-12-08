@@ -84,7 +84,7 @@ describe("fail-improve-loop: sampled code hits", () => {
     expect(stats(calls)[0]).toMatchObject({ calls: 10, code: 10, sampled: true });
   });
 
-  test("aggregates latest timestamp and count per case, handles circular objects and unwritable dirs fail-open, and supports prune", () => {
+  test("aggregates latest timestamp and count per case, handles circular objects and unwritable dirs fail-open, and supports prune", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fil-enh-"));
     const cyc = { a: 1 }; cyc.self = cyc;
     expect(() => logFallback({ skill: "s", fn: "f", input: cyc, modelResult: 1 }, { dir, now: new Date("2026-03-01T00:00:00Z") })).not.toThrow();
@@ -111,5 +111,15 @@ describe("fail-improve-loop: sampled code hits", () => {
     expect(dryPrune.status).toBe(0);
     expect(JSON.parse(dryPrune.stdout)).toMatchObject({ dryRun: true, removed: 1, kept: 1 });
     expect(readCalls(dir, "s2").length).toBe(2);
+
+    // Real prune preserves malformed JSON and undated lines verbatim
+    const { appendFileSync, readFileSync: rf } = await import("node:fs");
+    appendFileSync(join(dir, "s2", "calls.jsonl"), "not-json-line\n" + JSON.stringify({ fn: "f", by: "model", input: "no-date" }) + "\n");
+    const pruned = spawnSync("node", [CLI, "prune", "--skill", "s2", "--before", "2026-03-01T12:00:00Z", "--dir", dir], { encoding: "utf8" });
+    expect(pruned.status).toBe(0);
+    expect(JSON.parse(pruned.stdout)).toMatchObject({ removed: 1, kept: 3, malformed: 1, undated: 1 });
+    const rawAfter = rf(join(dir, "s2", "calls.jsonl"), "utf8");
+    expect(rawAfter).toContain("not-json-line");
+    expect(rawAfter).toContain("no-date");
   });
 });

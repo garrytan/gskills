@@ -143,8 +143,15 @@ function lastChange(path, root) {
     return best;
   };
   const fsMs = newest(path, 2);
-  if (gitMs != null && fsMs != null) return Math.max(gitMs, fsMs);
-  return fsMs ?? gitMs;
+  if (gitMs != null) {
+    // For a clean tracked path, use Git commit time so a fresh checkout never looks newly written;
+    // use filesystem mtime only when local modifications or untracked files exist under the path.
+    const st = spawnSync("git", ["-C", root, "status", "--porcelain", "--", path], { encoding: "utf8" });
+    if (st.status === 0 && !String(st.stdout || "").trim()) return gitMs;
+    if (fsMs != null) return Math.max(gitMs, fsMs);
+    return gitMs;
+  }
+  return fsMs;
 }
 
 function locate(target, skillDir, root, { wantFile = false } = {}) {
@@ -333,6 +340,7 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exitCode = 2; }
 }

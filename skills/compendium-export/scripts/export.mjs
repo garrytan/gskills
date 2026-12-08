@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { unescape } from "node:querystring";
 import { fileURLToPath } from "node:url";
@@ -356,8 +356,23 @@ export function buildDocument(dir, { title, includeSources = false, notesBase = 
       delinked.push((here.file || "compendium.md") + ": " + plain);
       return text;
     });
-  const rewriteRefDefsAndNotes = (md, here) => {
+  const refDefPages = new Map();
+  for (const pg of pages) {
+    const seenOnPage = new Set();
+    walkOutsideFences(pg.body, (line, _i, fenced) => {
+      if (fenced) return;
+      const def = line.match(/^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))/);
+      if (!def) return;
+      const k = def[1].toLowerCase();
+      if (!seenOnPage.has(k)) {
+        seenOnPage.add(k);
+        refDefPages.set(k, (refDefPages.get(k) || 0) + 1);
+      }
+    });
+  }
+  const rewriteRefDefsAndNotes = (md, here, pageIdx) => {
     const removedRefs = new Set();
+    const renamedRefs = new Map();
     const note = (u) => { delinked.push((here.file || "compendium.md") + ": " + u.replace(/^<|>$/g, "")); return ""; };
     const rewrittenDefs = [];
     walkOutsideFences(md, (line, _i, fenced) => {
@@ -365,22 +380,35 @@ export function buildDocument(dir, { title, includeSources = false, notesBase = 
       const def = line.match(/^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))([ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/);
       if (!def) { rewrittenDefs.push(line); return; }
       const label = def[1], rawTarget = def[2] ?? def[3], titlePart = def[4] || "";
+      const key = label.toLowerCase();
       if (inNotes(rawTarget)) {
-        removedRefs.add(label.toLowerCase());
+        removedRefs.add(key);
         note(rawTarget);
         return;
       }
-      if (/^(https?:|mailto:)/i.test(rawTarget)) { rewrittenDefs.push(line); return; }
+      const outLabel = (refDefPages.get(key) || 0) > 1 ? "p" + pageIdx + "-" + label : label;
+      if (outLabel !== label) renamedRefs.set(key, outLabel);
+      if (/^(https?:|mailto:)/i.test(rawTarget)) {
+        const destPart = def[2] !== undefined ? "<" + def[2] + ">" : def[3];
+        rewrittenDefs.push("[" + outLabel + "]: " + destPart + titlePart);
+        return;
+      }
       const anchor = target(rawTarget, here);
-      if (anchor) { rewrittenDefs.push("[" + label + "]: #" + anchor + titlePart); return; }
-      removedRefs.add(label.toLowerCase());
+      if (anchor) { rewrittenDefs.push("[" + outLabel + "]: #" + anchor + titlePart); return; }
+      removedRefs.add(key);
       delinked.push((here.file || "compendium.md") + ": " + rawTarget);
     });
     const afterDefs = rewrittenDefs.join("\n");
     return transformOutsideCode(afterDefs, (chunk) => {
       let s = chunk;
-      if (removedRefs.size) {
-        s = s.replace(/\[([^\]]+)\](?:\[([^\]]*)\])?(?![(:])/g, (all, text, ref) => (removedRefs.has((ref || text).toLowerCase()) ? text : all));
+      if (removedRefs.size || renamedRefs.size) {
+        s = s.replace(/\[([^\]]+)\](?:\[([^\]]*)\])?(?![(:])/g, (all, text, ref) => {
+          const key = (ref || text).toLowerCase();
+          if (removedRefs.has(key)) return text;
+          const next = renamedRefs.get(key);
+          if (next) return "[" + text + "][" + next + "]";
+          return all;
+        });
       }
       if (notesBase) {
         s = s.replace(/<([a-z][a-z0-9+.-]*:[^\s<>]+)>|(?:https?:\/\/|www\.)[^\s<>()\]]*[^\s<>()\].,;:!?'"]/gi, (all, auto) => (inNotes(auto || all) ? note(auto || all) : all));
@@ -388,15 +416,16 @@ export function buildDocument(dir, { title, includeSources = false, notesBase = 
       return s;
     });
   };
-  const processBody = (md, here) => rewriteRefDefsAndNotes(transformOutsideCode(md, (chunk) => rewritePlain(chunk, here)), here);
+  const processBody = (md, here, pageIdx) => rewriteRefDefsAndNotes(transformOutsideCode(md, (chunk) => rewritePlain(chunk, here)), here, pageIdx);
   const out = ["# " + safeTitle, "", "## Contents", ""];
   for (const pg of pages) out.push("- [" + pg.label + "](#" + pg.anchor + ")");
   out.push("");
-  for (const pg of pages) {
+  for (let pi = 0; pi < pages.length; pi++) {
+    const pg = pages[pi];
     out.push("## " + pg.label, "");
     if (pg.url && inNotes(pg.url)) delinked.push((pg.file || "compendium.md") + ": " + pg.url);
     else if (pg.url) out.push("Original: <" + pg.url + ">", "");
-    out.push(processBody(pg.body, pg).trim(), "");
+    out.push(processBody(pg.body, pg, pi).trim(), "");
   }
   const markdown = out.join("\n");
   if (textHasLogin(markdown)) {
@@ -458,29 +487,59 @@ export async function exportCompendium(dir, { out, title, includeSources = false
       }
     }
     if (errors.length) return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors };
-    // Re-check overwrite consent & reject directories right before publishing so files created during render are never silently overwritten.
-    for (const ext of wanted) {
-      const dest = base + "." + ext;
-      if (existsSync(dest)) {
-        if (statSync(dest).isDirectory()) {
-          return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["destination is a directory, not a file: " + dest] };
-        }
-        if (!overwrite) {
-          return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["output appeared before publish: " + basename(dest) + "; pick a new --out, or pass --overwrite if the user agreed to replace it"] };
-        }
+    const pubLock = base + ".export.lock";
+    let lockFd = null;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try { lockFd = openSync(pubLock, "wx", 0o600); break; } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        try { if (Date.now() - statSync(pubLock).mtimeMs > 30000) rmSync(pubLock, { force: true }); } catch {}
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
       }
+    }
+    if (lockFd === null) {
+      return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["another export is publishing to " + base + "; retry after it finishes"] };
     }
     const backedUp = [];
     const committed = [];
     try {
       for (const ext of wanted) {
         const dest = base + "." + ext;
-        if (existsSync(dest)) { renameSync(dest, backup(ext)); backedUp.push(ext); }
+        if (existsSync(dest)) {
+          if (statSync(dest).isDirectory()) {
+            return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["destination is a directory, not a file: " + dest] };
+          }
+          if (!overwrite) {
+            return { ok: false, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["output appeared before publish: " + basename(dest) + "; pick a new --out, or pass --overwrite if the user agreed to replace it"] };
+          }
+        }
+      }
+      if (overwrite) {
+        for (const ext of wanted) {
+          const dest = base + "." + ext;
+          if (existsSync(dest)) { renameSync(dest, backup(ext)); backedUp.push(ext); }
+        }
       }
       const files = {};
       for (const ext of wanted) {
         const dest = base + "." + ext;
-        rename(staged(ext), dest);
+        if (!overwrite && rename === renameSync) {
+          try {
+            linkSync(staged(ext), dest);
+            rmSync(staged(ext), { force: true });
+          } catch (linkErr) {
+            if (linkErr.code === "EEXIST") {
+              throw new Error("output appeared before publish: " + basename(dest) + "; pick a new --out, or pass --overwrite if the user agreed to replace it");
+            }
+            if (linkErr.code === "EXDEV" || linkErr.code === "EPERM" || linkErr.code === "ENOTSUP") {
+              if (existsSync(dest)) throw new Error("output appeared before publish: " + basename(dest));
+              rename(staged(ext), dest);
+            } else {
+              throw linkErr;
+            }
+          }
+        } else {
+          rename(staged(ext), dest);
+        }
         committed.push(ext);
         files[ext === "md" ? "markdown" : ext] = dest;
       }
@@ -506,6 +565,11 @@ export async function exportCompendium(dir, { out, title, includeSources = false
         };
       }
       return { ok: false, rolledBack: true, files: {}, sections: doc.sections, delinked: doc.delinked, images: doc.images, errors: ["publish failed (rolled back previous files): " + publishErr.message] };
+    } finally {
+      if (lockFd !== null) {
+        try { closeSync(lockFd); } catch {}
+        try { rmSync(pubLock, { force: true }); } catch {}
+      }
     }
   } finally {
     if (!preserveStage) rmSync(stage, { recursive: true, force: true });
@@ -552,6 +616,7 @@ async function main() {
   if (!r.ok) process.exit(1);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   main().catch((e) => { console.error(e.message); process.exit(1); });
 }

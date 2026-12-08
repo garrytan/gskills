@@ -213,7 +213,12 @@ export function remove({ workspace, force = false, deleteIgnored = false, archiv
       throw new Error("kept " + dir + ": the archive hook left files git ignores: " + ignoredAfter.slice(0, 10).join(", ") + (ignoredAfter.length > 10 ? " and " + (ignoredAfter.length - 10) + " more" : "") + "; move them out, or rerun with --skip-archive --delete-ignored (or --force) so the archive hook does not run twice");
     }
   }
-  git(["worktree", "remove", ...(force || deleteIgnored ? ["--force"] : []), dir], common);
+  if (!force) {
+    const finalDirty = git(["status", "--porcelain", "-z"], dir);
+    if (finalDirty) throw new Error("kept " + dir + ": uncommitted or untracked changes appeared before removal; inspect them or pass --force to discard");
+    if (deleteIgnored) git(["clean", "-fdX"], dir);
+  }
+  git(["worktree", "remove", ...(force ? ["--force"] : []), dir], common);
   git(["worktree", "prune"], common);
   return { removed: dir, branch, archive: ran, branch_kept: true };
 }
@@ -248,6 +253,7 @@ function main() {
   process.stdout.write(JSON.stringify(r, null, 2) + "\n");
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { main(); } catch (e) { console.error(redactUrl(String(e.stderr || "").trim() || e.message)); process.exit(1); }
 }

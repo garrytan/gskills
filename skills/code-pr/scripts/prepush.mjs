@@ -176,7 +176,8 @@ function main() {
   process.exit(r.ok ? (r.warnings.length ? 3 : 0) : 1);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { main(); } catch (e) {
     const code = e.exitCode || 2;
     process.stderr.write(JSON.stringify({ ok: false, error: e.message }) + "\n");

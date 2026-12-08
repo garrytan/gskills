@@ -178,5 +178,5 @@ that describes a superseded method is worse than none.
 ## Hardening notes
 
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use only for verifying or adding a structured replication appendix on an analytical PDF/report; not for full compendium export (`compendium-export`) or general prose redlines (`redline-diff`).
-- **Numeric constants & snapshot-date labels:** `node <this skill's folder>/scripts/check-appendix.mjs` exempts known mathematical/structural constants where specified, validates snapshot-date labels against the appendix header, rejects symlinks or out-of-root paths, and exits non-zero on unresolved numeric mismatches.
+- **Structure & snapshot-date labels:** `node <this skill's folder>/scripts/check-appendix.mjs` checks required appendix sections, pasted SQL/methodology blocks, placeholder absence, and snapshot-date labels against the appendix header (rejecting symlinks or out-of-root paths); run the pasted queries to verify arithmetic and figure agreement.
 - **No fabricated provenance:** Every reported statistic must cite an exact table/figure, script or query, input snapshot date, and verification command; mark unverifiable figures as unverified rather than estimating.

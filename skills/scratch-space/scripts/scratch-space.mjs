@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import { dirname, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MARKER = ".gskills-scratch";
@@ -143,12 +143,33 @@ export function clean(dir, { maxAgeDays, maxGB, fit = false, dryRun = false, now
   const planned = files.filter((f) => gone.has(f.path));
   let actualRemoved = planned;
   if (!dryRun) {
-    const rootDev = lstatSync(dir).dev;
+    const rootAbs = resolve(dir);
+    const rootStat = lstatSync(rootAbs);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return { ok: false, error: dir + " must be a real directory, not a symlink" };
+    const rootDev = rootStat.dev;
+    const safeChain = (targetPath, expectDir) => {
+      const abs = resolve(targetPath);
+      const rel = relative(rootAbs, abs);
+      if (!rel || rel.startsWith("..") || rel === ".") return null;
+      const parts = rel.split(sep).filter(Boolean);
+      let curPath = rootAbs;
+      for (let idx = 0; idx < parts.length; idx++) {
+        curPath = join(curPath, parts[idx]);
+        const st = lstatOrNull(curPath);
+        if (!st || st.isSymbolicLink() || st.dev !== rootDev) return null;
+        if (idx < parts.length - 1 && !st.isDirectory()) return null;
+        if (idx === parts.length - 1) {
+          if (expectDir ? !st.isDirectory() : st.isDirectory()) return null;
+          return st;
+        }
+      }
+      return null;
+    };
     const touched = new Set();
     actualRemoved = [];
     for (const f of planned) {
-      const cur = lstatOrNull(f.path);
-      if (!cur || cur.dev !== rootDev || cur.isDirectory()) continue;
+      const cur = safeChain(f.path, false);
+      if (!cur) continue;
       // Skip files refreshed concurrently after planning when not removing solely for --fit.
       if (!fit && cur.mtimeMs >= cutoff) continue;
       try {
@@ -161,6 +182,7 @@ export function clean(dir, { maxAgeDays, maxGB, fit = false, dryRun = false, now
     }
     for (const d of dirs.sort((a, b) => b.path.length - a.path.length)) {
       if (d.mtime >= cutoff && !touched.has(d.path)) continue;
+      if (!safeChain(d.path, true)) continue;
       try { rmdirSync(d.path); touched.add(dirname(d.path)); } catch {}
     }
   }
@@ -212,7 +234,9 @@ function main(argv) {
       else if (a === "--json") json = true;
       else if (a === "--days" || a === "--max-age-days") {
         if (i + 1 >= rest.length || rest[i + 1].startsWith("--")) { console.error(a + " needs a number\n" + usageMsg); return 2; }
-        maxAgeDays = Number(rest[++i]);
+        const rawDays = String(rest[++i]);
+        if (!rawDays.trim()) { console.error(a + " needs a non-empty number\n" + usageMsg); return 2; }
+        maxAgeDays = Number(rawDays);
         if (!Number.isFinite(maxAgeDays) || maxAgeDays < 0) { console.error(a + " must be a finite non-negative number"); return 2; }
       } else {
         console.error("unknown option " + a + "\n" + usageMsg);
@@ -233,4 +257,5 @@ function main(argv) {
   return 2;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) process.exitCode = main(process.argv.slice(2));

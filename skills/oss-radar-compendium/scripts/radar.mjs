@@ -1310,7 +1310,7 @@ function deliverHeld(o) {
   try {
     fence();
     readJsonl(p.ledger, warn, { repair: true });
-    if (existing !== report) { atomicWrite(reportPath, report, 0o644); wrote = true; }
+    if (existing !== report) { atomicWrite(reportPath, report, 0o600); wrote = true; }
     stages.push('report');
     if (failAt === 'after-report') throw new Error('injected crash after report');
     if (commitReport) {
@@ -1333,7 +1333,7 @@ function deliverHeld(o) {
     if (draft) {
       fence();
       const cur = fs.existsSync(draftPath) ? fs.readFileSync(draftPath, 'utf8') : null;
-      if (cur !== draft) { atomicWrite(draftPath, draft, 0o644); wrote = true; }
+      if (cur !== draft) { atomicWrite(draftPath, draft, 0o600); wrote = true; }
       stages.push('draft');
     }
     if (failAt === 'after-draft') throw new Error('injected crash after draft');
@@ -1485,7 +1485,7 @@ const intOpt = (v, d, name) => { if (v === undefined) return d; const n = Number
 function emit(io, o, value, human) {
   io.out(o.json ? JSON.stringify({ ok: true, result: value }) + '\n' : (human ?? JSON.stringify(value, null, 2)) + '\n');
 }
-function writeOut(o, value) { if (o.out) { atomicWrite(path.resolve(o.out), JSON.stringify(value, null, 2) + '\n', 0o644); } }
+function writeOut(o, value) { if (o.out) { atomicWrite(path.resolve(o.out), JSON.stringify(value, null, 2) + '\n', 0o600); } }
 
 export async function runCli(argv, io = {}) {
   const outBuf = [], errBuf = [];
@@ -1537,8 +1537,8 @@ export async function runCli(argv, io = {}) {
         const bundle = discoverOnline({ gh, trendingHtml: feeds.html, terms: o.terms ? o.terms.split(/\s+/).filter(Boolean) : [], stars: o.stars ?? '20..200', laneBPool: intOpt(o['lane-b-pool'], 40, 'lane-b-pool'), maxApiCalls: intOpt(o['max-api-calls'], 180, 'max-api-calls') });
         bundle.trending_missing = feeds.missing;
         const merged = pinCandidates({ gh, bundle, mergeOptions: { limit: intOpt(o.limit, 12, 'limit'), laneBMinShare: intOpt(o['lane-b-min-share'], 0.35, 'lane-b-min-share') } });
-        atomicWrite(path.resolve(o.out), JSON.stringify(merged, null, 2) + '\n', 0o644);
-        if (o['bundle-out']) atomicWrite(path.resolve(o['bundle-out']), JSON.stringify(bundle, null, 2) + '\n', 0o644);
+        atomicWrite(path.resolve(o.out), JSON.stringify(merged, null, 2) + '\n', 0o600);
+        if (o['bundle-out']) atomicWrite(path.resolve(o['bundle-out']), JSON.stringify(bundle, null, 2) + '\n', 0o600);
         emit(stdio, o, { out: path.resolve(o.out), candidates: merged.candidates.length, coverage_status: merged.coverage_status, lane_b_shortfall: merged.lane_b_shortfall, api_calls_used: merged.api_calls_used });
         if (merged.coverage_status === 'partial') return { code: 4, stdout: outBuf.join(''), stderr: errBuf.join('') };
         break;
@@ -1566,7 +1566,7 @@ export async function runCli(argv, io = {}) {
         const facts = factsFromInventory(inv);
         if (o['state-dir'] && facts.sha && facts.inspection_status === 'ok') atomicWrite(path.join(path.resolve(o['state-dir']), 'evidence-cache', sha256(repo.toLowerCase()), facts.sha + '.json'), JSON.stringify(facts, null, 2) + '\n');
         writeOut(o, facts);
-        if (o['inventory-out']) atomicWrite(path.resolve(o['inventory-out']), JSON.stringify(inv, null, 2) + '\n', 0o644);
+        if (o['inventory-out']) atomicWrite(path.resolve(o['inventory-out']), JSON.stringify(inv, null, 2) + '\n', 0o600);
         emit(stdio, o, o.out ? { out: path.resolve(o.out), repo, sha: facts.sha, inspection_status: facts.inspection_status, inspection_completeness: facts.inspection_completeness, attempt_id: facts.attempt_id } : facts);
         if (facts.inspection_status === 'private') throw new OrcError('ORC_REPO_PRIVATE', repo + ' is not a public repository; the radar reads public code only.', { side_effects: o.out ? 'complete' : 'none', fix: 'Remove it from the queue; facts.json records it as private so the report shows it Unaudited.' });
         if (facts.inspection_status === 'timed_out') throw new OrcError('ORC_REPO_TIMEOUT', 'inspecting ' + repo + ' timed out.', { side_effects: o.out ? 'complete' : 'none', fix: 'Report it Unaudited this week (facts.json records the attempt), or retry with a longer --timeout.' });
@@ -1621,7 +1621,7 @@ export async function runCli(argv, io = {}) {
         need(o, 'workers', 'target', 'date');
         const renderMode = o.mode ?? 'weekly';
         const md = renderReport({ workers: readWorkers(o.workers, renderMode), mode: renderMode, target: o.target, date: o.date, timezone: o.timezone ?? 'UTC', plan: o.queue ? readJsonFile(o.queue, 'plan') : null, narrative: o.narrative ?? null });
-        if (o.out) { atomicWrite(path.resolve(o.out), md, 0o644); emit(stdio, o, { out: path.resolve(o.out), bytes: Buffer.byteLength(md) }); }
+        if (o.out) { atomicWrite(path.resolve(o.out), md, 0o600); emit(stdio, o, { out: path.resolve(o.out), bytes: Buffer.byteLength(md) }); }
         else stdio.out(md);
         break;
       }

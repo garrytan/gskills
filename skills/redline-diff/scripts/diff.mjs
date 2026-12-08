@@ -56,8 +56,13 @@ export function similarity(a, b) {
   return (2 * common) / (wa.size + wb.size);
 }
 
+const MAX_ALIGN_CELLS = 4e6;
+
 function bestPairs(a, b, weight) {
   const n = a.length, m = b.length;
+  if (n * m > MAX_ALIGN_CELLS) {
+    throw new Error("document is too large for full block alignment (" + n + " x " + m + " blocks; limit " + MAX_ALIGN_CELLS + "); split the documents into smaller sections");
+  }
   const dp = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
   const w = Array.from({ length: n }, (_, i) => Float64Array.from(b, (y) => weight(a[i], y)));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1], w[i][j] > 0 ? w[i][j] + dp[i + 1][j + 1] : 0);
@@ -71,9 +76,51 @@ function bestPairs(a, b, weight) {
   return pairs;
 }
 
+function exactAnchors(oldBlocks, newBlocks) {
+  const n = oldBlocks.length, m = newBlocks.length;
+  let pre = 0;
+  while (pre < n && pre < m && oldBlocks[pre] === newBlocks[pre]) pre++;
+  let suf = 0;
+  while (suf < n - pre && suf < m - pre && oldBlocks[n - 1 - suf] === newBlocks[m - 1 - suf]) suf++;
+  const pairs = [];
+  for (let i = 0; i < pre; i++) pairs.push([i, i]);
+  const midOld = oldBlocks.slice(pre, n - suf);
+  const midNew = newBlocks.slice(pre, m - suf);
+  if (midOld.length && midNew.length) {
+    if (midOld.length * midNew.length <= MAX_ALIGN_CELLS) {
+      for (const [mi, mj] of bestPairs(midOld, midNew, (x, y) => (x === y ? 1 : 0))) pairs.push([pre + mi, pre + mj]);
+    } else {
+      // Patience-style unique-line anchors keep O(n log n) memory on large tables/lists with few edits.
+      const cntO = new Map(), cntN = new Map(), posN = new Map();
+      midOld.forEach((s) => cntO.set(s, (cntO.get(s) || 0) + 1));
+      midNew.forEach((s, j) => { cntN.set(s, (cntN.get(s) || 0) + 1); posN.set(s, j); });
+      const unique = [];
+      midOld.forEach((s, i) => { if (cntO.get(s) === 1 && cntN.get(s) === 1) unique.push([i, posN.get(s)]); });
+      const tails = [], tailIdx = [], prev = new Array(unique.length).fill(-1);
+      for (let k = 0; k < unique.length; k++) {
+        const y = unique[k][1];
+        let lo = 0, hi = tails.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (tails[mid] < y) lo = mid + 1; else hi = mid; }
+        tails[lo] = y;
+        tailIdx[lo] = k;
+        if (lo > 0) prev[k] = tailIdx[lo - 1];
+      }
+      const lis = [];
+      for (let cur = tailIdx.length ? tailIdx[tailIdx.length - 1] : -1; cur >= 0; cur = prev[cur]) lis.push(unique[cur]);
+      lis.reverse();
+      for (const [mi, mj] of lis) pairs.push([pre + mi, pre + mj]);
+    }
+  }
+  for (let k = suf - 1; k >= 0; k--) pairs.push([n - 1 - k, m - 1 - k]);
+  return pairs;
+}
+
 export function align(oldBlocks, newBlocks, { threshold = 0.45 } = {}) {
   const rows = [];
   const emit = (oi, oj, ni, nj) => {
+    if (oi === oj && ni === nj) return;
+    if (oi === oj) { for (let b = ni; b < nj; b++) rows.push({ type: "added", new: b }); return; }
+    if (ni === nj) { for (let a = oi; a < oj; a++) rows.push({ type: "deleted", old: a }); return; }
     const pairs = bestPairs(oldBlocks.slice(oi, oj), newBlocks.slice(ni, nj), (x, y) => { const s = similarity(x, y); return s >= threshold ? s : 0; });
     let a = oi, b = ni;
     for (const [pi, pj] of [...pairs, [oj - oi, nj - ni]]) {
@@ -83,7 +130,7 @@ export function align(oldBlocks, newBlocks, { threshold = 0.45 } = {}) {
     }
   };
   let a = 0, b = 0;
-  for (const [ei, ej] of bestPairs(oldBlocks, newBlocks, (x, y) => (x === y ? 1 : 0))) {
+  for (const [ei, ej] of exactAnchors(oldBlocks, newBlocks)) {
     emit(a, ei, b, ej);
     rows.push({ type: "same", old: ei, new: ej });
     a = ei + 1; b = ej + 1;
@@ -229,4 +276,5 @@ async function main() {
   if (!r.ok) process.exit(1);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) main();

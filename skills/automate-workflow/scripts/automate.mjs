@@ -2932,6 +2932,9 @@ function renderClaimHelper(slug) {
     '    if (e?.code === "EEXIST") {',
     '      let existing = null;',
     '      try { existing = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}',
+    '      if (!existing || typeof existing !== "object" || typeof existing.state !== "string") {',
+    '        return { ok: false, claimed: false, duplicate: false, corrupt_claim: true, error: "corrupt_claim", claim_path: file };',
+    '      }',
     '      return { ok: true, claimed: false, duplicate: true, claim_path: file, existing };',
     '    }',
     '    throw e;',
@@ -3027,6 +3030,10 @@ export async function dryRunSkill(skillDir, options = {}) {
   const usesClaim = spec.idempotency?.strategy === 'claim_before_act';
   const examples = Array.isArray(spec.examples) ? spec.examples : [];
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-dry-run-'));
+  const specRawText = fs.readFileSync(specFile, 'utf8');
+  const skillMdPath = path.join(absSkill, 'SKILL.md');
+  const skillMdRaw = fs.existsSync(skillMdPath) ? fs.readFileSync(skillMdPath, 'utf8') : '';
+  const workflowDigest = crypto.createHash('sha256').update(specRawText + '\n---\n' + skillMdRaw).digest('hex');
   let duplicateSuppressed = false;
   let claimHelperVerified = false;
   let observationErrorChecked = false;
@@ -3036,48 +3043,72 @@ export async function dryRunSkill(skillDir, options = {}) {
       const k1 = (spec.name || 'skill') + ':dry-run-1';
       const k2 = (spec.name || 'skill') + ':dry-run-2';
       const helperPath = path.join(absSkill, 'scripts', 'claim.mjs');
-      if (fs.existsSync(helperPath)) {
-        try {
-          const helperUrl = pathToFileURL(fs.realpathSync(helperPath)).href + '?t=' + Date.now();
-          const helperMod = await import(helperUrl);
-          if (typeof helperMod.claimAction !== 'function' || typeof helperMod.updateClaim !== 'function') {
-            throw new Error('claim.mjs must export claimAction and updateClaim');
-          }
-          const h1 = helperMod.claimAction(claimDir, k1, { dry_run: true });
-          const hDup = helperMod.claimAction(claimDir, k1, { dry_run: true });
-          const h2 = helperMod.claimAction(claimDir, k2, { dry_run: true });
-          const hUpd = helperMod.updateClaim(claimDir, k1, 'verified_done', { dry_run: true });
-          claimHelperVerified = Boolean(h1.claimed && hDup.duplicate && !hDup.claimed && h2.claimed && hUpd.record?.state === 'verified_done');
-          duplicateSuppressed = claimHelperVerified;
-        } catch (e) {
-          return {
-            ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
-            errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Generated claim.mjs helper failed to load or execute: ' + (e?.message || String(e)), 'Re-scaffold or repair the generated claim.mjs helper before dry-run.', libs)],
-            warnings: val.warnings, side_effects: 'none', retries_safe: true,
-          };
-        }
-      } else {
-        const c1 = claimActionAtomic(claimDir, k1, { dry_run: true });
-        const dup = claimActionAtomic(claimDir, k1, { dry_run: true });
-        const c2 = claimActionAtomic(claimDir, k2, { dry_run: true });
-        const upd = updateClaimStateAtomic(c1.claim_path, 'verified_done', { dry_run: true });
-        duplicateSuppressed = Boolean(c1.claimed && dup.duplicate && !dup.claimed && c2.claimed && upd.state === 'verified_done');
+      if (!fs.existsSync(helperPath)) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Missing required claim helper (' + path.join('scripts', 'claim.mjs') + ') for claim_before_act strategy; dry-run will not substitute an internal implementation.', 'Re-scaffold or restore the generated claim helper before running dry-run.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
       }
+      const helperLst = fs.lstatSync(helperPath);
+      if (helperLst.isSymbolicLink() || !helperLst.isFile()) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'The claim helper must be a regular file inside the skill folder.', 'Replace the symlink with the generated claim.mjs file.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
+      }
+      const expectedHelper = renderClaimHelper(spec.name);
+      const actualHelper = fs.readFileSync(helperPath, 'utf8');
+      if (actualHelper !== expectedHelper) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_CUSTOM_HELPER', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_CUSTOM_HELPER', 'idempotency', 'The claim helper differs from the canonical generated helper; dry-run refuses to import untrusted or customized skill code into the host process.', 'Verify custom claim.mjs in an isolated credential-free test harness or regenerate the canonical claim helper.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
+      }
+      // Canonical helper bytes verified: exercise the exact matching atomic wx + corrupt-claim semantics without importing skill code.
+      const c1 = claimActionAtomic(claimDir, k1, { dry_run: true });
+      const dup = claimActionAtomic(claimDir, k1, { dry_run: true });
+      const c2 = claimActionAtomic(claimDir, k2, { dry_run: true });
+      const upd = updateClaimStateAtomic(c1.claim_path, 'verified_done', { dry_run: true });
+      const corruptKey = (spec.name || 'skill') + ':dry-run-corrupt';
+      const corruptHash = crypto.createHash('sha256').update(corruptKey).digest('hex');
+      fs.writeFileSync(path.join(claimDir, corruptHash + '.claim.json'), '', { mode: 0o600 });
+      const corruptRes = claimActionAtomic(claimDir, corruptKey, { dry_run: true });
+      claimHelperVerified = Boolean(c1.claimed && dup.duplicate && !dup.claimed && c2.claimed && upd.state === 'verified_done' && corruptRes.corrupt === true && !corruptRes.duplicate && !corruptRes.claimed);
+      duplicateSuppressed = claimHelperVerified;
       if (!duplicateSuppressed) {
         return {
           ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
-          errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Atomic wx claim duplicate-suppression check failed.', 'Verify claim state directory permissions and idempotency configuration.', libs)],
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'idempotency', 'Atomic wx claim duplicate-suppression or corrupt-claim check failed.', 'Verify claim state directory permissions and idempotency configuration.', libs)],
           warnings: val.warnings, side_effects: 'none', retries_safe: true,
         };
       }
     }
-    if (spec.trigger?.kind === 'condition_watcher' || spec.trigger?.precheck_script) {
+    const needsWatcherCheck = Boolean(spec.trigger?.kind === 'condition_watcher' || spec.trigger?.precheck_script);
+    if (needsWatcherCheck) {
+      const preRel = spec.trigger?.precheck_script || path.join('scripts', 'precheck.mjs');
+      const preAbs = path.resolve(absSkill, preRel);
+      const relCheck = path.relative(absSkill, preAbs);
+      if (!fs.existsSync(preAbs) || relCheck.startsWith('..') || path.isAbsolute(relCheck) || fs.lstatSync(preAbs).isSymbolicLink()) {
+        return {
+          ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'trigger', 'Missing or out-of-root condition-watcher precheck script: ' + preRel, 'Create the precheck script inside the skill folder.', libs)],
+          warnings: val.warnings, side_effects: 'none', retries_safe: true,
+        };
+      }
+      const preText = fs.readFileSync(preAbs, 'utf8');
+      const swallowsErrors = /catchs*(?:([^)]*))?s*{s*returns*{[^}]*fires*:s*false/.test(preText)
+        || /catchs*(?:([^)]*))?s*{s*process.exit(s*0s*)/.test(preText);
+      const isAlwaysIdleStub = /^s*exports+(?:asyncs+)?functions+observes*([^)]*)s*{s*returns*{s*fires*:s*falses*}s*;?s*}s*$/.test(preText);
       const w = await runConditionWatcher(() => { throw new Error('simulated observation failure'); });
-      observationErrorChecked = w.ok === false && w.exitCode === 1 && w.on_observation_error === 'alert' && w.fire !== true;
+      const harnessFailsClosed = w.ok === false && w.exitCode === 1 && w.on_observation_error === 'alert' && w.fire !== true;
+      observationErrorChecked = Boolean(harnessFailsClosed && !swallowsErrors && (Boolean(options.structuralOnly) ? true : !isAlwaysIdleStub));
       if (!observationErrorChecked) {
         return {
           ok: false, command: 'dry-run', code: 'AW_DRY_RUN_FAILED', skill_dir: absSkill,
-          errors: [makeIssue('AW_DRY_RUN_FAILED', 'trigger', 'Condition watcher failed to alert and fail closed on simulated observation error.', 'Ensure observation errors exit 1 with fire: false.', libs)],
+          errors: [makeIssue('AW_DRY_RUN_FAILED', 'trigger', swallowsErrors ? 'Precheck script silently catches errors and returns fire: false or exit 0.' : 'Precheck script is an always-idle stub and has not proven fail-closed observation error handling.', 'Ensure the real precheck fails closed (non-zero exit / alert) when observation fails.', libs)],
           warnings: val.warnings, side_effects: 'none', retries_safe: true,
         };
       }
@@ -3089,12 +3120,26 @@ export async function dryRunSkill(skillDir, options = {}) {
     fs.mkdirSync(path.dirname(resolvedLog), { recursive: true, mode: isPrivate ? 0o700 : 0o755 });
     const minCases = tier === 'full' ? 2 : 1;
     const structuralOnly = Boolean(options.structuralOnly);
-    const rolloutVerified = Boolean(evidence && evidence.passed === true && evidence.destination_readback_verified === true && Number(evidence.cases_tested) >= minCases);
+    const evidenceErrors = [];
+    if (evidence) {
+      if (evidence.skill !== spec.name) evidenceErrors.push('evidence.skill must match spec.name (' + JSON.stringify(spec.name) + ')');
+      if (evidence.workflow_digest !== workflowDigest) evidenceErrors.push('evidence.workflow_digest must match current workflow digest (' + workflowDigest + ')');
+      if (typeof evidence.destination !== 'string' || !evidence.destination.trim()) evidenceErrors.push('evidence.destination must name the verified fake or staging destination');
+      const caseList = Array.isArray(evidence.case_ids) ? evidence.case_ids.filter((c) => typeof c === 'string' && c.trim()) : [];
+      const distinctCases = new Set(caseList);
+      if (distinctCases.size < minCases) evidenceErrors.push('evidence.case_ids must list at least ' + minCases + ' distinct case identifier(s)');
+      if (needsWatcherCheck && evidence.observation_error_verified !== true) evidenceErrors.push('evidence.observation_error_verified must be true for condition_watcher workflows');
+      if (evidence.passed !== true || evidence.destination_readback_verified !== true || Number(evidence.cases_tested) < minCases) {
+        evidenceErrors.push('evidence must report passed: true, destination_readback_verified: true, and cases_tested >= ' + minCases);
+      }
+    }
+    const rolloutVerified = Boolean(evidence && evidenceErrors.length === 0);
     const record = {
       ts: new Date().toISOString(),
       event: 'first_dry_run',
       mode: evidence ? 'rollout_proof' : 'structural_self_check',
       skill: spec.name,
+      workflow_digest: workflowDigest,
       risk_tier: tier,
       stage: spec.graduation?.current_stage ?? 1,
       examples_declared: examples.length,
@@ -3107,6 +3152,20 @@ export async function dryRunSkill(skillDir, options = {}) {
       passed: rolloutVerified,
     };
     fs.appendFileSync(resolvedLog, JSON.stringify(record) + '\n', { mode: isPrivate ? 0o600 : 0o644 });
+    if (evidence && evidenceErrors.length) {
+      return {
+        ok: false,
+        command: 'dry-run',
+        code: 'AW_INVALID_EVIDENCE',
+        skill_dir: absSkill,
+        run_log: resolvedLog,
+        record,
+        errors: evidenceErrors.map((msg) => makeIssue('AW_INVALID_EVIDENCE', 'evidence', msg, 'Re-run against the current workflow revision and include skill, workflow_digest, destination, and distinct case_ids in --evidence.', libs)),
+        warnings: val.warnings,
+        side_effects: 'local_write',
+        retries_safe: true,
+      };
+    }
     if (!evidence && !structuralOnly) {
       return {
         ok: false,
@@ -3118,8 +3177,8 @@ export async function dryRunSkill(skillDir, options = {}) {
         errors: [makeIssue(
           'AW_DRY_RUN_EVIDENCE_REQUIRED',
           'dry-run',
-          'Structural self-check passed, but rollout proof requires --evidence <json> with { "cases_tested": ' + minCases + ', "destination_readback_verified": true, "passed": true }.',
-          'Run the workflow against a local or fake sink, write the proof JSON, and re-run with --evidence <json> (or pass --structural-only to record a structural precheck without clearing rollout proof).',
+          'Structural self-check passed, but rollout proof requires --evidence <json> bound to skill "' + spec.name + '", workflow_digest "' + workflowDigest + '", destination, and at least ' + minCases + ' distinct case_ids.',
+          'Run the workflow against a local or fake sink, write the bound proof JSON, and re-run with --evidence <json> (or pass --structural-only to record a structural precheck without clearing rollout proof).',
           libs,
         )],
         warnings: val.warnings,

@@ -292,5 +292,18 @@ describe("compendium-export: links to sections that don't exist", () => {
     expect(res.ok).toBe(false);
     expect(res.rolledBack).toBe(false);
     expect(existsSync(res.recoveryDir)).toBe(true);
+
+    // Colliding external reference labels [1] across concatenated pages are namespaced per page
+    const dir2 = mkdtempSync(join(tmpdir(), "ce-refs-"));
+    mkdirSync(join(dir2, "summaries"), { recursive: true });
+    writeFileSync(join(dir2, "compendium.md"), "# Comp\n\nMain text.\n");
+    writeFileSync(join(dir2, "summaries", "01-a.md"), "# Page A\n\nSee [src A][1].\n\n[1]: https://example.com/a\n");
+    writeFileSync(join(dir2, "summaries", "02-b.md"), "# Page B\n\nSee [src B][1].\n\n[1]: https://example.com/b\n");
+    const doc2 = buildDocument(dir2);
+    expect(doc2.ok).toBe(true);
+    expect(doc2.markdown).toContain("[src A][p1-1]");
+    expect(doc2.markdown).toContain("[p1-1]: https://example.com/a");
+    expect(doc2.markdown).toContain("[src B][p2-1]");
+    expect(doc2.markdown).toContain("[p2-1]: https://example.com/b");
   });
 });

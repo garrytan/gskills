@@ -123,5 +123,5 @@ you call it done.
 ## Hardening notes
 
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+ and local Chrome/Chromium/Edge via `GSKILLS_BROWSER`, plus `lib/browser.mjs` from the gskills install). Use for iteratively matching a local HTML/CSS component to a reference PNG screenshot; not for web-page screenshots (`web-screenshot`), design critique (`visual-design-eval`, `screenshot-eval`), or prose diffs (`redline-diff`).
-- **Script prerequisites & exit codes:** `render.mjs`, `measure.mjs`, and `compare.mjs` verify browser availability upfront, fail closed with clear exit codes on missing inputs or unknown flags, and avoid network fetches during local HTML rendering.
+- **Script prerequisites & exit codes:** `render.mjs`, `measure.mjs`, and `compare.mjs` verify browser availability upfront, fail closed with clear exit codes on missing inputs or unknown flags, and block private/local-network requests via `lib/browser.mjs` (keep local HTML fixtures self-contained without external subresource URLs when strict offline rendering is required).
 - **Convergent loop:** Fix layout structure before spacing/typography, change one region at a time in reading order, and verify every region meets the pixel threshold before finishing.

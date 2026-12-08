@@ -72,5 +72,15 @@ describe("redline-diff", () => {
     const retry = await buildDiff({ out: join(dir, "out2"), pdfOnly: true, noSandbox: true, print: async (_h, p, opts) => { expect(opts.noSandbox).toBe(true); writeFileSync(p, "%PDF"); return { ok: true }; } });
     expect(retry.ok).toBe(true);
     expect(existsSync(join(dir, "out2", "diff.pdf"))).toBe(true);
+
+    // Large 2500-row table with 1 changed row aligns fast via patience anchors without OOM; huge unanchored diffs refuse cleanly
+    const tOld = Array.from({ length: 2500 }, (_, i) => "| row " + i + " | val " + i + " |");
+    const tNew = [...tOld];
+    tNew[1200] = "| row 1200 | UPDATED |";
+    const alignedLarge = align(tOld, tNew);
+    expect(alignedLarge.filter((r) => r.type === "changed").length).toBe(1);
+    const hugeA = Array.from({ length: 2100 }, (_, i) => "alpha " + i);
+    const hugeB = Array.from({ length: 2100 }, (_, i) => "beta " + i);
+    expect(() => align(hugeA, hugeB)).toThrow(/too large/);
   });
 });

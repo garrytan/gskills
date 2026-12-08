@@ -164,5 +164,12 @@ describe("git-history-scrub", () => {
     expect(diag.clean).toBe(false);
     expect(diag.branches_and_tags_clean).toBe(true);
     expect(diag.host_only_refs_note).toMatch(/outside refs\/heads/);
+
+    // Legacy state.json without rules_sha256 cannot certify ok: true
+    writeFileSync(join(wdir, "state.json"), JSON.stringify({ source: bare, clean: true }), { mode: 0o600 });
+    await expect(runScrub("verify", { rules: rulesFile, work: wdir })).rejects.toThrow(/no rules_sha256/);
+    const legacyDiag = await runScrub("verify", { rules: rulesFile, work: wdir, diagnostic: true });
+    expect(legacyDiag.ok).toBe(false);
+    expect(legacyDiag.diagnostic).toBe(true);
   });
 });

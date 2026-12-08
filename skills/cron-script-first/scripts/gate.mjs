@@ -257,7 +257,8 @@ function main(argv) {
   return opt.exitCode ? (anyWork ? 0 : quietExit) : 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (err) {

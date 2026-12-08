@@ -104,8 +104,7 @@ export function checkJob(job, runs, now) {
   if (job.maxSilentHours != null && (typeof job.maxSilentHours !== "number" || !Number.isFinite(job.maxSilentHours) || job.maxSilentHours < 0)) {
     findings.push("invalid maxSilentHours: must be a finite non-negative number");
   } else {
-    const maxObservedGap = gaps.length ? maxOf(gaps) : 0;
-    const limit = job.maxSilentHours != null ? job.maxSilentHours * HOUR : gaps.length >= 2 ? Math.max(3 * median(gaps), 1.5 * maxObservedGap) : null;
+    const limit = job.maxSilentHours != null ? job.maxSilentHours * HOUR : gaps.length >= 2 ? 3 * median(gaps) : null;
     if (limit != null && now - last > limit) findings.push("silent: last run " + Math.round((now - last) / HOUR) + "h ago, expected within " + Math.round(limit / HOUR * 10) / 10 + "h");
     else if (limit == null && now - last > 24 * HOUR) findings.push("too few runs (" + cadenceStarts.length + ") to judge silence and last run was " + Math.round((now - last) / HOUR) + "h ago; set maxSilentHours");
   }
@@ -215,6 +214,7 @@ function main(argv) {
   return bad ? 1 : 0;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exitCode = 2; }
 }

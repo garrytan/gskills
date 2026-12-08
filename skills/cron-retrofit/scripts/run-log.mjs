@@ -109,7 +109,7 @@ export function createRunLog(name, { dir = logDir(), now = () => new Date(), id 
     warn: level("warn"),
     error: level("error"),
     summary(text) {
-      summary = String(text).replace(/\s+/g, " ").trim();
+      summary = scrubUrls(String(text)).replace(/\s+/g, " ").trim();
       if (summary.length > SUMMARY_MAX) summary = summary.slice(0, SUMMARY_MAX - 1) + "…";
     },
     finish({ ok = counts.error === 0 } = {}) {
@@ -169,4 +169,5 @@ function main(argv) {
   return wrap(name, cmd, { summaryFromOutput, strictLog });
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) process.exitCode = main(process.argv.slice(2));

@@ -97,5 +97,18 @@ describe("run-log", () => {
     let seenStdio;
     wrap("stream-job", ["node", "-v"], { dir: dir2, run: (_c, _a, opts) => { seenStdio = opts.stdio; return { status: 0 }; } });
     expect(seenStdio).toBe("inherit");
+
+    // summary() scrubs credential-bearing URLs before writing to runs.jsonl
+    const slog = createRunLog("scrub-sum", { dir: dir2 });
+    slog.summary("fetched https://" + ["u", "secretpass"].join(":") + "@api.example.com/v1?api_" + "key=tok123");
+    slog.finish({ ok: true });
+    const idxText = readFileSync(join(dir2, "scrub-sum", "runs.jsonl"), "utf8");
+    expect(idxText).not.toContain("secretpass");
+    expect(idxText).not.toContain("tok123");
+
+    // Importing library modules under node -e with a non-existent argv[1] never crashes on realpathSync
+    const impCheck = spawnSync("node", ["-e", "import('./skills/cron-retrofit/scripts/run-log.mjs').then(() => console.log('OK'))", "nonexistent-arg"], { cwd: join(import.meta.dir, "../../.."), encoding: "utf8" });
+    expect(impCheck.status).toBe(0);
+    expect(impCheck.stdout.trim()).toBe("OK");
   });
 });

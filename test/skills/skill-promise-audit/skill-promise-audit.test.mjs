@@ -69,5 +69,26 @@ describe("skill-promise-audit", () => {
     expect(out).toContain("Skills: 3.");
     expect(readFileSync(ledger, "utf8")).toContain("## 2026-01-08");
     expect(JSON.parse(readFileSync(join(root, "a.json"), "utf8")).results.length).toBe(3);
+
+    // Clean tracked file uses Git commit timestamp rather than fresh-checkout filesystem mtime
+    const repo = mkdtempSync(join(tmpdir(), "spa-git-"));
+    mkdirSync(join(repo, "skills", "s1"), { recursive: true });
+    mkdirSync(join(repo, "out"), { recursive: true });
+    writeFileSync(join(repo, "skills", "s1", "SKILL.md"), "---\nname: s1\n---\n# s1\n\nRuns daily and writes `out/report.md`.\n");
+    writeFileSync(join(repo, "out", "report.md"), "old content\n");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repo });
+    execFileSync("git", ["add", "."], { cwd: repo });
+    execFileSync("git", ["commit", "-qm", "old commit"], {
+      cwd: repo,
+      env: { ...process.env, GIT_AUTHOR_DATE: "2025-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2025-01-01T00:00:00Z" },
+    });
+    writeFileSync(join(repo, "jobs.json"), JSON.stringify({ jobs: [{ name: "s1", script: "skills/s1/run.mjs" }] }));
+    const freshOut = execFileSync("node", [AUDIT, "--root", repo, "--jobs", join(repo, "jobs.json"), "--date", "2026-01-08", "--json", join(repo, "g.json")], { encoding: "utf8" });
+    expect(freshOut).toContain("Skills: 1.");
+    const rep = JSON.parse(readFileSync(join(repo, "g.json"), "utf8"));
+    expect(rep.results[0].claims[0].verdict).toBe("unimplemented");
+    expect(rep.results[0].claims[0].evidence).toContain("nothing changed here in 14 days");
   });
 });

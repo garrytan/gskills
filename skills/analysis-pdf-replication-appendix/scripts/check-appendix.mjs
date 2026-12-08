@@ -210,6 +210,7 @@ function main() {
   process.exit(r.complete ? 0 : 3);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   try { main(); } catch (e) { console.error(e.message); process.exit(1); }
 }

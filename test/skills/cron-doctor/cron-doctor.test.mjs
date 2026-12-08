@@ -134,5 +134,18 @@ describe("cron doctor", () => {
     expect(spawnSync("node", [cli, "--jobs", join(tmp, "bad-key.json")], { encoding: "utf8" }).status).toBe(2);
     writeFileSync(join(tmp, "ok.json"), JSON.stringify({ jobs: [{ name: "real-job" }] }));
     expect(spawnSync("node", [cli, "--jobs", join(tmp, "ok.json"), "--name", "typo-job"], { encoding: "utf8" }).status).toBe(2);
+
+    // One 48-hour outage must not inflate an hourly job's 3x-median silence limit
+    const hourlyWithOutage = [
+      { runId: "o0", start: now - 62 * H, end: now - 62 * H, ok: true, summary: "ok" },
+      { runId: "o1", start: now - 14 * H, end: now - 14 * H, ok: true, summary: "ok" },
+      { runId: "o2", start: now - 13 * H, end: now - 13 * H, ok: true, summary: "ok" },
+      { runId: "o3", start: now - 12 * H, end: now - 12 * H, ok: true, summary: "ok" },
+      { runId: "o4", start: now - 11 * H, end: now - 11 * H, ok: true, summary: "ok" },
+      { runId: "o5", start: now - 10 * H, end: now - 10 * H, ok: true, summary: "ok" },
+    ];
+    const silentAfterOutage = checkJob({ name: "hourly-outage" }, hourlyWithOutage, now);
+    expect(silentAfterOutage.status).toBe("attention");
+    expect(silentAfterOutage.findings[0]).toContain("silent");
   });
 });

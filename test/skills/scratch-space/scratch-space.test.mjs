@@ -102,4 +102,24 @@ describe("scratch-space", () => {
     expect(r.removed).toEqual([join(dir, "a.bin"), join(dir, "b.bin")]);
     expect(existsSync(join(dir, "c.bin"))).toBe(true);
   });
+
+  test("rejects blank --days and does not delete fresh files or traverse symlinked directories", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const { symlinkSync } = await import("node:fs");
+    const cli = join(import.meta.dir, "../../../skills/scratch-space/scripts/scratch-space.mjs");
+    const base = mkdtempSync(join(tmpdir(), "scr-blank-"));
+    const dir = join(base, "scratch");
+    ensure(dir);
+    writeFileSync(join(dir, "fresh.txt"), "keep");
+    const bad = spawnSync("node", [cli, "clean", "--days", ""], { env: { ...process.env, GSKILLS_SCRATCH_DIR: dir }, encoding: "utf8" });
+    expect(bad.status).toBe(2);
+    expect(existsSync(join(dir, "fresh.txt"))).toBe(true);
+    const outside = join(base, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "victim.txt"), "precious");
+    old(join(outside, "victim.txt"), 30);
+    symlinkSync(outside, join(dir, "linkdir"));
+    clean(dir, { maxAgeDays: 1, maxGB: 1 });
+    expect(existsSync(join(outside, "victim.txt"))).toBe(true);
+  });
 });

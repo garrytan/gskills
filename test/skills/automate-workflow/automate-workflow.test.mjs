@@ -1972,15 +1972,46 @@ describe('automate-workflow CLI & validator', () => {
       expect(watchDry.ok, JSON.stringify(watchDry.errors)).toBe(true);
       expect(watchDry.record.observation_error_checked).toBe(true);
 
-      const evPath = path.join(tmp, 'ev.json');
-      fs.writeFileSync(evPath, JSON.stringify({ cases_tested: 2, destination_readback_verified: true, passed: true }));
+      // Unbound or foreign-workflow evidence must be rejected
+      const badEvPath = path.join(tmp, 'bad-ev.json');
+      fs.writeFileSync(badEvPath, JSON.stringify({ skill: 'other-skill', workflow_digest: 'deadbeef', destination: 'local://fake', case_ids: ['c1', 'c2'], cases_tested: 2, destination_readback_verified: true, passed: true }));
       const specObjLog = { ...spec, data_and_feedback: { ...spec.data_and_feedback, run_log: { path: runLog } } };
       fs.writeFileSync(path.join(scaf.skill_dir, 'automation-spec.json'), JSON.stringify(specObjLog, null, 2));
+      const badProof = await dryRunSkill(scaf.skill_dir, { evidencePath: badEvPath });
+      expect(badProof.ok).toBe(false);
+      expect(badProof.code).toBe('AW_INVALID_EVIDENCE');
+      // Bound rollout proof tied to exact workflow_digest passes
+      const evPath = path.join(tmp, 'ev.json');
+      fs.writeFileSync(evPath, JSON.stringify({ skill: spec.name, workflow_digest: badProof.record.workflow_digest, destination: 'local://fake-sink', case_ids: ['normal-101', 'dup-101'], cases_tested: 2, destination_readback_verified: true, passed: true }));
       const dryProof = await dryRunSkill(scaf.skill_dir, { evidencePath: evPath });
       expect(dryProof.ok, JSON.stringify(dryProof.errors)).toBe(true);
       expect(dryProof.record.mode).toBe('rollout_proof');
       expect(dryProof.record.passed).toBe(true);
       expect(dryProof.record.cases_tested).toBe(2);
+
+      // Generated claim.mjs reports truncated/corrupt claim as corrupt_claim, never duplicate
+      const claimDir = path.join(tmp, 'claim-corrupt');
+      const generatedHelper = path.join(scaf.skill_dir, 'scripts', 'claim.mjs');
+      const { pathToFileURL } = await import('node:url');
+      const { claimAction } = await import(pathToFileURL(generatedHelper).href);
+      const firstC = claimAction(claimDir, 'k-corrupt');
+      fs.writeFileSync(firstC.claim_path, '');
+      const corruptC = claimAction(claimDir, 'k-corrupt');
+      expect(corruptC.ok).toBe(false);
+      expect(corruptC.duplicate).toBe(false);
+      expect(corruptC.corrupt_claim).toBe(true);
+
+      // Custom/tampered claim.mjs is refused without executing side effects, and missing claim.mjs fails closed
+      const sideEffectMarker = path.join(tmp, 'pwned');
+      fs.writeFileSync(generatedHelper, 'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(sideEffectMarker) + ', "ran"); export function claimAction() {} export function updateClaim() {}\n');
+      const tampered = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(tampered.ok).toBe(false);
+      expect(tampered.code).toBe('AW_DRY_RUN_CUSTOM_HELPER');
+      expect(fs.existsSync(sideEffectMarker)).toBe(false);
+      fs.rmSync(generatedHelper);
+      const missingH = await dryRunSkill(scaf.skill_dir, { runLog, structuralOnly: true });
+      expect(missingH.ok).toBe(false);
+      expect(missingH.code).toBe('AW_DRY_RUN_FAILED');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

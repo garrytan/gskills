@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -290,11 +291,19 @@ async function main() {
   try { o = parseArgs(argv); } catch (e) { console.error(e.message + "\n" + USAGE); process.exit(2); }
   const r = await runTask(o);
   const text = JSON.stringify(r, null, 2) + "\n";
-  if (o.out && r.ok) { mkdirSync(dirname(resolve(o.out)), { recursive: true }); writeFileSync(o.out, text, { mode: 0o600 }); }
+  if (o.out && r.ok) {
+    const outAbs = resolve(o.out);
+    mkdirSync(dirname(outAbs), { recursive: true, mode: 0o700 });
+    const tmpOut = outAbs + "." + process.pid + "." + randomBytes(4).toString("hex") + ".tmp";
+    writeFileSync(tmpOut, text, { flag: "wx", mode: 0o600 });
+    try { chmodSync(tmpOut, 0o600); } catch {}
+    renameSync(tmpOut, outAbs);
+  }
   process.stdout.write(text);
   process.exit(r.ok ? (r.warnings.length ? 3 : 0) : r.needs_yes ? 4 : 1);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
   main().catch((e) => { console.error(e.message); process.exit(1); });
 }
