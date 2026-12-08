@@ -1,7 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildSkillIndex } from '../../lib/core/resolver.js';
 import { loadSkillsFromDirs } from '../../lib/compose-check.mjs';
+import { doctor } from '../../lib/install/receipt.mjs';
+import { resolverRuntime } from '../../lib/install/resolver.mjs';
 import { checkBlockedClosureWarnings, chooseSets, resolveSetClosure } from '../../lib/install/sets.mjs';
 import { fetchRelease, INSTALLER_PARTS } from '../../lib/install/release.mjs';
 import { readMuseInstalled } from '../../lib/install/muse.mjs';
@@ -170,10 +173,18 @@ describe('sets.mjs opt_in_only & transitive composes closure', () => {
     expect(chooseSets(legacySets, null, { profile: 'standalone' })).toEqual({ names: ['default', 'extra'], all: true });
 
     // Upgrade of a prior all_sets: true standalone install keeps new opt_in_only sets unselected,
-    // while retaining any opt_in_only set the user had explicitly chosen.
+    // while preserving all: true so a subsequent upgrade still picks up newly added regular sets.
     const upgradePriorAll = chooseSets(sets, { all_sets: true, sets: ['default', 'standard'] }, { profile: 'standalone' });
     expect(upgradePriorAll.names).toEqual(['default', 'standard']);
-    expect(upgradePriorAll.all).toBe(false);
+    expect(upgradePriorAll.all).toBe(true);
+
+    const secondUpgrade = chooseSets(
+      { ...sets, fresh: { description: 'New regular set.', skills: ['z'] } },
+      { all_sets: upgradePriorAll.all, sets: upgradePriorAll.names },
+      { profile: 'standalone' },
+    );
+    expect(secondUpgrade.names).toEqual(['default', 'standard', 'fresh']);
+    expect(secondUpgrade.names).not.toContain('drafting-reference');
 
     const upgradeKeptOptIn = chooseSets(sets, { all_sets: true, sets: ['default', 'drafting-reference'] }, { profile: 'standalone' });
     expect(upgradeKeptOptIn.names).toEqual(['default', 'standard', 'drafting-reference']);
@@ -480,12 +491,14 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     }
   });
 
-  test('Pass-1 hardening: --explain-target, text group child counts, offline embed isolation, --catalog source binding, leaf-only non-legacy, optional-branch missing, upgrade removal warning, and doctor EACCES resilience', () => {
-    const root = testDir('cli-pass1-hardening');
+  test('Pass-1 & Pass-2 hardening: --explain-target, text group counts, offline embed isolation, verified index.bin catalog inspection, harness defaults, optional deprecated -> optional_omitted, real upgrade removal warning, and doctor catch branch', async () => {
+    const root = testDir('cli-pass12-hardening');
     const env = makeHarnessEnv(root, 'codex');
     const { src } = makeComposableCheckout(root);
     expect(install(src, ['--harness', 'codex', '--set', 'parent-pack', '--yes'], env).status).toBe(0);
     const paths = gskillsPaths(env);
+    const state = readJson(paths.state);
+    const runtime = resolverRuntime(paths, state, env);
 
     // 1. Offline ephemeral --dir build never calls an embedding provider even when config.json configures one + API key is in env.
     const cfgPath = path.join(paths.gskills, 'config.json');
@@ -495,9 +508,12 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     writeJson(cfgPath, cfg);
 
     const privateDir = path.join(root, 'private-skills');
-    fs.mkdirSync(path.join(privateDir, 'priv-base'), { recursive: true });
+    fs.mkdirSync(path.join(privateDir, 'nested', 'priv-base-dir'), { recursive: true });
     fs.mkdirSync(path.join(privateDir, 'priv-parent'), { recursive: true });
-    fs.writeFileSync(path.join(privateDir, 'priv-base', 'SKILL.md'), '---\nname: priv-base\ndescription: Private base rules.\n---\n\n# Priv Base\n');
+    fs.writeFileSync(
+      path.join(privateDir, 'nested', 'priv-base-dir', 'SKILL.md'),
+      '---\nname: priv-base\ndescription: Private base rules in a nested folder with distinct declared name.\n---\n\n# Priv Base\n',
+    );
     fs.writeFileSync(
       path.join(privateDir, 'priv-parent', 'SKILL.md'),
       '---\nname: priv-parent\ndescription: Private parent spec sheet generator.\ntriggers:\n  - build private spec sheet\ncomposes:\n  - skill: priv-base\n    mode: required\n---\n\n# Priv Parent\n',
@@ -523,7 +539,7 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(textPrompt.stdout).toContain('group priv-parent: runnable (required: 1, optional: 0)');
     expect(textPrompt.stdout).toContain('explain priv-parent:');
 
-    // 4. Slug/tree --catalog honors the named catalog and rejects nonexistent catalogs or --catalog + --dir
+    // 4. Slug/tree --catalog reads real index.bin (supporting nested folders & declared names), rejects nonexistent catalogs and --catalog + --dir
     const badCatalog = run(bun(), [CLI, 'skills', 'resolve', 'comp-parent', '--catalog', 'does-not-exist', '--json'], env);
     expect(badCatalog.status).toBe(1);
     expect(jsonError(badCatalog).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
@@ -532,28 +548,57 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(conflictFlags.status).toBe(2);
     expect(jsonError(conflictFlags).code).toBe('GSKILLS_USAGE');
 
-    const customCatDir = path.join(paths.gskills, 'skill-index', 'custom-cat');
-    fs.mkdirSync(customCatDir, { recursive: true });
-    writeJson(path.join(customCatDir, 'receipt.json'), {
-      schema_version: 1,
-      catalog: { name: 'custom-cat', source: { kind: 'dir', dirs: [privateDir] }, composes: 1 },
-      build: { rebuild_argv: ['gskills', 'skills', 'index', 'build', '--catalog', 'custom-cat'] },
-    });
+    await buildSkillIndex({ catalog: 'custom-cat', harness: 'hermes', dirs: [privateDir] }, { runtime, env });
     const catSlug = run(bun(), [CLI, 'skills', 'resolve', 'priv-parent', '--catalog', 'custom-cat', '--json'], env);
     expect(catSlug.status, catSlug.out).toBe(0);
     expect(JSON.parse(catSlug.stdout.trim()).resolved.map((d) => d.slug)).toEqual(['priv-base']);
+
+    // 4b. --catalog defaults to the catalog receipt's harness for per_harness compose limits; explicit --harness overrides it
+    const cfgPerHarness = readJson(cfgPath, {});
+    (((cfgPerHarness.skills ??= {}).resolver ??= {}).per_harness ??= {}).hermes = { compose_max_depth: 0 };
+    writeJson(cfgPath, cfgPerHarness);
+    const catHermesDisabled = run(bun(), [CLI, 'skills', 'resolve', 'priv-parent', '--catalog', 'custom-cat', '--json'], env);
+    expect(catHermesDisabled.status, catHermesDisabled.out).toBe(0);
+    expect(JSON.parse(catHermesDisabled.stdout.trim()).status).toBe('disabled');
+    const catCodexOverride = run(bun(), [CLI, 'skills', 'resolve', 'priv-parent', '--catalog', 'custom-cat', '--harness', 'codex', '--json'], env);
+    expect(catCodexOverride.status, catCodexOverride.out).toBe(0);
+    expect(JSON.parse(catCodexOverride.stdout.trim()).status).toBe('runnable');
+    delete cfgPerHarness.skills.resolver.per_harness;
+    writeJson(cfgPath, cfgPerHarness);
+
+    // 4c. JSON-only catalog uses indexed metadata (preserves dep/aud/mut/prov and never reads arbitrary item.path from cwd)
+    const jsonSnap = path.join(root, 'snap.json');
+    fs.writeFileSync(
+      jsonSnap,
+      JSON.stringify([
+        {
+          id: 'json-dep',
+          name: 'json-dep',
+          description: 'Deprecated JSON dep.',
+          deprecated: true,
+          path: 'nonexistent-relative-path.md',
+        },
+        {
+          id: 'json-parent',
+          name: 'json-parent',
+          description: 'JSON parent with optional deprecated dep.',
+          composes: [{ skill: 'json-dep', mode: 'optional' }],
+        },
+      ]),
+    );
+    await buildSkillIndex({ catalog: 'json-cat', harness: 'codex', fromJson: jsonSnap }, { runtime, env });
+    const jsonCatRes = run(bun(), [CLI, 'skills', 'resolve', 'json-parent', '--catalog', 'json-cat', '--json'], env);
+    expect(jsonCatRes.status, jsonCatRes.out).toBe(0);
+    const jsonCatOut = JSON.parse(jsonCatRes.stdout.trim());
+    // Optional deprecated dep produces status: optional_omitted (not runnable!)
+    expect(jsonCatOut.status).toBe('optional_omitted');
+    expect(jsonCatOut.blocked.some((b) => b.child === 'json-dep' && b.effective_mode === 'optional' && b.code === 'composes/deprecated')).toBe(true);
 
     // 5. Leaf-only catalog (no skills declaring composes) is NOT labeled legacy composes_unsupported_by_index
     const leafDir = path.join(root, 'leaf-only-skills');
     fs.mkdirSync(path.join(leafDir, 'leaf-a'), { recursive: true });
     fs.writeFileSync(path.join(leafDir, 'leaf-a', 'SKILL.md'), '---\nname: leaf-a\ndescription: Leaf skill without composes.\n---\n\n# Leaf A\n');
-    const leafCatDir = path.join(paths.gskills, 'skill-index', 'leaf-cat');
-    fs.mkdirSync(leafCatDir, { recursive: true });
-    writeJson(path.join(leafCatDir, 'receipt.json'), {
-      schema_version: 1,
-      catalog: { name: 'leaf-cat', source: { kind: 'dir', dirs: [leafDir] } },
-      build: { rebuild_argv: ['gskills', 'skills', 'index', 'build', '--catalog', 'leaf-cat'] },
-    });
+    await buildSkillIndex({ catalog: 'leaf-cat', harness: 'codex', dirs: [leafDir] }, { runtime, env });
     const leafRes = run(bun(), [CLI, 'skills', 'resolve', 'leaf-a', '--catalog', 'leaf-cat', '--json'], env);
     expect(leafRes.status, leafRes.out).toBe(0);
     expect(JSON.parse(leafRes.stdout.trim()).legacy_warnings).toEqual([]);
@@ -578,14 +623,21 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(optJson.missing[0].mode).toBe('required');
     expect(optJson.missing[0].effective_mode).toBe('optional');
 
-    // 7. Upgrade removal of an installed required dependency emits GSKILLS_COMPOSE_MISSING (removed_in_upgrade)
-    const remWarnings = checkBlockedClosureWarnings(
-      [{ name: 'priv-parent', dir: path.join(privateDir, 'priv-parent') }],
-      { removed: ['priv-base'], dryRun: false },
-    );
-    expect(remWarnings.some((w) => w.code === 'GSKILLS_COMPOSE_MISSING' && w.reason === 'removed_in_upgrade' && w.child === 'priv-base')).toBe(true);
+    // 7. End-to-end upgrade test: v2 drops comp-base from source catalog while keeping comp-mid -> emits removed_in_upgrade warning
+    const v2 = makeComposableCheckout(root, 'comp-src-v2').src;
+    fs.rmSync(path.join(v2, 'skills', 'comp-base'), { recursive: true, force: true });
+    const v2Sets = readJson(path.join(v2, 'sets.json'));
+    delete v2Sets.sets['base-pack'];
+    writeJson(path.join(v2, 'sets.json'), v2Sets);
+    const v2Modes = readJson(path.join(v2, 'brain-modes.json'));
+    delete v2Modes.skills['comp-base'];
+    writeJson(path.join(v2, 'brain-modes.json'), v2Modes);
+    const upg = install(v2, ['--harness', 'codex', '--yes', '--json'], env);
+    expect(upg.status, upg.out).toBe(0);
+    const upgClosure = parseJsonLines(upg.stdout).find((o) => o.compose_closure)?.compose_closure;
+    expect(upgClosure.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_MISSING' && w.reason === 'removed_in_upgrade' && w.child === 'comp-base')).toBe(true);
 
-    // 8. loadSkillsFromDirs skips unreadable SKILL.md (EACCES) and doctor() never crashes when compose check encounters unreadable config
+    // 8. loadSkillsFromDirs skips unreadable SKILL.md (EACCES) and doctor() catch branch returns GSKILLS_COMPOSE_CHECK_FAILED
     const eaccesDir = path.join(root, 'eacces-skills');
     fs.mkdirSync(path.join(eaccesDir, 'locked-skill'), { recursive: true });
     fs.mkdirSync(path.join(eaccesDir, 'open-skill'), { recursive: true });
@@ -599,13 +651,12 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     } finally {
       fs.chmodSync(lockedMd, 0o644);
     }
-    fs.chmodSync(cfgPath, 0o000);
-    try {
-      const docEacces = run(bun(), [CLI, 'doctor', '--json'], env);
-      expect(docEacces.status, docEacces.out).toBe(0);
-      expect(JSON.parse(docEacces.stdout.trim().split('\n').pop()).doctor.status).toBe('ok');
-    } finally {
-      fs.chmodSync(cfgPath, 0o600);
-    }
+    const docCaught = doctor(paths, env, {
+      checkCompose: () => {
+        throw new Error('simulated compose check throw');
+      },
+    });
+    expect(docCaught.status).toBe('ok');
+    expect(docCaught.compose.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_CHECK_FAILED' && w.message.includes('simulated compose check throw'))).toBe(true);
   });
 });
