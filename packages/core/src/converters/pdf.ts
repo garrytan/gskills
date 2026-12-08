@@ -462,6 +462,17 @@ export async function extractPdfWithOcr(
       );
     }
     chmodSync(rawTxtPath, 0o600);
+    const maxRawTxtBytes = Math.max(limits.maxOutputBytes * 4, 32 * 1024 * 1024);
+    const rawTxtSize = statSync(rawTxtPath).size;
+    if (rawTxtSize > maxRawTxtBytes) {
+      throw new DocumentConversionError(
+        'document_limit_exceeded',
+        `pdftotext output (${rawTxtSize} bytes) exceeds extraction budget (${maxRawTxtBytes} bytes).`,
+        'Split the PDF into smaller volumes or raise maxOutputBytes.',
+        'pdftotext_output_limit',
+        { detail: { raw_bytes: rawTxtSize, max_bytes: maxRawTxtBytes } },
+      );
+    }
     const rawTxt = readFileSync(rawTxtPath, 'utf8');
     const pages = splitFormFeedPages(rawTxt, infoPages);
 
@@ -737,10 +748,19 @@ export async function extractPdfWithOcr(
     let finalMarkdown = markdown;
     let truncated = false;
     let truncatedReason: string | undefined;
+    let finalPageOffsets = pageOffsets;
+    let finalChapters = chapters;
     if (Buffer.byteLength(finalMarkdown, 'utf8') > limits.maxOutputBytes) {
       finalMarkdown = Buffer.from(finalMarkdown, 'utf8').subarray(0, limits.maxOutputBytes).toString('utf8');
       truncated = true;
       truncatedReason = 'max_output_bytes';
+      const maxLen = finalMarkdown.length;
+      finalPageOffsets = pageOffsets
+        .filter((po) => po.startOffset < maxLen)
+        .map((po) => ({ ...po, endOffset: Math.min(po.endOffset, maxLen) }));
+      finalChapters = chapters
+        .filter((ch) => ch.startOffset < maxLen)
+        .map((ch) => ({ ...ch, endOffset: Math.min(ch.endOffset, maxLen) }));
     }
 
     const ocrPages = [...ocrPagesApplied].sort((a, b) => a - b);
@@ -753,8 +773,8 @@ export async function extractPdfWithOcr(
       ...(truncated ? { truncated: true, truncatedReason } : {}),
       pdfPages: pages.length,
       pdfTextLayer: ocrPages.length > 0 ? (ocrPages.length === pages.length ? 'ocr' : 'mixed-ocr') : 'text',
-      chapters,
-      pageOffsets,
+      chapters: finalChapters,
+      pageOffsets: finalPageOffsets,
       ocrApplied: ocrPages.length > 0,
       ocrPages,
       normalizerVersion: NORMALIZER_VERSION,

@@ -563,18 +563,31 @@ export function xhtmlToMarkdown(
 
   const emitTable = () => {
     if (!tableRows.length) return;
-    const cols = Math.max(...tableRows.map((r) => r.length));
-    if (cols === 0) return;
+    const maxCols = 128;
+    const cols = Math.min(maxCols, Math.max(...tableRows.map((r) => r.length)));
+    if (cols === 0) {
+      tableRows = [];
+      return;
+    }
+    const maxTableBytes = Math.min(limits.maxOutputBytes, 2 * 1024 * 1024);
+    let tableBytes = 0;
     const padRow = (r: string[]) => {
-      const padded = [...r];
-      while (padded.length < cols) padded.push('');
-      return '| ' + padded.map((c) => c.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()).join(' | ') + ' |';
+      const cells: string[] = [];
+      for (let i = 0; i < cols; i++) {
+        cells.push((r[i] ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim());
+      }
+      return '| ' + cells.join(' | ') + ' |';
     };
     pushBreak(true);
-    out.push(padRow(tableRows[0]) + '\n');
-    out.push('| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |\n');
+    const header = padRow(tableRows[0]) + '\n';
+    const sep = '| ' + Array.from({ length: cols }, () => '---').join(' | ') + ' |\n';
+    out.push(header, sep);
+    tableBytes += header.length + sep.length;
     for (let r = 1; r < tableRows.length; r++) {
-      out.push(padRow(tableRows[r]) + '\n');
+      const line = padRow(tableRows[r]) + '\n';
+      if (tableBytes + line.length > maxTableBytes) break;
+      out.push(line);
+      tableBytes += line.length;
     }
     out.push('\n');
     tableRows = [];

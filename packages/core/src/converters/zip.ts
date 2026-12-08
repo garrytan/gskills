@@ -452,8 +452,8 @@ export function readZipSelective(input: Buffer | Uint8Array, opts: ZipReadOption
     const lfhFlags = buf.readUInt16LE(lfhOffset + 6);
     const lfhMethod = buf.readUInt16LE(lfhOffset + 8);
     const lfhCrc = buf.readUInt32LE(lfhOffset + 14);
-    const lfhCompSize = buf.readUInt32LE(lfhOffset + 18);
-    const lfhUncompSize = buf.readUInt32LE(lfhOffset + 22);
+    let lfhCompSize = buf.readUInt32LE(lfhOffset + 18);
+    let lfhUncompSize = buf.readUInt32LE(lfhOffset + 22);
     const lfhNameLen = buf.readUInt16LE(lfhOffset + 26);
     const lfhExtraLen = buf.readUInt16LE(lfhOffset + 28);
     const dataStart = lfhOffset + 30 + lfhNameLen + lfhExtraLen;
@@ -477,10 +477,34 @@ export function readZipSelective(input: Buffer | Uint8Array, opts: ZipReadOption
       );
     }
     const hasDataDesc = Boolean(flags & FLAG_DATA_DESC || lfhFlags & FLAG_DATA_DESC);
+    if (!hasDataDesc && (lfhCompSize === 0xffffffff || lfhUncompSize === 0xffffffff)) {
+      const lfhExtraBuf = buf.subarray(lfhOffset + 30 + lfhNameLen, dataStart);
+      const lfhZ64 = parseZip64Extra(lfhExtraBuf, lfhUncompSize === 0xffffffff, lfhCompSize === 0xffffffff, false);
+      if (lfhUncompSize === 0xffffffff) {
+        if (lfhZ64.uncompressedSize === undefined) {
+          throw new DocumentConversionError(
+            'document_limit_exceeded',
+            `Missing ZIP64 local uncompressed size extra field for entry: ${name}`,
+            'Re-pack the archive with valid ZIP64 local headers.',
+            'zip64_invalid',
+          );
+        }
+        lfhUncompSize = lfhZ64.uncompressedSize;
+      }
+      if (lfhCompSize === 0xffffffff) {
+        if (lfhZ64.compressedSize === undefined) {
+          throw new DocumentConversionError(
+            'document_limit_exceeded',
+            `Missing ZIP64 local compressed size extra field for entry: ${name}`,
+            'Re-pack the archive with valid ZIP64 local headers.',
+            'zip64_invalid',
+          );
+        }
+        lfhCompSize = lfhZ64.compressedSize;
+      }
+    }
     if (
       !hasDataDesc &&
-      lfhCompSize !== 0xffffffff &&
-      lfhUncompSize !== 0xffffffff &&
       (lfhCrc !== cdCrc || lfhCompSize !== cdCompSize || lfhUncompSize !== cdUncompSize)
     ) {
       throw new DocumentConversionError(

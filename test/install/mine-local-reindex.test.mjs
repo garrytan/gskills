@@ -365,4 +365,67 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(fs.existsSync(pluginMd)).toBe(true);
     expect(fs.readFileSync(pluginMd, 'utf8')).toContain('Second local revision.');
   });
+
+  test('OpenClaw standalone enforces workspace switch isolation, symlink containment, disable->upgrade->enable ownership, clean uninstall, and skills on clobber guard', () => {
+    const { root: tmp, env, paths } = standaloneMachine('oc-standalone-cluster2-9', { harnesses: {} });
+    const ws1 = path.join(tmp, 'ws1');
+    const ws2 = path.join(tmp, 'ws2');
+    const outside = path.join(tmp, 'outside');
+    fs.mkdirSync(path.join(ws1, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(ws2, 'lib'), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(ws1, 'lib', 'keep.mjs'), 'export const keep = 1;\n');
+    // Pre-existing unmanaged file in ws2 with the same relative path as a managed lib file
+    fs.writeFileSync(path.join(ws2, 'lib', 'skill-cli.mjs'), '// custom unmanaged file in ws2\n');
+
+    // 1. Install into ws1 succeeds
+    const ins1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws1, '--yes'], env);
+    expect(ins1.status, ins1.out).toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
+
+    // 2. Switching to ws2 MUST NOT inherit ws1's ownership list to clobber unmanaged ws2/lib/skill-cli.mjs
+    const insWs2 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws2, '--yes'], env);
+    expect(insWs2.status).not.toBe(0);
+    expect(insWs2.out).toMatch(/Refusing to overwrite unmanaged file/);
+    expect(fs.readFileSync(path.join(ws2, 'lib', 'skill-cli.mjs'), 'utf8')).toBe('// custom unmanaged file in ws2\n');
+
+    // 3. Disable a skill -> reinstall/upgrade -> re-enable preserves OpenClaw workspace ownership
+    const offRes = gskills(['skills', 'off', 'quote-card', '--json'], env);
+    expect(offRes.status, offRes.out).toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card'))).toBe(false);
+
+    const insUpgrade = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws1, '--yes'], env);
+    expect(insUpgrade.status, insUpgrade.out).toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card'))).toBe(false);
+
+    // 4. Cluster 9: creating a new same-named skill directory while disabled prevents skills on from clobbering it
+    const gskillsSkillDir = path.join(paths.skills, 'quote-card');
+    fs.mkdirSync(gskillsSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(gskillsSkillDir, 'SKILL.md'), '---\nname: quote-card\ndescription: brand new user skill\n---\n');
+    const onClobber = gskills(['skills', 'on', 'quote-card', '--json'], env);
+    expect(onClobber.status).not.toBe(0);
+    expect(onClobber.out).toMatch(/GSKILLS_SKILL_EXISTS|already exists/);
+    expect(fs.readFileSync(path.join(gskillsSkillDir, 'SKILL.md'), 'utf8')).toContain('brand new user skill');
+    fs.rmSync(gskillsSkillDir, { recursive: true, force: true });
+
+    // Now re-enable succeeds and restores quote-card back into ws1/skills/quote-card
+    const onRes = gskills(['skills', 'on', 'quote-card', '--json'], env);
+    expect(onRes.status, onRes.out).toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
+
+    // 5. Symlink escape inside OpenClaw workspace is rejected
+    const wsSym = path.join(tmp, 'ws-sym');
+    fs.mkdirSync(wsSym, { recursive: true });
+    fs.symlinkSync(outside, path.join(wsSym, 'lib'));
+    const insSym = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsSym, '--yes'], env);
+    expect(insSym.status).not.toBe(0);
+    expect(insSym.out).toMatch(/symlink/i);
+
+    // 6. Uninstall removes managed workspace files without needing gateway openclaw binary and keeps unmanaged files
+    const unRes = gskills(['uninstall', '--yes'], env);
+    expect(unRes.status, unRes.out).toBe(0);
+    expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card'))).toBe(false);
+    expect(fs.existsSync(path.join(ws1, 'lib', 'skill-cli.mjs'))).toBe(false);
+    expect(fs.readFileSync(path.join(ws1, 'lib', 'keep.mjs'), 'utf8')).toBe('export const keep = 1;\n');
+  });
 });

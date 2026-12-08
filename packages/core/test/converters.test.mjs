@@ -552,3 +552,110 @@ test('DocumentConverterRegistry dispatches by extension/magic and supports prior
   assert.equal(over.converterId, 'override-md');
   assert.equal(over.markdown, 'OVERRIDDEN');
 });
+
+test('ZIP64 LFH 0xFFFFFFFF sentinel resolves via LFH extra field and rejects mismatches; ragged EPUB tables stay bounded', async () => {
+  // Build a valid single-entry ZIP64 archive where BOTH LFH and CD use 0xFFFFFFFF sentinels + 0x0001 extra fields
+  function buildZip64LfhArchive(name, payload, { lfhUncompOverride = null } = {}) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const data = Buffer.from(payload, 'utf8');
+    const crc32 = (() => {
+      let c = 0xffffffff;
+      for (const b of data) {
+        c ^= b;
+        for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    })();
+    const lfhExtra = Buffer.alloc(20);
+    lfhExtra.writeUInt16LE(0x0001, 0);
+    lfhExtra.writeUInt16LE(16, 2);
+    lfhExtra.writeBigUInt64LE(BigInt(lfhUncompOverride ?? data.length), 4);
+    lfhExtra.writeBigUInt64LE(BigInt(data.length), 12);
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(45, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(0, 8);
+    lfh.writeUInt32LE(crc32, 14);
+    lfh.writeUInt32LE(0xffffffff, 18);
+    lfh.writeUInt32LE(0xffffffff, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(lfhExtra.length, 28);
+
+    const cdOffset = lfh.length + nameBuf.length + lfhExtra.length + data.length;
+    const cdExtra = Buffer.alloc(20);
+    cdExtra.writeUInt16LE(0x0001, 0);
+    cdExtra.writeUInt16LE(16, 2);
+    cdExtra.writeBigUInt64LE(BigInt(data.length), 4);
+    cdExtra.writeBigUInt64LE(BigInt(data.length), 12);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(45, 4);
+    cd.writeUInt16LE(45, 6);
+    cd.writeUInt16LE(0, 8);
+    cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(crc32, 16);
+    cd.writeUInt32LE(0xffffffff, 20);
+    cd.writeUInt32LE(0xffffffff, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(cdExtra.length, 30);
+    cd.writeUInt32LE(0, 42);
+
+    const cdSize = cd.length + nameBuf.length + cdExtra.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdSize, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    return Buffer.concat([lfh, nameBuf, lfhExtra, data, cd, nameBuf, cdExtra, eocd]);
+  }
+
+  const goodArchive = buildZip64LfhArchive('hello.txt', 'zip64 lfh ok');
+  const parsed = readZipSelective(goodArchive, () => true);
+  assert.equal(parsed.entries.get('hello.txt').toString('utf8'), 'zip64 lfh ok');
+
+  const mismatchArchive = buildZip64LfhArchive('hello.txt', 'zip64 lfh ok', { lfhUncompOverride: 999 });
+  assert.throws(
+    () => readZipSelective(mismatchArchive, () => true),
+    (err) => err instanceof DocumentConversionError && err.code === 'document_unreadable' && err.reason === 'zip_lfh_mismatch',
+  );
+
+  // Ragged EPUB table with one huge row + many normal rows must stay bounded without OOM
+  const wideRow = '<tr>' + '<td>x</td>'.repeat(200) + '</tr>';
+  const bodyRows = '<tr><td>a</td><td>b</td></tr>'.repeat(400);
+  const raggedEpub = buildSyntheticEpub({
+    title: 'Ragged Table',
+    chapters: [{ id: 'c1', title: 'Table', html: `<html><body><h1>Table</h1><table>${wideRow}${bodyRows}</table></body></html>` }],
+  });
+  const epubConv = new EpubConverter();
+  const res = await epubConv.convert(raggedEpub, { filename: 'ragged.epub' }, { maxOutputBytes: 16 * 1024 });
+  assert.ok(Buffer.byteLength(res.markdown, 'utf8') <= 16 * 1024 + 512);
+
+  // PDF bounded raw.txt read & truncated pageOffsets/chapters clamping
+  const tmpPdf = mkdtempSync(join(tmpdir(), 'gskills-pdf-trunc-'));
+  try {
+    const fakeBin = join(tmpPdf, 'bin');
+    mkdirSync(fakeBin, { recursive: true });
+    writeShim(fakeBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Title: Huge PDF"\necho "Pages: 3"\necho "Encrypted: no"');
+    writeShim(fakeBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\npython3 -c "import sys; open(sys.argv[1], \'w\').write((\'Chapter 1: Big\\n\' + \'Alpha beta gamma \'*300 + \'\\f\')*3)" "$out"');
+    const fakePdfBytes = Buffer.from('%PDF-1.4\n%EOF\n', 'utf8');
+    const env = { ...process.env, PATH: fakeBin + ':' + (process.env.PATH || '') };
+    clearCapabilityProbeCache();
+    const pdfRes = await extractPdfWithOcr(fakePdfBytes, { env, noOcr: true }, { maxOutputBytes: 2048 });
+    assert.equal(pdfRes.truncated, true);
+    assert.ok(Buffer.byteLength(pdfRes.markdown, 'utf8') <= 2048);
+    for (const po of pdfRes.pageOffsets) {
+      assert.ok(po.startOffset >= 0 && po.endOffset <= pdfRes.markdown.length && po.startOffset <= po.endOffset);
+    }
+    for (const ch of pdfRes.chapters) {
+      assert.ok(ch.startOffset >= 0 && ch.endOffset <= pdfRes.markdown.length && ch.startOffset <= ch.endOffset);
+    }
+  } finally {
+    clearCapabilityProbeCache();
+    rmSync(tmpPdf, { recursive: true, force: true });
+  }
+});

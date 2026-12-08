@@ -80,4 +80,39 @@ describe('lib/books/ingest EPUB/Markdown chunking and artifact writing', () => {
     expect(mdRes.manifest.format).toBe('markdown');
     expect(mdRes.manifest.chunks.length).toBeGreaterThanOrEqual(1);
   });
+
+  test('PDF chunk page_range includes active prior page before mid-chunk page marker, and .gskills-books marker applies with --file', async () => {
+    const { resolveBookRoot, isInsideTrackedGitWorktree } = await import('../../../lib/books/paths.mjs');
+    const text = [
+      '<!-- page 1 -->',
+      'Opening page one detailed content with multiple sentences and words. '.repeat(200),
+      '<!-- page 2 -->',
+      'Second page detailed content with additional paragraphs and notes. '.repeat(200),
+      '<!-- page 3 -->',
+      'Third page concluding content with summary takeaways and lessons. '.repeat(200),
+    ].join('\n');
+    const chunks = chunkNormalizedText(text, { minTokens: 400, maxTokens: 800, overlapTokens: 40, isPdf: true });
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    // Chunk 0 starts on page 1; every chunk starting mid-page must include its active starting page
+    expect(chunks[0].page_range[0]).toBe(1);
+    for (let i = 1; i < chunks.length; i++) {
+      expect(chunks[i].page_range[0]).toBeLessThanOrEqual(chunks[i].page_range[1]);
+      expect(chunks[i].page_range[0]).toBeLessThanOrEqual(chunks[i - 1].page_range[1]);
+    }
+
+    // Explicit ./books/.gskills-books marker is honored even when --file is supplied
+    const ws = testDir('books-marker-with-file');
+    const markerBooks = path.join(ws, 'books');
+    fs.mkdirSync(markerBooks, { recursive: true });
+    fs.writeFileSync(path.join(markerBooks, '.gskills-books'), '');
+    const externalBook = path.join(ws, 'other', 'book.md');
+    fs.mkdirSync(path.dirname(externalBook), { recursive: true });
+    fs.writeFileSync(externalBook, '# External');
+    expect(resolveBookRoot({ file: externalBook, cwd: ws, env: {} })).toBe(markerBooks);
+
+    // .git ancestor with unusable PATH (missing git binary) fails closed as tracked git worktree
+    const fakeRepo = path.join(ws, 'fake-repo');
+    fs.mkdirSync(path.join(fakeRepo, '.git'), { recursive: true });
+    expect(isInsideTrackedGitWorktree(fakeRepo, { PATH: '' })).toBe(true);
+  });
 });

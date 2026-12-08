@@ -502,5 +502,63 @@ describe("lib/ooxml-zip.mjs", () => {
     expectZipError(() => readZip(buildZip64Single("a.txt", "hi", { entryUncomp: BigInt(Number.MAX_SAFE_INTEGER) + 10n })), "ZIP_LIMIT_ZIP64");
     // Missing per-entry ZIP64 extra field for 0xffffffff sentinel rejected
     expectZipError(() => readZip(buildZip64Single("a.txt", "hi", { omitEntryExtra: true })), "ZIP_LIMIT_ZIP64");
+
+    // ZIP64 LFH with 0xFFFFFFFF sentinels + matching 0x0001 LFH extra field parses cleanly; mismatched LFH extra fails closed
+    function buildZip64WithLfhSentinel(name, text, { lfhUncompOverride = null } = {}) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const raw = Buffer.from(text, "utf8");
+      let crc = 0xffffffff;
+      for (const b of raw) {
+        crc ^= b;
+        for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+      crc = (crc ^ 0xffffffff) >>> 0;
+
+      const lfhExtra = Buffer.alloc(20);
+      lfhExtra.writeUInt16LE(0x0001, 0);
+      lfhExtra.writeUInt16LE(16, 2);
+      lfhExtra.writeBigUInt64LE(BigInt(lfhUncompOverride ?? raw.length), 4);
+      lfhExtra.writeBigUInt64LE(BigInt(raw.length), 12);
+
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(45, 4);
+      lfh.writeUInt32LE(crc, 14);
+      lfh.writeUInt32LE(0xffffffff, 18);
+      lfh.writeUInt32LE(0xffffffff, 22);
+      lfh.writeUInt16LE(nameBuf.length, 26);
+      lfh.writeUInt16LE(lfhExtra.length, 28);
+
+      const cdOffset = lfh.length + nameBuf.length + lfhExtra.length + raw.length;
+      const cdExtra = Buffer.alloc(20);
+      cdExtra.writeUInt16LE(0x0001, 0);
+      cdExtra.writeUInt16LE(16, 2);
+      cdExtra.writeBigUInt64LE(BigInt(raw.length), 4);
+      cdExtra.writeBigUInt64LE(BigInt(raw.length), 12);
+
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(45, 4);
+      cd.writeUInt16LE(45, 6);
+      cd.writeUInt32LE(crc, 16);
+      cd.writeUInt32LE(0xffffffff, 20);
+      cd.writeUInt32LE(0xffffffff, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt16LE(cdExtra.length, 30);
+      cd.writeUInt32LE(0, 42);
+
+      const cdSize = cd.length + nameBuf.length + cdExtra.length;
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(1, 8);
+      eocd.writeUInt16LE(1, 10);
+      eocd.writeUInt32LE(cdSize, 12);
+      eocd.writeUInt32LE(cdOffset, 16);
+      return Buffer.concat([lfh, nameBuf, lfhExtra, raw, cd, nameBuf, cdExtra, eocd]);
+    }
+
+    const lfhOk = readZip(buildZip64WithLfhSentinel("doc.xml", "<ok/>"));
+    expect(lfhOk.entries.get("doc.xml")?.toString("utf8")).toBe("<ok/>");
+    expectZipError(() => readZip(buildZip64WithLfhSentinel("doc.xml", "<ok/>", { lfhUncompOverride: 123 })), "ZIP_LFH_MISMATCH");
   });
 });

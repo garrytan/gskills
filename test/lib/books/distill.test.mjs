@@ -148,5 +148,44 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     const badRes = await checkDistilledSkill({ skillDir: badDir });
     expect(badRes.ok).toBe(false);
     expect(badRes.errors.some((e) => e.includes('mutating: false'))).toBe(true);
+
+    // exportCandidateBrief fails closed when sourceChunks is empty
+    const emptyEval = exportCandidateBrief({
+      domainSlug: 'reliability-checklist',
+      problemClasses: ['durable writes'],
+      invariants: ['verify checksum before replay'],
+      sourceChunks: [],
+    });
+    expect(emptyEval.ok).toBe(false);
+    expect(emptyEval.hygiene.checks.source_corpus_present.ok).toBe(false);
+
+    // writeDistilledSkillDir sets 0600 on private skills and blocks tracked git worktrees
+    const privDir = path.join(root, 'priv-skill');
+    const srcSha = sha256('priv-src');
+    const normSha = sha256('priv-norm');
+    const privArtifacts = buildDistillArtifacts({
+      slug: 'priv-skill',
+      title: 'Private Skill',
+      description: 'Private distilled skill for testing 0600 permissions.',
+      triggers: ['private check'],
+      digestSlug: 'media/books/inbox/priv',
+      originalSourceSha256: srcSha,
+      normalizedSha256: normSha,
+      atoms: makeActionableAtoms(5).map((a) => ({ ...a, visibility: 'private' })),
+    });
+    expect(privArtifacts.skill_md).toContain('node lib/books/queue.mjs --trace');
+    writeDistilledSkillDir(privDir, privArtifacts);
+    expect(fs.statSync(path.join(privDir, 'SKILL.md')).mode & 0o777).toBe(0o600);
+
+    // checkDistilledSkill rejects manifest vs provenance normalized_sha256 mismatch and missingChunks
+    const mismatchRes = await checkDistilledSkill({
+      skillDir: privDir,
+      sourceChunks: ['unrelated source text'],
+      expectedNormalizedSha256: 'f'.repeat(64),
+      missingChunks: ['chunk-0001 (missing)'],
+    });
+    expect(mismatchRes.ok).toBe(false);
+    expect(mismatchRes.errors.some((e) => e.includes('normalized_sha256 does not match'))).toBe(true);
+    expect(mismatchRes.errors.some((e) => e.includes('missing or unverified manifest chunk'))).toBe(true);
   });
 });

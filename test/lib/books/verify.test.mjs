@@ -246,5 +246,90 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(sharedRes.atoms.length).toBe(1);
     expect(sharedRes.atoms[0].visibility).toBe('shared');
     expect(sharedRes.atoms[0].sensitivity).toBe('shared');
+
+    // restricted strictly outranks shared (cannot downgrade restricted book to shared)
+    const restrictedRes = verifyBookAtoms({
+      manifest,
+      chunksById: chunkTextById,
+      candidates: [{ ...candidate, visibility: 'shared', sensitivity: 'shared' }],
+      visibility: 'restricted',
+      sensitivity: 'restricted',
+    });
+    expect(restrictedRes.atoms[0].visibility).toBe('restricted');
+    expect(restrictedRes.atoms[0].sensitivity).toBe('restricted');
+  });
+
+  test('disambiguates colliding atom slugs and fails closed on put_pages ok:false or read-back content mismatch', async () => {
+    const chunkText = 'First distinct engineering invariant prevents silent drops in batch writes. Second unrelated operational rule checks checksum drift before replay.';
+    const chunkSha = createHash('sha256').update(chunkText, 'utf8').digest('hex');
+    const srcSha = createHash('sha256').update('collision-book', 'utf8').digest('hex');
+    const manifest = {
+      shelf_slug: 'inbox/collision-book',
+      canonical_source_slug: 'media/books/inbox/collision-book',
+      title: 'Collision Book',
+      format: 'markdown',
+      original_source_ref: 'inbox/collision-book.md',
+      original_source_sha256: srcSha,
+      normalizer_version: 'books-norm-v1',
+      chunks: [{ chunk_id: 'c1', sha256: chunkSha, start_offset: 0, end_offset: chunkText.length }],
+    };
+    const res = verifyBookAtoms({
+      manifest,
+      chunksById: new Map([['c1', chunkText]]),
+      candidates: [
+        {
+          title: 'Same Title',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Batch write acknowledgments must verify ok:true explicitly.',
+          lesson: 'Verify batch write status.',
+          concepts: ['batch-writes'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Same Title',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Checksum drift validation protects replay safety across restarts.',
+          lesson: 'Verify checksums before replay.',
+          concepts: ['checksum-drift'],
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(res.atoms.length).toBe(2);
+    expect(res.atoms[0].slug).not.toBe(res.atoms[1].slug);
+
+    const plan = buildGbrainWritePlan({ digestSlug: manifest.canonical_source_slug, digestContent: '# Collision Book\n', atoms: res.atoms });
+    const tmp = testDir('books-write-failclosed');
+    const ledgerPath = path.join(tmp, 'ledger.json');
+
+    // putPages returning { ok: false } must fail closed (not mark confirmed)
+    const badPut = await applyGbrainWritePlan(plan, {
+      ledgerPath,
+      client: {
+        putPages: async () => ({ ok: false, error: 'backend_rejected' }),
+        addLink: async () => ({ ok: true }),
+        getPage: async () => null,
+      },
+    });
+    expect(badPut.ok).toBe(false);
+    expect(badPut.status).toBe('failed');
+
+    // Read-back content SHA mismatch must fail closed
+    const ledgerPath2 = path.join(tmp, 'ledger2.json');
+    const badReadBack = await applyGbrainWritePlan(plan, {
+      ledgerPath: ledgerPath2,
+      verifyReadBack: true,
+      client: {
+        putPages: async ({ pages }) => ({ ok: true, pages_written: pages.length }),
+        addLink: async () => ({ ok: true }),
+        getPage: async ({ slug }) => ({ slug, content: 'TAMPERED CONTENT' }),
+      },
+    });
+    expect(badReadBack.ok).toBe(false);
+    expect(badReadBack.status).toBe('read_back_mismatch');
   });
 });

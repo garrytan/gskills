@@ -165,6 +165,7 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
       env,
       now: () => nowMs + 15_000,
       verifyReceipt: {
+        mode: 'book',
         shelf_slug: 'inbox/alpha-design',
         digest_slug: 'media/books/inbox/alpha-design',
         original_source_sha256: createHash('sha256').update(fs.readFileSync(bookA)).digest('hex'),
@@ -373,5 +374,95 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     ], { env: cliEnv, encoding: 'utf8' });
     expect(verifyCli.status, verifyCli.stderr).toBe(0);
     expect(JSON.parse(verifyCli.stdout.trim()).atoms_verified).toBe(1);
+  });
+
+  test('enforces public-only library.md allowlist, library overwrite guard, slug collision disambiguation, strict markDone/corrupt-lock/runId/trace invariants', async () => {
+    const { booksRoot, env } = makeWorkspace('books-cluster-hardening');
+
+    // 1. Strict === "public" allowlist: restricted/shared/unknown stay out of library.md
+    const entries = [
+      { shelf_slug: 'inbox/pub-book', title: 'Public Book', visibility: 'public', atoms_verified: 5 },
+      { shelf_slug: 'inbox/res-book', title: 'Restricted Book', visibility: 'restricted', atoms_verified: 5 },
+      { shelf_slug: 'inbox/shr-book', title: 'Shared Book', visibility: 'shared', atoms_verified: 5 },
+      { shelf_slug: 'inbox/unk-book', title: 'Unknown Book', visibility: 'team-internal', atoms_verified: 5 },
+    ];
+    const pubMd = renderLibraryMarkdown(entries, { visibility: 'public' });
+    expect(pubMd).toContain('Public Book');
+    expect(pubMd).not.toContain('Restricted Book');
+    expect(pubMd).not.toContain('Shared Book');
+    expect(pubMd).not.toContain('Unknown Book');
+    const privMd = renderLibraryMarkdown(entries, { visibility: 'private' });
+    expect(privMd).toContain('Restricted Book');
+    expect(privMd).toContain('Shared Book');
+    expect(privMd).toContain('Unknown Book');
+    expect(privMd).not.toContain('Public Book');
+
+    // 2. Existing user-authored library.md is never overwritten
+    const sp = storePaths(booksRoot, env);
+    fs.writeFileSync(sp.libraryFile, '# My Personal Reading List\n\nDo not overwrite me.\n');
+    expect(() => syncLibraryFiles(sp, { books: {} }, [], env)).toThrow(BookPipelineError);
+    expect(fs.readFileSync(sp.libraryFile, 'utf8')).toContain('Do not overwrite me.');
+    fs.unlinkSync(sp.libraryFile);
+
+    // 3. Slug collision disambiguation (same basename with different extensions in same shelf)
+    fs.writeFileSync(path.join(booksRoot, 'inbox', 'guide.md'), '# Guide MD\n\nMarkdown version.\n');
+    fs.writeFileSync(path.join(booksRoot, 'inbox', 'guide.txt'), 'Guide TXT\n\nPlaintext version.\n');
+    const scanned = scanBooks(booksRoot);
+    const slugs = scanned.map((b) => b.shelf_slug);
+    expect(new Set(slugs).size).toBe(slugs.length);
+    expect(slugs.some((s) => s === 'inbox/guide-md')).toBe(true);
+    expect(slugs.some((s) => s === 'inbox/guide-txt')).toBe(true);
+
+    // 4. Corrupt lock file fails closed instead of allowing takeover
+    fs.mkdirSync(sp.stateDir, { recursive: true });
+    fs.writeFileSync(sp.lockFile, '{corrupt json');
+    expect(() => claimBook({ root: booksRoot, env })).toThrow(/corrupt JSON/i);
+    fs.unlinkSync(sp.lockFile);
+
+    // 5. Strict markDone rejects non-book mode, missing shelf_slug, NaN, and invalid original_source_sha256
+    const c = claimBook({ root: booksRoot, env });
+    const sha = createHash('sha256').update('ok').digest('hex');
+    expect(() => markDone({ root: booksRoot, leaseId: c.lease.lease_id, env, verifyReceipt: { mode: 'social', shelf_slug: c.lease.slug, original_source_sha256: sha, atoms_verified: 5, rejection_rate: 0 } })).toThrow(BookPipelineError);
+    expect(() => markDone({ root: booksRoot, leaseId: c.lease.lease_id, env, verifyReceipt: { mode: 'book', original_source_sha256: sha, atoms_verified: 5, rejection_rate: 0 } })).toThrow(BookPipelineError);
+    expect(() => markDone({ root: booksRoot, leaseId: c.lease.lease_id, env, verifyReceipt: { mode: 'book', shelf_slug: c.lease.slug, original_source_sha256: 'bad', atoms_verified: 5, rejection_rate: 0 } })).toThrow(BookPipelineError);
+    expect(() => markDone({ root: booksRoot, leaseId: c.lease.lease_id, env, verifyReceipt: { mode: 'book', shelf_slug: c.lease.slug, original_source_sha256: sha, atoms_verified: Number.NaN, rejection_rate: 0 } })).toThrow(BookPipelineError);
+    releaseLease({ root: booksRoot, leaseId: c.lease.lease_id, env });
+
+    // 6. Strict runId validation rejects path traversal / disallowed chars instead of stripping
+    expect(() => preflightApproval({ root: booksRoot, runId: '../escape', originalSourceSha256: sha, maxChunks: 2, env })).toThrow(BookPipelineError);
+    expect(() => preflightApproval({ root: booksRoot, runId: 'a/b', originalSourceSha256: sha, maxChunks: 2, env })).toThrow(BookPipelineError);
+
+    // 7. CLI --preflight --manifest populates real totals & traceAtom rejects missing SHA / traversal / bad offset + CLI --trace works
+    const bookFile = path.join(booksRoot, 'inbox', 'trace-book.md');
+    fs.writeFileSync(bookFile, '# Trace Book\n\nExact source sentence for trace verification.\n');
+    const ing = await ingestBook({ file: bookFile, root: booksRoot, env });
+    const cliEnv = { ...process.env, ...env };
+    const queueScript = path.resolve(import.meta.dir, '../../../lib/books/queue.mjs');
+    const preCli = spawnSync(process.execPath, [
+      queueScript, '--preflight', '--root', booksRoot, '--manifest', ing.manifest_path, '--max-chunks', '4', '--json',
+    ], { env: cliEnv, encoding: 'utf8' });
+    expect(preCli.status, preCli.stderr).toBe(0);
+    const preOut = JSON.parse(preCli.stdout.trim());
+    expect(preOut.manifest_summary.total_tokens).toBe(ing.manifest.total_tokens);
+    expect(preOut.manifest_summary.chunk_count).toBe(ing.manifest.chunk_count);
+
+    // traceAtom fails closed without original_source_sha256 or with traversal shelf_slug or out-of-bounds offset
+    expect(() => traceAtom({ root: booksRoot, env, atom: { original_source_ref: bookFile, shelf_slug: 'inbox/trace-book' } })).toThrow(BookPipelineError);
+    expect(() => traceAtom({ root: booksRoot, env, atom: { original_source_ref: bookFile, original_source_sha256: ing.manifest.original_source_sha256, shelf_slug: '../escape' } })).toThrow(BookPipelineError);
+    expect(() => traceAtom({ root: booksRoot, env, atom: { original_source_ref: bookFile, original_source_sha256: ing.manifest.original_source_sha256, shelf_slug: 'inbox/trace-book', source_offset: [0, 999999] } })).toThrow(BookPipelineError);
+
+    const atomJson = path.join(booksRoot, 'atom.json');
+    fs.writeFileSync(atomJson, JSON.stringify({
+      shelf_slug: 'inbox/trace-book',
+      original_source_ref: bookFile,
+      original_source_sha256: ing.manifest.original_source_sha256,
+      source_offset: [0, 12],
+    }));
+    const traceCli = spawnSync(process.execPath, [queueScript, '--trace', atomJson, '--root', booksRoot, '--json'], { env: cliEnv, encoding: 'utf8' });
+    expect(traceCli.status, traceCli.stderr).toBe(0);
+    const traceOut = JSON.parse(traceCli.stdout.trim());
+    expect(traceOut.verified).toBe(true);
+    expect(traceOut.normalized_verified).toBe(true);
+    expect(traceOut.excerpt).toBe('# Trace Book');
   });
 });
