@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFormat, hasCredential } from "../../../skills/reference-links/scripts/check-format.mjs";
@@ -60,44 +60,48 @@ describe("reference-links file-links", () => {
 
   test("verifies containment on target remote only and refuses dirty worktree files", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rl-git-"));
-    const bareOrigin = join(dir, "origin.git");
-    const bareFork = join(dir, "fork.git");
-    const repo = join(dir, "repo");
-    execFileSync("git", ["init", "--bare", bareOrigin]);
-    execFileSync("git", ["init", "--bare", bareFork]);
-    execFileSync("git", ["init", repo]);
-    execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
-    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.org"]);
-    execFileSync("git", ["-C", repo, "remote", "add", "origin", bareOrigin]);
-    execFileSync("git", ["-C", repo, "remote", "add", "fork", bareFork]);
-    writeFileSync(join(repo, "note.md"), "# Note\n");
-    execFileSync("git", ["-C", repo, "add", "note.md"]);
-    execFileSync("git", ["-C", repo, "commit", "-m", "init"]);
-    // Push ONLY to fork, not origin -> origin check must fail!
-    execFileSync("git", ["-C", repo, "push", "fork", "HEAD:refs/heads/main"]);
-    execFileSync("git", ["-C", repo, "remote", "set-url", "origin", "https://code.example/org/notes.git"]);
-    const unpushedOrigin = await verifiedFileLinks({ repo, files: ["note.md"] });
-    expect(unpushedOrigin.ok).toBe(false);
-    expect(unpushedOrigin.unpushed).toBe(true);
+    try {
+      const bareOrigin = join(dir, "origin.git");
+      const bareFork = join(dir, "fork.git");
+      const repo = join(dir, "repo");
+      execFileSync("git", ["init", "--bare", bareOrigin]);
+      execFileSync("git", ["init", "--bare", bareFork]);
+      execFileSync("git", ["init", repo]);
+      execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+      execFileSync("git", ["-C", repo, "config", "user.email", "test@example.org"]);
+      execFileSync("git", ["-C", repo, "remote", "add", "origin", bareOrigin]);
+      execFileSync("git", ["-C", repo, "remote", "add", "fork", bareFork]);
+      writeFileSync(join(repo, "note.md"), "# Note\n");
+      execFileSync("git", ["-C", repo, "add", "note.md"]);
+      execFileSync("git", ["-C", repo, "commit", "-m", "init"]);
+      // Push ONLY to fork, not origin -> origin check must fail!
+      execFileSync("git", ["-C", repo, "push", "fork", "HEAD:refs/heads/main"]);
+      execFileSync("git", ["-C", repo, "remote", "set-url", "origin", "https://code.example/org/notes.git"]);
+      const unpushedOrigin = await verifiedFileLinks({ repo, files: ["note.md"] });
+      expect(unpushedOrigin.ok).toBe(false);
+      expect(unpushedOrigin.unpushed).toBe(true);
 
-    // Push to real bare origin, then switch origin URL to HTTPS web host and test clean vs dirty
-    execFileSync("git", ["-C", repo, "remote", "set-url", "origin", bareOrigin]);
-    execFileSync("git", ["-C", repo, "push", "origin", "HEAD:refs/heads/main"]);
-    execFileSync("git", ["-C", repo, "remote", "set-url", "origin", "https://user:secret@code.example/org/notes.git"]);
-    const clean = await verifiedFileLinks({ repo, files: ["note.md"] });
-    expect(clean.ok).toBe(true);
-    expect(clean.links[0].url).toMatch(/^https:\/\/code\.example\/org\/notes\/blob\/[0-9a-f]{40}\/note\.md$/);
-    expect(clean.links[0].url).not.toContain("secret");
+      // Push to real bare origin, then switch origin URL to HTTPS web host and test clean vs dirty
+      execFileSync("git", ["-C", repo, "remote", "set-url", "origin", bareOrigin]);
+      execFileSync("git", ["-C", repo, "push", "origin", "HEAD:refs/heads/main"]);
+      execFileSync("git", ["-C", repo, "remote", "set-url", "origin", "https://user:secret@code.example/org/notes.git"]);
+      const clean = await verifiedFileLinks({ repo, files: ["note.md"] });
+      expect(clean.ok).toBe(true);
+      expect(clean.links[0].url).toMatch(/^https:\/\/code\.example\/org\/notes\/blob\/[0-9a-f]{40}\/note\.md$/);
+      expect(clean.links[0].url).not.toContain("secret");
 
-    // Credentialed --web-url must be rejected
-    const badWeb = await verifiedFileLinks({ repo, files: ["note.md"], webUrl: "https://bot:PAT@code.example/org/notes" });
-    expect(badWeb.ok).toBe(false);
+      // Credentialed --web-url must be rejected
+      const badWeb = await verifiedFileLinks({ repo, files: ["note.md"], webUrl: "https://bot:PAT@code.example/org/notes" });
+      expect(badWeb.ok).toBe(false);
 
-    // Dirty worktree file must be refused
-    writeFileSync(join(repo, "note.md"), "# Modified locally\n");
-    const dirty = await verifiedFileLinks({ repo, files: ["note.md"] });
-    expect(dirty.ok).toBe(false);
-    expect(dirty.dirty).toBe(true);
+      // Dirty worktree file must be refused
+      writeFileSync(join(repo, "note.md"), "# Modified locally\n");
+      const dirty = await verifiedFileLinks({ repo, files: ["note.md"] });
+      expect(dirty.ok).toBe(false);
+      expect(dirty.dirty).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("loop-3: checks HTML anchors, ref-style weak labels, code-span creds, hostname-only forge, and --web-url mismatch", async () => {
