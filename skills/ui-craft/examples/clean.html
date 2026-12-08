@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notification settings</title>
+<style>
+  :root {
+    --paper: #faf9f6;
+    --surface: #ffffff;
+    --ink: #1c1b19;
+    --ink-soft: #55524c;
+    --rule: #dedbd3;
+    --accent: #1f4fd8;
+    --accent-ink: #ffffff;
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-12: 3rem;
+    --radius: 0.375rem;
+    --quick: 160ms;
+    --sans: ui-sans-serif, system-ui, "Helvetica Neue", Arial, sans-serif;
+    --serif: ui-serif, "Iowan Old Style", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--sans); font-size: 1rem; line-height: 1.55; color: var(--ink); background: var(--paper); }
+  main { max-width: 40rem; margin: 0 auto; padding: var(--space-12) clamp(1rem, 4vw, 2rem); }
+  .kicker { margin: 0 0 var(--space-2); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+  h1 { margin: 0 0 var(--space-4); font-family: var(--serif); font-size: clamp(2rem, 5vw, 2.75rem); font-weight: 600; line-height: 1.1; letter-spacing: -0.01em; }
+  .lede { margin: 0 0 var(--space-12); max-width: 34rem; color: var(--ink-soft); }
+  fieldset { margin: 0 0 var(--space-6); padding: var(--space-6); border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+  legend { padding: 0 var(--space-2); font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-2) 0; }
+  .row + .row { border-top: 1px solid var(--rule); }
+  select { min-height: 2.75rem; padding: 0 var(--space-4); font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ink-soft); border-radius: var(--radius); }
+  .save { min-height: 2.75rem; padding: 0 var(--space-6); font: inherit; font-weight: 600; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: var(--radius); transition: background-color var(--quick) ease-out; }
+  .save:hover { background: #173fb0; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    .save { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <main>
+    <p class="kicker">Account</p>
+    <h1>Notification settings</h1>
+    <p class="lede">Choose how often each kind of message reaches you. Changes apply from the next message.</p>
+    <form action="/settings" method="post">
+      <fieldset>
+        <legend>Email</legend>
+        <div class="row">
+          <label for="digest">Weekly digest</label>
+          <select id="digest" name="digest"><option>Monday morning</option><option>Friday afternoon</option><option>Off</option></select>
+        </div>
+        <div class="row">
+          <label for="mentions">Mentions</label>
+          <select id="mentions" name="mentions"><option>At once</option><option>Hourly</option><option>Off</option></select>
+        </div>
+      </fieldset>
+      <button class="save" type="submit">Save changes</button>
+    </form>
+  </main>
+</body>
+</html>
