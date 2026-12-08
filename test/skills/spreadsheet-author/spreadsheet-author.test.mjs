@@ -1,0 +1,318 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { checkSkill } from "../../../lib/load-check.mjs";
+import { readZip, writeZip } from "../../../lib/ooxml-zip.mjs";
+import { EXIT_CODES } from "../../../lib/skill-cli.mjs";
+import { loadSkillDir } from "../../../lib/skill-threat-rules.mjs";
+import { main as auditMain } from "../../../skills/spreadsheet-author/scripts/audit-xls.mjs";
+import {
+  CALC_ENGINE,
+  auditWorkbookBuffer,
+  buildWorkbookBuffer,
+  inspectWorkbookBuffer,
+  main as toolMain,
+} from "../../../skills/spreadsheet-author/scripts/xlsx-tool.mjs";
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const SKILL_DIR = join(REPO, "skills", "spreadsheet-author");
+
+async function runCliCapture(fn, argv) {
+  let out = "";
+  let err = "";
+  const code = await fn(argv, {
+    stdout: { write: (s) => { out += String(s); } },
+    stderr: { write: (s) => { err += String(s); } },
+  });
+  return { code, stdout: out, stderr: err };
+}
+
+describe("skills/spreadsheet-author", () => {
+  let root;
+  beforeAll(() => {
+    root = join(tmpdir(), "gskills-spreadsheet-author-test-" + process.pid + "-" + Date.now());
+    mkdirSync(root, { recursive: true });
+  });
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test("shipped skill passes checkSkill, stays <= 80 lines, and has no nested SKILL.md", () => {
+    const md = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
+    expect(md.trimEnd().split("\n").length).toBeLessThanOrEqual(80);
+    const loaded = loadSkillDir(SKILL_DIR, { name: "spreadsheet-author" });
+    const lc = checkSkill(loaded.skill, { bytes: loaded.bytes, lookup: loaded.lookup });
+    expect(lc.verdict).toBe("loads");
+    expect(lc.refusals).toEqual([]);
+    expect(loaded.skill.files.filter((f) => /(?:^|\/)SKILL\.md$/i.test(f.path)).map((f) => f.path)).toEqual(["SKILL.md"]);
+  });
+
+  test("--selftest passes for both xlsx-tool.mjs and audit-xls.mjs", () => {
+    for (const rel of ["skills/spreadsheet-author/scripts/xlsx-tool.mjs", "skills/spreadsheet-author/scripts/audit-xls.mjs"]) {
+      const r = spawnSync(process.execPath, [rel, "--selftest", "--json"], { cwd: REPO, encoding: "utf8" });
+      expect(r.status).toBe(EXIT_CODES.OK);
+      expect(r.stderr).toBe("");
+      const data = JSON.parse(r.stdout);
+      expect(data.ok).toBe(true);
+      expect(data.passed).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  test("builds examples/hello-model.json, evaluates formulas accurately, sets fullCalcOnLoad, and enforces no-clobber", async () => {
+    const specPath = join(SKILL_DIR, "examples", "hello-model.json");
+    const outPath = join(root, "hello.xlsx");
+    const tieoutPath = join(root, "hello-tieouts.json");
+
+    const buildRes = await runCliCapture(toolMain, ["build", specPath, outPath, "--json"]);
+    expect(buildRes.code).toBe(EXIT_CODES.OK);
+    expect(buildRes.stderr).toBe("");
+    const built = JSON.parse(buildRes.stdout);
+    expect(built.calc_engine).toBe(CALC_ENGINE);
+    expect(built.full_calc_on_load).toBe(true);
+    expect(built.formulas_total).toBe(12);
+    expect(built.formulas_evaluated).toBe(12);
+    expect(built.formulas_unverified).toEqual([]);
+
+    // No-clobber check without --force
+    const clobber = await runCliCapture(toolMain, ["build", specPath, outPath, "--json"]);
+    expect(clobber.code).toBe(EXIT_CODES.USAGE);
+    expect(clobber.stdout).toBe("");
+    expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_XLSX_DEST_EXISTS");
+
+    // Inspect values: Y1=120000, Y2=150000, Y3=187500 -> 3Y Rev = 457500, 3Y GP = 329400
+    const insp = inspectWorkbookBuffer(readFileSync(outPath), { includeCells: true });
+    expect(insp.sheets[1].cells.E2.value).toBeCloseTo(457500, 6);
+    expect(insp.sheets[1].cells.E4.value).toBeCloseTo(329400, 6);
+
+    writeFileSync(tieoutPath, JSON.stringify([
+      { id: "rev-3y", cell: "Forecast!E2", expected: 457500 },
+      { id: "gp-3y", cell: "Forecast!E4", expected: 329400 },
+    ]));
+
+    const auditOff = await runCliCapture(auditMain, [outPath, "--tieouts", tieoutPath, "--recalc", "off", "--json"]);
+    expect(auditOff.code).toBe(EXIT_CODES.OK);
+    const auditData = JSON.parse(auditOff.stdout);
+    expect(auditData.structure_status).toBe("pass");
+    expect(auditData.recalc_status).toBe("self_evaluated");
+    expect(auditData.tieout_status).toBe("pass");
+    expect(auditData.findings).toEqual([]);
+  });
+
+  test("conformance tests for in-process formula subset (SUM/AVERAGE/MIN/MAX/COUNT/IF/SUMIF/VLOOKUP/INDEX/MATCH/NPV/PMT)", () => {
+    const spec = {
+      sheets: [
+        {
+          name: "Data",
+          rows: [
+            ["Key", "Cat", "Amt"],
+            ["A", "Core", 100],
+            ["B", "Add", 200],
+            ["C", "Core", 300],
+          ],
+        },
+        {
+          name: "Checks",
+          cells: {
+            A1: { formula: "=SUM(Data!C2:C4)" },
+            A2: { formula: "=AVERAGE(Data!C2:C4)" },
+            A3: { formula: "=MIN(Data!C2:C4)" },
+            A4: { formula: "=MAX(Data!C2:C4)" },
+            A5: { formula: "=COUNT(Data!C2:C4)" },
+            A6: { formula: '=IF(A1>500, "High", "Low")' },
+            A7: { formula: '=SUMIF(Data!B2:B4, "Core", Data!C2:C4)' },
+            A8: { formula: '=COUNTIF(Data!C2:C4, ">=200")' },
+            A9: { formula: '=VLOOKUP("B", Data!A2:C4, 3, FALSE)' },
+            A10: { formula: '=INDEX(Data!C2:C4, MATCH("C", Data!A2:A4, 0))' },
+            A11: { formula: "=ROUND(NPV(0.1, 110, 121), 2)" },
+            A12: { formula: "=ROUND(PMT(0.05, 10, -1000), 2)" },
+            A13: { formula: "=IFERROR(10/0, -1)" },
+          },
+        },
+      ],
+    };
+    const built = buildWorkbookBuffer(spec);
+    const insp = inspectWorkbookBuffer(built.buffer, { includeCells: true });
+    const c = insp.sheets[1].cells;
+    expect(c.A1.value).toBe(600);
+    expect(c.A2.value).toBe(200);
+    expect(c.A3.value).toBe(100);
+    expect(c.A4.value).toBe(300);
+    expect(c.A5.value).toBe(3);
+    expect(c.A6.value).toBe("High");
+    expect(c.A7.value).toBe(400);
+    expect(c.A8.value).toBe(2);
+    expect(c.A9.value).toBe(200);
+    expect(c.A10.value).toBe(300);
+    expect(c.A11.value).toBe(200);
+    expect(c.A12.value).toBeCloseTo(129.5, 2);
+    expect(c.A13.value).toBe(-1);
+  });
+
+  test("stale cached totals are caught and NEVER pass tie-outs", async () => {
+    const built = buildWorkbookBuffer({
+      sheets: [{ name: "S", rows: [["A", "B", "Sum"], [10, 20, "=A2+B2"]] }],
+    });
+    // Tamper with cached <v>30</v> -> <v>999</v> in sheet1.xml
+    const arch = readZip(built.buffer);
+    const tamperedEntries = new Map(arch.entries);
+    const sheetXml = tamperedEntries.get("xl/worksheets/sheet1.xml").toString("utf8").replace("<v>30</v>", "<v>999</v>");
+    tamperedEntries.set("xl/worksheets/sheet1.xml", Buffer.from(sheetXml, "utf8"));
+    const tamperedBuf = writeZip(tamperedEntries);
+
+    const audited = await auditWorkbookBuffer(tamperedBuf, {
+      recalc: "off",
+      tieouts: [{ id: "stale-attempt", cell: "S!C2", expected: 999 }],
+    });
+    expect(audited.structure_status).toBe("fail");
+    expect(audited.tieout_status).toBe("fail");
+    expect(audited.exit_code).toBe(EXIT_CODES.FINDINGS);
+    expect(audited.findings.some((f) => f.rule_id === "xlsx/stale-cache" && f.cell === "C2")).toBe(true);
+  });
+
+  test("transitive unverified dependency refuses tie-outs with exit 4 GSKILLS_XLSX_TIEOUT_UNVERIFIED and --allow-uncached downgrades to exit 3 (never pass)", async () => {
+    // C2 = SUM(B2:B2) is supported, but transitively depends on B2 = XIRR(...) which is unsupported!
+    const built = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Model",
+          rows: [
+            ["A", "Unsupported", "Downstream"],
+            [100, "=XIRR(A2:A2,A2:A2)", "=B2+10"],
+          ],
+        },
+      ],
+    });
+    const strictRes = await auditWorkbookBuffer(built.buffer, {
+      recalc: "off",
+      tieouts: [{ id: "downstream", cell: "Model!C2", expected: 10 }],
+    });
+    expect(strictRes.recalc_status).toBe("unverified");
+    expect(strictRes.tieout_status).toBe("unverified");
+    expect(strictRes.code).toBe("GSKILLS_XLSX_TIEOUT_UNVERIFIED");
+    expect(strictRes.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+    expect(strictRes.ok).toBe(false);
+
+    const softRes = await auditWorkbookBuffer(built.buffer, {
+      recalc: "off",
+      allowUncached: true,
+      tieouts: [{ id: "downstream", cell: "Model!C2", expected: 10 }],
+    });
+    expect(softRes.tieout_status).toBe("unverified");
+    expect(softRes.exit_code).toBe(EXIT_CODES.WARNINGS);
+    expect(softRes.ok).toBe(true);
+  });
+
+  test("refuses macros, external links, forbidden formulas, broken refs, circular refs, and missing host converter on --recalc=required", async () => {
+    // 1. Build rejects forbidden WEBSERVICE / external workbook formulas
+    expect(() => buildWorkbookBuffer({
+      sheets: [{ name: "S", rows: [["=WEBSERVICE(\"https://example.invalid\")"]] }],
+    })).toThrow(/refused/i);
+
+    // 2. Audit refuses macro-enabled workbook (vbaProject.bin) before any host converter runs
+    const clean = buildWorkbookBuffer({ sheets: [{ name: "S", rows: [["Val"], [1]] }] });
+    const arch = readZip(clean.buffer);
+    const macroEntries = new Map(arch.entries);
+    macroEntries.set("xl/vbaProject.bin", Buffer.from("VBA", "utf8"));
+    const macroBuf = writeZip(macroEntries);
+    await expect(auditWorkbookBuffer(macroBuf, { recalc: "required" })).rejects.toMatchObject({
+      code: "GSKILLS_XLSX_MACROS_REFUSED",
+      exitCode: EXIT_CODES.FINDINGS,
+    });
+
+    // 3. Audit refuses external links (xl/externalLinks/externalLink1.xml) before any host converter runs
+    const extEntries = new Map(arch.entries);
+    extEntries.set("xl/externalLinks/externalLink1.xml", Buffer.from("<externalLink/>", "utf8"));
+    const extBuf = writeZip(extEntries);
+    await expect(auditWorkbookBuffer(extBuf, { recalc: "required" })).rejects.toMatchObject({
+      code: "GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED",
+      exitCode: EXIT_CODES.FINDINGS,
+    });
+
+    // 4. --recalc=required exits 4 GSKILLS_XLSX_RECALC_UNAVAILABLE when host binary is absent
+    await expect(auditWorkbookBuffer(clean.buffer, { recalc: "required", binaryOverride: false })).rejects.toMatchObject({
+      code: "GSKILLS_XLSX_RECALC_UNAVAILABLE",
+      exitCode: EXIT_CODES.UNAVAILABLE,
+    });
+
+    // 5. Broken sheet reference & circular ref detected
+    const broken = buildWorkbookBuffer({
+      sheets: [{ name: "S", rows: [["=MissingSheet!A1", "=C1+1", "=B1+1"]] }],
+    });
+    const brokenRes = await auditWorkbookBuffer(broken.buffer, { recalc: "off" });
+    expect(brokenRes.findings.some((f) => f.rule_id === "xlsx/broken-ref")).toBe(true);
+    expect(brokenRes.findings.some((f) => f.rule_id === "xlsx/circular-ref")).toBe(true);
+    expect(brokenRes.exit_code).toBe(EXIT_CODES.FINDINGS);
+  });
+
+  test("schema errors report exact JSON pointers and exit 2 on stderr with empty stdout", async () => {
+    const badSpec = join(root, "bad-spec.json");
+    writeFileSync(badSpec, JSON.stringify({ sheets: [{ name: "Bad/Name", cells: { NOT_A_CELL: 1 } }] }));
+    const r = await runCliCapture(toolMain, ["build", badSpec, join(root, "never.xlsx"), "--json"]);
+    expect(r.code).toBe(EXIT_CODES.USAGE);
+    expect(r.stdout).toBe("");
+    const err = JSON.parse(r.stderr).error;
+    expect(err.code).toBe("GSKILLS_XLSX_SCHEMA_INVALID");
+    expect(err.context.pointer).toBe("/sheets/0/name");
+    expect(err.context.issues.some((i) => i.pointer === "/sheets/0/name")).toBe(true);
+  });
+
+  test("host office converter recalculates unsupported formulas cleanly with isolated profile when soffice is present", async () => {
+    const probe = spawnSync("which", ["soffice"], { encoding: "utf8" });
+    if (probe.status !== 0) return;
+
+    const built = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Stats",
+          rows: [
+            ["A", "B", "C", "MedianVal"],
+            [1, 2, 10, "=MEDIAN(A2:C2)"],
+          ],
+        },
+      ],
+    });
+    // Without host recalc, MEDIAN is unverified -> tie-out MUST NOT pass (exit 4)
+    const offRes = await auditWorkbookBuffer(built.buffer, {
+      recalc: "off",
+      tieouts: [{ id: "med", cell: "Stats!D2", expected: 2 }],
+    });
+    expect(offRes.recalc_status).toBe("unverified");
+    expect(offRes.tieout_status).toBe("unverified");
+    expect(offRes.code).toBe("GSKILLS_XLSX_TIEOUT_UNVERIFIED");
+    expect(offRes.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+
+    // With isolated host recalc (--recalc=required), LibreOffice evaluates MEDIAN(1,2,10)=2 -> tie-out passes!
+    const hostRes = await auditWorkbookBuffer(built.buffer, {
+      recalc: "required",
+      tieouts: [{ id: "med", cell: "Stats!D2", expected: 2 }],
+    });
+    expect(hostRes.recalc_status).toBe("host_recalculated");
+    expect(hostRes.host_recalc.isolated_profile).toBe(true);
+    expect(hostRes.host_recalc.macros_disabled).toBe(true);
+    expect(hostRes.host_recalc.external_links_disabled).toBe(true);
+    expect(hostRes.tieout_status).toBe("pass");
+    expect(hostRes.tieouts[0].actual).toBeCloseTo(2, 6);
+  });
+
+  test("relocated documents-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
+    const installRoot = join(root, "relocated-documents");
+    rmSync(installRoot, { recursive: true, force: true });
+    mkdirSync(join(installRoot, "skills"), { recursive: true });
+    cpSync(join(REPO, "lib"), join(installRoot, "lib"), {
+      recursive: true,
+      filter: (p) => !p.endsWith("/lib/install") && !p.includes("/lib/install/"),
+    });
+    cpSync(SKILL_DIR, join(installRoot, "skills", "spreadsheet-author"), { recursive: true });
+
+    const relScript = join(installRoot, "skills", "spreadsheet-author", "scripts", "audit-xls.mjs");
+    const r = spawnSync("node", [relScript, "--selftest", "--json"], {
+      cwd: installRoot,
+      encoding: "utf8",
+    });
+    expect(r.status).toBe(EXIT_CODES.OK);
+    expect(r.stderr).toBe("");
+    expect(JSON.parse(r.stdout).ok).toBe(true);
+  });
+});
