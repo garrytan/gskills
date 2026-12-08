@@ -297,6 +297,12 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     const q = readSyncState(paths, env).pending_queue.find((x) => x.skill === skillName);
     expect(q.human_only).toBe(true);
     expect(q.approval_stalled).toBe(true);
+    // sync retry clears approval_stalled and restores human_only=false so the skill can be dispatched again!
+    const rUnstall = gskillsJson(['sync', 'retry', skillName], env);
+    expect(rUnstall.status, rUnstall.out).toBe(0);
+    const qAfter = readSyncState(paths, env).pending_queue.find((x) => x.skill === skillName);
+    expect(qAfter.human_only).toBe(false);
+    expect(qAfter.approval_stalled).toBeUndefined();
   });
 
   test('safety_blocked items are never dispatched and daily dispatch attempt cap blocks excess runs', () => {
@@ -411,7 +417,8 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     expect(bw.sandboxed).toBe(true);
     const bwJoined = bw.cmdArgs.join(' ');
     expect(bwJoined).not.toContain('--ro-bind / /');
-    expect(bwJoined).not.toContain('/run');
+    expect(bwJoined).not.toContain('--ro-bind-try /run /run');
+    expect(bwJoined).toContain('--ro-bind-try /run/systemd/resolve /run/systemd/resolve');
     expect(bwJoined).not.toContain('--bind-try ' + fakeClaudeDir);
     expect(bwJoined).toContain('--ro-bind-try ' + fakeClaudeDir);
     expect(bwJoined).toContain('--ro-bind-try ' + symlinkBinDir);
@@ -424,9 +431,9 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
       adapterId: 'claude-code',
     });
     expect(sb.sandboxed).toBe(true);
-    expect(sb.cmdArgs[1]).toContain('.ssh');
-    expect(sb.cmdArgs[1]).toContain('deny file-read*');
-    expect(sb.cmdArgs[1]).not.toContain(fakeClaudeDir);
+    expect(sb.cmdArgs[1]).toContain('(deny file-read* (subpath "' + paths.home + '"))');
+    expect(sb.cmdArgs[1]).toContain('(allow file-read* ');
+    expect(sb.cmdArgs[1]).not.toContain('(allow file-write* (subpath "' + fakeClaudeDir + '")');
     const claudeAdapter = resolveDispatchAdapter({
       requested: 'claude',
       env: { ...env, PATH: symlinkBinDir + ':' + env.PATH },
@@ -434,6 +441,7 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     });
     expect(claudeAdapter.ok).toBe(true);
     expect(claudeAdapter.args).toContain('--disallowedTools');
+    expect(claudeAdapter.args).toContain('--no-session-persistence');
 
     // Dispatch packet contains ONLY screened items with attemptDir Workdir (never preceding withheld/non-merge items)
     // and buildSyncContextPacket prefers per-item sync_id over stale last_sync_id
@@ -481,5 +489,22 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     const rSkipStaged = gskillsJson(['sync', '--dispatch', '--dispatch-cmd', probeStub], env);
     expect(rSkipStaged.body.data.dispatched).toBe(false);
     expect(fs.existsSync(probeFile)).toBe(false);
+  });
+
+  test('scheduled built-in dispatch without OS sandbox fails closed (sandbox_unavailable_fallback) without spawning harness', async () => {
+    const root = testDir('disp-no-sandbox');
+    const { env, paths } = setupClashingSyncHome(root);
+    const marker = path.join(root, 'claude-ran.txt');
+    const fakeBin = path.join(root, 'claude-only-bin');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(path.join(fakeBin, 'claude'), '#!/bin/sh\ntouch ' + JSON.stringify(marker) + '\nexit 0\n', { mode: 0o755 });
+    const noSandboxEnv = { ...env, PATH: fakeBin };
+    const beforeAttempts = readSyncState(paths, env).daily_dispatch?.attempts ?? 0;
+    const res = await runStage2Dispatch(paths, noSandboxEnv, { scheduled: true, adapter: 'claude' });
+    expect(res.ok).toBe(true);
+    expect(res.dispatched).toBe(false);
+    expect(res.status).toBe('sandbox_unavailable_fallback');
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(readSyncState(paths, env).daily_dispatch?.attempts ?? 0).toBe(beforeAttempts);
   });
 });

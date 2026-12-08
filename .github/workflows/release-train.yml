@@ -151,12 +151,37 @@ jobs:
           HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
-          BAD="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate             --jq '.check_runs[] | select(.name != "verify candidate release" and .name != "publish payload-only release" and .name != "publish runtime-changing release (approval gated)") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")) | "\(.name):\(.status):\(.conclusion)"')"
-          if [ -n "$BAD" ]; then
-            echo "::error::Commit $HEAD_SHA has non-green CI check-runs:"
-            echo "$BAD"
-            exit 1
-          fi
+          RUNS_JSON="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate)"
+          node --input-type=module -e '
+            const raw = process.argv[1];
+            const headSha = process.argv[2];
+            const pages = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+            const allRuns = pages.flatMap((p) => Array.isArray(p.check_runs) ? p.check_runs : []);
+            const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
+            const latestByName = new Map();
+            for (const r of allRuns) {
+              if (!r?.name || own.has(r.name)) continue;
+              const prev = latestByName.get(r.name);
+              if (!prev || Number(r.id) > Number(prev.id)) latestByName.set(r.name, r);
+            }
+            const bad = [];
+            for (const [name, r] of latestByName.entries()) {
+              if (r.status !== "completed" || !["success", "neutral", "skipped"].includes(r.conclusion)) {
+                bad.push(name + ":" + r.status + ":" + r.conclusion);
+              }
+            }
+            if (bad.length) {
+              console.error("::error::Commit " + headSha + " has non-green CI check-runs: " + bad.join(", "));
+              process.exit(1);
+            }
+            const required = ["checks", "core", "skill tests"];
+            const missing = required.filter((n) => latestByName.get(n)?.conclusion !== "success");
+            if (missing.length) {
+              console.error("::error::Commit " + headSha + " is missing green required main CI checks: " + missing.join(", "));
+              process.exit(1);
+            }
+            console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required: " + required.join(", ") + ").");
+          ' "$RUNS_JSON" "$HEAD_SHA"
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
@@ -276,16 +301,31 @@ jobs:
           [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_B64"
           if [ "$TAG_EXISTS" != "true" ]; then
             BLOB_SHA="$(git hash-object -w "$MANIFEST")"
             git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+            git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
-            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable
+            CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
+            if [ -n "$CUR_STABLE_REF" ]; then
+              git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
+              if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
+                echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
+                exit 0
+              fi
+              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+              git push "--force-with-lease=refs/tags/stable:$CUR_STABLE_REF" origin refs/tags/stable
+            else
+              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+              git push origin refs/tags/stable
+            fi
           fi
 
   publish-runtime-release:
@@ -331,14 +371,29 @@ jobs:
           [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_B64"
           if [ "$TAG_EXISTS" != "true" ]; then
             BLOB_SHA="$(git hash-object -w "$MANIFEST")"
             git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+            git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
-            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable
+            CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
+            if [ -n "$CUR_STABLE_REF" ]; then
+              git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
+              if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
+                echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
+                exit 0
+              fi
+              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+              git push "--force-with-lease=refs/tags/stable:$CUR_STABLE_REF" origin refs/tags/stable
+            else
+              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+              git push origin refs/tags/stable
+            fi
           fi

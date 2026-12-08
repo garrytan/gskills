@@ -243,7 +243,13 @@ function syncNoticeDetail(home, nowMs = Date.now()) {
     const syncId = typeof staged[0]?.sync_id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(staged[0].sync_id)
       ? staged[0].sync_id
       : syncState.last_sync_id;
-    const cmd = syncId ? syncHomeCommand(home, 'sync apply ' + syncId) : syncHomeCommand(home, 'sync status');
+    const validSk = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s);
+    const firstSkill = validSk(staged[0]?.skill) ? staged[0].skill : null;
+    const cmd = syncId && firstSkill
+      ? syncHomeCommand(home, 'sync apply ' + syncId + ' --skill ' + firstSkill)
+      : syncId
+        ? syncHomeCommand(home, 'sync apply ' + syncId)
+        : syncHomeCommand(home, 'sync status');
     const stagedSig = staged.map((q) => [q.skill ?? '', q.sync_id ?? '', q.staged_at ?? ''].join('|')).sort();
     return {
       status: 'staged',
