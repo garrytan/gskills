@@ -491,7 +491,10 @@ export async function extractPdfWithOcr(
       p.reasons.some((r) => HARD_GARBLE_REASONS.has(r)),
     );
     const needsOcrHard = initialMetrics.document_triggered || hasGarbledPage;
-    const flaggedPages = [...initialMetrics.flagged_pages];
+    const flaggedPages =
+      needsOcrHard && initialMetrics.flagged_pages.length === 0
+        ? pages.map((_, i) => i + 1)
+        : [...initialMetrics.flagged_pages];
 
     if (flaggedPages.length > 0) {
       const maxOcrPages = opts.maxOcrPages ?? 500;

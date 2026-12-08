@@ -454,6 +454,19 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
     assert.equal(idxOk.ocrApplied, true);
     assert.ok(idxOk.markdown.includes('Adams, John, 12'));
 
+    // Fix 3 (single-page low-char hard gate): a single 216-char prose page triggers document_triggered=true with flagged_pages=[]
+    // and MUST still enter the OCR/hard-gate check (failing closed when OCR is disabled) instead of silently passing.
+    const sparseSingleBin = join(dir, 'bin-sparse-single');
+    mkdirSync(sparseSingleBin, { recursive: true });
+    writeShim(sparseSingleBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 1"\necho "Encrypted: no"');
+    const sparse216 = 'Clean readable English sentences forming a short page above one hundred fifty characters yet below the five hundred character document density minimum for reliable book ingestion without OCR recovery support.';
+    writeShim(sparseSingleBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nprintf "%s" "' + sparse216 + '"');
+    clearCapabilityProbeCache();
+    await assert.rejects(
+      () => extractPdfWithOcr(pdfBytes, { env: { ...process.env, PATH: sparseSingleBin + ':/usr/bin:/bin', GSKILLS_OCR_POLICY: 'disabled' } }),
+      (err) => err instanceof DocumentConversionError && err.code === 'document_unreadable' && err.message.includes('total_chars_under_500'),
+    );
+
     // Fix 8f: streaming pdftotext exceeding extraction byte budget is killed mid-stream with document_limit_exceeded
     const bombBin = join(dir, 'bin-bomb');
     mkdirSync(bombBin, { recursive: true });

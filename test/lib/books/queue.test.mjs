@@ -493,23 +493,38 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(approved.status).toBe('approved');
     expect(approved.binding.max_chunks).toBe(4);
 
-    // Fix 8a: withBreakMutex refuses to steal an expired .break mutex held by a LIVE process on this host,
-    // while reclaiming an expired .break mutex held by a dead PID
+    // Fix 8a + Capy PID-reuse cap: withBreakMutex protects a live holder within 5x breakTtlMs grace
+    // (naming breakLockFile in timeout fix), reclaims beyond 5x breakTtlMs even if PID was reused, and reclaims dead PIDs immediately
     const sp = storePaths(preRoot, preEnv);
     fs.mkdirSync(sp.stateDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(sp.breakLockFile, JSON.stringify({
       token: 'live-holder-token',
       pid: process.pid,
-      created_at: new Date(Date.now() - 120_000).toISOString(),
-      expires_at: new Date(Date.now() - 60_000).toISOString(),
+      created_at: new Date(Date.now() - 3_000).toISOString(),
+      expires_at: new Date(Date.now() - 2_000).toISOString(),
     }));
-    expect(() => withBreakMutex(sp, () => 'should-not-run', { breakTtlMs: 1000, waitTimeoutMs: 60 })).toThrow(/Timed out waiting for queue lease mutex/);
-    // Now overwrite with a dead PID -> reclaimed cleanly
+    let timeoutErr = null;
+    try {
+      withBreakMutex(sp, () => 'should-not-run', { breakTtlMs: 1000, waitTimeoutMs: 60 });
+    } catch (e) {
+      timeoutErr = e;
+    }
+    expect(timeoutErr).toBeInstanceOf(BookPipelineError);
+    expect(timeoutErr.fix).toContain(sp.breakLockFile);
+    // Expired past 5x breakTtlMs even with a live PID (e.g. PID reuse after crash/reboot) -> reclaimed cleanly
+    fs.writeFileSync(sp.breakLockFile, JSON.stringify({
+      token: 'reused-pid-token',
+      pid: process.pid,
+      created_at: new Date(Date.now() - 20_000).toISOString(),
+      expires_at: new Date(Date.now() - 10_000).toISOString(),
+    }));
+    expect(withBreakMutex(sp, () => 'reclaimed-past-5x-cap', { breakTtlMs: 1000, waitTimeoutMs: 500 })).toBe('reclaimed-past-5x-cap');
+    // Dead PID past TTL -> reclaimed cleanly inside the 5x grace window too
     fs.writeFileSync(sp.breakLockFile, JSON.stringify({
       token: 'dead-holder-token',
       pid: 999999999,
-      created_at: new Date(Date.now() - 120_000).toISOString(),
-      expires_at: new Date(Date.now() - 60_000).toISOString(),
+      created_at: new Date(Date.now() - 3_000).toISOString(),
+      expires_at: new Date(Date.now() - 2_000).toISOString(),
     }));
     expect(withBreakMutex(sp, () => 'reclaimed-dead', { breakTtlMs: 1000, waitTimeoutMs: 500 })).toBe('reclaimed-dead');
 

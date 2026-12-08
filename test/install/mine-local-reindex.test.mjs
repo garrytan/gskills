@@ -445,12 +445,24 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     fs.rmSync(wsQcPath);
     fs.renameSync(savedWsQc, wsQcPath);
 
-    // 6. Uninstall removes unmodified managed workspace files, keeps locally edited managed files, and keeps unmanaged files
+    // 5d. Reinstall AND uninstall preserve a locally edited owned workspace skill instead of overwriting or deleting it
+    const otherOwnedSkill = fs.readdirSync(path.join(ws1, 'skills')).find((n) => n !== 'quote-card');
+    expect(otherOwnedSkill).toBeTruthy();
+    const editedWsSkill = path.join(ws1, 'skills', otherOwnedSkill, 'SKILL.md');
+    expect(fs.existsSync(editedWsSkill)).toBe(true);
+    fs.appendFileSync(editedWsSkill, '\n<!-- operator workspace edit -->\n');
+    const reInsPreserve = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', ws1, '--yes'], env);
+    expect(reInsPreserve.status, reInsPreserve.out).toBe(0);
+    expect(fs.readFileSync(editedWsSkill, 'utf8')).toContain('<!-- operator workspace edit -->');
+    expect(reInsPreserve.out).toContain('Kept locally modified OpenClaw workspace skill');
+
+    // 6. Uninstall removes unmodified managed workspace skills/files, keeps locally edited managed skill & files, and keeps unmanaged files
     const editedLibPath = path.join(ws1, 'lib', 'books', 'slug.mjs');
     fs.appendFileSync(editedLibPath, '\n// operator customization\n');
     const unRes = gskills(['uninstall', '--yes'], env);
     expect(unRes.status, unRes.out).toBe(0);
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card'))).toBe(false);
+    expect(fs.readFileSync(editedWsSkill, 'utf8')).toContain('<!-- operator workspace edit -->');
     expect(fs.existsSync(path.join(ws1, 'lib', 'skill-cli.mjs'))).toBe(false);
     expect(fs.readFileSync(editedLibPath, 'utf8')).toContain('// operator customization');
     expect(fs.readFileSync(path.join(ws1, 'lib', 'keep.mjs'), 'utf8')).toBe('export const keep = 1;\n');
