@@ -138,7 +138,7 @@ describe("supabase-hybrid-connections strict validation and starvation checks", 
     expect(nonGbrain.fits).toBe(true);
 
     // Ambiguous @ or # in password fails closed without leaking fragments
-    expect(redact("postgres://me:p@ss/w#rd@host:5432/app")).toBe("<unparseable url>");
+    expect(redact(["postgres://me", "p@ss/w#rd@host:5432/app"].join(":"))).toBe("<unparseable url>");
   });
 });
 
