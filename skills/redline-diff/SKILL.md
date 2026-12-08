@@ -6,15 +6,13 @@ description: |
   contract, a plan, a policy, a README): a side-by-side redline, paragraph by
   paragraph with word-level highlights, every paragraph shown exactly once
   and in order, as an offline HTML page and a printable landscape PDF, plus
-  a summary of the changes that matter. For prose documents only—not for
-  source-code git diffs, pull-request review (code-pr), or UI screenshot
-  overlays (pixel-match).
+  a summary of the changes that matter.
 triggers:
   - "redline these drafts"
   - "side-by-side redline of a revised document"
   - "compare this draft to the last version"
   - "diff the earlier and revised draft"
-  - "what changed in this draft revision"
+  - "what changed in this revision"
   - "printable redline of my edits"
 tools:
   - exec
@@ -27,15 +25,6 @@ env:
 ---
 
 # Document diff: side by side, paragraph by paragraph
-
-**Prerequisites:** Works standalone on local files (`brain_mode: optional`;
-uses `gbrain search` in step 1 when a brain is linked to locate prior versions). `scripts/diff.mjs`
-runs locally with Node.js 20.11+ for HTML output (no browser needed); `--pdf` /
-`--pdf-only` lazily imports `lib/browser.mjs` (full gskills checkout/symlinked
-install + local Chrome/Chromium/Edge via `GSKILLS_BROWSER`). Optional: `pandoc`
-and `pdftotext` for converting `.docx`/`.pdf` inputs. **Exit codes:** `0`
-complete, `1` PDF failed (`diff.html` + `manifest.json` remain valid with
-`pdf_error` recorded), `2` usage/existing-folder refusal.
 
 Code review has good diffs; prose review usually gets "track changes" or
 two windows. This skill gives a document the code-review treatment: the
@@ -58,36 +47,31 @@ it before running anything:
 
 ## 2. Build the diff
 
-Inputs must be Markdown or plain text (if a draft is `.docx` or `.pdf`,
-convert it first with `pandoc file.docx -t gfm -o file.md` or
-`pdftotext file.pdf file.txt`). Resolve the helper from this skill's installed
-directory:
+Save both versions as Markdown or plain text, then:
 
 ```bash
-D="<this-skill-dir>/scripts/diff.mjs"
-node "$D" --old v1.md --new v2.md --out diff-v1-v2 \
+node skills/redline-diff/scripts/diff.mjs --old v1.md --new v2.md --out diff-v1-v2 \
   --old-label "Sent to the board, 3 March" --new-label "Current draft" --pdf
-# In root Linux containers, add --no-sandbox.
 ```
 
 The script:
 
-- drops a YAML frontmatter block (requiring a full closing `---` line), splits
-  each version into paragraphs, headings, individual list items, table rows,
-  and whole code blocks so long lists/tables stay word-diffed
-- matches identical blocks first, then pairs each edited block with the most
-  similar one on the other side, in order; anything left is shown as added or
-  deleted with an empty cell opposite, never forced into a wrong match
-- highlights changed words inside each edited block
-- checks that every block of both versions appears exactly once, and stops if not
-- creates `--out` owner-only (`0700`) and writes `diff.html` (self-contained),
-  `manifest.json` (`0600`), and with `--pdf`, `diff.pdf` printed landscape on
-  A3 through Chrome, Chromium or Edge (`GSKILLS_BROWSER` if not on PATH)
+- drops a YAML frontmatter block (and nothing else), splits each version
+  into paragraphs, headings and whole code blocks
+- matches identical paragraphs first, then pairs each edited paragraph with
+  the most similar one on the other side, in order; anything left is shown
+  as added or deleted with an empty cell opposite, never forced into a
+  wrong match
+- highlights changed words inside each edited paragraph
+- checks that every paragraph of both versions appears exactly once, and
+  stops if not
+- writes `diff.html` (self-contained, with a "show changes only" switch),
+  `manifest.json` (paragraph counts and totals) and, with `--pdf`,
+  `diff.pdf` printed landscape on A3 through the user's Chrome, Chromium
+  or Edge (`GSKILLS_BROWSER` if it isn't on the path)
 
-It refuses a non-empty `--out` folder so earlier diffs are kept. If `--pdf`
-fails (missing browser or container sandbox), `diff.html` and `manifest.json`
-are still valid and `pdf_error` records the cause; fix the browser (or pass
-`--no-sandbox`) and retry with `node "$D" --out diff-v1-v2 --pdf-only`.
+It refuses an output folder that already has files, so earlier diffs are
+kept.
 
 ## 3. Read it and summarise
 
@@ -97,18 +81,19 @@ list of every edit:
 
 - the three most important substantive changes, each with a quote from both
   sides
-- what was cut entirely and what is new (note: order-preserving alignment shows a moved paragraph as deleted on the left and added on the right—check before calling it cut)
+- what was cut entirely and what is new
 - the totals from the manifest (changed, added, deleted, unchanged)
 
-If `declarative-document-voice` is installed and the summary becomes its own
-document, follow it.
+Follow declarative-document-voice if the summary becomes its own document.
 
 ## 4. Deliver
 
 Hand over the PDF for reading on any device and the HTML for working
 through on a computer. Both stay on the user's machine; sharing them is the
-user's call. If they want a link instead of an attachment and `brain-storage`
-is installed, offer to upload the PDF only after they say yes. Don't publish the HTML page on
+user's call. If they want a link instead of an attachment, offer to upload
+the PDF with brain-storage once they say yes. Don't publish the HTML page on
 a public host: it holds the full text of both versions. `manifest.json`
 records the paths of the two input files, so keep it with the user and
 don't share it.
+
+See [hardening.md](hardening.md).

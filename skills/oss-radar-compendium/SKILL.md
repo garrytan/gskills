@@ -9,15 +9,13 @@ description: |
   commit-pinned GitHub API reads, never cloning or running it; grades eval
   rigor in four tiers; maps exact SPDX licences to a reuse policy; checks
   every verdict and commit link against mechanical facts; caps steal-now
-  picks at three per target per week; writes reports locally. Not for
-  stewarding your own open-source repository or triaging outside PRs
-  (asi-open-source), or general non-repo research compendiums
-  (research-compendium).
+  picks at three per target per week; writes reports locally.
 triggers:
   - "oss radar"
   - "open source radar"
-  - "audit an outside github repo for reusable ideas"
+  - "audit github repo"
   - "audit trending github repos"
+  - "github repo audit"
   - "weekly oss audit"
   - "scan github for reusable ideas"
 tools:
@@ -76,39 +74,27 @@ Use when the user names a repository ("audit example-org/example-repo
 against my repo"). Needs `gh auth login --hostname github.com` (or `GH_TOKEN`
 from a secret store).
 
-1. `node "$R" inspect <owner/repo> --out work/facts/<owner>__<repo>.json --inventory-out work/inv/<owner>__<repo>.json`.
+1. `node "$R" inspect <owner/repo> --out work/facts/<owner>__<repo>.json`.
    A failed read (401, 403, 404, 429, timeout, private) still writes
    attempt-scoped facts; report that repository `Unaudited`, never `Skip`.
-2. Always pick a `--target <slug>` (required by `render` and `deliver`). If
-   auditing against a local repository, also run:
-   `node "$R" baseline --repo <path> --target <slug> --out work/baseline.json`.
-3. Check `blobs_skipped_license` in `facts.json`: if `true`, stop source
-   inspection and audit from metadata only. Otherwise read ONLY the captured
-   blobs in `work/inv/<owner>__<repo>.json`, compare with the target, and
-   write `work/worker.json` (schema in the audit reference).
-4. `node "$R" validate-worker --input work/worker.json --facts work/facts/<owner>__<repo>.json [--baseline work/baseline.json]`;
-   fix every violation. Wrap it as `[worker]` in `work/workers.json` (or pass
-   `work/worker.json` directly under `--mode single-repo`).
-5. Render, preview with `--dry-run`, then deliver once approved:
-   ```bash
-   node "$R" render --mode single-repo --workers work/workers.json --target <slug> --date <YYYY-MM-DD> --out work/report.md
-   node "$R" deliver --mode single-repo --report work/report.md --workers work/workers.json \
-     --facts-dir work/facts --target <slug> --date <YYYY-MM-DD> --state-dir work/state --out-dir work/out --dry-run
-   # After verifying the dry-run output and user confirmation, rerun without --dry-run
-   ```
+2. If a target is named: `node "$R" baseline --repo <path> --target <slug> --out work/baseline.json`.
+3. Read the files facts.json lists, compare with the target, and write one
+   worker JSON (schema in the audit reference).
+4. `node "$R" validate-worker --input work/worker.json --facts <facts> [--baseline work/baseline.json]`; fix every violation.
+5. `node "$R" render --mode single-repo --workers work/workers.json --target <slug> --date <YYYY-MM-DD> --out work/report.md`,
+   then `deliver --mode single-repo ... --dry-run`, then the same without `--dry-run`.
 
 ## Mode 2: weekly radar for a target
 
-1. Create `work/` owner-only (`(umask 077; mkdir -p work)`) and acquire the lock:
-   `node "$R" lock acquire --state-dir <state> --target <slug> --token-out work/lock.token` (the token never goes on a command line).
-2. `node "$R" baseline --repo <path> --target <slug> --check-remote --out work/baseline.json` (read-only `git ls-remote`, never `fetch`).
-3. `node "$R" discover --out work/candidates.json` (Lane A trending plus budgeted Lane B), then
-   `node "$R" delta --target <slug> --candidates work/candidates.json --baseline work/baseline.json --state-dir <state> --out work/plan.json`.
+1. `node "$R" lock acquire --state-dir <state> --target <slug> --token-out work/lock.token` (the token never goes on a command line).
+2. `baseline --check-remote` (read-only `git ls-remote`, never `fetch`).
+3. `discover --out work/candidates.json` (Lane A trending plus budgeted Lane B), then
+   `delta --target <slug> --candidates work/candidates.json --baseline work/baseline.json --state-dir <state> --out work/plan.json`.
 4. Audit each queued repository (inspect, read, worker JSON) in parallel
-   subagents of 6-10 repositories each, or one by one; renew the lease on long runs:
-   `node "$R" lock renew --state-dir <state> --target <slug> --token-file work/lock.token`.
-5. `node "$R" render --queue work/plan.json ...`, `validate-report`, `deliver --token-file work/lock.token --dry-run`, then live `deliver` only after explicit user confirmation (or under an approved scheduled weekly policy).
-6. Always release in an `EXIT` trap: `node "$R" lock release --state-dir <state> --target <slug> --token-file work/lock.token`.
+   subagents of 6-10 repositories each, or one by one; renew the lease
+   (`lock renew --token-file work/lock.token`) on long runs.
+5. `render --queue work/plan.json`, `validate-report`, `deliver --token-file work/lock.token --dry-run`, then live `deliver`.
+6. Always `lock release --token-file work/lock.token`, even after a failure.
 
 ## Rules the helper enforces
 
@@ -151,3 +137,8 @@ are done; a hand-edited report is never overwritten without `--revision` or
 - It never stores a personal path in a report; `repo_path` stays in local state.
 - It does not schedule itself: hand the weekly command to `cronify` or
   `cron-script-first` (recipe in the discovery reference).
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (Node.js 20.11+ or Bun 1.4+, optional `GH_TOKEN`/`GITHUB_TOKEN` for higher GitHub API limits). Use for scouting public GitHub repos for clean-room reusable ideas; not for stewarding your own repo or triaging external PRs (`asi-open-source`) or general web research compendiums (`research-compendium`).
+- **Clean-room & CLI hardening:** `node <this skill's folder>/scripts/radar.mjs` reads external code strictly as commit-pinned text (never cloning or executing outside repos), keeps `HELP` flags aligned with all supported CLI options (including `--inventory-out`), enforces `umask 077` on local report output, and caps steal-now picks at three per target per week.
+- **Honest licence & eval grading:** Verify exact SPDX licences against your reuse policy, distinguish real held-out evals from marketing benchmarks, and pin every claim to an immutable commit SHA.

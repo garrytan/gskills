@@ -7,13 +7,13 @@ description: |
   reports the few changes worth making with their risk, and waits for a yes.
   Before removing anything that looks dead or odd, finds out why it's there.
   Behaviour stays the same, tests run before and after, one change per
-  commit. Not for bug fixes, behaviour changes, or formatting/lint-only passes.
+  commit.
 triggers:
   - "refactor this"
   - "clean up this codebase"
   - "find duplicate code"
   - "what needs refactoring"
-  - "code maintainability health check"
+  - "code health check"
   - "dry up the code"
 tools:
   - exec
@@ -26,24 +26,18 @@ env: []
 
 # Refactor: report first, change only what's approved
 
-**Prerequisites:** Standalone (no GBrain required; Node.js 20.11+ and `git`).
-
 A refactor changes how code is organised, never what it does. The owner
 decides what changes; your job is to find the candidates, explain them
 honestly and carry out the approved ones safely.
 
 ## 1. Scan
 
-Resolve the helper from this skill's installed directory:
-
 ```bash
-node "<this-skill-dir>/scripts/scan.mjs" path/to/project --top 10
+node skills/refactor/scripts/scan.mjs path/to/project --top 10
 ```
 
-By default it scans git-tracked code files only (skipping symlinks,
-`node_modules`, build output, and vendored folders; pass `--include-untracked`
-to include non-ignored untracked files; outside a git repo it falls back to a
-symlink-safe walk) and reports `enumeration_mode` plus:
+It reads the project's code files (the ones git tracks, skipping
+`node_modules`, build output and vendored folders) and reports, as JSON:
 
 - **largest_files**: files by line count. Big files often hold several jobs.
 - **longest_functions**: for JavaScript, TypeScript, Python, Go, Rust and
@@ -92,23 +86,18 @@ this" is a request to look, not approval for every change you find.
 
 ## 4. Make the approved changes
 
-Before editing, check `git status`. If there are uncommitted changes, stop and
-ask. Otherwise create a dedicated topic branch—never commit straight to the
-default branch, and never push or open a PR unless explicitly asked. For each
-approved item, one at a time:
+For each approved item, one at a time:
 
-1. Run the tests that cover the code. If existing tests already fail before you
-   start, report that and stop rather than refactoring on red tests. If no
-   tests cover the code, write a test that pins the current behaviour first and
-   commit it on its own.
+1. Run the tests that cover the code. If none do, write a test that pins the
+   current behaviour first, and commit it on its own.
 2. Make the one change. Behaviour must stay exactly the same: same outputs,
    same errors, same side effects. A bug you notice goes in the report as a
    separate item; don't fix it inside a refactor.
 3. Update every caller and every doc that names what moved.
-4. Run the same tests again. They must pass without being edited. If they fail,
-   undo the change (`git restore --staged --worktree .`), report what broke,
-   and move to the next approved item.
+4. Run the same tests again. They must pass without being edited.
 5. Commit that one change, with a message saying what moved and why.
 
 Finish with a short summary: what changed, lines removed, functions merged,
 tests run, and anything you left alone and why.
+
+See [hardening.md](hardening.md).

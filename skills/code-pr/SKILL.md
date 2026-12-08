@@ -7,16 +7,15 @@ description: |
   written spec first), runs the checks before anything is pushed, names the
   one fact that makes the change safe and how far it was proven, and checks
   every outgoing commit for logins in URLs, with a secret scanner such as
-  gitleaks for keys and tokens. Not for triaging or rebuilding outside pull
-  requests (asi-open-source), setting up worktrees (repo-dev), or planning
-  structural refactors (refactor).
+  gitleaks for keys and tokens.
+  Works with any coding agent and any git host.
 triggers:
   - "open a pull request"
   - "make a PR"
   - "file a PR"
-  - "PR this bug fix"
+  - "PR this fix"
   - "submit a code change"
-  - "write up this change as a PR"
+  - "write up this change for review"
 tools:
   - exec
   - read
@@ -40,16 +39,9 @@ credentials:
 
 # Pull requests that are easy to say yes to
 
-**Prerequisites:** Standalone (no GBrain required; works across any Agent Skills
-harness). Requires `git` and Node.js 20.11+ for `prepush.mjs`, plus your git
-host's CLI (`gh`, `glab`) or a push-URL fallback when opening a PR. Optional:
-`gitleaks` (8.19+ for `gitleaks git`, or `gitleaks detect --log-opts` on older
-v8 releases) or the repository's own secret scanner.
-
 If your setup already has a shipping workflow (a `/ship` or `/review` command,
 a repository's own contributing guide), follow it; this skill fills the gaps
-and never overrides a repository's own rules. Always work on a topic branch—
-never push directly to the default branch.
+and never overrides a repository's own rules.
 
 ## 1. Small fix or larger change?
 
@@ -57,7 +49,7 @@ Decide before writing anything.
 
 - **Small fix**: about 50 changed lines or fewer, in at most three files, with
   an obvious cause. A missing guard, a wrong filter, a typo, a threshold.
-  Write the code, add a test unless the change is trivial, and prepare the PR.
+  Write the code, add a test unless the change is trivial, and open the PR.
 - **Larger change**: more than that, or a new feature, a redesign, or a fix
   whose approach isn't obvious. Write the spec below first. Put it in the PR
   (for example `docs/issues/<short-name>.md`) or in the PR body, and either
@@ -79,31 +71,52 @@ asking a question:
 5. **Proposed fix**: which files change and what the new behaviour is; the
    direction, not the code.
 6. **Tests**: tests that fail now and pass after, with concrete inputs and
-   assertions.
-7. **Files**: every file to change and every file to leave alone.
-8. **Out of scope**: what this change deliberately does not touch.
+   expected outputs, plus the edge cases.
+7. **How to reproduce**: commands, step by step.
 
-## 2. Run the checks yourself
+## 2. Make the change well
 
-Run the repository's tests, linter and type-check on the branch you are about
-to push. Don't open a PR expecting CI to tell you if it builds. If a test
-can't run on this machine (a missing database, a private service), say so in
-the PR rather than leaving it silent.
+- **Change the source, not the built output.** Never hand-edit `dist/`,
+  minified files or generated code; change what generates them and rebuild.
+- **Fix every call site.** When you change how something is called, search
+  for every caller and update them in the same PR.
+- **Commit only your change.** Stage files by name, not everything in the
+  folder, and keep unrelated edits out.
+- **Use the user's own git sign-in.** Never put a token in a remote address
+  or a command line; if a push is refused for access, say so and stop.
 
-## 3. Name the safety line and how far it was proven
+## 3. Check before anything is pushed
 
-One short line in the PR answers two questions: *why won't this break
-anything?* and *how do we know?*
+Nothing is pushed or marked ready until these pass on the branch:
 
-- **The safety line**: what keeps the change contained. "Behind a flag that's
-  off by default." "Only runs on rows written after the deploy." "Adds a
-  column with a default, no existing queries change."
-- **How far it was proven** — report two independent facts:
-  1. **Highest execution environment tested** (1: builds & type-checks; 2: unit
-     tests pass; 3: runs end-to-end against real/local dependencies; 4: ran on
-     staging or a copy of real data).
-  2. **Rollback verification**: whether turning the change off or rolling back
-     was verified without data loss (separate from whether the enabled path ran).
+1. **Build and typecheck** clean, with the repository's own commands.
+2. **Tests**: the new test and the existing tests for every file you touched.
+   New behaviour ships with a test.
+3. **Read your own diff** against the base branch, looking hardest at: data
+   writes and migrations; two things running at once; text from a model or a
+   web page treated as trusted; strings passed to a shell; and every place
+   that reads a value you added or renamed, including code outside the diff.
+4. **A second opinion** when one is available: another model or reviewer
+   reading the same diff. It adds to your own read; it never replaces it.
+
+Fix what's mechanical before pushing. Anything that needs a decision goes to
+the owner in the PR body.
+
+### Name the fact that makes it safe
+
+Every change has one fact that, if true, makes most of the scary cases
+impossible ("this only deletes cache entries that have already expired").
+Name it, and say how far down this ladder you proved it:
+
+1. **Asserted**: you said so. Worth nothing alone.
+2. **Pointed at**: a real file and line, or the library's own source.
+3. **Traced**: you walked the failure case step by step and it can't happen.
+4. **Executed**: a test or script runs the real code and fails loudly if the
+   fact is wrong.
+5. **Seen live**: observed in the running app or service.
+
+Below level 4 it's `unproven`; don't round up. Write it in the PR body as
+`Safety: <fact> (level N: <evidence>)`.
 
 Also say whether the fix is **symptomatic** (it treats the effect, such as a
 longer timeout) or **fundamental** (it removes the cause). A symptomatic fix
@@ -115,67 +128,55 @@ skills in [Parcha-ai/parcha-skills](https://github.com/Parcha-ai/parcha-skills)
 
 ## 4. Scan before you push
 
-Run `git fetch` first and substitute the PR's actual base branch (for example
-`origin/main` or `origin/master`). Run a dedicated secret scanner over the
-commits you are about to push, not just the final diff: a key added in one
-commit and deleted in the next is still pushed.
-[gitleaks](https://github.com/gitleaks/gitleaks) is one:
+Run a dedicated secret scanner over the commits you are about to push, not
+just the final diff: a key added in one commit and deleted in the next is
+still pushed. [gitleaks](https://github.com/gitleaks/gitleaks) is one:
 
 ```bash
-git fetch origin
-gitleaks git --log-opts="<base>..HEAD"
+gitleaks git --log-opts="origin/main..HEAD"
 ```
 
-If the repository has its own scanner or hook, use that. If none is installed,
-read every added line yourself for keys, tokens and passwords, and say in the
-PR that no scanner ran.
+If the repository has its own scanner or hook, use that. If none is
+installed, read every added line yourself for keys, tokens and passwords,
+and say in the PR that no scanner ran.
 
-Then run the bundled pre-push checker from the target repository root,
-resolving it relative to this skill's installed directory (or pass
-`--repo <dir>`; omitting `--base` auto-detects `origin/HEAD`):
+Then:
 
 ```bash
-node "<this-skill-dir>/scripts/prepush.mjs" --base <base>
+node skills/code-pr/scripts/prepush.mjs --base origin/main
 ```
 
-It scans added lines in the final diff and every branch commit (including merge
-commits), commit messages, branch name, and working-tree cleanliness:
+It reads the lines your branch adds (in each commit, including any line a
+merge adds that neither side had, and in the final diff),
+its commit messages and its branch name, and reports:
 
-- **Exit 0**: clean.
-- **Exit 1 (blocking)**: a URL with credentials (userinfo before `@` or secret
-  query/fragment tokens such as `token`, `api_key`, or `X-Amz-Signature`;
-  runtime template placeholders like `${API_KEY}` are exempted), or running on
-  detached `HEAD` / the default branch without `--scan-only`.
-- **Exit 2 (usage / git error)**: bad CLI arguments, missing `--base` ref, or
-  non-git directory (never treat exit 2 as a credential finding).
-- **Exit 3 (warnings)**: changes to built output, lock files, or uncommitted
-  working-tree edits not yet committed.
-- **`tier`**: `small` or `large`, from diff size, as a check on step 1.
+- **Blocking** (exit 1): an address with a name or password before the @,
+  such as a remote with a token in it.
+- **Warnings** (exit 3): a change to built output or a lock file. Keep it
+  only if it belongs.
+- **tier**: small or large, from the size of the diff, as a check on step 1.
 
-Anything a scanner or this check finds that was ever committed must come out of
-branch history too—rewrite history only on your own unmerged topic branch and
-tell the owner before any `--force-with-lease` push. A secret that was ever
-pushed counts as leaked: tell the owner immediately.
+Anything a scanner or this check finds that was ever committed must come out
+of the history too, and a secret that was ever pushed counts as leaked: tell
+the owner.
 
-Also read the diff and PR text yourself: no unapproved email addresses,
-home-folder paths, private names, internal hostnames, client details, or
-private notes.
+Also read the diff and the PR text yourself: no email addresses or home-folder
+paths that aren't meant to be public, no private names, internal hostnames,
+client details or anything from the user's private notes. Describe the
+problem in general terms ("a service with about 100,000 records") instead.
 
-## 5. Write and (only if requested) publish the PR
+## 5. Write the PR
 
 - **Title**: what changed for a user, in plain words.
 - **First lines**: what changed, why, and anything the reviewer must do.
 - **Then**: the safety line, the fix label, the checks you ran and their
   results, and anything you could not check. For a larger change, link the
   spec.
-- **Rebuilding an outside report (`asi-open-source`):** work only in a trusted
-  internal checkout containing your independently implemented fix, and include
-  a `Co-authored-by:` trailer (when permitted) plus a link to the external
-  issue or reference PR.
 
-**Publish gate:** If the user asked only to draft or write up the change for
-review, present the spec or PR title/body locally and **stop**. Run `git push`
-and open the remote PR only when publication to the named repository was
-explicitly requested or confirmed (using `gh pr create`, `glab mr create`, or
-your host's push-URL fallback). Give the owner the link with the checks and the
-safety line. Never merge unless the owner explicitly asked you to.
+Push, open the PR, and give the owner the link with the checks and the safety
+line. Don't merge it yourself unless the owner asked you to.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (`git`, Node.js 20.11+, host CLI such as `gh`/`glab`, optional `gitleaks` 8.19+ or repo secret scanner). Not for triaging/rebuilding outside PRs (`asi-open-source`), setting up git worktrees (`repo-dev`), or planning behaviour-preserving structural refactors (`refactor`).
+- **Pre-push hygiene:** Always work on a topic branch (never push directly to the default branch). `node <this skill's folder>/scripts/prepush.mjs` checks every outgoing commit for credential-bearing URLs and prints diff tier (`small` vs `large`), failing closed on unsafe remote URLs or dirty/unverified state.
+- **Evidence before merge:** State the exact verification command run, what passed, and any unverified paths in the PR summary; never fabricate test results or bypass repository-specific shipping rules.

@@ -7,8 +7,7 @@ description: |
   dependencies, settings and port, set up and torn down by the repository's
   own scripts. Uses your own git sign-in, never a token pasted into an
   address, and won't delete a workspace that still holds unsaved or unpushed
-  work. Not for opening pull requests (code-pr), ephemeral scratch folders
-  (scratch-space), or structural refactors (refactor).
+  work.
 triggers:
   - "worktree per task"
   - "start a new workspace for this fix"
@@ -26,8 +25,6 @@ env: []
 ---
 
 # A clean workspace for every task
-
-**Prerequisites:** Standalone (no GBrain required; Node.js 20.11+, `git`, and `bash` when running `conductor.json` hooks). Exit codes: `0` succeeded, `1` git/hook/safety refusal, `2` CLI usage error.
 
 The checkout someone runs every day (the copy their tools, services or
 scheduled jobs use) is read-only for an agent. Read it, search it, learn from
@@ -50,15 +47,8 @@ downloaded only once.
 
 ## Start a task
 
-Resolve the helper from this skill's installed directory:
-
 ```bash
-W="<this-skill-dir>/scripts/workspace.mjs"
-node "$W" new https://example.com/me/tool.git "fix login redirect" --root ~/projects
-# On a first clone, inspect conductor.json in the new worktree, then run setup separately if approved:
-node "$W" setup ~/projects/tool-fix-login-redirect
-# To re-attach a previously kept branch after removing its worktree:
-node "$W" new https://example.com/me/tool.git "fix login redirect" --root ~/projects --reuse-branch
+node skills/repo-dev/scripts/workspace.mjs new https://example.com/me/tool.git "fix login redirect" --root ~/projects
 ```
 
 The first time, this makes the bare clone. Every time, it fetches, makes a
@@ -101,24 +91,23 @@ up by hand and write down what you did:
 ## See and clean up workspaces
 
 ```bash
-node "$W" list --root ~/projects
-node "$W" remove ~/projects/tool-fix-login-redirect
+node skills/repo-dev/scripts/workspace.mjs list --root ~/projects
+node skills/repo-dev/scripts/workspace.mjs remove ~/projects/tool-fix-login
 ```
 
-`remove` first checks uncommitted changes and unpushed commits (refreshing
-`origin` when reachable and failing closed if remote commit verification
-fails; after a squash merge whose remote branch was pruned, verify the PR is
-merged before discarding local commits with `--force`). If the repository has
-a `conductor.json` teardown step, `remove` asks for `--archive` (which runs
-*before* the ignored-files check so teardown can clean up local DBs/`.env`) or
-`--skip-archive`. It keeps the branch and refuses while non-build ignored files
-remain (dependencies `node_modules/`, `.venv/`, `venv/`, `__pycache__/`
-anywhere and top-level `dist/`, `build/`, `target/`, `.next/`, `.nuxt/`,
-`.svelte-kit/`, `.turbo/`, `.parcel-cache/`, `coverage/` are exempt). Never
-commit or push ignored files to get past this: move them out, or after user
-confirmation pass `--delete-ignored` (deletes ignored files while *keeping*
-uncommitted/unpushed-commit checks intact) — reserve `--force` for explicitly
-discarding uncommitted or unpushed work.
+If the repository has a teardown step, `remove` asks you to choose: `--archive` runs it
+first, `--skip-archive` leaves it out. Then it removes the worktree and prunes git's
+records. It keeps the branch, and it refuses while the workspace has
+uncommitted changes, commits that aren't on the remote, or files git ignores
+(a local database, an env file) that removing it would delete. Installed
+dependencies don't count anywhere in the workspace: `node_modules/`,
+`.venv/`, `venv/` and `__pycache__/`. Build output doesn't count at the top
+of the workspace: `dist/`, `build/`, `target/`, `.next/`, `.nuxt/`,
+`.svelte-kit/`, `.turbo/`, `.parcel-cache/` and `coverage/`. Those nine
+names further down still count. Push the commits you mean to keep. Never
+commit or push ignored files to get past this, since they can hold secrets:
+move or copy them out of the workspace, or ask the user before passing
+`--force`, which throws them away.
 
 Clean up once a task's pull request is merged or closed. Before starting new
 work, list the workspaces and offer to remove the finished ones.
@@ -129,3 +118,8 @@ work, list the workspaces and offer to remove the finished ones.
 - Dependencies, `.env` and databases belong to this workspace.
 - Anything that touches real data runs as a dry run first.
 - Sub-agents and helpers have this workspace as their working folder.
+## Hardening notes
+
+- **Scope & anti-triggers:** Standalone (`git`, Node.js 20.11+). Use for creating isolated per-task git worktrees from a bare clone; not for authoring PRs (`code-pr`), ephemeral scratch directories (`scratch-space`), or structural code refactors (`refactor`).
+- **Bare-clone guard & credential isolation:** `node <this skill's folder>/scripts/workspace.mjs` guards `runSetup` against executing inside a bare clone, exits `2` on invalid flags, drops inherited `SSH_AUTH_SOCK`/`GIT_SSH_COMMAND` overrides by default during untrusted setup hooks, and refuses to delete worktrees with uncommitted or unpushed work.
+- **Clean teardown:** Verify `git status` and upstream push status before removing any worktree or temporary port allocation.
