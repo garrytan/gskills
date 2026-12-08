@@ -87,7 +87,7 @@ const writeOwned = (filePath, data) => {
   ownedOutputs.add(name);
 };
 if (!overwrite) {
-  const planned = [stem + '.pdf', stem + '-report.json', stem + '-sheet.png', stem + '-p1.png'];
+  const planned = [stem + '.pdf', stem + '-report.json', stem + '-contact.png', stem + '-p1.png'];
   for (const name of planned) {
     const target = join(out, name);
     if (existsSync(target) && !ownedOutputs.has(name)) {

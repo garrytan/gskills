@@ -16,7 +16,7 @@ const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 
 const POSS = "(?:his|her|their|[A-Z][a-z]+['\u2019]s)";
 const PRIVATE = [
-  [/\b(?:(?:he|she|they|guest)\s+)?lives (?:in|at) (?:[A-Z][a-z]+|\d|(?:a |an |the )?(?:house|home|apartment|apt|condo|villa|mansion|ranch|flat|townhouse|cottage|loft|penthouse|cabin|suburb|neighborhood|hills|city|town|village)\b)/, "where the person lives or is"],
+  [/\b(?:(?:he|she|they|guest)\s+)?lives (?:in|at|on) (?!the\s+(?:cloud|browser|terminal|cli|repo|codebase|open|public|wild|moment|future|past|spotlight|news)\b)(?:[a-z]+|\d)/i, "where the person lives or is"],
   [/\b(?:home address|lives at (?:a |an |the )?\d|where (?:he|she|they) (?:lives?|is staying|are staying)|staying at (?:the |a |an )?[\w\s-]{0,30}hotel|hotel (?:room|booking|reservation)|flight (?:number|details)|travel plans|whereabouts|license plate)\b/i, "where the person lives or is"],
   [new RegExp("\\b" + POSS + " (?:family(?!\\s+of\\b)|wife|husband|spouse|life partner|domestic partner|romantic partner|children|kids|son|daughter|parents|mother|father|siblings?)\\b", "i"), "family details"],
   [new RegExp("\\b" + POSS + " (?:health(?!\\s+(?:startup|company|tech|care|system|sector|industry|market|product|records?|platform|venture|clinic))|diagnosis|illness|medical(?!\\s+(?:device|imaging|model|ai|software|tech|startup|company|product|records?|platform|research|system|school))|medication|therapy(?!\\s+(?:platform|startup|company|product|software|app)))\\b", "i"), "health details"],
@@ -30,7 +30,7 @@ function hasPhone(line) {
     .replace(/\b(?:19|20)\d{2}\b/g, " ")
     .replace(/\bv\d+(?:\.\d+){2,}\b/gi, " ")
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, " ");
-  return (cleaned.match(/(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{3})[\s-]\d{3,4}(?:[\s-]\d{3,4})+|\+\d{1,3}\.\d{3}\.\d{3,4}(?:\.\d{3,4})+/g) || [])
+  return (cleaned.match(/(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{3})[\s-]\d{3,4}(?:[\s-]\d{3,4})+|(?:\+\d{1,3}\.)?\d{3}\.\d{3}\.\d{4}\b|(?<!\w)\+\d{7,15}\b/g) || [])
     .some((m) => { const d = m.replace(/\D/g, "").length; return d >= 7 && d <= 15; });
 }
 

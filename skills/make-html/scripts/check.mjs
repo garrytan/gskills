@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const lineOf = (html, index) => html.slice(0, index).split("\n").length;
 const NO_LOAD = new Set(["canonical", "alternate", "author", "license", "help", "me", "next", "prev", "search", "bookmark", "tag", "nofollow", "noopener", "noreferrer", "external"]);
-const shown = (url) => url.replace(/\/\/[^\/@\s]*@/, "//[login removed]@");
+const shown = (url) => String(url).replace(/\/\/[^\/@\s]*@/, "//[login removed]@").replace(/[?#][\s\S]*$/, "");
 
 export function checkHtml(html) {
   const errors = [];

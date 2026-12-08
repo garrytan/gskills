@@ -2,6 +2,7 @@
 // Checks a festival itinerary: no pairwise overlaps, transfer time between venues, attendance windows,
 // no duplicate screenings, valid calendar ISO timestamps, valid HTTP(S) review URLs, and 100-point score.
 import { readFileSync, realpathSync } from "node:fs";
+import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
 export const STATES = ["REVIEWED", "ADVANCE BUZZ", "NO CREDIBLE COVERAGE FOUND", "IDENTITY UNRESOLVED", "NOT CHECKED (offline)"];
@@ -23,9 +24,16 @@ export function isHttpUrl(u) {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
+    const ipVer = isIP(h);
+    if (ipVer === 4) {
+      if (/^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h)) return false;
+      return true;
+    }
+    if (ipVer === 6) {
+      if (/^(?:::1?$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|::ffff:)/i.test(h)) return false;
+      return true;
+    }
     if (!h.includes(".")) return false;
-    if (/^(?:127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
-    if (/^(?:::1$|fc|fd|fe80:)/i.test(h)) return false;
     return true;
   } catch {
     return false;

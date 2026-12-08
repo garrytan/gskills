@@ -200,6 +200,16 @@ describe("render-pdf loop-2 hardening", () => {
     expect(hasLoginUrl("https://files.example.com/cb?accessToken=abc")).toBe(true);
     expect(hasLoginUrl("https://files.example.com/cb?clientSecret=abc")).toBe(true);
     expect(hasLoginUrl("https://files.example.com/cb?sessionToken=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?access%5Ftoken=abc")).toBe(true);
+    const b1 = [];
+    absolutizeImages("![pic][r1]\n\n[r1]:\n  https://evil.example/a.png\n", dir, { confine: true, blocked: b1 });
+    expect(b1.length).toBe(1);
+    const b2 = [];
+    absolutizeImages("![pic]( https://evil.example/b.png )\n", dir, { confine: true, blocked: b2 });
+    expect(b2.length).toBe(1);
+    const b3 = [];
+    absolutizeImages('<img\n  src="https://evil.example/c.png"\n  srcset="https://evil.example/d.png 2x">\n', dir, { confine: true, blocked: b3 });
+    expect(b3.length).toBe(2);
     expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
     expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
   });

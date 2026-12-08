@@ -184,6 +184,10 @@ export async function cutClips(manifest, outDir, { run = defaultRun, probe = run
   if (!Array.isArray(manifest)) throw new Error("clips manifest must be a JSON array");
   const out = resolve(outDir);
   mkdirSync(out, { recursive: true });
+  const allSources = manifest
+    .map((m) => m?.source)
+    .filter((p) => typeof p === "string" && p.trim())
+    .map((p) => { try { return realpathSync(resolve(p)); } catch { return resolve(p); } });
   const durations = new Map();
   const results = [];
   for (const [i, clip] of manifest.entries()) {
@@ -208,7 +212,7 @@ export async function cutClips(manifest, outDir, { run = defaultRun, probe = run
     }
     const audio = join(out, name + ".m4a");
     const capPath = join(out, name + ".srt");
-    const allSources = manifest.map((m) => m?.source).filter(Boolean).map((p) => { try { return realpathSync(resolve(p)); } catch { return resolve(p); } });
+
     const realOut = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
     if (allSources.includes(realOut(audio)) || allSources.includes(realOut(capPath))) {
       results.push({ n: i + 1, name, ok: false, problems: ["output path matches a manifest source recording; pick a fresh output folder"] });

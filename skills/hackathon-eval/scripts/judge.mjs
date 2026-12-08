@@ -186,7 +186,8 @@ export function freshRows(rows, packets, config = configSha()) {
 }
 
 export function splitScoresSha(rows, axis) {
-  return sha256(JSON.stringify(rows.map((r) => [r.judge, r.scores[axis].score, r.scores[axis].rationale || ""])));
+  const ordered = [...rows].sort((a, b) => String(a.judge).localeCompare(String(b.judge)));
+  return sha256(JSON.stringify(ordered.map((r) => [r.judge, r.scores[axis].score, r.scores[axis].rationale || "", r.scores[axis].cites || []])));
 }
 
 export function findSplits(teamIds, judgeIds, fresh, split) {
@@ -199,7 +200,7 @@ export function findSplits(teamIds, judgeIds, fresh, split) {
       if (Math.abs(s[0] - s[1]) >= split) {
         const adj = fresh.adjudications.get(team + "|" + axis);
         const digest = splitScoresSha(rows, axis);
-        const settled = Boolean(adj && (!adj.scores_sha256 || adj.scores_sha256 === digest));
+        const settled = Boolean(adj && adj.scores_sha256 && adj.scores_sha256 === digest);
         out.push({ team_id: team, axis, scores: s, rows, scores_sha256: digest, settled });
       }
     }
@@ -322,7 +323,16 @@ export function humanRuling({ out, scoresFile, team, axis, score, reason, by }) 
   if (!reason?.trim() || !by?.trim()) return { ok: false, error: "a ruling needs --by and --reason" };
   const p = readPacket(out, team);
   if (p.error) return { ok: false, error: team + ": " + p.error };
-  const row = { kind: "adjudication", authority: "human", by: by.trim(), team_id: team, axis, score, confidence: "high", rationale: reason.trim(), cites: [], packet_sha256: p.sha256, config_sha256: configSha(), at: new Date().toISOString() };
+  const cfg = configSha();
+  const existing = readJsonl(scoresFile, { optional: true, skipTorn: true });
+  const byJudge = new Map();
+  for (const r of existing) {
+    if (r.kind === "score" && r.team_id === team && r.packet_sha256 === p.sha256 && r.config_sha256 === cfg && r.scores?.[axis]) {
+      byJudge.set(r.judge, r);
+    }
+  }
+  const scores_sha256 = byJudge.size ? splitScoresSha([...byJudge.values()], axis) : undefined;
+  const row = { kind: "adjudication", authority: "human", by: by.trim(), team_id: team, axis, score, confidence: "high", rationale: reason.trim(), cites: [], ...(scores_sha256 ? { scores_sha256 } : {}), packet_sha256: p.sha256, config_sha256: cfg, at: new Date().toISOString() };
   appendJsonl(scoresFile, [row]);
   return { ok: true, row };
 }

@@ -77,7 +77,9 @@ function carriesQuerySecret(tail) {
   for (const part of tail.slice(idx + 1).split(/[&?#]/)) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim().toLowerCase().replace(/[_-]/g, "");
+    let rawKey = part.slice(0, eq).trim();
+    try { rawKey = decodeURIComponent(rawKey); } catch {}
+    const key = rawKey.trim().toLowerCase().replace(/[_-]/g, "");
     const val = part.slice(eq + 1).trim();
     if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
   }
@@ -151,49 +153,97 @@ export function absolutizeImages(markdown, baseDir, { confine = false, blocked =
     }
   }
   let fence = null;
-  const lineRe = new RegExp("(" + "`+" + ")([^`]*?)\\1|(!\\[[^\\]]*\\]\\()(?:<([^>\\n]+)>|([^)\\s<>]+))((?:\\s+(?:\"[^\"]*\"|'[^']*'))?\\))", "g");
-  const htmlImgRe = /(<(?:img|embed)\b[^>]*?\bsrc\s*=\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))|(<object\b[^>]*?\bdata\s*=\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi;
-  const rewriteLine = (line) => {
+  const lineRe = new RegExp("(" + "`+" + ")([^`]*?)\\1|(!\\[[^\\]]*\\]\\(\\s*)(?:<([^>\\n]+)>|([^)\\s<>]+))(\\s*(?:(?:\"[^\"]*\"|'[^']*')\\s*)?\\))", "g");
+  const htmlImgRe = /(<(?:img|embed|source|video)\b[^>]*?\b(?:src|poster)\s*=\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))|(<object\b[^>]*?\bdata\s*=\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi;
+  const rewriteHtmlTags = (text) => text.replace(/(`+)[^`]*?\1|(<(?:img|embed|object|source|video)\b[\s\S]*?>)/gi, (all, ticks, tag) => {
+    if (ticks) return all;
+    let t = tag.replace(htmlImgRe, (m, p1, d1, s1, u1, p2, d2, s2, u2) => {
+      const prefix = p1 ?? p2;
+      const quote = d1 !== undefined || d2 !== undefined ? '"' : (s1 !== undefined || s2 !== undefined ? "'" : "");
+      const target = d1 ?? s1 ?? u1 ?? d2 ?? s2 ?? u2;
+      const rewritten = resolveTarget(target, { markdownWrap: false });
+      return rewritten ? prefix + quote + rewritten + quote : m;
+    });
+    t = t.replace(/(\bsrcset\s*=\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/gi, (m, prefix, d, s, u) => {
+      const quote = d !== undefined ? '"' : (s !== undefined ? "'" : "");
+      const val = d ?? s ?? u;
+      const parts = val.split(",").map((cand) => {
+        const trimmed = cand.trim();
+        if (!trimmed) return cand;
+        const mUrl = /^(\S+)([\s\S]*)$/.exec(trimmed);
+        if (!mUrl) return cand;
+        const rewritten = resolveTarget(mUrl[1], { markdownWrap: false });
+        return rewritten ? rewritten + mUrl[2] : cand;
+      });
+      return prefix + quote + parts.join(", ") + quote;
+    });
+    return t;
+  });
+  let pendingRefLabel = null;
+  const outLines = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      pendingRefLabel = null;
+      if (!fence) fence = fm[1][0];
+      else if (fm[1][0] === fence) fence = null;
+      outLines.push(line);
+      continue;
+    }
+    if (fence) { outLines.push(line); continue; }
+    if (confine && pendingRefLabel) {
+      const cont = /^(\s*)(?:<([^>\n]+)>|([^\s<>]+))(.*)$/.exec(line);
+      const label = pendingRefLabel;
+      pendingRefLabel = null;
+      if (cont && usedImgRefs.has(label)) {
+        const target = cont[2] ?? cont[3];
+        const rewritten = resolveTarget(target, { markdownWrap: true, angled: Boolean(cont[2]) });
+        if (rewritten) { outLines.push(cont[1] + rewritten + cont[4]); continue; }
+      }
+    }
     if (confine) {
+      const bareRef = /^\s{0,3}\[([^\]]+)\]:\s*$/.exec(line);
+      if (bareRef) {
+        pendingRefLabel = bareRef[1].trim().toLowerCase().replace(/\s+/g, " ");
+        outLines.push(line);
+        continue;
+      }
       const refDef = /^(\s{0,3}\[([^\]]+)\]:\s*)(?:<([^>\n]+)>|([^\s<>]+))(.*)$/.exec(line);
       if (refDef) {
         const label = refDef[2].trim().toLowerCase().replace(/\s+/g, " ");
         if (usedImgRefs.has(label)) {
           const target = refDef[3] ?? refDef[4];
           const rewritten = resolveTarget(target, { markdownWrap: true, angled: Boolean(refDef[3]) });
-          if (rewritten) return refDef[1] + rewritten + refDef[5];
+          if (rewritten) { outLines.push(refDef[1] + rewritten + refDef[5]); continue; }
         }
       }
     }
-    let out = line.replace(lineRe, (all, ticks, _code, open, angled, bare, close) => {
+    outLines.push(line.replace(lineRe, (all, ticks, _code, open, angled, bare, close) => {
       if (ticks) return all;
       const rewritten = resolveTarget(angled ?? bare, { markdownWrap: true, angled: Boolean(angled) });
       return rewritten ? open + rewritten + close : all;
-    });
-    if (confine) {
-      out = out.replace(/(`+)[^`]*?\1|(<(?:img|embed|object)\b[^>]*>)/gi, (all, ticks, tag) => {
-        if (ticks) return all;
-        return tag.replace(htmlImgRe, (m, p1, d1, s1, u1, p2, d2, s2, u2) => {
-          const prefix = p1 ?? p2;
-          const quote = d1 !== undefined || d2 !== undefined ? '"' : (s1 !== undefined || s2 !== undefined ? "'" : "");
-          const target = d1 ?? s1 ?? u1 ?? d2 ?? s2 ?? u2;
-          const rewritten = resolveTarget(target, { markdownWrap: false });
-          return rewritten ? prefix + quote + rewritten + quote : m;
-        });
-      });
-    }
-    return out;
-  };
-  return rawLines.map((line) => {
+    }));
+  }
+  if (!confine) return outLines.join("\n");
+  // Process HTML image tags across non-fenced chunks so multi-line <img>/<source> tags are covered
+  const segments = [];
+  let buf = [];
+  let f2 = null;
+  const flush = () => { if (buf.length) { segments.push(rewriteHtmlTags(buf.join("\n"))); buf = []; } };
+  for (const line of outLines) {
     const fm = /^\s*(`{3,}|~{3,})/.exec(line);
     if (fm) {
-      if (!fence) fence = fm[1][0];
-      else if (fm[1][0] === fence) fence = null;
-      return line;
+      if (!f2) { flush(); f2 = fm[1][0]; segments.push(line); }
+      else if (fm[1][0] === f2) { f2 = null; segments.push(line); }
+      else segments.push(line);
+      continue;
     }
-    if (fence) return line;
-    return rewriteLine(line);
-  }).join("\n");
+    if (f2) segments.push(line);
+    else buf.push(line);
+  }
+  flush();
+  return segments.join("\n");
 }
 
 export function prepare(source, { baseDir = ".", keepEmoji = false, confine = false } = {}) {

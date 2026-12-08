@@ -121,5 +121,9 @@ describe("festival-guide validation hardening", () => {
     const rankedCand = rank({ candidates: [{ title: "NoSched", state: "ADVANCE BUZZ", scores: { taste: 0.8, makers: 0.8, cast: 0.8, festival: 0.8 } }] });
     expect(rankedCand.ok).toBe(true);
     expect(rankedCand.ranked[0].score).toBe(71);
+    const fcReview = check({ picks: [pick("Good", "Hall", "2030-09-06T18:00", "2030-09-06T19:30", { state: "REVIEWED", reviews: ["https://fdic.gov/review", "https://fcnews.example.com/film"] })] });
+    expect(fcReview.ok).toBe(true);
+    const ulaReview = check({ picks: [pick("BadV6", "Hall", "2030-09-06T18:00", "2030-09-06T19:30", { state: "REVIEWED", reviews: ["https://[fd00::1]/review"] })] });
+    expect(ulaReview.ok).toBe(false);
   });
 });

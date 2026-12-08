@@ -71,11 +71,20 @@ export async function extract(pdf, outDir, { maxPages = 400, images = true, run 
   }
   mkdirSync(out, { recursive: true, mode: 0o700 });
   tightenPerms(out, 0o700);
+  const writeAtomicPrivate = (dest, content) => {
+    const tmp = dest + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+    try {
+      writeFileSync(tmp, content, { flag: "wx", mode: 0o600 });
+      tightenPerms(tmp, 0o600);
+      renameSync(tmp, dest);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
+    }
+  };
   const markerPath = join(out, ".pdf-ingest-out");
-  writeFileSync(markerPath, "made by pdf-ingest\n", { mode: 0o600 });
-  tightenPerms(markerPath, 0o600);
-  writeFileSync(textPath, pages.map((t, i) => "<!-- page " + (i + 1) + " -->\n" + t.trimEnd()).join("\n\n") + "\n", { mode: 0o600 });
-  tightenPerms(textPath, 0o600);
+  writeAtomicPrivate(markerPath, "made by pdf-ingest\n");
+  writeAtomicPrivate(textPath, pages.map((t, i) => "<!-- page " + (i + 1) + " -->\n" + t.trimEnd()).join("\n\n") + "\n");
   let figures = [];
   const notes = [];
   if (images) {

@@ -91,7 +91,7 @@ export function tagRunsScript(html) {
   }
   return false;
 }
-const stripHtmlComments = (html) => String(html).replace(/<!--[\s\S]*?-->/g, "");
+const stripHtmlComments = (html) => String(html).replace(/<!--(?:>|->|[\s\S]*?-->)/g, "");
 const runsScript = (html) => {
   const clean = stripHtmlComments(html);
   return /<\s*script\b/i.test(decodeEntities(clean)) || scriptUrl(clean) || /(?:^|[\s\/"'])on[a-z]+\s*=/i.test(clean) || tagRunsScript(clean);
@@ -192,10 +192,18 @@ export function networkReferences(html) {
   return [...found].map(sanitize);
 }
 
+function sameFile(a, b) {
+  const ra = (() => { try { return realpathSync(resolve(a)); } catch { return resolve(a); } })();
+  const rb = (() => { try { return realpathSync(resolve(b)); } catch { return resolve(b); } })();
+  if (ra === rb) return true;
+  try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return false; }
+}
+
 export async function toSingleHtml(input, output, { title, overwrite = false, run = defaultRun, timeoutMs = 120000 } = {}) {
   if (!existsSync(input)) return { ok: false, error: "input file not found: " + input };
   if (!statSync(resolve(input)).isFile()) return { ok: false, error: "input is not a regular file: " + input };
   if (!String(output).endsWith(".html")) return { ok: false, error: "the output file must end in .html" };
+  if (sameFile(input, output)) return { ok: false, error: output + " points to the input file; pick a different output path" };
   if (existsSync(output) && !overwrite) return { ok: false, error: output + " already exists; pick a new name, or pass --overwrite if the user agreed to replace it" };
   const baseDir = dirname(resolve(input));
   const rawSource = readFileSync(input, "utf8");

@@ -120,5 +120,15 @@ describe("audio-archive-to-clips", () => {
     });
     expect(r[0].ok).toBe(false);
     expect(r[0].problems[0]).toContain("could not read source duration");
+    const mixDir = mkdtempSync(join(tmpdir(), "aac-nonstring-"));
+    const okSrc = join(mixDir, "ok.m4a");
+    writeFileSync(okSrc, "AUDIO");
+    const mix = await cutClips(
+      [{ ...good, source: okSrc }, { ...good, short_title: "Bad row", source: 12345 }],
+      join(mixDir, "out"),
+      { run: async (_b, args) => { writeFileSync(args[args.length - 1], "OUT"); return { code: 0 }; }, probe: null, transcripts: { [okSrc]: segs } }
+    );
+    expect(mix[0].ok).toBe(true);
+    expect(mix[1].ok).toBe(false);
   });
 });

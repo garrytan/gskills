@@ -134,5 +134,10 @@ describe("stage-interview-prep", () => {
     expect(check(pub, { quick: true })).toEqual({ ok: true, problems: [] });
     const badKeepOff = pub.replace("KEEP OFF: none", "KEEP OFF:\n- private email avery@example.com");
     expect(check(badKeepOff, { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("KEEP OFF: none", "KEEP OFF:\n- mobile +14155550199"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("KEEP OFF: none", "KEEP OFF:\n- office 415.555.0199"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- Lives in Austin with two dogs\n-"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- Lives on a ranch outside town\n-"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- she lives in a quiet suburb\n-"), { quick: true }).ok).toBe(false);
   });
 });

@@ -205,6 +205,7 @@ describe("make-doc: an opening block of labels", () => {
     expect(hasLoginUrl("https://files.example.com/cb?accessToken=abc")).toBe(true);
     expect(hasLoginUrl("https://files.example.com/cb?clientSecret=abc")).toBe(true);
     expect(hasLoginUrl("https://files.example.com/cb?sessionToken=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?access%5Ftoken=abc")).toBe(true);
     expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
     expect(hasLoginUrl("```\ngit clone ssh://git@example.com/org/repo.git\n```")).toBe(false);
     expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);

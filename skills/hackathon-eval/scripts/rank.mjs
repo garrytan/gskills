@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // One ranking, published only when every gate passes, plus a readable results page per team.
 // Every score row is checked again against the packets on disk; a row bound to bytes that changed counts for nothing.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadRoster } from "../../../lib/models.mjs";
 import { AXES, InputError, findLeaks, readJson, readJsonl, rosterTerms, sha256, teamText, validateEligibility, validateEvent, validateSubmissions, writeJson } from "./common.mjs";
@@ -123,7 +123,20 @@ export function publish(board, dir, { overwrite = false } = {}) {
   if (!board?.publishable) throw new Error("refusing to publish: the ranking has failing gates");
   const target = resolve(dir);
   const manifestPath = join(target, MANIFEST);
-  const owned = existsSync(manifestPath) ? new Set((readJson(manifestPath).teams || []).map(String)) : null;
+  let owned = null;
+  if (existsSync(manifestPath)) {
+    const rawManifest = readJson(manifestPath);
+    if (!rawManifest || rawManifest.generator !== "hackathon-eval" || !Array.isArray(rawManifest.teams)) {
+      throw new InputError(manifestPath + " is malformed; refusing to publish into " + dir);
+    }
+    owned = new Set();
+    for (const entry of rawManifest.teams) {
+      if (typeof entry !== "string" || !entry.endsWith(".md") || basename(entry) !== entry || entry.includes("/") || entry.includes("\\") || entry === "." || entry === "..") {
+        throw new InputError(manifestPath + " contains an unsafe team entry: " + JSON.stringify(entry));
+      }
+      owned.add(entry);
+    }
+  }
   if (existsSync(target) && !owned && !overwrite) {
     const existing = readdirSync(target).filter((n) => n !== MANIFEST);
     if (existing.length) throw new InputError(dir + " is not empty and was not created by hackathon-eval; choose a fresh --results folder or pass --overwrite");
@@ -142,10 +155,17 @@ export function publish(board, dir, { overwrite = false } = {}) {
     const stageTeams = join(stage, "teams");
     const targetTeams = join(target, "teams");
     const keepTeams = new Set(existsSync(stageTeams) ? readdirSync(stageTeams) : []);
+    if (existsSync(targetTeams) && lstatSync(targetTeams).isSymbolicLink()) {
+      throw new InputError(targetTeams + " is a symlink; refusing to publish into it");
+    }
     mkdirSync(targetTeams, { recursive: true });
+    const resolvedTeamsDir = resolve(targetTeams);
     if (owned) {
       for (const old of owned) {
-        if (old.endsWith(".md") && !keepTeams.has(old)) rmSync(join(targetTeams, old), { force: true });
+        if (old.endsWith(".md") && basename(old) === old && !keepTeams.has(old)) {
+          const victim = resolve(resolvedTeamsDir, old);
+          if (dirname(victim) === resolvedTeamsDir) rmSync(victim, { force: true });
+        }
       }
     }
     for (const f of keepTeams) renameSync(join(stageTeams, f), join(targetTeams, f));

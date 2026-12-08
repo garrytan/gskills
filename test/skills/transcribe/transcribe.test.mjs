@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -181,5 +181,33 @@ describe("transcribe", () => {
     expect(resumed.job_id).toBe("job-99");
     expect(readFileSync(join(dir, "resumed.md"), "utf8")).toContain("Recovered.");
     expect(() => parseArgs(["a.mp3", "--out", "--yes"])).toThrow("got flag");
+    const outDir = join(dir, "existing-dir");
+    mkdirSync(outDir);
+    let uploaded = false;
+    const dirRes = await transcribe(parseArgs([mp3, "--out", outDir, "--overwrite", "--yes"]), {
+      env: { ASSEMBLYAI_API_KEY: "k" },
+      fetchImpl: async () => { uploaded = true; return json({}); },
+      run: probe(1),
+    });
+    expect(dirRes.ok).toBe(false);
+    expect(dirRes.error).toContain("is a directory");
+    expect(uploaded).toBe(false);
+    const m4a = join(dir, "small.m4a");
+    writeFileSync(m4a, "small-audio");
+    const cmds = [];
+    const probeFailVisual = async (bin, args) => {
+      cmds.push(bin);
+      if (bin === "ffprobe" && args.includes("v:0")) return { code: 1, stdout: "", stderr: "probe error" };
+      if (bin === "ffprobe") return { code: 0, stdout: "60", stderr: "" };
+      writeFileSync(args[args.length - 1], "stripped-mp3");
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const safeRes = await transcribe(parseArgs([m4a, "--engine", "groq", "--yes"]), {
+      env: { GROQ_API_KEY: "k" },
+      fetchImpl: async () => json({ segments: [{ start: 0, end: 1, text: "hi" }] }),
+      run: probeFailVisual,
+    });
+    expect(safeRes.ok).toBe(true);
+    expect(cmds).toContain("ffmpeg");
   });
 });

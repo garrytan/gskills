@@ -3,7 +3,7 @@
 // footage to match those numbers. Works on files the user already has; it downloads nothing and overwrites nothing
 // unless asked.
 import { spawnSync } from "node:child_process";
-import { constants, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,19 +177,28 @@ export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = 
   const shots = shotsFrom(parseCuts(scene.stderr || ""), info.duration);
   const st = { ...stats(shots, info.duration, silences), threshold };
   let firstMade = null;
-  for (let p = dirname(resolve(outDir)); !existsSync(p); p = dirname(p)) firstMade = p;
+  const createdParents = [];
+  for (let p = dirname(resolve(outDir)); !existsSync(p) && p !== dirname(p); p = dirname(p)) createdParents.push(p);
   mkdirSync(dirname(resolve(outDir)), { recursive: true });
   const staging = join(dirname(resolve(outDir)), "." + basename(resolve(outDir)) + "-" + process.pid + "-" + Date.now());
   const reportFiles = ["shots.tsv", "silences.json", "stats.json"];
+  const FRAME_MANIFEST = ".edit-reverse-frames.json";
+  let published = false;
   try {
+    const framesOut = join(outDir, "frames");
+    if (existsSync(framesOut) && lstatSync(framesOut).isSymbolicLink()) {
+      return { ok: false, error: framesOut + " is a symlink; refusing to modify frames folder" };
+    }
+    const generated = [];
     if (frames) {
       mkdirSync(join(staging, "frames"), { recursive: true });
       for (const s of shots) {
-        const r = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-ss", String((s.start + s.end) / 2), ...LOCAL_ONLY, "-i", video, "-frames:v", "1", "-vf", "scale=480:-2", join(staging, "frames", String(s.index).padStart(3, "0") + ".jpg")]);
+        const fname = String(s.index).padStart(3, "0") + ".jpg";
+        const r = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-ss", String((s.start + s.end) / 2), ...LOCAL_ONLY, "-i", video, "-frames:v", "1", "-vf", "scale=480:-2", join(staging, "frames", fname)]);
         if (r.status !== 0) {
-          if (firstMade) rmSync(firstMade, { recursive: true, force: true });
           return { ok: false, error: "the frame for shot " + s.index + " failed: " + (tail(r.stderr) || r.error?.message || "exit " + r.status) + "; " + outDir + " is unchanged" };
         }
+        generated.push(fname);
       }
     }
     mkdirSync(staging, { recursive: true });
@@ -200,24 +209,45 @@ export function analyze(video, outDir = "analysis", { threshold = 0.3, frames = 
     for (const n of reportFiles) {
       renameSync(join(staging, n), join(outDir, n));
     }
-    const framesOut = join(outDir, "frames");
+    const readOwnedFrames = () => {
+      const mp = join(framesOut, FRAME_MANIFEST);
+      if (!existsSync(mp)) return null;
+      try {
+        const parsed = JSON.parse(readFileSync(mp, "utf8"));
+        if (parsed?.generator !== "edit-reverse" || !Array.isArray(parsed.files)) return null;
+        return parsed.files.filter((f) => typeof f === "string" && /^\d{3,}\.jpg$/.test(f) && basename(f) === f);
+      } catch {
+        return null;
+      }
+    };
     if (frames) {
       mkdirSync(framesOut, { recursive: true });
-      for (const entry of readdirSync(framesOut)) {
-        if (/^\d{3,}\.jpg$/.test(entry)) unlinkSync(join(framesOut, entry));
+      const prevOwned = readOwnedFrames();
+      if (prevOwned) {
+        for (const entry of prevOwned) rmSync(join(framesOut, entry), { force: true });
+      } else {
+        for (const entry of readdirSync(framesOut)) {
+          if (/^\d{3,}\.jpg$/.test(entry)) unlinkSync(join(framesOut, entry));
+        }
       }
       for (const entry of readdirSync(join(staging, "frames"))) {
         renameSync(join(staging, "frames", entry), join(framesOut, entry));
       }
-    } else if (existsSync(framesOut) && statSync(framesOut).isDirectory()) {
-      // Remove only generated numbered frame files; delete frames/ directory only if empty afterwards so user files are never deleted.
-      for (const entry of readdirSync(framesOut)) {
-        if (/^\d{3,}\.jpg$/.test(entry)) unlinkSync(join(framesOut, entry));
+      writeFileSync(join(framesOut, FRAME_MANIFEST), JSON.stringify({ generator: "edit-reverse", files: generated }) + "\n");
+    } else if (existsSync(framesOut) && !lstatSync(framesOut).isSymbolicLink() && statSync(framesOut).isDirectory()) {
+      const prevOwned = readOwnedFrames();
+      if (prevOwned) {
+        for (const entry of prevOwned) rmSync(join(framesOut, entry), { force: true });
+        rmSync(join(framesOut, FRAME_MANIFEST), { force: true });
+        try { rmdirSync(framesOut); } catch {}
       }
-      if (readdirSync(framesOut).length === 0) rmSync(framesOut, { recursive: true, force: true });
     }
+    published = true;
   } finally {
     rmSync(staging, { recursive: true, force: true });
+    if (!published) {
+      for (const d of createdParents) { try { rmdirSync(d); } catch {} }
+    }
   }
   return { ok: true, out: outDir, audio: info.audio, ...st };
 }
@@ -315,8 +345,8 @@ export function build(edl, out, { size = "1920x1080", music = null, font = null,
   const captionDir = mkdtempSync(join(tmpdir(), "edit-captions-"));
   const outResolved = resolve(out);
   const outParent = dirname(outResolved);
-  let firstMade = null;
-  for (let p = outParent; !existsSync(p); p = dirname(p)) firstMade = p;
+  const createdParents = [];
+  for (let p = outParent; !existsSync(p) && p !== dirname(p); p = dirname(p)) createdParents.push(p);
   mkdirSync(outParent, { recursive: true });
   const stagingOut = join(outParent, "." + basename(outResolved) + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8) + ".mp4");
   let published = false;
@@ -327,13 +357,17 @@ export function build(edl, out, { size = "1920x1080", music = null, font = null,
     if (r.status !== 0) return { ok: false, error: "ffmpeg failed: " + String(r.stderr || r.error?.message || "exit " + r.status).slice(-1500) };
     if (existsSync(stagingOut)) {
       try { publishOut(stagingOut, outResolved, overwrite); published = true; } catch (e) { return { ok: false, error: e.message }; }
+    } else if (run === ff) {
+      return { ok: false, error: "ffmpeg exited 0 without creating output file" };
     } else {
       published = true;
     }
   } finally {
     rmSync(captionDir, { recursive: true, force: true });
     rmSync(stagingOut, { force: true });
-    if (!published && firstMade) rmSync(firstMade, { recursive: true, force: true });
+    if (!published) {
+      for (const d of createdParents) { try { rmdirSync(d); } catch {} }
+    }
   }
   return { ok: true, output: out, shots: edl.length, silent_clips: audio.filter((x) => !x).length };
 }

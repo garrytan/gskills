@@ -288,8 +288,7 @@ describe("edit-reverse: safety and input validation", () => {
     const missingBin = () => ({ status: null, stdout: "", stderr: "", error: Object.assign(new Error("not found"), { code: "ENOENT" }) });
     expect(analyze(a, join(d, "no-bin"), { run: missingBin }).error).toContain("ffprobe is not installed");
 
-    mkdirSync(join(d, "stale", "frames"), { recursive: true });
-    writeFileSync(join(d, "stale", "frames", "001.jpg"), "old");
+    expect(analyze(a, join(d, "stale"), { run, frames: true }).ok).toBe(true);
     expect(analyze(a, join(d, "stale"), { run, frames: false, overwrite: true }).ok).toBe(true);
     expect(existsSync(join(d, "stale", "frames"))).toBe(false);
   });
@@ -333,14 +332,27 @@ describe("edit-reverse: loop 2 hardening", () => {
     const refBlocked = build([{ src: refVid, in: 0, out: 2, caption: "" }], join(d, "newcut.mp4"), { references: [refVid], run: () => ok() });
     expect(refBlocked.ok).toBe(false);
     expect(refBlocked.error).toContain("matches reference");
-    mkdirSync(join(d, "userframes", "frames"), { recursive: true });
-    writeFileSync(join(d, "userframes", "frames", "001.jpg"), "gen");
+    expect(analyze(refVid, join(d, "userframes"), { run: fakeRun().run, frames: true }).ok).toBe(true);
     writeFileSync(join(d, "userframes", "frames", "keep-me.txt"), "user");
+    writeFileSync(join(d, "userframes", "frames", "999.jpg"), "user-photo");
     const keepRes = analyze(refVid, join(d, "userframes"), { run: fakeRun().run, frames: false, overwrite: true });
     expect(keepRes.ok).toBe(true);
     expect(keepRes.threshold).toBe(0.3);
     expect(existsSync(join(d, "userframes", "frames", "keep-me.txt"))).toBe(true);
+    expect(existsSync(join(d, "userframes", "frames", "999.jpg"))).toBe(true);
     expect(existsSync(join(d, "userframes", "frames", "001.jpg"))).toBe(false);
+    // Failed build preserves concurrent sibling files in newly created parent dir
+    const nestedOut = join(d, "concurrent", "sub", "out.mp4");
+    const sibling = join(d, "concurrent", "sub", "sibling.mp4");
+    const failConcurrent = build([{ src: refVid, in: 0, out: 2, caption: "" }], nestedOut, {
+      run: (bin) => {
+        if (bin === "ffprobe") return ok(probeJson(true));
+        writeFileSync(sibling, "CONCURRENT-OK");
+        return { status: 1, stdout: "", stderr: "fail" };
+      },
+    });
+    expect(failConcurrent.ok).toBe(false);
+    expect(readFileSync(sibling, "utf8")).toBe("CONCURRENT-OK");
     expect(() => readEdl("a.mp4\t1.0\t1.002")).toThrow("at least 0.05 s");
     expect(() => parseSub(["--bogus"], { valueFlags: ["threshold"] })).toThrow("unknown option");
     expect(parseSub(["ref.mp4", "--threshold=0.2"], { valueFlags: ["threshold"] }).values.threshold).toBe("0.2");

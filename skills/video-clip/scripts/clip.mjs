@@ -2,7 +2,7 @@
 // Frame-accurate clips with ffmpeg (re-encoded, never stream-copied), an optional paid transcription of a clip's
 // audio, and a check that a clip's transcript starts and ends on the words the user wanted.
 import { spawnSync } from "node:child_process";
-import { constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -75,7 +75,7 @@ function publishAtomically(tmpPath, absOut, overwrite) {
 
 // Sends one audio file to OpenAI's transcription endpoint and writes the text only when the request succeeds.
 // Real network calls (default fetch) fail closed unless yes: true is explicitly passed.
-export async function transcribe(audio, out, { model = "gpt-transcribe", overwrite = false, fetchFn = fetch, yes = (fetchFn !== fetch), key = (process.env.OPENAI_API_KEY || "").trim() } = {}) {
+export async function transcribe(audio, out, { model = "gpt-transcribe", overwrite = false, fetchFn = fetch, yes = false, key = (process.env.OPENAI_API_KEY || "").trim() } = {}) {
   if (!existsSync(audio)) return { ok: false, error: "no file at " + audio };
   if (sameFile(audio, out)) return { ok: false, error: out + " is the input audio; give the transcript a new name" };
   if (existsSync(out) && !overwrite) return { ok: false, error: out + " already exists; pick a new name or pass --overwrite" };
@@ -111,7 +111,8 @@ export async function transcribe(audio, out, { model = "gpt-transcribe", overwri
   }
   const tmp = join(dirname(absOut), "." + basename(absOut) + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8));
   try {
-    writeFileSync(tmp, text, { flag: "wx" });
+    writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
+    if (process.platform !== "win32") { try { chmodSync(tmp, 0o600); } catch {} }
     publishAtomically(tmp, absOut, overwrite);
   } catch (e) {
     rmSync(tmp, { force: true });

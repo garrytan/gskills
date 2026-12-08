@@ -245,5 +245,16 @@ describe("single-page-html loop-2 hardening", () => {
     const r = await toSingleHtml(join(dir, "code.md"), join(dir, "code.html"), { run });
     expect(r.ok).toBe(true);
     expect(calls[1].args).toContain("title=Code Doc");
+    expect(networkReferences('<!--><img src="https://evil.example/p.png">-->')).toEqual(["https://evil.example/p.png"]);
+    expect(networkReferences('<!---><img src="https://evil.example/q.png">-->')).toEqual(["https://evil.example/q.png"]);
+    const badRaw = await toSingleHtml(join(dir, "code.md"), join(dir, "abrupt.html"), {
+      run: fakePandoc(ast({ t: "RawBlock", c: ["html", '<!--><img src="https://evil.example/p.png">-->'] })).run,
+    });
+    expect(badRaw.ok).toBe(false);
+    const srcHtml = join(dir, "src.html");
+    writeFileSync(srcHtml, "# Source\n");
+    const aliasRes = await toSingleHtml(srcHtml, srcHtml, { overwrite: true, run });
+    expect(aliasRes.ok).toBe(false);
+    expect(aliasRes.error).toContain("points to the input file");
   });
 });

@@ -28,7 +28,9 @@ function carriesQuerySecret(tail) {
   for (const part of tail.slice(idx + 1).split(/[&?#]/)) {
     const eq = part.indexOf("=");
     if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim().toLowerCase().replace(/[_-]/g, "");
+    let rawKey = part.slice(0, eq).trim();
+    try { rawKey = decodeURIComponent(rawKey); } catch {}
+    const key = rawKey.trim().toLowerCase().replace(/[_-]/g, "");
     const val = part.slice(eq + 1).trim();
     if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
   }

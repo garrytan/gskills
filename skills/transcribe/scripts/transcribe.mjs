@@ -133,7 +133,8 @@ export async function durationMinutes(file, run = defaultRun) {
 
 async function hasVisualStream(file, run = defaultRun) {
   const r = await run("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", resolve(file)]);
-  return r.code === 0 && /video/i.test(String(r.stdout || ""));
+  if (r.code !== 0) return true;
+  return /video/i.test(String(r.stdout || ""));
 }
 
 export async function shrink(file, dir, run = defaultRun) {
@@ -261,6 +262,8 @@ export async function transcribe(o, { env = process.env, fetchImpl = fetch, run 
   if (outPath && segPath && sameFile(outPath, segPath)) return { ok: false, error: "--out and --segments cannot point to the same file" };
   if (o.input && outPath && sameFile(o.input, outPath)) return { ok: false, error: o.out + " is the input file; pick a different --out path" };
   if (o.input && segPath && sameFile(o.input, segPath)) return { ok: false, error: o.segments + " is the input file; pick a different --segments path" };
+  if (outPath && existsSync(outPath) && statSync(outPath).isDirectory()) return { ok: false, error: o.out + " is a directory; pass a file path for --out" };
+  if (segPath && existsSync(segPath) && statSync(segPath).isDirectory()) return { ok: false, error: o.segments + " is a directory; pass a file path for --segments" };
   if (outPath && !o.overwrite && existsSync(outPath)) return { ok: false, error: o.out + " already exists; pick a new name or pass --overwrite" };
   if (segPath && !o.overwrite && existsSync(segPath)) return { ok: false, error: o.segments + " already exists; pick a new name or pass --overwrite" };
 
