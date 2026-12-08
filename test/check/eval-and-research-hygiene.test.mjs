@@ -114,6 +114,8 @@ describe("eval-and-research-hygiene rule", () => {
     }, RULE);
     expect(badSchema.length).toBeGreaterThan(0);
     expect(badSchema.every((f) => f.message.includes(CODE_RESEARCH_SCHEMA))).toBe(true);
+    expect(badSchema.every((f) => !f.message.includes("[object Object]"))).toBe(true);
+    expect(badSchema.some((f) => f.message.includes("wrong-slug") || f.message.includes("MISSING") || f.message.includes("MISMATCH") || f.message.includes("section"))).toBe(true);
   });
 
   test("refuses symlinks, SKILL.md fixtures, secrets, real-host data, private paths, and bad JSON inside evals/", () => {
@@ -132,6 +134,7 @@ describe("eval-and-research-hygiene rule", () => {
       "skills/demo/evals/manifest.json": "{not json " + secretInBadJson,
       "skills/demo/evals/tasks/t01.json": "null\n",
       "skills/demo/evals/tasks/t02.json": "[]\n",
+      "skills/demo/evals/tasks/t03.json": "{\"url\":\"" + signedUrl.replaceAll("/", "\\/") + "\"}\n",
       "skills/demo/evals/fixtures/SKILL.md": "# should never be named SKILL.md\n",
       "skills/demo/evals/fixtures/leaks.txt": [fakeToken, fakeIp, fakeHome, fakeTailnet, fakeCredPath, sealedMarker].join("\n") + "\n",
       "skills/demo/evals/fixtures/oversized.txt": "a".repeat(2_100_000) + "\n" + signedUrl + "\n",
@@ -161,6 +164,8 @@ describe("eval-and-research-hygiene rule", () => {
     expect(findings.some((f) => f.path === "skills/demo/evals/tasks/t02.json" && f.message.includes(CODE_EVAL_SCHEMA))).toBe(true);
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/manifest.json" && f.message.includes(CODE_EVAL_SCHEMA))).toBe(true);
     expect(findings.some((f) => f.path === "skills/demo/evals/fixtures/oversized.txt" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
+    expect(findings.some((f) => f.path === "skills/demo/evals/tasks/t03.json" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
+    expect(findings.every((f) => !f.message.includes("abcdef1234567890"))).toBe(true);
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/manifest.json" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/fixtures/utf16-url.csv" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
     expect(findings.some((f) => f.path === "skills/nestedlink/evals/fixtures/utf16-key.txt" && f.message.includes(CODE_EVAL_HYGIENE))).toBe(true);
@@ -173,7 +178,8 @@ describe("eval-and-research-hygiene rule", () => {
   test("enforces the offline dual-mode contract on skills/<slug>/evals/precheck.mjs", () => {
     const secretSpecTok = seed("signed_import_tok_", "9876543210");
     const badPrecheck = [
-      "import https from 'node:https';",
+      "import{request}from'node:https';",
+      "import { createRequire } from 'node:module'; const req = createRequire(import.meta.url);",
       "import dns from 'node:dns/promises';",
       "import remote from 'https://example.com/lib.mjs?token=" + secretSpecTok + "';",
       "import { spawnSync } from 'node:child_process';",
@@ -196,6 +202,7 @@ describe("eval-and-research-hygiene rule", () => {
     expect(msgs.some((m) => m.includes("curl or wget"))).toBe(true);
     expect(msgs.some((m) => m.includes("paid model/search API keys"))).toBe(true);
     expect(msgs.some((m) => m.includes("eval()"))).toBe(true);
+    expect(msgs.some((m) => m.includes("createRequire"))).toBe(true);
     expect(msgs.some((m) => m.includes("dual-mode offline contract"))).toBe(true);
     expect(msgs.some((m) => m.includes("JSON.stringify"))).toBe(true);
 

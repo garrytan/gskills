@@ -53,6 +53,7 @@ const PAID_API_KEY_RE = /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GO
 const NETWORK_API_RE = /\b(?:globalThis\s*\.\s*fetch|fetch\s*\(|WebSocket\b|XMLHttpRequest\b)/;
 const NETWORK_CLI_RE = /(?:(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'\x60](?:curl|wget)["'\x60]|(?:exec|execSync)\s*\(\s*["'\x60][^"'\x60]*\b(?:curl|wget)\b)/;
 const DYNAMIC_EVAL_RE = /\b(?:eval\s*\(|new\s+Function\s*\()/;
+const CREATE_REQUIRE_RE = /\bcreateRequire\b/;
 const DYNAMIC_IMPORT_CALL_RE = /(?<![.\w$])(?:import|require)\s*\(/g;
 
 function stripMarkdownCode(text) {
@@ -234,7 +235,7 @@ function checkInstalledSkillDocForEvalLeaks(rel, raw, out) {
 function extractStaticImports(code) {
   const specs = [];
   const importPatterns = [
-    { kind: "esm", re: /\b(?:import|export)\s[^;]*?\sfrom\s*["'\x60]([^"'\x60]+)["'\x60]/g },
+    { kind: "esm", re: /\b(?:import|export)(?:\s+|(?=[{*]))[^;]*?(?:\s+|(?<=[}*'"])|\b)from\s*["'\x60]([^"'\x60]+)["'\x60]/g },
     { kind: "esm", re: /\bimport\s*["'\x60]([^"'\x60]+)["'\x60]/g },
     { kind: "esm", re: /(?<![.\w$])import\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
     { kind: "cjs", re: /(?<![.\w$])require\s*\(\s*["'\x60]([^"'\x60\n$]+)["'\x60]\s*\)/g },
@@ -414,21 +415,38 @@ function checkEvalFileHygiene(ctx, rel, out) {
   // so large text fixtures never bypass credential, private-host, or JSON checks.
   const text = ctx.text(rel) ?? buf.toString("utf8");
 
-  if (isStructuredJson) {
+  let decodedJsonStrings = null;
+  if (isStructuredJson || rel.toLowerCase().endsWith(".json")) {
     let parseOk = false;
     let parsed;
     try {
       parsed = JSON.parse(text);
       parseOk = true;
     } catch {
-      out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": invalid JSON"));
+      if (isStructuredJson) out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": invalid JSON"));
     }
-    if (parseOk && (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))) {
-      out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": expected a JSON object"));
+    if (parseOk) {
+      if (isStructuredJson && (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))) {
+        out.push(finding(id, rel, 0, CODE_EVAL_SCHEMA + ": expected a JSON object"));
+      }
+      const vals = [];
+      const collect = (node) => {
+        if (typeof node === "string") { vals.push(node); return; }
+        if (Array.isArray(node)) { for (const item of node) collect(item); return; }
+        if (node && typeof node === "object") {
+          for (const [k, v] of Object.entries(node)) { vals.push(k); collect(v); }
+        }
+      };
+      collect(parsed);
+      if (vals.length) decodedJsonStrings = vals.join("\n");
     }
   }
 
   scanTextLinesForHygiene(rel, text, seenKeys, out, "eval file");
+  if (decodedJsonStrings) {
+    // Scan decoded JSON keys and string values too so slash/unicode escapes (e.g. https:\/\/) cannot bypass checks.
+    scanTextLinesForHygiene(rel, decodedJsonStrings, seenKeys, out, "eval JSON string");
+  }
 }
 
 function checkJsSyntax(absPath, rel, out) {
@@ -521,6 +539,9 @@ function checkPrecheckModuleOffline(ctx, slug, rel, text, visited, out, isEntry)
     if (DYNAMIC_EVAL_RE.test(line)) {
       out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not use eval() or new Function()"));
     }
+    if (CREATE_REQUIRE_RE.test(line)) {
+      out.push(finding(id, normRel, ln, CODE_EVAL_PRECHECK + ": precheck.mjs must not use createRequire()"));
+    }
   });
 
   if (isEntry) {
@@ -600,7 +621,8 @@ export function run(ctx) {
           const check = validateResearchDoc(text, { expectedSkill: slug });
           if (!check.ok) {
             for (const err of check.errors) {
-              out.push(finding(id, rel, 0, CODE_RESEARCH_SCHEMA + ": " + err));
+              const detail = typeof err === "string" ? err : [err?.code, err?.message].filter(Boolean).join(": ") || "invalid research document";
+              out.push(finding(id, rel, 0, CODE_RESEARCH_SCHEMA + ": " + detail));
             }
           }
         }

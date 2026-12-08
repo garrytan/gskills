@@ -83,13 +83,13 @@ function placeGstack(from: string, to: string, mode: 'installed' | 'copied') {
   }
 }
 
-function copySkills(from: string, to: string, only?: Set<string>) {
+function copySkills(from: string, to: string, only?: Set<string>, excludeEvals = false) {
   mkdirSync(to, { recursive: true });
   for (const s of listSkills(from)) {
     if (only && !only.has(s.folder)) continue;
     const skillSrc = join(from, s.folder);
     const evalsDir = join(skillSrc, 'evals');
-    const evalsLst = lstatSync(evalsDir, { throwIfNoEntry: false });
+    const evalsLst = excludeEvals ? lstatSync(evalsDir, { throwIfNoEntry: false }) : undefined;
     const skipEvals = Boolean(evalsLst && (evalsLst.isSymbolicLink() || statSync(evalsDir, { throwIfNoEntry: false })?.isDirectory()));
     cpSync(skillSrc, join(to, s.folder), {
       recursive: true,
@@ -154,7 +154,7 @@ export function materialize(root: string, setup: SetupId, spec: CatalogSpec): Ma
       const dir = join(home, 'plugins', name);
       mkdirSync(join(dir, '.claude-plugin'), { recursive: true });
       writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '0.0.0' }) + '\n');
-      for (const g of skills) copySkills(g.from, join(dir, 'skills'), new Set(g.folders));
+      for (const g of skills) copySkills(g.from, join(dir, 'skills'), new Set(g.folders), origin === 'gskills');
       plugins[`${name}@bench`] = [{ installPath: dir, scope: 'user', version: '0.0.0' }];
       enabled[`${name}@bench`] = true;
       namespaceOrigin[name] = origin;
@@ -190,7 +190,7 @@ export function materialize(root: string, setup: SetupId, spec: CatalogSpec): Ma
     const kept = join(state, 'gbrain-skills');
     const extra = join(state, 'gskills');
     copySkills(spec.gbrainSkills, kept, new Set(gbrainKept.map(s => s.folder)));
-    for (const s of gskills) copySkills(s.dir, extra, new Set([s.folder]));
+    for (const s of gskills) copySkills(s.dir, extra, new Set([s.folder]), true);
     const sources: Array<[Origin, string]> = [['gbrain', kept], ['gskills', extra]];
     if (setup.crowded) {
       if (!spec.distractors || !existsSync(spec.distractors)) throw new Error(`setup ${setupName(setup)} needs the distractor folder (--distractors)`);
@@ -216,7 +216,7 @@ export function materialize(root: string, setup: SetupId, spec: CatalogSpec): Ma
     mkdirSync(codexHome, { recursive: true });
     if (setup.gstack) placeGstack(gstackDir!, codexHome, spec.gstackMode ?? 'installed');
     const extra = join(home, '.gskills', 'skills');
-    for (const s of gskills) copySkills(s.dir, extra, new Set([s.folder]));
+    for (const s of gskills) copySkills(s.dir, extra, new Set([s.folder]), true);
     catalogs.push({ name: 'codex-user', build: ['--catalog', 'codex-user', '--dir', agents, '--dir', codexHome, '--dir', extra, '--harness', h] });
     catalogOrigin['codex-user'] = 'by-name';
     const order: Array<[Origin, { name: string }[]]> = [['gbrain', gbrainKept], ['gstack', gstack], ['gskills', listSkills(extra)]];

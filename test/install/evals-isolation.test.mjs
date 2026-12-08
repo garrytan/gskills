@@ -311,7 +311,7 @@ describe('release manifest v3/v4 compatibility and pin-preserving upgrade refusa
       expectCommit: 'c'.repeat(40),
       expectManifest: 'd'.repeat(64),
     });
-    expect(defaultOriginPins).not.toContain('--origin');
+    expect(defaultOriginPins).toContain('--origin ' + DEFAULT_ORIGIN);
     expect(defaultOriginPins).toContain('--expect-commit ' + 'c'.repeat(40));
     expect(defaultOriginPins).toContain('--expect-manifest ' + 'd'.repeat(64));
   });

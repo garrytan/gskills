@@ -358,10 +358,11 @@ describe('routing-gate sidecar exemption (isNonRoutingSkillSidecar and --no-rena
     expect(movedEval[0]).toContain('skills/a/SKILL.md');
   });
 
-  test('materialize excludes skills/<slug>/evals/ (including nested evals/tmp/SKILL.md) while keeping SKILL.md and RESEARCH.md', () => {
+  test('materialize excludes skills/<slug>/evals/ strictly for gskills while preserving SKILL.md, RESEARCH.md, and non-gskills catalogs', () => {
     const base = mkdtempSync(join(tmpdir(), 'gskills-topo-evals-'));
     const gbrainSkills = join(base, 'gbrain-skills');
     const gskills = join(base, 'gskills');
+    const project = join(base, 'project-skills');
     const outRoot = join(base, 'out');
     mkdirSync(join(gbrainSkills, 'kept'), { recursive: true });
     writeFileSync(join(gbrainSkills, 'kept', 'SKILL.md'), '---\nname: kept\ndescription: kept skill\n---\n# kept\n');
@@ -370,11 +371,15 @@ describe('routing-gate sidecar exemption (isNonRoutingSkillSidecar and --no-rena
     writeFileSync(join(gskills, 'demo', 'RESEARCH.md'), '# Research\n');
     writeFileSync(join(gskills, 'demo', 'evals', 'precheck.mjs'), '// eval only\n');
     writeFileSync(join(gskills, 'demo', 'evals', 'tmp', 'SKILL.md'), '---\nname: leaked\n---\n');
+    mkdirSync(join(project, 'proj', 'evals'), { recursive: true });
+    writeFileSync(join(project, 'proj', 'SKILL.md'), '---\nname: proj\ndescription: proj skill\n---\n# proj\n');
+    writeFileSync(join(project, 'proj', 'evals', 'keep.txt'), 'kept for project catalog\n');
 
     materialize(outRoot, { harness: 'codex', gstack: false }, {
       gbrainSkills,
       gbrainKeep: ['kept'],
       gskills: [gskills],
+      project,
       gskillsPlugin: 'gsk',
     });
 
@@ -383,5 +388,6 @@ describe('routing-gate sidecar exemption (isNonRoutingSkillSidecar and --no-rena
     expect(existsSync(join(staged, 'RESEARCH.md'))).toBe(true);
     expect(existsSync(join(staged, 'evals'))).toBe(false);
     expect(existsSync(join(staged, 'evals', 'tmp', 'SKILL.md'))).toBe(false);
+    expect(existsSync(join(outRoot, 'project', '.agents', 'skills', 'proj', 'evals', 'keep.txt'))).toBe(true);
   });
 });

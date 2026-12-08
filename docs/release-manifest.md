@@ -66,7 +66,7 @@ git pull
 node install.mjs --release <tag> --origin <origin> --expect-commit <commit> --expect-manifest <sha256>
 ```
 
-Omit `--origin <origin>` when installing from the default GitHub repository. Current installers include all supplied pin flags directly in the `GSKILLS_RELEASE_INCOMPATIBLE` recovery hint; if you hit that error on an older unpatched format-3 client before upgrading to a format-4 release, keep your original `--origin`, `--expect-commit`, and `--expect-manifest` flags when re-running after `git pull`.
+Current installers include the resolved `--origin` and all supplied pin flags directly in the `GSKILLS_RELEASE_INCOMPATIBLE` recovery hint (preventing `GSKILLS_ORIGIN` overrides from silently switching origins); if you hit that error on an older unpatched format-3 client before upgrading to a format-4 release, keep your original `--origin`, `--expect-commit`, and `--expect-manifest` flags when re-running after `git pull`.
 
 One file is never listed: `gskills-manifest.json` itself, since it cannot hold its own digest. The generated page is written next to it, outside the tree, so it is not listed either.
 
