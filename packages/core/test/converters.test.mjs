@@ -298,7 +298,7 @@ test('PDF text analysis, dehyphenation, and born-digital PDF extraction', async 
     const binDir = join(dir, 'bin');
     mkdirSync(binDir, { recursive: true });
     writeShim(binDir, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Title: Born Digital Guide"\necho "Pages: 2"\necho "Encrypted: no"');
-    writeShim(binDir, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nprintf "Chapter 1: Overview\n' + cleanText.trim() + '\fChapter 2: Practice\n' + cleanText.trim() + '" > "$out"');
+    writeShim(binDir, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" = "-" ]; then printf "Chapter 1: Overview\n' + cleanText.trim() + '\fChapter 2: Practice\n' + cleanText.trim() + '"; else printf "Chapter 1: Overview\n' + cleanText.trim() + '\fChapter 2: Practice\n' + cleanText.trim() + '" > "$out"; fi');
 
     const pdfBytes = buildMinimalPdf(['Page 1 body', 'Page 2 body']);
     assert.equal(hasPdfMagic(pdfBytes), true);
@@ -337,7 +337,7 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
     const tessBin = join(dir, 'bin-tess');
     mkdirSync(tessBin, { recursive: true });
     writeShim(tessBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 2"\necho "Encrypted: no"');
-    writeShim(tessBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nprintf "\f" > "$out"');
+    writeShim(tessBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" = "-" ]; then printf "\f"; else printf "\f" > "$out"; fi');
     writeShim(tessBin, 'pdftoppm', [
       'if [ "$1" = "-v" ]; then echo "pdftoppm version 24.02.0" >&2; exit 0; fi',
       'prefix=""',
@@ -370,9 +370,10 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
       'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi',
       'out=""',
       'for arg in "$@"; do out="$arg"; done',
+      'emit() { if [ "$out" = "-" ]; then printf "%s" "$1"; else printf "%s" "$1" > "$out"; fi; }',
       'case "$*" in',
-      '  *ocr*.pdf*) printf "Clean text produced by ocrmypdf pipeline with complete readable sentences for book synthesis and verification. Every page carries rich readable English prose exceeding minimum length and printable character quality thresholds comfortably. Adding more clean sentences so total extracted text clears the five hundred character document density floor reliably for deterministic test execution across every platform and environment. Furthermore, engineering systems that preserve invariants across retries, interruptions, and offline boundaries require explicit checksums, atomic writes, and clear diagnostic messages for every failure mode." > "$out" ;;',
-      '  *) printf " " > "$out" ;;',
+      '  *ocr*.pdf*) emit "Clean text produced by ocrmypdf pipeline with complete readable sentences for book synthesis and verification. Every page carries rich readable English prose exceeding minimum length and printable character quality thresholds comfortably. Adding more clean sentences so total extracted text clears the five hundred character document density floor reliably for deterministic test execution across every platform and environment. Furthermore, engineering systems that preserve invariants across retries, interruptions, and offline boundaries require explicit checksums, atomic writes, and clear diagnostic messages for every failure mode." ;;',
+      '  *) emit " " ;;',
       'esac',
     ].join('\n'));
     writeShim(ocrmyBin, 'ocrmypdf', [
@@ -402,7 +403,7 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
     const mixedGarbleBin = join(dir, 'bin-mixed-garble');
     mkdirSync(mixedGarbleBin, { recursive: true });
     writeShim(mixedGarbleBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 2"\necho "Encrypted: no"');
-    writeShim(mixedGarbleBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nprintf "\f" > "$out"');
+    writeShim(mixedGarbleBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" = "-" ]; then printf "\f"; else printf "\f" > "$out"; fi');
     writeShim(mixedGarbleBin, 'pdftoppm', [
       'if [ "$1" = "-v" ]; then echo "pdftoppm version 24.02.0" >&2; exit 0; fi',
       'prefix=""',
@@ -431,7 +432,7 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
     const indexPageBin = join(dir, 'bin-index-page');
     mkdirSync(indexPageBin, { recursive: true });
     writeShim(indexPageBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 2"\necho "Encrypted: no"');
-    writeShim(indexPageBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nprintf "\f" > "$out"');
+    writeShim(indexPageBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" = "-" ]; then printf "\f"; else printf "\f" > "$out"; fi');
     writeShim(indexPageBin, 'pdftoppm', [
       'if [ "$1" = "-v" ]; then echo "pdftoppm version 24.02.0" >&2; exit 0; fi',
       'prefix=""',
@@ -452,9 +453,42 @@ test('PDF converter handles encrypted PDF, scanned OCR fallback (tesseract & ocr
     });
     assert.equal(idxOk.ocrApplied, true);
     assert.ok(idxOk.markdown.includes('Adams, John, 12'));
+
+    // Fix 8f: streaming pdftotext exceeding extraction byte budget is killed mid-stream with document_limit_exceeded
+    const bombBin = join(dir, 'bin-bomb');
+    mkdirSync(bombBin, { recursive: true });
+    writeShim(bombBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Pages: 1"\necho "Encrypted: no"');
+    writeShim(bombBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\ndd if=/dev/zero bs=65536 count=600 2>/dev/null | tr "\\0" "A"');
+    clearCapabilityProbeCache();
+    await assert.rejects(
+      () => extractPdfWithOcr(pdfBytes, { env: { ...process.env, PATH: bombBin + ':/usr/bin:/bin' } }),
+      (err) => err instanceof DocumentConversionError && err.code === 'document_limit_exceeded',
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('EPUB spine referencing a missing OPF manifest item fails closed as document_unreadable', () => {
+  const opfMissing = [
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">',
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Broken Spine Book</dc:title></metadata>',
+    '<manifest><item id="ch1" href="chapters/ch1.xhtml" media-type="application/xhtml+xml"/></manifest>',
+    '<spine><itemref idref="ch1"/><itemref idref="missing_ch2"/></spine>',
+    '</package>',
+  ].join('');
+  const brokenEpub = writeZipArchive([
+    { name: 'mimetype', data: Buffer.from('application/epub+zip'), compress: false },
+    { name: 'META-INF/container.xml', data: Buffer.from('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>') },
+    { name: 'OEBPS/content.opf', data: Buffer.from(opfMissing) },
+    { name: 'OEBPS/chapters/ch1.xhtml', data: Buffer.from('<html><body><h1>Ch 1</h1><p>Valid chapter text.</p></body></html>') },
+  ]);
+  const conv = new EpubConverter();
+  assert.throws(
+    () => conv.convert(brokenEpub, { filename: 'broken.epub', extension: '.epub' }),
+    (err) => err instanceof DocumentConversionError && err.code === 'document_unreadable' && err.message.includes('missing_ch2'),
+  );
 });
 
 test('probeIngestionTools accurately classifies full, text-only, empty, and policy-disabled environments', () => {
@@ -643,7 +677,7 @@ test('ZIP64 LFH 0xFFFFFFFF sentinel resolves via LFH extra field and rejects mis
     const fakeBin = join(tmpPdf, 'bin');
     mkdirSync(fakeBin, { recursive: true });
     writeShim(fakeBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Title: Huge PDF"\necho "Pages: 3"\necho "Encrypted: no"');
-    writeShim(fakeBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\npython3 -c "import sys; open(sys.argv[1], \'w\').write((\'Chapter 1: Big\\n\' + \'Alpha beta gamma \'*300 + \'\\f\')*3)" "$out"');
+    writeShim(fakeBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\npython3 -c "import sys; s=(\'Chapter 1: Big\\n\' + \'Alpha beta gamma \'*300 + \'\\f\')*3; (sys.stdout.write(s) if sys.argv[1] == \'-\' else open(sys.argv[1], \'w\').write(s))" "$out"');
     const fakePdfBytes = Buffer.from('%PDF-1.4\n%EOF\n', 'utf8');
     const env = { ...process.env, PATH: fakeBin + ':' + (process.env.PATH || '') };
     clearCapabilityProbeCache();

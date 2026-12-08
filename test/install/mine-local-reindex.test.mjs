@@ -433,6 +433,18 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(fs.existsSync(path.join(ws1, 'skills', 'quote-card', 'SKILL.md'))).toBe(true);
     fs.renameSync(savedActive, path.join(paths.skills, 'quote-card'));
 
+    // 5c. skills off fails closed and preserves a managed workspace skill path replaced by a regular file
+    const savedWsQc = path.join(tmp, 'saved-ws-qc');
+    const wsQcPath = path.join(ws1, 'skills', 'quote-card');
+    fs.renameSync(wsQcPath, savedWsQc);
+    fs.writeFileSync(wsQcPath, 'important user regular file\n');
+    const offRegFile = gskills(['skills', 'off', 'quote-card', '--json'], env);
+    expect(offRegFile.status).not.toBe(0);
+    expect(fs.lstatSync(wsQcPath).isFile()).toBe(true);
+    expect(fs.readFileSync(wsQcPath, 'utf8')).toBe('important user regular file\n');
+    fs.rmSync(wsQcPath);
+    fs.renameSync(savedWsQc, wsQcPath);
+
     // 6. Uninstall removes unmodified managed workspace files, keeps locally edited managed files, and keeps unmanaged files
     const editedLibPath = path.join(ws1, 'lib', 'books', 'slug.mjs');
     fs.appendFileSync(editedLibPath, '\n// operator customization\n');

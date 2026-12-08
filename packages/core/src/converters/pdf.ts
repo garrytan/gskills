@@ -437,14 +437,31 @@ export async function extractPdfWithOcr(
       }
     }
 
-    // 2. Streamed reading-order pdftotext writing directly to a 0600 temp file (NO -layout, zero ENOBUFS!)
-    const rawTxtPath = join(scratchDir, 'raw.txt');
+    // 2. Streamed reading-order pdftotext over bounded stdout pipe (NO -layout, live byte-cap termination)
+    const maxRawTxtBytes = Math.max(limits.maxOutputBytes * 4, 32 * 1024 * 1024);
     const txtRes = await runBoundedSubprocess(
       probe.backends.pdftotext.path,
-      [pdfPath, rawTxtPath],
-      { env, timeoutMs: 120_000 },
+      [pdfPath, '-'],
+      { env, timeoutMs: 120_000, maxOutputBytes: maxRawTxtBytes },
     );
-    if (txtRes.code !== 0 || !existsSync(rawTxtPath)) {
+    if (txtRes.overflow) {
+      throw new DocumentConversionError(
+        'document_limit_exceeded',
+        `pdftotext output exceeded extraction budget (${maxRawTxtBytes} bytes) during streaming extraction.`,
+        'Split the PDF into smaller volumes or raise maxOutputBytes.',
+        'pdftotext_output_limit',
+        { detail: { max_bytes: maxRawTxtBytes } },
+      );
+    }
+    if (txtRes.timedOut) {
+      throw new DocumentConversionError(
+        'document_limit_exceeded',
+        'pdftotext timed out while extracting text.',
+        'Split the PDF into smaller volumes.',
+        'pdftotext_timeout',
+      );
+    }
+    if (txtRes.code !== 0) {
       if (encryptedFlag || /password|encrypt|permission/i.test(txtRes.stderr)) {
         throw new DocumentConversionError(
           'document_encrypted',
@@ -461,19 +478,7 @@ export async function extractPdfWithOcr(
         'pdftotext_failed',
       );
     }
-    chmodSync(rawTxtPath, 0o600);
-    const maxRawTxtBytes = Math.max(limits.maxOutputBytes * 4, 32 * 1024 * 1024);
-    const rawTxtSize = statSync(rawTxtPath).size;
-    if (rawTxtSize > maxRawTxtBytes) {
-      throw new DocumentConversionError(
-        'document_limit_exceeded',
-        `pdftotext output (${rawTxtSize} bytes) exceeds extraction budget (${maxRawTxtBytes} bytes).`,
-        'Split the PDF into smaller volumes or raise maxOutputBytes.',
-        'pdftotext_output_limit',
-        { detail: { raw_bytes: rawTxtSize, max_bytes: maxRawTxtBytes } },
-      );
-    }
-    const rawTxt = readFileSync(rawTxtPath, 'utf8');
+    const rawTxt = txtRes.stdout;
     const pages = splitFormFeedPages(rawTxt, infoPages);
 
     // 3. Per-page AND document-level OR-based garble / density gate
@@ -545,7 +550,6 @@ export async function extractPdfWithOcr(
           if (useOcrmypdf && probe.backends.ocrmypdf.path) {
             const pageSpec = formatPageRanges(uncachedFlagged);
             const ocrPdfPath = join(scratchDir, 'ocr.pdf');
-            const ocrTxtPath = join(scratchDir, 'ocr-pages.txt');
             const jobs = String(Math.max(1, Math.min(4, cpus().length || 1)));
             const remainingMs = Math.max(1000, Math.min(totalBudgetMs, uncachedFlagged.length * perPageTimeoutMs));
 
@@ -595,10 +599,27 @@ export async function extractPdfWithOcr(
 
             const reTxtRes = await runBoundedSubprocess(
               probe.backends.pdftotext.path,
-              [ocrPdfPath, ocrTxtPath],
-              { env, timeoutMs: 120_000 },
+              [ocrPdfPath, '-'],
+              { env, timeoutMs: 120_000, maxOutputBytes: maxRawTxtBytes },
             );
-            if (reTxtRes.code !== 0 || !existsSync(ocrTxtPath)) {
+            if (reTxtRes.overflow) {
+              throw new DocumentConversionError(
+                'document_limit_exceeded',
+                `Post-OCR extracted text exceeded extraction budget (${maxRawTxtBytes} bytes) during streaming extraction.`,
+                'Split the PDF into smaller volumes before OCR.',
+                'ocr_output_limit',
+                { detail: { max_bytes: maxRawTxtBytes } },
+              );
+            }
+            if (reTxtRes.timedOut) {
+              throw new DocumentConversionError(
+                'document_limit_exceeded',
+                'pdftotext timed out on OCR output PDF.',
+                'Split the PDF into smaller volumes before OCR.',
+                'ocr_pdftotext_timeout',
+              );
+            }
+            if (reTxtRes.code !== 0) {
               throw new DocumentConversionError(
                 'document_unreadable',
                 'pdftotext failed on OCR output PDF.',
@@ -606,18 +627,7 @@ export async function extractPdfWithOcr(
                 'ocr_pdftotext_failed',
               );
             }
-            chmodSync(ocrTxtPath, 0o600);
-            const ocrTxtSize = statSync(ocrTxtPath).size;
-            if (ocrTxtSize > maxRawTxtBytes) {
-              throw new DocumentConversionError(
-                'document_limit_exceeded',
-                `Post-OCR extracted text (${ocrTxtSize} bytes) exceeds extraction budget (${maxRawTxtBytes} bytes).`,
-                'Split the PDF into smaller volumes before OCR.',
-                'ocr_output_limit',
-                { detail: { ocr_bytes: ocrTxtSize, max_bytes: maxRawTxtBytes } },
-              );
-            }
-            const ocrExtractedPages = splitFormFeedPages(readFileSync(ocrTxtPath, 'utf8'), pages.length);
+            const ocrExtractedPages = splitFormFeedPages(reTxtRes.stdout, pages.length);
             for (const p of uncachedFlagged) {
               const recovered = ocrExtractedPages[p - 1] ?? '';
               pages[p - 1] = recovered;

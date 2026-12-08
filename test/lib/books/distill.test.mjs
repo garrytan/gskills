@@ -78,6 +78,7 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     const check = await checkDistilledSkill({
       skillDir,
       sourceChunks: [sourceText],
+      expectedOriginalSourceSha256: origSha,
       expectedNormalizedSha256: normSha,
       normalizedText: sourceText,
     });
@@ -197,11 +198,46 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     const mismatchRes = await checkDistilledSkill({
       skillDir: privDir,
       sourceChunks: ['unrelated source text'],
+      expectedOriginalSourceSha256: srcSha,
       expectedNormalizedSha256: 'f'.repeat(64),
       missingChunks: ['chunk-0001 (missing)'],
     });
     expect(mismatchRes.ok).toBe(false);
     expect(mismatchRes.errors.some((e) => e.includes('normalized_sha256 does not match'))).toBe(true);
     expect(mismatchRes.errors.some((e) => e.includes('missing or unverified manifest chunk'))).toBe(true);
+
+    // Fix 1: public visibility with private sensitivity preserves sensitivity, writes 0600/0700, and blocks exportCandidateBrief
+    const sensDir = path.join(root, 'sens-skill');
+    const sensArtifacts = buildDistillArtifacts({
+      slug: 'sens-skill',
+      title: 'Sensitive Public-Visibility Skill',
+      description: 'Public visibility atom carrying private sensitivity must stay 0600 and non-exportable.',
+      triggers: ['sensitive check'],
+      digestSlug: 'media/books/inbox/sens',
+      originalSourceSha256: srcSha,
+      normalizedSha256: normSha,
+      atoms: makeActionableAtoms(5).map((a) => ({ ...a, visibility: 'public', sensitivity: 'private' })),
+    });
+    expect(sensArtifacts.provenance.source_atoms.every((a) => a.sensitivity === 'private')).toBe(true);
+    writeDistilledSkillDir(sensDir, sensArtifacts);
+    expect(fs.statSync(path.join(sensDir, 'SKILL.md')).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.join(sensDir, 'references')).mode & 0o777).toBe(0o700);
+    const writtenProv = JSON.parse(fs.readFileSync(path.join(sensDir, 'references', 'provenance.json'), 'utf8'));
+    const sensExport = exportCandidateBrief({
+      domainSlug: 'sensitive-public-vis',
+      sourceChunks: ['Distinct unrelated source text for prefilter test.'],
+      sourceAtoms: writtenProv.source_atoms,
+    });
+    expect(sensExport.ok).toBe(false);
+    expect(sensExport.hygiene.checks.private_visibility_leak.ok).toBe(false);
+
+    // Fix 3: unbound manifest missing source hashes cannot pass the copyright gate
+    const unboundRes = await checkDistilledSkill({
+      skillDir: privDir,
+      sourceChunks: ['Unrelated chunk text with valid per-chunk sha256'],
+    });
+    expect(unboundRes.ok).toBe(false);
+    expect(unboundRes.errors.some((e) => e.includes('manifest original_source_sha256 is required'))).toBe(true);
+    expect(unboundRes.errors.some((e) => e.includes('manifest normalized_sha256 is required'))).toBe(true);
   });
 });

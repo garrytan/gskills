@@ -456,6 +456,8 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
       shelf_slug: 'inbox/trace-book',
       original_source_ref: bookFile,
       original_source_sha256: ing.manifest.original_source_sha256,
+      normalized_sha256: ing.manifest.normalized_sha256,
+      book_quote: '# Trace Book',
       source_offset: [0, 12],
     }));
     const traceCli = spawnSync(process.execPath, [queueScript, '--trace', atomJson, '--root', booksRoot, '--json'], { env: cliEnv, encoding: 'utf8' });
@@ -464,5 +466,171 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(traceOut.verified).toBe(true);
     expect(traceOut.normalized_verified).toBe(true);
     expect(traceOut.excerpt).toBe('# Trace Book');
+  });
+
+  test('stage-1 queue hardening: oversized claim rejection, immutable preflight run_id, live mutex liveness, proposed-ledger library preflight, and pinned traceAtom', async () => {
+    // Fix 6: claimBook rejects an oversized sparse file (>256 MiB) BEFORE reading its bytes
+    const { booksRoot: bigRoot, env: bigEnv } = makeWorkspace('books-oversized');
+    const sparsePath = path.join(bigRoot, 'inbox', 'huge-sparse.pdf');
+    fs.writeFileSync(sparsePath, '%PDF-1.4\n');
+    fs.truncateSync(sparsePath, 257 * 1024 * 1024);
+    expect(() => claimBook({ root: bigRoot, env: bigEnv })).toThrow(/exceeds maxInputBytes/);
+
+    // Fix 7: preflightApproval fails closed when an existing run_id is reused with a different binding
+    const { booksRoot: preRoot, env: preEnv } = makeWorkspace('books-preflight-immutable');
+    const sha1 = createHash('sha256').update('book-1').digest('hex');
+    const sha2 = createHash('sha256').update('book-2').digest('hex');
+    const p1 = preflightApproval({ root: preRoot, runId: 'run-fixed-01', originalSourceSha256: sha1, stage: 'stage2', maxChunks: 4, env: preEnv });
+    expect(p1.status).toBe('pending');
+    expect(() =>
+      preflightApproval({ root: preRoot, runId: 'run-fixed-01', originalSourceSha256: sha2, stage: 'stage2', maxChunks: 4, env: preEnv }),
+    ).toThrow(/already exists with a different binding/);
+    expect(() =>
+      preflightApproval({ root: preRoot, runId: 'run-fixed-01', originalSourceSha256: sha1, stage: 'stage2', maxChunks: 99, env: preEnv }),
+    ).toThrow(/already exists with a different binding/);
+    // Original binding remains intact and approvable only for its original parameters
+    const approved = approveRun({ root: preRoot, runId: 'run-fixed-01', originalSourceSha256: sha1, stage: 'stage2', maxChunks: 4, env: preEnv });
+    expect(approved.status).toBe('approved');
+    expect(approved.binding.max_chunks).toBe(4);
+
+    // Fix 8a: withBreakMutex refuses to steal an expired .break mutex held by a LIVE process on this host,
+    // while reclaiming an expired .break mutex held by a dead PID
+    const sp = storePaths(preRoot, preEnv);
+    fs.mkdirSync(sp.stateDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sp.breakLockFile, JSON.stringify({
+      token: 'live-holder-token',
+      pid: process.pid,
+      created_at: new Date(Date.now() - 120_000).toISOString(),
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    }));
+    expect(() => withBreakMutex(sp, () => 'should-not-run', { breakTtlMs: 1000, waitTimeoutMs: 60 })).toThrow(/Timed out waiting for queue lease mutex/);
+    // Now overwrite with a dead PID -> reclaimed cleanly
+    fs.writeFileSync(sp.breakLockFile, JSON.stringify({
+      token: 'dead-holder-token',
+      pid: 999999999,
+      created_at: new Date(Date.now() - 120_000).toISOString(),
+      expires_at: new Date(Date.now() - 60_000).toISOString(),
+    }));
+    expect(withBreakMutex(sp, () => 'reclaimed-dead', { breakTtlMs: 1000, waitTimeoutMs: 500 })).toBe('reclaimed-dead');
+
+    // Fix 8b: completing a PUBLIC book when done.json already has a PRIVATE book preflights library-private.md
+    // BEFORE mutating done.json or book-index.json
+    const { booksRoot: libRoot, env: libEnv } = makeWorkspace('books-lib-preflight');
+    const privBook = path.join(libRoot, 'inbox', 'a-private.md');
+    const pubBook = path.join(libRoot, 'inbox', 'b-public.md');
+    fs.writeFileSync(privBook, '# Private Book\n\nInternal guidance.\n');
+    fs.writeFileSync(pubBook, '# Public Book\n\nPublic engineering craft.\n');
+    const cPriv = claimBook({ root: libRoot, env: libEnv });
+    markDone({
+      root: libRoot,
+      leaseId: cPriv.lease.lease_id,
+      env: libEnv,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: cPriv.lease.slug,
+        original_source_sha256: cPriv.lease.source_sha256,
+        title: 'Private Book',
+        atoms_verified: 5,
+        rejection_rate: 0,
+        visibility: 'private',
+      },
+    });
+    // Operator replaces library-private.md with hand-authored non-generated content
+    const libPaths = storePaths(libRoot, libEnv);
+    fs.writeFileSync(libPaths.libraryPrivateFile, '# My Hand-Written Private Notes\nDo not overwrite.\n');
+    const cPub = claimBook({ root: libRoot, env: libEnv });
+    const doneBefore = fs.readFileSync(libPaths.doneFile, 'utf8');
+    expect(() =>
+      markDone({
+        root: libRoot,
+        leaseId: cPub.lease.lease_id,
+        env: libEnv,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: cPub.lease.slug,
+          original_source_sha256: cPub.lease.source_sha256,
+          title: 'Public Book',
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library-private.md/);
+    // done.json MUST remain untouched (atomic preflight before mutation)
+    expect(fs.readFileSync(libPaths.doneFile, 'utf8')).toBe(doneBefore);
+
+    // Fix 8c & 8d: traceAtom accepts Devanagari combining marks (गणित), requires pinned normalized_sha256, and verifies book_quote
+    const { booksRoot: trRoot, env: trEnv } = makeWorkspace('books-trace-unicode');
+    const hiFile = path.join(trRoot, 'inbox', 'गणित.md');
+    fs.writeFileSync(hiFile, '# गणित\n\nसटीक सत्यापन हर डेटा पाइपलाइन की बुनियाद है।\n');
+    const hiIng = await ingestBook({ file: hiFile, root: trRoot, env: trEnv });
+    const normTxt = fs.readFileSync(hiIng.normalized_path, 'utf8');
+    const targetQuote = 'सटीक सत्यापन हर डेटा पाइपलाइन की बुनियाद है।';
+    const qIdx = normTxt.indexOf(targetQuote);
+    expect(qIdx).toBeGreaterThanOrEqual(0);
+
+    // Succeeds with combining-mark slug + pinned normalized_sha256 + matching book_quote
+    const okTrace = traceAtom({
+      root: trRoot,
+      env: trEnv,
+      atom: {
+        shelf_slug: hiIng.manifest.shelf_slug,
+        original_source_ref: hiFile,
+        original_source_sha256: hiIng.manifest.original_source_sha256,
+        normalized_sha256: hiIng.manifest.normalized_sha256,
+        book_quote: targetQuote,
+        source_offset: [qIdx, qIdx + targetQuote.length],
+      },
+    });
+    expect(okTrace.verified).toBe(true);
+    expect(okTrace.normalized_verified).toBe(true);
+    expect(okTrace.excerpt).toBe(targetQuote);
+
+    // Rejects missing normalized_sha256 when source_offset is supplied
+    expect(() =>
+      traceAtom({
+        root: trRoot,
+        env: trEnv,
+        atom: {
+          shelf_slug: hiIng.manifest.shelf_slug,
+          original_source_ref: hiFile,
+          original_source_sha256: hiIng.manifest.original_source_sha256,
+          book_quote: targetQuote,
+          source_offset: [qIdx, qIdx + targetQuote.length],
+        },
+      }),
+    ).toThrow(/missing required 64-hex normalized_sha256/);
+
+    // Rejects drifted normalized_sha256 (simulated OCR shift)
+    expect(() =>
+      traceAtom({
+        root: trRoot,
+        env: trEnv,
+        atom: {
+          shelf_slug: hiIng.manifest.shelf_slug,
+          original_source_ref: hiFile,
+          original_source_sha256: hiIng.manifest.original_source_sha256,
+          normalized_sha256: 'a'.repeat(64),
+          book_quote: targetQuote,
+          source_offset: [qIdx, qIdx + targetQuote.length],
+        },
+      }),
+    ).toThrow(/OCR drift|does not match/);
+
+    // Rejects excerpt that does not match recorded book_quote even when hashes and bounds match
+    expect(() =>
+      traceAtom({
+        root: trRoot,
+        env: trEnv,
+        atom: {
+          shelf_slug: hiIng.manifest.shelf_slug,
+          original_source_ref: hiFile,
+          original_source_sha256: hiIng.manifest.original_source_sha256,
+          normalized_sha256: hiIng.manifest.normalized_sha256,
+          book_quote: 'Completely unrelated quote text.',
+          source_offset: [qIdx, qIdx + targetQuote.length],
+        },
+      }),
+    ).toThrow(/does not match recorded atom.book_quote/);
   });
 });

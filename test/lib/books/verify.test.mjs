@@ -302,7 +302,8 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(res.atoms.length).toBe(2);
     expect(res.atoms[0].slug).not.toBe(res.atoms[1].slug);
 
-    const plan = buildGbrainWritePlan({ digestSlug: manifest.canonical_source_slug, digestContent: '# Collision Book\n', atoms: res.atoms });
+    const validCollisionDigest = '---\ntype: media\nsubtype: book-digest\ndream_generated: true\nextract_atoms: false\ntitle: Collision Book\n---\n\n# Collision Book\n';
+    const plan = buildGbrainWritePlan({ digestSlug: manifest.canonical_source_slug, digestContent: validCollisionDigest, atoms: res.atoms });
     const tmp = testDir('books-write-failclosed');
     const ledgerPath = path.join(tmp, 'ledger.json');
 
@@ -331,5 +332,85 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     });
     expect(badReadBack.ok).toBe(false);
     expect(badReadBack.status).toBe('read_back_mismatch');
+
+    // Fix 4: invalid digest (e.g. extract_atoms: true) is rejected in buildGbrainWritePlan AND applyGbrainWritePlan before putPages
+    const badDigest = '---\ntype: media\nsubtype: book-digest\ndream_generated: true\nextract_atoms: true\ntitle: Bad Digest\n---\n\n# Bad\n';
+    expect(() =>
+      buildGbrainWritePlan({ digestSlug: manifest.canonical_source_slug, digestContent: badDigest, atoms: res.atoms }),
+    ).toThrow(/extract_atoms: false/);
+
+    let badPutCalls = 0;
+    const tamperedPlan = {
+      ...plan,
+      put_pages_batch: {
+        ...plan.put_pages_batch,
+        params: {
+          ...plan.put_pages_batch.params,
+          pages: [{ slug: plan.digest_slug, content: badDigest }, ...plan.put_pages_batch.params.pages.slice(1)],
+        },
+      },
+    };
+    await expect(
+      applyGbrainWritePlan(tamperedPlan, {
+        ledgerPath: path.join(tmp, 'ledger3.json'),
+        client: {
+          putPages: async () => {
+            badPutCalls++;
+            return { ok: true, pages_written: 1 };
+          },
+          addLink: async () => ({ ok: true }),
+          getPage: async () => null,
+        },
+      }),
+    ).rejects.toThrow(/extract_atoms: false/);
+    expect(badPutCalls).toBe(0);
+
+    // Fix 5: Unicode-aware deduplication preserves unrelated Cyrillic atoms and never merges empty-trigram atoms
+    const ruDedup = deduplicateAtoms([
+      {
+        slug: 'atoms/2026-01-01-geology',
+        title: 'Геология коры',
+        lesson: 'Изучайте тектонику литосферных плит и вулканические разломы земной коры.',
+        body: 'Сейсмические волны отражаются от глубинных слоев мантии.',
+        book_quote: 'Тектоника литосферных плит определяет рельеф континентов.',
+        concepts: ['earth-science'],
+      },
+      {
+        slug: 'atoms/2026-01-01-music',
+        title: 'Музыкальная гармония',
+        lesson: 'Стройте полифонические аккорды и ритмический контрапункт симфонического оркестра.',
+        body: 'Тембровый баланс струнных и духовых создает выразительную динамику.',
+        book_quote: 'Полифонический контрапункт связывает независимые мелодические линии.',
+        concepts: ['music-theory'],
+      },
+    ]);
+    expect(ruDedup.length).toBe(2);
+
+    const punctDedup = deduplicateAtoms([
+      { slug: 'atoms/2026-01-01-p1', title: '---', lesson: '!!! ???', body: '...', book_quote: '***', concepts: ['c1'] },
+      { slug: 'atoms/2026-01-01-p2', title: '===', lesson: '@@@ ###', body: '///', book_quote: '&&&', concepts: ['c2'] },
+    ]);
+    expect(punctDedup.length).toBe(2);
+
+    // Fix 8d: verifyBookAtoms pins manifest.normalized_sha256 on verified atoms and renders it in frontmatter
+    const pinnedManifest = { ...manifest, normalized_sha256: sha256('normalized-corpus') };
+    const pinnedRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: new Map([['c1', chunkText]]),
+      candidates: [
+        {
+          title: 'Pin Normalized Hash',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Pin normalized hash on verified atoms.',
+          lesson: 'Record normalized_sha256 for trace verification.',
+          concepts: ['provenance'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+      ],
+    });
+    expect(pinnedRes.atoms[0].normalized_sha256).toBe(pinnedManifest.normalized_sha256);
+    expect(renderAtomMarkdown(pinnedRes.atoms[0])).toContain('normalized_sha256: ' + JSON.stringify(pinnedManifest.normalized_sha256));
   });
 });

@@ -498,7 +498,15 @@ function parseOpf(opfXml: string, opfPath: string, limits: ConversionBudgetLimit
   const spinePaths: string[] = [];
   for (const idref of spineIds) {
     const item = manifest.get(idref);
-    if (!item) continue;
+    if (!item) {
+      throw new DocumentConversionError(
+        'document_unreadable',
+        `EPUB spine references unknown manifest item "${idref}".`,
+        'Verify the EPUB OPF manifest and spine are intact and uncorrupted.',
+        'epub_missing_spine_manifest_item',
+        { detail: { idref, opfPath } },
+      );
+    }
     const isHtml =
       item.mediaType === 'application/xhtml+xml' ||
       item.mediaType === 'text/html' ||
