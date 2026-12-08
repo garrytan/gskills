@@ -1,4 +1,8 @@
 // Routing eval fixtures for skills/tweet-media-analysis. Covers explicit inspection and event-triggered X media checks; sibling rows name their owning skill; null rows load no skill.
+{"intent":"what's in the image on this post? https://x.com/someone/status/1234567890","expected_skill":"tweet-media-analysis"}
+{"intent":"analyze this tweet for me, it has a chart attached and I want to know what it actually shows","expected_skill":"tweet-media-analysis"}
+{"intent":"read the screenshot in this tweet and tell me what headline it's dunking on","expected_skill":"tweet-media-analysis"}
+{"intent":"what is this post responding to? it's just a picture and the word 'again'","expected_skill":"tweet-media-analysis"}
 {"intent":"summarize this X post and tell me what claim it makes: https://x.com/builder/status/1234567890/photo/1","expected_skill":"tweet-media-analysis"}
 {"intent":"look at the chart attached to https://x.com/analyst/status/9876543210 and read off the numbers and axes","expected_skill":"tweet-media-analysis"}
 {"intent":"here is a pasted screenshot from a tweet — transcribe the headline it is reacting to verbatim","expected_skill":"tweet-media-analysis"}

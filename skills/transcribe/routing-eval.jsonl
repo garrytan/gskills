@@ -1,4 +1,9 @@
 // Routing eval fixtures for skills/transcribe. Positive intents paraphrase local audio/video transcription; sibling rows name their owning skill; null rows load no skill.
+{"intent":"transcribe this recording of the supplier interview, there are two of us talking","expected_skill":"transcribe"}
+{"intent":"transcribe the audio from my lecture recording in ~/Recordings/week3.m4a","expected_skill":"transcribe"}
+{"intent":"I need speaker labels on the board meeting recording so I know who said what","expected_skill":"transcribe"}
+{"intent":"who said what in this recording of the panel? there were four speakers","expected_skill":"transcribe"}
+{"intent":"turn this interview into text with timestamps, the file is interview.mp4","expected_skill":"transcribe"}
 {"intent":"convert ~/Recordings/supplier-call.m4a into a timestamped Markdown transcript separating the two speakers","expected_skill":"transcribe"}
 {"intent":"generate a searchable text transcript of my 45-minute lecture file week3.mp4","expected_skill":"transcribe"}
 {"intent":"separate the four panelists in panel.wav and give me a verbatim transcript with timestamps","expected_skill":"transcribe"}

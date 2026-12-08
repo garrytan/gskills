@@ -1,4 +1,8 @@
 // Routing eval fixtures for skills/render-pdf. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+{"intent":"make a pdf of trip-plan.md I can print for the car","expected_skill":"render-pdf"}
+{"intent":"turn this into a pdf for the board packet, the markdown is in reports/may.md","expected_skill":"render-pdf"}
+{"intent":"markdown to pdf please, and check the tables don't get cut off","expected_skill":"render-pdf"}
+{"intent":"pdf of these notes from the workshop, with the diagrams embedded","expected_skill":"render-pdf"}
 {"intent":"make a pdf from markdown for our Q3 board memo","expected_skill":"render-pdf"}
 {"intent":"turn this markdown into a pdf so I can send it out","expected_skill":"render-pdf"}
 {"intent":"markdown to pdf for notes/launch-plan.md","expected_skill":"render-pdf"}

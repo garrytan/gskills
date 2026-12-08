@@ -1,4 +1,6 @@
 // Routing eval fixtures for skills/make-doc. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+{"intent":"I need a google doc version of this proposal for the committee","expected_skill":"make-doc"}
+{"intent":"can you give me a docx of the volunteer handbook","expected_skill":"make-doc"}
 {"intent":"make a word doc from the grant draft so my co-writer can track changes","expected_skill":"make-doc"}
 {"intent":"convert markdown to docx for the committee notes in notes/minutes.md","expected_skill":"make-doc"}
 {"intent":"export to word: the meeting minutes in notes/minutes.md","expected_skill":"make-doc"}

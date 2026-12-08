@@ -1,4 +1,8 @@
 // Routing eval fixtures for skills/audio-archive-to-clips. Positive intents paraphrase audio archive clip mining; sibling rows name their owning skill; null rows load no skill.
+{"intent":"turn my recordings into clips: I have 80 episodes of my podcast and want a short-video series","expected_skill":"audio-archive-to-clips"}
+{"intent":"find clips in my podcast archive that would work as 60-second videos","expected_skill":"audio-archive-to-clips"}
+{"intent":"cut my talks into short videos, the recordings are in ~/talks","expected_skill":"audio-archive-to-clips"}
+{"intent":"pull clip-worthy moments from these lectures I gave with exact start and end times","expected_skill":"audio-archive-to-clips"}
 {"intent":"go through my folder of 20 recorded keynote talks and pull out the best 45-second audio clips with captions","expected_skill":"audio-archive-to-clips"}
 {"intent":"mine my back catalogue of podcast episodes for highlight moments and export .m4a audio cuts with .srt subtitles","expected_skill":"audio-archive-to-clips"}
 {"intent":"scan these five lecture recordings for punchy 30-second soundbites and build a clip queue in batches","expected_skill":"audio-archive-to-clips"}

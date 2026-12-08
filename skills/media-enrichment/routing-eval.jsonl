@@ -1,4 +1,8 @@
 // Routing eval fixtures for skills/media-enrichment. Positive intents include triggers and natural paraphrases; sibling-owned intents name their owner; null rows should load no skill.
+{"intent":"make a page for this podcast episode, the transcript is in transcripts/ep42.md","expected_skill":"media-enrichment"}
+{"intent":"enrich this transcript of the conference keynote into something I'd actually reread","expected_skill":"media-enrichment"}
+{"intent":"pull the best quotes from this talk, word for word, with timestamps","expected_skill":"media-enrichment"}
+{"intent":"what's worth remembering from this video? I saved the transcript","expected_skill":"media-enrichment"}
 {"intent":"make a brain page for this podcast episode, the transcript is in transcripts/ep42.md","expected_skill":"media-enrichment"}
 {"intent":"enrich this podcast or talk transcript for my brain from the conference keynote","expected_skill":"media-enrichment"}
 {"intent":"save the best quotes from this talk to my brain with timestamps","expected_skill":"media-enrichment"}
