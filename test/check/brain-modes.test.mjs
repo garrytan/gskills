@@ -42,3 +42,12 @@ test("brain-modes rule accepts optional, none, and required and catches misclass
   expect(msgs).toContain("false-neg uses GBrain and must declare brain_mode: required or optional");
   expect(msgs).toContain("bad-mode must declare brain_mode as none, optional, or required");
 });
+
+test("brain-modes rule ignores non-distributed skills/<slug>/evals/ files", () => {
+  const ok = run({
+    "skills/standalone/SKILL.md": skill("standalone", "", "# Standalone\n\nWorks completely offline.\n"),
+    "skills/standalone/evals/tasks/t01.json": JSON.stringify({ prompt: "Compare against gbrain search output." }) + "\n",
+    "brain-modes.json": JSON.stringify({ skills: { standalone: { brain_mode: "none" } } }),
+  }, "brain-modes");
+  expect(ok).toEqual([]);
+});
