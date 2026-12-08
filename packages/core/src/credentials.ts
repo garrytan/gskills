@@ -130,12 +130,84 @@ const SECRET_PREFIX_RE = new RegExp(
 
 const SECRET_PREFIX_GLOBAL_RE = new RegExp(SECRET_PREFIX_RE.source, 'g');
 const PEM_BLOCK_RE = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/gi;
-const URL_USERINFO_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/(?:[^/\s@:]*:[^/\s@]+|[^/\s@]{24,})@/i;
-const URL_USERINFO_GLOBAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}):\/\/[^/\s@]+@/gi;
-const URL_QUERY_OR_FRAG_GLOBAL_RE =
-  /((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"()[\]{}<>?#]+)([?#])[^\s'"()[\]{}<>]+/gi;
-const URL_QUERY_SECRET_RE =
-  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"()[\]{}<>?]+\?(?:[^\s'"()[\]{}<>#]*&)?(?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|signature|sig|token|access_token|id_token|refresh_token|api_key|apikey|key|secret|auth|password|passwd|sas|se|sp|sv)=/i;
+const URL_TOKEN_RE = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s'"(){}<>]+/gi;
+const SENSITIVE_QUERY_PARAM_RE =
+  /(?:^|&)(?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|signature|sig|token|access_token|id_token|refresh_token|api_key|apikey|key|secret|auth|password|passwd|sas|se|sp|sv)=/i;
+
+function splitBalancedTrailingBrackets(raw: string): { url: string; suffix: string } {
+  let u = raw;
+  let suffix = '';
+  while (u.endsWith(']')) {
+    const opens = (u.match(/\[/g) ?? []).length;
+    const closes = (u.match(/\]/g) ?? []).length;
+    if (closes > opens) {
+      suffix = ']' + suffix;
+      u = u.slice(0, -1);
+    } else {
+      break;
+    }
+  }
+  return { url: u, suffix };
+}
+
+function hasSecretUrl(value: string): boolean {
+  if (!value.includes('://')) return false;
+  URL_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = URL_TOKEN_RE.exec(value)) !== null) {
+    const { url: u } = splitBalancedTrailingBrackets(m[0]);
+    const schemeEnd = u.indexOf('://') + 3;
+    const qIdx = u.indexOf('?', schemeEnd);
+    const hIdx = u.indexOf('#', schemeEnd);
+    const cutIdx = qIdx !== -1 && hIdx !== -1 ? Math.min(qIdx, hIdx) : qIdx !== -1 ? qIdx : hIdx;
+    const base = cutIdx === -1 ? u : u.slice(0, cutIdx);
+    const slashIdx = base.indexOf('/', schemeEnd);
+    const authority = base.slice(schemeEnd, slashIdx === -1 ? base.length : slashIdx);
+    const atIdx = authority.lastIndexOf('@');
+    if (atIdx !== -1) {
+      const userinfo = authority.slice(0, atIdx);
+      const colonIdx = userinfo.indexOf(':');
+      if ((colonIdx !== -1 && colonIdx < userinfo.length - 1) || userinfo.length >= 24) {
+        return true;
+      }
+    }
+    if (qIdx !== -1) {
+      const query = hIdx !== -1 && hIdx > qIdx ? u.slice(qIdx + 1, hIdx) : u.slice(qIdx + 1);
+      if (SENSITIVE_QUERY_PARAM_RE.test(query)) return true;
+    }
+    if (hIdx !== -1) {
+      const frag = u.slice(hIdx + 1);
+      if (SENSITIVE_QUERY_PARAM_RE.test(frag)) return true;
+    }
+  }
+  return false;
+}
+
+function scrubUrlsInCause(text: string): string {
+  if (!text.includes('://')) return text;
+  URL_TOKEN_RE.lastIndex = 0;
+  return text.replace(URL_TOKEN_RE, (raw) => {
+    const { url: u, suffix } = splitBalancedTrailingBrackets(raw);
+    const schemeEnd = u.indexOf('://') + 3;
+    const qIdx = u.indexOf('?', schemeEnd);
+    const hIdx = u.indexOf('#', schemeEnd);
+    const cutIdx = qIdx !== -1 && hIdx !== -1 ? Math.min(qIdx, hIdx) : qIdx !== -1 ? qIdx : hIdx;
+    let base = u;
+    let tail = '';
+    if (cutIdx !== -1) {
+      base = u.slice(0, cutIdx);
+      tail = u[cutIdx]! + '[REDACTED]';
+    }
+    const slashIdx = base.indexOf('/', schemeEnd);
+    const authEnd = slashIdx === -1 ? base.length : slashIdx;
+    const authority = base.slice(schemeEnd, authEnd);
+    const atIdx = authority.lastIndexOf('@');
+    if (atIdx !== -1) {
+      base = base.slice(0, schemeEnd) + '[REDACTED]@' + authority.slice(atIdx + 1) + base.slice(authEnd);
+    }
+    return base + tail + suffix;
+  });
+}
 const AUTH_HEADER_SCHEME_SOURCE = 'authorization\\s*:\\s*(?:bearer|basic|token)\\s+(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const AUTH_HEADER_SCHEME_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'gi');
 const AUTH_HEADER_SCHEME_TEST_RE = new RegExp(AUTH_HEADER_SCHEME_SOURCE, 'i');
@@ -213,7 +285,7 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
   if (!value) return false;
   const trimmed = value.trim();
   if (SECRET_PREFIX_RE.test(value)) return true;
-  if (value.includes('://') && (URL_USERINFO_RE.test(value) || URL_QUERY_SECRET_RE.test(value))) return true;
+  if (hasSecretUrl(value)) return true;
   if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
   if (!(allowCredScopeSyntax && SAFE_CRED_SCOPE_RE.test(trimmed)) && INLINE_SECRET_KV_TEST_RE.test(value)) {
     return true;
@@ -237,6 +309,9 @@ function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean
     for (const token of trimmed.split(/\s+/)) {
       if (token.length < 40 || EMAIL_OR_GRANT_ID_RE.test(token)) continue;
       if (isHighEntropySegment(token)) return true;
+      for (const comp of token.split(/[:.]/)) {
+        if (isHighEntropySegment(comp)) return true;
+      }
       for (const seg of token.split(/[()[\]{}<>"',;?/=@:.|]+/)) {
         if (isHighEntropySegment(seg)) return true;
       }
@@ -270,13 +345,9 @@ export function scrubCredentialCause(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
-  const afterPem = cleaned.includes('PRIVATE KEY') ? cleaned.replace(PEM_BLOCK_RE, '[REDACTED]') : cleaned;
+  const afterPem = /private key/i.test(cleaned) ? cleaned.replace(PEM_BLOCK_RE, '[REDACTED]') : cleaned;
   const bounded = afterPem.length > MAX_SCRUB_INPUT_CHARS ? afterPem.slice(0, MAX_SCRUB_INPUT_CHARS) : afterPem;
-  const afterUrl = bounded.includes('://')
-    ? bounded
-        .replace(URL_USERINFO_GLOBAL_RE, '$1://[REDACTED]@')
-        .replace(URL_QUERY_OR_FRAG_GLOBAL_RE, '$1$2[REDACTED]')
-    : bounded;
+  const afterUrl = scrubUrlsInCause(bounded);
   return afterUrl
     .replace(AUTH_HEADER_SCHEME_RE, '[REDACTED]')
     .replace(BEARER_BASIC_RE, (full, val: string) => {
@@ -1088,10 +1159,18 @@ function normalizeStatusEntries(
       entry.readiness === 'ready' || entry.readiness === 'expired' || entry.readiness === 'missing'
         ? entry.readiness
         : undefined;
-    const grantGen =
-      typeof entry.grant_generation === 'number' && Number.isFinite(entry.grant_generation)
-        ? entry.grant_generation
-        : undefined;
+    let grantGen: number | undefined;
+    if (entry.grant_generation !== undefined && entry.grant_generation !== null) {
+      if (
+        typeof entry.grant_generation !== 'number' ||
+        !Number.isInteger(entry.grant_generation) ||
+        entry.grant_generation < 0
+      ) {
+        malformed = true;
+        continue;
+      }
+      grantGen = entry.grant_generation;
+    }
     safe.push({
       id,
       provider,
@@ -1105,28 +1184,55 @@ function normalizeStatusEntries(
       ...(readiness ? { readiness } : {}),
     });
   }
-  const dedupedById = new Map<string, GBrainCredsStatusEntry>();
+  const canonicalGrantKey = (g: GBrainCredsStatusEntry): string =>
+    JSON.stringify({
+      id: g.id,
+      provider: g.provider,
+      account: g.account ?? null,
+      kind: g.kind ?? null,
+      scopes: g.scopes ? [...new Set(g.scopes)].sort() : null,
+      expiry: g.expiry ?? null,
+      grant_generation: g.grant_generation ?? null,
+      mutating: g.mutating ?? null,
+      offline_capable: g.offline_capable ?? null,
+      readiness: g.readiness ?? null,
+    });
+  const byIdGroups = new Map<string, GBrainCredsStatusEntry[]>();
   for (const item of safe) {
-    const prev = dedupedById.get(item.id);
-    if (!prev) {
-      dedupedById.set(item.id, item);
+    const list = byIdGroups.get(item.id) ?? [];
+    list.push(item);
+    byIdGroups.set(item.id, list);
+  }
+  const resolved: GBrainCredsStatusEntry[] = [];
+  for (const group of byIdGroups.values()) {
+    if (group.length === 1) {
+      resolved.push(group[0]!);
       continue;
     }
-    if (
-      prev.grant_generation !== undefined &&
-      item.grant_generation !== undefined &&
-      prev.grant_generation !== item.grant_generation
-    ) {
-      if (item.grant_generation > prev.grant_generation) {
-        dedupedById.set(item.id, item);
+    const byGen = new Map<number | 'none', Set<string>>();
+    let maxGen = -1;
+    let hasNone = false;
+    let winner: GBrainCredsStatusEntry | undefined;
+    for (const item of group) {
+      const gk: number | 'none' = item.grant_generation ?? 'none';
+      if (gk === 'none') hasNone = true;
+      const sigs = byGen.get(gk) ?? new Set<string>();
+      sigs.add(canonicalGrantKey(item));
+      byGen.set(gk, sigs);
+      if (sigs.size > 1) {
+        malformed = true;
       }
-      continue;
+      if (typeof gk === 'number' && gk > maxGen) {
+        maxGen = gk;
+        winner = item;
+      }
     }
-    if (JSON.stringify(prev) !== JSON.stringify(item)) {
+    if (hasNone && maxGen >= 0) {
       malformed = true;
     }
+    resolved.push(winner ?? group[0]!);
   }
-  return { entries: [...dedupedById.values()], malformed };
+  return { entries: resolved, malformed };
 }
 
 /**
@@ -1490,11 +1596,17 @@ export class CompositeCredentialProvider implements CredentialProvider {
         };
       });
 
+    const stripGroupForChild = (req: CredentialRequirement): CredentialRequirement => {
+      if (req.any_of_group === undefined && req.any_of_min === undefined) return req;
+      const { any_of_group: _group, any_of_min: _min, ...rest } = req;
+      return rest;
+    };
+
     const invokeSafe = (
       provider: CredentialProvider,
       subReqs: readonly CredentialRequirement[],
     ): Promise<CredentialReadinessReport> =>
-      Promise.resolve().then(() => provider.checkReadiness(subReqs, ctx));
+      Promise.resolve().then(() => provider.checkReadiness(subReqs.map(stripGroupForChild), ctx));
 
     const isSafePublicItem = (item: unknown, expectedProvider: string): item is CredentialGrantReadiness => {
       if (!isRecord(item)) return false;
@@ -1566,6 +1678,8 @@ export class CompositeCredentialProvider implements CredentialProvider {
         ctx?.accountByProvider && Object.prototype.hasOwnProperty.call(ctx.accountByProvider, req.provider),
       );
       const requestedAccount = hasRequestedAccount ? accountFor(req, ctx) : undefined;
+      const reqVia: CredentialVia = req.via ?? 'direct';
+      const attestedVia = VALID_VIAS.has(item.via) ? item.via : undefined;
       const attestedKind = VALID_KINDS.has(item.kind) ? item.kind : undefined;
       const attestedMutating = typeof item.mutating === 'boolean' ? item.mutating : undefined;
       const attestedOffline = typeof item.offline_capable === 'boolean' ? item.offline_capable : undefined;
@@ -1587,6 +1701,7 @@ export class CompositeCredentialProvider implements CredentialProvider {
           safeFix = `Configure ${req.provider} credentials for account ${requestedAccount}.`;
         } else if (
           !attestedKind ||
+          !attestedVia ||
           !hasAttestedScopes ||
           (req.mutating && attestedMutating === undefined) ||
           location === 'none'
@@ -1594,8 +1709,13 @@ export class CompositeCredentialProvider implements CredentialProvider {
           readiness = 'not_checked';
           location = 'none';
           safeCause = 'grant metadata incomplete';
-          safeFix = `Verify credential provider attests kind, scopes, and mutating for ${req.provider}.`;
+          safeFix = `Verify credential provider attests kind, via, scopes, and mutating for ${req.provider}.`;
           authoritative = false;
+        } else if (attestedVia !== reqVia || (reqVia === 'gbrain_connector' && location === 'local_env')) {
+          readiness = 'missing';
+          location = 'none';
+          safeCause = 'grant delivery mode does not match requirement';
+          safeFix = `Configure a ${reqVia} credential for ${req.provider}.`;
         } else if (attestedKind !== req.kind) {
           readiness = 'missing';
           location = 'none';

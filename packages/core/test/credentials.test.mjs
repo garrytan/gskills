@@ -1561,3 +1561,152 @@ test('seal8 hardening: linear slash scrubbing, signed URLs, composite capability
   assert.equal(syntaxCallStackDoc.modelInvocable, true);
   assert.ok(Array.isArray(loadBoundedYaml('['.repeat(105) + ']'.repeat(105), { maxDepth: 200 })));
 });
+
+test('seal9 hardening: IPv6/userinfo signed URLs, lowercase PEM, linear URL scan, namespaced base64 with slash, cross-backend any_of_group, composite mode/branch coverage, and order-independent grant generations', async () => {
+  // 1. Signed URLs with userinfo, IPv6 literals, and enclosing brackets + lowercase PEM
+  const userinfoSigned = scrubCredentialCause('fail https://u:p@storage.example.com/obj?sig=deadbeef12345678');
+  assert.equal(userinfoSigned.includes('deadbeef12345678'), false, userinfoSigned);
+  assert.equal(userinfoSigned.includes('u:p'), false, userinfoSigned);
+  assert.ok(userinfoSigned.includes('https://[REDACTED]@storage.example.com/obj?[REDACTED]'), userinfoSigned);
+
+  const ipv6Signed = scrubCredentialCause('fail https://[::1]:8443/obj?sig=deadbeef12345678');
+  assert.equal(ipv6Signed.includes('deadbeef12345678'), false, ipv6Signed);
+  assert.ok(ipv6Signed.includes('https://[::1]:8443/obj?[REDACTED]'), ipv6Signed);
+
+  const bracketWrapped = scrubCredentialCause('see [https://[::1]/obj?sig=deadbeef12345678]');
+  assert.equal(bracketWrapped.includes('deadbeef12345678'), false, bracketWrapped);
+
+  const lowerPem = scrubCredentialCause(['-----begin', 'private', 'key-----', 'abcdef'].join(' '));
+  assert.equal(lowerPem.includes('abcdef'), false, lowerPem);
+
+  // 2. Linear-time URL secret check on 60 KB repeated scheme input
+  const t0 = Date.now();
+  const bigScheme = 'a://'.repeat(15_000);
+  assert.equal(looksLikeSecret(bigScheme), false);
+  assert.ok(Date.now() - t0 < 250, 'URL secret check must stay linear on repeated schemes');
+
+  // 3. Namespaced Base64 secret containing '/' caught before '/' splitting
+  const slashB64 = 'google:AbCdEf1234567890GhIj/KlMnOpQrStUvWxYz1234';
+  assert.equal(looksLikeSecret(slashB64), true);
+
+  // 4. CompositeCredentialProvider supports cross-backend any_of_group (any_of_min: 2 across direct + connector)
+  const readyConnector = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:default', provider: 'google', account: 'default', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const crossComp = new CompositeCredentialProvider({
+    directProvider: new EnvCredentialProvider({ env: { EXA_API_KEY: 'ok' } }),
+    connectorProvider: readyConnector,
+  });
+  const crossRes = await crossComp.checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', any_of_group: 'sources', any_of_min: 2, env_fallback: 'EXA_API_KEY' },
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', any_of_group: 'sources', any_of_min: 2, env_fallback: null },
+  ]);
+  assert.equal(crossRes.readiness, 'ready');
+  assert.equal(crossRes.authoritative, true);
+
+  // 5. CompositeCredentialProvider rejects unattested metadata, wrong kind, missing scopes, and incompatible via/location
+  const mkChild = (over) => ({
+    name: 'mock-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'mock-child',
+        authoritative: true,
+        readiness: 'ready',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: ['gmail:send'],
+          mutating: true,
+          offline_capable: false,
+          optional: false,
+          via: r.via ?? 'gbrain_connector',
+          readiness: 'ready',
+          location: 'gateway',
+          checked_at: '2026-12-07T00:00:00.000Z',
+          ...over,
+        })),
+      };
+    },
+  });
+  const writeReq = [{ provider: 'google', kind: 'oauth2', scopes: ['gmail:send'], mutating: true, offline_capable: false, via: 'gbrain_connector', env_fallback: null }];
+  const runChild = (over) =>
+    new CompositeCredentialProvider({ directProvider: new EnvCredentialProvider({ env: {} }), connectorProvider: mkChild(over) }).checkReadiness(writeReq);
+
+  const unattested = await runChild({ scopes: undefined, mutating: undefined });
+  assert.equal(unattested.items[0].readiness, 'not_checked');
+  assert.equal(unattested.authoritative, false);
+
+  const wrongKind = await runChild({ kind: 'api_key' });
+  assert.equal(wrongKind.items[0].readiness, 'missing');
+  assert.equal(wrongKind.items[0].cause, 'grant kind does not match requirement');
+
+  const missingScope = await runChild({ scopes: ['gmail:readonly'] });
+  assert.equal(missingScope.items[0].readiness, 'missing');
+  assert.equal(missingScope.items[0].cause, 'grant missing required scopes');
+
+  const wrongVia = await runChild({ via: 'direct', location: 'local_env' });
+  assert.equal(wrongVia.items[0].readiness, 'missing');
+  assert.equal(wrongVia.items[0].cause, 'grant delivery mode does not match requirement');
+
+  const wrongLoc = await runChild({ via: 'gbrain_connector', location: 'local_env' });
+  assert.equal(wrongLoc.items[0].readiness, 'missing');
+  assert.equal(wrongLoc.items[0].cause, 'grant delivery mode does not match requirement');
+
+  // 6. GBrainCliCredentialProvider: order-independent generation conflicts, scope-order equivalence, and fractional generation rejection
+  const connReq = [{ provider: 'google', kind: 'oauth2', scopes: ['lookup', 'read'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }];
+  const gen1a = { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['lookup', 'read'], mutating: false, offline_capable: false, readiness: 'ready', grant_generation: 1 };
+  const gen1b = { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['lookup', 'read'], mutating: false, offline_capable: false, readiness: 'missing', grant_generation: 1 };
+  const gen2 = { id: 'google:work', provider: 'google', account: 'work', kind: 'oauth2', scopes: ['lookup', 'read'], mutating: false, offline_capable: false, readiness: 'ready', grant_generation: 2 };
+
+  for (const rows of [[gen1a, gen1b, gen2], [gen2, gen1a, gen1b]]) {
+    const p = new GBrainCliCredentialProvider({
+      exec: async () => ({ stdout: JSON.stringify({ ok: true, credentials: rows }), stderr: '' }),
+    });
+    const res = await p.checkReadiness(connReq, { accountByProvider: { google: 'work' } });
+    assert.equal(res.readiness, 'backend_unavailable');
+  }
+
+  // Same generation with reordered scopes is NOT a conflict
+  const reorderedScopesProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { ...gen2, scopes: ['lookup', 'read'] },
+          { ...gen2, scopes: ['read', 'lookup'] },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const reorderedRes = await reorderedScopesProv.checkReadiness(connReq, { accountByProvider: { google: 'work' } });
+  assert.equal(reorderedRes.readiness, 'ready');
+
+  // Fractional grant_generation rejected as malformed
+  const fracProv = new GBrainCliCredentialProvider({
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { ...gen1b, grant_generation: 1 },
+          { ...gen1a, grant_generation: 1.5 },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const fracRes = await fracProv.checkReadiness(connReq, { accountByProvider: { google: 'work' } });
+  assert.equal(fracRes.readiness, 'backend_unavailable');
+});
