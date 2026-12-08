@@ -2331,6 +2331,23 @@ test('pass-3 ruled fixes: leaf JSON trust metadata, ID-only shadow ambiguity, ac
     assert.equal(malCmpIx.meta(docIdx).mut, 1, 'malformed frontmatter in composes:1 catalog must set mut: 1 at index time');
   } finally { malCmpIx.close(); }
 
+  // 4b2. JSON+folder merge: JSON mutating: false must NOT overwrite on-disk malformed/mutating SKILL.md; comment-only YAML frontmatter stays read-only (mut !== 1)
+  const commentDir = join(dir, 'comment-only-dir');
+  mkdirSync(join(commentDir, 'comment-only-ro'), { recursive: true });
+  writeFileSync(join(commentDir, 'comment-only-ro', 'SKILL.md'), '---\n# valid comment-only frontmatter\n---\n# Read-only body\n');
+  const mergeJson = join(dir, 'merge-mal.json');
+  writeFileSync(mergeJson, JSON.stringify([
+    { id: 'mal-in-cmp', name: 'mal-in-cmp', description: 'Mal merged.', mutating: false, body: '' },
+    { id: 'comment-only-ro', name: 'comment-only-ro', description: 'Comment-only valid metadata.', body: '' },
+    { id: 'merge-parent', name: 'merge-parent', description: 'Parent.', composes: ['mal-in-cmp', 'comment-only-ro'], body: 'P' },
+  ]));
+  await buildSkillIndex({ catalog: 'merge-mal', fromJson: mergeJson, dirs: [malCmpDir, commentDir], harness: 'codex' }, { runtime: host, env: {} });
+  const mergeIx = IndexReader.openMeta(join(host.paths.stateRoot, 'skill-index', 'merge-mal', 'index.bin'));
+  try {
+    assert.equal(mergeIx.meta(mergeIx.docOfId('mal-in-cmp')).mut, 1, 'JSON mutating: false must not downgrade malformed on-disk SKILL.md');
+    assert.equal(mergeIx.meta(mergeIx.docOfId('comment-only-ro')).mut, undefined, 'comment-only YAML frontmatter is valid empty metadata, not mutating');
+  } finally { mergeIx.close(); }
+
   // 4c. Trusted parent requiring an untrusted owner-only child on a non-owner turn marks incomplete_required (not optional_omitted)
   const untPrivDir = join(dir, 'unt-priv-proj');
   const trCallerDir = join(dir, 'tr-priv-caller');

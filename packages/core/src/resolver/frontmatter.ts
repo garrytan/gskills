@@ -252,7 +252,7 @@ export function parseSkillDoc(input: string): SkillDoc {
       const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false });
       if (v && typeof v === 'object' && !Array.isArray(v)) {
         fm = v as Record<string, unknown>;
-      } else if (raw.trim().length > 0) {
+      } else if (v !== null && v !== undefined) {
         fmInvalid = true;
       }
     } catch (err) {

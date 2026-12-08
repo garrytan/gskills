@@ -805,7 +805,7 @@ export function mergeSkillFolders(json: SourceRead, folders: SourceRead): Source
       ...(s.composes ?? f.composes ? { composes: s.composes ?? f.composes } : {}),
       ...(tok !== undefined ? { tok } : {}),
       ...(tokTrunc ? { tokTrunc } : {}),
-      ...((s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
+      ...((s.mutating === true || f.mutating === true) ? { mutating: true } : (s.mutating ?? f.mutating) !== undefined ? { mutating: s.mutating ?? f.mutating } : {}),
       ...(s.provider ?? f.provider ? { provider: s.provider ?? f.provider } : {}),
     });
   }
