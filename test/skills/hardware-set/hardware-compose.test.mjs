@@ -1,0 +1,330 @@
+import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DEFAULT_COMPOSE_LIMITS,
+  extractHeadings,
+  matchesSectionAnchor,
+  parseSkillComposeMeta,
+  validateComposeGraph,
+} from '../../../lib/compose-check.mjs';
+import { lineRules } from '../../../lib/content-policy.mjs';
+import { parseCredentialRequirements } from '../../../lib/core/credentials.js';
+import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
+import { extractFrontmatter } from '../../../lib/core/yaml.js';
+import { checkSkill, readFrontmatter as loadCheckFrontmatter } from '../../../lib/load-check.mjs';
+import { checkBytes } from '../../../lib/privacy-check.mjs';
+import { parseFrontmatter as checkParseFrontmatter } from '../../../tools/check/lib.mjs';
+import { brainMode } from '../../../tools/check/rules/brain-modes.mjs';
+import { envReads } from '../../../tools/check/rules/env-keys.mjs';
+import { scanLine as scanSensitiveLine } from '../../../tools/check/rules/sensitive-data.mjs';
+
+const REPO = path.resolve(import.meta.dir, '..', '..', '..');
+
+const HARDWARE_SLUGS = [
+  'art-of-electronics',
+  'blender-cad-render',
+  'bms-andrea',
+  'dfm-bralla',
+  'emc-engineering-ott',
+  'engineering-blueprint-pdf',
+  'hardware-supply-chain',
+  'kicad-atopile-pcb',
+  'printed-circuits-coombs',
+  'technical-drawing-giesecke',
+];
+
+const LEAF_SLUGS = [
+  'art-of-electronics',
+  'blender-cad-render',
+  'bms-andrea',
+  'dfm-bralla',
+  'printed-circuits-coombs',
+  'technical-drawing-giesecke',
+];
+
+const HOST_LOCAL_PATH_PATTERNS = [
+  /(?:^|[\s`"'(])\/(?:data|Users|home)\/[a-z0-9._-]+/i,
+  /(?:^|[\s`"'(])\/usr\/local\/[a-z0-9._-]*venv\b/i,
+  /\b(?:bypass|evade)\b.{0,24}\b(?:bot[- ]?detection|captcha|paywall|access[- ]?control)\b/i,
+];
+
+function loadHardwareSkills() {
+  return HARDWARE_SLUGS.map((slug) => {
+    const rel = path.join('skills', slug, 'SKILL.md');
+    return {
+      slug,
+      path: rel,
+      text: fs.readFileSync(path.join(REPO, rel), 'utf8'),
+    };
+  });
+}
+
+describe('hardware composable skill set (Phase-1 offline verification)', () => {
+  test('validateComposeGraph passes with 0 errors and 0 warnings across the 10-skill DAG', () => {
+    const skills = loadHardwareSkills();
+    const existingSets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    const simulatedSets = {
+      ...existingSets,
+      hardware: {
+        description: 'Hardware engineering standards and composable blueprint/PCB workflows.',
+        skills: HARDWARE_SLUGS,
+      },
+    };
+    const existingModes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    const simulatedModes = {
+      ...existingModes,
+      ...Object.fromEntries(HARDWARE_SLUGS.map((slug) => [slug, { brain_mode: 'none' }])),
+    };
+
+    const res = validateComposeGraph(skills, {
+      aliasMode: 'error',
+      sets: simulatedSets,
+      brainModes: simulatedModes,
+    });
+    expect(res.ok, JSON.stringify(res.findings, null, 2)).toBe(true);
+    expect(res.findings).toEqual([]);
+
+    // Verify leaf skills have no outgoing composes edges.
+    for (const slug of LEAF_SLUGS) {
+      const meta = parseSkillComposeMeta(skills.find((s) => s.slug === slug).text, { slug });
+      expect(meta.composes, slug).toEqual([]);
+      expect(res.graphs[slug].descendants, slug).toEqual([]);
+    }
+
+    // Verify mid-tier optional composers.
+    const supplyMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'hardware-supply-chain').text, {
+      slug: 'hardware-supply-chain',
+    });
+    expect(supplyMeta.composes.map((e) => [e.skill, e.mode])).toEqual([['dfm-bralla', 'optional']]);
+
+    const emcMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'emc-engineering-ott').text, {
+      slug: 'emc-engineering-ott',
+    });
+    expect(emcMeta.composes.map((e) => [e.skill, e.mode])).toEqual([
+      ['printed-circuits-coombs', 'optional'],
+      ['art-of-electronics', 'optional'],
+    ]);
+
+    // Verify kicad-atopile-pcb orchestrator topology and budgets.
+    const kicadMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'kicad-atopile-pcb').text, {
+      slug: 'kicad-atopile-pcb',
+    });
+    expect(kicadMeta.composes.filter((e) => e.mode === 'required').length).toBe(3);
+    expect(kicadMeta.composes.filter((e) => e.mode === 'optional').length).toBe(1);
+    const kicadGraph = res.graphs['kicad-atopile-pcb'];
+    expect(kicadGraph.descendants.length).toBe(5);
+    expect(kicadGraph.descendants.length).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxChildren);
+    expect(kicadGraph.maxDepth).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxDepth);
+    expect(kicadGraph.requiredClosureTokens).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.tokenBudget);
+
+    // Verify engineering-blueprint-pdf orchestrator topology and required token closure.
+    const bpMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'engineering-blueprint-pdf').text, {
+      slug: 'engineering-blueprint-pdf',
+    });
+    expect(bpMeta.composes.filter((e) => e.mode === 'required').length).toBe(2);
+    expect(bpMeta.composes.filter((e) => e.mode === 'optional').length).toBe(4);
+    const bpGraph = res.graphs['engineering-blueprint-pdf'];
+    expect(bpGraph.descendants.length).toBe(6);
+    expect(bpGraph.descendants.length).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxChildren);
+    expect(bpGraph.requiredClosureTokens).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.tokenBudget);
+
+    // Verify technical-drawing-giesecke §1..§7 heading anchors resolve cleanly.
+    const tdText = skills.find((s) => s.slug === 'technical-drawing-giesecke').text;
+    const tdHeadings = extractHeadings(extractFrontmatter(tdText).body);
+    for (const sec of ['§1', '§2', '§3', '§4', '§5', '§6', '§7']) {
+      expect(matchesSectionAnchor(sec, tdHeadings), sec).toBe(true);
+    }
+  });
+
+  test('all 10 skills have valid frontmatter, brain_mode: none, mutating: false, zero env leaks, and clean credentials', () => {
+    for (const { slug, path: rel, text } of loadHardwareSkills()) {
+      const core = extractFrontmatter(text);
+      const chk = checkParseFrontmatter(text);
+      const lc = loadCheckFrontmatter(text);
+      expect(core.error, slug).toBeUndefined();
+      expect(chk.error, slug).toBeUndefined();
+      expect(lc.problems, slug).toEqual([]);
+
+      const data = chk.data;
+      expect(data.name, slug).toBe(slug);
+      expect(typeof data.version, slug).toBe('string');
+      expect(data.description.length, slug).toBeGreaterThanOrEqual(20);
+      expect(data.description.length, slug).toBeLessThanOrEqual(1024);
+      expect(Array.isArray(data.triggers) && data.triggers.length >= 4, slug).toBe(true);
+      expect(new Set(data.triggers.map((t) => t.toLowerCase())).size, slug).toBe(data.triggers.length);
+      expect(data.mutating, slug).toBe(false);
+      expect(data.proactive, slug).toBe('on-request');
+      expect(data.env, slug + ' prose-only skill must not declare env:').toBeUndefined();
+
+      expect(envReads(rel, text), slug).toEqual([]);
+      expect(brainMode(text), slug).toBe('none');
+
+      const verdict = checkSkill(
+        { name: slug, dir: '', files: [{ path: 'SKILL.md', kind: 'file', size: Buffer.byteLength(text) }] },
+        { bytes: new Map([['SKILL.md', Buffer.from(text)]]) },
+      );
+      expect(verdict.verdict, slug + ': ' + JSON.stringify(verdict.refusals)).toBe('loads');
+      expect(verdict.refusals, slug).toEqual([]);
+
+      if (slug === 'hardware-supply-chain') {
+        const parsedCreds = parseCredentialRequirements(data.credentials, { skillEnv: [], strict: true });
+        expect(parsedCreds.problems, slug).toEqual([]);
+        expect(parsedCreds.credentials.map((c) => c.provider)).toEqual(['exa', 'digikey', 'mouser']);
+        for (const c of parsedCreds.credentials) {
+          expect(c.optional, slug + ':' + c.provider).toBe(true);
+          expect(c.mutating, slug + ':' + c.provider).toBe(false);
+        }
+      } else {
+        expect(data.credentials, slug).toBeUndefined();
+      }
+    }
+  });
+
+  test('zero private path leaks, sensitive-data hits, or content-policy hits across all 20 hardware files, and gskills mine lint passes', () => {
+    for (const slug of HARDWARE_SLUGS) {
+      const skillDir = path.join(REPO, 'skills', slug);
+      for (const fileName of ['SKILL.md', 'routing-eval.jsonl']) {
+        const rel = path.join('skills', slug, fileName);
+        const text = fs.readFileSync(path.join(REPO, rel), 'utf8');
+        expect(checkBytes(rel, Buffer.from(text)), rel).toEqual([]);
+        expect(brainMode(text), rel).toBe('none');
+        const lines = text.split(/\r?\n/);
+        lines.forEach((line, idx) => {
+          expect(scanSensitiveLine(line), rel + ':' + (idx + 1)).toEqual([]);
+          expect(lineRules(line), rel + ':' + (idx + 1)).toEqual([]);
+          for (const pat of HOST_LOCAL_PATH_PATTERNS) {
+            expect(pat.test(line), rel + ':' + (idx + 1) + ' matched ' + pat).toBe(false);
+          }
+        });
+      }
+
+      const lint = spawnSync(path.join(REPO, 'bin', 'gskills'), ['mine', 'lint', skillDir, '--json'], {
+        cwd: REPO,
+        encoding: 'utf8',
+      });
+      expect(lint.status, slug + ': ' + (lint.stderr || lint.stdout)).toBe(0);
+      const report = JSON.parse(lint.stdout);
+      expect(report.ok, slug).toBe(true);
+      expect(report.summary.errors, slug).toBe(0);
+      expect(report.summary.warnings, slug).toBe(0);
+      expect(report.skills[0].findings, slug).toEqual([]);
+    }
+  });
+
+  test('routing-eval.jsonl schema (20 rows x 10 skills) and offline full-catalog discovery check', async () => {
+    const allRows = [];
+    for (const slug of HARDWARE_SLUGS) {
+      const raw = fs.readFileSync(path.join(REPO, 'skills', slug, 'routing-eval.jsonl'), 'utf8');
+      expect(raw, slug).not.toContain('//');
+      const lines = raw.trim().split(/\r?\n/);
+      expect(lines.length, slug).toBe(20);
+      const rows = lines.map((l) => JSON.parse(l));
+
+      const seenIntents = new Set();
+      let pos = 0;
+      let neighbors = 0;
+      let nulls = 0;
+      for (const r of rows) {
+        expect(Object.keys(r).sort(), r.id).toEqual(['expected_skill', 'half', 'id', 'intent', 'source']);
+        expect(r.id.startsWith(slug + '-d'), r.id).toBe(true);
+        expect(r.source, r.id).toBe('skill-text');
+        expect(r.half, r.id).toBe('dev');
+        expect(typeof r.intent === 'string' && r.intent.trim().length > 10, r.id).toBe(true);
+        const norm = r.intent.trim().toLowerCase();
+        expect(seenIntents.has(norm), r.id + ' duplicate intent').toBe(false);
+        seenIntents.add(norm);
+
+        if (r.expected_skill === slug) {
+          pos++;
+        } else if (r.expected_skill === null) {
+          nulls++;
+        } else {
+          neighbors++;
+          expect(fs.existsSync(path.join(REPO, 'skills', r.expected_skill, 'SKILL.md')), r.id).toBe(true);
+        }
+        allRows.push({ slug, row: r });
+      }
+      expect(pos, slug + ' positives').toBe(10);
+      expect(neighbors, slug + ' neighbors').toBe(7);
+      expect(nulls, slug + ' nulls').toBe(3);
+    }
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hw-set-resolver-'));
+    try {
+      const fullDir = path.join(root, 'full');
+      fs.mkdirSync(fullDir, { recursive: true });
+      const existingModes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+      const catalogNames = new Set([...Object.keys(existingModes), ...HARDWARE_SLUGS]);
+      for (const name of catalogNames) {
+        fs.cpSync(path.join(REPO, 'skills', name), path.join(fullDir, name), { recursive: true });
+      }
+
+      const stateRoot = path.join(root, 'state');
+      fs.mkdirSync(stateRoot, { recursive: true });
+      const runtime = {
+        hostId: 'gskills',
+        hostVersion: '1.0.0',
+        rebuildCommandPrefix: ['gskills'],
+        allowedRebuildPrefixes: ['gskills'],
+        paths: {
+          stateRoot,
+          configFile: path.join(stateRoot, 'config.json'),
+          claudeUserSettings: path.join(root, '.claude', 'settings.json'),
+          claudeManagedSettings: [],
+          claudeUserSkillsDir: path.join(root, '.claude', 'skills'),
+          codexHooksFile: path.join(root, '.codex', 'hooks.json'),
+          codexConfigFile: path.join(root, '.codex', 'config.toml'),
+          codexManagedHooks: [],
+        },
+      };
+
+      await buildSkillIndex({ catalog: 'full-hw', harness: 'codex', dirs: [fullDir] }, { runtime });
+      expect((await catalogStatus('full-hw', { runtime })).receipt.skill_count).toBe(catalogNames.size);
+
+      const hwSet = new Set(HARDWARE_SLUGS);
+      let posHits = 0;
+      let posTop1 = 0;
+      let nbHits = 0;
+      let nullEmpty = 0;
+      let nullHardwareTop1 = 0;
+      for (const { slug, row } of allRows) {
+        const { output } = await resolveSkills(
+          { message: row.intent, harness: 'codex' },
+          { runtime, catalogs: ['full-hw'], router: false },
+        );
+        const ids = (output.suggestions ?? []).map((s) => s.id);
+        if (row.expected_skill === slug) {
+          if (ids.includes(slug)) posHits++;
+          if (ids[0] === slug) posTop1++;
+        } else if (row.expected_skill !== null) {
+          if (ids.includes(row.expected_skill)) nbHits++;
+        } else {
+          if (ids.length === 0) nullEmpty++;
+          if (ids[0] && hwSet.has(ids[0])) nullHardwareTop1++;
+        }
+      }
+      expect(posHits).toBeGreaterThanOrEqual(95);
+      expect(posTop1).toBeGreaterThanOrEqual(80);
+      expect(nbHits).toBeGreaterThanOrEqual(65);
+      expect(nullEmpty).toBeGreaterThanOrEqual(24);
+      expect(nullHardwareTop1).toBeLessThanOrEqual(1);
+
+      for (const msg of [
+        'make a pdf of my workshop notes',
+        'open a pull request for the retry fix',
+        'fact check this article before publishing',
+      ]) {
+        const { output } = await resolveSkills(
+          { message: msg, harness: 'codex' },
+          { runtime, catalogs: ['full-hw'], router: false },
+        );
+        expect(hwSet.has(output.suggestions?.[0]?.id), msg).toBe(false);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
