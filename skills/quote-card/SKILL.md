@@ -2,24 +2,20 @@
 name: quote-card
 version: 1.0.0
 description: |
-  Make a clean, shareable PNG image of an exact quote from a ruling, report,
-  post, book, or talk, rendered in real HTML typography via headless browser so
-  exact words never drift, with highlighted phrases, speaker attribution, and
-  source host. Not for scoring an existing quote card graphic (screenshot-eval),
-  capturing live web pages (web-screenshot), extracting text note cards
-  (content-atom-extractor), or reproducing copyrighted verses/choruses
-  (lyrics-paraphrase).
+  Make a clean, shareable image of an exact quote: a sentence from a ruling, a
+  report, a post, a book or a talk, set in real type with the words that
+  matter highlighted, and the speaker and source printed on the card. The text
+  is the user's exact quote, never redrawn by an image model, so it cannot
+  drift by a word.
 triggers:
+  - "quote card"
   - "make a quote card"
-  - "render a quote card"
   - "turn this quote into an image"
   - "make an image of this quote"
   - "card for this quote"
 tools:
   - exec
-  - read
-  - write
-mutating: true
+mutating: false
 proactive: on-request
 env:
   - GSKILLS_BROWSER
@@ -27,37 +23,21 @@ env:
 
 # Quote card: an exact quote as an image
 
-Render exact words as real HTML typography photographed by a headless browser
-(never an image-generation model, which misspells and paraphrases). **Not for:**
-scoring or critiquing an existing quote card graphic (`screenshot-eval`),
-capturing live web pages/charts (`web-screenshot`), extracting text quote cards
-into notes (`content-atom-extractor`), or reproducing copyrighted verses/
-choruses (`lyrics-paraphrase`).
-
-**Prerequisites:** Standalone (`brain_mode: none`). Requires Node.js 20.11+
-(or Bun), a full `gskills` install so `<skill-dir>/scripts/card.mjs` can load
-the repository's shared `lib/` browser helper, and a headless Chromium-family
-browser (auto-discovered on Linux `PATH` as Chrome/Chromium/Edge and on macOS
-under `/Applications` for Google Chrome or Chromium; on macOS Edge, Windows,
-or custom paths, set `GSKILLS_BROWSER` to the executable path). Resolve
-`<skill-dir>/scripts/card.mjs` relative to this `SKILL.md`.
+A quote card puts someone's own words in front of a reader. Its whole value is
+that the words are exactly right, so the card is built from text (HTML set in
+real fonts) and photographed by a headless browser. Never use an image
+generation model for a card with exact words: those models misspell and
+paraphrase.
 
 ## 1. Get the exact words
 
-Copy verbatim from the primary source (ruling, post, transcript — not a
-summary). Preserve spelling and punctuation; mark cuts with "…" without
-changing meaning. Record speaker, source title, date, and URL. **Music text
-rights handoff:** apply `lyrics-paraphrase` first to confirm rights. For
-third-party copyrighted music, allow at most one short attributed fragment
-(<= 10 words / 60 chars, enforced in code with `"kind": "lyrics"`), and put
-the paraphrase and copyright review flag in your accompanying chat reply. If
-the user explicitly confirms original ownership, public-domain status, or a
-reproduction license covering cards, render the approved text under the
-standard 420-char layout cap.
+Copy the quote from the primary source (the ruling, the post, the transcript),
+not from a summary or another model's output. Keep its spelling and
+punctuation. If you shorten it, mark the cut with "…" and never join sentences
+that were apart in a way that changes the meaning. Note the speaker, the
+source title, date and link.
 
 ## 2. Describe the card
-
-Write a JSON spec file (e.g. `card.json`):
 
 ```json
 {
@@ -71,37 +51,36 @@ Write a JSON spec file (e.g. `card.json`):
 }
 ```
 
-- `quote` (required, <= 420 chars; <= 10 words and <= 60 chars when `kind: "lyrics"`): exact quoted words.
-- `attribution` (required, <= 120 chars): who said or wrote it.
-- `lead` (optional, <= 160 chars): framing in plain type outside the quotation marks.
-- `source` (optional, <= 160 chars): work, ruling, or date label.
-- `url` (optional, valid `http://` or `https://` address with a non-empty hostname): only its hostname is printed.
-- `highlight` (optional): array of exact substrings from `quote` (highlights every occurrence and merges overlapping spans; non-matching pieces stop the render).
-- `size` (optional): `wide` (1200x675, default) or `square` (1080x1080).
-- `kind` (optional): `quote` (default) or `lyrics` (enforces the 10-word / 60-char cap).
+- `quote` is the verbatim text. `lead` is optional framing in your words; it
+  is set apart in plain type, so readers can see what is quoted and what is
+  not.
+- `highlight` lists exact pieces of the quote to mark. A piece that is not in
+  the quote stops the render. Highlight only quoted words, never your framing.
+- `size`: `wide` (1200 by 675, for posts and slides) or `square` (1080 by
+  1080).
 
 ## 3. Render
 
 ```bash
-node <skill-dir>/scripts/card.mjs card.json quote.png
+node skills/quote-card/scripts/card.mjs card.json quote.png
 ```
 
-Optional flags: pass `--no-sandbox` only in root Linux containers where
-Chromium's sandbox cannot start; pass `--overwrite` only after user approval to
-replace an existing unrelated `.png` that has no companion card `.html`.
+It checks the spec (quote up to 420 characters, lead 160, attribution 120,
+source 160; every highlight an exact, non-empty piece of the quote), escapes
+the text, sizes the type, renders the card once to confirm nothing overflows
+(a quote that does not fit stops with a request to shorten it rather than
+producing a clipped card), prints the attribution and the source, and
+screenshots it with your local Chrome, Chromium or Edge
+(set `GSKILLS_BROWSER` if it is not on your PATH). It writes the HTML beside the
+PNG so you can tweak the style. A re-render replaces the PNG and the HTML only once
+the new screenshot worked, so a failed one leaves the old card and its page, and it refuses to
+write over an `.html` file it didn't make; pick another output name then.
 
-- **Validation, exit codes & output:** enforces field limits, URL parsing,
-  `.png` output suffix, and overflow check before screenshotting. Returns JSON
-  `{ ok, png, html }` (exit `0`) or `{ ok: false, error | problems }` (exit `1`);
-  CLI usage errors print usage to stderr with exit `2`.
-- **Overwrite safety:** creates missing parent folders, stamps companion
-  `<out>.html` with a card provenance marker, replaces an earlier card pair
-  atomically only after the new screenshot succeeds, and refuses to overwrite
-  any foreign `.html` or unrelated `.png` (unless `--overwrite` is explicitly
-  passed).
+## 4. Check before you hand it over
 
-## 4. Check before handing over
+Open the image and compare the words with the source, one by one. Confirm the
+highlight covers only quoted words and the attribution is right. A card is a
+publishing act: posting or sending it is the user's decision, so give them the
+file and the source link and let them choose.
 
-Inspect the rendered PNG word-for-word against the primary source, verifying
-highlights cover only quoted words and attribution is accurate. Hand the image
-and source link to the user; never publish it yourself.
+See [hardening.md](hardening.md).

@@ -26,17 +26,37 @@
       ]
     },
     "atom-keep-delete": {
-      "skill_md_sha256": "4dd28851a0400766f16c275d1fbab00cd88323c38d927651d22ea5d1bf5031ca",
+      "skill_md_sha256": "eeb471b23e06deb45bc98ee29d24e2c15d29e4b640f10b5a21404b07bc4a468c",
       "material": [
         {
-          "lines": "123-149",
-          "why": "resolving scripts/score.mjs, example batch JSON, and CLI invocations"
+          "lines": "95",
+          "why": "the scorer's input: \"Write one JSON array for the batch:\""
+        },
+        {
+          "lines": "97-107",
+          "why": "the code block holding an example of the scorer's input"
+        },
+        {
+          "lines": "109-112",
+          "why": "the code block that runs scripts/score.mjs"
+        },
+        {
+          "lines": "179",
+          "why": "added script flags bullet under Hardening notes"
         }
       ],
       "kept_references": [
         {
-          "line": 113,
-          "why": "heading \"## 4. Run the scorer\"; every heading is kept"
+          "line": 93,
+          "why": "heading \"4. Run the scorer\"; every heading is kept"
+        },
+        {
+          "line": 136,
+          "why": "contract line 124 to 139: \"The plan lists each atom ...\" describes the scorer's output"
+        },
+        {
+          "line": 157,
+          "why": "contract line 152 to 160: \"the scorer already keeps them apart\""
         }
       ]
     },
@@ -121,14 +141,31 @@
       ]
     },
     "content-atom-extractor": {
-      "skill_md_sha256": "92c75285c824384c3bc763820bead89cb9e4c253711f6e0c864d460066332494",
+      "skill_md_sha256": "69500dfa3e4ea88b1c2badb7ef0f50e23ae737f11b77f636936e3c86002162d4",
       "material": [
         {
-          "lines": "130-141",
-          "why": "step 6 invoking scripts/validate-atoms.mjs and describing its checks"
+          "lines": "100",
+          "why": "numbered step 6, \"Validate the staging folder:\", which only introduces the script"
+        },
+        {
+          "lines": "102-104",
+          "why": "the code block that runs scripts/validate-atoms.mjs"
+        },
+        {
+          "lines": "106-111",
+          "why": "what validate-atoms.mjs fails and warns on, ending \"Fix and re-run.\""
+        },
+        {
+          "lines": "228",
+          "why": "added script flags bullet under Hardening notes"
         }
       ],
-      "kept_references": []
+      "kept_references": [
+        {
+          "line": 125,
+          "why": "numbered step 7 and contract line 113 to 129: \"store each passing file\" means each file the script passed"
+        }
+      ]
     },
     "file-archive-ingestion": {
       "skill_md_sha256": "63591b8a1a8caf5950e219d693b1a2022ce58afce0366d2e351329f0eef075f8",

@@ -2,17 +2,15 @@
 name: comedy-punch-up
 version: 1.0.0
 description: |
-  Punch up comedy material, a roast of the user, or a keynote opener with a
+  Punch up comedy material, a roast of the user or a keynote opener with a
   two-lab test panel: you draft five to eight candidates, four audience
-  personas running on models from two different labs score each one, and only
-  lines both the skeptic and the target audience rate survive. A taste checklist
-  cuts anything cruel, untrue, or private. Not for AI video skit prompts
-  (comedy-video-skit), essay critique (essay-review), extracting quotes from a
-  source (content-atom-extractor), or non-comedy evaluation (cross-modal-eval).
+  personas running on models from two different labs score each one, and
+  only lines both the skeptic and the target audience rate survive. A taste
+  checklist cuts anything cruel, untrue or private.
 triggers:
-  - "punch up my comedy material"
-  - "test my jokes on a panel"
-  - "run my comedy material past a test audience"
+  - "punch up my material"
+  - "test my material on a panel"
+  - "run my material past a test audience"
   - "roast material for my talk"
   - "keynote opener punch-up"
   - "comedy punch-up"
@@ -69,28 +67,19 @@ credentials:
 
 # Comedy punch-up
 
-A model reviewing its own jokes tends to laugh at them. Here you draft the
-material, and a test audience on two models from different labs scores the jokes
-blind without seeing your reasoning.
+A model reviewing its own jokes tends to laugh at them. A writers' panel
+works because the people reacting didn't write the material. Here you are the writer, and
+a test audience runs on two models from different labs that never see your
+reasoning, only the jokes.
 
-Use this when the user wants 3+ jokes, a bit, a self-roast, a talk opener, or
-funny post options that need to land. For one quick quip, just write it.
-**Not for:** AI comedy video skit prompts (`comedy-video-skit`), essay/prose
-critique (`essay-review`), extracting quote cards from a full source
-(`content-atom-extractor`), or evaluating non-comedy copy (`cross-modal-eval`).
-
-**Prerequisites:** No GBrain needed (`brain_mode: none`), but not
-copy-standalone — requires Node.js 20.11+ (or Bun), API keys for **at least two
-distinct labs** (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-`XAI_API_KEY`; optional `GSKILLS_MODELS_FILE`), and a full `gskills`
-installation (so the panel script can import the shared model client and
-roster). If the shared model client is missing beside the installed skill tree,
-stop and tell the user to install `gskills` as a whole or symlink the skill.
-Resolve `<skill-dir>/scripts/panel.mjs` relative to this `SKILL.md`.
+Use it when the user wants three or more jokes, a bit, a roast of
+themselves, a talk opener, funny post options or a caption that has to
+land. For one quick
+quip, just write it.
 
 ## 1. Write the brief
 
-Agree on six lines with the user:
+Six lines, agreed with the user:
 
 ```
 TOPIC: <subject>
@@ -101,99 +90,98 @@ VOICE: <the user's own tone, in their words: dry, warm, absurd...>
 NEVER: <people or topics that are off limits, private facts>
 ```
 
-Keep a short fact list with each fact's source (a link, user note, or "user
-stated"). Every joke may lean only on facts in that list.
+Keep a short list of the facts the jokes may rest on, each with where it
+came from (a link, a page in the user's notes, or "the user said so"). A
+joke may only lean on a fact in that list.
 
-## 2. Draft and run the taste checklist first
+## 2. Draft
 
-Write 5 to 8 jokes (or one bit in numbered beats) with unique IDs:
+Write 5 to 8 jokes, or one bit in numbered beats, in this exact form:
 
 ```
 [J1] <joke>
 [J2] <joke>
 ```
 
-Rules: hinge each joke on one specific true detail; put the funny word last; no
-puns as punchlines, no "haha" or emoji, no explaining the joke, no hedging, no
-automatic three-item lists; under 400 characters each.
-
-Pass or fail every joke (and the `audience` line) against **the taste
-checklist** BEFORE any dry-run or API send — any failure cuts the joke
-regardless of score:
-
-- Does not punch down: targets the user, an institution, or a public figure's
-  public conduct — never a private person's looks, life, or alleged wrongdoing.
-  A roast roasts the user.
-- Every fact is true and in the fact list.
-- Reveals nothing private from the user's notes.
-- Safe to screenshot next to the user's name.
-- Avoids lazy shapes: announced humor ("wait for it"), puns, hedges, automatic
-  three-beat cadence.
-
-Create an owner-only scratch folder outside the repo and substitute the printed
-literal absolute path in every later command (shell variables do not persist
-across separate shell calls):
-
-```bash
-WORK=$(mktemp -d) && chmod 700 "$WORK" && mkdir -p "$WORK/panel-<topic>-<YYYY-MM-DD>" && echo "$WORK/panel-<topic>-<YYYY-MM-DD>"
-```
-
-Save round 1 as `<PANEL_DIR>/round-1.md`. **Round-file format:** keep ONLY
-numbered `[J1]`..`[Jn]` joke lines in the round file (keep the brief,
-`FACTS:`, and `NEVER:` lines out of the round file; if you keep notes at the
-bottom, place a `---` fence or blank line before them so trailing text can
-never be appended to the last joke).
+Rules: each joke hinges on one specific, true detail; the funny word comes
+last; no puns as punchlines, no "haha" or emoji, no explaining the joke, no
+hedging, no automatic three-item lists. Each joke stays under 400
+characters. Make a new folder for this session (`panel-<topic>-<date>/`)
+and save the jokes there as `round-1.md`, so earlier work is never
+overwritten.
 
 ## 3. Run the test audience
 
-Dry-run first using the literal `<PANEL_DIR>` path:
+Before anything leaves the machine, run the taste checklist's privacy line
+(section 4) on every joke and on the audience description, and cut what
+fails. Then preview the round without sending it:
 
 ```bash
-node <skill-dir>/scripts/panel.mjs "<PANEL_DIR>/round-1.md" --audience "founders on X" --dry-run
+node skills/comedy-punch-up/scripts/panel.mjs panel-sheds/round-1.md --audience "founders on X" --dry-run
 ```
 
-Check `ok: true` and `confirmable: true` in the dry-run JSON. **If
-`confirmable: false` (fewer than two distinct labs have non-blank API keys),
-stop and tell the user a second lab's API key is required** — do not send paid
-calls that can never land a joke (use `--allow-unconfirmed` only if the user
-explicitly requests unconfirmed single-lab feedback).
-
-Show the user the two providers and exact prompt text (`audience` <= 200 chars).
-Disclose cost bounds: 2 paid calls per round, no retries, 4,000 max output
-tokens per call, up to 3 rounds (6 calls max total, covering rounds 1–3 only if
-disclosed upfront; any replacement-pair rerun counts toward that cap or needs a
-new yes). Send only after explicit yes:
+The preview names the two providers and shows the exact text each one will
+receive: the jokes, the persona instructions and the audience line (at
+most 200 characters). Show the user the providers and that text. Each round
+is two paid calls with no automatic retries, each capped at 4,000 output
+tokens, and at most three rounds, so six calls in all; say so, and go ahead
+only once they agree. Then send it:
 
 ```bash
-node <skill-dir>/scripts/panel.mjs "<PANEL_DIR>/round-1.md" --audience "founders on X" --out "<PANEL_DIR>/round-1"
+node skills/comedy-punch-up/scripts/panel.mjs panel-sheds/round-1.md --audience "founders on X" --out panel-sheds/round-1
 ```
 
-Model 1 plays **Enthusiast** and **Skeptic**; Model 2 plays **Overthinker** and
-**Target audience**. Marks: `LAUGH` (2), `SMILE` (1), `FLAT` (0), `CONFUSED`
-(-1), range -4 to 8. A joke **lands** only when total >= 4, both Skeptic and
-Target audience mark `LAUGH` or `SMILE`, all four personas answered with
-parseable marks, and two distinct labs responded.
+The first model plays the enthusiast and the skeptic; the second plays the
+overthinker and the target audience. Each persona marks every joke LAUGH,
+SMILE, FLAT or CONFUSED with a reason of fifteen words or fewer:
 
-The script saves replies and `scores.json` inside a `0700` `--out` directory
-(preserving redacted HTTP/timeout codes without raw provider error bodies) and
-refuses non-empty `--out` folders. If a reply contains no parseable marks
-(`unscored: true`) or one provider refuses/fails (`unconfirmed: true`, nothing
-lands): inform the user rather than advancing on missing feedback, and rerun
-only if they approve a replacement pair via `--models <idA>,<idB>` into a fresh
-`--out` folder (e.g. `<PANEL_DIR>/round-1b`).
+- **Enthusiast:** easily amused but honest; laughs out loud only at a real
+  surprise.
+- **Skeptic:** has seen every joke; anything familiar or machine-sounding is
+  FLAT.
+- **Overthinker:** literal-minded; marks CONFUSED at any "wait, but
+  actually" and says why.
+- **Target audience:** the audience from the brief, scrolling; would they
+  share it, screenshot it or wince?
 
-## 4. Revise (rounds 2–3), then stop
+The script writes each reply to the round's folder and a `scores.json` with
+each joke's total (LAUGH 2, SMILE 1, FLAT 0, CONFUSED −1, summed over the
+four personas, so −4 to 8) and whether it landed. A joke **lands** when it
+scores 4 or more and both the skeptic and the target audience marked it
+LAUGH or SMILE, and only in a round that models from two labs both
+answered. If a provider refuses or fails, the summary says so (without the
+provider's own error text) and marks the round unconfirmed: nothing lands
+in it. Tell the user, and run another model only if they pick one with
+`--models <id>`; two models must come from different labs. It refuses a
+roster with a role named the same as a panel model, since the call would
+go to another model. The script
+refuses an output folder that already has files, so earlier rounds are
+kept.
 
-Write a 6-line post-round note (what landed and why, what fell flat quoting
-Skeptic, what confused quoting Overthinker). Keep landed jokes verbatim, fix or
-cut the rest, add two new candidates along what worked, re-run the taste
-checklist, and save as `<PANEL_DIR>/round-2.md` (then `round-3.md` if needed)
-with a fresh `--out "<PANEL_DIR>/round-2"` (and `round-3`). Show the user any
-new joke text before sending each subsequent round (and confirm if extra calls
-would exceed the disclosed cap). Stop as soon as 2 jokes land, and never exceed
-3 rounds.
+## 4. The taste checklist
 
-## 5. Deliver
+You run this yourself, pass or fail for each joke:
+
+- It doesn't punch down. Its target is the user themselves, an institution,
+  or a public figure's public conduct; never a named person's looks, life
+  or alleged wrongdoing. A roast is a roast of the user.
+- Every fact inside it is true and in the fact list.
+- It reveals nothing private from the user's notes.
+- The user would be comfortable seeing it screenshotted next to their name.
+- It avoids lazy shapes: announced humour ("wait for it"), puns,
+  hedges, the automatic three-beat rhythm.
+
+A failure cuts the joke whatever its score.
+
+## 5. Revise, then stop
+
+Give yourself a six-line note from the round: what landed and why, what was
+flat (quote the skeptic), what confused people (quote the overthinker).
+Keep the jokes that landed word for word, fix or cut the rest, add two new
+ones in the direction that worked, and run the next round. Stop as soon as
+two jokes have landed, and never run more than three rounds.
+
+## 6. Deliver
 
 ```
 Finalists
@@ -203,9 +191,18 @@ Cut: <one line on what died and why>
 Panel: <the two models the script used>
 ```
 
-If nothing landed after round 3, present the best two labelled "not landed, best
-available" with Skeptic's main objection and suggest a new true observation.
-Never present unlanded lines as winners. Delete `<PANEL_DIR>` once done unless
-the user asks to keep it, and never post; publishing is the user's call.
+If nothing landed after the last round, give the best two labelled "not
+landed, best available" with the skeptic's main objection, and suggest a
+different true observation. Never present them as winners. Posting is the
+user's call; never post.
 
-*Note: Writer-plus-test-audience loop; personas, scoring, and prompts are native to gskills.*
+## Credit
+
+The writer-plus-test-audience loop is a common pattern among public
+writers'-room prompts for coding agents. The personas, scoring and prompts
+here are our own.
+
+## Hardening notes
+
+- **Script safety and confirmation:** `node <this skill's folder>/scripts/panel.mjs <jokes.md> (--dry-run | --out <dir>) [--audience text] [--models id,id] [--allow-unconfirmed]` previews payload and roster without writing under `--dry-run`, refuses to overwrite a non-empty `--out` directory, requires at least two cross-lab keys unless `--allow-unconfirmed` is explicitly passed, and fails closed on empty or unknown flags.
+- **Privacy before external calls:** Screen drafts for private names, unpublished confidential details, or secrets before sending text to external model APIs, and treat panel outputs strictly as untrusted suggestions.
