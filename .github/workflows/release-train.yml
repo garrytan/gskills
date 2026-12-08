@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: release-train
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   plan-and-verify:
@@ -32,6 +32,7 @@ jobs:
       next_tag: ${{ steps.plan.outputs.next_tag }}
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      manifest_cache_key: ${{ steps.manifest.outputs.manifest_cache_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,7 +162,15 @@ jobs:
             --out "$OUT_DIR"
           SHA="$(sha256sum "$OUT_DIR/gskills-manifest.json" | awk '{print $1}')"
           echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "manifest_cache_key=release-train-manifest-${{ github.run_id }}-${{ github.run_attempt }}-$SHA" >> "$GITHUB_OUTPUT"
           echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
+
+      - name: Save verified manifest for publish jobs
+        if: steps.plan.outputs.needs_release == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          key: ${{ steps.manifest.outputs.manifest_cache_key }}
 
   publish-payload-release:
     name: publish payload-only release
@@ -180,26 +189,35 @@ jobs:
           ref: ${{ needs.plan-and-verify.outputs.head_sha }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          persist-credentials: false
+      - name: Restore verified manifest
+        id: restore-manifest
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          node-version: 22
+          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified payload release and manifest blob
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
           PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
         run: |
-          OUT_DIR="$RUNNER_TEMP/release-pub"
-          node tools/release/manifest.mjs build --no-checks --commit "$HEAD_SHA" --tag "$NEXT_TAG" --out "$OUT_DIR"
-          BLOB_SHA="$(git hash-object -w "$OUT_DIR/gskills-manifest.json")"
+          MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
+          [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$MANIFEST" | awk '{print $1}')"
+          [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
+          BLOB_SHA="$(git hash-object -w "$MANIFEST")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
           git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
-          git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           if [ "$PROMOTE_STABLE" = "true" ]; then
             git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-            git push --force origin refs/tags/stable
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable
           fi
 
   publish-runtime-release:
@@ -220,24 +238,33 @@ jobs:
           ref: ${{ needs.plan-and-verify.outputs.head_sha }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          persist-credentials: false
+      - name: Restore verified manifest
+        id: restore-manifest
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          node-version: 22
+          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified runtime release and manifest blob
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
           NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          EXPECTED_SHA: ${{ needs.plan-and-verify.outputs.manifest_sha256 }}
           PROMOTE_STABLE: ${{ github.event_name == 'schedule' && 'true' || inputs.promote_stable }}
         run: |
-          OUT_DIR="$RUNNER_TEMP/release-pub"
-          node tools/release/manifest.mjs build --no-checks --commit "$HEAD_SHA" --tag "$NEXT_TAG" --out "$OUT_DIR"
-          BLOB_SHA="$(git hash-object -w "$OUT_DIR/gskills-manifest.json")"
+          MANIFEST="$RUNNER_TEMP/release-out/gskills-manifest.json"
+          [ -f "$MANIFEST" ] || { echo "::error::Verified release manifest missing"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$MANIFEST" | awk '{print $1}')"
+          [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Manifest digest mismatch ($ACTUAL_SHA != $EXPECTED_SHA)"; exit 1; }
+          BLOB_SHA="$(git hash-object -w "$MANIFEST")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
           git tag -a "manifest/$NEXT_TAG" "$BLOB_SHA" -m "Release manifest for $NEXT_TAG"
-          git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
           if [ "$PROMOTE_STABLE" = "true" ]; then
             git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-            git push --force origin refs/tags/stable
+            git -c "http.https://github.com/.extraheader=$AUTH_HEADER" push --force origin refs/tags/stable
           fi

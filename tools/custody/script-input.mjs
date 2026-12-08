@@ -28,7 +28,7 @@ const JSON_PATH = /^(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$/;
 const GLOB = /^(?!\/)(?!(?:.*\/)?\.{1,2}(?:\/|$))[A-Za-z0-9._*?/-]{1,200}$/;
 const MAX_SAMPLE = 64 * 1024;
 const MAX_DECLARATION = 256 * 1024;
-const MAX_COPY = 4 * 1024 * 1024;
+const MAX_COPY = 16 * 1024 * 1024;
 // Bounds on one job's check: each run of the script, the runs per job, the
 // bytes of output read from a run, and each of the setup and probe containers.
 const LIMITS = { runMs: 10_000, maxRuns: 10, maxBytes: 1024 * 1024 };
