@@ -12,9 +12,10 @@ import {
 } from '../../lib/install/sync-state.mjs';
 import { DEFAULT_ORIGIN } from '../../lib/install/release.mjs';
 import { takeLock } from '../../lib/install/main.mjs';
-import { checkSkill, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
+import { checkSkill, gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
+import { refreshHarnessCopiesForSkill } from '../../lib/install/sync.mjs';
 import { doctor as cronDoctor } from '../../skills/cron-doctor/scripts/doctor.mjs';
-import { gskillsPaths, sha256 } from '../../lib/install/util.mjs';
+import { gskillsPaths, hashTree, sha256, treeDigest } from '../../lib/install/util.mjs';
 import {
   bun,
   commitAll,
@@ -961,6 +962,222 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(applyNoQueue.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
   });
 
+  test('final-pass hardening: clean_merge_waiting reconcile across idle/carry/mine-error, declined apply stale, OpenClaw digest sync, rollback backup preservation, concurrent swap guard, symlink-safe gskillsTreeDigest, and lean journal', () => {
+    const root = testDir('sync-final-hardening');
+    const env = makeSelfContainedEnv(root);
+    const runner = makeSource(root, 'skills-v1', { name: 'runner' });
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(runner, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const st0 = readJson(paths.state);
+    const skillName = Object.keys(st0.skills).sort()[0];
+    expect(skillName).toBeTruthy();
+
+    // 1. Lean journal: after syncing to v1.1.0, journal.json source has NO manifest or manifest_raw Buffer.
+    const v2 = publishRelease(root, 'v1.1.0', 'skills-v2', { origin: v1.origin, stable: true });
+    const syncV2 = gskillsJson(['sync'], env);
+    expect(syncV2.status, syncV2.out).toBe(0);
+    const journalRaw = fs.readFileSync(paths.journal, 'utf8');
+    expect(journalRaw.length).toBeLessThan(65_536);
+    const journalData = JSON.parse(journalRaw);
+    expect(journalData.source?.manifest).toBeUndefined();
+    expect(journalData.source?.manifest_raw).toBeUndefined();
+
+    // 2. Idle up-to-date sync clears resolved clean_merge_waiting items (exits 0 instead of 4).
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue.push({
+        item_id: 'clean_merge_waiting:' + skillName,
+        skill: skillName,
+        kind: 'clean_merge_waiting',
+        human_only: false,
+        sync_id: 'sync-idle-clean',
+        attempts: 0,
+      });
+      return s;
+    });
+    const idleRes = gskillsJson(['sync'], env);
+    expect(idleRes.status, idleRes.out).toBe(0);
+    expect(idleRes.body.status).toBe('up_to_date');
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting')).toBe(false);
+
+    // 3. When mine.status throws (symlinked paths.mine), sync --verify preserves clean_merge_waiting items.
+    const mineBackup = path.join(root, 'mine-backup');
+    const mineExisted = fs.existsSync(paths.mine);
+    if (mineExisted) fs.renameSync(paths.mine, mineBackup);
+    const badMineTarget = path.join(root, 'not-a-mine-repo');
+    fs.mkdirSync(badMineTarget, { recursive: true });
+    fs.symlinkSync(badMineTarget, paths.mine);
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue.push({
+        item_id: 'clean_merge_waiting:' + skillName,
+        skill: skillName,
+        kind: 'clean_merge_waiting',
+        human_only: false,
+        sync_id: 'sync-mine-err',
+        attempts: 0,
+      });
+      return s;
+    });
+    gskillsJson(['sync', '--verify'], env);
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting' && q.skill === skillName)).toBe(true);
+    fs.unlinkSync(paths.mine);
+    if (mineExisted) fs.renameSync(mineBackup, paths.mine);
+
+    // 4. Carry-forward during a new sync release drops resolved clean_merge_waiting items.
+    publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true, edit: (src) => { fs.appendFileSync(path.join(src, 'README.md'), '\nv1.2.0\n'); } });
+    const syncV3 = gskillsJson(['sync'], env);
+    expect(syncV3.status, syncV3.out).toBe(0);
+    expect(readSyncState(paths, env).pending_queue.some((q) => q.kind === 'clean_merge_waiting')).toBe(false);
+
+    // 5. Declining a mine merge makes sync apply (--dry-run and mutating) fail with exit 7 (GSKILLS_SYNC_APPLY_STALE).
+    const clashMd = path.join(paths.skills, skillName, 'SKILL.md');
+    const origLines = fs.readFileSync(clashMd, 'utf8').split('\n');
+    const fenceEnd = origLines.indexOf('---', 1);
+    const bodyIdx = origLines.findIndex((l, i) => i > fenceEnd && l.trim().length > 0);
+    expect(bodyIdx).toBeGreaterThan(fenceEnd);
+    const localLines = [...origLines];
+    localLines[bodyIdx] = 'Local operator guidance delta.';
+    fs.writeFileSync(clashMd, localLines.join('\n'));
+
+    publishRelease(root, 'v1.3.0', 'skills-v2', {
+      origin: v1.origin,
+      stable: true,
+      edit: (src) => {
+        const p = path.join(src, 'skills', skillName, 'SKILL.md');
+        const upLines = fs.readFileSync(p, 'utf8').split('\n');
+        upLines[bodyIdx] = 'Upstream competing guidance delta.';
+        fs.writeFileSync(p, upLines.join('\n'));
+      },
+    });
+    const clashSync = gskillsJson(['sync'], env);
+    expect(clashSync.status, clashSync.out).toBe(4);
+    const clashSyncId = clashSync.body.sync_id;
+    const queued = clashSync.body.data.pending_queue.find((q) => q.skill === skillName && q.kind === 'merge_clash');
+    expect(queued).toBeTruthy();
+
+    const candDir = path.join(root, 'cand-declined');
+    fs.cpSync(path.join(queued.work_dir, 'yours'), candDir, { recursive: true });
+    const mergedLines = [...localLines];
+    mergedLines[bodyIdx] = 'Combined guidance that should NOT overwrite decline.';
+    fs.writeFileSync(path.join(candDir, 'SKILL.md'), mergedLines.join('\n'));
+    expect(gskillsJson(['sync', 'submit', clashSyncId, '--skill', skillName, '--dir', candDir], env).status).toBe(0);
+
+    const decl = gskills(['mine', 'merge', skillName, '--decline'], env);
+    expect(decl.status, decl.out).toBe(0);
+    const applyDryDeclined = gskillsJson(['sync', 'apply', clashSyncId, '--skill', skillName, '--dry-run'], env);
+    expect(applyDryDeclined.status, applyDryDeclined.out).toBe(7);
+    expect(applyDryDeclined.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
+    const applyDeclined = gskillsJson(['sync', 'apply', clashSyncId, '--skill', skillName], env);
+    expect(applyDeclined.status, applyDeclined.out).toBe(7);
+    expect(applyDeclined.err.code).toBe('GSKILLS_SYNC_APPLY_STALE');
+    expect(fs.readFileSync(clashMd, 'utf8')).toContain('Local operator guidance delta.');
+
+    // 6. Standalone OpenClaw workspace_skill_digests updates when sync apply replaces a skill copy.
+    publishRelease(root, 'v1.4.0', 'skills-v2', {
+      origin: v1.origin,
+      stable: true,
+      edit: (src) => {
+        const p = path.join(src, 'skills', skillName, 'SKILL.md');
+        const upLines = fs.readFileSync(p, 'utf8').split('\n');
+        upLines[bodyIdx] = 'Upstream v1.4.0 competing guidance.';
+        fs.writeFileSync(p, upLines.join('\n'));
+      },
+    });
+    const clashSync2 = gskillsJson(['sync'], env);
+    expect(clashSync2.status, clashSync2.out).toBe(4);
+    const clashSyncId2 = clashSync2.body.sync_id;
+    const queued2 = clashSync2.body.data.pending_queue.find((q) => q.skill === skillName && q.kind === 'merge_clash');
+    expect(queued2).toBeTruthy();
+    const ocRoot = path.join(root, 'oc-standalone-ws');
+    const ocSkillsDir = path.join(ocRoot, 'skills', skillName);
+    fs.mkdirSync(ocSkillsDir, { recursive: true });
+    fs.cpSync(path.join(paths.skills, skillName), ocSkillsDir, { recursive: true });
+    const stOc = readJson(paths.state);
+    stOc.install_profile = 'standalone';
+    stOc.harnesses = {
+      ...(stOc.harnesses ?? {}),
+      openclaw: {
+        standalone_workspace: ocRoot,
+        workspace_skills: [skillName],
+        workspace_skill_digests: { [skillName]: treeDigest(hashTree(ocSkillsDir, { markLinks: true })) },
+      },
+    };
+    fs.writeFileSync(paths.state, JSON.stringify(stOc, null, 2));
+    const candDir2 = path.join(root, 'cand-oc-apply');
+    fs.cpSync(path.join(queued2.work_dir, 'yours'), candDir2, { recursive: true });
+    const mergedLines2 = [...localLines];
+    mergedLines2[bodyIdx] = 'Combined v1.4.0 local + upstream guidance.';
+    fs.writeFileSync(path.join(candDir2, 'SKILL.md'), mergedLines2.join('\n'));
+    expect(gskillsJson(['sync', 'submit', clashSyncId2, '--skill', skillName, '--dir', candDir2], env).status).toBe(0);
+    const applyOc = gskillsJson(['sync', 'apply', clashSyncId2, '--skill', skillName, '--no-openclaw-index'], env);
+    expect(applyOc.status, applyOc.out).toBe(0);
+    const stAfterOc = readJson(paths.state);
+    const expectedOcDig = treeDigest(hashTree(ocSkillsDir, { markLinks: true }));
+    expect(stAfterOc.harnesses.openclaw.workspace_skill_digests[skillName]).toBe(expectedOcDig);
+    expect(fs.readFileSync(path.join(ocSkillsDir, 'SKILL.md'), 'utf8')).toContain('Combined v1.4.0 local + upstream guidance.');
+
+    // 7. refreshHarnessCopiesForSkill catches concurrent live edits before swap AND retains .prev backup when rollback restore throws.
+    const swapRoot = path.join(root, 'swap-unit');
+    const swapPaths = { skills: path.join(swapRoot, 'skills') };
+    const swapLive = path.join(swapPaths.skills, 'demo-skill');
+    const swapSrc = path.join(swapRoot, 'merged-src');
+    fs.mkdirSync(swapLive, { recursive: true });
+    fs.mkdirSync(swapSrc, { recursive: true });
+    fs.writeFileSync(path.join(swapLive, 'SKILL.md'), '---\nname: demo-skill\n---\nLive edited body.\n');
+    fs.writeFileSync(path.join(swapSrc, 'SKILL.md'), '---\nname: demo-skill\n---\nMerged body.\n');
+
+    const staleMap = new Map([[swapLive, { tree: '0'.repeat(64), mode: null }]]);
+    expect(() =>
+      refreshHarnessCopiesForSkill(swapPaths, { skills: {} }, 'demo-skill', swapSrc, { expectedDigests: staleMap })
+    ).toThrow(/changed concurrently/);
+    expect(fs.readFileSync(path.join(swapLive, 'SKILL.md'), 'utf8')).toContain('Live edited body.');
+
+    let renameCalls = 0;
+    const fakeFs = {
+      mkdirSync: (...a) => fs.mkdirSync(...a),
+      lstatSync: (...a) => fs.lstatSync(...a),
+      existsSync: (...a) => fs.existsSync(...a),
+      renameSync: (from, to) => {
+        renameCalls++;
+        if (renameCalls === 1) return fs.renameSync(from, to);
+        if (renameCalls === 2) throw new Error('simulated stage->live EBUSY');
+        throw new Error('simulated restore EACCES');
+      },
+    };
+    let caughtRestoreErr = null;
+    try {
+      refreshHarnessCopiesForSkill(swapPaths, { skills: {} }, 'demo-skill', swapSrc, { fsOps: fakeFs });
+    } catch (err) {
+      caughtRestoreErr = err;
+    }
+    expect(caughtRestoreErr).toBeTruthy();
+    expect(caughtRestoreErr.message).toContain('rollback restore failed');
+    const retainedPrev = fs.readdirSync(swapPaths.skills).filter((n) => n.startsWith('.demo-skill.prev-'));
+    expect(retainedPrev.length).toBe(1);
+    expect(fs.readFileSync(path.join(swapPaths.skills, retainedPrev[0], 'SKILL.md'), 'utf8')).toContain('Live edited body.');
+
+    // 8. gskillsTreeDigest matches hashTree/treeDigest on normal trees and hashes symlinks via lstatSync without traversing target.
+    const normalDir = path.join(root, 'digest-normal');
+    fs.mkdirSync(path.join(normalDir, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(normalDir, 'SKILL.md'), 'normal skill\n');
+    fs.writeFileSync(path.join(normalDir, 'sub', 'helper.txt'), 'helper\n');
+    expect(gskillsTreeDigest(normalDir)).toBe(treeDigest(hashTree(normalDir)));
+
+    const symDir = path.join(root, 'digest-symlink');
+    const outsideDir = path.join(root, 'outside-secret-dir');
+    fs.mkdirSync(symDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.writeFileSync(path.join(symDir, 'SKILL.md'), 'skill with link\n');
+    fs.writeFileSync(path.join(outsideDir, 'big.txt'), 'secret-v1\n');
+    fs.symlinkSync(outsideDir, path.join(symDir, 'ext-link'));
+    const d1 = gskillsTreeDigest(symDir);
+    fs.writeFileSync(path.join(outsideDir, 'big.txt'), 'secret-v2-mutated\n');
+    const d2 = gskillsTreeDigest(symDir);
+    expect(d2).toBe(d1);
+    fs.symlinkSync(path.join(root, 'does-not-exist'), path.join(symDir, 'broken-link'));
+    const d3 = gskillsTreeDigest(symDir);
+    expect(d3).not.toBe(d1);
+  });
   test('reproducible offline 20-case synthetic clash-corpus replay meets all Stage-1 deterministic thresholds', () => {
     const root = testDir('sync-clash-corpus');
     const metrics = replayClashCorpus(root);
