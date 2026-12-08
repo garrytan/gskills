@@ -147,7 +147,7 @@ describe("transcribe", () => {
       const ran = [];
       const run = async (cmd, args) => {
         ran.push(cmd);
-        if (cmd === "ffprobe") return { code: 0, stdout: "30\n" };
+        if (cmd === "ffprobe") return { code: 0, stdout: "30\n" }; // pregate-literal: timeout=30 mock ffprobe audio duration in seconds, not a timeout
         writeFileSync(args[args.length - 1], "mp3");
         return { code: 0 };
       };

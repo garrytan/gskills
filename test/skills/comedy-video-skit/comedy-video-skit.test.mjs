@@ -38,7 +38,7 @@ describe("comedy-video-skit", () => {
       const list = shots(total, cap);
       expect(list.reduce((a, s) => a + s.duration, 0)).toBe(total);
       for (const s of list) {
-        expect(s.duration).toBeLessThanOrEqual(cap);
+        expect(s.duration).toBeLessThanOrEqual(cap); // gstack-timing-ok: skit beat shot duration budget, not wall-clock elapsed time
         expect(s.beats[0].from).toBe(0);
       }
     }

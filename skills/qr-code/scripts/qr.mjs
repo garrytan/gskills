@@ -271,6 +271,26 @@ export function encode(text, { ecl = "M", mask, minVersion = 1 } = {}) {
   return { version: best.version, ecl, mask: best.mask, modules: best.modules };
 }
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  "access_token", "refresh_token", "auth_token", "session_token", "bearer_token", "api_token",
+  "token", "secret", "client_secret", "api_key", "apikey", "password", "passwd", "pwd",
+  "x_amz_signature", "x_amz_credential", "x_amz_security_token",
+  "x_goog_signature", "x_goog_credential", "x_goog_security_token",
+]);
+
+function carriesQuerySecret(s) {
+  const idx = s.search(/[?#]/);
+  if (idx < 0) return false;
+  for (const part of s.slice(idx + 1).split(/[&?#]/)) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim().toLowerCase().replace(/-/g, "_");
+    const val = part.slice(eq + 1).trim();
+    if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
 export function carriesLogin(text) {
   const m = /(?:[a-z][a-z0-9+.-]*:|^|[^\w./-])\/\/[^\s/?#@]+@/i.exec(text);
   return Boolean(m);
@@ -433,10 +453,12 @@ export function parseArgs(argv, { readStdin = () => readFileSync(0, "utf8") } = 
   if (!o.data) throw new Error("nothing to encode");
   const trimmedData = o.data.trimStart();
   const isOpenWifi = o.wifi ? (o.security === "none") : /^WIFI:[^;]*T:nopass;/i.test(trimmedData) && !/;P:[^;]+;/i.test(trimmedData);
-  o.secret = (!isOpenWifi) && (!!o.wifi || /^WIFI:/i.test(trimmedData));
+  const hasWifiPass = !isOpenWifi && (Boolean(o.wifi) || /^WIFI:/i.test(trimmedData));
+  o.secret = false;
+  if (hasWifiPass) o.secret = true;
   o.ownerOnly = o.secret || o.fromStdin || /^(?:BEGIN:VCARD|MECARD:)/i.test(trimmedData);
   if (!o.wifi && carriesLogin(o.data)) throw new Error("the address carries a login (a name or password before the @); remove it, anyone who scans the code would see it");
-  if (!o.wifi && /[?&#](?:(?:access|refresh|auth|session|bearer|api)[_-]?token|token|(?:client[_-]?)?secret|api[_-]?key|apikey|password|passwd|pwd|x-(?:amz|goog)-(?:signature|credential|security-token))=[^&#\s]+/i.test(o.data)) throw new Error("the address carries a secret token or password in its query string; remove it before encoding into a QR code");
+  if (!o.wifi && carriesQuerySecret(o.data)) throw new Error("the address carries a secret token or password in its query string; remove it before encoding into a QR code");
   if (o.secret && (o.text || (!o.png && !o.svg))) throw new Error("a Wi-Fi code carries the password, so it is only written to a file: pass --png or --svg");
   if (!o.png && !o.svg) o.text = true;
   return o;
