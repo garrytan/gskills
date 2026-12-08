@@ -139,7 +139,7 @@ export function boundBody(text: string): string {
 
 export function yamlFields(raw: string, opts: LoadBoundedYamlOptions = {}): Record<string, unknown> | null {
   try {
-    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true, ...opts });
+    const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false, ...opts });
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -221,11 +221,12 @@ export function parseSkillDoc(input: string): SkillDoc {
   let fmRejectedByLimit = unclosedFence;
   if (m) {
     try {
-      const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: true });
+      const v = loadBoundedYaml(raw, { schema: CORE_SCHEMA, json: false });
       fm = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
     } catch (err) {
       fm = null;
-      if (err instanceof YamlLimitError) fmRejectedByLimit = true;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (err instanceof YamlLimitError || /duplicated mapping key/i.test(msg)) fmRejectedByLimit = true;
     }
   }
   const bodyText = m ? text.slice(m[0].length) : text;

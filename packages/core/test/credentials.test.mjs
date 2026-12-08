@@ -1225,9 +1225,67 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
   assert.equal(ordB.readiness, 'not_checked');
   assert.equal(ordB.authoritative, false);
 
-  // 15. extractFrontmatter rejects duplicate YAML keys by default (consistent with load-check)
-  const dupFm = extractFrontmatter('---\nname: a\nname: b\n---\nBody');
+  // 15. Both extractFrontmatter and parseSkillDoc reject duplicate YAML keys and fail closed
+  const dupMd = '---\nname: a\naudience: owner\naudience: null\ndisable-model-invocation: true\ndisable-model-invocation: false\n---\nBody';
+  const dupFm = extractFrontmatter(dupMd);
   assert.equal(dupFm.present, true);
   assert.ok(dupFm.error);
   assert.equal(dupFm.data, null);
+  const dupDoc = parseSkillDoc(dupMd);
+  assert.equal(dupDoc.modelInvocable, false);
+  assert.equal(dupDoc.eligible, false);
+  assert.equal(dupDoc.audience, 'owner');
+
+  // 16. Malformed non-null expiry fails closed (backend_unavailable), while null/undefined stays non-expiring
+  for (const badExpiry of ['2020-01-01 00:00:00Z', '2020-01-01T00:00:00', 1577836800, 'expired-yesterday']) {
+    const badExpGbrain = new GBrainCliCredentialProvider({
+      exec: async () => ({
+        stdout: JSON.stringify({
+          ok: true,
+          credentials: [
+            { id: 'google:a', provider: 'google', account: 'a', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready', expiry: badExpiry },
+          ],
+        }),
+        stderr: '',
+      }),
+    });
+    const badExpRes = await badExpGbrain.checkReadiness([
+      { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+    ]);
+    assert.equal(badExpRes.readiness, 'backend_unavailable', String(badExpiry));
+    assert.equal(badExpRes.authoritative, false);
+  }
+
+  // 17. Composite rejects per-item readiness='not_required' from custom sub-providers and fails closed
+  const nrChild = {
+    name: 'nr-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'nr-child',
+        authoritative: true,
+        readiness: 'not_required',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: [...r.scopes],
+          mutating: r.mutating,
+          offline_capable: r.offline_capable,
+          optional: false,
+          via: r.via ?? 'direct',
+          readiness: 'not_required',
+          location: 'none',
+          checked_at: '2026-12-07T00:00:00.000Z',
+        })),
+      };
+    },
+  };
+  const nrRes = await new CompositeCredentialProvider({ directProvider: nrChild }).checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+  ]);
+  assert.equal(nrRes.readiness, 'backend_unavailable');
+  assert.equal(nrRes.authoritative, false);
 });

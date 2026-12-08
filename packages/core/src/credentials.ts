@@ -214,7 +214,8 @@ export function looksLikeSecret(value: string): boolean {
   return false;
 }
 
-function looksLikeSecretScope(value: string): boolean {
+/** Scope-aware variant of looksLikeSecret allowing narrow capability-verb scopes such as "token:read" or "secret:read". */
+export function looksLikeSecretScope(value: string): boolean {
   if (typeof value !== 'string' || !value) return false;
   if (checkSecretSingle(value, true)) return true;
   const stripped = value.replace(CONTROL_CHARS_RE, '');
@@ -541,7 +542,7 @@ function worstRequiredState(states: readonly ReadinessState[]): ReadinessState {
   if (states.includes('missing')) return 'missing';
   if (states.includes('backend_unavailable')) return 'backend_unavailable';
   if (states.includes('not_checked')) return 'not_checked';
-  return 'not_required';
+  return 'not_checked';
 }
 
 function groupState(items: readonly CredentialGrantReadiness[], minReady: number): ReadinessState {
@@ -966,7 +967,12 @@ function normalizeStatusEntries(
       !cleanAccount && rawId.includes(':') ? rawId.split(':').slice(1).join(':').trim() : '';
     const account = cleanAccount || derivedAccount || undefined;
     const id = rawId || `${provider}:${account ?? 'default'}`;
-    const canonicalExpiry = parseCanonicalIso(entry.expiry);
+    const hasExpiry = entry.expiry !== undefined && entry.expiry !== null;
+    const canonicalExpiry = hasExpiry ? parseCanonicalIso(entry.expiry) : undefined;
+    if (hasExpiry && !canonicalExpiry) {
+      malformed = true;
+      continue;
+    }
     let safeScopes: string[] | undefined;
     if (Array.isArray(entry.scopes)) {
       const cleanedScopes: string[] = [];
@@ -1388,7 +1394,13 @@ export class CompositeCredentialProvider implements CredentialProvider {
       if (!item.grant_id.replace(CONTROL_CHARS_RE, '').trim()) return false;
       if (typeof item.account !== 'string' || looksLikeSecret(item.account)) return false;
       if (!item.account.replace(CONTROL_CHARS_RE, '').trim()) return false;
-      if (typeof item.readiness !== 'string' || !VALID_READINESS_SET.has(item.readiness)) return false;
+      if (
+        typeof item.readiness !== 'string' ||
+        !VALID_READINESS_SET.has(item.readiness) ||
+        item.readiness === 'not_required'
+      ) {
+        return false;
+      }
       if (typeof item.location !== 'string' || !VALID_LOCATION_SET.has(item.location)) return false;
       if (!parseCanonicalIso(item.checked_at)) return false;
       if (item.scopes !== undefined) {

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { finding, parseFrontmatter, skillDirs } from "../lib.mjs";
 import { SHARED } from "../../../lib/install/gbrain.mjs";
 import { lockedUpstreamSkills } from "./page-types.mjs";
-import { looksLikeSecret, parseCredentialRequirements } from "../../../lib/core/credentials.js";
+import { looksLikeSecret, looksLikeSecretScope, parseCredentialRequirements } from "../../../lib/core/credentials.js";
 
 export const id = "frontmatter";
 export const description = "every skill has a SKILL.md whose frontmatter parses, names its folder, describes itself, declares mutating (for unlocked gskills-owned skills), validates credentials, marks every session-start skill audience: owner, and passes GBrain's own frontmatter validator";
@@ -20,11 +20,11 @@ export function findGbrain(options) {
   return null;
 }
 
-function scanObjectForSecrets(value) {
-  if (typeof value === "string") return looksLikeSecret(value);
-  if (Array.isArray(value)) return value.some((v) => scanObjectForSecrets(v));
+function scanObjectForSecrets(value, inScopes = false) {
+  if (typeof value === "string") return inScopes ? looksLikeSecretScope(value) : looksLikeSecret(value);
+  if (Array.isArray(value)) return value.some((v) => scanObjectForSecrets(v, inScopes));
   if (value && typeof value === "object") {
-    return Object.entries(value).some(([k, v]) => looksLikeSecret(k) || scanObjectForSecrets(v));
+    return Object.entries(value).some(([k, v]) => looksLikeSecret(k) || scanObjectForSecrets(v, k === "scopes"));
   }
   return false;
 }

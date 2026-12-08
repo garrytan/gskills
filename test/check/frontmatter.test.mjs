@@ -76,7 +76,7 @@ test("unlocked skills require boolean mutating and valid credentials schema", ()
   const validCreds = run({
     "skills/cred-ok/SKILL.md": skill(
       "cred-ok",
-      "env:\n  - X_BEARER_TOKEN\ncredentials:\n  - provider: x\n    kind: bearer\n    scopes:\n      - tweets:read\n    mutating: false\n    offline_capable: true\n    via: direct\n    env_fallback: X_BEARER_TOKEN\n",
+      "env:\n  - X_BEARER_TOKEN\ncredentials:\n  - provider: x\n    kind: bearer\n    scopes:\n      - tweets:read\n      - token:read\n    mutating: false\n    offline_capable: true\n    via: direct\n    env_fallback: X_BEARER_TOKEN\n",
     ),
   }, "frontmatter");
   expect(validCreds).toEqual([]);
