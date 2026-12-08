@@ -90,5 +90,14 @@ describe("skill-promise-audit", () => {
     const rep = JSON.parse(readFileSync(join(repo, "g.json"), "utf8"));
     expect(rep.results[0].claims[0].verdict).toBe("unimplemented");
     expect(rep.results[0].claims[0].evidence).toContain("nothing changed here in 14 days");
+
+    // Missing absolute path inside workspace is classified as unimplemented, not outside/unverifiable
+    const absRoot = mkdtempSync(join(tmpdir(), "audit-abs-"));
+    const absSkill = join(absRoot, "skills", "abs-skill");
+    mkdirSync(absSkill, { recursive: true });
+    const missingAbs = join(absRoot, "scripts", "missing-runner.mjs");
+    writeFileSync(join(absSkill, "SKILL.md"), "---\nname: abs-skill\ndescription: test\n---\nRuns `" + missingAbs + "` on demand.\n");
+    const absRep = audit({ skillsDir: join(absRoot, "skills"), root: absRoot });
+    expect(absRep[0].claims[0].verdict).toBe("unimplemented");
   });
 });

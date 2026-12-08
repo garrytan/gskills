@@ -19,7 +19,15 @@ export function logDir() {
   return expand(process.env.GSKILLS_RUN_LOG_DIR || join(homedir(), ".local", "state", "gskills", "run-logs"));
 }
 
-const SENSITIVE_QP = /^(?:(?:access|refresh|id|auth|session|bearer|api)[_-]?token|token|(?:client[_-]?)?secret|api[_-]?key|apikey|password|passwd|pwd|auth|sig|signature|key)$/i;
+const SENSITIVE_QP = /^(?:(?:access|refresh|id|auth|session|bearer|api)[_-]?token|token|(?:client[_-]?)?secret|api[_-]?key|apikey|x-(?:amz|goog)-(?:signature|credential|security-token|expires|date)|password|passwd|pwd|authorization|credentials?|auth|sig|signature|key)$/i;
+
+function scrubParams(params) {
+  let changed = false;
+  for (const k of [...params.keys()]) {
+    if (SENSITIVE_QP.test(k)) { params.set(k, "redacted"); changed = true; }
+  }
+  return changed;
+}
 
 function scrubUrls(s) {
   return s.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+)/gi, (raw) => {
@@ -27,8 +35,11 @@ function scrubUrls(s) {
       const u = new URL(raw);
       let changed = false;
       if (u.username || u.password) { u.username = "redacted"; u.password = ""; changed = true; }
-      for (const k of [...u.searchParams.keys()]) {
-        if (SENSITIVE_QP.test(k)) { u.searchParams.set(k, "redacted"); changed = true; }
+      if (scrubParams(u.searchParams)) changed = true;
+      if (u.hash.length > 1 && u.hash.includes("=")) {
+        const frag = u.hash.slice(1);
+        const fp = new URLSearchParams(frag);
+        if (scrubParams(fp)) { u.hash = "#" + fp.toString(); changed = true; }
       }
       return changed ? u.toString() : raw;
     } catch {

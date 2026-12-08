@@ -65,4 +65,11 @@ describe("system-load", () => {
     if (s.linux) expect(s.top.every((p) => typeof p.name === "string" && !("args" in p))).toBe(true);
     expect(render(s)).toContain("# System load");
   });
+
+  test("non-finite disk usage blocks capacity checks and classifies as unknown", () => {
+    expect(classify({ loadPerCore: 0.2, memAvailablePct: 50, diskUsedPct: [{ path: "/pseudo", pct: Number.NaN }] }).disk).toEqual(["unknown"]);
+    const res = underLimits({ loadPerCore: 0.2, memory: { availablePct: 50 }, disks: [{ path: "/pseudo", pct: Number.NaN }] }, { maxDisk: 85 });
+    expect(res.ok).toBe(false);
+    expect(res.why[0]).toContain("could not be measured");
+  });
 });

@@ -171,5 +171,12 @@ describe("git-history-scrub", () => {
     const legacyDiag = await runScrub("verify", { rules: rulesFile, work: wdir, diagnostic: true });
     expect(legacyDiag.ok).toBe(false);
     expect(legacyDiag.diagnostic).toBe(true);
+
+    // canonicalSource preserves user-less scp-style SSH aliases while resolving local paths
+    const { canonicalSource } = await import("../../../skills/git-history-scrub/scripts/scrub.mjs");
+    expect(canonicalSource("gh-work:org/repo.git")).toBe("gh-work:org/repo.git");
+    expect(canonicalSource("code.example.com:org/repo.git")).toBe("code.example.com:org/repo.git");
+    expect(canonicalSource("git@example.com:org/repo.git")).toBe("git@example.com:org/repo.git");
+    expect(canonicalSource("./local-repo")).not.toBe("./local-repo");
   });
 });

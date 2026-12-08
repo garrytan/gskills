@@ -96,7 +96,7 @@ export function walk(dir) {
       let st;
       try { st = lstatSync(p); } catch (err) { if (err.code === "ENOENT") continue; throw err; }
       if (st.isDirectory()) { if (st.dev === dev) { dirs.push({ path: p, mtime: st.mtimeMs }); go(p); } }
-      else files.push({ path: p, size: st.isSymbolicLink() ? 0 : st.size, mtime: st.mtimeMs });
+      else files.push({ path: p, size: st.isSymbolicLink() ? 0 : st.size, mtime: st.mtimeMs, ino: st.ino, dev: st.dev });
     }
   };
   go(dir);
@@ -132,11 +132,13 @@ export function clean(dir, { maxAgeDays, maxGB, fit = false, dryRun = false, now
   files.sort((a, b) => a.mtime - b.mtime || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const cutoff = now - maxAgeDays * DAY;
   const gone = new Set(files.filter((f) => f.mtime < cutoff).map((f) => f.path));
+  const fitSelected = new Set();
   let left = files.filter((f) => !gone.has(f.path)).reduce((a, f) => a + f.size, 0);
   if (fit && left > maxGB * GB) {
     for (const f of files.filter((f) => !gone.has(f.path))) {
       if (left <= maxGB * GB) break;
       gone.add(f.path);
+      fitSelected.add(f.path);
       left -= f.size;
     }
   }
@@ -170,8 +172,8 @@ export function clean(dir, { maxAgeDays, maxGB, fit = false, dryRun = false, now
     for (const f of planned) {
       const cur = safeChain(f.path, false);
       if (!cur) continue;
-      // Skip files refreshed concurrently after planning when not removing solely for --fit.
-      if (!fit && cur.mtimeMs >= cutoff) continue;
+      if (cur.ino !== f.ino || cur.dev !== f.dev) continue;
+      if (fitSelected.has(f.path) ? cur.mtimeMs > f.mtime : cur.mtimeMs >= cutoff) continue;
       try {
         unlinkSync(f.path);
         actualRemoved.push(f);

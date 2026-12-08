@@ -128,9 +128,9 @@ export async function bakeoff({ task, modelIds, prices, maxDollars, maxOutputTok
   if (task.length > MAX_TASK_CHARS) return { ok: false, error: "keep the task under " + MAX_TASK_CHARS + " characters" };
   const posInt = (v) => Number.isInteger(v) && v >= 200 && v <= 64000;
   if (!posInt(answerTokens) || !posInt(judgeTokens)) return { ok: false, error: "--answer-tokens and --judge-tokens must be integers between 200 and 64000" };
-  const resolvedRoster = pick === modelFor || defaults === panel ? loadRoster({ env }) : undefined;
   let models;
   try {
+    const resolvedRoster = pick === modelFor || defaults === panel ? loadRoster({ env }) : undefined;
     const ids = modelIds?.length ? modelIds : (defaults === panel ? panel(resolvedRoster) : defaults()).map((m) => m.id ?? m);
     models = ids.map((id) => ({ ...(pick === modelFor ? modelFor(id, resolvedRoster) : pick(id)), ask: id }));
   } catch (err) { return { ok: false, error: err.message }; }
@@ -254,4 +254,4 @@ async function main(argv) {
 }
 
 const isMain = (() => { try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-if (isMain) main(process.argv.slice(2)).then((c) => (process.exitCode = c));
+if (isMain) main(process.argv.slice(2)).then((c) => (process.exitCode = c)).catch((err) => { console.error(err?.message || String(err)); process.exitCode = 2; });

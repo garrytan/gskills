@@ -97,7 +97,15 @@ function expand(p) { return p === "~" ? homedir() : p.startsWith("~/") ? join(ho
 function isInside(base, target) {
   try {
     const rb = realpathSync(base);
-    const rt = realpathSync(target);
+    const rest = [];
+    let cur = resolve(target);
+    while (!existsSync(cur)) {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      rest.unshift(basename(cur));
+      cur = parent;
+    }
+    const rt = rest.length ? join(realpathSync(cur), ...rest) : realpathSync(cur);
     return rt === rb || rt.startsWith(rb + sep);
   } catch {
     return false;

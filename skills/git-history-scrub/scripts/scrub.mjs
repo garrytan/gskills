@@ -31,9 +31,10 @@ function rulesFingerprint(rules) {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-function canonicalSource(src) {
+export function canonicalSource(src) {
   if (!src) return src;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(src) || /^[^/\s]+@[^:\s]+:/i.test(src)) return src;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(src)) return src;
+  if (/^[^/\s:]+:/.test(src) && !/^[A-Za-z]:[\\/]/.test(src)) return src;
   return resolve(src);
 }
 

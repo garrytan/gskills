@@ -42,12 +42,13 @@ function maskFences(text) {
   return out.join("\n");
 }
 
-function sections(text, level) {
+function sections(text, level, lineOffset = 1) {
   const masked = maskFences(text);
   const re = new RegExp("^" + "#".repeat(level) + "\\s+(.+)$", "gm");
   const hits = [...masked.matchAll(re)];
   return hits.map((m, i) => ({
     title: text.slice(m.index, m.index + m[0].length).replace(/^#+\s+/, "").trim(),
+    line: lineOffset + text.slice(0, m.index).split("\n").length - 1,
     body: text.slice(m.index + m[0].length, i + 1 < hits.length ? hits[i + 1].index : text.length),
   }));
 }
@@ -146,11 +147,13 @@ export function checkAppendix(markdown) {
   const after = text.slice(top.index + top[0].length);
   const maskedAfter = maskedAll.slice(top.index + top[0].length);
   const end = maskedAfter.search(new RegExp("^#{1," + level + "}\\s", "m"));
+  const topLine = text.slice(0, top.index).split("\n").length;
   const appendix = end >= 0 ? after.slice(0, end) : after;
   const maskedAppendix = end >= 0 ? maskedAfter.slice(0, end) : maskedAfter;
-  const subs = sections(appendix, level + 1);
+  const subs = sections(appendix, level + 1, topLine);
   const missing = [];
   const warnings = [];
+  if (hasSecretInBlock(top[0])) missing.push("a Replication appendix heading (line " + topLine + ") without credentials, tokens, or login URLs");
   const firstSub = maskedAppendix.search(new RegExp("^#{" + (level + 1) + "}\\s", "m"));
   const header = firstSub >= 0 ? appendix.slice(0, firstSub) : appendix;
   if (!/access/i.test(header)) missing.push("an Access required line in the header");
@@ -193,9 +196,16 @@ export function checkAppendix(markdown) {
     if (hasSecretInBlock(maskFences(found.rebuild.body))) missing.push("rebuild prose without credentials, tokens, or login URLs");
   }
   if (found.drift && hasSecretInBlock(found.drift.body)) missing.push("a drift and limits section without credentials, tokens, or login URLs");
+  const maskedLines = maskedAppendix.split("\n");
+  const rawLines = appendix.split("\n");
+  for (let i = 0; i < maskedLines.length; i++) {
+    if (/^#{1,6}\s+/.test(maskedLines[i]) && hasSecretInBlock(rawLines[i])) {
+      missing.push("appendix heading at line " + (topLine + i) + " without credentials, tokens, or login URLs");
+    }
+  }
   for (const s of subs) {
     if (!Object.values(found).includes(s) && hasSecretInBlock(s.body)) {
-      missing.push("appendix section '" + s.title + "' without credentials, tokens, or login URLs");
+      missing.push("appendix section at line " + s.line + " without credentials, tokens, or login URLs");
     }
   }
   const complete = missing.length === 0;

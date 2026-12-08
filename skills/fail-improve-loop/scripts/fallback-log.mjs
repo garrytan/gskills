@@ -114,16 +114,16 @@ function clipWithFlag(v) {
   return { text: s, truncated: false };
 }
 
-export function logCodeHit({ skill, fn, every = 1, sample = 1 }, { dir = logDir(), now = new Date(), random = Math.random } = {}) {
+export function logCodeHit({ skill, fn, every = 1, sample = 1 }, { dir = logDir(), now = new Date(), random = Math.random, failOpen = true } = {}) {
   validateSkill(skill);
   if (typeof every !== "number" || !Number.isFinite(every) || every < 1) throw new Error("every must be a finite number >= 1");
   if (typeof sample !== "number" || !Number.isFinite(sample) || sample < 1) throw new Error("sample must be a finite number >= 1");
   if (sample > 1 && random() * sample >= 1) return;
   const w = every * sample;
-  append(dir, skill, "calls.jsonl", { t: now.toISOString(), fn, by: "code", ...(w > 1 ? { w } : {}) }, { failOpen: true });
+  append(dir, skill, "calls.jsonl", { t: now.toISOString(), fn, by: "code", ...(w > 1 ? { w } : {}) }, { failOpen });
 }
 
-export function logFallback({ skill, fn, input, codeResult, modelResult, reason }, { dir = logDir(), now = new Date(), redact = defaultRedact, replaceDefault = false } = {}) {
+export function logFallback({ skill, fn, input, codeResult, modelResult, reason }, { dir = logDir(), now = new Date(), redact = defaultRedact, replaceDefault = false, failOpen = true } = {}) {
   validateSkill(skill);
   let truncated = false;
   const safe = (v) => {
@@ -149,7 +149,7 @@ export function logFallback({ skill, fn, input, codeResult, modelResult, reason 
   };
   const rec = { t: now.toISOString(), fn, by: "model", input: safe(input), codeResult: safe(codeResult), modelResult: safe(modelResult), reason: safe(reason) ?? "" };
   if (truncated) rec.truncated = true;
-  append(dir, skill, "calls.jsonl", rec, { failOpen: true });
+  append(dir, skill, "calls.jsonl", rec, { failOpen });
 }
 
 function readLinesWithStats(f) {
@@ -336,9 +336,9 @@ function main(argv) {
         throw new Error("--record must be a JSON object with fn and by ('code'|'model')");
       }
       if (rec.by === "model") {
-        logFallback({ skill: opt.skill, fn: rec.fn, input: rec.input, codeResult: rec.codeResult, modelResult: rec.modelResult, reason: rec.reason }, { dir, now: rec.t && Number.isFinite(Date.parse(rec.t)) ? new Date(rec.t) : new Date() });
+        logFallback({ skill: opt.skill, fn: rec.fn, input: rec.input, codeResult: rec.codeResult, modelResult: rec.modelResult, reason: rec.reason }, { dir, now: rec.t && Number.isFinite(Date.parse(rec.t)) ? new Date(rec.t) : new Date(), failOpen: false });
       } else {
-        logCodeHit({ skill: opt.skill, fn: rec.fn, every: Number(rec.w) || 1 }, { dir, now: rec.t && Number.isFinite(Date.parse(rec.t)) ? new Date(rec.t) : new Date() });
+        logCodeHit({ skill: opt.skill, fn: rec.fn, every: Number(rec.w) || 1 }, { dir, now: rec.t && Number.isFinite(Date.parse(rec.t)) ? new Date(rec.t) : new Date(), failOpen: false });
       }
       return 0;
     } catch (err) { console.error(err.message); return 2; }

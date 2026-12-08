@@ -110,5 +110,18 @@ describe("run-log", () => {
     const impCheck = spawnSync("node", ["-e", "import('./skills/cron-retrofit/scripts/run-log.mjs').then(() => console.log('OK'))", "nonexistent-arg"], { cwd: join(import.meta.dir, "../../.."), encoding: "utf8" });
     expect(impCheck.status).toBe(0);
     expect(impCheck.stdout.trim()).toBe("OK");
+
+    // Fragment tokens and cloud signing query parameters are redacted before writing
+    const dir3 = mkdtempSync(join(tmpdir(), "runlog-frag-"));
+    const fragTok = ["frag", "secret", "999"].join("");
+    const amzSig = ["amz", "sig", "deadbeef"].join("");
+    const log3 = createRunLog("frag-job", { dir: dir3 });
+    log3.info("oauth", { url: "https://app.example.com/cb#access_token=" + fragTok + "&state=ok", signed: "https://s3.example.com/f?X-Amz-Signature=" + amzSig + "&X-Amz-Security-Token=" + fragTok + "&v=1" });
+    log3.finish("ok");
+    const raw3 = readFileSync(log3.file, "utf8");
+    expect(raw3).not.toContain(fragTok);
+    expect(raw3).not.toContain(amzSig);
+    expect(raw3).toContain("access_token=redacted");
+    expect(raw3).toContain("X-Amz-Signature=redacted");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { aggregate, bakeoff, formatFailure, judgePrompt, labels, parseScores, plan, saveReceipt, DIMENSIONS } from "../../../skills/model-bakeoff/scripts/bakeoff.mjs";
@@ -109,5 +109,14 @@ describe("model-bakeoff: the adjusted leaderboard", () => {
     });
     expect(out.answers).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "truncated" }]);
     expect(out.judgments).toEqual([{ model: "a", status: "ok" }, { model: "b", status: "unparseable" }]);
+  });
+
+  test("invalid roster file returns ok:false instead of throwing unhandled rejection", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bake-bad-roster-"));
+    const badRoster = join(dir, "roster.json");
+    writeFileSync(badRoster, "{not-valid-json");
+    const res = await bakeoff({ task: "Write a checklist.", env: { GSKILLS_BAKEOFF_ROSTER: badRoster } });
+    expect(res.ok).toBe(false);
+    expect(res.error).toBeTruthy();
   });
 });

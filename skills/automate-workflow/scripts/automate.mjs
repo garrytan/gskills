@@ -1049,8 +1049,12 @@ export async function validateSpec(spec, options = {}) {
     }
 
     if (trigger.precheck_script !== undefined) {
-      if (!resolveConfinedPrecheckRel(trigger.precheck_script, spec?.name)) {
+      const preRel = resolveConfinedPrecheckRel(trigger.precheck_script, spec?.name);
+      if (!preRel) {
         err('AW_PATH_UNSAFE', '$.trigger.precheck_script', 'trigger.precheck_script must be a confined relative path inside the skill folder (no absolute paths, drive letters, .. segments, or reserved SKILL.md / automation-spec.json files).', 'Set trigger.precheck_script to a package-relative path such as "' + ['scripts', 'precheck.mjs'].join('/') + '".');
+      } else if (spec.idempotency?.strategy === 'claim_before_act' && preRel === ['scripts', 'claim.mjs'].join('/')) {
+        const claimPath = ['scripts', 'claim.mjs'].join('/');
+        err('AW_PATH_UNSAFE', '$.trigger.precheck_script', 'trigger.precheck_script cannot use ' + claimPath + ' when idempotency.strategy is claim_before_act because scaffolding reserves ' + claimPath + ' for the claim helper.', 'Set trigger.precheck_script to another path such as "' + ['scripts', 'precheck.mjs'].join('/') + '".');
       }
     }
 
@@ -3032,8 +3036,24 @@ export async function dryRunSkill(skillDir, options = {}) {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-dry-run-'));
   const specRawText = fs.readFileSync(specFile, 'utf8');
   const skillMdPath = path.join(absSkill, 'SKILL.md');
-  const skillMdRaw = fs.existsSync(skillMdPath) ? fs.readFileSync(skillMdPath, 'utf8') : '';
-  const workflowDigest = crypto.createHash('sha256').update(specRawText + '\n---\n' + skillMdRaw).digest('hex');
+  const digestHash = crypto.createHash('sha256');
+  const collectDigestFiles = (dir, relBase = '') => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.isSymbolicLink()) continue;
+      const abs = path.join(dir, ent.name);
+      const rel = relBase ? relBase + '/' + ent.name : ent.name;
+      if (ent.isDirectory()) out.push(...collectDigestFiles(abs, rel));
+      else if (ent.isFile() && !/\.(?:jsonl|log)$/i.test(ent.name)) out.push({ rel, abs });
+    }
+    return out;
+  };
+  for (const f of collectDigestFiles(absSkill)) {
+    digestHash.update(f.rel + '\0');
+    digestHash.update(fs.readFileSync(f.abs));
+    digestHash.update('\n---\n');
+  }
+  const workflowDigest = digestHash.digest('hex');
   let duplicateSuppressed = false;
   let claimHelperVerified = false;
   let observationErrorChecked = false;
@@ -3086,9 +3106,10 @@ export async function dryRunSkill(skillDir, options = {}) {
         };
       }
     }
-    const needsWatcherCheck = Boolean(spec.trigger?.kind === 'condition_watcher' || spec.trigger?.precheck_script);
+    const expectedPreRel = getExpectedPrecheckRel(spec);
+    const needsWatcherCheck = Boolean(expectedPreRel);
     if (needsWatcherCheck) {
-      const preRel = spec.trigger?.precheck_script || path.join('scripts', 'precheck.mjs');
+      const preRel = expectedPreRel;
       const preAbs = path.resolve(absSkill, preRel);
       const relCheck = path.relative(absSkill, preAbs);
       if (!fs.existsSync(preAbs) || relCheck.startsWith('..') || path.isAbsolute(relCheck) || fs.lstatSync(preAbs).isSymbolicLink()) {
@@ -3099,9 +3120,9 @@ export async function dryRunSkill(skillDir, options = {}) {
         };
       }
       const preText = fs.readFileSync(preAbs, 'utf8');
-      const swallowsErrors = /catchs*(?:([^)]*))?s*{s*returns*{[^}]*fires*:s*false/.test(preText)
-        || /catchs*(?:([^)]*))?s*{s*process.exit(s*0s*)/.test(preText);
-      const isAlwaysIdleStub = /^s*exports+(?:asyncs+)?functions+observes*([^)]*)s*{s*returns*{s*fires*:s*falses*}s*;?s*}s*$/.test(preText);
+      const swallowsErrors = /catch\s*(?:\([^)]*\))?\s*\{\s*return\s*\{[^}]*fire\s*:\s*false/.test(preText)
+        || /catch\s*(?:\([^)]*\))?\s*\{\s*process\.exit\(\s*0\s*\)/.test(preText);
+      const isAlwaysIdleStub = /^\s*export\s+(?:async\s+)?function\s+observe\s*\([^)]*\)\s*\{\s*return\s*\{\s*fire\s*:\s*false\s*\}\s*;?\s*\}\s*$/.test(preText);
       const w = await runConditionWatcher(() => { throw new Error('simulated observation failure'); });
       const harnessFailsClosed = w.ok === false && w.exitCode === 1 && w.on_observation_error === 'alert' && w.fire !== true;
       observationErrorChecked = Boolean(harnessFailsClosed && !swallowsErrors && (Boolean(options.structuralOnly) ? true : !isAlwaysIdleStub));
@@ -3116,21 +3137,74 @@ export async function dryRunSkill(skillDir, options = {}) {
     const specRunLog = spec.data_and_feedback?.run_log;
     const rawLog = options.runLog || (typeof specRunLog === 'string' ? specRunLog : specRunLog?.path) || path.join(tmpBase, 'runs.jsonl');
     const resolvedLog = rawLog.startsWith('~/') ? path.join(os.homedir(), rawLog.slice(2)) : path.resolve(rawLog);
+    const resolveNearestReal = (p) => {
+      const rest = [];
+      let cur = path.resolve(p);
+      while (!fs.existsSync(cur)) {
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        rest.unshift(path.basename(cur));
+        cur = parent;
+      }
+      return path.join(fs.existsSync(cur) ? fs.realpathSync(cur) : cur, ...rest);
+    };
+    const isUnsafeLogTarget = () => {
+      if (!/\.(?:jsonl|log)$/i.test(resolvedLog)) return 'run_log destination must end with .jsonl or .log';
+      let cur = resolvedLog;
+      while (true) {
+        try {
+          const st = fs.lstatSync(cur);
+          if (st.isSymbolicLink()) return 'run_log path must not traverse or target a symlink';
+          if (cur === resolvedLog && !st.isFile()) return 'run_log destination exists and is not a regular file';
+          break;
+        } catch (err) {
+          if (err?.code !== 'ENOENT') return 'cannot inspect run_log destination: ' + (err?.message || String(err));
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+      }
+      const realLog = resolveNearestReal(resolvedLog);
+      const protectedPaths = [specFile, skillMdPath];
+      if (options.evidencePath) protectedPaths.push(path.resolve(options.evidencePath));
+      for (const pp of protectedPaths) {
+        if (fs.existsSync(pp) && realLog === fs.realpathSync(pp)) return 'run_log destination aliases a protected workflow input file';
+      }
+      const realSkill = fs.realpathSync(absSkill);
+      if (realLog === realSkill || realLog.startsWith(realSkill + path.sep)) return 'run_log destination must stay outside the skill package directory';
+      return null;
+    };
+    const logDestErr = isUnsafeLogTarget();
+    if (logDestErr) {
+      return {
+        ok: false,
+        command: 'dry-run',
+        code: 'AW_PATH_UNSAFE',
+        skill_dir: absSkill,
+        errors: [makeIssue('AW_PATH_UNSAFE', 'data_and_feedback.run_log', logDestErr + ': ' + rawLog, 'Use a regular .jsonl or .log path outside the skill package (for example ~/.local/state/gskills/run-logs/<slug>/runs.jsonl).', libs)],
+        warnings: val.warnings,
+        side_effects: 'none',
+        retries_safe: true,
+      };
+    }
     const isPrivate = spec.data_sensitivity === 'private_owner';
-    fs.mkdirSync(path.dirname(resolvedLog), { recursive: true, mode: isPrivate ? 0o700 : 0o755 });
     const minCases = tier === 'full' ? 2 : 1;
     const structuralOnly = Boolean(options.structuralOnly);
     const evidenceErrors = [];
+    let validatedCasesTested = 0;
     if (evidence) {
       if (evidence.skill !== spec.name) evidenceErrors.push('evidence.skill must match spec.name (' + JSON.stringify(spec.name) + ')');
       if (evidence.workflow_digest !== workflowDigest) evidenceErrors.push('evidence.workflow_digest must match current workflow digest (' + workflowDigest + ')');
       if (typeof evidence.destination !== 'string' || !evidence.destination.trim()) evidenceErrors.push('evidence.destination must name the verified fake or staging destination');
-      const caseList = Array.isArray(evidence.case_ids) ? evidence.case_ids.filter((c) => typeof c === 'string' && c.trim()) : [];
+      const caseList = Array.isArray(evidence.case_ids) ? evidence.case_ids.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim()) : [];
       const distinctCases = new Set(caseList);
       if (distinctCases.size < minCases) evidenceErrors.push('evidence.case_ids must list at least ' + minCases + ' distinct case identifier(s)');
       if (needsWatcherCheck && evidence.observation_error_verified !== true) evidenceErrors.push('evidence.observation_error_verified must be true for condition_watcher workflows');
-      if (evidence.passed !== true || evidence.destination_readback_verified !== true || Number(evidence.cases_tested) < minCases) {
-        evidenceErrors.push('evidence must report passed: true, destination_readback_verified: true, and cases_tested >= ' + minCases);
+      const rawCasesTested = evidence.cases_tested;
+      const validCasesCount = typeof rawCasesTested === 'number' && Number.isInteger(rawCasesTested) && rawCasesTested >= minCases && distinctCases.size >= rawCasesTested;
+      if (validCasesCount) validatedCasesTested = rawCasesTested;
+      if (evidence.passed !== true || evidence.destination_readback_verified !== true || !validCasesCount) {
+        evidenceErrors.push('evidence must report passed: true, destination_readback_verified: true, and an integer cases_tested >= ' + minCases + ' backed by distinct case_ids');
       }
     }
     const rolloutVerified = Boolean(evidence && evidenceErrors.length === 0);
@@ -3143,7 +3217,7 @@ export async function dryRunSkill(skillDir, options = {}) {
       risk_tier: tier,
       stage: spec.graduation?.current_stage ?? 1,
       examples_declared: examples.length,
-      cases_tested: evidence ? Number(evidence.cases_tested) || 0 : 0,
+      cases_tested: validatedCasesTested,
       destination_readback_verified: evidence ? Boolean(evidence.destination_readback_verified) : false,
       duplicate_suppressed: usesClaim ? duplicateSuppressed : null,
       claim_helper_verified: usesClaim ? claimHelperVerified : null,
@@ -3151,7 +3225,6 @@ export async function dryRunSkill(skillDir, options = {}) {
       structural_passed: true,
       passed: rolloutVerified,
     };
-    fs.appendFileSync(resolvedLog, JSON.stringify(record) + '\n', { mode: isPrivate ? 0o600 : 0o644 });
     if (evidence && evidenceErrors.length) {
       return {
         ok: false,
@@ -3160,12 +3233,14 @@ export async function dryRunSkill(skillDir, options = {}) {
         skill_dir: absSkill,
         run_log: resolvedLog,
         record,
-        errors: evidenceErrors.map((msg) => makeIssue('AW_INVALID_EVIDENCE', 'evidence', msg, 'Re-run against the current workflow revision and include skill, workflow_digest, destination, and distinct case_ids in --evidence.', libs)),
+        errors: evidenceErrors.map((msg) => makeIssue('AW_INVALID_EVIDENCE', 'evidence', msg, 'Re-run against the current workflow revision and include skill, workflow_digest, destination, integer cases_tested, and distinct case_ids in --evidence.', libs)),
         warnings: val.warnings,
-        side_effects: 'local_write',
+        side_effects: 'none',
         retries_safe: true,
       };
     }
+    fs.mkdirSync(path.dirname(resolvedLog), { recursive: true, mode: isPrivate ? 0o700 : 0o755 });
+    fs.appendFileSync(resolvedLog, JSON.stringify(record) + '\n', { mode: isPrivate ? 0o600 : 0o644 });
     if (!evidence && !structuralOnly) {
       return {
         ok: false,

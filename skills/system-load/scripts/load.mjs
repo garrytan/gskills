@@ -111,11 +111,11 @@ function processes() {
 }
 
 export function classify({ loadPerCore, cgroupCpuPct, memAvailablePct, diskUsedPct = [] }) {
-  const load = cgroupCpuPct != null
+  const load = Number.isFinite(cgroupCpuPct)
     ? (cgroupCpuPct < 70 ? "ok" : cgroupCpuPct <= 90 ? "watch" : "alert")
-    : (loadPerCore == null ? null : loadPerCore < 0.7 ? "ok" : loadPerCore <= 1.5 ? "watch" : "alert");
-  const mem = memAvailablePct == null ? null : memAvailablePct > 30 ? "ok" : memAvailablePct >= 15 ? "watch" : "alert";
-  const disk = diskUsedPct.map((d) => (d.pct == null ? "unknown" : d.pct < 80 ? "ok" : d.pct <= 90 ? "watch" : "alert"));
+    : (!Number.isFinite(loadPerCore) ? null : loadPerCore < 0.7 ? "ok" : loadPerCore <= 1.5 ? "watch" : "alert");
+  const mem = !Number.isFinite(memAvailablePct) ? null : memAvailablePct > 30 ? "ok" : memAvailablePct >= 15 ? "watch" : "alert";
+  const disk = diskUsedPct.map((d) => (!Number.isFinite(d.pct) ? "unknown" : d.pct < 80 ? "ok" : d.pct <= 90 ? "watch" : "alert"));
   const all = [load, mem, ...disk.filter((s) => s !== "unknown")].filter(Boolean);
   const overall = all.includes("alert") ? "alert" : all.includes("watch") ? "watch" : all.length ? "ok" : "unknown";
   return { load: load ?? "unknown", memory: mem ?? "unknown", disk, overall };
@@ -125,15 +125,18 @@ export async function snapshot({ intervalMs = 1000, top = 10, disks = [homedir()
   const linux = existsSync("/proc/stat");
   const cg = linux ? cgroupLimits(dirs ?? cgroupDirs()) : {};
   const hostCores = linux ? physicalHostCores() : availableParallelism();
+  const effectiveCores = linux ? Math.max(1, Math.min(hostCores, availableParallelism())) : hostCores;
+  const loadDivisor = !cg.cpus && effectiveCores < hostCores ? effectiveCores : hostCores;
   const cpuRoot = cg.cpuDir || cg.dir || "/sys/fs/cgroup";
   const [l1, l5, l15] = loadavg();
   const r = {
     at: new Date().toISOString(),
     linux,
     cores: hostCores,
+    ...(effectiveCores < hostCores ? { effectiveCores } : {}),
     containerCpus: cg.cpus ? Math.round(cg.cpus * 100) / 100 : null,
     load: { "1m": l1, "5m": l5, "15m": l15 },
-    loadPerCore: Math.round((l1 / hostCores) * 100) / 100,
+    loadPerCore: Math.round((l1 / loadDivisor) * 100) / 100,
     ...(cg.oomEvents ? { oomEvents: cg.oomEvents } : {}),
   };
   if (linux) {
@@ -160,7 +163,16 @@ export async function snapshot({ intervalMs = 1000, top = 10, disks = [homedir()
   } else {
     r.memory = { totalGB: Math.round((totalmem() / 1073741824) * 10) / 10, availableGB: Math.round((freemem() / 1073741824) * 10) / 10, availablePct: Math.round((freemem() / totalmem()) * 1000) / 10, from: "free memory only (understates what is available on this system)" };
   }
-  r.disks = disks.map((d) => { try { const s = statfsSync(d); const used = (s.blocks - s.bfree) * s.bsize, avail = s.bavail * s.bsize; return { path: d, pct: Math.round((used / (used + avail)) * 1000) / 10, freeGB: Math.round((avail / 1073741824) * 10) / 10 }; } catch (err) { return { path: d, error: err.code || err.message }; } });
+  r.disks = disks.map((d) => {
+    try {
+      const s = statfsSync(d);
+      const used = (s.blocks - s.bfree) * s.bsize, avail = s.bavail * s.bsize, total = used + avail;
+      if (!(Number.isFinite(total) && total > 0)) return { path: d, pct: null, error: "zero-size filesystem" };
+      return { path: d, pct: Math.round((used / total) * 1000) / 10, freeGB: Math.round((avail / 1073741824) * 10) / 10 };
+    } catch (err) {
+      return { path: d, error: err.code || err.message };
+    }
+  });
   r.status = classify({ loadPerCore: r.loadPerCore, cgroupCpuPct: r.cgroupCpuPct, memAvailablePct: r.memory?.availablePct, diskUsedPct: r.disks });
   return r;
 }
@@ -169,22 +181,23 @@ export function underLimits(snap, { maxLoad = 1.0, minMem = 15, maxCpu, maxDisk 
   const why = [];
   if (snap.containerCpus) {
     const limit = maxCpu ?? maxLoad * 100;
-    if (snap.cgroupCpuPct == null) why.push("this container's CPU use could not be measured");
+    if (!Number.isFinite(snap.cgroupCpuPct)) why.push("this container's CPU use could not be measured");
     else if (snap.cgroupCpuPct > limit) why.push("container CPU " + snap.cgroupCpuPct + "% of its " + snap.containerCpus + "-CPU limit is above " + limit + "%");
   } else {
-    if (snap.loadPerCore > maxLoad) why.push("load " + snap.loadPerCore + " per core is above " + maxLoad);
+    if (!Number.isFinite(snap.loadPerCore)) why.push("host load could not be measured");
+    else if (snap.loadPerCore > maxLoad) why.push("load " + snap.loadPerCore + " per core is above " + maxLoad);
     if (maxCpu != null) {
-      if (snap.cpuPct == null) why.push("current CPU could not be measured on this system");
+      if (!Number.isFinite(snap.cpuPct)) why.push("current CPU could not be measured on this system");
       else if (snap.cpuPct > maxCpu) why.push("CPU " + snap.cpuPct + "% is above " + maxCpu + "%");
     }
   }
-  if (!snap.memory) why.push("memory could not be measured");
+  if (!snap.memory || !Number.isFinite(snap.memory.availablePct)) why.push("memory could not be measured");
   else if (snap.memory.availablePct < minMem) why.push("available memory " + snap.memory.availablePct + "% is below " + minMem + "%");
   if (maxDisk != null) {
     const checked = snap.disks || [];
     if (!checked.length) why.push("disk usage could not be measured");
     for (const d of checked) {
-      if (d.error || d.pct == null) why.push("disk " + d.path + " could not be measured (" + (d.error || "unknown") + ")");
+      if (d.error || !Number.isFinite(d.pct)) why.push("disk " + d.path + " could not be measured (" + (d.error || "non-finite reading") + ")");
       else if (d.pct > maxDisk) why.push("disk " + d.path + " is " + d.pct + "% full (above " + maxDisk + "%)");
     }
   }

@@ -93,5 +93,13 @@ describe("analysis-pdf-replication-appendix", () => {
     expect(rHdr.ok).toBe(false);
     expect(rHdr.complete).toBe(false);
     expect(JSON.stringify(rHdr)).not.toContain(secret);
+
+    // Secrets in subsection headings are flagged without echoing raw heading text
+    const headingSecret = ["signed", "heading", "tok88"].join("");
+    const withHeadingCred = full.replace("## Next section", "### Source https://s3.example.com/d?X-Amz-Signature=" + headingSecret + "\nNotes only.\n\n## Next section");
+    const rSubHdr = checkAppendix(withHeadingCred);
+    expect(rSubHdr.ok).toBe(false);
+    expect(rSubHdr.missing.some((m) => m.includes("appendix heading at line"))).toBe(true);
+    expect(JSON.stringify(rSubHdr)).not.toContain(headingSecret);
   });
 });

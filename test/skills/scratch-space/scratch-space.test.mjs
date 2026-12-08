@@ -121,5 +121,12 @@ describe("scratch-space", () => {
     symlinkSync(outside, join(dir, "linkdir"));
     clean(dir, { maxAgeDays: 1, maxGB: 1 });
     expect(existsSync(join(outside, "victim.txt"))).toBe(true);
+
+    // --fit still leaves fresh files alone when under maxGB and records inode identity
+    const fresh = join(dir, "fresh-keep.txt");
+    writeFileSync(fresh, "fresh-data");
+    const res = clean(dir, { maxAgeDays: 7, maxGB: 1, fit: true });
+    expect(res.ok).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
   });
 });

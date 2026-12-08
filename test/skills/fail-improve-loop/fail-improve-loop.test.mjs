@@ -121,5 +121,9 @@ describe("fail-improve-loop: sampled code hits", () => {
     const rawAfter = rf(join(dir, "s2", "calls.jsonl"), "utf8");
     expect(rawAfter).toContain("not-json-line");
     expect(rawAfter).toContain("no-date");
+
+    // CLI append exits non-zero when the log destination is unwritable
+    const badAppend = spawnSync("node", [CLI, "append", "--dir", "/dev/null/unwritable", "--skill", "s2", "--record", JSON.stringify({ fn: "f", by: "code" })], { encoding: "utf8" });
+    expect(badAppend.status).toBe(2);
   });
 });
