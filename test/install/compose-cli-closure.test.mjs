@@ -937,5 +937,19 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     const missingHarnessRun = run(bun(), [CLI, 'skills', 'resolve', '--text', 'anything', '--harness', 'hermes', '--json'], catEnv);
     expect(missingHarnessRun.status).not.toBe(0);
     expect(jsonError(missingHarnessRun).code).toBe('GSKILLS_COMPOSE_NOT_FOUND');
+
+    // Explicit hookless --harness grok / muse with --text succeeds via ephemeral local view using a supported resolver adapter
+    for (const hookless of ['grok', 'muse']) {
+      const hlRun = run(
+        bun(),
+        [CLI, 'skills', 'resolve', '--text', 'unannotated parent mutating child', '--harness', hookless, '--dir', catSkillsDir, '--top-gate', '0', '--json'],
+        catEnv,
+      );
+      expect(hlRun.status, hlRun.out).toBe(0);
+      const hlOut = JSON.parse(hlRun.stdout.trim());
+      expect(hlOut.harness).toBe(hookless);
+      expect(hlOut.ephemeral_view).toBe(true);
+      expect(hlOut.catalog).toBe('ephemeral-local');
+    }
   });
 });
