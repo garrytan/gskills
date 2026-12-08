@@ -447,4 +447,106 @@ describe('Hermes Agent native Tier 1 installer', () => {
     const cfgAfterUnfollow = fs.readFileSync(path.join(env.HOME, '.hermes', 'config.yaml'), 'utf8');
     expect(cfgAfterUnfollow).not.toContain(expectedFollowDir);
   });
+
+  test('failed profile rebind + rollback preserves prior profile wiring and doctor stays green', () => {
+    const root = testDir('hermes-rebind-rollback');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    const defaultHome = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(defaultHome, { recursive: true });
+    fs.writeFileSync(path.join(defaultHome, 'config.yaml'), 'model: original\n', 'utf8');
+
+    expect(install(src, ['--harness', 'hermes', '--yes'], env).status).toBe(0);
+    const beforeCfg = fs.readFileSync(path.join(defaultHome, 'config.yaml'), 'utf8');
+    expect(beforeCfg).toContain('gskills-hook.mjs');
+
+    // Create a broken target profile with a duplicate top-level key so rebind refuses
+    const workProfile = path.join(defaultHome, 'profiles', 'work');
+    fs.mkdirSync(workProfile, { recursive: true });
+    fs.writeFileSync(path.join(workProfile, 'config.yaml'), 'model: a\nmodel: b\n', 'utf8');
+
+    const failed = install(src, ['--harness', 'hermes', '--hermes-profile', 'work', '--yes', '--json'], env);
+    expect(failed.status).not.toBe(0);
+    expect(failed.out).toContain('GSKILLS_HERMES_CONFIG_REFUSED');
+
+    // Prior profile was NOT dismantled on failed rebind
+    const afterFailCfg = fs.readFileSync(path.join(defaultHome, 'config.yaml'), 'utf8');
+    expect(afterFailCfg).toContain(path.join(env.HOME, '.gskills', 'skills'));
+    expect(afterFailCfg).toContain('gskills-hook.mjs');
+
+    // Rollback restores state cleanly and doctor exits 0
+    const rb = install(src, ['--rollback', '--yes'], env);
+    expect(rb.status).toBe(0);
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).toBe(0);
+    expect(JSON.parse(doc.stdout).doctor.status).toBe('ok');
+  });
+
+  test('gskills level prints no hooks-missing warning for --no-hooks installs', () => {
+    const root = testDir('hermes-nohooks-level');
+    const env = hermesEnv(root);
+    const src = makeHermesSource(root, 'skills-v1');
+    const hHome = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(hHome, { recursive: true });
+    fs.writeFileSync(path.join(hHome, 'config.yaml'), 'model: quiet\n', 'utf8');
+
+    expect(install(src, ['--harness', 'hermes', '--no-hooks', '--yes'], env).status).toBe(0);
+    const lvShow = gskills(['level'], env);
+    expect(lvShow.status).toBe(0);
+    expect(lvShow.out).not.toContain('hooks are missing');
+
+    const lvSet = gskills(['level', '1'], env);
+    expect(lvSet.status).toBe(0);
+    expect(lvSet.out).not.toContain('hooks are missing');
+  });
+
+  test('failing prior-profile deferred_cleanup is preserved on partial and full uninstall until resolved', () => {
+    const root = testDir('hermes-deferred-prior');
+    const env = hermesEnv(root, {
+      extraBins: { claude: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(CLAUDE_STANDIN) + ' "$@"' },
+    });
+    const src = makeHermesSource(root, 'skills-v1');
+    const profileA = path.join(env.HOME, '.hermes');
+    const profileB = path.join(profileA, 'profiles', 'work');
+    fs.mkdirSync(profileA, { recursive: true });
+    fs.mkdirSync(profileB, { recursive: true });
+    fs.writeFileSync(path.join(profileA, 'config.yaml'), 'model: a\n', 'utf8');
+    fs.writeFileSync(path.join(profileB, 'config.yaml'), 'model: b\n', 'utf8');
+
+    expect(install(src, ['--harness', 'claude-code,hermes', '--yes'], env).status).toBe(0);
+
+    // Block profileA via .managed while rebinding to profileB so deferred_cleanup is recorded
+    fs.writeFileSync(path.join(profileA, '.managed'), 'locked\n', 'utf8');
+    expect(install(src, ['--harness', 'claude-code,hermes', '--hermes-profile', 'work', '--yes'], env).status).toBe(0);
+    const stAfterRebind = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(stAfterRebind.harnesses.hermes.home).toBe(profileB);
+    expect(stAfterRebind.harnesses.hermes.deferred_cleanup.home).toBe(profileA);
+
+    // Partial uninstall removes profileB cleanly, keeps profileA in pending_detach.hermes, and returns exit 1 + JSON envelope
+    const partBlocked = uninstallBin(src, ['--harness', 'hermes', '--yes', '--json'], env);
+    expect(partBlocked.status).toBe(1);
+    const envJson = JSON.parse(partBlocked.stdout.trim());
+    expect(envJson.schema_version).toBe(1);
+    expect(envJson.code).toBe('GSKILLS_HERMES_CONFIG_MANAGED');
+    expect(envJson.context.home).toBe(profileA);
+    const stMid = readJson(path.join(env.HOME, '.gskills', 'state.json'));
+    expect(stMid.harnesses.hermes).toBeUndefined();
+    expect(stMid.pending_detach.hermes.home).toBe(profileA);
+    expect(fs.readFileSync(path.join(profileB, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
+
+    // Full uninstall while profileA is still managed ALSO returns exit 1 with JSON envelope and preserves pending_detach.hermes
+    const fullBlocked = uninstallBin(src, ['--yes', '--json'], env);
+    expect(fullBlocked.status).toBe(1);
+    const fullEnvJson = JSON.parse(fullBlocked.stdout.trim().split('\n').at(-1));
+    expect(fullEnvJson.schema_version).toBe(1);
+    expect(fullEnvJson.code).toBe('GSKILLS_HERMES_CONFIG_MANAGED');
+    expect(readJson(path.join(env.HOME, '.gskills', 'state.json')).pending_detach.hermes.home).toBe(profileA);
+
+    // Unblock profileA and retry partial uninstall -> finishes cleanly and strips profileA
+    fs.rmSync(path.join(profileA, '.managed'), { force: true });
+    const finished = uninstallBin(src, ['--harness', 'hermes', '--yes'], env);
+    expect(finished.status).toBe(0);
+    expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain('gskills-hook.mjs');
+    expect(fs.readFileSync(path.join(profileA, 'config.yaml'), 'utf8')).not.toContain(path.join(env.HOME, '.gskills', 'skills'));
+  });
 });
