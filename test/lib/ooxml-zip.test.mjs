@@ -341,5 +341,24 @@ describe("lib/ooxml-zip.mjs", () => {
     ]));
     expectZipError(() => validateOoxmlPackage(upperPkg), "OOXML_EXTERNAL_REL");
     expect(validateOoxmlPackage(upperPkg, { allowExternalRels: true }).externalRels).toHaveLength(1);
+
+    // Comment opener '<!--' inside a PI or CDATA must never mask a following external Relationship.
+    const piSmuggleRels = '<?xml version="1.0"?><?pi <!-- ?><Relationships><Relationship Id="rId1" Type="t" Target="https://remote.invalid/pi.dotx" TargetMode="External"/><!-- close --></Relationships>';
+    const piPkg = readZip(writeZip([
+      ["[Content_Types].xml", contentTypes],
+      ["_rels/.rels", rootRels],
+      ["xl/workbook.xml", "<workbook/>"],
+      ["xl/_rels/workbook.xml.rels", piSmuggleRels],
+    ]));
+    expectZipError(() => validateOoxmlPackage(piPkg), "OOXML_EXTERNAL_REL");
+
+    const cdataSmuggleRels = '<?xml version="1.0"?><Relationships><![CDATA[<!--]]><Relationship Id="rId1" Type="t" Target="https://remote.invalid/cdata.dotx" TargetMode="External"/><!-- close --></Relationships>';
+    const cdataPkg = readZip(writeZip([
+      ["[Content_Types].xml", contentTypes],
+      ["_rels/.rels", rootRels],
+      ["xl/workbook.xml", "<workbook/>"],
+      ["xl/_rels/workbook.xml.rels", cdataSmuggleRels],
+    ]));
+    expectZipError(() => validateOoxmlPackage(cdataPkg), "OOXML_EXTERNAL_REL");
   });
 });
