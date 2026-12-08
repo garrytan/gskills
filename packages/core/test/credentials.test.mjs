@@ -1126,13 +1126,20 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
   ]);
   assert.equal(expRes.items[0].readiness, 'missing');
 
-  // 12. Colon-form OAuth/API scopes like token:read / secret:read / key:read / password:reset are not false-positive secrets
-  for (const s of ['token:read', 'secret:read', 'key:read', 'password:reset', 'api_key:read']) {
-    assert.equal(looksLikeSecret(s), false, s);
-  }
-  for (const bad of ['token:abc123xyz', 'api_key:MySecret1', 'token=read', 'token: read', 'token:"read"']) {
+  // 12. looksLikeSecret stays strict (rejects lowercase password/client_secret/multi-colon pairs); only explicit narrow capability scopes are allowed in scopes[]
+  for (const bad of ['password:mysecretphrase', 'client_secret:lowercasevalue', 'access_token:lowercasevalue', 'google:password:secret', 'token:abc123xyz', 'token=read', 'token: read']) {
     assert.equal(looksLikeSecret(bad), true, bad);
   }
+  const allowedScopeParsed = parseCredentialRequirements(
+    [{ provider: 'vault', kind: 'oauth2', scopes: ['secret:read', 'token:read', 'key:read'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { strict: true },
+  );
+  assert.deepEqual(allowedScopeParsed.problems, []);
+  const badScopeParsed = parseCredentialRequirements(
+    [{ provider: 'vault', kind: 'oauth2', scopes: ['password:mysecretphrase'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null }],
+    { strict: true },
+  );
+  assert.ok(badScopeParsed.problems.length > 0);
   const scopeOkGbrain = new GBrainCliCredentialProvider({
     exec: async () => ({
       stdout: JSON.stringify({
@@ -1149,4 +1156,78 @@ test('red-team hardening: quoted auth, URL userinfo, escaped quotes, bracketed k
     { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
   ]);
   assert.equal(scopeOkRes.readiness, 'ready');
+
+  // 13. CompositeCredentialProvider rejects AKIA-style uppercase secrets smuggled via item.env_vars
+  const akiaFake = 'AKIA' + 'IOSFODNN7EXAMPLE';
+  const akiaChild = {
+    name: 'akia-child',
+    async checkReadiness(reqs) {
+      return {
+        contract_version: CREDENTIALS_CONTRACT_VERSION,
+        provider_name: 'akia-child',
+        authoritative: true,
+        readiness: 'ready',
+        checked_at: '2026-12-07T00:00:00.000Z',
+        items: reqs.map((r) => ({
+          grant_id: r.provider + ':default',
+          provider: r.provider,
+          account: 'default',
+          kind: r.kind,
+          scopes: [...r.scopes],
+          mutating: r.mutating,
+          offline_capable: r.offline_capable,
+          optional: Boolean(r.optional),
+          via: r.via ?? 'direct',
+          readiness: 'ready',
+          location: 'local_env',
+          env_vars: [akiaFake],
+          checked_at: '2026-12-07T00:00:00.000Z',
+        })),
+      };
+    },
+  };
+  const akiaRes = await new CompositeCredentialProvider({ directProvider: akiaChild }).checkReadiness([
+    { provider: 'exa', kind: 'api_key', scopes: ['search:read'], mutating: false, offline_capable: true, via: 'direct', env_fallback: 'EXA_API_KEY' },
+  ]);
+  assert.equal(akiaRes.readiness, 'backend_unavailable');
+  assert.equal(JSON.stringify(akiaRes).includes(akiaFake), false);
+
+  // 14. GBrainCliCredentialProvider honors past expiry timestamp and ranks incomplete grants deterministically ahead of mismatch
+  const staleExpiryGbrain = new GBrainCliCredentialProvider({
+    now: () => new Date('2026-12-07T12:00:00.000Z'),
+    exec: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        credentials: [
+          { id: 'google:a', provider: 'google', account: 'a', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready', expiry: '2026-12-07T11:30:00.000Z' },
+        ],
+      }),
+      stderr: '',
+    }),
+  });
+  const staleExpiryRes = await staleExpiryGbrain.checkReadiness([
+    { provider: 'google', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+  ]);
+  assert.equal(staleExpiryRes.items[0].readiness, 'expired');
+
+  const orderTest = async (list) =>
+    new GBrainCliCredentialProvider({
+      exec: async () => ({ stdout: JSON.stringify({ ok: true, credentials: list }), stderr: '' }),
+    }).checkReadiness([
+      { provider: 'google', kind: 'oauth2', scopes: ['calendar:readonly'], mutating: false, offline_capable: false, via: 'gbrain_connector', env_fallback: null },
+    ]);
+  const mismatchEntry = { id: 'google:m', provider: 'google', account: 'm', kind: 'oauth2', scopes: ['gmail:readonly'], mutating: false, offline_capable: false, readiness: 'ready' };
+  const incompleteEntry = { id: 'google:i', provider: 'google', account: 'i', readiness: 'ready' };
+  const ordA = await orderTest([mismatchEntry, incompleteEntry]);
+  const ordB = await orderTest([incompleteEntry, mismatchEntry]);
+  assert.equal(ordA.readiness, 'not_checked');
+  assert.equal(ordA.authoritative, false);
+  assert.equal(ordB.readiness, 'not_checked');
+  assert.equal(ordB.authoritative, false);
+
+  // 15. extractFrontmatter rejects duplicate YAML keys by default (consistent with load-check)
+  const dupFm = extractFrontmatter('---\nname: a\nname: b\n---\nBody');
+  assert.equal(dupFm.present, true);
+  assert.ok(dupFm.error);
+  assert.equal(dupFm.data, null);
 });

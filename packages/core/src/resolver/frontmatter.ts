@@ -163,7 +163,7 @@ export function extractFrontmatter(input: string, opts: LoadBoundedYamlOptions =
   try {
     const v = loadBoundedYaml(raw, {
       schema: CORE_SCHEMA,
-      json: true,
+      json: false,
       maxBytes: MAX_YAML_FRONTMATTER_BYTES,
       ...opts,
     });

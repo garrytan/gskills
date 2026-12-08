@@ -153,7 +153,8 @@ const AUTH_PROSE_WORDS = new Set([
 const INLINE_SECRET_KV_SOURCE = '["\']?\\b(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|client[_-]?secret|auth[_-]?token|id[_-]?token|bearer|token|key|password|passwd|secret)\\b["\']?\\s*[:=]\\s*(?:"(?:[^"\\\\\\r\\n]|\\\\.)*"?|\'(?:[^\'\\\\\\r\\n]|\\\\.)*\'?|[^\\s\'"\\]);,}]+)';
 const INLINE_SECRET_KV_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'gi');
 const INLINE_SECRET_KV_TEST_RE = new RegExp(INLINE_SECRET_KV_SOURCE, 'i');
-const SCOPE_PAIR_RE = /^[a-z][a-z0-9._-]*:[a-z*][a-z._:*\/-]{0,31}$/;
+const SAFE_CRED_SCOPE_RE =
+  /^(?:token|key|secret|api_key|bearer):(?:read|readonly|write|list|get|create|update|delete|manage|rotate|revoke|invoke|admin|all|\*)$/;
 const HIGH_ENTROPY_TOKEN_RE = /(^|[\s=:'"({\[,;?/&<>|])([A-Za-z0-9+/=_-]{36,})(?=$|[\s'"\])},;?&<>|])/g;
 const NON_SPACE_CONTROL_RE =
   /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
@@ -177,13 +178,15 @@ function hasNonProseBearerOrBasic(value: string): boolean {
   return false;
 }
 
-function checkSecretSingle(value: string): boolean {
+function checkSecretSingle(value: string, allowCredScopeSyntax = false): boolean {
   if (!value) return false;
   const trimmed = value.trim();
   if (SECRET_PREFIX_RE.test(value)) return true;
   if (URL_USERINFO_RE.test(value)) return true;
   if (AUTH_HEADER_SCHEME_TEST_RE.test(value)) return true;
-  if (!SCOPE_PAIR_RE.test(trimmed) && INLINE_SECRET_KV_TEST_RE.test(value)) return true;
+  if (!(allowCredScopeSyntax && SAFE_CRED_SCOPE_RE.test(trimmed)) && INLINE_SECRET_KV_TEST_RE.test(value)) {
+    return true;
+  }
   if (hasNonProseBearerOrBasic(value)) return true;
   if (trimmed.length >= 32 && !/\s/.test(trimmed) && !/^[a-z0-9_:./-]+$/i.test(trimmed)) {
     const classes =
@@ -205,9 +208,17 @@ function checkSecretSingle(value: string): boolean {
 /** Detect secret-like literal strings (including control/bidi/zero-width-split variants) so they are refused in frontmatter and scrubbed from error causes. */
 export function looksLikeSecret(value: string): boolean {
   if (typeof value !== 'string' || !value) return false;
-  if (checkSecretSingle(value)) return true;
+  if (checkSecretSingle(value, false)) return true;
   const stripped = value.replace(CONTROL_CHARS_RE, '');
-  if (stripped !== value && checkSecretSingle(stripped)) return true;
+  if (stripped !== value && checkSecretSingle(stripped, false)) return true;
+  return false;
+}
+
+function looksLikeSecretScope(value: string): boolean {
+  if (typeof value !== 'string' || !value) return false;
+  if (checkSecretSingle(value, true)) return true;
+  const stripped = value.replace(CONTROL_CHARS_RE, '');
+  if (stripped !== value && checkSecretSingle(stripped, true)) return true;
   return false;
 }
 
@@ -325,7 +336,7 @@ export function parseCredentialRequirements(
         badScope = true;
         break;
       }
-      if (looksLikeSecret(s)) {
+      if (looksLikeSecretScope(s)) {
         problems.push(`${label}.scopes must not contain secret-like literals`);
         badScope = true;
         break;
@@ -336,7 +347,7 @@ export function parseCredentialRequirements(
         badScope = true;
         break;
       }
-      if (looksLikeSecret(cleaned)) {
+      if (looksLikeSecretScope(cleaned)) {
         problems.push(`${label}.scopes must not contain secret-like literals`);
         badScope = true;
         break;
@@ -635,9 +646,9 @@ function validateRequirementsOrThrow(reqs: readonly CredentialRequirement[]): vo
       r.scopes.some(
         (s: unknown) =>
           typeof s !== 'string' ||
-          looksLikeSecret(s) ||
+          looksLikeSecretScope(s) ||
           !s.replace(CONTROL_CHARS_RE, '').trim() ||
-          looksLikeSecret(s.replace(CONTROL_CHARS_RE, '').trim()),
+          looksLikeSecretScope(s.replace(CONTROL_CHARS_RE, '').trim()),
       )
     ) {
       throw new CredentialError(
@@ -938,7 +949,8 @@ function normalizeStatusEntries(
     if (
       (typeof entry.account === 'string' && looksLikeSecret(entry.account)) ||
       (typeof entry.id === 'string' && looksLikeSecret(entry.id)) ||
-      (typeof mapKey === 'string' && looksLikeSecret(mapKey))
+      (typeof mapKey === 'string' && looksLikeSecret(mapKey)) ||
+      (typeof entry.expiry === 'string' && looksLikeSecret(entry.expiry))
     ) {
       malformed = true;
       continue;
@@ -954,19 +966,20 @@ function normalizeStatusEntries(
       !cleanAccount && rawId.includes(':') ? rawId.split(':').slice(1).join(':').trim() : '';
     const account = cleanAccount || derivedAccount || undefined;
     const id = rawId || `${provider}:${account ?? 'default'}`;
+    const canonicalExpiry = parseCanonicalIso(entry.expiry);
     let safeScopes: string[] | undefined;
     if (Array.isArray(entry.scopes)) {
       const cleanedScopes: string[] = [];
       let secretScope = false;
       for (const s of entry.scopes) {
         if (typeof s !== 'string') continue;
-        if (looksLikeSecret(s)) {
+        if (looksLikeSecretScope(s)) {
           secretScope = true;
           break;
         }
         const cleanedScope = s.replace(CONTROL_CHARS_RE, '').trim();
         if (!cleanedScope) continue;
-        if (looksLikeSecret(cleanedScope)) {
+        if (looksLikeSecretScope(cleanedScope)) {
           secretScope = true;
           break;
         }
@@ -992,6 +1005,7 @@ function normalizeStatusEntries(
       ...(account ? { account } : {}),
       ...(typeof entry.kind === 'string' && VALID_KINDS.has(entry.kind) ? { kind: entry.kind as CredentialKind } : {}),
       ...(safeScopes !== undefined ? { scopes: safeScopes } : {}),
+      ...(canonicalExpiry ? { expiry: canonicalExpiry } : {}),
       ...(grantGen !== undefined ? { grant_generation: grantGen } : {}),
       ...(typeof entry.mutating === 'boolean' ? { mutating: entry.mutating } : {}),
       ...(typeof entry.offline_capable === 'boolean' ? { offline_capable: entry.offline_capable } : {}),
@@ -1163,6 +1177,12 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       return { status: 'ok' };
     };
 
+    const nowMs = Date.parse(checkedAt);
+    const effectiveState = (m: GBrainCredsStatusEntry): ReadinessState | undefined => {
+      if (m.readiness === 'ready' && m.expiry && Date.parse(m.expiry) <= nowMs) return 'expired';
+      return m.readiness;
+    };
+
     let allAuthoritative = true;
     const items: CredentialGrantReadiness[] = reqs.map((req) => {
       const requestedAccount =
@@ -1179,10 +1199,15 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
           ? exactCandidate
           : undefined;
       const pickBest = (candidates: readonly GBrainCredsStatusEntry[]): GBrainCredsStatusEntry | undefined =>
-        candidates.find((m) => m.readiness === 'ready' && evaluateGrant(m, req).status === 'ok') ??
-        candidates.find((m) => m.readiness === 'expired' && evaluateGrant(m, req).status === 'ok') ??
-        candidates.find((m) => m.readiness === 'ready') ??
-        candidates.find((m) => m.readiness === 'expired') ??
+        candidates.find((m) => effectiveState(m) === 'ready' && evaluateGrant(m, req).status === 'ok') ??
+        candidates.find((m) => effectiveState(m) === 'expired' && evaluateGrant(m, req).status === 'ok') ??
+        candidates.find(
+          (m) =>
+            (effectiveState(m) === 'ready' || effectiveState(m) === 'expired') &&
+            evaluateGrant(m, req).status === 'incomplete',
+        ) ??
+        candidates.find((m) => effectiveState(m) === 'ready') ??
+        candidates.find((m) => effectiveState(m) === 'expired') ??
         candidates[0];
       let matched: GBrainCredsStatusEntry | undefined;
       if (requestedAccount) {
@@ -1202,7 +1227,7 @@ export class GBrainCliCredentialProvider implements CredentialProvider {
       const resolvedAccount =
         matched?.account ?? (matched?.id.includes(':') ? matched.id.split(':').slice(1).join(':') : account);
       const grantId = matched?.id ?? exactId;
-      let readiness: ReadinessState = matched ? (matched.readiness ?? 'not_checked') : 'missing';
+      let readiness: ReadinessState = matched ? (effectiveState(matched) ?? 'not_checked') : 'missing';
       let itemFix: string | null = null;
       let itemCause: string | undefined;
       if (matched && matched.readiness === undefined) {
@@ -1369,9 +1394,15 @@ export class CompositeCredentialProvider implements CredentialProvider {
       if (item.scopes !== undefined) {
         if (!Array.isArray(item.scopes)) return false;
         for (const s of item.scopes) {
-          if (typeof s !== 'string' || looksLikeSecret(s)) return false;
+          if (typeof s !== 'string' || looksLikeSecretScope(s)) return false;
           const cleanedScope = s.replace(CONTROL_CHARS_RE, '').trim();
-          if (!cleanedScope || looksLikeSecret(cleanedScope)) return false;
+          if (!cleanedScope || looksLikeSecretScope(cleanedScope)) return false;
+        }
+      }
+      if (item.env_vars !== undefined) {
+        if (!Array.isArray(item.env_vars)) return false;
+        for (const v of item.env_vars) {
+          if (typeof v !== 'string' || !ENV_VAR_NAME_RE.test(v) || looksLikeSecret(v)) return false;
         }
       }
       return true;
@@ -1403,9 +1434,9 @@ export class CompositeCredentialProvider implements CredentialProvider {
     const bindReqMeta = (item: CredentialGrantReadiness, req: CredentialRequirement): CredentialGrantReadiness => {
       const safeScopes = Array.isArray(item.scopes)
         ? item.scopes
-            .filter((s): s is string => typeof s === 'string' && !looksLikeSecret(s))
+            .filter((s): s is string => typeof s === 'string' && !looksLikeSecretScope(s))
             .map((s) => s.replace(CONTROL_CHARS_RE, '').trim())
-            .filter((s) => s.length > 0)
+            .filter((s) => s.length > 0 && !looksLikeSecretScope(s))
         : [...req.scopes];
       const safeFix = typeof item.fix === 'string' ? scrubCredentialCause(item.fix) : '';
       const safeCause = typeof item.cause === 'string' ? scrubCredentialCause(item.cause) : '';
@@ -1414,7 +1445,9 @@ export class CompositeCredentialProvider implements CredentialProvider {
           ? item.grant_generation
           : undefined;
       const safeEnvVars = Array.isArray(item.env_vars)
-        ? item.env_vars.filter((v): v is string => typeof v === 'string' && ENV_VAR_NAME_RE.test(v))
+        ? item.env_vars.filter(
+            (v): v is string => typeof v === 'string' && ENV_VAR_NAME_RE.test(v) && !looksLikeSecret(v),
+          )
         : undefined;
       return {
         grant_id: item.grant_id.replace(CONTROL_CHARS_RE, '').trim(),
