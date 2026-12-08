@@ -701,12 +701,20 @@ export function buildControlCacheKeyForCell(
     harness_ver: ctx.harnessVersion,
     gbrain_ver: b.gbrain_version,
     arm: ctx.names[cell.arm] ?? cell.arm,
-    loadout_sets_sha: sha256Hex(JSON.stringify(b.loadout.sets)),
-    catalog_minus_target_sha: sharedShas.catalogMinusTargetSha,
+    loadout_sets_sha: sha256Hex(
+      JSON.stringify({
+        sets: b.loadout.sets,
+        arm_key: b.key ?? null,
+        gskills_tree: b.inputs?.gskills_tree ?? null,
+        builder_sha256: b.inputs?.builder_sha256 ?? null,
+        host_image: b.inputs?.host_image ?? null,
+      }),
+    ),
+    catalog_minus_target_sha: b.inputs?.gskills_tree ?? sharedShas.catalogMinusTargetSha,
     shared_files_sha: sharedShas.sharedFilesSha,
     policy_sha: ctx.policySha,
     usersim_config_sha: sha256Hex(ctx.usersimModel),
-    seed: b.loadout.seed ?? "default",
+    seed: b.inputs?.seed_tree ?? b.loadout.seed ?? "default",
     prompt_template_sha: sha256Hex(cell.task.prompt),
     runner_pin_sha: sharedShas.runnerPinSha,
     resolver_mode: ctx.resolverMode,
@@ -1259,17 +1267,26 @@ export function finalizeEarlyStopRecords(options: {
     }
   }
 
-  const byCell = new Map<string, TrialOutcomeState[]>();
+  const byCell = new Map<string, Array<{ trial: number; state: TrialOutcomeState }>>();
   for (const rec of options.run.input.records) {
     const key = [rec.model, rec.arm, rec.task_id, rec.round ?? 1].join("|");
     const arr = byCell.get(key) ?? [];
-    if (isTrialOutcomeState(rec.outcome_state) && !(rec.outcome_state === "fail" && rec.termination?.kind !== "completed")) {
-      arr.push(rec.outcome_state);
-    }
+    const st = rec.outcome_state;
+    const normalized: TrialOutcomeState =
+      isTrialOutcomeState(st) && !(st === "fail" && rec.termination?.kind !== "completed")
+        ? st
+        : rec.termination?.kind === "arm_failure"
+          ? "incomplete:arm_mismatch"
+          : "incomplete:sandbox_error";
+    const trialIdx = typeof rec.trial === "number" ? rec.trial : arr.length;
+    arr.push({ trial: trialIdx, state: normalized });
     byCell.set(key, arr);
   }
   const cells = Object.fromEntries(
-    [...byCell.entries()].map(([k, states]) => [k, evaluateEarlyStop(states, { plannedTrials: options.plannedTrials, fullK: options.fullK })]),
+    [...byCell.entries()].map(([k, entries]) => {
+      const ordered = [...entries].sort((a, b) => a.trial - b.trial).map((e) => e.state);
+      return [k, evaluateEarlyStop(ordered, { plannedTrials: options.plannedTrials, fullK: options.fullK })];
+    }),
   );
   const reportPath = join(options.out, "gskills-early-stop.json");
   mkdirSync(options.out, { recursive: true });
@@ -1375,6 +1392,12 @@ export async function runManagedRealHost(options: {
       io.err("E_NOT_RESUMABLE the run ended on " + terminal.join(", ") + ", which continuing cannot change");
       return 2;
     }
+    const currentGraderLock = options.stagedPack?.graderLock ?? null;
+    const priorGraderLock = prior.grader_lock ?? null;
+    if ((priorGraderLock || currentGraderLock) && JSON.stringify(priorGraderLock) !== JSON.stringify(currentGraderLock)) {
+      io.err("E_NOT_RESUMABLE grader_lock changed since the run started (evals/precheck.mjs or grader-visible task fields drifted); resume with the original grader or start a new run");
+      return 2;
+    }
     if (prior.recovery && !prior.ended) {
       const bin = env.GSTACK_EVALS_DOCKER_BIN || "docker";
       const local = openLocalLedger(call.ledger);
@@ -1448,6 +1471,7 @@ export async function runManagedRealHost(options: {
       committed_before: committedBefore,
       ...(heldBefore ? { held_before: heldBefore } : {}),
       repair: resume?.repair ?? null,
+      ...(options.stagedPack?.graderLock ? { grader_lock: options.stagedPack.graderLock } : {}),
       recovery: rig.recovery,
     };
     mkdirSync(out, { recursive: true });

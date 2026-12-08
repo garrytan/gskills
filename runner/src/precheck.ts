@@ -333,6 +333,7 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     '  child.stderr.on("data", (c) => { if (errB < maxBytes) { const t = c.subarray(0, maxBytes - errB); errB += t.length; stderr += t.toString("utf8"); } });',
     '  child.on("error", (err) => emit({ error: err.message, timedOut, code: null, signal: null, stdout, stderr }));',
     '  child.on("close", (code, signal) => emit({ timedOut, code, signal, stdout, stderr }));',
+    '  child.stdin.on("error", () => {});',
     '  try { child.stdin.end(stdinBuf); } catch {}',
     '});',
   ].join("\n");
@@ -475,12 +476,15 @@ export async function runPrecheck(options: RunPrecheckOptions): Promise<Precheck
       finish(interpretPrecheckOutcome(ctx, { timedOut, code, signal, stdout, stderr }));
     });
 
+    child.stdin?.on("error", () => {});
     if (options.mode === "grade") {
       try {
         child.stdin?.end(JSON.stringify(options.gradeInput ?? {}) + "\n");
       } catch {}
     } else {
-      child.stdin?.end();
+      try {
+        child.stdin?.end();
+      } catch {}
     }
   });
 }

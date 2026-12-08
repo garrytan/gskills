@@ -91,7 +91,7 @@ export function evaluateEarlyStop(
       next_trial: null,
       states,
       pass_at_1: passAt1,
-      pass_pow_k: null,
+      pass_pow_k: states.slice(0, k).includes("fail") ? false : null,
       reason: "budget_exhausted stopped further dispatches without miscounting as fail",
     };
   }
@@ -116,7 +116,11 @@ export function evaluateEarlyStop(
     };
   }
 
-  // Any non-scored incomplete:* outcome must NEVER trigger skipped_math or score pass^k as fail.
+  const window = states.slice(0, k);
+  const hasVerifiedFail = window.includes("fail");
+
+  // Any non-scored incomplete:* outcome must NEVER trigger skipped_math or convert itself into fail;
+  // however, if an earlier trial already produced a verified scored fail, pass^k is already proven false.
   const last = states.at(-1);
   if (last && !isScoredOutcome(last) && last !== "skipped_math") {
     return {
@@ -125,14 +129,14 @@ export function evaluateEarlyStop(
       next_trial: null,
       states,
       pass_at_1: passAt1,
-      pass_pow_k: null,
+      pass_pow_k: hasVerifiedFail ? false : null,
       reason: "non-scored outcome " + last + " halts cell without marking skipped_math or fail",
     };
   }
 
   if (states.length >= k) {
-    const allScored = states.slice(0, k).every(isScoredOutcome);
-    const passPowK = !allScored ? null : states.slice(0, k).every((s) => s === "pass");
+    const allScored = window.every(isScoredOutcome);
+    const passPowK = hasVerifiedFail ? false : !allScored ? null : window.every((s) => s === "pass");
     return {
       stop: true,
       requires_reconciliation: false,

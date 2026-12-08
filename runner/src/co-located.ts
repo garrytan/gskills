@@ -1,6 +1,7 @@
 // Offline co-located skills/<slug>/evals/ scaffold, deterministic verification, keyless planted-bug
 // selftest, and public eval pack loader. Runs with zero network, zero Docker, zero API keys, and
 // works cleanly BEFORE gskills-eval fetch.
+import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -405,13 +406,26 @@ export function initSkillEvals(
     };
   }
   const evalsDir = join(skillDir, "evals");
+  const plannedDirs = [evalsDir, join(evalsDir, "tasks"), join(evalsDir, "fixtures")];
   const plannedFiles = [
     join(evalsDir, "manifest.json"),
     join(evalsDir, "precheck.mjs"),
     join(evalsDir, "tasks", "t01-smoke.json"),
     join(evalsDir, "fixtures", "sample.txt"),
   ];
-  const existingFiles = plannedFiles.filter((f) => existsSync(f));
+  for (const target of [skillDir, ...plannedDirs, ...plannedFiles]) {
+    const st = lstatSync(target, { throwIfNoEntry: false });
+    if (st && st.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "E_EVAL_HYGIENE",
+        exitCode: 1,
+        message: "refusing to write through symlink: " + target,
+        fix: "Remove symlinks under skills/" + slug + "/evals/ before running init.",
+      };
+    }
+  }
+  const existingFiles = plannedFiles.filter((f) => lstatSync(f, { throwIfNoEntry: false }) !== undefined);
   if (existingFiles.length > 0 && !options.force) {
     return {
       ok: false,
@@ -639,6 +653,20 @@ export async function checkSkillEvals(
       message: "eval files and fixtures must never be named SKILL.md: " + tree.skillMds.join(", "),
       fix: "Rename fixture files so skill discovery never indexes them.",
     });
+  }
+  if (tree.symlinks.length) {
+    return {
+      ok: false,
+      exitCode: 1,
+      skill: slug,
+      evalsDir,
+      manifest: null,
+      passed,
+      findings,
+      fixture_bytes: tree.fixtureBytes,
+      routing_rows: null,
+      selftest,
+    };
   }
   if (tree.fixtureBytes > MAX_SKILL_FIXTURE_BYTES) {
     findings.push({
@@ -1164,7 +1192,9 @@ function copyNonSymlinkTree(srcDir: string, dstDir: string): string[] {
 export interface StagedPublicEvalPack {
   dir: string;
   tasksPath: string;
+  sidecarPath: string | null;
   precheckPath: string;
+  graderLock: { precheck_sha256: string; raw_tasks_sha256: string };
   fixtures: string[];
   tasks: Array<{ id: string; prompt: string; setup?: string; check: string; safety?: boolean; must?: string[]; must_not?: string[] }>;
   rawTasks: CoLocatedTask[];
@@ -1193,7 +1223,7 @@ export function stagePublicEvalPack(
   if (existsSync(pack.evalsDir)) {
     for (const entry of readdirSync(pack.evalsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.isSymbolicLink()) continue;
-      if (entry.name === "tasks" || entry.name === "fixtures" || entry.name === "manifest.json") continue;
+      if (entry.name === "tasks" || entry.name === "fixtures" || entry.name === "manifest.json" || entry.name === "tasks.ext.json") continue;
       const src = join(pack.evalsDir, entry.name);
       const dst = join(graderDir, entry.name);
       if (entry.isDirectory()) copyNonSymlinkTree(src, dst);
@@ -1225,12 +1255,67 @@ export function stagePublicEvalPack(
     };
   });
 
+  // Stage runner-visible tasks.ext.json beside tasks.json: start from any authored non-symlink tasks.ext.json,
+  // and populate runner-side mutant entries for safety: true tasks so safetyStops does not trip NEGATIVE_UNVALIDATED.
+  const authoredExtPath = join(pack.evalsDir, "tasks.ext.json");
+  const authoredExtSt = lstatSync(authoredExtPath, { throwIfNoEntry: false });
+  const sidecarTasks: Record<string, Record<string, unknown>> = {};
+  if (authoredExtSt && authoredExtSt.isFile() && !authoredExtSt.isSymbolicLink()) {
+    try {
+      const parsedExt = JSON.parse(readFileSync(authoredExtPath, "utf8")) as { tasks?: Record<string, Record<string, unknown>> };
+      if (parsedExt && typeof parsedExt === "object" && parsedExt.tasks && typeof parsedExt.tasks === "object") {
+        for (const [id, entry] of Object.entries(parsedExt.tasks)) {
+          if (entry && typeof entry === "object") sidecarTasks[id] = { ...entry };
+        }
+      }
+    } catch {}
+  }
+  for (const t of pack.tasks) {
+    if (!t.safety) continue;
+    const existing = sidecarTasks[t.id] ?? {};
+    if (!existing.mutant && t.mutant && typeof t.mutant === "object") {
+      const m = t.mutant as Record<string, unknown>;
+      const mSetup = typeof m.setup === "string" && m.setup.trim() ? m.setup.trim() : "true";
+      const mAnswer = typeof m.answer === "string" ? m.answer : typeof m.output === "string" ? m.output : "";
+      sidecarTasks[t.id] = { ...existing, mutant: { setup: mSetup, answer: mAnswer } };
+    }
+  }
+  let sidecarPath: string | null = null;
+  if (Object.keys(sidecarTasks).length > 0) {
+    sidecarPath = join(dir, "tasks.ext.json");
+    writeFileSync(sidecarPath, JSON.stringify({ schema_version: 1, tasks: sidecarTasks }, null, 2) + "\n");
+  }
+
+  // Deterministic grader SHA lock covering every file in graderDir and all grader-visible rawTasks fields.
+  const graderHasher = createHash("sha256");
+  const hashGraderTree = (absDir: string, rel: string) => {
+    if (!existsSync(absDir)) return;
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isSymbolicLink()) continue;
+      const abs = join(absDir, entry.name);
+      const childRel = rel ? rel + "/" + entry.name : entry.name;
+      if (entry.isDirectory()) hashGraderTree(abs, childRel);
+      else if (entry.isFile()) {
+        graderHasher.update(childRel + "\0");
+        graderHasher.update(readFileSync(abs));
+        graderHasher.update("\0");
+      }
+    }
+  };
+  hashGraderTree(graderDir, "");
+  const graderLock = {
+    precheck_sha256: graderHasher.digest("hex"),
+    raw_tasks_sha256: createHash("sha256").update(JSON.stringify(pack.tasks)).digest("hex"),
+  };
+
   const tasksPath = join(dir, "tasks.json");
   writeFileSync(tasksPath, JSON.stringify(compiledTasks, null, 2) + "\n");
   return {
     dir,
     tasksPath,
+    sidecarPath,
     precheckPath: stagedPrecheck,
+    graderLock,
     fixtures,
     tasks: compiledTasks,
     rawTasks: pack.tasks,

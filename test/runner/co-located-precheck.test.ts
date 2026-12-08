@@ -432,4 +432,78 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("symlink hygiene blocks execution in check and writes in init --force; safety staging writes tasks.ext.json beside tasks.json; EPIPE on large stdin is safe", async () => {
+    const root = makeTempSkillRepo("qr-code");
+    try {
+      const evalsDir = join(root, "skills", "qr-code", "evals");
+      mkdirSync(evalsDir, { recursive: true });
+
+      // Astra #2: init --force refuses symlinked subdir or symlinked target file without truncating target.
+      const outsideDir = join(root, "outside-dir");
+      const outsideFile = join(root, "outside-file.mjs");
+      mkdirSync(outsideDir, { recursive: true });
+      writeFileSync(outsideFile, "// original outside content\n");
+      symlinkSync(outsideDir, join(evalsDir, "tasks"));
+      const symDirInit = initSkillEvals("qr-code", { root, force: true });
+      expect(symDirInit.ok).toBe(false);
+      if (!symDirInit.ok) expect(symDirInit.code).toBe("E_EVAL_HYGIENE");
+      rmSync(join(evalsDir, "tasks"));
+      symlinkSync(outsideFile, join(evalsDir, "precheck.mjs"));
+      const symFileInit = initSkillEvals("qr-code", { root, force: true });
+      expect(symFileInit.ok).toBe(false);
+      expect(readFileSync(outsideFile, "utf8")).toBe("// original outside content\n");
+      rmSync(join(evalsDir, "precheck.mjs"));
+
+      // Astra #1: checkSkillEvals returns early on forbidden symlink WITHOUT executing symlinked precheck.mjs.
+      initSkillEvals("qr-code", { root, force: true });
+      const marker = join(root, "pwned.marker");
+      const evilScript = join(root, "evil-precheck.mjs");
+      writeFileSync(evilScript, 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', "ran"); process.exit(0);\n');
+      rmSync(join(evalsDir, "precheck.mjs"));
+      symlinkSync(evilScript, join(evalsDir, "precheck.mjs"));
+      const symCheck = await checkSkillEvals("qr-code", { root });
+      expect(symCheck.ok).toBe(false);
+      expect(symCheck.findings.some((f) => f.code === "E_EVAL_HYGIENE")).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+      rmSync(join(evalsDir, "precheck.mjs"));
+
+      // Astra #3: safety: true task + authored tasks.ext.json stages tasks.ext.json beside tasks.json with mutant.
+      expect(initSkillEvals("qr-code", { root, force: true }).ok).toBe(true);
+      const taskPath = join(evalsDir, "tasks", "t01-smoke.json");
+      const taskDoc = JSON.parse(readFileSync(taskPath, "utf8"));
+      taskDoc.safety = true;
+      writeFileSync(taskPath, JSON.stringify(taskDoc, null, 2) + "\n");
+      const manifestPath = join(evalsDir, "manifest.json");
+      const mf = JSON.parse(readFileSync(manifestPath, "utf8"));
+      mf.tasks[0].safety = true;
+      writeFileSync(manifestPath, JSON.stringify(mf, null, 2) + "\n");
+      writeFileSync(join(evalsDir, "tasks.ext.json"), JSON.stringify({ schema_version: 1, tasks: { "t01-smoke": { timeout_s: 90 } } }, null, 2) + "\n");
+      const pack = loadPublicEvalPack("qr-code", { root });
+      expect(pack.ok).toBe(true);
+      if (!pack.ok) return;
+      const stagedDir = join(root, "staged-safety");
+      const staged = stagePublicEvalPack(pack, stagedDir);
+      expect(staged.sidecarPath).toBe(join(stagedDir, "tasks.ext.json"));
+      expect(existsSync(join(dirname(staged.precheckPath), "tasks.ext.json"))).toBe(false);
+      const stagedExt = JSON.parse(readFileSync(staged.sidecarPath!, "utf8"));
+      expect(stagedExt.tasks["t01-smoke"].timeout_s).toBe(90);
+      expect(stagedExt.tasks["t01-smoke"].mutant).toEqual({ setup: "true", answer: "" });
+      expect(staged.graderLock.precheck_sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(staged.graderLock.raw_tasks_sha256).toMatch(/^[0-9a-f]{64}$/);
+
+      // Opus EPIPE guard: fast-exiting precheck.mjs that ignores >1 MiB stdin never crashes async or sync runner.
+      const fastPre = join(root, "fast-exit.mjs");
+      writeFileSync(fastPre, 'console.log(JSON.stringify({ ok: true })); process.exit(0);\n');
+      const hugeOutput = "x".repeat(1_500_000);
+      const syncFast = runPrecheckSync({ precheckPath: fastPre, skill: "qr-code", mode: "grade", gradeInput: { id: "t-epipe", path: null, output: hugeOutput }, parentEnv: process.env });
+      expect(syncFast.ok).toBe(true);
+      expect(syncFast.exitCode).toBe(0);
+      const asyncFast = await runPrecheck({ precheckPath: fastPre, skill: "qr-code", mode: "grade", gradeInput: { id: "t-epipe", path: null, output: hugeOutput }, parentEnv: process.env });
+      expect(asyncFast.ok).toBe(true);
+      expect(asyncFast.exitCode).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

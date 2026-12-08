@@ -1280,4 +1280,147 @@ describe("7-lever cost-engineering runner primitives", () => {
       rmSync(out, { recursive: true, force: true });
     }
   });
+
+  test("verified fail takes pass^k precedence over incomplete slots, finalizeEarlyStopRecords preserves arm_failure index alignment, and control cache keys on arm build key + seed_tree", () => {
+    // Astra #7: verified fail proves pass^k=false even when another slot is incomplete:*.
+    const mixedFail = evaluateEarlyStop(["fail", "incomplete:timeout", "pass"], { plannedTrials: 3, fullK: true });
+    expect(mixedFail.pass_pow_k).toBe(false);
+    const tailIncompleteAfterFail = evaluateEarlyStop(["fail", "incomplete:timeout"], { plannedTrials: 3, fullK: true });
+    expect(tailIncompleteAfterFail.pass_pow_k).toBe(false);
+    const mixedPassIncomplete = evaluateEarlyStop(["pass", "incomplete:timeout", "pass"], { plannedTrials: 3, fullK: true });
+    expect(mixedPassIncomplete.pass_pow_k).toBeNull();
+
+    // Astra #6: arm_failure at trial 0 stays at index 0 (incomplete:arm_mismatch) so trial 1 pass does not shift into pass_at_1.
+    const out = mkdtempSync(join(tmpdir(), "gskills-idx-align-"));
+    try {
+      const fakeRun = {
+        input: {
+          records: [
+            { model: "claude-opus-5-5", arm: "before", task_id: "t1", round: 1, trial: 1, outcome_state: "pass", termination: { kind: "completed" } },
+            { model: "claude-opus-5-5", arm: "before", task_id: "t1", round: 1, trial: 0, outcome_state: "fail", termination: { kind: "arm_failure", detail: "boom" } },
+          ],
+        },
+      };
+      const fin = finalizeEarlyStopRecords({ run: fakeRun, skippedCells: [], out, plannedTrials: 2, fullK: true });
+      const report = JSON.parse(readFileSync(fin.reportPath, "utf8"));
+      const cell = report.cells["claude-opus-5-5|before|t1|1"];
+      expect(cell.states).toEqual(["incomplete:arm_mismatch", "pass"]);
+      expect(cell.pass_at_1).toBeNull();
+
+      // Opus control-cache key: identical arm build key + seed_tree hits across different checkout paths,
+      // while changing arm build key or seed_tree invalidates cleanly.
+      const cacheDir = join(out, "cache");
+      const task = { id: "t-key", prompt: "prompt" };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const makeCtx = (overrides: { armBuildId?: string; seedPath?: string; seedTree?: string; gskillsTree?: string }) => {
+        const armBuildKey = overrides.armBuildId ?? "arm-build-01";
+        return {
+        cacheDir,
+        mode: resolveControlCacheMode({ custody: false }),
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            key: armBuildKey,
+            home: out,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["default"], seed: overrides.seedPath ?? "/worker-a/seed" },
+            inputs: { gskills_tree: overrides.gskillsTree ?? "gtree-v1", seed_tree: overrides.seedTree ?? "stree-v1", builder_sha256: "bsha-v1", host_image: "img-v1" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "claude-opus-5-5",
+        precheckSha: null,
+      }; };
+      const cellSessionKey = keyForCell("claude-opus-5-5", "none", task);
+      persistControlCacheEntries({
+        ctx: makeCtx({}),
+        journalEntries: [
+          {
+            cell: { model: "claude-opus-5-5", arm: "none", task: "t-key", round: 1, trial: 0 },
+            key: cellSessionKey,
+            record: { model: "claude-opus-5-5", arm: "none", task_id: "t-key", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "pass", turns: ["ok"] },
+            delta: null,
+            judge_key: null,
+          },
+        ],
+        taskById: new Map([[task.id, task]]),
+      });
+      // Different checkout seed path with identical seed_tree -> HIT across workers!
+      expect(hydrateControlCacheReuse({ ctx: makeCtx({ seedPath: "/worker-b/different-path/seed" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(1);
+      // Changed arm build id, seed_tree, or gskills_tree -> MISS!
+      expect(hydrateControlCacheReuse({ ctx: makeCtx({ armBuildId: "arm-build-02" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: makeCtx({ seedTree: "stree-v2" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+      expect(hydrateControlCacheReuse({ ctx: makeCtx({ gskillsTree: "gtree-v2" }), models: ["claude-opus-5-5"], tasks: [task], trials: 1, existingReuse: new Map(), keyForCell, cellIdOf }).hits).toBe(0);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  runnerTest("runManagedRealHost refuses --resume with E_NOT_RESUMABLE when grader_lock drifted", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gskills-grader-lock-"));
+    try {
+      writeFileSync(
+        join(out, "run.json"),
+        JSON.stringify({
+          schema_version: 1,
+          run_id: "r1",
+          verdict_id: "v1",
+          started_at: "2026-12-08T00:00:00.000Z",
+          committed_before: 0,
+          repair: null,
+          grader_lock: { precheck_sha256: "a".repeat(64), raw_tasks_sha256: "b".repeat(64) },
+          recovery: null,
+          ended: { exit_code: 2, reasons: ["CAP_STOP"], committed: 0 },
+        }) + "\n",
+      );
+      let rigCalled = false;
+      const errs: string[] = [];
+      const exit = await runManagedRealHost({
+        call: {
+          host: "claude",
+          isolation: "docker",
+          models: ["claude-opus-5-5"],
+          judgeModel: "claude-opus-5-5",
+          usersimModel: "gpt-6-luna",
+          trials: 1,
+          parallel: 1,
+          timeoutS: 60,
+          spendCap: 1_000_000,
+          runId: "r2",
+          out: { path: out },
+          tasks: join(out, "tasks.json"),
+          policy: { sha256: "pol", models: {} },
+          arms: { arms: [] },
+          resume: { dir: out, repair: null },
+          resolverMode: "static",
+        },
+        report: { tasks: [], contract: { tasks: { tasks: [] }, ext: null } },
+        io: { out: () => {}, err: (s: string) => errs.push(s) },
+        env: process.env,
+        makeRig: () => {
+          rigCalled = true;
+          throw new Error("should not reach makeRig");
+        },
+        builds: {},
+        names: {},
+        skill: "qr-code",
+        controlCache: resolveControlCacheMode({ custody: false }),
+        fullK: true,
+        stagedPack: { graderLock: { precheck_sha256: "c".repeat(64), raw_tasks_sha256: "b".repeat(64) } } as any,
+      });
+      expect(exit).toBe(2);
+      expect(rigCalled).toBe(false);
+      expect(errs.join("\n")).toContain("E_NOT_RESUMABLE");
+      expect(errs.join("\n")).toContain("grader_lock");
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
 });
