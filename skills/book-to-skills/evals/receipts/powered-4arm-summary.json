@@ -9,8 +9,8 @@
     "spec-data/corpus-specs.json": "bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20",
     "tasks_sorted_bundle_sha256": "9226b715bf50261d754967d7ebedb8c3e1e896569f911afaf0aff168549fe784",
     "tasks_sorted_bundle_recipe": "Sort manifest.tasks by r.file ascending (localeCompare); for each entry feed UTF-8 (r.file + newline) followed by raw bytes of skills/book-to-skills/evals/<r.file> into one SHA-256 stream.",
-    "probe-contract-test.mjs@306c32c": "899e92a6a3f9bb3118b6a7c87e6292bb89f760a38800baeead52f61b4b252512",
-    "build-corpus.mjs@306c32c": "cb420f7f4fb88101c1fd83862f28df32f84a6257d07d85e7c2463464c23bd440",
+    "probe-contract-test.mjs@306c32c": "899e92a67c50cf14d4a72476095d86dbaa7e1339713d331f0d345121553404f6",
+    "build-corpus.mjs@306c32c": "cb420f7f1ee6993162400ca38e4e974d7c951ee51235e282e211b0020ff56191",
     "amendment1_probe-contract-test.mjs": "da50b0724d1ef2aea28aaf1e238ee23892aa832d5e6438e0bf8c98d563a36cc2",
     "amendment1_build-corpus.mjs": "8d1da606c52649b66501daee17b3040497892a744885701e6645af5e84b6d8e1"
   },
