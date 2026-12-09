@@ -948,7 +948,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const jAfter = readJson(rbHome.paths.journal);
     expect(jAfter.codex_migration?.adopted).toEqual([...names].sort());
 
-    const rb = install(REPO, ['--rollback', '--force'], rbHome.env);
+    const rb = gskills(['rollback', '--force'], rbHome.env);
     expect(rb.status, rb.out).toBe(0);
     expect(rb.out).toContain('Restored 3 migrated Codex symlinks');
     for (const r of seeded.records) {
@@ -986,6 +986,38 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
       expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
     }
+
+    // Also verify `gskills rollback` itself recovers an interrupted migration without rolling back an earlier good install.
+    const intrCli = makeCodexMachine('mig-interrupted-cli-rb');
+    const icBase = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], intrCli.env);
+    expect(icBase.status, icBase.out).toBe(0);
+    const icPriorJournalId = readJson(intrCli.paths.journal).id;
+    const icSkill = standaloneSkillNames()[0];
+    fs.rmSync(path.join(intrCli.paths.skills, icSkill), { recursive: true, force: true });
+    const icSeeded = seedLegacyPackSymlinks(intrCli.root, path.join(intrCli.paths.codex, 'skills'), [icSkill], { variant: 'identical' });
+    const icMigId = '2026-12-09T20-10-00-000Z-cafebabe';
+    const icMigDir = path.join(intrCli.paths.gskills, 'migrations', icMigId);
+    const icSymDir = path.join(icMigDir, 'symlinks');
+    fs.mkdirSync(icSymDir, { recursive: true });
+    const icBackup = path.join(icSymDir, icSkill);
+    fs.renameSync(icSeeded.records[0].linkPath, icBackup);
+    const icManifest = path.join(icMigDir, 'manifest.json');
+    fs.writeFileSync(icManifest, JSON.stringify({
+      schema_version: 1,
+      id: icMigId,
+      status: 'in_progress',
+      symlinks: [{ skill: icSkill, original_path: icSeeded.records[0].linkPath, backup_link_path: icBackup, link_target: icSeeded.records[0].targetDir }],
+    }, null, 2));
+    fs.writeFileSync(path.join(intrCli.paths.gskills, 'codex-migration-active.json'), JSON.stringify({ schema_version: 1, migration_id: icMigId, backup_dir: icMigDir, manifest_path: icManifest }, null, 2));
+
+    const icRec = gskills(['rollback'], intrCli.env);
+    expect(icRec.status, icRec.out).toBe(0);
+    expect(icRec.out).toContain('Recovered interrupted Codex migration');
+    expect(fs.lstatSync(icSeeded.records[0].linkPath).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(icSeeded.records[0].linkPath)).toBe(icSeeded.records[0].targetDir);
+    // Prior healthy install journal MUST remain 'complete' (not rolled back!).
+    expect(readJson(intrCli.paths.journal).id).toBe(icPriorJournalId);
+    expect(readJson(intrCli.paths.journal).status).toBe('complete');
 
     // 11C: Failed migration rollback MUST NOT delete an unrelated file/folder created under ~/.gskills during the run.
     const unr = makeCodexMachine('mig-preserve-unrelated');
