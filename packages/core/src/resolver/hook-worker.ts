@@ -43,7 +43,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
       let pending = r.pending ?? null;
       if (opts.bookIndexSurfacing !== false && message.bookSurfacing?.enabled) {
         const remainingMs = message.deadlineMs - (performance.now() - turnT0);
-        if (remainingMs >= 15) {
+        if (remainingMs >= 5) {
           try {
             const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown; min_match_strength?: unknown } | null;
             const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
@@ -68,7 +68,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
               hidden: message.runtime.hiddenSkills,
               preloaded: message.preloaded,
               minMatchStrength,
-              deadlineMs: Math.max(1, remainingMs - 5),
+              deadlineMs: Math.max(1, remainingMs - 2),
               bookSurfacing: message.bookSurfacing,
             });
             output = augmented.output;

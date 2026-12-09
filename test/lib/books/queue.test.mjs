@@ -1059,5 +1059,22 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     const cliIdx = JSON.parse(fs.readFileSync(cliSp.indexFile, 'utf8'));
     expect(cliIdx.books[0].sensitivity).toBe('public');
     expect(cliIdx.books[0].public_atoms_verified).toBe(1);
+
+    // p3/specialist-batched#1: retryBook preflights library-private.md for visibility=public/sensitivity=private entries BEFORE mutating done.json
+    const { booksRoot: rtRoot, env: rtEnv } = makeWorkspace('retry-sens-preflight');
+    const rtSp = storePaths(rtRoot, rtEnv);
+    fs.mkdirSync(rtSp.stateDir, { recursive: true });
+    const rtLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/a-sens': { shelf_slug: 'inbox/a-sens', title: 'Alpha Sens', visibility: 'public', sensitivity: 'private', atoms_verified: 5, outcome: 'partial_verified' },
+        'inbox/b-pub': { shelf_slug: 'inbox/b-pub', title: 'Beta Pub', visibility: 'public', sensitivity: 'public', atoms_verified: 5, outcome: 'partial_verified' },
+      },
+    };
+    fs.writeFileSync(rtSp.doneFile, JSON.stringify(rtLedger, null, 2));
+    fs.writeFileSync(rtSp.libraryPrivateFile, '# user custom private notes\n');
+    const doneBefore = fs.readFileSync(rtSp.doneFile, 'utf8');
+    expect(() => retryBook({ root: rtRoot, shelfSlug: 'inbox/b-pub', env: rtEnv })).toThrow(/non-generated library-private\.md/i);
+    expect(fs.readFileSync(rtSp.doneFile, 'utf8')).toBe(doneBefore);
   });
 });

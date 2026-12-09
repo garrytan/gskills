@@ -482,5 +482,42 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(mixedRes.concepts).toEqual(['public-batch-rule']);
     expect(mixedRes.concepts).not.toContain('secret-internal-concept');
     expect(mixedRes.sensitivity).toBe('public');
+
+    // Capy finding: needs-review and unrecognized candidate sensitivity never clamp down to public
+    const reviewRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      candidates: [
+        {
+          title: 'Needs Review Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Pending legal review.',
+          lesson: 'Do not publish before review.',
+          concepts: ['pending-review-rule'],
+          visibility: 'public',
+          sensitivity: 'needs-review',
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Unknown Sensitivity Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Custom label.',
+          lesson: 'Fail closed to private.',
+          concepts: ['custom-secret-rule'],
+          visibility: 'public',
+          sensitivity: 'confidential-custom',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(reviewRes.atoms[0].sensitivity).toBe('needs-review');
+    expect(reviewRes.atoms[1].sensitivity).toBe('private');
+    expect(reviewRes.public_atoms_verified).toBe(0);
+    expect(reviewRes.concepts).toEqual([]);
   });
 });
