@@ -13,8 +13,8 @@ export const SCHEMA_VERSION = 1;
 export const DEFAULT_QUIET_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_ENTRIES = 64;
 export const MAX_LEDGER_BYTES = 256 * 1024;
-export const VALID_HARNESSES = new Set(['claude-code', 'codex']);
-export const VALID_KINDS = new Set(['brief', 'mine', 'follow', 'held']);
+export const VALID_HARNESSES = new Set(['claude-code', 'codex', 'hermes']);
+export const VALID_KINDS = new Set(['brief', 'mine', 'follow', 'held', 'sync']);
 export const LOCK_STALE_MS = 10_000;
 export const LOCK_HARD_STALE_MS = 5 * 60_000;
 
@@ -22,7 +22,7 @@ const FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
 const UTC_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const SAFE_CODE_RE = /^GSKILLS_[A-Z0-9_]{1,48}$/;
 const SAFE_SUMMARY_RE = /^[a-z0-9:._+,-]{1,96}$/i;
-const GENERATED_SUMMARY_RE = /^(?:level-\d+:skills-\d+|mine:(?:GSKILLS_[A-Z0-9_]{1,48}|saved:\d+|notice)|follow:updates|held:codex:\d+|brief|mine|follow|held)$/;
+const GENERATED_SUMMARY_RE = /^(?:level-\d+:skills-\d+|mine:(?:GSKILLS_[A-Z0-9_]{1,48}|saved:\d+|notice)|follow:updates|held:codex:\d+|sync:(?:pending|staged|failing|stale):\d+|brief|mine|follow|held|sync)$/;
 const OPAQUE_TOKEN_RE = /[A-Za-z0-9]{24,}/;
 const GIT_SHA_RE = /^[0-9a-f]{40,64}$/i;
 const LOCK_ATTEMPTS = 5;
@@ -103,6 +103,12 @@ export function followSummaryKey() {
 export function heldSummaryKey(count) {
   const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
   return 'held:codex:' + n;
+}
+
+export function syncSummaryKey(status, count) {
+  const kind = status === 'staged' || status === 'failing' || status === 'stale' ? status : 'pending';
+  const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  return 'sync:' + kind + ':' + n;
 }
 
 function readRegularFileSafe(filePath, maxBytes) {
@@ -547,4 +553,17 @@ export function removeLedgerFiles(home, { attempts = 40, waitMs = LOCK_WAIT_MS }
   } finally {
     lockHandle.release();
   }
+}
+
+// Clear all ledger entries matching any of the given kinds across all supported
+// harnesses (used when sync resolves pending queue items so stale notices stop
+// appearing on the next turn).
+export function clearKinds(home, kinds, { nowMs = Date.now() } = {}) {
+  const valid = (Array.isArray(kinds) ? kinds : [kinds]).filter((k) => VALID_KINDS.has(k));
+  if (!valid.length) return { written: false, reason: 'empty' };
+  const clearList = [];
+  for (const harness of VALID_HARNESSES) {
+    for (const kind of valid) clearList.push({ harness, kind });
+  }
+  return recordNotifications(home, [], { clearKinds: clearList, nowMs });
 }
