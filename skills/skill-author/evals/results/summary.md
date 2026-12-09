@@ -5,9 +5,9 @@ You should rely on skill-author + validate-compose.mjs for composable skill auth
 
 ## Key Results - Locked v1 Raw vs Amendment 1 (Base b787b24, Prereg a7e328a)
 
-| Arm / Scoring Version | Precheck (pass@1 / pass^3) | Blind --bineval (pass@1 / pass^3) | validate-compose Pass | @gskills/core Runtime Resolve (2-skill tasks) |
+| Arm / Scoring Version | Precheck (pass@1 / pass^3) | Blind --bineval (pass@1 / pass^3) | Worker validate-compose Pass | @gskills/core Runtime Resolve (2-skill tasks) |
 | --- | --- | --- | --- | --- |
-| C0_baseline (k=1, v1 & A1 identical) | 1/8 (12.5%, 95% CI 2.2%-47.1%) | n/a | 0/8 | 0/6 |
+| C0_baseline (k=1, v1 & A1 identical) | 1/8 (12.5%, 95% CI 2.2%-47.1%) | n/a | 0/8 | 1/6 (16.7%) |
 | C1_skill_author **Locked v1 Raw** | 19/24 (79.2%, 95% CI 59.5%-90.8%) / 6/8 (75.0%, 95% CI 40.9%-92.8%) | 14/24 (58.3%, 95% CI 38.8%-75.5%) / 2/8 (25.0%, 95% CI 7.1%-59.1%) | 24/24 (100.0%) | 13/18 (5 unparsed on t02) |
 | C1_skill_author **Amendment 1** (same saved transcripts, 0 subject re-runs) | **24/24 (100.0%, 95% CI 86.2%-100.0%)** / **8/8 (100.0%, 95% CI 67.6%-100.0%)** | **24/24 (100.0%, 95% CI 86.2%-100.0%)** / **8/8 (100.0%, 95% CI 67.6%-100.0%)** | **24/24 (100.0%)** | **18/18 (100.0%)** |
 

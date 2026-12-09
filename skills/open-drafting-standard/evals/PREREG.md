@@ -76,3 +76,18 @@ Applied **after** all three behavioral waves completed on the locked v1 graders 
 | Amended File | Locked v1 SHA-256 (`a7e328a`) | Amendment 1 SHA-256 |
 | --- | --- | --- |
 | `skills/skill-author/evals/precheck.mjs` | `ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe` | `3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423` |
+
+## 9. Amendment 2 (2026-12-09 - Staged Grader Resilience, Temp Cleanup & Exit-Code Hardening)
+
+Applied during pre-landing review with **zero subject re-runs**, **zero task/prompt/threshold edits**, and **0/164 score changes** verified offline across all saved Wave A, Wave B, and Wave C trial transcripts:
+
+1. **Self-contained staged graders (`evals/lib/`):** `runner/src/co-located.ts:stagePublicEvalPack()` stages `skills/<slug>/evals/` into `<compiledDir>-grader/` outside the skill root. Added self-contained copies `skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs` and `skills/skill-author/evals/lib/validate-compose.mjs` (both zero-dependency Node built-ins) and updated both `precheck.mjs` graders to resolve `../scripts/...` in-repo or `./lib/...` when staged, emitting exit `2` (`E_PRECHECK_ERROR`) if missing.
+2. **Temp cleanup, exit-code contract, and stray-brace safety (`skills/skill-author/evals/precheck.mjs`):** Deferred `emit()` until after `finally { rmSync(scratch) }` so zero `/tmp/gskills-author-grade-*` directories leak; emitted exit `2` (`E_PRECHECK_ERROR`) on validator timeout/signal/non-JSON output instead of misscoring as exit `1`; advanced `i = j` in `extractBundleJson()` only after `JSON.parse()` succeeds.
+3. **Child-mutation isolation & runner compatibility notes:** Moved `child-v2-mutation.md` from `skills/spec-sheet-pdf-generator/evals/fixtures/` to `skills/spec-sheet-pdf-generator/evals/mutations/` so `stagePublicEvalPack()` never copies the section 7 addendum into agent-visible `./fixtures/`. Tasks `t05-child-mutation-prompt` and `t06-child-mutation-direct` require the child-mutation runner hook (appending `evals/mutations/child-v2-mutation.md` to `open-drafting-standard/SKILL.md` in an isolated trial temp dir) rather than single-skill `gskills-eval`. Pre-existing `runner/src/co-located.ts:852` (`//` comment line parsing in `routing-eval.jsonl`) is tracked as a separate runner follow-up to keep this PR strictly scoped to `skills/*/evals/`.
+
+| Amended / Added Grader File | SHA-256 |
+| --- | --- |
+| `skills/spec-sheet-pdf-generator/evals/precheck.mjs` (Amendment 2) | `4e4e1daac8c1e63e11d1356e28b3c66bd542b819dc39a2d5d32d719295d4363c` |
+| `skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs` | `3b5a551dc59579270415f5deabbee306ce4d9ecbc9174e6830416ab89e6e5ed5` |
+| `skills/skill-author/evals/precheck.mjs` (Amendment 2) | `2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a` |
+| `skills/skill-author/evals/lib/validate-compose.mjs` | `ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee` |

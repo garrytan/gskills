@@ -110,9 +110,13 @@
   },
   "precheck_sha256": {
     "skills/open-drafting-standard/evals/precheck.mjs": "ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3",
-    "skills/spec-sheet-pdf-generator/evals/precheck.mjs": "62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_v1": "62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment2": "4e4e1daac8c1e63e11d1356e28b3c66bd542b819dc39a2d5d32d719295d4363c",
+    "skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs": "3b5a551dc59579270415f5deabbee306ce4d9ecbc9174e6830416ab89e6e5ed5",
     "skills/skill-author/evals/precheck.mjs_v1": "ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe",
-    "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423"
+    "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423",
+    "skills/skill-author/evals/precheck.mjs_amendment2": "2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a",
+    "skills/skill-author/evals/lib/validate-compose.mjs": "ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee"
   },
   "skill": "open-drafting-standard",
   "eval_suite": "Eval (a) Standalone Leaf Behavioral + Eval (a1) Zero-Dollar Routing",
@@ -1990,5 +1994,6 @@
       },
       "provider_trace_id": "a6763c751da341ec-EWR"
     }
-  ]
+  ],
+  "amendment2_verified_score_diffs": 0
 }

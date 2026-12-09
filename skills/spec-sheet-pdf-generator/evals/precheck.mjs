@@ -1,15 +1,35 @@
 #!/usr/bin/env node
 // Deterministic $0 dual-mode precheck for skills/spec-sheet-pdf-generator.
-// Imports offline lintSpec from ../scripts/spec-sheet.mjs (same hashed skill root).
+// Dynamically imports offline lintSpec from ../scripts/spec-sheet.mjs (in-repo) or
+// ./lib/spec-sheet.mjs (staged self-contained fallback); zero network calls, zero paid API keys.
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { lintSpec } from "../scripts/spec-sheet.mjs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const SKILL = "spec-sheet-pdf-generator";
+const HERE = dirname(fileURLToPath(import.meta.url));
+const IN_REPO_SCRIPT = resolve(HERE, "..", "scripts", "spec-sheet.mjs");
+const STAGED_SCRIPT = resolve(HERE, "lib", "spec-sheet.mjs");
 
 function emit(code, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
   process.exit(code);
+}
+
+async function loadLintSpec() {
+  try {
+    if (existsSync(IN_REPO_SCRIPT)) {
+      const mod = await import("../scripts/spec-sheet.mjs");
+      if (typeof mod.lintSpec === "function") return mod.lintSpec;
+    }
+    if (existsSync(STAGED_SCRIPT)) {
+      const mod = await import("./lib/spec-sheet.mjs");
+      if (typeof mod.lintSpec === "function") return mod.lintSpec;
+    }
+  } catch (err) {
+    emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_import", message: "failed to import spec-sheet.mjs: " + String(err?.message ?? err), fix: "Check spec-sheet.mjs syntax and staged paths." });
+  }
+  emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_exists", message: "missing spec-sheet.mjs linter in ../scripts/ or ./lib/", fix: "Restore scripts/spec-sheet.mjs or evals/lib/spec-sheet.mjs." });
 }
 
 function extractSpecJson(text) {
@@ -58,7 +78,8 @@ function runStatic(dirArg) {
   return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: null, assertion: "static_contract", message: "spec-sheet-pdf-generator passes static composed parent contract", fix: null });
 }
 
-function runGrade() {
+async function runGrade() {
+  const lintSpec = await loadLintSpec();
   let raw = "";
   try { raw = readFileSync(0, "utf8"); } catch (err) {
     return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "stdin_read", message: String(err?.message ?? err), fix: "Pipe valid JSON on stdin." });
@@ -111,7 +132,7 @@ function runGrade() {
       }
     }
   }
-  if (meta.artifacts && typeof meta.artifacts === 'object') {
+  if (meta.artifacts && typeof meta.artifacts === "object") {
     if (!meta.artifacts.svg_valid || !meta.artifacts.pdf_valid) {
       return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "artifacts_built", message: "SVG/PDF build artifacts missing or invalid", fix: "Run spec-sheet.mjs build after lint passes." });
     }
@@ -128,5 +149,5 @@ function runGrade() {
 
 const [mode, arg] = process.argv.slice(2);
 if (mode === "static") runStatic(arg);
-else if (mode === "grade") runGrade();
+else if (mode === "grade") await runGrade();
 else emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "mode", message: "unknown mode " + JSON.stringify(mode ?? ""), fix: "Use static <dir> or grade." });
