@@ -7,8 +7,10 @@ import {
 } from '../../lib/install/gbrain.mjs';
 import {
   evaluateRemoteSkillGrant,
+  hasLocalGbrain,
   isSkillEligibleForProfile,
 } from '../../lib/install/profile.mjs';
+import { parseArgs } from '../../lib/install/main.mjs';
 import { loadSets, resolveSetClosure, setOf } from '../../lib/install/sets.mjs';
 import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
 import { gskills, install, jsonError, makeEnv, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
@@ -782,5 +784,37 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     expect(stAfterUpdate.skills['daily-task-manager']).toBeUndefined();
     const recAfterUpdate = readJson(paths.receipt);
     expect(recAfterUpdate.source?.commit).toBe(head2);
+
+    // 4. Scheduled sync hitting GSKILLS_REMOTE_AUTH_FAILED records scheduled failure & closes runs.jsonl cleanly
+    fs.writeFileSync(launcher.cfgFile, JSON.stringify({
+      whoamiError: { status: 1, stderr: '401 Unauthorized invalid_token' },
+    }, null, 2));
+    const rAuthFail = gskills(['sync', '--scheduled', '--channel', 'main', '--origin', originRepo, '--json'], env);
+    expect(rAuthFail.status).toBe(0);
+    const authJson = JSON.parse(rAuthFail.stdout);
+    expect(authJson.status).toBe('error');
+    expect(authJson.code).toBe('GSKILLS_REMOTE_AUTH_FAILED');
+    const syncSt = readJson(path.join(paths.gskills, 'sync', 'state.json'));
+    expect(syncSt.consecutive_failures).toBeGreaterThanOrEqual(1);
+    expect(syncSt.backoff_until).toBeTruthy();
+
+    // 5. parseArgs rejects --link-brain --install-profile standalone, and hasLocalGbrain handles legacy pre-profile state
+    expect(() => parseArgs(['--link-brain', '--install-profile', 'standalone'])).toThrow(/Cannot pass both --standalone and --link-brain/);
+    expect(hasLocalGbrain({ schema_version: 1, harnesses: { codex: { version: '1' } } })).toBe(true);
+    expect(hasLocalGbrain(null)).toBe(false);
+    expect(hasLocalGbrain('remote')).toBe(false);
+    expect(hasLocalGbrain('standalone')).toBe(false);
+
+    // 6. Persisted standalone install stays standalone even with ambient GBRAIN_BIN in env
+    const sa = makeBaseMachine('remote-standalone-sticky');
+    const saInstall = install(REPO, ['--yes', '--harness', 'codex', '--standalone', '--no-schedule'], sa.env);
+    expect(saInstall.status, saInstall.out).toBe(0);
+    const decoyRemote = makeFakeLauncher(sa.root, 'ambient-decoy', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'ambient' },
+    });
+    const saUpgrade = install(REPO, ['--yes', '--harness', 'codex', '--no-schedule'], { ...sa.env, GBRAIN_BIN: decoyRemote.binPath });
+    expect(saUpgrade.status, saUpgrade.out).toBe(0);
+    expect(readJson(sa.paths.state).install_profile).toBe('standalone');
   });
 });

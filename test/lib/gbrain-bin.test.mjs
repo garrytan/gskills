@@ -141,12 +141,32 @@ describe('lib/gbrain-bin.mjs', () => {
   });
 
   test('scrubs secrets and normalizes GBrain refusal envelopes to exit 4', () => {
-    const scrubbed = sanitizeLauncherValue('https://user:supersecret@brain.example.test/mcp?token=abc123def\nBearer eyJhbGciOiJIUzI1NiJ9');
+    const scrubbed = sanitizeLauncherValue('https://user:supersecret@localhost/mcp?token=abc123def\nBearer eyJhbGciOiJIUzI1NiJ9');
     expect(scrubbed).not.toContain('supersecret');
     expect(scrubbed).not.toContain('abc123def');
     expect(scrubbed).not.toContain('eyJhbGciOiJIUzI1NiJ9');
     expect(scrubbed).not.toContain('\n');
     expect(redactSecretText('client_secret=my_top_secret_val')).toContain('[REDACTED]');
+    // JSON-quoted credentials, Basic auth, and single-segment token@ URLs must all redact cleanly
+    const jsonCreds = redactSecretText(JSON.stringify({
+      access_token: 'eyJ_secret_access_123456',
+      refresh_token: 'rt_secret_refresh_123456',
+      client_secret: 'cs_secret_value_123456',
+    }));
+    expect(jsonCreds).not.toContain('eyJ_secret_access_123456');
+    expect(jsonCreds).not.toContain('rt_secret_refresh_123456');
+    expect(jsonCreds).not.toContain('cs_secret_value_123456');
+    const basicAuth = redactSecretText('Authorization: Basic dXNlcjpwYXNzMTIzNDU=');
+    expect(basicAuth).not.toContain('dXNlcjpwYXNzMTIzNDU=');
+    const tokenUrl = redactSecretText('https://tok_secret_value_999@localhost/mcp');
+    expect(tokenUrl).not.toContain('tok_secret_value_999');
+    // Successful status 0 stdout mentioning error strings must NOT false-positive as unavailable
+    const okDoc = classifyGbrainRefusal({
+      status: 0,
+      stdout: JSON.stringify({ ok: true, content: 'Docs mention requires_local_engine and gbrain runtime is missing.' }),
+      stderr: '',
+    });
+    expect(okDoc.unavailable).toBe(false);
 
     const localOnly = classifyGbrainRefusal({
       status: 1,
