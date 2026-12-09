@@ -19,9 +19,11 @@ function readStdin() {
 
 function scrub(text) {
   return String(text ?? '')
-    .replace(/(?:Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
+    .replace(/-{5}BEGIN [A-Z0-9 ]+PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z0-9 ]+PRIVATE KEY-{5}/g, '[REDACTED_KEY]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^:@\s/]+:[^@\s/]+)@/gi, '$1[REDACTED]@')
+    .replace(/(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
     .replace(/\b(?:sk[-][A-Za-z0-9_-]{8,}|gh[pousr][_][A-Za-z0-9_]{8,}|github[_]pat[_][A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs][-][A-Za-z0-9-]{8,})\b/g, '[REDACTED]')
-    .replace(/\b([A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD))\s*=\s*[^\s'"]+/gi, '$1=[REDACTED]')
+    .replace(/(["']?)([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization|credentials?))\1\s*([:=])\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi, '$1$2$1$3[REDACTED]')
     .slice(0, 400);
 }
 
@@ -60,7 +62,10 @@ async function main() {
     env: process.env,
   });
   if (req.input?.session_id && !res.output?.error) {
-    await res.commit();
+    const committed = await res.commit();
+    if (committed === false) {
+      throw Object.assign(new Error('core session commit returned false (lock contention or cap)'), { code: 'BENCH_SESSION_COMMIT_FAILED' });
+    }
   }
   process.stdout.write(JSON.stringify(res.output));
 }

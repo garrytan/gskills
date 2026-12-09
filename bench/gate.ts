@@ -29,6 +29,24 @@ const CORE_VERSION_RE = /^@gskills\/core@\d+\.\d+\.\d+(?:[-+][^\s]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const COMMIT_RE = /^[0-9a-f]{40}$/;
 
+function checkSetupTable(table: unknown, label: string, tableName: string, why: string[]): any[] {
+  if (!Array.isArray(table)) {
+    why.push(label + ' has invalid ' + tableName + ' setups list');
+    return [];
+  }
+  const counts = new Map<string, number>();
+  for (const s of table) {
+    const name = typeof s?.setup === 'string' ? s.setup : '';
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  for (const s of SETUPS) {
+    const c = counts.get(s) ?? 0;
+    if (c === 0) why.push(label + ' did not measure ' + s + (tableName === 'default' ? '' : ' in ' + tableName));
+    else if (c > 1) why.push(label + ' measured ' + s + ' multiple times in ' + tableName);
+  }
+  return table;
+}
+
 /** Why a run can't be the qualified baseline (Amendment 13, item 2), or an empty list. */
 export function unqualified(results: any, label: string): string[] {
   const why: string[] = [];
@@ -36,9 +54,11 @@ export function unqualified(results: any, label: string): string[] {
   if (!r?.counted) why.push(label + ' is not a counted run');
   if (isGateExcluded(r)) why.push(label + ' is excluded from the deterministic change gate');
   if (r?.setups_left_out?.length) why.push(label + ' left out ' + r.setups_left_out.map((s: any) => s.setup).join(', '));
-  const measured = (results?.setups ?? []).map((s: any) => s.setup);
-  for (const s of SETUPS) if (!measured.includes(s)) why.push(label + ' did not measure ' + s);
-  const allSetups = [...(results?.setups ?? []), ...(results?.with_sets?.setups ?? [])];
+  const defaultSetups = checkSetupTable(results?.setups, label, 'default', why);
+  const withSetsSetups = results?.with_sets !== undefined && results?.with_sets !== null
+    ? checkSetupTable(results.with_sets.setups, label, 'with_sets', why)
+    : [];
+  const allSetups = [...defaultSetups, ...withSetsSetups];
   const eng = engineIdentity(r);
 
   if (eng.kind === 'core') {
@@ -51,17 +71,19 @@ export function unqualified(results: any, label: string): string[] {
     if (!eng.sha256 || !SHA256_RE.test(eng.sha256)) {
       why.push(label + ' records no valid engine_sha256');
     }
-    if (r?.gbrain_skills?.clean !== true || !COMMIT_RE.test(String(eng.gbrainSkillsCommit ?? ''))) {
-      why.push(label + ' records no clean pinned gbrain_skills commit');
+    if (r?.gbrain_skills?.clean !== true || !COMMIT_RE.test(String(eng.gbrainSkillsCommit ?? '')) || !COMMIT_RE.test(String(eng.gbrainSkillsTree ?? ''))) {
+      why.push(label + ' records no clean pinned gbrain_skills commit and subtree');
     }
     for (const s of allSetups) {
       if (!s.parity || typeof s.parity.checked !== 'number' || s.parity.checked < 40) {
         why.push(label + ' ' + s.setup + ' checked fewer than 40 parity rows (' + String(s.parity?.checked ?? 0) + ')');
       }
-      if (s.parity?.mismatches?.length) {
+      if (!Array.isArray(s.parity?.mismatches)) {
+        why.push(label + ' ' + s.setup + ' is missing parity.mismatches array');
+      } else if (s.parity.mismatches.length > 0) {
         why.push(label + ' ' + s.setup + ' differs from the CLI on ' + s.parity.mismatches.length + ' rows');
       }
-      if (s.parity && s.parity.errors !== 0) {
+      if (s.parity?.errors !== 0) {
         why.push(label + ' ' + s.setup + ' did not record parity.errors === 0');
       }
     }
@@ -118,42 +140,28 @@ function line(name: string, g: RateGate, limit: number): string {
     + ', carried ' + fmt(pts(g.carried, true)) + ', total ' + fmt(pts(g.total, true)) + ' points of ' + limit + ' allowed (' + room + ' rows) -> ' + (g.pass ? 'pass' : 'FAIL');
 }
 
-function isBridgeBaselineRecorded(cfg: GateConfig, baseDir: string, baseAllDir: string, repo: string): boolean {
-  const a = resolve(baseDir), b = resolve(baseAllDir);
-  const candidates = [cfg.baseline, ...(cfg.archived_epochs ?? []).map(e => e.baseline)];
-  return candidates.some(x => resolve(repo, x.default) === a && resolve(repo, x.all_sets) === b);
-}
+type CarryTable = Record<string, Record<string, { rightSkill: number; shownWhenNone: number }>>;
 
-/**
- * When a bridge check compares against an intermediate run (such as books-pr2-4)
- * instead of gate.json's active baseline (checkpoint-794), carry the bridge
- * baseline's own cumulative total against gate.json's active baseline so
- * Amendment 13's cumulative 1-point budget is never double-counted or dropped.
- */
-function bridgeBaselineCarried(
-  cfg: GateConfig,
+function computeIntermediateCarry(
+  activeDir: string,
+  activeAllDir: string,
   baseDir: string,
   baseAllDir: string,
+  baseSegments: GateConfig['segments'],
+  cfg: GateConfig,
   repo: string,
-): Record<string, Record<string, { rightSkill: number; shownWhenNone: number }>> | null {
-  const activeDir = resolve(repo, cfg.baseline.default);
-  const activeAllDir = resolve(repo, cfg.baseline.all_sets);
-  if (resolve(baseDir) === activeDir && resolve(baseAllDir) === activeAllDir) return null;
-  if (!existsSync(join(activeDir, 'results.json')) || !existsSync(join(activeAllDir, 'results.json'))) return null;
-  const activeRes = readJson(join(activeDir, 'results.json'));
-  const bridgeRes = readJson(join(baseDir, 'results.json'));
-  if (!sameEngine(activeRes.receipt, bridgeRes.receipt)) return null;
+): CarryTable {
   const activeLabels = previousLabels(activeDir, repo);
   const bridgeLabels = previousLabels(baseDir, repo);
-  const out: Record<string, Record<string, { rightSkill: number; shownWhenNone: number }>> = { default: {}, 'all-sets': {} };
+  const out: CarryTable = { default: {}, 'all-sets': {} };
   for (const setup of SETUPS) {
     const f = (dir: string, suffix = '') => join(dir, 'rows-' + setup + suffix + '.jsonl');
     const activeSide = { rows: readRows(f(activeDir)), withSets: readRows(f(activeAllDir, '-with-sets')), labels: activeLabels };
     const bridgeSide = { rows: readRows(f(baseDir)), withSets: readRows(f(baseAllDir, '-with-sets')), labels: bridgeLabels };
     for (const install of INSTALLS) {
       const segCarried = {
-        rightSkill: carriedPoints(cfg.segments, install, setup, 'right_skill'),
-        shownWhenNone: carriedPoints(cfg.segments, install, setup, 'shown_when_none'),
+        rightSkill: carriedPoints(baseSegments, install, setup, 'right_skill'),
+        shownWhenNone: carriedPoints(baseSegments, install, setup, 'shown_when_none'),
       };
       const o = { carried: segCarried, limit: cfg.limit_points, renames: cfg.renames };
       const g = install === 'default'
@@ -164,6 +172,79 @@ function bridgeBaselineCarried(
     }
   }
   return out;
+}
+
+/**
+ * Resolve how a bridge baseline is recorded in gate.json and reconstruct its
+ * exact cumulative carry without ever falling back silently to another epoch's segments:
+ * - active baseline: uses cfg.segments directly
+ * - archived_epochs[] entry on same engine as active: computes cumulative active -> bridge carry from ep.segments
+ * - archived_epochs[] entry on a closed (different) engine: uses that archived epoch's own ep.segments
+ * - missing active baseline or unrecorded cross-engine bridge: flags GATE_BRIDGE_CARRY (information only)
+ */
+function resolveBridgeCarry(
+  cfg: GateConfig,
+  baseDir: string,
+  baseAllDir: string,
+  bridgeRes: any,
+  repo: string,
+  includeSegments: boolean,
+): { recorded: boolean; segments: GateConfig['segments']; carryTable: CarryTable | null; carryNote: string | null } {
+  const a = resolve(baseDir), b = resolve(baseAllDir);
+  const activeDir = resolve(repo, cfg.baseline.default);
+  const activeAllDir = resolve(repo, cfg.baseline.all_sets);
+
+  if (a === activeDir && b === activeAllDir) {
+    return { recorded: true, segments: includeSegments ? cfg.segments : [], carryTable: null, carryNote: null };
+  }
+
+  const archived = (cfg.archived_epochs ?? []).find(
+    e => resolve(repo, e.baseline.default) === a && resolve(repo, e.baseline.all_sets) === b,
+  );
+  const hasActive = existsSync(join(activeDir, 'results.json')) && existsSync(join(activeAllDir, 'results.json'));
+
+  if (!includeSegments) {
+    return { recorded: Boolean(archived), segments: [], carryTable: null, carryNote: null };
+  }
+
+  if (archived) {
+    if (!hasActive) {
+      return {
+        recorded: true,
+        segments: archived.segments,
+        carryTable: null,
+        carryNote: 'GATE_BRIDGE_CARRY: active baseline ' + cfg.baseline.default + ' is missing on disk, so cumulative bridge carry for archived epoch ' + archived.epoch + ' could not be verified against the active epoch; this verdict is information only',
+      };
+    }
+    const activeRes = readJson(join(activeDir, 'results.json'));
+    if (sameEngine(activeRes.receipt, bridgeRes.receipt)) {
+      return {
+        recorded: true,
+        segments: archived.segments,
+        carryTable: computeIntermediateCarry(activeDir, activeAllDir, baseDir, baseAllDir, archived.segments, cfg, repo),
+        carryNote: null,
+      };
+    }
+    return { recorded: true, segments: archived.segments, carryTable: null, carryNote: null };
+  }
+
+  if (hasActive) {
+    const activeRes = readJson(join(activeDir, 'results.json'));
+    if (sameEngine(activeRes.receipt, bridgeRes.receipt)) {
+      return {
+        recorded: false,
+        segments: cfg.segments,
+        carryTable: computeIntermediateCarry(activeDir, activeAllDir, baseDir, baseAllDir, cfg.segments, cfg, repo),
+        carryNote: null,
+      };
+    }
+  }
+  return {
+    recorded: false,
+    segments: [],
+    carryTable: null,
+    carryNote: 'GATE_BRIDGE_CARRY: cumulative carry cannot be reconstructed for unrecorded bridge baseline ' + baseDir + ' against active baseline ' + cfg.baseline.default + '; this verdict is information only',
+  };
 }
 
 function evaluateGate(
@@ -188,14 +269,23 @@ function evaluateGate(
   if (bad.length) throw new Error('the baseline in ' + configFile + ' is not qualified: ' + bad.join('; '));
 
   const candRes = readJson(join(candidate, 'results.json'));
-  const notes: string[] = candidateProblems(candRes, 'the candidate', tree, { allowFirst: opts.allowBridge }).map(p => p + ', so this verdict is information only');
-  const recordedInConfig = !opts.allowBridge || isBridgeBaselineRecorded(cfg, baseDir, baseAllDir, repo);
+  const isCrossEngine = !sameEngine(candRes.receipt, baseRes.receipt);
+  const allowFirst = opts.allowBridge && isCrossEngine;
+  const notes: string[] = candidateProblems(candRes, 'the candidate', tree, { allowFirst }).map(p => p + ', so this verdict is information only');
+  if (opts.allowBridge && !isCrossEngine) {
+    notes.push('GATE_BRIDGE_SAME_ENGINE: bridge mode requires a cross-engine or new-build transition, but candidate and bridge baseline ran on ' + engineLabel(candRes.receipt) + '; run the regular gate instead, so this verdict is information only');
+  }
+  const bridgeResolution = opts.allowBridge
+    ? resolveBridgeCarry(cfg, baseDir, baseAllDir, baseRes, repo, opts.includeSegments !== false)
+    : { recorded: true, segments: opts.includeSegments === false ? [] : cfg.segments, carryTable: null, carryNote: null };
+  const recordedInConfig = bridgeResolution.recorded;
   if (opts.allowBridge && !recordedInConfig) {
     notes.push('GATE_BRIDGE_UNRECORDED: bridge baselines ' + baseDefaultLabel + ' and ' + baseAllLabel + ' are not named in ' + configFile + ' (neither baseline nor archived_epochs), so this cross-engine bridge check is information only until a dated amendment records them');
   }
+  if (bridgeResolution.carryNote) notes.push(bridgeResolution.carryNote);
   const setsRes = setsDir ? readJson(join(setsDir, 'results.json')) : undefined;
   if (setsDir) {
-    for (const p of candidateProblems(setsRes, 'the --sets-dir run', tree, { allowFirst: opts.allowBridge })) notes.push(p + ', so this verdict is information only');
+    for (const p of candidateProblems(setsRes, 'the --sets-dir run', tree, { allowFirst })) notes.push(p + ', so this verdict is information only');
     if (!setsRes.with_sets?.setups) notes.push('the --sets-dir run has no table with every optional set');
     if (setsRes.receipt?.prereg?.head !== candRes.receipt?.prereg?.head || !sameEngine(setsRes.receipt, candRes.receipt)) {
       notes.push('the --sets-dir run comes from another commit or engine build than the candidate, so it cannot stand in for the candidate\'s catalog with every set');
@@ -208,14 +298,14 @@ function evaluateGate(
     const missing = optional.filter(s => !installed.includes(s));
     if (missing.length) notes.push('GATE_SETS_PARTIAL: the table with every optional set left out ' + missing.join(', ') + ', so it cannot stand for the install with every set and this verdict is information only');
   }
-  if (!opts.allowBridge && !sameEngine(candRes.receipt, baseRes.receipt)) {
+  if (!opts.allowBridge && isCrossEngine) {
     notes.push('the candidate ran on ' + engineLabel(candRes.receipt) + ' and the baseline on ' + engineLabel(baseRes.receipt) + ': a new build is a reset, so record it in bench/gate.json first (Amendment 13, item 2)');
   }
   const baseLabels = previousLabels(baseDir, repo), candLabels = previousLabels(candidate, repo);
   const report: Record<string, Record<string, SetupGate>> = { default: {}, 'all-sets': {} };
   const limit = opts.limit ?? cfg.limit_points;
-  const segments = opts.includeSegments === false ? [] : cfg.segments;
-  const bridgeUsed = opts.allowBridge && opts.includeSegments !== false ? bridgeBaselineCarried(cfg, baseDir, baseAllDir, repo) : null;
+  const segments = bridgeResolution.segments;
+  const bridgeUsed = bridgeResolution.carryTable;
   let pass = notes.length === 0;
   for (const setup of SETUPS) {
     const f = (dir: string, suffix = '') => join(dir, 'rows-' + setup + suffix + '.jsonl');

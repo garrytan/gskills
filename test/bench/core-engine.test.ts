@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
   computeCoreEngineSha256,
+  coreChildEnv,
   coreColdEngine,
   coreEngine,
   formatEngineDiagnostic,
@@ -89,7 +91,7 @@ function coreRunCopy(baseName: string, head: string, engineSha: string, edit?: (
   res.receipt.gbrain_version = null;
   res.receipt.gbrain_cli_version = null;
   res.receipt.engine = 'core';
-  res.receipt.gbrain_skills = { path: '../gbrain/skills', commit: '54bee78af91a'.padEnd(40, '0'), clean: true };
+  res.receipt.gbrain_skills = { path: '../gbrain/skills', rel: 'skills', commit: '54bee78af91a'.padEnd(40, '0'), tree: '99ccdd001122'.padEnd(40, '0'), clean: true };
   for (const s of res.setups ?? []) s.parity = { checked: 40, mismatches: [], errors: 0 };
   for (const s of res.with_sets?.setups ?? []) s.parity = { checked: 40, mismatches: [], errors: 0 };
   edit?.(res);
@@ -137,7 +139,9 @@ describe('engine selection and counted guard validation', () => {
     gitIn(gbRepo, 'add', '-A');
     gitIn(gbRepo, 'commit', '-q', '-m', 'pin');
     const gbHead = gitIn(gbRepo, 'rev-parse', 'HEAD').stdout.trim();
-    expect(checkGbrainSkillsCheckout(join(gbRepo, 'skills'))).toEqual({ path: join(gbRepo, 'skills'), commit: gbHead, clean: true });
+    const gbInfo = checkGbrainSkillsCheckout(join(gbRepo, 'skills'));
+    expect(gbInfo).toMatchObject({ path: join(gbRepo, 'skills'), rel: 'skills', commit: gbHead, clean: true });
+    expect(gbInfo.tree).toMatch(/^[0-9a-f]{40}$/);
     writeFileSync(join(gbRepo, 'skills', 'kept', 'SKILL.md'), '---\nname: kept\n---\nedited\n');
     expect(checkGbrainSkillsCheckout(join(gbRepo, 'skills'))).toMatchObject({ commit: gbHead, clean: false });
 
@@ -211,14 +215,15 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     const legacyGbrain = { gbrain_version: '0.60.794.0', engine: 'lib' };
     const newGbrain = { engine_kind: 'gbrain', engine_version: 'gbrain@0.60.794.0', engine_sha256: null, gbrain_version: '0.60.794.0', engine: 'lib' };
 
-    const coreWithGb = { ...coreR, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), clean: true } };
-    expect(engineIdentity(coreWithGb)).toEqual({ kind: 'core', version: '@gskills/core@1.0.0+r3', gbrainVersion: null, sha256: 'a'.repeat(64), gbrainSkillsCommit: '1'.repeat(40) });
+    const coreWithGb = { ...coreR, gbrain_skills: { path: '../gbrain/skills', rel: 'skills', commit: '1'.repeat(40), tree: '3'.repeat(40), clean: true } };
+    expect(engineIdentity(coreWithGb)).toEqual({ kind: 'core', version: '@gskills/core@1.0.0+r3', gbrainVersion: null, sha256: 'a'.repeat(64), gbrainSkillsCommit: '1'.repeat(40), gbrainSkillsTree: '3'.repeat(40) });
     expect(engineLabel(coreWithGb)).toBe('@gskills/core@1.0.0+r3 (aaaaaaaaaaaa)');
     expect(engineLabel(legacyGbrain)).toBe('GBrain 0.60.794.0');
     expect(sameEngine(legacyGbrain, newGbrain)).toBe(true);
     expect(sameEngine(coreWithGb, legacyGbrain)).toBe(false);
     expect(sameEngine(coreWithGb, { ...coreWithGb, engine_sha256: 'b'.repeat(64) })).toBe(false);
-    expect(sameEngine(coreWithGb, { ...coreWithGb, gbrain_skills: { path: '../gbrain/skills', commit: '2'.repeat(40), clean: true } })).toBe(false);
+    expect(sameEngine(coreWithGb, { ...coreWithGb, gbrain_skills: { path: '../gbrain/skills', rel: 'skills', commit: '2'.repeat(40), tree: '3'.repeat(40), clean: true } })).toBe(false);
+    expect(sameEngine(coreWithGb, { ...coreWithGb, gbrain_skills: { path: '../gbrain', rel: '.', commit: '1'.repeat(40), tree: '4'.repeat(40), clean: true } })).toBe(false);
 
     const md = renderSummary(coreR, []);
     expect(md).toContain('@gskills/core@1.0.0+r3 (aaaaaaaaaaaa), top_k 5, top_gate 0.6, engine core.');
@@ -237,9 +242,15 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     expect(unqualified({ ...valid, receipt: { ...valid.receipt, engine_sha256: null } }, 'x').join(' ')).toMatch(/engine_sha256/);
     // Missing engine_version fails
     expect(unqualified({ ...valid, receipt: { ...valid.receipt, engine_version: '' } }, 'x').join(' ')).toMatch(/engine_version/);
-    // Missing or dirty gbrain_skills commit fails
-    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: null, clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
-    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
+    // Missing or dirty gbrain_skills commit or subtree OID fails
+    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: null, tree: null, clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
+    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), tree: '3'.repeat(40), clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
+    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), tree: null, clean: true } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
+    // Empty with_sets.setups or missing parity.mismatches fails
+    expect(unqualified({ ...valid, with_sets: { sets: ['books'], setups: [] } }, 'x').join(' ')).toMatch(/did not measure claude-code in with_sets/);
+    const noMismatches = structuredClone(valid);
+    delete noMismatches.setups[0].parity.mismatches;
+    expect(unqualified(noMismatches, 'x').join(' ')).toMatch(/missing parity.mismatches/);
     // Missing/zero/<40 parity or non-zero/missing parity.errors fails
     for (const badParity of [null, undefined, { checked: 0, mismatches: [], errors: 0 }, { checked: 39, mismatches: [], errors: 0 }, { checked: 40, mismatches: ['r1'], errors: 0 }, { checked: 40, mismatches: [], errors: 1 }, { checked: 40, mismatches: [] }]) {
       const broken = structuredClone(valid);
@@ -809,6 +820,224 @@ process.exit(1);
     expect(existsSync(join(out, 'rows-codex.jsonl'))).toBe(true);
     expect(existsSync(join(out, 'rows-codex-with-sets.jsonl'))).toBe(true);
   }, 120_000);
+
+  test('scrubDiagnostic redacts JSON-quoted credentials and credentialed URLs, and coreChildEnv strips expanded secret keys', () => {
+    const sentinel = 'TopSecretValue_987654321';
+    const jsonErr = JSON.stringify({ password: sentinel, nested: { api_key: sentinel, credentials: sentinel } });
+    const scrubbedJson = scrubDiagnostic(jsonErr);
+    expect(scrubbedJson).not.toContain(sentinel);
+    expect(scrubbedJson).toContain('[REDACTED]');
+
+    const scheme = 'postgres' + '://';
+    const urlErr = 'connect failed ' + scheme + 'admin:' + sentinel + '@db.example.test:5432/app';
+    const scrubbedUrl = scrubDiagnostic(urlErr);
+    expect(scrubbedUrl).not.toContain(sentinel);
+    expect(scrubbedUrl).toContain(scheme + '[REDACTED]@db.example.test:5432/app');
+
+    const prev = { AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY, DATABASE_URL: process.env.DATABASE_URL, APP_CREDENTIALS: process.env.APP_CREDENTIALS };
+    try {
+      process.env.AWS_SECRET_ACCESS_KEY = sentinel;
+      process.env.DATABASE_URL = scheme + ['user', 'pass'].join(':') + '@h/db';
+      process.env.APP_CREDENTIALS = sentinel;
+      const env = coreChildEnv('/tmp/gb-home');
+      expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+      expect(env.DATABASE_URL).toBeUndefined();
+      expect(env.APP_CREDENTIALS).toBeUndefined();
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
+  test('compareParityRow fails when block_tokens differs between warm and cold outputs', () => {
+    const m = {
+      gbrainHome: '/tmp/h',
+      catalogs: [],
+      catalogOrigin: { 'claude-code-plugins': 'gskills' },
+      present: { gbrain: [], gskills: ['qr-code'], gstack: [], project: [], distractor: [] },
+      duplicates: [],
+      nativeListing: [],
+    } as any;
+    const row = { id: 'tok-1', intent: 'make a qr code', expected_skill: 'qr-code', source: 'task-list' as const, half: 'heldout' as const };
+    const warm = { block: 'skills: qr-code', block_tokens: 1, suggestions: [{ id: 'gsk/qr-code', name: 'qr-code', catalog: 'claude-code-plugins', score: 0.9, reason: 'trigger' }], no_skill: false, block_reason: 'matched', budget_exhausted: false, catalog_hash: 'h', gbrain_version: null } as any;
+    const cold = { ...warm, block_tokens: 999 };
+    const cmp = compareParityRow(m, row, warm, cold);
+    expect(cmp.ok).toBe(false);
+    expect(cmp.reasons.join(' ')).toMatch(/block_tokens differs/);
+  });
+
+  test('checkGbrainSkillsCheckout distinguishes repo root from skills/ subdirectory via subtree OID', () => {
+    const repo = tmp('gb-subtree-');
+    mkdirSync(join(repo, 'skills', 'alpha'), { recursive: true });
+    writeFileSync(join(repo, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\ndescription: a\n---\n');
+    writeFileSync(join(repo, 'README.md'), '# root\n');
+    gitIn(repo, 'init', '-q');
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'init');
+
+    const rootInfo = checkGbrainSkillsCheckout(repo);
+    const subInfo = checkGbrainSkillsCheckout(join(repo, 'skills'));
+    expect(rootInfo.clean).toBe(true);
+    expect(subInfo.clean).toBe(true);
+    expect(rootInfo.commit).toBe(subInfo.commit);
+    expect(rootInfo.rel).toBe('.');
+    expect(subInfo.rel).toBe('skills');
+    expect(rootInfo.tree).not.toBe(subInfo.tree);
+  });
+
+  test('computeCoreEngineSha256 skips git-ignored files like .DS_Store while hashing non-ignored additions', () => {
+    const t = makeCoreFixtureRepo();
+    writeFileSync(join(t.dir, '.gitignore'), '.DS_Store\n');
+    gitIn(t.dir, 'add', '.gitignore');
+    gitIn(t.dir, 'commit', '-q', '-m', 'add gitignore');
+    const before = computeCoreEngineSha256(t.dir);
+    writeFileSync(join(t.dir, 'packages', 'core', 'src', '.DS_Store'), 'junk');
+    expect(computeCoreEngineSha256(t.dir)).toBe(before);
+    writeFileSync(join(t.dir, 'packages', 'core', 'src', 'new-file.ts'), 'export const x = 1;\n');
+    expect(computeCoreEngineSha256(t.dir)).not.toBe(before);
+  });
+
+  test('bridgeGate refuses same-engine candidates and uses archived_epochs[].segments when active baseline is a different engine', () => {
+    const t = makeCoreFixtureRepo();
+    const baseDefault = join(ROOT, 'bench', 'results', 'books-pr2-4');
+    const baseAll = join(ROOT, 'bench', 'results', 'books-pr2-4-all-sets');
+    const activeCore = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha);
+    const bridgeCand = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
+
+    // Same-engine candidate against activeCore must be refused with GATE_BRIDGE_SAME_ENGINE + GATE_RUN_FIRST
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    const sameCfgFile = join(tmp('bridge-same-'), 'gate.json');
+    const activeRel = relative(ROOT, activeCore);
+    // Keep same-engine check using checkpoint-794 (gbrain) candidate vs checkpoint-794 (gbrain) baseline
+    const gbFirst = join(tmp('gb-first-'), 'run');
+    cpSync(join(ROOT, 'bench', 'results', 'books-pr2-4-all-sets'), gbFirst, { recursive: true });
+    const gbRes = JSON.parse(readFileSync(join(gbFirst, 'results.json'), 'utf8'));
+    gbRes.receipt.first = true;
+    gbRes.receipt.prereg.head = t.head;
+    gbRes.receipt.sets.sha256 = createHash('sha256').update(readFileSync(join(t.dir, 'sets.json'))).digest('hex');
+    gbRes.receipt.gskills = ['skills'];
+    gbRes.receipt.sets.path = 'sets.json';
+    gbRes.receipt.keep.path = 'coverage/gbrain-skills.json';
+    writeFileSync(join(gbFirst, 'results.json'), JSON.stringify(gbRes, null, 2));
+    const sameRes = bridgeGate(gbFirst, undefined, join(ROOT, 'bench', 'results', 'checkpoint-794'), join(ROOT, 'bench', 'results', 'checkpoint-794-all-sets'), CONFIG, ROOT, t.dir);
+    expect(sameRes.pass).toBe(false);
+    expect(sameRes.notes.join(' ')).toMatch(/GATE_BRIDGE_SAME_ENGINE/);
+    expect(sameRes.notes.join(' ')).toMatch(/GATE_RUN_FIRST/);
+
+    // Archived epoch on a DIFFERENT engine from active baseline (v4 reset with empty cfg.segments) MUST use archived epoch's own segments (+0.84)
+    const archivedCarryCfg = {
+      ...cfg,
+      baseline: { default: activeRel, all_sets: activeRel, amendment: 'v4 reset' },
+      segments: [],
+      archived_epochs: [{
+        epoch: 'gbrain-0.60.794.0-books',
+        amendment: 'archive gbrain',
+        reason: 'v4 engine reset',
+        baseline: { default: 'bench/results/books-pr2-4', all_sets: 'bench/results/books-pr2-4-all-sets', amendment: 'books' },
+        segments: [{
+          amendment: 'carried from books-pr2-4',
+          reason: 'closed gbrain 0.60.794.0 epoch at books-pr2-4',
+          carry: {
+            default: {
+              'claude-code': { right_skill: { away_rows: 0, rows: 633 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              'claude-code+gstack': { right_skill: { away_rows: 0, rows: 633 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              codex: { right_skill: { away_rows: 0, rows: 633 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              'codex+gstack': { right_skill: { away_rows: 0, rows: 633 }, shown_when_none: { away_rows: 0, rows: 456 } },
+            },
+            'all-sets': {
+              'claude-code': { right_skill: { away_rows: 9, rows: 1072 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              'claude-code+gstack': { right_skill: { away_rows: 0, rows: 1072 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              codex: { right_skill: { away_rows: 0, rows: 1072 }, shown_when_none: { away_rows: 0, rows: 456 } },
+              'codex+gstack': { right_skill: { away_rows: 0, rows: 1072 }, shown_when_none: { away_rows: 0, rows: 456 } },
+            },
+          },
+        }],
+      }],
+    };
+    writeFileSync(sameCfgFile, JSON.stringify(archivedCarryCfg));
+    const regressed = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
+    const f = join(regressed, 'rows-claude-code-with-sets.jsonl');
+    const rows = readFileSync(f, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    let flipped = 0;
+    for (const row of rows) {
+      if (row.half === 'heldout' && row.kind === 'skill' && row.hit && flipped < 2) {
+        row.hit = false;
+        flipped++;
+      }
+    }
+    writeFileSync(f, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const archivedFail = bridgeGate(regressed, undefined, baseDefault, baseAll, sameCfgFile, ROOT, t.dir);
+    expect(archivedFail.notes).toEqual([]);
+    expect(archivedFail.pass).toBe(false);
+    expect(archivedFail.report['all-sets']!['claude-code']!.rightSkill.carried).toBeCloseTo(0.84, 2);
+    expect(archivedFail.report['all-sets']!['claude-code']!.rightSkill.total).toBeGreaterThan(1);
+    expect(bridgeCand).toBeTruthy();
+  });
+
+  test('output cleanup preserves unrelated rows-*.jsonl inputs inside --out and refuses collisions with generated filenames', () => {
+    const work = tmp('out-collision-');
+    const out = join(work, 'out');
+    mkdirSync(out, { recursive: true });
+    const gbSkills = join(work, 'gb');
+    mkdirSync(join(gbSkills, 'kept-a'), { recursive: true });
+    writeFileSync(join(gbSkills, 'kept-a', 'SKILL.md'), '---\nname: kept-a\ndescription: kept skill\n---\n');
+    const keepFile = join(work, 'keep.json');
+    writeFileSync(keepFile, JSON.stringify({ skills: { 'kept-a': { disposition: 'keep' } } }));
+
+    // Custom input file named rows-intents.jsonl inside --out MUST NOT be deleted
+    const inputInOut = join(out, 'rows-intents.jsonl');
+    writeFileSync(inputInOut, JSON.stringify({ id: 'i1', intent: 'hi there', expected_skill: null, source: 'task-list', half: 'heldout' }) + '\n');
+    const okRun = spawnSync('bun', [
+      RUN, '--engine', 'core', '--gbrain-skills', gbSkills, '--keep', keepFile,
+      '--gskills', join(ROOT, 'skills'), '--rows', inputInOut, '--setups', 'codex', '--out', out,
+    ], { encoding: 'utf8' });
+    expect([0, 3], okRun.stderr).toContain(okRun.status);
+    expect(existsSync(inputInOut)).toBe(true);
+
+    // Input file colliding with a generated filename (rows-codex.jsonl) MUST be refused without deleting it
+    const colliding = join(out, 'rows-codex.jsonl');
+    writeFileSync(colliding, JSON.stringify({ id: 'i2', intent: 'hello', expected_skill: null, source: 'task-list', half: 'heldout' }) + '\n');
+    const badRun = spawnSync('bun', [
+      RUN, '--engine', 'core', '--gbrain-skills', gbSkills, '--keep', keepFile,
+      '--rows', colliding, '--setups', 'codex', '--out', out,
+    ], { encoding: 'utf8' });
+    expect(badRun.status).toBe(1);
+    expect(badRun.stderr).toContain('BENCH_USAGE_ERROR');
+    expect(badRun.stderr).toContain('collides with generated output');
+    expect(existsSync(colliding)).toBe(true);
+  }, 60_000);
+
+  test('warm coreEngine and cold coreColdEngine fail with BENCH_SESSION_COMMIT_FAILED when session commit returns false', async () => {
+    const work = tmp('commit-fail-');
+    const skillDir = join(work, 'skills');
+    cpSync(join(ROOT, 'skills', 'qr-code'), join(skillDir, 'qr-code'), { recursive: true });
+    const gbrainHome = join(work, 'home');
+    mkdirSync(join(gbrainHome, '.gbrain'), { recursive: true });
+    const warm = await coreEngine(ROOT);
+    const cold = await coreColdEngine(ROOT);
+    try {
+      await warm.build(gbrainHome, ['--catalog', 'cat', '--dir', skillDir, '--harness', 'claude-code']);
+      // Hold an active lock on the session state file so @gskills/core commit() returns false
+      const sessDir = join(gbrainHome, '.gbrain', 'skill-index', 'sessions');
+      mkdirSync(sessDir, { recursive: true });
+      const sessKey = createHash('sha256').update(JSON.stringify(['gbrain-skill-resolver-session', 1, 'on', 'claude-code', 'sess-commit-fail'])).digest('hex');
+      writeFileSync(join(sessDir, `${sessKey}.json.lock`), JSON.stringify({ pid: process.pid, purpose: 'test-hold', expiresAt: Date.now() + 60_000 }));
+      const turn = {
+        message: 'generate a high-contrast QR code PNG for this checkout URL',
+        harness: 'claude-code',
+        session_id: 'sess-commit-fail',
+        top_k: 5,
+        top_gate: 0.6,
+      };
+      await expect(warm.resolve(gbrainHome, ['cat'], turn)).rejects.toThrow(/BENCH_SESSION_COMMIT_FAILED/);
+      await expect(cold.resolve(gbrainHome, ['cat'], turn)).rejects.toThrow(/BENCH_SESSION_COMMIT_FAILED/);
+    } finally {
+      await warm.close();
+      await cold.close();
+    }
+  }, 60_000);
 
   test('bench/README.md documents runnable --engine core, --counted, v3 guard, --bridge-base, and --explain-target without stale flags', () => {
     const readme = readFileSync(join(ROOT, 'bench', 'README.md'), 'utf8');

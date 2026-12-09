@@ -17,6 +17,7 @@ export interface EngineIdentity {
   gbrainVersion: string | null;
   sha256: string | null;
   gbrainSkillsCommit: string | null;
+  gbrainSkillsTree: string | null;
 }
 
 /** Normalized engine identity across legacy GBrain receipts, new GBrain receipts, and @gskills/core receipts. */
@@ -29,13 +30,14 @@ export function engineIdentity(receipt: any): EngineIdentity {
       : gbrainVersion
         ? `gbrain@${gbrainVersion}`
         : null;
-    return { kind: 'gbrain', version, gbrainVersion, sha256: null, gbrainSkillsCommit: null };
+    return { kind: 'gbrain', version, gbrainVersion, sha256: null, gbrainSkillsCommit: null, gbrainSkillsTree: null };
   }
   if (rawKind === 'core') {
     const version = typeof receipt?.engine_version === 'string' && receipt.engine_version.length > 0 ? receipt.engine_version : null;
     const sha256 = typeof receipt?.engine_sha256 === 'string' && receipt.engine_sha256.length > 0 ? receipt.engine_sha256 : null;
     const gbrainSkillsCommit = typeof receipt?.gbrain_skills?.commit === 'string' && receipt.gbrain_skills.commit.length > 0 ? receipt.gbrain_skills.commit : null;
-    return { kind: 'core', version, gbrainVersion: null, sha256, gbrainSkillsCommit };
+    const gbrainSkillsTree = typeof receipt?.gbrain_skills?.tree === 'string' && receipt.gbrain_skills.tree.length > 0 ? receipt.gbrain_skills.tree : null;
+    return { kind: 'core', version, gbrainVersion: null, sha256, gbrainSkillsCommit, gbrainSkillsTree };
   }
   return {
     kind: 'unknown',
@@ -43,6 +45,7 @@ export function engineIdentity(receipt: any): EngineIdentity {
     gbrainVersion: null,
     sha256: null,
     gbrainSkillsCommit: null,
+    gbrainSkillsTree: null,
   };
 }
 
@@ -54,7 +57,7 @@ export function engineLabel(receipt: any): string {
   return 'engine ' + String(receipt?.engine_kind ?? 'unknown');
 }
 
-/** True when two receipts were produced by the exact same engine kind, version, and (for core) source/bundle digest and pinned GBrain skills commit. */
+/** True when two receipts were produced by the exact same engine kind, version, and (for core) source/bundle digest and pinned GBrain skills commit + subtree. */
 export function sameEngine(a: any, b: any): boolean {
   const ea = engineIdentity(a);
   const eb = engineIdentity(b);
@@ -63,7 +66,8 @@ export function sameEngine(a: any, b: any): boolean {
     && ea.version !== null
     && ea.version === eb.version
     && ea.sha256 === eb.sha256
-    && ea.gbrainSkillsCommit === eb.gbrainSkillsCommit;
+    && ea.gbrainSkillsCommit === eb.gbrainSkillsCommit
+    && ea.gbrainSkillsTree === eb.gbrainSkillsTree;
 }
 
 /**

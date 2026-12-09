@@ -116,10 +116,10 @@ The run writes `results.json` (every number, the GBrain version, each row file a
 bun bench/gate.ts bench-out
 ```
 
-For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), the clean pinned `gbrain_skills.commit`, `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs without adding active carry. For a cross-engine bridge check against a baseline pair recorded in `gate.json` (using the cumulative budget carried through that baseline from `gate.json`), pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>` (unrecorded pairs are reported as information only):
+For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), the clean pinned `gbrain_skills.commit` and `gbrain_skills.tree`, `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup in every claimed table. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs with their own `segments` without adding active carry. For a cross-engine bridge check against a baseline pair recorded in `gate.json` (`baseline` or `archived_epochs[].baseline`), pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>` (unrecorded pairs run as information only, and same-engine candidates are refused with `GATE_BRIDGE_SAME_ENGINE`):
 
 ```bash
-bun bench/gate.ts bench-out --bridge-base bench/results/books-pr2-4 --bridge-all-sets bench/results/books-pr2-4-all-sets
+bun bench/gate.ts bench-out --bridge-base bench/results/checkpoint-794 --bridge-all-sets bench/results/checkpoint-794-all-sets
 ```
 
 ## Setups

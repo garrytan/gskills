@@ -69,34 +69,55 @@ export function countedRunGuard(o: { counted: boolean; previous?: string; first:
 
 export interface GbrainSkillsCheckout {
   path: string;
+  rel: string | null;
   commit: string | null;
+  tree: string | null;
   clean: boolean;
+  repoRoot?: string;
   reason?: string;
 }
 
-/** Verify whether --gbrain-skills sits inside a clean git checkout with a recorded commit SHA. */
+/** Verify whether --gbrain-skills sits inside a clean git checkout with a recorded commit SHA and subtree OID. */
 export function checkGbrainSkillsCheckout(dir: string): GbrainSkillsCheckout {
   const abs = resolve(dir);
-  if (!existsSync(abs)) return { path: abs, commit: null, clean: false, reason: 'folder does not exist' };
+  if (!existsSync(abs)) return { path: abs, rel: null, commit: null, tree: null, clean: false, reason: 'folder does not exist' };
   const git = (cwd: string, args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
   const topRes = git(abs, ['rev-parse', '--show-toplevel']);
   const headRes = git(abs, ['rev-parse', 'HEAD']);
   const top = topRes.stdout.trim();
   const commit = headRes.stdout.trim();
   if (topRes.status !== 0 || headRes.status !== 0 || !top || !/^[0-9a-f]{40}$/.test(commit)) {
-    return { path: abs, commit: null, clean: false, reason: 'not inside a git checkout with a recorded commit' };
+    return { path: abs, rel: null, commit: null, tree: null, clean: false, reason: 'not inside a git checkout with a recorded commit' };
   }
-  const rel = relative(realpathSync(top), realpathSync(abs)) || '.';
+  const relRaw = relative(realpathSync(top), realpathSync(abs));
+  const rel = relRaw ? relRaw.split(sep).join('/') : '.';
+  const treeSpec = rel === '.' ? 'HEAD^{tree}' : `HEAD:${rel}`;
+  const treeRes = git(top, ['rev-parse', treeSpec]);
+  const tree = treeRes.stdout.trim();
+  if (treeRes.status !== 0 || !/^[0-9a-f]{40}$/.test(tree)) {
+    return { path: abs, rel, commit, tree: null, clean: false, repoRoot: top, reason: `subtree ${rel} is not committed at HEAD` };
+  }
   const diff = git(top, ['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', rel]);
   const extra = git(top, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
   if (diff.status !== 0 || extra.status !== 0) {
-    return { path: abs, commit, clean: false, reason: 'unable to inspect git cleanliness' };
+    return { path: abs, rel, commit, tree, clean: false, repoRoot: top, reason: 'unable to inspect git cleanliness' };
   }
   const dirty = [...diff.stdout.split('\0'), ...extra.stdout.split('\0')].filter(Boolean);
   if (dirty.length) {
-    return { path: abs, commit, clean: false, reason: `has uncommitted changes (${dirty.slice(0, 3).join(', ')})` };
+    return { path: abs, rel, commit, tree, clean: false, repoRoot: top, reason: `has uncommitted changes (${dirty.slice(0, 3).join(', ')})` };
   }
-  return { path: abs, commit, clean: true };
+  return { path: abs, rel, commit, tree, clean: true, repoRoot: top };
+}
+
+/** Exact filenames generated inside --out so cleanup never touches unrelated user files (such as input datasets). */
+export function generatedOutputFiles(setups: SetupId[]): Set<string> {
+  const names = new Set<string>(['results.json', 'summary.md']);
+  for (const s of [...ALL_SETUPS, ...setups]) {
+    const n = setupName(s);
+    names.add(`rows-${n}.jsonl`);
+    names.add(`rows-${n}-with-sets.jsonl`);
+  }
+  return names;
 }
 
 /** Setups whose rows file the previous run's folder lacks; a counted run refuses to start without them, since its gate is the paired comparison. */
@@ -231,11 +252,10 @@ export function preregReceipt(counted: boolean, repo = REPO, opts?: { engineKind
   if (counted && opts?.engineKind === 'core') {
     const coreDiff = git(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', 'packages/core', 'lib/core']);
     const coreUntracked = git(['ls-files', '--others', '--exclude-standard', '-z', '--', 'packages/core', 'lib/core']);
-    const engineExtra = git(['ls-files', '--others', '-z', '--', ...CORE_ENGINE_DIRS]);
-    if (coreDiff.status !== 0 || coreUntracked.status !== 0 || engineExtra.status !== 0) {
+    if (coreDiff.status !== 0 || coreUntracked.status !== 0) {
       throw new Error('a counted --engine core run could not verify git cleanliness of packages/core/ and lib/core/');
     }
-    const dirtyCore = [...new Set([...coreDiff.stdout.split('\0'), ...coreUntracked.stdout.split('\0'), ...engineExtra.stdout.split('\0')].filter(Boolean))];
+    const dirtyCore = [...new Set([...coreDiff.stdout.split('\0'), ...coreUntracked.stdout.split('\0')].filter(Boolean))];
     if (dirtyCore.length) {
       throw new Error('a counted --engine core run needs packages/core/ and lib/core/ committed and unchanged; commit them first (' + dirtyCore.slice(0, 5).join(', ') + (dirtyCore.length > 5 ? ' and ' + (dirtyCore.length - 5) + ' more' : '') + ')');
     }
@@ -259,10 +279,31 @@ export function committedFolders(head: string, dirs: string[], into: string, rep
   });
 }
 
-/** What a counted run measures: the in-repo gskills folders and, for a crowded setup, the distractor folder, each extracted from the commit it records (Amendments 14 and 15). */
-export function measuredSpec(spec: CatalogSpec, setups: SetupId[], head: string, into: string, repo = REPO): CatalogSpec {
+/** Extract one pinned subtree from an external git checkout at a recorded commit into a fresh folder. */
+export function committedSubtree(repoRoot: string, commit: string, rel: string, into: string): string {
+  mkdirSync(into, { recursive: true });
+  const args = rel === '.' ? ['archive', '--format=tar', commit] : ['archive', '--format=tar', commit, '--', rel];
+  const archive = spawnSync('git', ['-C', repoRoot, ...args], { maxBuffer: 1 << 30 });
+  if (archive.status !== 0) throw new Error('cannot read ' + rel + ' at ' + commit.slice(0, 12) + ': ' + archive.stderr.toString().trim());
+  const tar = spawnSync('tar', ['-x', '-C', into], { input: archive.stdout });
+  if (tar.status !== 0) throw new Error('cannot extract ' + rel + ': ' + tar.stderr.toString().trim());
+  return rel === '.' ? into : join(into, rel);
+}
+
+/** What a counted run measures: the in-repo gskills folders, for a crowded setup the distractor folder, and (when pinned) the external GBrain skills subtree, each extracted from the commit it records (Amendments 14 and 15). */
+export function measuredSpec(
+  spec: CatalogSpec,
+  setups: SetupId[],
+  head: string,
+  into: string,
+  repo = REPO,
+  gbrainCheckout?: GbrainSkillsCheckout | null,
+): CatalogSpec {
   const crowded = setups.some(s => s.crowded) && spec.distractors;
-  return { ...spec, gskills: committedFolders(head, spec.gskills, into, repo), ...(crowded ? { distractors: committedFolders(head, [spec.distractors!], into, repo)[0] } : {}) };
+  const gbrainSkills = gbrainCheckout?.clean && gbrainCheckout.repoRoot && gbrainCheckout.commit && gbrainCheckout.rel
+    ? committedSubtree(gbrainCheckout.repoRoot, gbrainCheckout.commit, gbrainCheckout.rel, join(into, '_gbrain-skills'))
+    : spec.gbrainSkills;
+  return { ...spec, gbrainSkills, gskills: committedFolders(head, spec.gskills, into, repo), ...(crowded ? { distractors: committedFolders(head, [spec.distractors!], into, repo)[0] } : {}) };
 }
 
 export interface ParityRowComparison {
@@ -292,13 +333,15 @@ export function compareParityRow(m: Materialized, row: Row, warm: TurnOutput, co
   const srWarm = scoreRow(m, row, warm);
   const srCold = scoreRow(m, row, cold);
   if (
-    srWarm.kind !== srCold.kind
+    srWarm.block !== srCold.block
+    || srWarm.kind !== srCold.kind
     || srWarm.hit !== srCold.hit
     || srWarm.rank !== srCold.rank
     || JSON.stringify(srWarm.suggested) !== JSON.stringify(srCold.suggested)
     || srWarm.block_reason !== srCold.block_reason
+    || srWarm.block_tokens !== srCold.block_tokens
   ) {
-    reasons.push('canonical scoreRow differs');
+    reasons.push(srWarm.block_tokens !== srCold.block_tokens ? `block_tokens differs (${srWarm.block_tokens} vs ${srCold.block_tokens})` : 'canonical scoreRow differs');
   }
   return { ok: reasons.length === 0, errored, reasons };
 }
@@ -421,17 +464,30 @@ async function main() {
   if (leftOut.length) console.error(`setups left out: ${leftOut.map(l => `${l.setup} (${l.reason})`).join('; ')}`);
   const out = resolve(values.out!);
   mkdirSync(out, { recursive: true });
+  const outCanon = realpathSync(out);
+  const generated = generatedOutputFiles(setups);
   const prevDir = values.previous && resolve(values.previous);
+  if (prevDir && existsSync(prevDir) && realpathSync(prevDir) === outCanon) {
+    throw new Error('--previous and --out are the same folder; the run would overwrite the run it compares with');
+  }
   if (values.counted && prevDir) {
-    if (prevDir === out) throw new Error('--previous and --out are the same folder; the run would overwrite the run it compares with');
     if (!previousWasCounted(prevDir)) throw new Error(`--previous ${prevDir} is not a finished deterministic counted run (its results.json is missing, not marked counted, or excluded from the gate)`);
     const missing = missingPreviousRows(prevDir, setups);
     if (missing.length) throw new Error(`--previous ${prevDir} has no rows file for ${missing.join(', ')}; a counted run needs the previous run's rows for every setup it measures`);
   }
-  for (const f of readdirSync(out)) if (f === 'results.json' || f === 'summary.md' || /^rows-.*\.jsonl$/.test(f)) rmSync(join(out, f), { force: true });
+  const inputFiles = [...values.rows!, values.keep!, setsFile].filter(f => existsSync(f));
+  for (const f of inputFiles) {
+    const canon = realpathSync(f);
+    for (const gen of generated) {
+      if (canon === join(outCanon, gen)) {
+        throw new Error(`BENCH_USAGE_ERROR: input file ${f} collides with generated output ${gen} in ${out}; pass a fresh --out directory`);
+      }
+    }
+  }
+  for (const f of readdirSync(out)) if (generated.has(f)) rmSync(join(out, f), { force: true });
   const work = mkdtempSync(join(tmpdir(), 'gskills-bench-'));
   const committed = values.counted ? mkdtempSync(join(tmpdir(), 'gskills-bench-')) : null;
-  const measured: CatalogSpec = committed ? measuredSpec(spec, setups, prereg.head!, committed) : spec;
+  const measured: CatalogSpec = committed ? measuredSpec(spec, setups, prereg.head!, committed, REPO, gbrainSkillsInfo) : spec;
   const setsWork = extraSets && mkdtempSync(join(tmpdir(), 'gskills-bench-'));
   let prevLabels: Map<string, string[]> | undefined;
   const measure = async (spec: CatalogSpec, prevDir: string | undefined, root: string, suffix: string) => {
@@ -582,7 +638,7 @@ async function main() {
     gbrain_version: engine.engineKind === 'core' ? null : engine.version(),
     gbrain_cli_version: engine.engineKind === 'core' ? null : cliVersion,
     engine: engine.kind,
-    ...(gbrainSkillsInfo ? { gbrain_skills: gbrainSkillsInfo } : {}),
+    ...(gbrainSkillsInfo ? { gbrain_skills: { path: gbrainSkillsInfo.path, rel: gbrainSkillsInfo.rel, commit: gbrainSkillsInfo.commit, tree: gbrainSkillsInfo.tree, clean: gbrainSkillsInfo.clean } } : {}),
     counted: !!values.counted && !notCounted,
     not_counted_reason: notCounted,
     first: !!values.first,
@@ -639,7 +695,7 @@ export function renderSummary(receipt: Record<string, unknown>, report: Record<s
 if (import.meta.main) {
   main().catch(e => {
     const raw = e instanceof Error ? e.message : String(e);
-    const scrubbed = scrubDiagnostic(raw);
+    const scrubbed = scrubDiagnostic(raw, 2000);
     console.error(`bench: ${scrubbed}`);
     if (!scrubbed.startsWith('BENCH_USAGE_ERROR:')) {
       console.error('Partial output is uncounted; fix the named cause and retry into a fresh --out directory.');

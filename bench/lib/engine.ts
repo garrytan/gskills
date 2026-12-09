@@ -64,15 +64,16 @@ export interface EngineDiagnostic {
   tracePath?: string;
 }
 
-const SECRET_ENV_KEY = /(?:^|_)(?:API_KEY|SECRET|TOKEN|PASSWORD|PAT)$/i;
+const SECRET_ENV_KEY = /(?:^|_)(?:API_KEY|ACCESS_KEY|SECRET|SECRET_KEY|TOKEN|PASSWORD|PASSWD|PAT|CREDENTIALS?|AUTH|PRIVATE_KEY)(?:$|_)|(?:DATABASE|REDIS|MONGO|POSTGRES|MYSQL|AMQP)_URL$/i;
 
 /** Bound and redact diagnostic text so secrets and raw child stderr never leak into logs or receipts. */
 export function scrubDiagnostic(text: string, maxLen = 500): string {
   const cleaned = String(text ?? '')
     .replace(/-{5}BEGIN [A-Z0-9 ]+PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z0-9 ]+PRIVATE KEY-{5}/g, '[REDACTED_KEY]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^:@\s/]+:[^@\s/]+)@/gi, '$1[REDACTED]@')
     .replace(/(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
     .replace(/\b(?:sk[-][A-Za-z0-9_-]{8,}|gh[pousr][_][A-Za-z0-9_]{8,}|github[_]pat[_][A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs][-][A-Za-z0-9-]{8,})\b/g, '[REDACTED]')
-    .replace(/\b([A-Za-z0-9_]*(?:api[_-]?key|secret|token|password|authorization))\s*([:=])\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1$2[REDACTED]')
+    .replace(/(["']?)([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization|credentials?))\1\s*([:=])\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi, '$1$2$1$3[REDACTED]')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -182,9 +183,22 @@ export function computeCoreEngineSha256(repo = REPO): string | null {
     walk(abs, dir);
   }
 
-  files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let included = files;
+  if (files.length && existsSync(join(repo, '.git'))) {
+    const ign = spawnSync('git', ['-C', repo, 'check-ignore', '-z', '--stdin'], {
+      input: files.join('\0') + '\0',
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (ign.status === 0 && ign.stdout) {
+      const ignored = new Set(ign.stdout.split('\0').filter(Boolean));
+      if (ignored.size) included = files.filter((rel) => !ignored.has(rel));
+    }
+  }
+
+  included.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const hash = createHash('sha256');
-  for (const rel of files) {
+  for (const rel of included) {
     const data = readFileSync(join(repo, rel));
     hash.update(Buffer.from(`${rel}\0${data.byteLength}\0`, 'utf8'));
     hash.update(data);
@@ -430,7 +444,10 @@ export async function coreEngine(repo = REPO): Promise<Engine> {
       try {
         const res = await handle!.resolve(input);
         if (input.session_id && !res.output?.error) {
-          await res.commit();
+          const committed = await res.commit();
+          if (committed === false) {
+            throw Object.assign(new Error('core session commit returned false (lock contention or cap)'), { code: 'BENCH_SESSION_COMMIT_FAILED' });
+          }
         }
         return res.output as TurnOutput;
       } catch (err) {
