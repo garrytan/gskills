@@ -743,6 +743,10 @@ export function applyBookIndexSurfacing(
 
   const sessionState = pending && !pending.delta.reset ? loadSession(params.stateRoot, pending.key) : freshState();
   const turnNo = sessionState.turn + 1;
+  const spentFrac = sessionTokenBudget === 0 ? 1 : sessionState.spent / sessionTokenBudget;
+  if (out.block_reason === 'paced' || (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0)) {
+    return { output: out, pending };
+  }
   const remaining = Math.max(0, sessionTokenBudget - sessionState.spent);
   const effectiveCap = Math.min(BLOCK_TOKEN_CAP, remaining);
   if (sessionTokenBudget === 0 || effectiveCap <= 0) return { output: out, pending };
@@ -1054,7 +1058,7 @@ export function applyBookIndexSurfacing(
       : pending?.delta.resuggested ?? [];
     const nextPending = pending
       ? {
-          key: pending.key,
+          ...pending,
           delta: {
             ...pending.delta,
             tokens: pending.delta.tokens + addedTokens,

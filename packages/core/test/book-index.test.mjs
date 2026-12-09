@@ -503,6 +503,31 @@ test('book surfacing respects remaining session token budget across standalone a
   const spliceBlock = decodeLaneOutput('codex', outSplice);
   assert.ok(spliceBlock.includes('- id: "pcb-layout-helper"'), 'existing skill match should stay delivered');
   assert.ok(!spliceBlock.includes('- id: "book-to-skills"'), 'splicing book row must not overflow session_token_budget');
+
+  // Case C (pacing): budget 200, Turn 1 spends ~100 tokens (>= 50% spentFrac) with ~100 remaining that WOULD fit a row;
+  // Turn 2 body-only book match must be paced like resolveSkills
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['codex'], session_token_budget: 180 } },
+  }));
+  const paceSess = 'sess-pace-gate';
+  let p1 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess, prompt: 'Compute junction temperature and heatsink impedance for a MOSFET.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { p1 = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', p1).includes('- id: "thermal-book-skill"'));
+  let p2 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess, prompt: 'Explain joule thomson expansion cooling constraints.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { p2 = line; },
+    exit: () => {},
+  });
+  assert.equal(decodeLaneOutput('codex', p2), '', 'book surfacing must respect 50% session pacing gate on standalone no_match turns');
 });
 
 test('book-only matches enforce cross-turn session deduplication and single 10-turn resuggestion', async (t) => {
