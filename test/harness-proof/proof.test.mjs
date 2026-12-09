@@ -2015,6 +2015,21 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(fs.existsSync(path.join(unrelatedOut, 'traces', 't1.log'))).toBe(true);
     expect(written.receiptPath).toBe(path.join(unrelatedOut, 'receipt.json'));
 
+    // Re-rendering over 0600 proof outputs preserves existing file modes and leaves no temp/backup artifacts
+    const modeHtml = path.join(unrelatedOut, 'proof.html');
+    writeProofOutputs(unrelatedOut, sampleReceipt, { htmlPath: modeHtml, rawTraces: [{ name: 't1.log', content: 'v1\n' }] });
+    fs.chmodSync(path.join(unrelatedOut, 'receipt.json'), 0o600);
+    fs.chmodSync(path.join(unrelatedOut, 'matrix.md'), 0o600);
+    fs.chmodSync(modeHtml, 0o600);
+    fs.chmodSync(path.join(unrelatedOut, 'traces', 't1.log'), 0o600);
+    writeProofOutputs(unrelatedOut, sampleReceipt, { htmlPath: modeHtml, rawTraces: [{ name: 't1.log', content: 'v2\n' }] });
+    expect(fs.statSync(path.join(unrelatedOut, 'receipt.json')).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.join(unrelatedOut, 'matrix.md')).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(modeHtml).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(path.join(unrelatedOut, 'traces', 't1.log')).mode & 0o777).toBe(0o600);
+    expect(fs.readFileSync(path.join(unrelatedOut, 'traces', 't1.log'), 'utf8')).toBe('v2\n');
+    expect(fs.readdirSync(unrelatedOut).filter((n) => n.includes('.tmp-') || n.includes('.bak-'))).toEqual([]);
+
     // 3. formatRunSummary prints Raw diagnostics path when rawDir is kept (--keep-raw)
     const summaryWithRaw = formatRunSummary({
       outDir: '/out',

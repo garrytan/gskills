@@ -1031,5 +1031,29 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(fs.existsSync(freshPaths.grokConfig)).toBe(true);
     expect(gskills(['uninstall', '--yes'], freshEnv).status).toBe(0);
     expect(fs.existsSync(freshPaths.grokConfig)).toBe(false);
+
+    // Grok-only install with pre-existing empty ~/.grok/config.toml creates no created_host_files map ->
+    // full uninstall, selective --harness grok uninstall, and narrowing reinstall must all preserve the pre-existing file!
+    for (const mode of ['full', 'selective', 'narrow']) {
+      const preRoot = testDir('grok-preempty-' + mode);
+      const preSrc = makeStandaloneSource(preRoot, 'skills-v1');
+      const preBin = mode === 'narrow' ? makeClaudeAndGrokShim(preRoot) : makeGrokShim(preRoot);
+      const preEnv = grokEnv(preRoot, preBin);
+      const prePaths = gskillsPaths(preEnv);
+      fs.mkdirSync(path.dirname(prePaths.grokConfig), { recursive: true });
+      fs.writeFileSync(prePaths.grokConfig, '');
+      expect(install(preSrc, ['--harness', 'grok', '--yes'], preEnv).status).toBe(0);
+      expect(readJson(prePaths.state).created_host_files).toBeUndefined();
+      if (mode === 'full') {
+        expect(gskills(['uninstall', '--yes'], preEnv).status).toBe(0);
+      } else if (mode === 'selective') {
+        expect(gskills(['uninstall', '--harness', 'grok', '--yes'], preEnv).status).toBe(0);
+      } else {
+        fs.mkdirSync(prePaths.claude, { recursive: true });
+        expect(install(preSrc, ['--harness', 'claude-code', '--yes'], preEnv).status).toBe(0);
+      }
+      expect(fs.existsSync(prePaths.grokConfig)).toBe(true);
+      expect(fs.readFileSync(prePaths.grokConfig, 'utf8')).not.toContain('gsk');
+    }
   });
 });

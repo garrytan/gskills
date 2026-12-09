@@ -702,6 +702,55 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
     expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
 
+    // 2d. Crash recovery from a pinned stable sync MUST compare recSrc.commit against opts.expectCommit (not probe.commit)
+    // and check receipt.source.manifest_sha256 so matching pins resume without overwriting the rollback journal while mismatched pins fail closed!
+    const v2ManifestSha = readJson(paths.receipt).source.manifest_sha256;
+    expect(v2ManifestSha).toMatch(/^[0-9a-f]{64}$/);
+    const journalBeforeResume = readJson(paths.journal)?.id ?? null;
+    const crashPinMismatchId = 'sync-crash-pin-mismatch-1';
+    const crashPinMismatchDir = path.join(syncPaths(paths, env).workDir, crashPinMismatchId);
+    fs.mkdirSync(crashPinMismatchDir, { recursive: true });
+    fs.writeFileSync(path.join(crashPinMismatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: journalBeforeResume ?? 'j-pin-1', conflicts: [], kept: [] }) + '\n');
+    updateSyncState(paths, env, (s) => {
+      s.config.track_channel_explicit = true;
+      s.in_progress_sync_id = crashPinMismatchId;
+      s.in_progress_commit = v2.commit;
+      return s;
+    });
+    const wrongCommitRetry = gskillsJson(['sync', '--expect-commit', v1.commit], env);
+    expect(wrongCommitRetry.status, wrongCommitRetry.out).not.toBe(0);
+    expect(wrongCommitRetry.err?.code).toBe('GSKILLS_RELEASE_DIGEST_MISMATCH');
+
+    const crashPinMatchId = 'sync-crash-pin-match-1';
+    const crashPinMatchDir = path.join(syncPaths(paths, env).workDir, crashPinMatchId);
+    fs.mkdirSync(crashPinMatchDir, { recursive: true });
+    fs.writeFileSync(path.join(crashPinMatchDir, 'stage1-result.json'), JSON.stringify({ journal_id: journalBeforeResume ?? 'j-pin-2', conflicts: [], kept: [] }) + '\n');
+    updateSyncState(paths, env, (s) => {
+      s.config.track_channel_explicit = true;
+      s.in_progress_sync_id = crashPinMatchId;
+      s.in_progress_commit = v2.commit;
+      return s;
+    });
+    const matchManifestRetry = gskillsJson(['sync', '--expect-commit', v2.commit, '--expect-manifest', v2ManifestSha], env);
+    expect(matchManifestRetry.status, matchManifestRetry.out).toBe(0);
+    expect(matchManifestRetry.body.data.resumed).toBe(true);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
+    expect(readJson(paths.journal)?.id ?? null).toBe(journalBeforeResume);
+
+    // 2e. Direct pinned install fails closed if clearing track_channel_explicit in sync/state.json fails!
+    const syncStateFile = syncPaths(paths, env).stateFile;
+    const savedSyncStateRaw = fs.readFileSync(syncStateFile, 'utf8');
+    const savedReceiptId = readJson(paths.receipt).id;
+    try {
+      fs.writeFileSync(syncStateFile, '{corrupt-sync-state\n');
+      const failedPinInstall = install(runner, ['--release', 'v1.1.0', '--origin', v1.origin, '--expect-commit', v2.commit, '--yes', '--harness', 'codex'], env);
+      expect(failedPinInstall.status, failedPinInstall.out).not.toBe(0);
+      expect(readJson(paths.receipt).id).toBe(savedReceiptId);
+    } finally {
+      fs.writeFileSync(syncStateFile, savedSyncStateRaw);
+      fs.rmSync(paths.journal, { force: true });
+    }
+
     const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
     const schedAfterPin = gskillsJson(['sync', '--scheduled'], env);
     expect(schedAfterPin.status, schedAfterPin.out).toBe(0);

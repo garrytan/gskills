@@ -450,11 +450,14 @@ export function writeProofOutputs(outDir, receipt, {
       }
     }
 
-    const writeAtomicUtf8 = (targetPath, content) => {
+    const stageUtf8WithMode = (targetPath, content) => {
       const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       try {
-        fs.writeFileSync(tmpPath, content, 'utf8');
-        fs.renameSync(tmpPath, targetPath);
+        const existingSt = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+        const mode = existingSt && existingSt.isFile() ? (existingSt.mode & 0o777) : undefined;
+        fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: mode !== undefined ? mode : 0o666 });
+        if (mode !== undefined) fs.chmodSync(tmpPath, mode);
+        return tmpPath;
       } catch (err) {
         try { fs.rmSync(tmpPath, { force: true }); } catch {}
         throw err;
@@ -462,18 +465,74 @@ export function writeProofOutputs(outDir, receipt, {
     };
 
     fs.mkdirSync(outDir, { recursive: true });
-    writeAtomicUtf8(receiptPath, receiptJson);
-    fs.rmSync(outTracesDir, { recursive: true, force: true });
-    if (stagedTraces.length > 0) {
-      fs.mkdirSync(outTracesDir, { recursive: true });
-      for (const t of stagedTraces) {
-        fs.copyFileSync(t.staged, t.target);
-      }
-    }
-    writeAtomicUtf8(matrixPath, matrixMd);
     if (htmlPath && htmlOut != null) {
       fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
-      writeAtomicUtf8(htmlPath, htmlOut);
+    }
+
+    const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    const tracesTmpDir = stagedTraces.length > 0 ? path.join(outDir, `.traces.tmp-${suffix}`) : null;
+    const tracesBakDir = path.join(outDir, `.traces.bak-${suffix}`);
+    let matrixTmp = null;
+    let receiptTmp = null;
+    let htmlTmp = null;
+    let movedOldTraces = false;
+    let publishedNewTraces = false;
+    try {
+      if (tracesTmpDir) {
+        const existingTracesSt = fs.lstatSync(outTracesDir, { throwIfNoEntry: false });
+        const tracesDirMode = existingTracesSt && existingTracesSt.isDirectory() ? (existingTracesSt.mode & 0o777) : undefined;
+        fs.mkdirSync(tracesTmpDir, tracesDirMode !== undefined ? { recursive: true, mode: tracesDirMode } : { recursive: true });
+        if (tracesDirMode !== undefined) fs.chmodSync(tracesTmpDir, tracesDirMode);
+        for (const t of stagedTraces) {
+          const destInTmp = path.join(tracesTmpDir, t.name);
+          fs.mkdirSync(path.dirname(destInTmp), { recursive: true });
+          const existingTraceSt = fs.lstatSync(t.target, { throwIfNoEntry: false });
+          const traceMode = existingTraceSt && existingTraceSt.isFile() ? (existingTraceSt.mode & 0o777) : undefined;
+          const data = fs.readFileSync(t.staged);
+          fs.writeFileSync(destInTmp, data, { mode: traceMode !== undefined ? traceMode : 0o666 });
+          if (traceMode !== undefined) fs.chmodSync(destInTmp, traceMode);
+        }
+      }
+      matrixTmp = stageUtf8WithMode(matrixPath, matrixMd);
+      receiptTmp = stageUtf8WithMode(receiptPath, receiptJson);
+      if (htmlPath && htmlOut != null) {
+        htmlTmp = stageUtf8WithMode(htmlPath, htmlOut);
+      }
+
+      if (fs.lstatSync(outTracesDir, { throwIfNoEntry: false })) {
+        fs.renameSync(outTracesDir, tracesBakDir);
+        movedOldTraces = true;
+      }
+      if (tracesTmpDir) {
+        fs.renameSync(tracesTmpDir, outTracesDir);
+        publishedNewTraces = true;
+      }
+      fs.renameSync(matrixTmp, matrixPath);
+      matrixTmp = null;
+      if (htmlTmp) {
+        fs.renameSync(htmlTmp, htmlPath);
+        htmlTmp = null;
+      }
+      fs.renameSync(receiptTmp, receiptPath);
+      receiptTmp = null;
+
+      if (movedOldTraces) {
+        try { fs.rmSync(tracesBakDir, { recursive: true, force: true }); } catch {}
+      }
+    } catch (err) {
+      if (movedOldTraces) {
+        try {
+          if (publishedNewTraces) fs.rmSync(outTracesDir, { recursive: true, force: true });
+          if (!fs.lstatSync(outTracesDir, { throwIfNoEntry: false })) {
+            fs.renameSync(tracesBakDir, outTracesDir);
+          }
+        } catch {}
+      }
+      if (tracesTmpDir) try { fs.rmSync(tracesTmpDir, { recursive: true, force: true }); } catch {}
+      if (matrixTmp) try { fs.rmSync(matrixTmp, { force: true }); } catch {}
+      if (receiptTmp) try { fs.rmSync(receiptTmp, { force: true }); } catch {}
+      if (htmlTmp) try { fs.rmSync(htmlTmp, { force: true }); } catch {}
+      throw err;
     }
     return {
       receiptPath: path.join(outDir, 'receipt.json'),

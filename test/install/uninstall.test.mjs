@@ -215,4 +215,15 @@ test('fresh standalone uninstall removes empty skeleton settings/hooks files cre
   expect(unDrift.status, unDrift.out).toBe(0);
   expect(fs.existsSync(origMuseSettings)).toBe(false);
   expect(fs.existsSync(otherMuseSettings)).toBe(true);
+
+  // Leftover install.lock.reap from a crashed reaper is not flagged as a foreign user file on uninstall
+  const rootReap = testDir('un-lock-reap-skip');
+  const envReap = makeShimEnv(rootReap);
+  const srcReap = makeSource(rootReap, 'skills-v1');
+  fs.writeFileSync(path.join(srcReap, 'brain-modes.json'), JSON.stringify({ skills: bm }, null, 2) + '\n');
+  expect(install(srcReap, ['--yes', '--harness', 'claude-code'], envReap).status).toBe(0);
+  fs.writeFileSync(path.join(envReap.HOME, '.gskills', 'install.lock.reap'), '999999\nreap-token\n');
+  const unReap = gskills(['uninstall', '--yes'], envReap);
+  expect(unReap.status, unReap.out).toBe(0);
+  expect(unReap.out).not.toContain('install.lock.reap');
 });
