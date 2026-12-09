@@ -944,6 +944,11 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(done.digest_path && fs.existsSync(done.digest_path)).toBe(true);
     expect(done.atom_paths.length).toBe(2);
     expect(fs.existsSync(done.atom_paths[0])).toBe(true);
+    // p2/specialist-batched#1: public standalone digest omits private atom text
+    const digestText = fs.readFileSync(done.digest_path, 'utf8');
+    expect(digestText).toContain('Verify Stability Margins');
+    expect(digestText).not.toContain('Private Actuator Note');
+    expect(digestText).not.toContain('Keep private.');
 
     // book-index.json carries sensitivity and ONLY public-atom concepts
     const idx = JSON.parse(fs.readFileSync(sp.indexFile, 'utf8'));
@@ -967,5 +972,92 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(migDoc.books_migrated).toBe(1);
     expect(migDoc.plans[0].atoms_count).toBe(2);
     expect(migDoc.plans[0].write_plan.links.every((l) => l.params.link_source === 'atom-provenance')).toBe(true);
+
+    // p2/specialist-batched#2 & #3: visibility=public + sensitivity=private routes to library-private (disk & migrate), never public library
+    const sensOnlyLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/sensitive-only': {
+          shelf_slug: 'inbox/sensitive-only',
+          title: 'Sensitive Public Title',
+          visibility: 'public',
+          sensitivity: 'private',
+          atoms_verified: 5,
+          outcome: 'partial_verified',
+        },
+      },
+    };
+    const { booksRoot: sensRoot, env: sensEnv } = makeWorkspace('sens-private');
+    const sensPaths = storePaths(sensRoot, sensEnv);
+    fs.mkdirSync(sensPaths.stateDir, { recursive: true });
+    fs.writeFileSync(sensPaths.doneFile, JSON.stringify(sensOnlyLedger, null, 2));
+    syncLibraryFiles(sensPaths, sensOnlyLedger, [], sensEnv);
+    expect(fs.readFileSync(sensPaths.libraryFile, 'utf8')).not.toContain('Sensitive Public Title');
+    expect(fs.readFileSync(sensPaths.libraryPrivateFile, 'utf8')).toContain('Sensitive Public Title');
+    const sensMig = spawnSync(process.execPath, [queueScript, '--migrate-to-gbrain', '--root', sensRoot, '--json'], {
+      env: { ...process.env, ...sensEnv },
+      encoding: 'utf8',
+    });
+    expect(sensMig.status, sensMig.stderr).toBe(0);
+    const sensMigDoc = JSON.parse(sensMig.stdout.trim());
+    expect(sensMigDoc.library_payloads.public.params.content).not.toContain('Sensitive Public Title');
+    expect(sensMigDoc.library_payloads.private.params.content).toContain('Sensitive Public Title');
+
+    // p2/red-team#1: CLI book-verify --visibility public (without --sensitivity) publishes to library.md with public_atoms_verified > 0,
+    // while --visibility public --sensitivity private routes to library-private.md with public_atoms_verified === 0
+    const { booksRoot: cliRoot, env: cliEnv } = makeWorkspace('cli-verify-pub');
+    const cliBook = path.join(cliRoot, 'inbox', 'optics-guide.md');
+    const cliQuote = 'Every diffraction-limited optical system bounds angular resolution by wavelength divided by aperture diameter.';
+    fs.writeFileSync(cliBook, '# Optics Guide\n\n' + cliQuote + '\n', 'utf8');
+    const cliIng = await ingestBook({ file: cliBook, root: cliRoot, shelf: 'inbox', slug: 'optics-guide', env: cliEnv });
+    const candPath = path.join(cliRoot, 'candidates-tmp.json');
+    const recPath = path.join(cliRoot, 'receipt-tmp.json');
+    fs.writeFileSync(
+      candPath,
+      JSON.stringify({
+        atoms: [
+          {
+            chunk_id: cliIng.manifest.chunks[0].chunk_id,
+            title: 'Diffraction Limit Rule',
+            atom_type: 'insight',
+            technical_kind: 'principle',
+            body: 'Angular resolution scales with lambda/D.',
+            lesson: 'Size aperture for target angular resolution.',
+            concepts: ['diffraction-limit'],
+            book_quote: cliQuote,
+          },
+        ],
+      }),
+    );
+    const verifyScript = path.resolve(import.meta.dir, '../../../lib/books/verify.mjs');
+    const vCli = spawnSync(
+      process.execPath,
+      [verifyScript, '--manifest', cliIng.manifest_path, '--candidates', candPath, '--visibility', 'public', '--out', recPath, '--json'],
+      { env: { ...process.env, ...cliEnv }, encoding: 'utf8' },
+    );
+    expect(vCli.status, vCli.stderr).toBe(0);
+    const vDoc = JSON.parse(vCli.stdout.trim());
+    expect(vDoc.visibility).toBe('public');
+    expect(vDoc.sensitivity).toBe('public');
+    expect(vDoc.public_atoms_verified).toBe(1);
+
+    const vPrivCli = spawnSync(
+      process.execPath,
+      [verifyScript, '--manifest', cliIng.manifest_path, '--candidates', candPath, '--visibility', 'public', '--sensitivity', 'private', '--json'],
+      { env: { ...process.env, ...cliEnv }, encoding: 'utf8' },
+    );
+    expect(vPrivCli.status, vPrivCli.stderr).toBe(0);
+    const vPrivDoc = JSON.parse(vPrivCli.stdout.trim());
+    expect(vPrivDoc.sensitivity).toBe('private');
+    expect(vPrivDoc.public_atoms_verified).toBe(0);
+
+    const cliClaim = claimBook({ root: cliRoot, env: cliEnv });
+    const cliDone = markDone({ root: cliRoot, leaseId: cliClaim.lease.lease_id, env: cliEnv, verifyReceipt: vDoc });
+    expect(cliDone.done).toBe(true);
+    const cliSp = storePaths(cliRoot, cliEnv);
+    expect(fs.readFileSync(cliSp.libraryFile, 'utf8')).toContain('optics-guide');
+    const cliIdx = JSON.parse(fs.readFileSync(cliSp.indexFile, 'utf8'));
+    expect(cliIdx.books[0].sensitivity).toBe('public');
+    expect(cliIdx.books[0].public_atoms_verified).toBe(1);
   });
 });

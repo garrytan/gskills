@@ -1,6 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
 import type { Harness } from './block.js';
+import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { parsePins, sessionStartPinnedBlock } from './pinned-block.js';
 import { resolveSkills } from './resolve.js';
 
@@ -51,12 +52,10 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
             const exclude = Array.isArray(turnInput?.exclude)
               ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
               : undefined;
-            const minMatchStrength =
-              turnInput?.min_match_strength === 'name' ||
-              turnInput?.min_match_strength === 'triggers' ||
-              turnInput?.min_match_strength === 'routing' ||
-              turnInput?.min_match_strength === 'body'
-                ? turnInput.min_match_strength
+            const minMatchStrength: MatchStrength | undefined =
+              typeof turnInput?.min_match_strength === 'string' &&
+              (MATCH_STRENGTHS as readonly string[]).includes(turnInput.min_match_strength)
+                ? (turnInput.min_match_strength as MatchStrength)
                 : undefined;
             const augmented = applyBookIndexSurfacing(output, pending, {
               stateRoot: message.runtime.paths.stateRoot,

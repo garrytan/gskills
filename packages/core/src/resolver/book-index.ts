@@ -751,52 +751,59 @@ function openCatalogsAndLookupSkills(
     idsToProbe.add(`gsk:${slug}`);
   }
 
-  for (const catalog of catalogs) {
-    checkDeadline();
-    const idxPath = catalogFile(stateRoot, catalog, 'index.bin');
-    if (!existsSync(idxPath)) continue;
-    let reader: IndexReader | null = null;
-    try {
-      reader = IndexReader.openMeta(idxPath);
-      const receipt = readReceipt(stateRoot, catalog);
-      const viewIndex = receipt ? views.length : -1;
-      const namesOnly =
-        receipt?.catalog.hints === 'names_only' ||
-        (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
-      const catalogHits: Array<[string, CatalogSkillInfo]> = [];
-      for (const probeId of idsToProbe) {
-        if (found.has(probeId)) continue;
-        const doc = reader.docOfId(probeId);
-        if (doc < 0) continue;
-        const m = reader.meta(doc);
-        if (m.dep) continue;
-        if (audience === 'others' && m.aud) continue;
-        catalogHits.push([m.id, {
-          id: m.id,
-          name: m.name,
-          summary: m.summary,
-          ...(m.path ? { path: m.path } : {}),
-          catalog,
-          namesOnly,
-          ...(m.aud ? { aud: m.aud } : {}),
-          ...(m.cmp?.length ? { hasComposes: true } : {}),
-          ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
-        }]);
-      }
-      readers.push(reader);
-      if (receipt) {
-        views.push({ name: catalog, receipt, ix: reader });
-      }
-      for (const [id, info] of catalogHits) {
-        if (!found.has(id)) found.set(id, info);
-      }
-    } catch {
-      if (reader) {
-        try { reader.close(); } catch { /* ignore */ }
+  try {
+    for (const catalog of catalogs) {
+      checkDeadline();
+      const idxPath = catalogFile(stateRoot, catalog, 'index.bin');
+      if (!existsSync(idxPath)) continue;
+      let reader: IndexReader | null = null;
+      try {
+        reader = IndexReader.openMeta(idxPath);
+        const receipt = readReceipt(stateRoot, catalog);
+        const viewIndex = receipt ? views.length : -1;
+        const namesOnly =
+          receipt?.catalog.hints === 'names_only' ||
+          (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
+        const catalogHits: Array<[string, CatalogSkillInfo]> = [];
+        for (const probeId of idsToProbe) {
+          if (found.has(probeId)) continue;
+          const doc = reader.docOfId(probeId);
+          if (doc < 0) continue;
+          const m = reader.meta(doc);
+          if (m.dep) continue;
+          if (audience === 'others' && m.aud) continue;
+          catalogHits.push([m.id, {
+            id: m.id,
+            name: m.name,
+            summary: m.summary,
+            ...(m.path ? { path: m.path } : {}),
+            catalog,
+            namesOnly,
+            ...(m.aud ? { aud: m.aud } : {}),
+            ...(m.cmp?.length ? { hasComposes: true } : {}),
+            ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
+          }]);
+        }
+        readers.push(reader);
+        if (receipt) {
+          views.push({ name: catalog, receipt, ix: reader });
+        }
+        for (const [id, info] of catalogHits) {
+          if (!found.has(id)) found.set(id, info);
+        }
+      } catch {
+        if (reader) {
+          try { reader.close(); } catch { /* ignore */ }
+        }
       }
     }
+    return { views, readers, found };
+  } catch (err) {
+    for (const r of readers) {
+      try { r.close(); } catch { /* ignore */ }
+    }
+    throw err;
   }
-  return { views, readers, found };
 }
 
 function mergeComposeReports(base: ComposeTurnReport | undefined, extra: ComposeTurnReport): ComposeTurnReport {

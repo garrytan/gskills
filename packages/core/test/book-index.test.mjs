@@ -782,6 +782,25 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
   });
   assert.equal(strengthFiltered.output.suggestions.length, 0, 'min_match_strength=triggers must filter concept-only book match');
 
+  // p2/red-team#2 & Capy: worker honors full MATCH_STRENGTHS including 'description' end-to-end via config.json
+  writeFileSync(
+    host.paths.configFile,
+    JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['codex'], min_match: 'description' } } }),
+  );
+  let descOut = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { prompt: 'Calculate helmholtz resonator cavity frequency.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { descOut = line; },
+    exit: () => {},
+  });
+  assert.equal(decodeLaneOutput('codex', descOut).includes('book-to-skills'), false, 'min_match=description must suppress concept-only book match');
+  writeFileSync(
+    host.paths.configFile,
+    JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['codex'] } } }),
+  );
+
   // Astra #5: deadlineMs <= 0 returns unmodified output immediately without scanning
   const timedOut = applyBookIndexSurfacing(emptyOut, null, {
     stateRoot: home,
