@@ -756,21 +756,27 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const origIndexBytes = fs.readFileSync(indexBinPath);
     fs.writeFileSync(indexBinPath, Buffer.from('corrupted-index-bytes'));
     const corruptStatus = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.skills_index;
-    const corruptDoc = parseLastJson(gskills(['doctor', '--json'], env).stdout).doctor.codex.skills.index;
+    const corruptDocRes = gskills(['doctor', '--json'], env);
+    expect(corruptDocRes.status).toBe(1);
+    const corruptDoctor = parseLastJson(corruptDocRes.stdout).doctor;
     expect(corruptStatus.healthy).toBe(false);
     expect(corruptStatus.index_verified).toBe(false);
     expect(corruptStatus.status).toBe('corrupt');
-    expect(corruptDoc.healthy).toBe(false);
-    expect(corruptDoc.status).toBe('corrupt');
+    expect(corruptDoctor.status).toBe('mismatch');
+    expect(corruptDoctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(corruptDoctor.resolver_indexes.find((x) => x.catalog === 'codex-user')?.status).toBe('corrupt');
 
     fs.rmSync(indexBinPath);
     const missingStatus = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.skills_index;
-    const missingDoc = parseLastJson(gskills(['doctor', '--json'], env).stdout).doctor.codex.skills.index;
+    const missingDocRes = gskills(['doctor', '--json'], env);
+    expect(missingDocRes.status).toBe(1);
+    const missingDoctor = parseLastJson(missingDocRes.stdout).doctor;
     expect(missingStatus.healthy).toBe(false);
     expect(missingStatus.index_verified).toBe(false);
     expect(missingStatus.status).toBe('missing');
-    expect(missingDoc.healthy).toBe(false);
-    expect(missingDoc.status).toBe('missing');
+    expect(missingDoctor.status).toBe('mismatch');
+    expect(missingDoctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(missingDoctor.resolver_indexes.find((x) => x.catalog === 'codex-user')?.status).toBe('corrupt');
 
     // Restoring index.bin restores healthy=true, status='ok'.
     fs.writeFileSync(indexBinPath, origIndexBytes);
