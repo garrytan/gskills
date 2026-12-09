@@ -177,6 +177,12 @@ describe('frontmatter', () => {
     expect(rules(usesAlias)).toEqual(['composes/alias-uses']);
     expect(usesAlias.refusals[0].fix).toBe('rename uses: to composes:');
   });
+  test('hardening_docs is accepted as inert GBrain metadata', async () => {
+    expect(KEYS.hardening_docs).toMatchObject({ claude: 'inert', codex: 'inert', grok: 'inert', muse: 'inert', source: 'gbrain' });
+    const v = await check({ 'SKILL.md': FM('hardening_docs:\n  - hardening.md\n  - RUNNER.md\n') });
+    expect(v.verdict).toBe('loads');
+    expect(v.refusals).toEqual([]);
+  });
   test('a key no harness is known to ignore is refused', async () => {
     expect(rules(await check({ 'SKILL.md': FM('runs-on-load: yes\n') }))).toEqual(['b/frontmatter-unknown-key']);
   });

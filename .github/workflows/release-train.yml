@@ -22,6 +22,10 @@ concurrency:
   group: release-train-${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'dry-run' || github.run_id }}
   cancel-in-progress: true
 
+env:
+  CLAUDE_CODE_VERSION: 2.1.332
+  CODEX_VERSION: 0.172.0
+
 jobs:
   plan-and-verify:
     name: verify candidate release
@@ -44,8 +48,9 @@ jobs:
           fetch-tags: true
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
         with:
-          node-version: 22
+          node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         id: bun
         with:
@@ -191,6 +196,42 @@ jobs:
             }
             console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required prefixes: " + required.join(", ") + ").");
           ' "$HEAD_SHA"
+
+      - name: Name the Claude Code and Codex cache by OS, architecture, Node and both versions
+        if: steps.plan.outputs.needs_release == 'true'
+        id: clis
+        run: echo "cache=agent-clis-$RUNNER_OS-$RUNNER_ARCH-node-${{ steps.node.outputs.node-version }}-claude-code-$CLAUDE_CODE_VERSION-codex-$CODEX_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Claude Code and Codex
+        if: steps.plan.outputs.needs_release == 'true'
+        id: clis-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis.outputs.cache }}
+
+      - name: Install Claude Code and Codex (no sign-in; the tests use a local stand-in for the model API)
+        if: steps.plan.outputs.needs_release == 'true'
+        run: |
+          AGENT_CLIS="$HOME/.cache/gskills-agent-clis"
+          if [ "${{ steps.clis-cache.outputs.cache-hit }}" != true ]; then
+            for attempt in 1 2 3; do
+              npm install -g --prefix "$AGENT_CLIS" "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" && break
+              [ "$attempt" -lt 3 ] || exit 1
+              sleep $((attempt * 5))
+            done
+          fi
+          export PATH="$AGENT_CLIS/bin:$PATH"
+          echo "$AGENT_CLIS/bin" >> "$GITHUB_PATH"
+          claude --version | grep -F "$CLAUDE_CODE_VERSION"
+          codex --version | grep -F "$CODEX_VERSION"
+
+      - name: Save Claude Code and Codex cache
+        if: steps.plan.outputs.needs_release == 'true' && steps.clis-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gskills-agent-clis
+          key: ${{ steps.clis-cache.outputs.cache-primary-key }}
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
