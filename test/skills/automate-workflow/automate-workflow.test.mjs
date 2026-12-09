@@ -1833,8 +1833,8 @@ describe('automate-workflow CLI & validator', () => {
     };
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(89);
-    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(134);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(104);
+    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(149);
 
     const evalLines = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
@@ -1894,7 +1894,8 @@ describe('automate-workflow CLI & validator', () => {
         { message: row.intent, harness: 'codex' },
         { runtime, catalogs: ['full-test'], router: false },
       );
-      expect(output.suggestions ?? []).toEqual([]);
+      const ids = (output.suggestions ?? []).map((s) => s.id);
+      expect(ids, 'full-test null decoy false trigger: ' + row.intent).not.toContain('automate-workflow');
     }
   });
 

@@ -1,0 +1,20 @@
+{"id":"bms-andrea-d01","intent":"Two parallel cell groups sag differently under load. Help me trace the effect on usable pack capacity before choosing a BMS.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d02","intent":"The pack reports full but one series group reaches cutoff far ahead of the rest. Check whether the balancing current fits our charge window.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d03","intent":"Size the precharge resistor for a pack feeding a capacitive inverter input, including the resistor's pulse energy.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d04","intent":"For a modular lithium pack, would a distributed cell monitor or one central BMS make more sense given the sense-wire runs?","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d05","intent":"Audit our pack shutdown sequence: a missing cell-monitor heartbeat must drop the contactors even if the main controller hangs.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d06","intent":"How should we reconcile coulomb counting with resting cell voltage when the battery's state-of-charge estimate drifts?","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d07","intent":"Select a DC contactor for the battery disconnect based on interrupt rating, not just continuous carry current.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d08","intent":"Which thermistor locations would catch a hot group in the middle of this lithium pack before the BMS allows another charge?","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d09","intent":"Review the battery commissioning checklist for swapped cell taps, implausible voltage readings and a welded main contactor.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d10","intent":"Our battery still reaches the same charge voltage but delivers less energy each cycle. Help separate capacity loss from resistance growth in its health estimate.","expected_skill":"bms-andrea","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d11","intent":"The logic board reads a pushbutton twice. Design a debounce circuit and verify the input thresholds.","expected_skill":"art-of-electronics","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d12","intent":"During ESD testing a discharge to the metal panel resets the display. Investigate the chassis bond and discharge return path.","expected_skill":"emc-engineering-ott","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d13","intent":"Check current authorized distributor stock, lifecycle and price breaks for the connectors on our battery monitor BOM.","expected_skill":"hardware-supply-chain","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d14","intent":"What PCB finish and via treatment should the fabricator use beneath the fine-pitch monitor chip?","expected_skill":"printed-circuits-coombs","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d15","intent":"Export these Markdown maintenance notes as a PDF booklet; no schematics or new drawings are needed.","expected_skill":"render-pdf","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d16","intent":"Fact-check the historical claims in this essay about rechargeable batteries and cite sources for each correction.","expected_skill":"fact-check","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d17","intent":"Preserve the public recycling guidance at example.com before the page changes.","expected_skill":"web-archive","source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d18","intent":"How many minutes are in two and a half hours?","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d19","intent":"Why does ice float on liquid water?","expected_skill":null,"source":"skill-text","half":"dev"}
+{"id":"bms-andrea-d20","intent":"What does the prefix milli mean?","expected_skill":null,"source":"skill-text","half":"dev"}
