@@ -13,6 +13,7 @@ const none0 = { rightSkill: 0, shownWhenNone: 0 };
 const FIXTURE_SETS = join(import.meta.dir, 'fixtures', 'gate', 'sets.json');
 
 const FIXTURE_SETS_SHA = new Bun.CryptoHasher('sha256').update(readFileSync(FIXTURE_SETS)).digest('hex');
+const FIXTURE_OPTIONAL_SETS = Object.keys(JSON.parse(readFileSync(FIXTURE_SETS, 'utf8')).sets).filter(k => k !== 'default');
 
 /** A throwaway checkout standing for the tree being gated: a synthetic sets.json with the committed runs' set names, one skill and a coverage file, in one commit. */
 function fixtureTree() {
@@ -41,6 +42,7 @@ function runAt(name: string, head: string, edit?: (x: any) => void): string {
   res.receipt.sets.path = rel(res.receipt.sets.path);
   res.receipt.keep.path = rel(res.receipt.keep.path);
   res.receipt.sets.sha256 = FIXTURE_SETS_SHA;
+  if (Array.isArray(res.receipt.sets.with_sets)) res.receipt.sets.with_sets = [...FIXTURE_OPTIONAL_SETS];
   res.receipt.first = false;
   edit?.(res);
   writeFileSync(join(dir, 'results.json'), JSON.stringify(res));

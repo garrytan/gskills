@@ -97,6 +97,12 @@
       "skills": [
         "skill-16"
       ]
+    },
+    "drafting-reference": {
+      "description": "Stand-in set 17.",
+      "skills": [
+        "skill-17"
+      ]
     }
   }
 }

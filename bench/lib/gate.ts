@@ -1,12 +1,74 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { computeCoreEngineSha256, CORE_ENGINE_DIRS, type EngineKind } from './engine.ts';
 import { pairedDiff, type PairedDiff } from './stats.ts';
 
 const REPO = resolve(import.meta.dir, '..', '..');
 /** The inputs besides bench/ that a counted run measures: a run counts only for a tree where they match its recorded commit (Amendments 13 and 14). */
 export const GATE_INPUTS = ['skills', 'sets.json', 'coverage/gbrain-skills.json'];
+/** Core engine files checked alongside GATE_INPUTS whenever a receipt comes from --engine core. */
+export const CORE_GATE_INPUTS = [...CORE_ENGINE_DIRS, 'packages/core/package.json'] as const;
 
 const NON_ROUTING_SKILL_SIDECAR = /^skills\/[^/]+\/(?:evals\/.+|RESEARCH\.md)$/;
+
+export interface EngineIdentity {
+  kind: EngineKind | 'unknown';
+  version: string | null;
+  gbrainVersion: string | null;
+  sha256: string | null;
+  gbrainSkillsCommit: string | null;
+  gbrainSkillsTree: string | null;
+}
+
+/** Normalized engine identity across legacy GBrain receipts, new GBrain receipts, and @gskills/core receipts. */
+export function engineIdentity(receipt: any): EngineIdentity {
+  const rawKind = receipt?.engine_kind;
+  if (rawKind === undefined || rawKind === 'gbrain') {
+    const gbrainVersion = typeof receipt?.gbrain_version === 'string' && receipt.gbrain_version.length > 0 ? receipt.gbrain_version : null;
+    const version = typeof receipt?.engine_version === 'string' && receipt.engine_version.length > 0
+      ? receipt.engine_version
+      : gbrainVersion
+        ? `gbrain@${gbrainVersion}`
+        : null;
+    return { kind: 'gbrain', version, gbrainVersion, sha256: null, gbrainSkillsCommit: null, gbrainSkillsTree: null };
+  }
+  if (rawKind === 'core') {
+    const version = typeof receipt?.engine_version === 'string' && receipt.engine_version.length > 0 ? receipt.engine_version : null;
+    const sha256 = typeof receipt?.engine_sha256 === 'string' && receipt.engine_sha256.length > 0 ? receipt.engine_sha256 : null;
+    const gbrainSkillsCommit = typeof receipt?.gbrain_skills?.commit === 'string' && receipt.gbrain_skills.commit.length > 0 ? receipt.gbrain_skills.commit : null;
+    const gbrainSkillsTree = typeof receipt?.gbrain_skills?.tree === 'string' && receipt.gbrain_skills.tree.length > 0 ? receipt.gbrain_skills.tree : null;
+    return { kind: 'core', version, gbrainVersion: null, sha256, gbrainSkillsCommit, gbrainSkillsTree };
+  }
+  return {
+    kind: 'unknown',
+    version: typeof receipt?.engine_version === 'string' ? receipt.engine_version : null,
+    gbrainVersion: null,
+    sha256: null,
+    gbrainSkillsCommit: null,
+    gbrainSkillsTree: null,
+  };
+}
+
+/** Human-readable engine label for summary.md, bench/gate.ts, and bench/recount.ts (never prints "GBrain null"). */
+export function engineLabel(receipt: any): string {
+  const id = engineIdentity(receipt);
+  if (id.kind === 'gbrain') return 'GBrain ' + (id.gbrainVersion ?? 'unknown');
+  if (id.kind === 'core') return (id.version ?? '@gskills/core@unknown') + (id.sha256 ? ` (${id.sha256.slice(0, 12)})` : '');
+  return 'engine ' + String(receipt?.engine_kind ?? 'unknown');
+}
+
+/** True when two receipts were produced by the exact same engine kind, version, and (for core) source/bundle digest and pinned GBrain skills commit + subtree. */
+export function sameEngine(a: any, b: any): boolean {
+  const ea = engineIdentity(a);
+  const eb = engineIdentity(b);
+  return ea.kind !== 'unknown'
+    && ea.kind === eb.kind
+    && ea.version !== null
+    && ea.version === eb.version
+    && ea.sha256 === eb.sha256
+    && ea.gbrainSkillsCommit === eb.gbrainSkillsCommit
+    && ea.gbrainSkillsTree === eb.gbrainSkillsTree;
+}
 
 /**
  * True when a repo-relative path under skills/ is a non-routing sidecar
@@ -28,8 +90,19 @@ export function isGateExcluded(receipt: any): boolean {
   return (excluded !== undefined && excluded !== false) || (router !== undefined && router !== false);
 }
 
-/** Why a run wasn't measured on the tree being gated: its recorded commit is in the tree's history and skills/ (excluding non-routing sidecars), sets.json and the coverage file are unchanged since, committed or not, counting files git ignores. */
-export function staleRun(head: unknown, label: string, tree = REPO): string[] {
+export interface StaleRunOptions {
+  engineKind?: EngineKind;
+  engineSha256?: string | null;
+}
+
+/**
+ * Why a run wasn't measured on the tree being gated: its recorded commit is in
+ * the tree's history and skills/ (excluding non-routing sidecars), sets.json
+ * and the coverage file are unchanged since, committed or not, counting files
+ * git ignores. For engine_kind === 'core', also checks core engine inputs and
+ * recomputes engine_sha256 directly over the working tree being gated.
+ */
+export function staleRun(head: unknown, label: string, tree = REPO, opts?: StaleRunOptions): string[] {
   const git = (...a: string[]) => spawnSync('git', ['-C', tree, ...a], { encoding: 'utf8' });
   if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return ['GATE_RUN_NO_COMMIT: ' + label + ' records no commit'];
   const at = head.slice(0, 12);
@@ -39,8 +112,39 @@ export function staleRun(head: unknown, label: string, tree = REPO): string[] {
   const extra = git('ls-files', '--others', '-z', '--', ...GATE_INPUTS);
   if (diff.status !== 0 || extra.status !== 0) return ['GATE_RUN_COMMIT_UNKNOWN: cannot compare the tree being gated with ' + at + ': ' + (diff.stderr || extra.stderr).trim()];
   const changed = [...new Set([...diff.stdout.split('\0'), ...extra.stdout.split('\0')].filter((p) => p && !isNonRoutingSkillSidecar(p)))];
-  if (changed.length) return ['GATE_RUN_STALE: ' + changed.slice(0, 5).join(', ') + (changed.length > 5 ? ' and ' + (changed.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated'];
-  return [];
+  const problems: string[] = [];
+  if (changed.length) {
+    problems.push('GATE_RUN_STALE: ' + changed.slice(0, 5).join(', ') + (changed.length > 5 ? ' and ' + (changed.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated');
+  }
+  if (opts?.engineKind === 'core') {
+    const cdiff = git('diff', '--no-renames', '--name-only', '-z', head, '--', ...CORE_GATE_INPUTS);
+    const cextra = git('ls-files', '--others', '--exclude-standard', '-z', '--', ...CORE_ENGINE_DIRS);
+    if (cdiff.status !== 0 || cextra.status !== 0) {
+      problems.push('GATE_RUN_COMMIT_UNKNOWN: cannot compare core engine inputs with ' + at + ': ' + (cdiff.stderr || cextra.stderr).trim());
+    } else {
+      const coreChanged = [...new Set([...cdiff.stdout.split('\0'), ...cextra.stdout.split('\0')].filter(Boolean))];
+      let treeSha: string | null = null;
+      let hashErr: string | null = null;
+      try {
+        treeSha = computeCoreEngineSha256(tree);
+      } catch (e) {
+        hashErr = e instanceof Error ? e.message : String(e);
+      }
+      if (hashErr) {
+        problems.push('GATE_ENGINE_STALE: ' + hashErr);
+      } else if (!treeSha) {
+        problems.push('GATE_ENGINE_MISSING: core engine files (' + CORE_ENGINE_DIRS.join(' and ') + ') are missing in the tree being gated');
+      } else if (typeof opts.engineSha256 === 'string' && treeSha !== opts.engineSha256) {
+        const detail = coreChanged.length
+          ? ' (' + coreChanged.slice(0, 5).join(', ') + (coreChanged.length > 5 ? ' and ' + (coreChanged.length - 5) + ' more' : '') + ' changed)'
+          : '';
+        problems.push('GATE_ENGINE_STALE: core engine in the tree being gated has sha256 ' + treeSha.slice(0, 12) + ', expected ' + opts.engineSha256.slice(0, 12) + ' from ' + label + detail + '; measure the tree being gated');
+      } else if (coreChanged.length) {
+        problems.push('GATE_ENGINE_STALE: ' + coreChanged.slice(0, 5).join(', ') + (coreChanged.length > 5 ? ' and ' + (coreChanged.length - 5) + ' more' : '') + ' changed since ' + label + ' was measured at ' + at + '; measure the tree being gated');
+      }
+    }
+  }
+  return problems;
 }
 
 /** One row of a run's per-row results, as committed under bench/results/. */
@@ -153,19 +257,16 @@ const RATES = ['right_skill', 'shown_when_none'] as const;
 /** Refuse a bench/gate.json a mistyped key or a bad count would make lighter: every segment carries every install, setup and rate, as whole rows over a positive row count. */
 export function validateConfig(cfg: any): GateConfig {
   const bad = (msg: string): never => { throw new Error('bench/gate.json: ' + msg); };
-  const keys = (o: any, allowed: readonly string[], where: string) => {
+  const keys = (o: any, required: readonly string[], where: string, optional: readonly string[] = []) => {
     if (!o || typeof o !== 'object' || Array.isArray(o)) bad(where + ' must be an object');
-    for (const k of Object.keys(o)) if (!allowed.includes(k)) bad(where + ' has unknown key "' + k + '"');
-    for (const k of allowed) if (!(k in o)) bad(where + ' is missing "' + k + '"');
+    for (const k of Object.keys(o)) if (!required.includes(k) && !optional.includes(k)) bad(where + ' has unknown key "' + k + '"');
+    for (const k of required) if (!(k in o)) bad(where + ' is missing "' + k + '"');
   };
-  keys(cfg, ['limit_points', 'baseline', 'renames', 'segments'], 'the file');
-  if (cfg.limit_points !== 1) bad('limit_points must be 1, the limit Amendment 13 sets');
-  keys(cfg.baseline, ['default', 'all_sets', 'amendment'], 'baseline');
-  for (const k of ['default', 'all_sets', 'amendment']) if (typeof cfg.baseline[k] !== 'string' || !cfg.baseline[k]) bad('baseline.' + k + ' must be a non-empty string');
-  if (!cfg.renames || typeof cfg.renames !== 'object' || Array.isArray(cfg.renames) || Object.values(cfg.renames).some(v => typeof v !== 'string')) bad('renames must map old skill names to new ones');
-  if (!Array.isArray(cfg.segments)) bad('segments must be a list');
-  cfg.segments.forEach((s: any, i: number) => {
-    const w = 'segments[' + i + ']';
+  const validateBaseline = (b: any, where: string) => {
+    keys(b, ['default', 'all_sets', 'amendment'], where);
+    for (const k of ['default', 'all_sets', 'amendment']) if (typeof b[k] !== 'string' || !b[k]) bad(where + '.' + k + ' must be a non-empty string');
+  };
+  const validateSegment = (s: any, w: string) => {
     keys(s, ['amendment', 'reason', 'carry'], w);
     if (typeof s.amendment !== 'string' || typeof s.reason !== 'string') bad(w + ' needs an amendment and a reason');
     keys(s.carry, INSTALLS, w + '.carry');
@@ -180,9 +281,29 @@ export function validateConfig(cfg: any): GateConfig {
         }
       }
     }
-  });
+  };
+
+  keys(cfg, ['limit_points', 'baseline', 'renames', 'segments'], 'the file', ['archived_epochs']);
+  if (cfg.limit_points !== 1) bad('limit_points must be 1, the limit Amendment 13 sets');
+  validateBaseline(cfg.baseline, 'baseline');
+  if (!cfg.renames || typeof cfg.renames !== 'object' || Array.isArray(cfg.renames) || Object.values(cfg.renames).some(v => typeof v !== 'string')) bad('renames must map old skill names to new ones');
+  if (!Array.isArray(cfg.segments)) bad('segments must be a list');
+  cfg.segments.forEach((s: any, i: number) => validateSegment(s, 'segments[' + i + ']'));
+  if (cfg.archived_epochs !== undefined) {
+    if (!Array.isArray(cfg.archived_epochs)) bad('archived_epochs must be a list');
+    cfg.archived_epochs.forEach((ep: any, i: number) => {
+      const w = 'archived_epochs[' + i + ']';
+      keys(ep, ['epoch', 'amendment', 'reason', 'baseline', 'segments'], w);
+      for (const k of ['epoch', 'amendment', 'reason']) if (typeof ep[k] !== 'string' || !ep[k]) bad(w + '.' + k + ' must be a non-empty string');
+      validateBaseline(ep.baseline, w + '.baseline');
+      if (!Array.isArray(ep.segments)) bad(w + '.segments must be a list');
+      ep.segments.forEach((s: any, j: number) => validateSegment(s, w + '.segments[' + j + ']'));
+    });
+  }
   return cfg as GateConfig;
 }
 
+export interface GateBaseline { default: string; all_sets: string; amendment: string }
 export interface GateSegment { amendment: string; reason: string; carry: Record<string, Record<string, Record<string, { away_rows: number; rows: number }>>> }
-export interface GateConfig { limit_points: number; baseline: { default: string; all_sets: string; amendment: string }; renames: Record<string, string>; segments: GateSegment[] }
+export interface ArchivedEpoch { epoch: string; amendment: string; reason: string; baseline: GateBaseline; segments: GateSegment[] }
+export interface GateConfig { limit_points: number; baseline: GateBaseline; renames: Record<string, string>; segments: GateSegment[]; archived_epochs?: ArchivedEpoch[] }
