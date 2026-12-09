@@ -16,6 +16,7 @@ export interface EngineIdentity {
   version: string | null;
   gbrainVersion: string | null;
   sha256: string | null;
+  gbrainSkillsCommit: string | null;
 }
 
 /** Normalized engine identity across legacy GBrain receipts, new GBrain receipts, and @gskills/core receipts. */
@@ -28,18 +29,20 @@ export function engineIdentity(receipt: any): EngineIdentity {
       : gbrainVersion
         ? `gbrain@${gbrainVersion}`
         : null;
-    return { kind: 'gbrain', version, gbrainVersion, sha256: null };
+    return { kind: 'gbrain', version, gbrainVersion, sha256: null, gbrainSkillsCommit: null };
   }
   if (rawKind === 'core') {
     const version = typeof receipt?.engine_version === 'string' && receipt.engine_version.length > 0 ? receipt.engine_version : null;
     const sha256 = typeof receipt?.engine_sha256 === 'string' && receipt.engine_sha256.length > 0 ? receipt.engine_sha256 : null;
-    return { kind: 'core', version, gbrainVersion: null, sha256 };
+    const gbrainSkillsCommit = typeof receipt?.gbrain_skills?.commit === 'string' && receipt.gbrain_skills.commit.length > 0 ? receipt.gbrain_skills.commit : null;
+    return { kind: 'core', version, gbrainVersion: null, sha256, gbrainSkillsCommit };
   }
   return {
     kind: 'unknown',
     version: typeof receipt?.engine_version === 'string' ? receipt.engine_version : null,
     gbrainVersion: null,
     sha256: null,
+    gbrainSkillsCommit: null,
   };
 }
 
@@ -51,11 +54,16 @@ export function engineLabel(receipt: any): string {
   return 'engine ' + String(receipt?.engine_kind ?? 'unknown');
 }
 
-/** True when two receipts were produced by the exact same engine kind, version, and (for core) source/bundle digest. */
+/** True when two receipts were produced by the exact same engine kind, version, and (for core) source/bundle digest and pinned GBrain skills commit. */
 export function sameEngine(a: any, b: any): boolean {
   const ea = engineIdentity(a);
   const eb = engineIdentity(b);
-  return ea.kind !== 'unknown' && ea.kind === eb.kind && ea.version !== null && ea.version === eb.version && ea.sha256 === eb.sha256;
+  return ea.kind !== 'unknown'
+    && ea.kind === eb.kind
+    && ea.version !== null
+    && ea.version === eb.version
+    && ea.sha256 === eb.sha256
+    && ea.gbrainSkillsCommit === eb.gbrainSkillsCommit;
 }
 
 /**

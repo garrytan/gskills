@@ -89,6 +89,7 @@ function coreRunCopy(baseName: string, head: string, engineSha: string, edit?: (
   res.receipt.gbrain_version = null;
   res.receipt.gbrain_cli_version = null;
   res.receipt.engine = 'core';
+  res.receipt.gbrain_skills = { path: '../gbrain/skills', commit: '54bee78af91a'.padEnd(40, '0'), clean: true };
   for (const s of res.setups ?? []) s.parity = { checked: 40, mismatches: [], errors: 0 };
   for (const s of res.with_sets?.setups ?? []) s.parity = { checked: 40, mismatches: [], errors: 0 };
   edit?.(res);
@@ -210,12 +211,14 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     const legacyGbrain = { gbrain_version: '0.60.794.0', engine: 'lib' };
     const newGbrain = { engine_kind: 'gbrain', engine_version: 'gbrain@0.60.794.0', engine_sha256: null, gbrain_version: '0.60.794.0', engine: 'lib' };
 
-    expect(engineIdentity(coreR)).toEqual({ kind: 'core', version: '@gskills/core@1.0.0+r3', gbrainVersion: null, sha256: 'a'.repeat(64) });
-    expect(engineLabel(coreR)).toBe('@gskills/core@1.0.0+r3 (aaaaaaaaaaaa)');
+    const coreWithGb = { ...coreR, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), clean: true } };
+    expect(engineIdentity(coreWithGb)).toEqual({ kind: 'core', version: '@gskills/core@1.0.0+r3', gbrainVersion: null, sha256: 'a'.repeat(64), gbrainSkillsCommit: '1'.repeat(40) });
+    expect(engineLabel(coreWithGb)).toBe('@gskills/core@1.0.0+r3 (aaaaaaaaaaaa)');
     expect(engineLabel(legacyGbrain)).toBe('GBrain 0.60.794.0');
     expect(sameEngine(legacyGbrain, newGbrain)).toBe(true);
-    expect(sameEngine(coreR, legacyGbrain)).toBe(false);
-    expect(sameEngine(coreR, { ...coreR, engine_sha256: 'b'.repeat(64) })).toBe(false);
+    expect(sameEngine(coreWithGb, legacyGbrain)).toBe(false);
+    expect(sameEngine(coreWithGb, { ...coreWithGb, engine_sha256: 'b'.repeat(64) })).toBe(false);
+    expect(sameEngine(coreWithGb, { ...coreWithGb, gbrain_skills: { path: '../gbrain/skills', commit: '2'.repeat(40), clean: true } })).toBe(false);
 
     const md = renderSummary(coreR, []);
     expect(md).toContain('@gskills/core@1.0.0+r3 (aaaaaaaaaaaa), top_k 5, top_gate 0.6, engine core.');
@@ -234,6 +237,9 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     expect(unqualified({ ...valid, receipt: { ...valid.receipt, engine_sha256: null } }, 'x').join(' ')).toMatch(/engine_sha256/);
     // Missing engine_version fails
     expect(unqualified({ ...valid, receipt: { ...valid.receipt, engine_version: '' } }, 'x').join(' ')).toMatch(/engine_version/);
+    // Missing or dirty gbrain_skills commit fails
+    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: null, clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
+    expect(unqualified({ ...valid, receipt: { ...valid.receipt, gbrain_skills: { path: '../gbrain/skills', commit: '1'.repeat(40), clean: false } } }, 'x').join(' ')).toMatch(/gbrain_skills/);
     // Missing/zero/<40 parity or non-zero/missing parity.errors fails
     for (const badParity of [null, undefined, { checked: 0, mismatches: [], errors: 0 }, { checked: 39, mismatches: [], errors: 0 }, { checked: 40, mismatches: ['r1'], errors: 0 }, { checked: 40, mismatches: [], errors: 1 }, { checked: 40, mismatches: [] }]) {
       const broken = structuredClone(valid);
@@ -315,7 +321,7 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     expect(() => validateConfig(badSeg)).toThrow(/whole away_rows/);
   });
 
-  test('bridgeGate validates a --first core candidate against immutable legacy books-pr2-4 across all 16 cells and catches a planted regression', () => {
+  test('bridgeGate requires recorded baselines, carries cumulative budget from gate.json, and catches a planted regression', () => {
     const t = makeCoreFixtureRepo();
     const bridgeCand = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
     const baseDefault = join(ROOT, 'bench', 'results', 'books-pr2-4');
@@ -327,10 +333,32 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     expect(normal.notes.join(' ')).toMatch(/GATE_RUN_FIRST/);
     expect(normal.notes.join(' ')).toMatch(/a new build is a reset/);
 
-    // Dedicated bridgeGate() passes all 16 cells on matching rows
-    const ok = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, CONFIG, ROOT, t.dir);
+    // When books-pr2-4 is NOT named in gate.json, bridgeGate treats it as information only (GATE_BRIDGE_UNRECORDED)
+    const unrecorded = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, CONFIG, ROOT, t.dir);
+    expect(unrecorded.recordedInConfig).toBe(false);
+    expect(unrecorded.pass).toBe(false);
+    expect(unrecorded.notes.join(' ')).toMatch(/GATE_BRIDGE_UNRECORDED/);
+
+    // When gate.json records books-pr2-4 in archived_epochs[].baseline, bridgeGate passes on matching rows
+    // AND carries books-pr2-4's real cumulative total from checkpoint-794 (+0.84 on all-sets claude-code right_skill)
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    const recCfgFile = join(tmp('bridge-cfg-'), 'gate.json');
+    writeFileSync(recCfgFile, JSON.stringify({
+      ...cfg,
+      archived_epochs: [{
+        epoch: 'gbrain-0.60.794.0-books',
+        amendment: 'test bridge',
+        reason: 'test recorded bridge baseline',
+        baseline: { default: 'bench/results/books-pr2-4', all_sets: 'bench/results/books-pr2-4-all-sets', amendment: 'test' },
+        segments: cfg.segments,
+      }],
+    }));
+    const ok = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, recCfgFile, ROOT, t.dir);
+    expect(ok.recordedInConfig).toBe(true);
     expect(ok.notes).toEqual([]);
     expect(ok.pass).toBe(true);
+    expect(ok.report['all-sets']!['claude-code']!.rightSkill.carried).toBeGreaterThan(0.8);
+    expect(ok.report['all-sets']!['claude-code']!.rightSkill.carried).toBeLessThan(0.9);
     for (const install of ['default', 'all-sets']) {
       for (const setup of ['claude-code', 'claude-code+gstack', 'codex', 'codex+gstack']) {
         expect(ok.report[install]![setup]!.pass).toBe(true);
@@ -339,23 +367,24 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
       }
     }
 
-    // Planted regression on a single cell (all-sets codex shown_when_none) MUST fail bridgeGate
+    // Planted +2 row regression on all-sets claude-code right_skill (already at +0.84 carried) pushes total > 1.00 and MUST fail!
     const regressed = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
-    const f = join(regressed, 'rows-codex-with-sets.jsonl');
+    const f = join(regressed, 'rows-claude-code-with-sets.jsonl');
     const rows = readFileSync(f, 'utf8').trim().split('\n').map(l => JSON.parse(l));
     let flipped = 0;
     for (const row of rows) {
-      if (row.half === 'heldout' && row.kind === 'no-skill' && !row.block && flipped < 6) {
-        row.block = true;
+      if (row.half === 'heldout' && row.kind === 'skill' && row.hit && flipped < 2) {
+        row.hit = false;
         flipped++;
       }
     }
     writeFileSync(f, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
-    const fail = bridgeGate(regressed, undefined, baseDefault, baseAll, CONFIG, ROOT, t.dir);
+    const fail = bridgeGate(regressed, undefined, baseDefault, baseAll, recCfgFile, ROOT, t.dir);
     expect(fail.notes).toEqual([]);
     expect(fail.pass).toBe(false);
-    expect(fail.report['all-sets']!['codex']!.shownWhenNone.pass).toBe(false);
-    expect(fail.report['all-sets']!['codex']!.shownWhenNone.awayRows).toBe(6);
+    expect(fail.report['all-sets']!['claude-code']!.rightSkill.pass).toBe(false);
+    expect(fail.report['all-sets']!['claude-code']!.rightSkill.awayRows).toBe(2);
+    expect(fail.report['all-sets']!['claude-code']!.rightSkill.total).toBeGreaterThan(1);
   });
 });
 

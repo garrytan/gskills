@@ -116,7 +116,7 @@ The run writes `results.json` (every number, the GBrain version, each row file a
 bun bench/gate.ts bench-out
 ```
 
-For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs without adding active carry. For a preregistered cross-engine bridge check against an immutable baseline pair, pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>`:
+For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), the clean pinned `gbrain_skills.commit`, `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs without adding active carry. For a cross-engine bridge check against a baseline pair recorded in `gate.json` (using the cumulative budget carried through that baseline from `gate.json`), pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>` (unrecorded pairs are reported as information only):
 
 ```bash
 bun bench/gate.ts bench-out --bridge-base bench/results/books-pr2-4 --bridge-all-sets bench/results/books-pr2-4-all-sets
