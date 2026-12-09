@@ -123,10 +123,129 @@ async function loadCanonicalEngine(forceUnavailable = false) {
   return null;
 }
 
+function stripYamlInlineComment(raw) {
+  let inSingle = false;
+  let inDouble = false;
+  let esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && inDouble) { esc = true; continue; }
+    if (ch === "'" && !inDouble) { inSingle = !inSingle; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; continue; }
+    if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return raw.slice(0, i).trim();
+    }
+  }
+  return raw.trim();
+}
+
+function unquoteYamlScalar(raw) {
+  const s = raw.trim();
+  if ((s.startsWith('"') && s.endsWith('"') && s.length >= 2) || (s.startsWith("'") && s.endsWith("'") && s.length >= 2)) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function splitYamlFlowItems(inner) {
+  const items = [];
+  let cur = '';
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let esc = false;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (esc) { cur += ch; esc = false; continue; }
+    if (ch === '\\' && inDouble) { cur += ch; esc = true; continue; }
+    if (ch === "'" && !inDouble) { inSingle = !inSingle; cur += ch; continue; }
+    if (ch === '"' && !inSingle) { inDouble = !inDouble; cur += ch; continue; }
+    if (!inSingle && !inDouble) {
+      if (ch === '[') depthBracket++;
+      else if (ch === ']') depthBracket--;
+      else if (ch === '{') depthBrace++;
+      else if (ch === '}') depthBrace--;
+      else if (ch === ',' && depthBracket === 0 && depthBrace === 0) {
+        items.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      if (depthBracket < 0 || depthBrace < 0) return { ok: false, error: 'unbalanced brackets in flow sequence' };
+    }
+    cur += ch;
+  }
+  if (inSingle || inDouble || depthBracket !== 0 || depthBrace !== 0) {
+    return { ok: false, error: 'unclosed quote or bracket in flow sequence' };
+  }
+  if (cur.trim().length > 0) items.push(cur.trim());
+  return { ok: true, items };
+}
+
+function parseInlineFlowSections(raw) {
+  const s = stripYamlInlineComment(raw);
+  if (!s.startsWith('[') || !s.endsWith(']')) {
+    return { ok: false, error: 'inline sections must be a YAML flow list like ["§1", "§2"]' };
+  }
+  const inner = s.slice(1, -1).trim();
+  if (!inner) return { ok: true, items: [] };
+  const split = splitYamlFlowItems(inner);
+  if (!split.ok) return split;
+  const out = [];
+  for (const part of split.items) {
+    const v = unquoteYamlScalar(part);
+    if (!v) return { ok: false, error: 'empty section entry in inline sections list' };
+    out.push(v);
+  }
+  return { ok: true, items: out };
+}
+
+function parseInlineFlowComposes(raw, keyName) {
+  const s = stripYamlInlineComment(raw);
+  if (!s.startsWith('[') || !s.endsWith(']')) {
+    return { ok: false, entries: [], error: keyName + ': must be a YAML list of dependency entries (invalid inline value ' + JSON.stringify(s) + ')' };
+  }
+  const inner = s.slice(1, -1).trim();
+  if (!inner) return { ok: true, entries: [], error: null };
+  const split = splitYamlFlowItems(inner);
+  if (!split.ok) return { ok: false, entries: [], error: keyName + ': ' + split.error };
+  const entries = [];
+  for (const item of split.items) {
+    if (!item) return { ok: false, entries: [], error: keyName + ': empty entry in flow list' };
+    if (item.startsWith('{') && item.endsWith('}')) {
+      const mSplit = splitYamlFlowItems(item.slice(1, -1).trim());
+      if (!mSplit.ok) return { ok: false, entries: [], error: keyName + ': invalid inline mapping (' + mSplit.error + ')' };
+      const obj = { skill: '', mode: 'required', sections: [] };
+      for (const pair of mSplit.items) {
+        const ci = pair.indexOf(':');
+        if (ci <= 0) return { ok: false, entries: [], error: keyName + ': invalid key/value pair ' + JSON.stringify(pair) + ' in inline mapping' };
+        const pk = pair.slice(0, ci).trim();
+        const pv = pair.slice(ci + 1).trim();
+        if (pk === 'skill') obj.skill = unquoteYamlScalar(pv);
+        else if (pk === 'mode') obj.mode = unquoteYamlScalar(pv);
+        else if (pk === 'role') obj.role = unquoteYamlScalar(pv);
+        else if (pk === 'sections') {
+          const sec = parseInlineFlowSections(pv);
+          if (!sec.ok) return { ok: false, entries: [], error: keyName + ': ' + sec.error };
+          obj.sections = sec.items;
+        }
+      }
+      if (!obj.skill) return { ok: false, entries: [], error: keyName + ': inline object entry is missing required "skill" field' };
+      entries.push(obj);
+    } else if (item.startsWith('[') || item.startsWith('{')) {
+      return { ok: false, entries: [], error: keyName + ': unsupported nested value ' + JSON.stringify(item) };
+    } else {
+      entries.push({ skill: unquoteYamlScalar(item), mode: 'required', sections: [] });
+    }
+  }
+  return { ok: true, entries, error: null };
+}
+
 function parsePortableYamlList(text) {
   const clean = text.startsWith('\ufeff') ? text.slice(1) : text;
   if (!clean.startsWith('---\n') && !clean.startsWith('---\r\n')) {
-    return { hasFrontmatter: false, name: null, hasComposes: false, hasUses: false, entries: [], body: clean, headings: [] };
+    return { hasFrontmatter: false, name: null, hasComposes: false, hasUses: false, entries: [], schemaErrors: [], body: clean, headings: [] };
   }
   const lines = clean.replace(/\r\n/g, '\n').split('\n');
   let end = -1;
@@ -134,13 +253,14 @@ function parsePortableYamlList(text) {
     if (lines[i] === '---') { end = i; break; }
   }
   if (end < 0) {
-    return { hasFrontmatter: false, name: null, hasComposes: false, hasUses: false, entries: [], body: '', headings: [], error: 'unclosed frontmatter fence' };
+    return { hasFrontmatter: false, name: null, hasComposes: false, hasUses: false, entries: [], schemaErrors: [], body: '', headings: [], error: 'unclosed frontmatter fence' };
   }
   const fmLines = lines.slice(1, end);
   let name = null;
   let hasComposes = false;
   let hasUses = false;
   const entries = [];
+  const schemaErrors = [];
   let inComposes = false;
   let curObj = null;
   let inSections = false;
@@ -151,10 +271,25 @@ function parsePortableYamlList(text) {
       if (curObj) { entries.push(curObj); curObj = null; }
       inSections = false;
       const [, k, v] = topKey;
-      if (k === 'name') name = v.trim().replace(/^["']|["']$/g, '');
-      inComposes = k === 'composes' || k === 'uses';
-      if (k === 'composes') hasComposes = true;
-      if (k === 'uses') hasUses = true;
+      const valClean = stripYamlInlineComment(v);
+      if (k === 'name') name = unquoteYamlScalar(valClean);
+      if (k === 'composes' || k === 'uses') {
+        if (k === 'composes') hasComposes = true;
+        if (k === 'uses') hasUses = true;
+        if (valClean.length > 0) {
+          const parsedInline = parseInlineFlowComposes(valClean, k);
+          if (!parsedInline.ok) {
+            schemaErrors.push(parsedInline.error);
+          } else {
+            entries.push(...parsedInline.entries);
+          }
+          inComposes = false;
+        } else {
+          inComposes = true;
+        }
+      } else {
+        inComposes = false;
+      }
       continue;
     }
     if (!inComposes) continue;
@@ -163,12 +298,12 @@ function parsePortableYamlList(text) {
     if (itemSkill) {
       if (curObj) entries.push(curObj);
       inSections = false;
-      curObj = { skill: itemSkill[1].trim().replace(/^["']|["']$/g, ''), mode: 'required', sections: [] };
+      curObj = { skill: unquoteYamlScalar(stripYamlInlineComment(itemSkill[1])), mode: 'required', sections: [] };
       continue;
     }
     const bareItem = /^\s+-\s+([^:\s][^\n]*)$/.exec(line);
     if (bareItem) {
-      const val = bareItem[1].trim().replace(/^["']|["']$/g, '');
+      const val = unquoteYamlScalar(stripYamlInlineComment(bareItem[1]));
       if (inSections && curObj) {
         curObj.sections.push(val);
       } else {
@@ -182,9 +317,19 @@ function parsePortableYamlList(text) {
       const subKey = /^\s+(mode|role|sections):\s*(.*)$/.exec(line);
       if (subKey) {
         const [, sk, sv] = subKey;
-        if (sk === 'mode') { curObj.mode = sv.trim().replace(/^["']|["']$/g, ''); inSections = false; }
-        else if (sk === 'role') { curObj.role = sv.trim().replace(/^["']|["']$/g, ''); inSections = false; }
-        else if (sk === 'sections') { inSections = true; }
+        const svClean = stripYamlInlineComment(sv);
+        if (sk === 'mode') { curObj.mode = unquoteYamlScalar(svClean); inSections = false; }
+        else if (sk === 'role') { curObj.role = unquoteYamlScalar(svClean); inSections = false; }
+        else if (sk === 'sections') {
+          if (svClean.length > 0) {
+            const sec = parseInlineFlowSections(svClean);
+            if (!sec.ok) schemaErrors.push('sections: ' + sec.error);
+            else curObj.sections.push(...sec.items);
+            inSections = false;
+          } else {
+            inSections = true;
+          }
+        }
       }
     }
   }
@@ -198,7 +343,7 @@ function parsePortableYamlList(text) {
     const hm = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/.exec(l);
     if (hm) headings.push(hm[1].trim());
   }
-  return { hasFrontmatter: true, name, hasComposes, hasUses, entries, body, headings };
+  return { hasFrontmatter: true, name, hasComposes, hasUses, entries, schemaErrors, body, headings };
 }
 
 function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' } = {}) {
@@ -210,6 +355,9 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
     if (m.error) {
       findings.push({ code: 'composes/schema', severity: 'error', path: rec.path, line: 1, skill: rec.slug, message: m.error, fix: 'Fix YAML frontmatter fence in ' + rec.path });
       continue;
+    }
+    for (const se of m.schemaErrors ?? []) {
+      findings.push({ code: 'composes/schema', severity: 'error', path: rec.path, line: 1, skill: rec.slug, message: se, fix: 'Declare composes: as a valid YAML list of skill slugs or { skill, mode, sections } entries in ' + rec.path });
     }
     if (m.hasUses) {
       findings.push({
@@ -244,6 +392,30 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
       const target = bySlug.get(e.skill) ?? bySlug.get(bare);
       if (!target) {
         findings.push({ code: 'composes/dangling', severity: 'error', path: rec.path, line: 1, skill: rec.slug, child: e.skill, message: 'composed target "' + e.skill + '" does not exist', fix: 'create or install "' + e.skill + '" or pass --skills-root' });
+        continue;
+      }
+      if (Array.isArray(e.sections) && e.sections.length > 0) {
+        const heads = target.meta.headings ?? [];
+        const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9§]+/g, ' ').trim();
+        for (const sec of e.sections) {
+          const ns = norm(sec);
+          const matched = heads.some((h) => {
+            const nh = norm(h);
+            return nh === ns || nh.startsWith(ns + ' ') || (ns.startsWith('§') && new RegExp('(^|\s)' + ns.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '($|\s)').test(nh));
+          });
+          if (!matched) {
+            findings.push({
+              code: 'composes/section-missing',
+              severity: 'error',
+              path: rec.path,
+              line: 1,
+              skill: rec.slug,
+              child: e.skill,
+              message: 'section anchor "' + sec + '" not found in target "' + e.skill + '"',
+              fix: 'update sections: to match an existing heading in ' + target.path,
+            });
+          }
+        }
       }
     }
   }

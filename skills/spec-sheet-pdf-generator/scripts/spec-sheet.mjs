@@ -385,6 +385,12 @@ export function lintSpec(spec) {
   }
 
   // 4. Datums & GD&T Feature Control Frames (§4)
+  const VALID_VIEWS = new Set(['front', 'top', 'side', 'right']);
+  const featureById = new Map(
+    (Array.isArray(spec.features) ? spec.features : [])
+      .filter((feat) => feat && typeof feat.id === 'string' && feat.id.trim())
+      .map((feat) => [feat.id.trim(), feat]),
+  );
   const declaredDatums = new Set();
   if (Array.isArray(spec.datums)) {
     for (let i = 0; i < spec.datums.length; i++) {
@@ -393,6 +399,12 @@ export function lintSpec(spec) {
         err('SS_DATUM_INVALID', '$.datums[' + i + ']', 'Datum label must be a single uppercase letter (A-Z).', 'Use uppercase letters such as A, B, C.');
       } else {
         declaredDatums.add(d.label.trim());
+        if (d.view !== undefined && (typeof d.view !== 'string' || !VALID_VIEWS.has(d.view.trim().toLowerCase()))) {
+          err('SS_DATUM_PLACEMENT', '$.datums[' + i + '].view', 'Datum "' + d.label.trim() + '" specifies unsupported view "' + String(d.view) + '".', 'Use view "front", "top", "side", or "right" so the datum can be rendered.');
+        }
+        if (d.feature_id !== undefined && (typeof d.feature_id !== 'string' || !featureById.has(d.feature_id.trim()))) {
+          err('SS_DATUM_PLACEMENT', '$.datums[' + i + '].feature_id', 'Datum "' + d.label.trim() + '" references unknown feature_id "' + String(d.feature_id) + '".', 'Reference an existing feature id in features[] or omit feature_id.');
+        }
       }
     }
   }
@@ -449,6 +461,12 @@ export function lintSpec(spec) {
       if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) {
         err('SS_DIM_INVALID', dp, 'Dimension nominal must be a positive number.', 'Set nominal > 0.');
         continue;
+      }
+      if (d.view !== undefined && (typeof d.view !== 'string' || !VALID_VIEWS.has(d.view.trim().toLowerCase()))) {
+        err('SS_DIM_INVALID', dp + '.view', 'Dimension "' + String(d.id || i) + '" specifies unsupported view "' + String(d.view) + '".', 'Use view "front", "top", "side", or "right".');
+      }
+      if (d.axis !== undefined && (typeof d.axis !== 'string' || !['x', 'y', 'z'].includes(d.axis.trim().toLowerCase()))) {
+        err('SS_DIM_INVALID', dp + '.axis', 'Dimension "' + String(d.id || i) + '" specifies unsupported axis "' + String(d.axis) + '".', 'Use axis "x", "y", or "z".');
       }
       if (d.label_offset_mm !== undefined && Number(d.label_offset_mm) < 10) {
         warn('SS_DIM_SPACING', dp + '.label_offset_mm', 'Dimension offset (' + d.label_offset_mm + ' mm) is below the 10 mm minimum outline clearance.', 'Increase label_offset_mm to >= 10 mm per open-drafting-standard §6.');
@@ -534,12 +552,176 @@ function formatMetric(val, units) {
   return s;
 }
 
+function formatTolValue(val, units, minDecimals = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  let s = minDecimals > 0 ? n.toFixed(minDecimals) : (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, ''));
+  if (units === 'in' && n > 0 && n < 1 && s.startsWith('0.')) s = s.slice(1);
+  return s;
+}
+
+function formatTolerancePair(tolPlus, tolMinus, units) {
+  if (typeof tolPlus !== 'number' && typeof tolMinus !== 'number') return '';
+  const p = Number(tolPlus ?? tolMinus ?? 0);
+  const m = Number(tolMinus ?? tolPlus ?? 0);
+  const dec = (x) => {
+    if (Number.isInteger(x)) return 0;
+    const trimmed = x.toFixed(3).replace(/0+$/, '');
+    const dot = trimmed.indexOf('.');
+    return dot < 0 ? 0 : trimmed.length - dot - 1;
+  };
+  const places = Math.max(dec(p), dec(m));
+  return '+' + formatTolValue(p, units, places) + '/-' + formatTolValue(m, units, places);
+}
+
+function normalizeViewName(view) {
+  const v = String(view || 'front').trim().toLowerCase();
+  if (v === 'right') return 'side';
+  return v;
+}
+
+function formatFeatureNominal(feat, units) {
+  if (feat.kind === 'bore' && feat.diameter > 0) return 'DIA ' + formatMetric(feat.diameter, units);
+  if (feat.kind === 'slot' && feat.width > 0 && feat.height > 0) return formatMetric(feat.width, units) + 'x' + formatMetric(feat.height, units);
+  return feat.kind ? String(feat.kind).toUpperCase() : 'FEATURE';
+}
+
+function formatFeatureSummaryLine(feat, units) {
+  const parts = [String(feat.id || 'F') + (feat.label ? ' ' + feat.label : '') + ': ' + formatFeatureNominal(feat, units)];
+  const tol = formatTolerancePair(feat.tol_plus, feat.tol_minus, units);
+  if (tol) parts.push(tol);
+  parts.push(units);
+  if (typeof feat.ra_um === 'number' && Number.isFinite(feat.ra_um)) parts.push('Ra ' + formatMetric(feat.ra_um, 'mm') + ' um');
+  if (feat.critical) parts.push('[CRIT]');
+  return parts.join(' ');
+}
+
+function formatDimensionLabel(d, units) {
+  const nom = formatMetric(d.nominal, units);
+  if (d.reference) return '(' + nom + ' ' + units + ')';
+  const tol = formatTolerancePair(d.tol_plus, d.tol_minus, units);
+  return tol ? (nom + ' ' + tol + ' ' + units) : (nom + ' ' + units);
+}
+
+export function resolveDatumPlacements(spec, layout) {
+  const datums = Array.isArray(spec.datums) ? spec.datums : [];
+  const features = Array.isArray(spec.features) ? spec.features : [];
+  const { views, unitFactor, scaleRatio } = layout;
+  const edgeOrder = ['bottom', 'left', 'right', 'top'];
+  const edgeCounts = new Map();
+  const placed = [];
+
+  for (let i = 0; i < datums.length; i++) {
+    const d = datums[i];
+    if (!d || typeof d.label !== 'string' || !/^[A-Z]$/.test(d.label.trim())) continue;
+    const label = d.label.trim();
+    const viewName = normalizeViewName(d.view);
+    const v = views[viewName];
+    if (!v) continue;
+
+    const desc = String(d.feature || '').toLowerCase();
+    let matchedFeature = null;
+    if (typeof d.feature_id === 'string' && d.feature_id.trim()) {
+      matchedFeature = features.find((f) => f && f.id === d.feature_id.trim()) ?? null;
+    }
+    if (!matchedFeature && /(bore|hole|axis)/.test(desc)) {
+      matchedFeature = features.find((f) => f && f.kind === 'bore' && f.diameter > 0) ?? null;
+    }
+    if (!matchedFeature && /slot/.test(desc)) {
+      matchedFeature = features.find((f) => f && f.kind === 'slot' && f.width > 0 && f.height > 0) ?? null;
+    }
+
+    if (matchedFeature && (viewName === 'front' || viewName === 'top')) {
+      const fx = v.x + (Number(matchedFeature.x) || 0) * unitFactor * scaleRatio;
+      const fy = viewName === 'front'
+        ? v.y + v.h - (Number(matchedFeature.y) || 0) * unitFactor * scaleRatio
+        : v.y + v.h / 2;
+      const r = matchedFeature.kind === 'bore'
+        ? ((Number(matchedFeature.diameter) || 0) * unitFactor * scaleRatio) / 2
+        : ((Number(matchedFeature.height) || 0) * unitFactor * scaleRatio) / 2;
+      placed.push({
+        label,
+        view: viewName,
+        placement: 'feature:' + (matchedFeature.id || matchedFeature.kind),
+        anchorX: fx,
+        anchorY: viewName === 'front' ? Math.max(v.y, fy - r - 3) : v.y,
+        boxX: fx,
+        boxY: v.y - 12.5,
+        kind: 'feature-top',
+      });
+      continue;
+    }
+
+    let edge = null;
+    if (/(bottom|base|mounting face|lower)/.test(desc)) edge = 'bottom';
+    else if (/(left)/.test(desc)) edge = 'left';
+    else if (/(right)/.test(desc)) edge = 'right';
+    else if (/(top|upper)/.test(desc)) edge = 'top';
+    else edge = edgeOrder[i % edgeOrder.length];
+
+    const slotKey = viewName + ':' + edge;
+    const slotIdx = edgeCounts.get(slotKey) ?? 0;
+    edgeCounts.set(slotKey, slotIdx + 1);
+    const frac = Math.min(0.82, 0.22 + slotIdx * 0.24);
+
+    if (edge === 'bottom') {
+      placed.push({ label, view: viewName, placement: 'edge:bottom', anchorX: v.x + v.w * frac, anchorY: v.y + v.h, kind: 'edge-bottom' });
+    } else if (edge === 'left') {
+      placed.push({ label, view: viewName, placement: 'edge:left', anchorX: v.x, anchorY: v.y + v.h * (0.5 + (slotIdx % 2) * 0.2 - Math.floor(slotIdx / 2) * 0.2), kind: 'edge-left' });
+    } else if (edge === 'right') {
+      placed.push({ label, view: viewName, placement: 'edge:right', anchorX: v.x + v.w, anchorY: v.y + v.h * frac, kind: 'edge-right' });
+    } else {
+      placed.push({ label, view: viewName, placement: 'edge:top', anchorX: v.x + v.w * frac, anchorY: v.y, kind: 'edge-top' });
+    }
+  }
+  return placed;
+}
+
+function renderDatumSymbolSvg(p) {
+  const out = [];
+  out.push('    <g class="datum-symbol" data-datum="' + escapeXml(p.label) + '" data-view="' + escapeXml(p.view) + '" data-placement="' + escapeXml(p.placement) + '">');
+  if (p.kind === 'feature-top') {
+    const dx = p.anchorX;
+    const ay = p.anchorY;
+    const by = p.boxY;
+    out.push('      <line class="dim" x1="' + dx.toFixed(2) + '" y1="' + ay.toFixed(2) + '" x2="' + dx.toFixed(2) + '" y2="' + (by + 6.4).toFixed(2) + '" />');
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + ay.toFixed(2) + ' ' + (dx - 2.0).toFixed(2) + ',' + (ay - 3.2).toFixed(2) + ' ' + (dx + 2.0).toFixed(2) + ',' + (ay - 3.2).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + (dx - 3.2).toFixed(2) + '" y="' + by.toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + dx.toFixed(2) + '" y="' + (by + 4.5).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  } else if (p.kind === 'edge-bottom') {
+    const dx = p.anchorX;
+    const dy = p.anchorY;
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + ' ' + (dx + 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + (dx - 3.2).toFixed(2) + '" y="' + (dy + 3.5).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + dx.toFixed(2) + '" y="' + (dy + 8.1).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  } else if (p.kind === 'edge-left') {
+    const dx = p.anchorX;
+    const dy = p.anchorY;
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy - 2.2).toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy + 2.2).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + (dx - 9.9).toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + (dx - 6.7).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  } else if (p.kind === 'edge-right') {
+    const dx = p.anchorX;
+    const dy = p.anchorY;
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx + 3.5).toFixed(2) + ',' + (dy - 2.2).toFixed(2) + ' ' + (dx + 3.5).toFixed(2) + ',' + (dy + 2.2).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + (dx + 3.5).toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + (dx + 6.7).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  } else {
+    const dx = p.anchorX;
+    const dy = p.anchorY;
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 2.2).toFixed(2) + ',' + (dy - 3.5).toFixed(2) + ' ' + (dx + 2.2).toFixed(2) + ',' + (dy - 3.5).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + (dx - 3.2).toFixed(2) + '" y="' + (dy - 9.9).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + dx.toFixed(2) + '" y="' + (dy - 5.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  }
+  out.push('    </g>');
+  return out;
+}
+
 export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const { format: fmt, drawable, titleBlock, views, scaleRatio, unitFactor, projection } = layout;
   const p = spec.part ?? {};
   const s = spec.sheet ?? {};
   const units = s.units ?? 'mm';
-  const env = spec.envelope ?? { width: 0, height: 0, depth: 0 };
   const fontH = Math.max(2.5, Number(s.font_height_mm ?? 3.0));
   const out = [];
 
@@ -579,6 +761,20 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
     out.push('  <text x="' + (drawable.x - 4) + '" y="' + ly.toFixed(2) + '" font-size="2.8" text-anchor="middle">' + letters[r] + '</text>');
   }
 
+  const datumPlacements = resolveDatumPlacements(spec, layout);
+
+  // Track max horizontal dimension offset below front/side for view titles
+  const dims = Array.isArray(spec.dimensions) ? spec.dimensions : [];
+  let maxFrontBottomOffset = 12;
+  let maxSideBottomOffset = 12;
+  for (const d of dims) {
+    const vn = normalizeViewName(d?.view);
+    const ax = String(d?.axis || 'x').trim().toLowerCase();
+    const off = Number(d?.label_offset_mm) > 0 ? Number(d.label_offset_mm) : 12;
+    if (vn === 'front' && ax === 'x') maxFrontBottomOffset = Math.max(maxFrontBottomOffset, off);
+    if (vn === 'side' && ax === 'z') maxSideBottomOffset = Math.max(maxSideBottomOffset, off);
+  }
+
   // Front view
   const f = views.front;
   out.push('  <g id="view-front">');
@@ -596,29 +792,15 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
       const sh = feat.height * unitFactor * scaleRatio;
       out.push('    <rect class="obj" x="' + (fx - sw / 2).toFixed(2) + '" y="' + (fy - sh / 2).toFixed(2) + '" width="' + sw.toFixed(2) + '" height="' + sh.toFixed(2) + '" rx="' + (sh / 2).toFixed(2) + '" />');
     }
+    if (feat.critical) {
+      const tag = String(feat.id || 'F') + ' ' + formatFeatureNominal(feat, units) + ' ' + formatTolerancePair(feat.tol_plus, feat.tol_minus, units) + (typeof feat.ra_um === 'number' ? ' Ra ' + formatMetric(feat.ra_um, 'mm') : '');
+      out.push('    <text class="feature-callout" data-feature-id="' + escapeXml(feat.id || '') + '" x="' + fx.toFixed(2) + '" y="' + (fy - 2.0).toFixed(2) + '" font-size="2.5" text-anchor="middle">' + escapeXml(tag) + '</text>');
+    }
   }
-  out.push('    <text x="' + (f.x + f.w / 2).toFixed(2) + '" y="' + (f.y + f.h + 18).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">FRONT VIEW</text>');
-  // Datum markers A, B, C on Front view
-  if ((spec.datums ?? []).some((d) => d.label === 'A')) {
-    const dx = f.x + f.w * 0.22;
-    const dy = f.y + f.h;
-    out.push('    <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + ' ' + (dx + 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + '" fill="#111827" />');
-    out.push('    <rect class="tb" x="' + (dx - 3.2).toFixed(2) + '" y="' + (dy + 3.5).toFixed(2) + '" width="6.4" height="6.4" />');
-    out.push('    <text x="' + dx.toFixed(2) + '" y="' + (dy + 8.1).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">A</text>');
+  for (const dp of datumPlacements.filter((d) => d.view === 'front')) {
+    out.push(...renderDatumSymbolSvg(dp));
   }
-  if ((spec.datums ?? []).some((d) => d.label === 'C')) {
-    const dx = f.x;
-    const dy = f.y + f.h * 0.5;
-    out.push('    <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy - 2.2).toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy + 2.2).toFixed(2) + '" fill="#111827" />');
-    out.push('    <rect class="tb" x="' + (dx - 9.9).toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
-    out.push('    <text x="' + (dx - 6.7).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">C</text>');
-  }
-  // Overall X dimension below Front view with 1.5mm gap & 2mm overshoot (§6)
-  const dimY = f.y + f.h + 11;
-  out.push('    <line class="dim" x1="' + f.x.toFixed(2) + '" y1="' + (f.y + f.h + 1.5).toFixed(2) + '" x2="' + f.x.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
-  out.push('    <line class="dim" x1="' + (f.x + f.w).toFixed(2) + '" y1="' + (f.y + f.h + 1.5).toFixed(2) + '" x2="' + (f.x + f.w).toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
-  out.push('    <line class="dim" x1="' + f.x.toFixed(2) + '" y1="' + dimY.toFixed(2) + '" x2="' + (f.x + f.w).toFixed(2) + '" y2="' + dimY.toFixed(2) + '" />');
-  out.push('    <text x="' + (f.x + f.w / 2).toFixed(2) + '" y="' + (dimY - 1.2).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle">' + escapeXml(formatMetric(env.width, units) + ' ' + units) + '</text>');
+  out.push('    <text x="' + (f.x + f.w / 2).toFixed(2) + '" y="' + (f.y + f.h + maxFrontBottomOffset + 10).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">FRONT VIEW</text>');
   out.push('  </g>');
 
   // Top view
@@ -634,6 +816,9 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
       out.push('    <line class="center" x1="' + fx.toFixed(2) + '" y1="' + (t.y - 2).toFixed(2) + '" x2="' + fx.toFixed(2) + '" y2="' + (t.y + t.h + 2).toFixed(2) + '" />');
     }
   }
+  for (const dp of datumPlacements.filter((d) => d.view === 'top')) {
+    out.push(...renderDatumSymbolSvg(dp));
+  }
   out.push('    <text x="' + (t.x + t.w / 2).toFixed(2) + '" y="' + (t.y - 5).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">TOP VIEW</text>');
   out.push('  </g>');
 
@@ -641,13 +826,57 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const r = views.side;
   out.push('  <g id="view-side">');
   out.push('    <rect class="obj" x="' + r.x.toFixed(2) + '" y="' + r.y.toFixed(2) + '" width="' + r.w.toFixed(2) + '" height="' + r.h.toFixed(2) + '" />');
-  const dimX = r.x + r.w + 10;
-  out.push('    <line class="dim" x1="' + (r.x + r.w + 1.5).toFixed(2) + '" y1="' + r.y.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + r.y.toFixed(2) + '" />');
-  out.push('    <line class="dim" x1="' + (r.x + r.w + 1.5).toFixed(2) + '" y1="' + (r.y + r.h).toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + (r.y + r.h).toFixed(2) + '" />');
-  out.push('    <line class="dim" x1="' + dimX.toFixed(2) + '" y1="' + r.y.toFixed(2) + '" x2="' + dimX.toFixed(2) + '" y2="' + (r.y + r.h).toFixed(2) + '" />');
-  out.push('    <text x="' + (dimX + 3).toFixed(2) + '" y="' + (r.y + r.h / 2 + 1).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '">' + escapeXml(formatMetric(env.height, units)) + '</text>');
-  out.push('    <text x="' + (r.x + r.w / 2).toFixed(2) + '" y="' + (r.y + r.h + 18).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">RIGHT VIEW</text>');
+  for (const dp of datumPlacements.filter((d) => d.view === 'side')) {
+    out.push(...renderDatumSymbolSvg(dp));
+  }
+  out.push('    <text x="' + (r.x + r.w / 2).toFixed(2) + '" y="' + (r.y + r.h + maxSideBottomOffset + 10).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">RIGHT VIEW</text>');
   out.push('  </g>');
+
+  // Render every supplied dimension record from spec.dimensions[] respecting view, axis, tolerance, reference flag, and label_offset_mm (§5, §6)
+  if (dims.length > 0) {
+    out.push('  <g id="dimensions">');
+    const segCursors = new Map();
+    for (let i = 0; i < dims.length; i++) {
+      const d = dims[i];
+      if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) continue;
+      const vn = normalizeViewName(d.view);
+      const v = views[vn];
+      if (!v) continue;
+      const ax = String(d.axis || 'x').trim().toLowerCase();
+      const offset = Number(d.label_offset_mm) > 0 ? Number(d.label_offset_mm) : 12;
+      const lenMm = d.nominal * unitFactor * scaleRatio;
+      const label = formatDimensionLabel(d, units);
+      const dimId = String(d.id || ('D' + (i + 1)));
+      const cursorKey = vn + ':' + ax;
+      const isHorizontal = (ax === 'x') || (vn === 'side' && ax === 'z');
+      const maxSpan = isHorizontal ? v.w : v.h;
+      const startOff = d.span === 'overall' ? 0 : (segCursors.get(cursorKey) ?? 0);
+      const drawLen = d.span === 'overall' ? maxSpan : Math.min(lenMm, Math.max(0, maxSpan - startOff));
+      if (d.span !== 'overall') segCursors.set(cursorKey, startOff + drawLen);
+
+      out.push('    <g class="dimension" data-dim-id="' + escapeXml(dimId) + '" data-view="' + escapeXml(vn) + '" data-axis="' + escapeXml(ax) + '" data-label-offset-mm="' + offset.toFixed(2) + '" data-reference="' + (d.reference ? 'true' : 'false') + '">');
+      if (isHorizontal) {
+        const x1 = v.x + startOff;
+        const x2 = x1 + drawLen;
+        const dimY = v.y + v.h + offset;
+        out.push('      <line class="dim" x1="' + x1.toFixed(2) + '" y1="' + (v.y + v.h + 1.5).toFixed(2) + '" x2="' + x1.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + x2.toFixed(2) + '" y1="' + (v.y + v.h + 1.5).toFixed(2) + '" x2="' + x2.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + x1.toFixed(2) + '" y1="' + dimY.toFixed(2) + '" x2="' + x2.toFixed(2) + '" y2="' + dimY.toFixed(2) + '" />');
+        out.push('      <text x="' + ((x1 + x2) / 2).toFixed(2) + '" y="' + (dimY - 1.2).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle">' + escapeXml(label) + '</text>');
+      } else {
+        const y1 = v.y + startOff;
+        const y2 = y1 + drawLen;
+        const dimX = v.x + v.w + offset;
+        const midY = (y1 + y2) / 2;
+        out.push('      <line class="dim" x1="' + (v.x + v.w + 1.5).toFixed(2) + '" y1="' + y1.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + y1.toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + (v.x + v.w + 1.5).toFixed(2) + '" y1="' + y2.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + y2.toFixed(2) + '" />');
+        out.push('      <line class="dim" x1="' + dimX.toFixed(2) + '" y1="' + y1.toFixed(2) + '" x2="' + dimX.toFixed(2) + '" y2="' + y2.toFixed(2) + '" />');
+        out.push('      <text x="' + (dimX - 1.2).toFixed(2) + '" y="' + midY.toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle" transform="rotate(-90 ' + (dimX - 1.2).toFixed(2) + ' ' + midY.toFixed(2) + ')">' + escapeXml(label) + '</text>');
+      }
+      out.push('    </g>');
+    }
+    out.push('  </g>');
+  }
 
   // Feature Control Frame summary table (upper-right area)
   const fcfX = drawable.x + drawable.w - 140;
@@ -671,6 +900,21 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
       }
       out.push('    <text x="' + (cx + 2.5).toFixed(2) + '" y="' + (fcfY + 4.9).toFixed(2) + '" font-size="2.6">' + escapeXml(fc.applies_to || '') + '</text>');
       fcfY += 9;
+    }
+    out.push('  </g>');
+  }
+
+  // Feature specifications & critical tolerances/surface finishes table (§5)
+  const specFeatures = Array.isArray(spec.features) ? spec.features : [];
+  if (specFeatures.length > 0) {
+    let fsY = fcfY + 8;
+    out.push('  <g id="feature-specs">');
+    out.push('    <text x="' + fcfX.toFixed(2) + '" y="' + fsY.toFixed(2) + '" font-size="3.4" font-weight="bold">FEATURE TOLERANCES &amp; SURFACE FINISH</text>');
+    fsY += 5;
+    for (const feat of specFeatures) {
+      const line = formatFeatureSummaryLine(feat, units);
+      out.push('    <text data-feature-id="' + escapeXml(feat.id || '') + '" x="' + fcfX.toFixed(2) + '" y="' + fsY.toFixed(2) + '" font-size="2.6"' + (feat.critical ? ' font-weight="bold"' : '') + '>' + escapeXml(line) + '</text>');
+      fsY += 5.2;
     }
     out.push('  </g>');
   }
@@ -765,33 +1009,42 @@ export function renderPdf(spec, layout, lintResult, { draftWatermark = false } =
     txt(vx + 2, vy - 9, 7, 'F2', label);
   }
 
-  // Right column: Specifications, GD&T, Dimensions
+  // Right column: Specifications, GD&T, Dimensions, Critical Features
   const rx = 452;
-  let ry = pageH - 102;
-  txt(rx, ry, 10, 'F2', '1. ENVELOPE & DRAFTING PARAMETERS');
-  ry -= 15;
-  txt(rx, ry, 8.5, 'F3', 'Envelope (' + s.units + '): ' + env.width + ' W x ' + env.height + ' H x ' + env.depth + ' D');
+  let ry = pageH - 100;
+  txt(rx, ry, 9.5, 'F2', '1. ENVELOPE & DRAFTING PARAMETERS');
   ry -= 13;
-  txt(rx, ry, 8.5, 'F3', 'Sheet: ' + s.size + '  |  Tol Class: ' + s.tolerance_class + '  |  Font Floor: ' + s.font_height_mm + ' mm');
-  ry -= 13;
-  txt(rx, ry, 8.5, 'F3', 'Datums: ' + (spec.datums ?? []).map((d) => d.label + '=' + d.feature).join('; '));
+  txt(rx, ry, 8, 'F3', 'Envelope (' + s.units + '): ' + env.width + ' W x ' + env.height + ' H x ' + env.depth + ' D');
+  ry -= 11.5;
+  txt(rx, ry, 8, 'F3', 'Sheet: ' + s.size + '  |  Tol Class: ' + s.tolerance_class + '  |  Font Floor: ' + s.font_height_mm + ' mm');
+  ry -= 11.5;
+  txt(rx, ry, 8, 'F3', ('Datums: ' + (spec.datums ?? []).map((d) => d.label + '=' + d.feature).join('; ')).slice(0, 74));
 
-  ry -= 22;
-  txt(rx, ry, 10, 'F2', '2. GD&T FEATURE CONTROL FRAMES');
-  ry -= 14;
-  for (const fc of (spec.fcf ?? []).slice(0, 8)) {
+  ry -= 18;
+  txt(rx, ry, 9.5, 'F2', '2. GD&T FEATURE CONTROL FRAMES');
+  ry -= 13;
+  for (const fc of (spec.fcf ?? []).slice(0, 6)) {
     const line = '[' + (fc.symbol || fc.control) + ' | ' + (fc.diameter_zone ? 'DIA ' : '') + fc.tolerance + (fc.modifier ? ' ' + fc.modifier : '') + (fc.datums?.length ? ' | ' + fc.datums.join(' | ') : '') + '] ' + (fc.applies_to || '');
     txt(rx, ry, 8, 'F3', line.slice(0, 74));
-    ry -= 12;
+    ry -= 11;
   }
 
   ry -= 10;
-  txt(rx, ry, 10, 'F2', '3. KEY DIMENSIONS & TOLERANCES');
-  ry -= 14;
-  for (const d of (spec.dimensions ?? []).slice(0, 10)) {
-    const tol = d.reference ? '(REF)' : (d.tol_plus !== undefined ? '+' + d.tol_plus + '/-' + (d.tol_minus ?? d.tol_plus) : 'GEN-' + s.tolerance_class);
-    txt(rx, ry, 8, 'F3', (d.id || 'D') + ' [' + d.view + '/' + d.axis + ']: ' + d.nominal + ' ' + s.units + ' ' + tol);
-    ry -= 12;
+  txt(rx, ry, 9.5, 'F2', '3. KEY DIMENSIONS & TOLERANCES');
+  ry -= 13;
+  for (const d of (spec.dimensions ?? []).slice(0, 7)) {
+    const tol = d.reference ? '(REF)' : (d.tol_plus !== undefined ? formatTolerancePair(d.tol_plus, d.tol_minus, s.units) : 'GEN-' + s.tolerance_class);
+    txt(rx, ry, 8, 'F3', ((d.id || 'D') + ' [' + d.view + '/' + d.axis + ']: ' + d.nominal + ' ' + s.units + ' ' + tol).slice(0, 74));
+    ry -= 11;
+  }
+
+  ry -= 10;
+  txt(rx, ry, 9.5, 'F2', '4. FEATURE TOLERANCES & SURFACE FINISH');
+  ry -= 13;
+  for (const feat of (spec.features ?? []).slice(0, 6)) {
+    if (ry < 142) break;
+    txt(rx, ry, 8, 'F3', formatFeatureSummaryLine(feat, s.units).slice(0, 74));
+    ry -= 11;
   }
 
   // Lower-right Title Block + Lint Status
@@ -871,6 +1124,21 @@ export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
   const draftWatermark = !lint.ok && forceDraft;
   const svg = renderSvg(spec, lint.layout, { draftWatermark });
   const pdf = renderPdf(spec, lint.layout, lint, { draftWatermark });
+  const units = spec.sheet?.units ?? 'mm';
+  const datumsRendered = resolveDatumPlacements(spec, lint.layout).map((d) => ({
+    label: d.label,
+    view: d.view,
+    placement: d.placement,
+  }));
+  const featuresSummary = (Array.isArray(spec.features) ? spec.features : []).map((feat) => ({
+    id: feat.id ?? null,
+    label: feat.label ?? null,
+    kind: feat.kind ?? null,
+    critical: Boolean(feat.critical),
+    nominal: formatFeatureNominal(feat, units),
+    tolerance: formatTolerancePair(feat.tol_plus, feat.tol_minus, units) || null,
+    ra_um: typeof feat.ra_um === 'number' ? feat.ra_um : null,
+  }));
   const lintReport = {
     schema_version: 1,
     part_number: spec.part?.part_number ?? null,
@@ -880,6 +1148,9 @@ export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
     warning_count: lint.warnings.length,
     errors: lint.errors,
     warnings: lint.warnings,
+    features_summary: featuresSummary,
+    datums_rendered: datumsRendered,
+    dimensions_rendered: Array.isArray(spec.dimensions) ? spec.dimensions.length : 0,
     layout: lint.layout,
     next_step: 'Open ' + slug + '.svg (or rasterized PNG) in a vision reader and inspect all 5 visual review criteria before delivery.',
   };

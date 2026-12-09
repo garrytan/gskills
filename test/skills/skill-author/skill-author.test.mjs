@@ -123,6 +123,26 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
     expect(portRes.canonical_engine).toBe('unavailable');
     expect(portRes.errors.some((e) => e.code === 'composes/dangling')).toBe(true);
 
+    // Portable fallback catches inline flow composes lists, invalid scalar composes, and inline sections
+    const inlineDang = writeSkill('inline-dang', 'mutating: true\ncomposes: [nonexistent-skill]\n', '# Inline Dangling\n');
+    const inlineDangRes = await validateComposePath(inlineDang, { skillsRoot: root, noCanonical: true });
+    expect(inlineDangRes.ok).toBe(false);
+    expect(inlineDangRes.errors.some((e) => e.code === 'composes/dangling')).toBe(true);
+
+    const inlineScalar = writeSkill('inline-scalar', 'mutating: true\ncomposes: not-a-list\n', '# Inline Scalar\n');
+    const inlineScalarRes = await validateComposePath(inlineScalar, { skillsRoot: root, noCanonical: true });
+    expect(inlineScalarRes.ok).toBe(false);
+    expect(inlineScalarRes.errors.some((e) => e.code === 'composes/schema')).toBe(true);
+
+    const inlineObjSec = writeSkill('inline-obj-sec', 'mutating: true\ncomposes: [{ skill: law-leaf, mode: required, sections: ["§1", "§99"] }]\n', '# Inline Obj\n');
+    const inlineObjRes = await validateComposePath(inlineObjSec, { skillsRoot: root, noCanonical: true });
+    expect(inlineObjRes.ok).toBe(false);
+    expect(inlineObjRes.errors.some((e) => e.code === 'composes/section-missing')).toBe(true);
+
+    const emptyInline = writeSkill('empty-inline', 'mutating: false\ncomposes: []\n', '# Empty\n');
+    const emptyInlineRes = await validateComposePath(emptyInline, { skillsRoot: root, noCanonical: true });
+    expect(emptyInlineRes.ok).toBe(true);
+
     // Symlink target refusal
     const symLink = path.join(root, 'sym-target');
     fs.symlinkSync(path.join(root, 'law-leaf'), symLink);

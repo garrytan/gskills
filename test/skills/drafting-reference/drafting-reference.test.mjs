@@ -354,4 +354,67 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     const pdfBuf = renderPdf(good, lint.layout, lint);
     expect(pdfBuf.toString('utf8')).toContain('COMPLIANCE LINT: PASS \\(0 ERRORS\\)');
   });
+
+  test('renders critical feature tolerances/Ra across SVG, PDF, and lint report, draws every declared datum including B, and honors supplied dimensions[] + label_offset_mm', () => {
+    const root = testDir('spec-sheet-fidelity');
+    const outDir = path.join(root, 'out');
+    const spec = sampleSpec();
+    const res = buildSpecSheet(spec, outDir);
+    expect(res.ok).toBe(true);
+
+    const svg = fs.readFileSync(res.artifacts.svg, 'utf8');
+    const pdf = fs.readFileSync(res.artifacts.pdf, 'utf8');
+    const report = JSON.parse(fs.readFileSync(res.artifacts.lint, 'utf8'));
+
+    // 1. Critical feature tolerances and Ra finish present in SVG, PDF, and lint JSON
+    expect(svg).toContain('id="feature-specs"');
+    expect(svg).toContain('+0.02/-0.00');
+    expect(svg).toContain('Ra 0.8');
+    expect(svg).toContain('+0.05/-0.05');
+    expect(svg).toContain('Ra 1.6');
+    expect(pdf).toContain('4. FEATURE TOLERANCES & SURFACE FINISH');
+    expect(pdf).toContain('+0.02/-0.00');
+    expect(pdf).toContain('Ra 0.8');
+    expect(report.features_summary.find((f) => f.id === 'F1')).toMatchObject({
+      critical: true,
+      tolerance: '+0.02/-0.00',
+      ra_um: 0.8,
+    });
+
+    // 2. Every declared datum (A, B, C) rendered as a datum symbol on the blueprint
+    for (const label of ['A', 'B', 'C']) {
+      expect(svg).toContain('data-datum="' + label + '"');
+    }
+    expect(report.datums_rendered.map((d) => d.label)).toEqual(['A', 'B', 'C']);
+
+    // Unsupported datum view or unknown feature_id fails lint before building
+    const badDatumView = sampleSpec();
+    badDatumView.datums[1].view = 'isometric';
+    expect(lintSpec(badDatumView).errors.some((e) => e.code === 'SS_DATUM_PLACEMENT')).toBe(true);
+    const badDatumFeat = sampleSpec();
+    badDatumFeat.datums[1].feature_id = 'F99';
+    expect(lintSpec(badDatumFeat).errors.some((e) => e.code === 'SS_DATUM_PLACEMENT')).toBe(true);
+
+    // 3. Supplied dimensions[] rendered with tolerances, (REF) parentheses, and reactive label_offset_mm
+    expect(svg).toContain('data-dim-id="D1"');
+    expect(svg).toContain('data-dim-id="D2"');
+    expect(svg).toContain('data-dim-id="D3"');
+    expect(svg).toContain('data-dim-id="D4"');
+    expect(svg).toContain('data-dim-id="D5"');
+    expect(svg).toContain('42 +0.1/-0.1 mm');
+    expect(svg).toContain('(78 mm)');
+    expect(report.dimensions_rendered).toBe(5);
+
+    const moved = sampleSpec();
+    moved.dimensions.find((d) => d.id === 'D2').label_offset_mm = 28;
+    const movedOut = path.join(root, 'out-moved');
+    const movedRes = buildSpecSheet(moved, movedOut);
+    expect(movedRes.ok).toBe(true);
+    const movedSvg = fs.readFileSync(movedRes.artifacts.svg, 'utf8');
+    const extractDimY = (doc) => {
+      const m = /data-dim-id="D2"[^>]*>[\s\S]*?<text[^>]*y="([0-9.]+)"/.exec(doc);
+      return m ? Number(m[1]) : NaN;
+    };
+    expect(extractDimY(movedSvg) - extractDimY(svg)).toBeCloseTo(8, 2);
+  });
 });
