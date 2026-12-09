@@ -77,18 +77,28 @@ composes:
 - Fab package (reconcile BOM <-> CPL <-> population; exclude DNP; verify MPN/supplier fields and bottom-side rotation):
   ```bash
   set -euo pipefail
-  rm -rf fab/stage && mkdir -p fab/stage/gerbers
-  kicad-cli pcb export gerbers --board-plot-params --use-drill-file-origin -o fab/stage/gerbers/ <board>.kicad_pcb
-  kicad-cli pcb export drill --drill-origin plot --excellon-separate-th --generate-map -o fab/stage/gerbers/ <board>.kicad_pcb
-  kicad-cli pcb export pos --format csv --units mm --side both --exclude-dnp --use-drill-file-origin -o fab/stage/pos.csv <board>.kicad_pcb
-  kicad-cli pcb export ipcd356 -o fab/stage/<board>.d356 <board>.kicad_pcb
-  kicad-cli pcb export ipc2581 -o fab/stage/<board>.xml <board>.kicad_pcb
-  # Verify every expected layer Gerber, drill, CPL, netlist, and IPC-2581 file is non-empty before publishing:
-  rm -rf fab/gerbers && mv fab/stage/gerbers fab/gerbers && mv fab/stage/pos.csv fab/stage/<board>.d356 fab/stage/<board>.xml fab/ && rmdir fab/stage
+  mkdir -p fab/releases
+  rel=$(mktemp -d fab/releases/rel.XXXXXX)
+  tmp_link="fab/.current.${rel##*.}"
+  trap 'rm -rf "$rel" "$tmp_link"' ERR
+  mkdir -p "$rel/gerbers"
+  kicad-cli pcb export gerbers --board-plot-params --use-drill-file-origin -o "$rel/gerbers/" <board>.kicad_pcb
+  kicad-cli pcb export drill --drill-origin plot --excellon-separate-th --generate-map -o "$rel/gerbers/" <board>.kicad_pcb
+  kicad-cli pcb export pos --format csv --units mm --side both --exclude-dnp --use-drill-file-origin -o "$rel/pos.csv" <board>.kicad_pcb
+  kicad-cli pcb export ipcd356 -o "$rel/<board>.d356" <board>.kicad_pcb
+  kicad-cli pcb export ipc2581 -o "$rel/<board>.xml" <board>.kicad_pcb
+  # Enforce non-empty board deliverables before atomically switching fab/current (add In*_Cu / Paste / SilkS patterns for the board's stackup):
+  for req in "$rel/pos.csv" "$rel/<board>.d356" "$rel/<board>.xml"; do test -s "$req"; done
+  for pat in '*-Edge_Cuts.*' '*-F_Cu.*' '*-B_Cu.*' '*-F_Mask.*' '*-B_Mask.*' '*.drl'; do
+    find "$rel/gerbers" -maxdepth 1 -type f -name "$pat" -size +0c | grep -q .
+  done
+  ln -s "releases/$(basename "$rel")" "$tmp_link"
+  python3 -c 'import os,sys; os.replace(sys.argv[1], sys.argv[2])' "$tmp_link" fab/current
+  trap - ERR
   ```
   (BOM comes from the `ato` BOM target for `ato` projects, or `kicad-cli sch export bom --exclude-dnp` for KiCad-native schematics.)
 - **3D Mechanical Round-Trip (NO vacuous bare-board passes):**
   ```bash
-  kicad-cli pcb export step --no-dnp --force -o fab/<board>.step <board>.kicad_pcb
+  kicad-cli pcb export step --subst-models --no-dnp --force -o fab/<board>.step <board>.kicad_pcb
   ```
-  If `kicad-packages3d` is not installed (`KICAD9_3DMODEL_DIR` unset), vendor missing per-part STEP models into `${KIPRJMOD}/3d/`. On **every** STEP export (whether system 3D libraries are installed or not), verify every populated non-DNP footprint resolves a 3D model (or carries an explicit low-profile exemption) at the expected placement, assert exported STEP solid count `>= 1 + populated footprints with models`, and run true 3D enclosure/component clearance checks in CadQuery. A bare-board STEP is a FAILED collision check, not a pass.
+  Keep `--subst-models` enabled so valid footprints referencing `.wrl` models substitute matching installed `.step` files (or require explicit `.step` references if substitution is disabled). If `kicad-packages3d` is not installed (`KICAD9_3DMODEL_DIR` unset), vendor missing per-part STEP models into `${KIPRJMOD}/3d/`. On **every** STEP export (whether system 3D libraries are installed or not), verify every populated non-DNP footprint resolves a 3D model (or carries an explicit low-profile exemption) at the expected placement, assert exported STEP solid count `>= 1 + populated footprints with models`, and run true 3D enclosure/component clearance checks in CadQuery. A bare-board STEP is a FAILED collision check, not a pass.
