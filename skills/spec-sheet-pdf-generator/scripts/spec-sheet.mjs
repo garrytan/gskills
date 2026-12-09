@@ -157,7 +157,7 @@ export function sampleSpec() {
     },
     datums: [
       { label: 'A', feature: 'Bottom mounting face', view: 'front' },
-      { label: 'B', feature: 'Primary bearing bore axis', view: 'front' },
+      { label: 'B', feature: 'Primary bearing bore axis', feature_id: 'F1', view: 'front' },
       { label: 'C', feature: 'Left locating edge', view: 'front' },
     ],
     features: [
@@ -404,6 +404,23 @@ export function lintSpec(spec) {
         }
         if (d.feature_id !== undefined && (typeof d.feature_id !== 'string' || !featureById.has(d.feature_id.trim()))) {
           err('SS_DATUM_PLACEMENT', '$.datums[' + i + '].feature_id', 'Datum "' + d.label.trim() + '" references unknown feature_id "' + String(d.feature_id) + '".', 'Reference an existing feature id in features[] or omit feature_id.');
+        } else {
+          const featMatch = resolveDatumFeature(d, Array.isArray(spec.features) ? spec.features : []);
+          if (featMatch.ambiguous) {
+            err(
+              'SS_DATUM_PLACEMENT',
+              '$.datums[' + i + '].feature',
+              'Datum "' + d.label.trim() + '" ("' + String(d.feature || '') + '") ambiguously matches multiple features (' + featMatch.candidates.map((c) => c.id || c.kind).join(', ') + ').',
+              'Set datums[' + i + '].feature_id explicitly to target the intended feature.',
+            );
+          } else if (featMatch.missing) {
+            err(
+              'SS_DATUM_PLACEMENT',
+              '$.datums[' + i + '].feature',
+              'Datum "' + d.label.trim() + '" ("' + String(d.feature || '') + '") references a bore/hole/slot feature, but no matching feature exists in features[].',
+              'Add the referenced feature to features[] or set feature_id explicitly.',
+            );
+          }
         }
       }
     }
@@ -475,6 +492,45 @@ export function lintSpec(spec) {
       if (!groups.has(key)) groups.set(key, { overall: [], segments: [] });
       if (d.span === 'overall' && !d.reference) groups.get(key).overall.push(d);
       if (d.span === 'segment' && !d.reference) groups.get(key).segments.push(d);
+    }
+    const allSegmentsByKey = new Map();
+    const axisEnvelope = (ax) => (ax === 'x' ? Number(env.width) : ax === 'y' ? Number(env.height) : ax === 'z' ? Number(env.depth) : NaN);
+    for (let i = 0; i < spec.dimensions.length; i++) {
+      const d = spec.dimensions[i];
+      if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) continue;
+      const vn = normalizeViewName(d.view);
+      const ax = String(d.axis || 'x').trim().toLowerCase();
+      const envSpan = axisEnvelope(ax);
+      if (!Number.isFinite(envSpan) || envSpan <= 0) continue;
+      if (d.span === 'overall') {
+        if (Math.abs(d.nominal - envSpan) > 1e-6) {
+          err(
+            'SS_DIM_SPAN_MISMATCH',
+            '$.dimensions[' + i + '].nominal',
+            'Overall dimension "' + String(d.id || i) + '" nominal (' + d.nominal + ') disagrees with envelope ' + ax + ' span (' + envSpan + ').',
+            'Match overall dimension nominal to envelope.' + (ax === 'x' ? 'width' : ax === 'y' ? 'height' : 'depth') + ' or mark span as "segment".',
+          );
+        }
+      } else {
+        const k = vn + ':' + ax;
+        const list = allSegmentsByKey.get(k) ?? [];
+        list.push(d);
+        allSegmentsByKey.set(k, list);
+      }
+    }
+    for (const [key, segs] of allSegmentsByKey) {
+      const ax = key.split(':')[1];
+      const envSpan = axisEnvelope(ax);
+      if (!Number.isFinite(envSpan) || envSpan <= 0) continue;
+      const totalSeg = segs.reduce((acc, item) => acc + item.nominal, 0);
+      if (totalSeg > envSpan + 1e-6) {
+        err(
+          'SS_DIM_SPAN_OVERFLOW',
+          '$.dimensions',
+          'Cumulative segment dimensions on ' + key + ' sum to ' + totalSeg + ', exceeding envelope span ' + envSpan + '.',
+          'Ensure segment dimensions on ' + key + ' sum to <= ' + envSpan + ' so drawn geometry matches printed nominals.',
+        );
+      }
     }
     for (const [key, g] of groups) {
       if (g.overall.length > 0 && g.segments.length >= 2) {
@@ -603,6 +659,54 @@ function formatDimensionLabel(d, units) {
   return tol ? (nom + ' ' + tol + ' ' + units) : (nom + ' ' + units);
 }
 
+function tokenizeLabel(str) {
+  return new Set(
+    String(str || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2 && !new Set(['the', 'and', 'for', 'primary', 'secondary', 'tertiary', 'datum', 'axis', 'feature', 'face']).has(t)),
+  );
+}
+
+function resolveDatumFeature(datum, features) {
+  const list = Array.isArray(features) ? features : [];
+  if (typeof datum?.feature_id === 'string' && datum.feature_id.trim()) {
+    const exact = list.find((f) => f && f.id === datum.feature_id.trim()) ?? null;
+    return { feature: exact, ambiguous: false, missing: !exact, candidates: exact ? [exact] : [] };
+  }
+  const desc = String(datum?.feature || '').toLowerCase();
+  let kind = null;
+  if (/\b(bore|hole|axis)\b/.test(desc)) kind = 'bore';
+  else if (/\bslot\b/.test(desc)) kind = 'slot';
+  if (!kind) return { feature: null, ambiguous: false, missing: false, candidates: [] };
+
+  const candidates = list.filter((f) => f && f.kind === kind && (kind === 'bore' ? f.diameter > 0 : (f.width > 0 && f.height > 0)));
+  if (candidates.length === 0) return { feature: null, ambiguous: false, missing: true, candidates: [] };
+  if (candidates.length === 1) return { feature: candidates[0], ambiguous: false, missing: false, candidates };
+
+  const byIdMention = candidates.filter((f) => f.id && new RegExp('(^|[^a-z0-9])' + String(f.id).toLowerCase().replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])').test(desc));
+  if (byIdMention.length === 1) return { feature: byIdMention[0], ambiguous: false, missing: false, candidates: byIdMention };
+
+  const descTokens = tokenizeLabel(desc);
+  let bestScore = 0;
+  let best = [];
+  for (const cand of candidates) {
+    const cTokens = tokenizeLabel(cand.label);
+    let score = 0;
+    for (const tok of cTokens) if (descTokens.has(tok)) score++;
+    if (score > bestScore) {
+      bestScore = score;
+      best = [cand];
+    } else if (score === bestScore && score > 0) {
+      best.push(cand);
+    }
+  }
+  if (bestScore > 0 && best.length === 1) {
+    return { feature: best[0], ambiguous: false, missing: false, candidates: best };
+  }
+  return { feature: null, ambiguous: true, missing: false, candidates: best.length > 0 ? best : candidates };
+}
+
 export function resolveDatumPlacements(spec, layout) {
   const datums = Array.isArray(spec.datums) ? spec.datums : [];
   const features = Array.isArray(spec.features) ? spec.features : [];
@@ -620,16 +724,8 @@ export function resolveDatumPlacements(spec, layout) {
     if (!v) continue;
 
     const desc = String(d.feature || '').toLowerCase();
-    let matchedFeature = null;
-    if (typeof d.feature_id === 'string' && d.feature_id.trim()) {
-      matchedFeature = features.find((f) => f && f.id === d.feature_id.trim()) ?? null;
-    }
-    if (!matchedFeature && /(bore|hole|axis)/.test(desc)) {
-      matchedFeature = features.find((f) => f && f.kind === 'bore' && f.diameter > 0) ?? null;
-    }
-    if (!matchedFeature && /slot/.test(desc)) {
-      matchedFeature = features.find((f) => f && f.kind === 'slot' && f.width > 0 && f.height > 0) ?? null;
-    }
+    const featRes = resolveDatumFeature(d, features);
+    const matchedFeature = featRes.feature;
 
     if (matchedFeature && (viewName === 'front' || viewName === 'top')) {
       const fx = v.x + (Number(matchedFeature.x) || 0) * unitFactor * scaleRatio;
@@ -653,10 +749,10 @@ export function resolveDatumPlacements(spec, layout) {
     }
 
     let edge = null;
-    if (/(bottom|base|mounting face|lower)/.test(desc)) edge = 'bottom';
-    else if (/(left)/.test(desc)) edge = 'left';
-    else if (/(right)/.test(desc)) edge = 'right';
-    else if (/(top|upper)/.test(desc)) edge = 'top';
+    if (/\b(bottom|base|mounting face|lower)\b/.test(desc)) edge = 'bottom';
+    else if (/\b(left)\b/.test(desc)) edge = 'left';
+    else if (/\b(right)\b/.test(desc)) edge = 'right';
+    else if (/\b(top|upper)\b/.test(desc)) edge = 'top';
     else edge = edgeOrder[i % edgeOrder.length];
 
     const slotKey = viewName + ':' + edge;
@@ -851,7 +947,9 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
       const isHorizontal = (ax === 'x') || (vn === 'side' && ax === 'z');
       const maxSpan = isHorizontal ? v.w : v.h;
       const startOff = d.span === 'overall' ? 0 : (segCursors.get(cursorKey) ?? 0);
-      const drawLen = d.span === 'overall' ? maxSpan : Math.min(lenMm, Math.max(0, maxSpan - startOff));
+      const drawLen = draftWatermark
+        ? Math.min(lenMm, Math.max(0, maxSpan - startOff))
+        : lenMm;
       if (d.span !== 'overall') segCursors.set(cursorKey, startOff + drawLen);
 
       out.push('    <g class="dimension" data-dim-id="' + escapeXml(dimId) + '" data-view="' + escapeXml(vn) + '" data-axis="' + escapeXml(ax) + '" data-label-offset-mm="' + offset.toFixed(2) + '" data-reference="' + (d.reference ? 'true' : 'false') + '">');

@@ -143,6 +143,17 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
     const emptyInlineRes = await validateComposePath(emptyInline, { skillsRoot: root, noCanonical: true });
     expect(emptyInlineRes.ok).toBe(true);
 
+    // Portable section matcher rejects §1.1 / §10 for §1 while accepting "§1." and "Appendix §2"
+    writeSkill('subsec-leaf', 'mutating: false\n', '# Subsec Leaf\n\n## §1.1 Scope Only\nText\n\n## §10 Notes\nText\n\n## Appendix §2\nText\n');
+    const badSubSec = writeSkill('bad-subsec', 'mutating: true\ncomposes: [{ skill: subsec-leaf, mode: required, sections: ["§1"] }]\n', '# Bad Subsec\n');
+    const badSubSecRes = await validateComposePath(badSubSec, { skillsRoot: root, noCanonical: true });
+    expect(badSubSecRes.ok).toBe(false);
+    expect(badSubSecRes.errors.some((e) => e.code === 'composes/section-missing')).toBe(true);
+
+    const okMidSec = writeSkill('ok-midsec', 'mutating: true\ncomposes: [{ skill: subsec-leaf, mode: required, sections: ["§1.1", "§2"] }]\n', '# Ok Midsec\n');
+    const okMidSecRes = await validateComposePath(okMidSec, { skillsRoot: root, noCanonical: true });
+    expect(okMidSecRes.ok).toBe(true);
+
     // Symlink target refusal
     const symLink = path.join(root, 'sym-target');
     fs.symlinkSync(path.join(root, 'law-leaf'), symLink);

@@ -395,6 +395,31 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     badDatumFeat.datums[1].feature_id = 'F99';
     expect(lintSpec(badDatumFeat).errors.some((e) => e.code === 'SS_DATUM_PLACEMENT')).toBe(true);
 
+    // Ambiguous hole datum without feature_id fails lint rather than silently binding F1
+    const ambigDatum = sampleSpec();
+    ambigDatum.datums[1] = { label: 'B', feature: 'Mounting hole axis', view: 'front' };
+    expect(lintSpec(ambigDatum).errors.some((e) => e.code === 'SS_DATUM_PLACEMENT')).toBe(true);
+
+    // Specific hole wording ("Left mounting hole") without feature_id resolves to F2, NOT F1
+    const leftHoleDatum = sampleSpec();
+    leftHoleDatum.datums[1] = { label: 'B', feature: 'Left mounting hole', view: 'front' };
+    const leftHoleRes = buildSpecSheet(leftHoleDatum, path.join(root, 'out-left-hole'));
+    expect(leftHoleRes.ok).toBe(true);
+    const leftReport = JSON.parse(fs.readFileSync(leftHoleRes.artifacts.lint, 'utf8'));
+    expect(leftReport.datums_rendered.find((d) => d.label === 'B').placement).toBe('feature:F2');
+
+    // Overall dimension nominal mismatch and segment overflow fail lint instead of silently clamping
+    const badOverall = sampleSpec();
+    badOverall.dimensions[0].nominal = 100;
+    expect(lintSpec(badOverall).errors.some((e) => e.code === 'SS_DIM_SPAN_MISMATCH')).toBe(true);
+
+    const overflowSeg = sampleSpec();
+    overflowSeg.dimensions = [
+      { id: 'D1', axis: 'x', view: 'front', nominal: 80, tol_plus: 0.1, tol_minus: 0.1, span: 'segment', reference: false, label_offset_mm: 12 },
+      { id: 'D2', axis: 'x', view: 'front', nominal: 60, tol_plus: 0.1, tol_minus: 0.1, span: 'segment', reference: false, label_offset_mm: 12 },
+    ];
+    expect(lintSpec(overflowSeg).errors.some((e) => e.code === 'SS_DIM_SPAN_OVERFLOW')).toBe(true);
+
     // 3. Supplied dimensions[] rendered with tolerances, (REF) parentheses, and reactive label_offset_mm
     expect(svg).toContain('data-dim-id="D1"');
     expect(svg).toContain('data-dim-id="D2"');

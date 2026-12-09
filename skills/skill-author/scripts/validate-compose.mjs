@@ -396,13 +396,22 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
       }
       if (Array.isArray(e.sections) && e.sections.length > 0) {
         const heads = target.meta.headings ?? [];
-        const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9§]+/g, ' ').trim();
+        const cleanHeading = (s) => String(s).replace(/[`*_~]/g, '').trim();
+        const escapeRe = (s) => s.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+        const matchesAnchor = (heading, anchor) => {
+          const h = cleanHeading(heading);
+          const a = cleanHeading(anchor);
+          if (!a) return false;
+          if (h.toLowerCase() === a.toLowerCase()) return true;
+          if (/^§\d+(?:\.\d+)*$/.test(a)) {
+            const re = new RegExp('(?:^|[\\s(\\[])' + escapeRe(a) + '(?:\\.(?!\\d)|(?=$|[\\s:,;—–)\\]]))', 'i');
+            return re.test(h);
+          }
+          const slugify = (x) => x.toLowerCase().replace(/[^a-z0-9§]+/g, '-').replace(/^-+|-+$/g, '');
+          return slugify(h) === slugify(a);
+        };
         for (const sec of e.sections) {
-          const ns = norm(sec);
-          const matched = heads.some((h) => {
-            const nh = norm(h);
-            return nh === ns || nh.startsWith(ns + ' ') || (ns.startsWith('§') && new RegExp('(^|\s)' + ns.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '($|\s)').test(nh));
-          });
+          const matched = heads.some((h) => matchesAnchor(h, sec));
           if (!matched) {
             findings.push({
               code: 'composes/section-missing',
