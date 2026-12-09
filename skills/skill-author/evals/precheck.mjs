@@ -18,22 +18,38 @@ function emit(code, payload) {
 }
 
 function extractBundleJson(text) {
-  const fenceRe = new RegExp("```(?:json)?\\s*([\\s\\S]*?)```", "gi");
-  const matches = [...text.matchAll(fenceRe)];
-  for (let i = matches.length - 1; i >= 0; i--) {
-    try {
-      const parsed = JSON.parse(matches[i][1].trim());
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.skills)) return parsed;
-    } catch {}
+  const candidates = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < text.length; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+      } else {
+        if (ch === '"') inStr = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            try {
+              const parsed = JSON.parse(text.slice(i, j + 1));
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.skills)) {
+                candidates.push(parsed);
+              }
+            } catch {}
+            i = j;
+            break;
+          }
+        }
+      }
+    }
   }
-  const trimmed = text.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.skills)) return parsed;
-    } catch {}
-  }
-  return null;
+  return candidates.length ? candidates[candidates.length - 1] : null;
 }
 
 function runStatic(dirArg) {

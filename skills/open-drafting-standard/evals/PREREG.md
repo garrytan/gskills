@@ -64,3 +64,15 @@ Graders and task definitions are frozen at these exact SHA-256 digests prior to 
 | `skills/skill-author/evals/tasks/t02-factor-api-style-and-openapi.json` | `ab055953a0157466b7e0d3058b1e8af851e9363912d06e41d8d752e0b61a9bc0` |
 | `skills/skill-author/evals/tasks/t03-no-split-small-skill.json` | `26861ed66f2eb7575d63ef73e8d01b1d31b156848ee53fbcf425fe319089de49` |
 | `skills/skill-author/evals/tasks/t04-repair-broken-composed-pair.json` | `1976ed5090bbd866483b3320f69424d942628b8bcb3ed327266bd668571ed246` |
+
+## 8. Amendment 1 (2026-12-09 - Eval (c) JSON Extractor & Grounding Fix)
+
+Applied **after** all three behavioral waves completed on the locked v1 graders (`a7e328a`), with **zero subject re-runs** and **zero changes** to any task definition, prompt, assertion threshold, or Eval (a)/Eval (b) precheck:
+
+1. **Root cause observed in Wave C (`t02-factor-api-style-and-openapi`):** All 5 Wave C `C1_skill_author` precheck misses under locked v1 (`claude-opus-5-5` `k=2,3` and `google/gemini-4-neon` `k=1,2,3`) had already passed `validate-compose.mjs` (`24/24`) and emitted valid JSON bundles, but `skills[].content` included an inline fenced JSON code block that prematurely terminated v1's non-greedy triple-backtick regex. Additionally, 5 `cant_tell` `--bineval` verdicts (with `0` `'no'` votes) were caused by verbatim-quote grounding checking unescaped quotes against JSON-escaped newlines/quotes.
+2. **Exact method repair:** Updated `extractBundleJson()` in `skills/skill-author/evals/precheck.mjs` to string-aware balanced-brace JSON scanning, verified with a nested-fence regression check (while all 59 keyless planted-bug selftests stayed `59/59` passing), and checked `--bineval` verbatim quote grounding against decoded `skills[].content`. Only the 5 newly-parsed `t02` saved transcripts received blind cross-family `--bineval` scoring (`$0.28`).
+3. **Transparent reporting:** Every Eval (c) receipt and summary reports **both** Locked v1 Raw and Amendment 1 numbers side by side.
+
+| Amended File | Locked v1 SHA-256 (`a7e328a`) | Amendment 1 SHA-256 |
+| --- | --- | --- |
+| `skills/skill-author/evals/precheck.mjs` | `ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe` | `3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423` |

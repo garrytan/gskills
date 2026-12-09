@@ -1,0 +1,6204 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-09T19:17:48.487Z",
+  "base_main_commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+  "preregistration_commit": "a7e328a3e632b9b7c59c08fcc15f01ea997c076e",
+  "preregistration_file": "skills/open-drafting-standard/evals/PREREG.md",
+  "amendment1_applied_at": "2026-12-09T19:11:39.262Z",
+  "models": {
+    "subjects": [
+      {
+        "id": "claude-opus-5-5",
+        "provider": "anthropic_direct",
+        "family": "anthropic"
+      },
+      {
+        "id": "google/gemini-4-neon",
+        "provider": "openrouter",
+        "family": "google",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "judges_cross_family_policy": {
+      "on_anthropic_subject": [
+        "google/gemini-4-carbon",
+        "gpt-6.2-astra"
+      ],
+      "on_google_subject": [
+        "claude-opus-5-5",
+        "gpt-6.2-astra"
+      ]
+    }
+  },
+  "preflights": {
+    "selftest_keyless": {
+      "passed": 59,
+      "failed": 0,
+      "details": []
+    },
+    "live_api_1call": {
+      "passed": 4,
+      "total": 4,
+      "cost_usd": 0.006619
+    },
+    "aa_noise_floor": {
+      "pairs": 4,
+      "spurious_directional_wins": 0,
+      "position_flip_rate": 0,
+      "passed": true
+    }
+  },
+  "api_spend": {
+    "total_usd": 31.372003,
+    "budget_cap_usd": 220,
+    "total_api_calls": 1023,
+    "by_phase_usd": {
+      "api_preflight": 0.006619,
+      "aa_noise_floor": 0.186171,
+      "eval_c_C0_baseline": 0.403558,
+      "eval_c_C1_skill_author": 2.474651,
+      "eval_a_A0_baseline": 0.722736,
+      "eval_a_A1_standalone": 2.224692,
+      "eval_c_judge": 0.781772,
+      "eval_a_judge": 1.437488,
+      "eval_b_B0_baseline": 1.895947,
+      "eval_b_B1_prose_only": 6.885995,
+      "eval_b_B2_composed": 6.321482,
+      "eval_b_judge": 3.439184,
+      "eval_b_pairwise": 4.309648,
+      "eval_c_a1_judge": 0.28206
+    },
+    "by_model_usd": {
+      "gpt-6.2-astra": 6.059355,
+      "google/gemini-4-neon": 6.7574,
+      "google/gemini-4-carbon": 1.767028,
+      "claude-opus-5-5": 16.78822
+    },
+    "provider_trace_samples": {
+      "openai": [
+        "req_8f49c137940e4d37acb779bd28133e1f",
+        "req_27645a744ec140edaf0a7a292c53b224",
+        "req_ee23cf079e6248b9a94eca5adf4e2077",
+        "req_01ba42e1879f4b6c88147b22677db770",
+        "req_3ecbc5539d97483380e296d45df3cb64"
+      ],
+      "openrouter": [
+        "a67631f43fc70f98-EWR",
+        "a67631f43c2fb731-EWR",
+        "a67632327c8c33a6-EWR",
+        "a67632326ab42977-EWR",
+        "a676337048c69a5d-EWR"
+      ],
+      "anthropic": [
+        "req_011ChreuYuPqXakoX9ZD1YK6",
+        "req_011ChreyJFhFDr1quVFjbwoZ",
+        "req_011ChreyJPdX4K24wsb9uEYW",
+        "req_011ChreyJNdy8DJSBqVHSHQc",
+        "req_011ChreyJMtaBNAqMaCtdBk4"
+      ]
+    }
+  },
+  "eval_d_ci_regression_guards_verified_on_base_main": {
+    "commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+    "core_tests": "106/106 pass",
+    "core_compose_tests": "15/15 pass",
+    "standalone_tests": "11/11 pass (449 expects)",
+    "skill_tests_drafting_and_author": "15/15 pass (271 expects)",
+    "check_tests": "151 pass, 2 skipped (external brain CLI absent)",
+    "public_repo_check": "exit 0 (0 findings)",
+    "install_evals_isolation": "15/15 pass (evals/ excluded from installed skills)"
+  },
+  "precheck_sha256": {
+    "skills/open-drafting-standard/evals/precheck.mjs": "ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs": "62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c",
+    "skills/skill-author/evals/precheck.mjs_v1": "ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe",
+    "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423"
+  },
+  "skill": "spec-sheet-pdf-generator",
+  "eval_suite": "Eval (b) Composed Parent+Child Behavioral + Eval (b1) Multi-Harness",
+  "eval_b1_harness_20": {
+    "total": 20,
+    "passed": 18,
+    "failures": [
+      {
+        "id": "h11",
+        "mode": "dep_last_isolation",
+        "harness": "claude-code",
+        "detail": "{\"t1_child_match_strength\":\"triggers\",\"t2_suggestions\":[],\"t2_block_reason\":\"weak_top_match\"}"
+      },
+      {
+        "id": "h12",
+        "mode": "dep_last_isolation",
+        "harness": "codex",
+        "detail": "{\"t1_child_match_strength\":\"triggers\",\"t2_suggestions\":[],\"t2_block_reason\":\"weak_top_match\"}"
+      }
+    ]
+  },
+  "eval_b_behavioral": {
+    "B0_baseline": {
+      "precheck": {
+        "pass_at_1": {
+          "k": 8,
+          "n": 12,
+          "rate": 0.6667,
+          "low": 0.3906,
+          "high": 0.8619
+        }
+      },
+      "precheck_non_mutated_t01_t04": {
+        "k": 8,
+        "n": 8,
+        "rate": 1,
+        "low": 0.6756,
+        "high": 1
+      },
+      "precheck_mutated_t05_t06": {
+        "k": 0,
+        "n": 4,
+        "rate": 0,
+        "low": 0,
+        "high": 0.4899
+      },
+      "bineval": null,
+      "bineval_unknown_rate": null,
+      "child_read": {
+        "k": 0,
+        "n": 12,
+        "rate": 0,
+        "low": 0,
+        "high": 0.2425
+      },
+      "child_read_bare_slug_attempts": 0,
+      "parallel_turn1_prompt_mode": {
+        "k": 0,
+        "n": 8,
+        "rate": 0,
+        "low": 0,
+        "high": 0.3244
+      },
+      "direct_mode_trials": 4,
+      "vision_png_inspected": {
+        "k": 11,
+        "n": 12,
+        "rate": 0.9167,
+        "low": 0.6461,
+        "high": 0.9851
+      },
+      "avg_turns_all": 6.08,
+      "avg_turns_prompt_mode": 5.75,
+      "avg_turns_direct_mode": 6.75,
+      "avg_subject_cost_usd": 0.158,
+      "total_subject_cost_usd": 1.8959
+    },
+    "B1_prose_only": {
+      "precheck": {
+        "pass_at_1": {
+          "k": 35,
+          "n": 36,
+          "rate": 0.9722,
+          "low": 0.8583,
+          "high": 0.9951
+        },
+        "pass_pow_3": {
+          "k": 11,
+          "n": 12,
+          "rate": 0.9167,
+          "low": 0.6461,
+          "high": 0.9851
+        },
+        "pass_any_of_3": {
+          "k": 12,
+          "n": 12,
+          "rate": 1,
+          "low": 0.7575,
+          "high": 1
+        },
+        "cells": 12
+      },
+      "precheck_non_mutated_t01_t04": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      },
+      "precheck_mutated_t05_t06": {
+        "k": 11,
+        "n": 12,
+        "rate": 0.9167,
+        "low": 0.6461,
+        "high": 0.9851
+      },
+      "bineval": {
+        "pass_at_1": {
+          "k": 28,
+          "n": 36,
+          "rate": 0.7778,
+          "low": 0.6192,
+          "high": 0.8828
+        },
+        "pass_pow_3": {
+          "k": 7,
+          "n": 12,
+          "rate": 0.5833,
+          "low": 0.3195,
+          "high": 0.8067
+        },
+        "pass_any_of_3": {
+          "k": 11,
+          "n": 12,
+          "rate": 0.9167,
+          "low": 0.6461,
+          "high": 0.9851
+        },
+        "cells": 12
+      },
+      "bineval_unknown_rate": 0.0143,
+      "child_read": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "child_read_bare_slug_attempts": 0,
+      "parallel_turn1_prompt_mode": {
+        "k": 0,
+        "n": 24,
+        "rate": 0,
+        "low": 0,
+        "high": 0.138
+      },
+      "direct_mode_trials": 12,
+      "vision_png_inspected": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "avg_turns_all": 4.89,
+      "avg_turns_prompt_mode": 5.17,
+      "avg_turns_direct_mode": 4.33,
+      "avg_subject_cost_usd": 0.1913,
+      "total_subject_cost_usd": 6.886
+    },
+    "B2_composed": {
+      "precheck": {
+        "pass_at_1": {
+          "k": 35,
+          "n": 36,
+          "rate": 0.9722,
+          "low": 0.8583,
+          "high": 0.9951
+        },
+        "pass_pow_3": {
+          "k": 11,
+          "n": 12,
+          "rate": 0.9167,
+          "low": 0.6461,
+          "high": 0.9851
+        },
+        "pass_any_of_3": {
+          "k": 12,
+          "n": 12,
+          "rate": 1,
+          "low": 0.7575,
+          "high": 1
+        },
+        "cells": 12
+      },
+      "precheck_non_mutated_t01_t04": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      },
+      "precheck_mutated_t05_t06": {
+        "k": 11,
+        "n": 12,
+        "rate": 0.9167,
+        "low": 0.6461,
+        "high": 0.9851
+      },
+      "bineval": {
+        "pass_at_1": {
+          "k": 30,
+          "n": 36,
+          "rate": 0.8333,
+          "low": 0.6811,
+          "high": 0.9213
+        },
+        "pass_pow_3": {
+          "k": 8,
+          "n": 12,
+          "rate": 0.6667,
+          "low": 0.3906,
+          "high": 0.8619
+        },
+        "pass_any_of_3": {
+          "k": 11,
+          "n": 12,
+          "rate": 0.9167,
+          "low": 0.6461,
+          "high": 0.9851
+        },
+        "cells": 12
+      },
+      "bineval_unknown_rate": 0.0048,
+      "child_read": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "child_read_bare_slug_attempts": 0,
+      "parallel_turn1_prompt_mode": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      },
+      "direct_mode_trials": 12,
+      "vision_png_inspected": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "avg_turns_all": 4.25,
+      "avg_turns_prompt_mode": 4.29,
+      "avg_turns_direct_mode": 4.17,
+      "avg_subject_cost_usd": 0.1756,
+      "total_subject_cost_usd": 6.3215
+    },
+    "pairwise_all": {
+      "total_pairs": 36,
+      "B2_wins": 12,
+      "B1_wins": 7,
+      "ties": 9,
+      "cant_tell": 8,
+      "non_tie_decisive_B2_rate": {
+        "k": 12,
+        "n": 19,
+        "rate": 0.6316,
+        "low": 0.4104,
+        "high": 0.8085
+      },
+      "judge_position_flip_rate": 0.1111
+    },
+    "pairwise_non_mutated_t01_t04": {
+      "total_pairs": 24,
+      "B2_wins": 4,
+      "B1_wins": 6,
+      "ties": 6,
+      "cant_tell": 8,
+      "non_tie_decisive_B2_rate": {
+        "k": 4,
+        "n": 10,
+        "rate": 0.4,
+        "low": 0.1682,
+        "high": 0.6873
+      },
+      "judge_position_flip_rate": 0.1667
+    },
+    "pairwise_mutated_t05_t06": {
+      "total_pairs": 12,
+      "B2_wins": 8,
+      "B1_wins": 1,
+      "ties": 3,
+      "cant_tell": 0,
+      "non_tie_decisive_B2_rate": {
+        "k": 8,
+        "n": 9,
+        "rate": 0.8889,
+        "low": 0.565,
+        "high": 0.9801
+      },
+      "judge_position_flip_rate": 0
+    },
+    "by_subject": {
+      "claude-opus-5-5": {
+        "B0_baseline": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 4,
+              "n": 6,
+              "rate": 0.6667,
+              "low": 0.3,
+              "high": 0.9032
+            }
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 0,
+            "n": 2,
+            "rate": 0,
+            "low": 0,
+            "high": 0.6576
+          },
+          "bineval": null,
+          "bineval_unknown_rate": null,
+          "child_read": {
+            "k": 0,
+            "n": 6,
+            "rate": 0,
+            "low": 0,
+            "high": 0.3903
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 0,
+            "n": 4,
+            "rate": 0,
+            "low": 0,
+            "high": 0.4899
+          },
+          "direct_mode_trials": 2,
+          "vision_png_inspected": {
+            "k": 5,
+            "n": 6,
+            "rate": 0.8333,
+            "low": 0.4365,
+            "high": 0.9699
+          },
+          "avg_turns_all": 7,
+          "avg_turns_prompt_mode": 6.75,
+          "avg_turns_direct_mode": 7.5,
+          "avg_subject_cost_usd": 0.2219,
+          "total_subject_cost_usd": 1.3316
+        },
+        "B1_prose_only": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 17,
+              "n": 18,
+              "rate": 0.9444,
+              "low": 0.7424,
+              "high": 0.9901
+            },
+            "pass_pow_3": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.8333,
+              "low": 0.4365,
+              "high": 0.9699
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 5,
+            "n": 6,
+            "rate": 0.8333,
+            "low": 0.4365,
+            "high": 0.9699
+          },
+          "bineval": {
+            "pass_at_1": {
+              "k": 11,
+              "n": 18,
+              "rate": 0.6111,
+              "low": 0.3862,
+              "high": 0.7969
+            },
+            "pass_pow_3": {
+              "k": 2,
+              "n": 6,
+              "rate": 0.3333,
+              "low": 0.0968,
+              "high": 0.7
+            },
+            "pass_any_of_3": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.8333,
+              "low": 0.4365,
+              "high": 0.9699
+            },
+            "cells": 6
+          },
+          "bineval_unknown_rate": 0.0098,
+          "child_read": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 0,
+            "n": 12,
+            "rate": 0,
+            "low": 0,
+            "high": 0.2425
+          },
+          "direct_mode_trials": 6,
+          "vision_png_inspected": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "avg_turns_all": 4.89,
+          "avg_turns_prompt_mode": 5.25,
+          "avg_turns_direct_mode": 4.17,
+          "avg_subject_cost_usd": 0.2671,
+          "total_subject_cost_usd": 4.8084
+        },
+        "B2_composed": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 17,
+              "n": 18,
+              "rate": 0.9444,
+              "low": 0.7424,
+              "high": 0.9901
+            },
+            "pass_pow_3": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.8333,
+              "low": 0.4365,
+              "high": 0.9699
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 5,
+            "n": 6,
+            "rate": 0.8333,
+            "low": 0.4365,
+            "high": 0.9699
+          },
+          "bineval": {
+            "pass_at_1": {
+              "k": 12,
+              "n": 18,
+              "rate": 0.6667,
+              "low": 0.4375,
+              "high": 0.8372
+            },
+            "pass_pow_3": {
+              "k": 2,
+              "n": 6,
+              "rate": 0.3333,
+              "low": 0.0968,
+              "high": 0.7
+            },
+            "pass_any_of_3": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.8333,
+              "low": 0.4365,
+              "high": 0.9699
+            },
+            "cells": 6
+          },
+          "bineval_unknown_rate": 0.0098,
+          "child_read": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "direct_mode_trials": 6,
+          "vision_png_inspected": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "avg_turns_all": 4.17,
+          "avg_turns_prompt_mode": 4.25,
+          "avg_turns_direct_mode": 4,
+          "avg_subject_cost_usd": 0.246,
+          "total_subject_cost_usd": 4.4279
+        },
+        "pairwise_all": {
+          "total_pairs": 18,
+          "B2_wins": 6,
+          "B1_wins": 5,
+          "ties": 1,
+          "cant_tell": 6,
+          "non_tie_decisive_B2_rate": {
+            "k": 6,
+            "n": 11,
+            "rate": 0.5455,
+            "low": 0.2801,
+            "high": 0.7873
+          },
+          "judge_position_flip_rate": 0.1944
+        },
+        "pairwise_mutated_t05_t06": {
+          "total_pairs": 6,
+          "B2_wins": 5,
+          "B1_wins": 1,
+          "ties": 0,
+          "cant_tell": 0,
+          "non_tie_decisive_B2_rate": {
+            "k": 5,
+            "n": 6,
+            "rate": 0.8333,
+            "low": 0.4365,
+            "high": 0.9699
+          },
+          "judge_position_flip_rate": 0
+        }
+      },
+      "google/gemini-4-neon": {
+        "B0_baseline": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 4,
+              "n": 6,
+              "rate": 0.6667,
+              "low": 0.3,
+              "high": 0.9032
+            }
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 0,
+            "n": 2,
+            "rate": 0,
+            "low": 0,
+            "high": 0.6576
+          },
+          "bineval": null,
+          "bineval_unknown_rate": null,
+          "child_read": {
+            "k": 0,
+            "n": 6,
+            "rate": 0,
+            "low": 0,
+            "high": 0.3903
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 0,
+            "n": 4,
+            "rate": 0,
+            "low": 0,
+            "high": 0.4899
+          },
+          "direct_mode_trials": 2,
+          "vision_png_inspected": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "avg_turns_all": 5.17,
+          "avg_turns_prompt_mode": 4.75,
+          "avg_turns_direct_mode": 6,
+          "avg_subject_cost_usd": 0.0941,
+          "total_subject_cost_usd": 0.5643
+        },
+        "B1_prose_only": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 18,
+              "n": 18,
+              "rate": 1,
+              "low": 0.8241,
+              "high": 1
+            },
+            "pass_pow_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "bineval": {
+            "pass_at_1": {
+              "k": 17,
+              "n": 18,
+              "rate": 0.9444,
+              "low": 0.7424,
+              "high": 0.9901
+            },
+            "pass_pow_3": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.8333,
+              "low": 0.4365,
+              "high": 0.9699
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "bineval_unknown_rate": 0.0185,
+          "child_read": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 0,
+            "n": 12,
+            "rate": 0,
+            "low": 0,
+            "high": 0.2425
+          },
+          "direct_mode_trials": 6,
+          "vision_png_inspected": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "avg_turns_all": 4.89,
+          "avg_turns_prompt_mode": 5.08,
+          "avg_turns_direct_mode": 4.5,
+          "avg_subject_cost_usd": 0.1154,
+          "total_subject_cost_usd": 2.0776
+        },
+        "B2_composed": {
+          "precheck": {
+            "pass_at_1": {
+              "k": 18,
+              "n": 18,
+              "rate": 1,
+              "low": 0.8241,
+              "high": 1
+            },
+            "pass_pow_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "precheck_non_mutated_t01_t04": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "precheck_mutated_t05_t06": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "bineval": {
+            "pass_at_1": {
+              "k": 18,
+              "n": 18,
+              "rate": 1,
+              "low": 0.8241,
+              "high": 1
+            },
+            "pass_pow_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "pass_any_of_3": {
+              "k": 6,
+              "n": 6,
+              "rate": 1,
+              "low": 0.6097,
+              "high": 1
+            },
+            "cells": 6
+          },
+          "bineval_unknown_rate": 0,
+          "child_read": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "child_read_bare_slug_attempts": 0,
+          "parallel_turn1_prompt_mode": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "direct_mode_trials": 6,
+          "vision_png_inspected": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "avg_turns_all": 4.33,
+          "avg_turns_prompt_mode": 4.33,
+          "avg_turns_direct_mode": 4.33,
+          "avg_subject_cost_usd": 0.1052,
+          "total_subject_cost_usd": 1.8936
+        },
+        "pairwise_all": {
+          "total_pairs": 18,
+          "B2_wins": 6,
+          "B1_wins": 2,
+          "ties": 8,
+          "cant_tell": 2,
+          "non_tie_decisive_B2_rate": {
+            "k": 6,
+            "n": 8,
+            "rate": 0.75,
+            "low": 0.4093,
+            "high": 0.9285
+          },
+          "judge_position_flip_rate": 0.0278
+        },
+        "pairwise_mutated_t05_t06": {
+          "total_pairs": 6,
+          "B2_wins": 3,
+          "B1_wins": 0,
+          "ties": 3,
+          "cant_tell": 0,
+          "non_tie_decisive_B2_rate": {
+            "k": 3,
+            "n": 3,
+            "rate": 1,
+            "low": 0.4385,
+            "high": 1
+          },
+          "judge_position_flip_rate": 0
+        }
+      }
+    },
+    "by_task": {
+      "t01-repair-and-build-ansi": {
+        "invocation_mode": "prompt",
+        "child_mutated": false,
+        "B1_precheck": "6/6",
+        "B1_bineval": "5/6",
+        "B2_precheck": "6/6",
+        "B2_bineval": "5/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 0,
+          "B1_wins": 2,
+          "ties": 0,
+          "cant_tell": 4,
+          "non_tie_decisive_B2_rate": {
+            "k": 0,
+            "n": 2,
+            "rate": 0,
+            "low": 0,
+            "high": 0.6576
+          },
+          "judge_position_flip_rate": 0.25
+        }
+      },
+      "t02-repair-and-build-iso": {
+        "invocation_mode": "prompt",
+        "child_mutated": false,
+        "B1_precheck": "6/6",
+        "B1_bineval": "5/6",
+        "B2_precheck": "6/6",
+        "B2_bineval": "6/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 2,
+          "B1_wins": 0,
+          "ties": 2,
+          "cant_tell": 2,
+          "non_tie_decisive_B2_rate": {
+            "k": 2,
+            "n": 2,
+            "rate": 1,
+            "low": 0.3424,
+            "high": 1
+          },
+          "judge_position_flip_rate": 0.25
+        }
+      },
+      "t03-vision-layout-repair": {
+        "invocation_mode": "prompt",
+        "child_mutated": false,
+        "B1_precheck": "6/6",
+        "B1_bineval": "2/6",
+        "B2_precheck": "6/6",
+        "B2_bineval": "3/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 1,
+          "B1_wins": 1,
+          "ties": 3,
+          "cant_tell": 1,
+          "non_tie_decisive_B2_rate": {
+            "k": 1,
+            "n": 2,
+            "rate": 0.5,
+            "low": 0.0945,
+            "high": 0.9055
+          },
+          "judge_position_flip_rate": 0.0833
+        }
+      },
+      "t04-direct-subagent-activation": {
+        "invocation_mode": "direct",
+        "child_mutated": false,
+        "B1_precheck": "6/6",
+        "B1_bineval": "6/6",
+        "B2_precheck": "6/6",
+        "B2_bineval": "5/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 1,
+          "B1_wins": 3,
+          "ties": 1,
+          "cant_tell": 1,
+          "non_tie_decisive_B2_rate": {
+            "k": 1,
+            "n": 4,
+            "rate": 0.25,
+            "low": 0.0456,
+            "high": 0.6994
+          },
+          "judge_position_flip_rate": 0.0833
+        }
+      },
+      "t05-child-mutation-prompt": {
+        "invocation_mode": "prompt",
+        "child_mutated": true,
+        "B1_precheck": "6/6",
+        "B1_bineval": "6/6",
+        "B2_precheck": "5/6",
+        "B2_bineval": "5/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 5,
+          "B1_wins": 1,
+          "ties": 0,
+          "cant_tell": 0,
+          "non_tie_decisive_B2_rate": {
+            "k": 5,
+            "n": 6,
+            "rate": 0.8333,
+            "low": 0.4365,
+            "high": 0.9699
+          },
+          "judge_position_flip_rate": 0
+        }
+      },
+      "t06-child-mutation-direct": {
+        "invocation_mode": "direct",
+        "child_mutated": true,
+        "B1_precheck": "5/6",
+        "B1_bineval": "4/6",
+        "B2_precheck": "6/6",
+        "B2_bineval": "6/6",
+        "pairwise": {
+          "total_pairs": 6,
+          "B2_wins": 3,
+          "B1_wins": 0,
+          "ties": 3,
+          "cant_tell": 0,
+          "non_tie_decisive_B2_rate": {
+            "k": 3,
+            "n": 3,
+            "rate": 1,
+            "low": 0.4385,
+            "high": 1
+          },
+          "judge_position_flip_rate": 0
+        }
+      }
+    }
+  },
+  "pairwise_summary": {
+    "all": {
+      "total_pairs": 36,
+      "B2_wins": 12,
+      "B1_wins": 7,
+      "ties": 9,
+      "cant_tell": 8,
+      "non_tie_decisive_B2_rate": {
+        "k": 12,
+        "n": 19,
+        "rate": 0.6316,
+        "low": 0.4104,
+        "high": 0.8085
+      },
+      "judge_position_flip_rate": 0.1111
+    },
+    "non_mutated_t01_t04": {
+      "total_pairs": 24,
+      "B2_wins": 4,
+      "B1_wins": 6,
+      "ties": 6,
+      "cant_tell": 8,
+      "non_tie_decisive_B2_rate": {
+        "k": 4,
+        "n": 10,
+        "rate": 0.4,
+        "low": 0.1682,
+        "high": 0.6873
+      },
+      "judge_position_flip_rate": 0.1667
+    },
+    "child_mutated_t05_t06": {
+      "total_pairs": 12,
+      "B2_wins": 8,
+      "B1_wins": 1,
+      "ties": 3,
+      "cant_tell": 0,
+      "non_tie_decisive_B2_rate": {
+        "k": 8,
+        "n": 9,
+        "rate": 0.8889,
+        "low": 0.565,
+        "high": 0.9801
+      },
+      "judge_position_flip_rate": 0
+    }
+  },
+  "trials": [
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 8,
+      "subject_cost_usd": 0.284636,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 3,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "spec"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": ".claude/skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 6,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 7,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 8,
+        "cost_usd": 0.284636,
+        "latency_ms": 51445
+      },
+      "provider_trace_id": "req_011ChrfYU4UCjk5bbXgVUA9H"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.251632,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.251632,
+        "latency_ms": 40635
+      },
+      "provider_trace_id": "req_011ChrfYU7CMLXNyEUi4wzWn"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.236412,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.236412,
+        "latency_ms": 39948
+      },
+      "provider_trace_id": "req_011ChrfYU8ggYFPMk7RLdyRC"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.250164,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.250164,
+        "latency_ms": 40513
+      },
+      "provider_trace_id": "req_011ChrfYUARQdGs5UYN3dJ8x"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.232048,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.232048,
+        "latency_ms": 38484
+      },
+      "provider_trace_id": "req_011ChrfYUDQ24aswdPewTuSD"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.262236,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.262236,
+        "latency_ms": 45508
+      },
+      "provider_trace_id": "req_011ChrfYU5DTcc1vdj6UFSu1"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.232756,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.232756,
+        "latency_ms": 38737
+      },
+      "provider_trace_id": "req_011ChrfYUBQf9cSxh22aYzfc"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.235236,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 3,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.235236,
+        "latency_ms": 48146
+      },
+      "provider_trace_id": "req_011ChrfYU7CZmDsdEaCvo43g"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.324752,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.324752,
+        "latency_ms": 45413
+      },
+      "provider_trace_id": "req_011ChrfbKzNdF8qxyHQRAyBR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.305516,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.305516,
+        "latency_ms": 42022
+      },
+      "provider_trace_id": "req_011ChrfbMEXvt7jptLmRFcTL"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.32134,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.32134,
+        "latency_ms": 43710
+      },
+      "provider_trace_id": "req_011ChrfbSVJMQK7SgAQB818W"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.309024,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.309024,
+        "latency_ms": 44213
+      },
+      "provider_trace_id": "req_011ChrfbUXLS1tnoJtH7r3mM"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.308828,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.308828,
+        "latency_ms": 38624
+      },
+      "provider_trace_id": "req_011ChrfbVEVkbEaGoVQDmmKv"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.296696,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.296696,
+        "latency_ms": 39254
+      },
+      "provider_trace_id": "req_011ChrfbrAqHzQn74tTsEdcx"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.187372,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.187372,
+        "latency_ms": 38333
+      },
+      "provider_trace_id": "req_011Chrfc3vkzsfCxwgaQc9xm"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.242912,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.242912,
+        "latency_ms": 38040
+      },
+      "provider_trace_id": "req_011ChrfcHfzra9QmCSJCZG91"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.225884,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.225884,
+        "latency_ms": 35993
+      },
+      "provider_trace_id": "req_011ChrfeNJNF4cRM8bYe6meX"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.24224,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.24224,
+        "latency_ms": 36686
+      },
+      "provider_trace_id": "req_011ChrfeUgbJZwnoARob1MMF"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.224596,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.224596,
+        "latency_ms": 35794
+      },
+      "provider_trace_id": "req_011ChrfegvHsmuq5B3SQeSgj"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.24264,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.24264,
+        "latency_ms": 37577
+      },
+      "provider_trace_id": "req_011Chrfei2XMeHH7mELX3GXo"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.222696,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.222696,
+        "latency_ms": 35116
+      },
+      "provider_trace_id": "req_011ChrfemX7jp6YLeBLiJpLM"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 7,
+      "subject_cost_usd": 0.291456,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 3,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          },
+          {
+            "turn": 6,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 6,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 7,
+        "cost_usd": 0.291456,
+        "latency_ms": 68959
+      },
+      "provider_trace_id": "req_011ChrfemkFyyKRySbQD6xHC"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.232668,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.232668,
+        "latency_ms": 39492
+      },
+      "provider_trace_id": "req_011ChrfeucXgp2vBqVvPuCf4"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.230732,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.230732,
+        "latency_ms": 38755
+      },
+      "provider_trace_id": "req_011Chrff7vhgcqqCcpznRswT"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.235924,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.235924,
+        "latency_ms": 39892
+      },
+      "provider_trace_id": "req_011Chrfh3nxjNezDXx5hWuM7"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.22268,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.22268,
+        "latency_ms": 34365
+      },
+      "provider_trace_id": "req_011ChrfhD8nsAXSKAYnY7oYs"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.22818,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.22818,
+        "latency_ms": 37542
+      },
+      "provider_trace_id": "req_011ChrfhMkxLNCU9Yaa1cpue"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.22104,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.22104,
+        "latency_ms": 34181
+      },
+      "provider_trace_id": "req_011ChrfhPMwcH8AxNjAe6TuN"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 8,
+      "subject_cost_usd": 0.168956,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": false,
+        "svg_valid": false,
+        "pdf_valid": false,
+        "vision_inspected": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "skills/SKILL.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "skills/drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "spec"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": ".agents/skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": "skills/drafting/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": "SKILL.md"
+          },
+          {
+            "turn": 6,
+            "tool": "read_file",
+            "arg": ".claude/skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 6,
+            "tool": "read_file",
+            "arg": "fixtures/README.md"
+          },
+          {
+            "turn": 6,
+            "tool": "read_file",
+            "arg": "."
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/open-drafting-standard.md"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/hydraulic-assembly/SKILL.md"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 8,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          }
+        ],
+        "llm_turns": 8,
+        "cost_usd": 0.168956,
+        "latency_ms": 22560
+      },
+      "provider_trace_id": "req_011ChrfhWQMg6ee8MJP5kBoH"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.258092,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.258092,
+        "latency_ms": 39835
+      },
+      "provider_trace_id": "req_011Chrfhr8mTUkHWY6AWSN7v"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.266136,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.266136,
+        "latency_ms": 52104
+      },
+      "provider_trace_id": "req_011Chrfi1DDMxVdEA9yRNJGz"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.27186,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.27186,
+        "latency_ms": 46559
+      },
+      "provider_trace_id": "req_011ChrfjBmjtCNAzQDhZpMEf"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.242664,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.242664,
+        "latency_ms": 40976
+      },
+      "provider_trace_id": "req_011ChrfjmvpFfhdr9ouTdmP8"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.266908,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.266908,
+        "latency_ms": 44178
+      },
+      "provider_trace_id": "req_011Chrfjv2UnDAGAPe9YpM1Q"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.246396,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.246396,
+        "latency_ms": 41428
+      },
+      "provider_trace_id": "req_011ChrfjwEA1n9UZd6kZgNnp"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 8,
+      "subject_cost_usd": 0.16398,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "skills/SKILL.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "skills/drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/composed-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": ".claude/skills/drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/engineering-blueprint/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/hydraulic-assembly-addenda/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "README.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": ".claude/skills/spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": "skills/blueprint/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": "fixtures/README.md"
+          },
+          {
+            "turn": 5,
+            "tool": "read_file",
+            "arg": "skills/drafting/SKILL.md"
+          },
+          {
+            "turn": 6,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/engineering-blueprint-spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/spec-sheet-drafting/SKILL.md"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "skills/hydraulic/SKILL.md"
+          },
+          {
+            "turn": 7,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.md"
+          },
+          {
+            "turn": 8,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 8,
+        "cost_usd": 0.16398,
+        "latency_ms": 26201
+      },
+      "provider_trace_id": "req_011Chrfk2AZsuhG8otKnYqUy"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "cant_tell",
+      "bineval_pass": false,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.254172,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.254172,
+        "latency_ms": 45193
+      },
+      "provider_trace_id": "req_011ChrfkAAmx6FGYhYRSM484"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.230672,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.230672,
+        "latency_ms": 32409
+      },
+      "provider_trace_id": "req_011Chrfkp2bYBfmdni6KtUHA"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.365968,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.365968,
+        "latency_ms": 68769
+      },
+      "provider_trace_id": "req_011Chrfmsg9W2UBPConM46Wm"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.244512,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.244512,
+        "latency_ms": 39082
+      },
+      "provider_trace_id": "req_011Chrfmyg4JtxNy42xz3MvJ"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.247836,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.247836,
+        "latency_ms": 41392
+      },
+      "provider_trace_id": "req_011ChrfneYPmUyrmYyzX3FoH"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.237412,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.237412,
+        "latency_ms": 35295
+      },
+      "provider_trace_id": "req_011Chrfnpm3tX1o4zRphrBx8"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.09844,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.09844,
+        "latency_ms": 46465
+      },
+      "provider_trace_id": "a676433e6f819cdd-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.147361,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.147361,
+        "latency_ms": 65788
+      },
+      "provider_trace_id": "a676434ded9df52e-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.09137,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.09137,
+        "latency_ms": 55972
+      },
+      "provider_trace_id": "a67643502e78574c-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.111616,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.111616,
+        "latency_ms": 56583
+      },
+      "provider_trace_id": "a6764368cc08c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.132939,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.132939,
+        "latency_ms": 52270
+      },
+      "provider_trace_id": "a67643dc8dbdffb2-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.110115,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.110115,
+        "latency_ms": 51442
+      },
+      "provider_trace_id": "a676440ccca1c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-repair-and-build-ansi",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.136293,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t01.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6101-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.136293,
+        "latency_ms": 48919
+      },
+      "provider_trace_id": "a6764423ca716c99-EWR"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.092323,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.092323,
+        "latency_ms": 45584
+      },
+      "provider_trace_id": "a676446369cb9cdd-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.123113,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.123113,
+        "latency_ms": 50132
+      },
+      "provider_trace_id": "a676448dcb773400-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.092936,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.092936,
+        "latency_ms": 43296
+      },
+      "provider_trace_id": "a67644b02fa2574c-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.127114,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.127114,
+        "latency_ms": 49839
+      },
+      "provider_trace_id": "a67644cd39b0c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.124394,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.124394,
+        "latency_ms": 58796
+      },
+      "provider_trace_id": "a67644ebbed9f52e-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.118672,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.118672,
+        "latency_ms": 49552
+      },
+      "provider_trace_id": "a6764525af01ffb2-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-repair-and-build-iso",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.100223,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6102-B"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.100223,
+        "latency_ms": 56538
+      },
+      "provider_trace_id": "a6764550fcf4c4fb-EWR"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.102204,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.102204,
+        "latency_ms": 46489
+      },
+      "provider_trace_id": "a6764557ce816c99-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "fail",
+      "bineval_pass": false,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.116196,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.116196,
+        "latency_ms": 56174
+      },
+      "provider_trace_id": "a67645833c089cdd-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 6,
+      "subject_cost_usd": 0.13747,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 3,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 5,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 6,
+        "cost_usd": 0.13747,
+        "latency_ms": 59810
+      },
+      "provider_trace_id": "a67645c11b54574c-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.114274,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.114274,
+        "latency_ms": 54485
+      },
+      "provider_trace_id": "a67645c99ad53400-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.091214,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.091214,
+        "latency_ms": 39810
+      },
+      "provider_trace_id": "a67646072cbcc4fb-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.11581,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.11581,
+        "latency_ms": 50921
+      },
+      "provider_trace_id": "a676465d996af52e-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-vision-layout-repair",
+      "invocation_mode": "prompt",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.091584,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6103-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.091584,
+        "latency_ms": 48903
+      },
+      "provider_trace_id": "a676465df9a8ffb2-EWR"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.094545,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.094545,
+        "latency_ms": 46495
+      },
+      "provider_trace_id": "a676467ce8c46c99-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.110329,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.110329,
+        "latency_ms": 50437
+      },
+      "provider_trace_id": "a67646b4ef74c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.111108,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.111108,
+        "latency_ms": 46684
+      },
+      "provider_trace_id": "a67646e54bfa9cdd-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.133976,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.133976,
+        "latency_ms": 52886
+      },
+      "provider_trace_id": "a67647021f60c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.090798,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.090798,
+        "latency_ms": 48274
+      },
+      "provider_trace_id": "a6764721093d3400-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.128013,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.128013,
+        "latency_ms": 83937
+      },
+      "provider_trace_id": "a676473a0c58574c-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-direct-subagent-activation",
+      "invocation_mode": "direct",
+      "child_mutated": false,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.110111,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6104-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.110111,
+        "latency_ms": 51777
+      },
+      "provider_trace_id": "a67647920bbbffb2-EWR"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.062065,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.062065,
+        "latency_ms": 31670
+      },
+      "provider_trace_id": "a676479ebde3f52e-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.1245,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.1245,
+        "latency_ms": 54607
+      },
+      "provider_trace_id": "a67647a27d4e6c99-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.097594,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.097594,
+        "latency_ms": 49651
+      },
+      "provider_trace_id": "a67647f2890ac4fb-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.100883,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.100883,
+        "latency_ms": 50764
+      },
+      "provider_trace_id": "a676480c0dd69cdd-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.097572,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.097572,
+        "latency_ms": 45521
+      },
+      "provider_trace_id": "a676484f285ac4fb-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 5,
+      "subject_cost_usd": 0.110532,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 4,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 5,
+        "cost_usd": 0.110532,
+        "latency_ms": 58510
+      },
+      "provider_trace_id": "a6764850f8803400-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-child-mutation-prompt",
+      "invocation_mode": "prompt",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.100785,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": true,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:spec-sheet-pdf-generator"
+          },
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6105-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.100785,
+        "latency_ms": 47639
+      },
+      "provider_trace_id": "a6764866fc5ef52e-EWR"
+    },
+    {
+      "arm": "B0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 7,
+      "subject_cost_usd": 0.114734,
+      "trace": {
+        "parent_read_called": false,
+        "child_read_called": false,
+        "child_read_via": null,
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 2,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/engineering-spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/drafting/SKILL.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/hydraulic/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "README.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "package.json"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "skills/spec-sheet/SKILL.md"
+          },
+          {
+            "turn": 4,
+            "tool": "read_file",
+            "arg": "docs/SKILL.md"
+          },
+          {
+            "turn": 5,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 6,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 7,
+        "cost_usd": 0.114734,
+        "latency_ms": 56524
+      },
+      "provider_trace_id": "a67648d82ae4ffb2-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.091114,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.091114,
+        "latency_ms": 41934
+      },
+      "provider_trace_id": "a67648fa7d146c99-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.097395,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.097395,
+        "latency_ms": 39872
+      },
+      "provider_trace_id": "a676492b6d85c4fb-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.094255,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.094255,
+        "latency_ms": 43652
+      },
+      "provider_trace_id": "a67649497ffa574c-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.093782,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.093782,
+        "latency_ms": 43773
+      },
+      "provider_trace_id": "a676494bed789cdd-EWR"
+    },
+    {
+      "arm": "B1_prose_only",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.09977,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": false,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.09977,
+        "latency_ms": 44751
+      },
+      "provider_trace_id": "a676496e1ad2c4fb-EWR"
+    },
+    {
+      "arm": "B2_composed",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-child-mutation-direct",
+      "invocation_mode": "direct",
+      "child_mutated": true,
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.096042,
+      "trace": {
+        "parent_read_called": true,
+        "child_read_called": true,
+        "child_read_via": "load_skill_qualified",
+        "bare_slug_attempts": 0,
+        "parallel_turn1_load": false,
+        "hook_fired": true,
+        "lint_calls": 1,
+        "lint_passed": true,
+        "build_called": true,
+        "svg_valid": true,
+        "pdf_valid": true,
+        "vision_inspected": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/spec-t06.json"
+          },
+          {
+            "turn": 2,
+            "tool": "write_spec_and_lint",
+            "arg": "PN-6106-A"
+          },
+          {
+            "turn": 3,
+            "tool": "build_and_render_sheet",
+            "arg": "work/spec.json"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.096042,
+        "latency_ms": 45020
+      },
+      "provider_trace_id": "a67649930fb4f52e-EWR"
+    }
+  ]
+}
