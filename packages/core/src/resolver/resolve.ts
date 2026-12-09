@@ -301,9 +301,10 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
   let publishing = false;
   try {
     const size = statSync(catalogFile(home, name, 'index.bin')).size;
-    if (size !== receipt.index.size) {
+    if (size !== receipt.index.size || ix.header.ranker.version !== receipt.ranker.version) {
       const again = readReceipt(home, name);
-      if (again && again.index.size === size) receipt = again; else publishing = true;
+      if (again && again.index.size === size && again.ranker?.version === ix.header.ranker.version) receipt = again;
+      else publishing = true;
     }
   } catch (e) { ix.close(); throw e; }
   return { name, receipt, ix, publishing };
@@ -515,9 +516,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const catalogHash = single ? single.receipt.catalog.catalog_hash : sha(JSON.stringify(loaded.map(l => [l.name, l.receipt.catalog.catalog_hash])));
     const indexHash = single ? single.receipt.index.index_hash : sha(JSON.stringify(loaded.map(l => [l.name, l.receipt.index.index_hash])));
     const variant = loaded.map(l => l.receipt.ranker.variant).join('+');
-    if (input.expected_catalog_hash !== undefined && input.expected_catalog_hash !== catalogHash) {
-      throw new ResolverError('skill_catalog_mismatch', `The catalog "${catalog}" was built from a different skill list than the caller expects (expected ${input.expected_catalog_hash.slice(0, 12)}, index has ${catalogHash.slice(0, 12)}).`,
-        { suggestion: `Rebuild the catalog from the current skill list (an adapter passes its new snapshot to ${cli}skills index build --from-json -), then retry.` }, { catalog, catalog_hash: catalogHash });
+    if (input.expected_catalog_hash !== undefined && (loaded.some(l => l.publishing) || input.expected_catalog_hash !== catalogHash)) {
+      throw new ResolverError('skill_catalog_mismatch', loaded.some(l => l.publishing)
+        ? `The catalog "${catalog}" is mid-publish (index and receipt differ); cannot confirm pinned catalog_hash ${input.expected_catalog_hash.slice(0, 12)}.`
+        : `The catalog "${catalog}" was built from a different skill list than the caller expects (expected ${input.expected_catalog_hash.slice(0, 12)}, index has ${catalogHash.slice(0, 12)}).`,
+        { suggestion: `Retry once the index publish completes, or rebuild the catalog from the current skill list (an adapter passes its new snapshot to ${cli}skills index build --from-json -).` }, { catalog, catalog_hash: catalogHash });
     }
     const oldest = Math.min(...loaded.map(l => Date.parse(l.receipt.build.built_at)));
     const meta = { timing_ms: 0, index_age_s: Number.isFinite(oldest) ? Math.max(0, Math.floor((now - oldest) / 1000)) : null, index_stale: loaded.some(l => l.stale !== null) };
@@ -527,7 +530,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const turnNo = state.turn + 1;
     const spentFrac = budget === 0 ? 1 : state.spent / budget;
     const kEff = spentFrac < 0.5 ? input.top_k : spentFrac < 0.8 ? Math.min(input.top_k, 3) : 1;
-    const activeRankerVersion = loaded.length > 0 ? Math.max(...loaded.map(l => l.receipt.ranker.version)) : RANKER_VERSION;
+    const activeRankerVersion = loaded.length > 0 ? Math.max(...loaded.map(l => l.ix.header.ranker.version)) : RANKER_VERSION;
     const base: TurnOutput = {
       ...emptyOutput(input, opts.runtime.hostVersion, {}), catalog, catalog_hash: catalogHash, index_hash: indexHash,
       ranker: { id: RANKER_ID, version: activeRankerVersion, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,

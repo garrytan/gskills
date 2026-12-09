@@ -246,5 +246,66 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(orphanEntry).toBeDefined();
     expect(orphanEntry.active).toBe(false);
     expect(orphanEntry.status).toBe('incompatible_ranker');
+    fs.rmSync(orphanDir, { recursive: true, force: true });
+
+    // 7. Half-present active catalog (missing index.bin OR missing receipt.json) and body checksum mismatch all fail doctor!
+    fs.rmSync(binPath, { force: true });
+    const docNoBin = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docNoBin.status).toBe(1);
+    expect(JSON.parse(docNoBin.stdout).doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+
+    fs.writeFileSync(binPath, origBin);
+    fs.rmSync(recPath, { force: true });
+    const docNoRec = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docNoRec.status).toBe(1);
+    expect(JSON.parse(docNoRec.stdout).doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+
+    // Body byte corruption (checksum mismatch with intact header) fails doctor!
+    fs.writeFileSync(recPath, origRec);
+    const bodyMut = Buffer.from(origBin);
+    const hdrObj = JSON.parse(bodyMut.subarray(44, 44 + bodyMut.readUInt32LE(8)).toString('utf8'));
+    bodyMut.writeUInt32LE(0, hdrObj.sections.termDf[0]);
+    fs.writeFileSync(binPath, bodyMut);
+    const docBodyCor = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docBodyCor.status).toBe(1);
+    expect(JSON.parse(docBodyCor.stdout).doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+
+    // 8. Per-root activity + linked GBrain v1/v2 advisory:
+    //    Linked Codex uses ~/.gbrain (with GBrain-owned v1 index -> advisory linked_incompatible, exit 0),
+    //    while Hermes gbrain-fallback uses ~/.gskills (healthy hermes-user; obsolete local codex-user stays active: false -> exit 0)!
+    fs.writeFileSync(binPath, origBin);
+    fs.writeFileSync(recPath, origRec);
+    patchRankerVersion(catDir, 2); // obsolete local codex-user in ~/.gskills
+    fs.mkdirSync(hermesCatDir, { recursive: true });
+    fs.writeFileSync(path.join(hermesCatDir, 'index.bin'), origBin);
+    fs.writeFileSync(path.join(hermesCatDir, 'receipt.json'), origRec);
+    const gbCodexDir = path.join(gbrainStateRoot, 'skill-index', 'codex-user');
+    fs.mkdirSync(gbCodexDir, { recursive: true });
+    fs.writeFileSync(path.join(gbCodexDir, 'index.bin'), origBin);
+    const gbRec = JSON.parse(origRec.toString('utf8'));
+    gbRec.build.rebuild_argv = ['gbrain', 'skills', 'index', 'build', '--catalog', 'codex-user'];
+    fs.writeFileSync(path.join(gbCodexDir, 'receipt.json'), JSON.stringify(gbRec, null, 2));
+    patchRankerVersion(gbCodexDir, 1); // simulates GBrain floor v0.60.781.0 ranker v1!
+
+    st.install_profile = 'gbrain';
+    st.resolver_state_root = gbrainStateRoot;
+    const hermesHomeDir = path.join(env.HOME, '.hermes');
+    fs.mkdirSync(hermesHomeDir, { recursive: true });
+    fs.writeFileSync(path.join(hermesHomeDir, 'config.yaml'), 'skills:\n  external_dirs:\n    - ' + path.join(env.HOME, '.gskills', 'skills') + '\n', 'utf8');
+    st.harnesses.hermes = {
+      home: hermesHomeDir,
+      config_file: path.join(hermesHomeDir, 'config.yaml'),
+      gbrain_coexistence: 'gbrain-fallback',
+      hooks_disabled: true,
+    };
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2));
+    const docLinkedMixed = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docLinkedMixed.status).toBe(0);
+    const docMixedJson = JSON.parse(docLinkedMixed.stdout);
+    expect(docMixedJson.doctor.status).toBe('ok');
+    const gbEntry = docMixedJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user' && x.owner === 'gbrain');
+    expect(gbEntry?.status).toBe('linked_incompatible');
+    const localCodexEntry = docMixedJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user' && x.owner === 'gskills');
+    expect(localCodexEntry?.active).toBe(false);
   });
 });

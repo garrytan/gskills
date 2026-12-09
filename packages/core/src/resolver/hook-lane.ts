@@ -84,7 +84,6 @@ export function decodeLaneOutput(harness: LaneHarness, line: string): string {
 }
 export const REBUILD_RETRY_COOLDOWN_MS = 60_000;
 export const MAX_REBUILD_ATTEMPTS = 3;
-export const REBUILD_CAP_RESET_MS = 60 * 60 * 1000;
 const SPAWN_INTERVAL_MS = REBUILD_RETRY_COOLDOWN_MS;
 const SPAWN_LOCK_STALE_MS = 5_000;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
@@ -188,17 +187,24 @@ async function scheduleBuild(
     await mkdir(dir, { recursive: true, mode: 0o700 });
   } catch { return false; }
 
+  const lockToken = `${process.pid}:${randomBytes(8).toString('hex')}`;
   let locked = false;
   for (let pass = 0; pass < 2 && !locked; pass++) {
     try {
-      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      await writeFile(lock, lockToken, { flag: 'wx', mode: 0o600 });
       locked = true;
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'EEXIST') return false;
       try {
         const st = await stat(lock);
         if (Date.now() - st.mtimeMs < SPAWN_LOCK_STALE_MS) return false;
-        await unlink(lock).catch(() => {});
+        const stolen = `${lock}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
+        try {
+          await rename(lock, stolen);
+          await unlink(stolen).catch(() => {});
+        } catch {
+          // Another process already reclaimed or released the stale lock.
+        }
       } catch {
         // Lock disappeared between EEXIST and stat; retry once.
       }
@@ -223,8 +229,7 @@ async function scheduleBuild(
     } catch { /* no stamp yet or unreadable legacy stamp */ }
 
     const ageMs = stampMtime !== null ? Date.now() - stampMtime : Infinity;
-    const capExpired = ageMs >= REBUILD_CAP_RESET_MS;
-    const sameGen = prevGen === generation && !capExpired;
+    const sameGen = prevGen === generation;
     if (sameGen && prevAttempts >= maxAttempts) return false;
     if (stampMtime !== null && (sameGen || prevGen === '') && ageMs < cooldownMs) return false;
 
@@ -236,7 +241,9 @@ async function scheduleBuild(
   } catch {
     return false;
   } finally {
-    await unlink(lock).catch(() => {});
+    try {
+      if ((await readFile(lock, 'utf8')) === lockToken) await unlink(lock);
+    } catch { /* lock already gone */ }
   }
   if (shouldSpawn) spawnFn(args);
   return shouldSpawn;

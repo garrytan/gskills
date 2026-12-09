@@ -327,6 +327,12 @@ test('dual-read v3|v4 + linked-profile safety + standalone auto-upgrade + bounde
   await runStandaloneTurn();
   assert.equal(spawned.length, 3, 'attempt 4 must be blocked by per-generation MAX_REBUILD_ATTEMPTS=3 cap');
 
+  // Even after aging 2 hours, the same unchanged broken generation remains capped (zero runaway paid rebuild loops)
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const f of readdirSync(logsPath)) if (f.startsWith('spawn-')) utimesSync(join(logsPath, f), twoHoursAgo, twoHoursAgo);
+  await runStandaloneTurn();
+  assert.equal(spawned.length, 3, 'unchanged broken generation must stay capped past 1h');
+
   // Changing the receipt generation (new index_hash) resets the retry cap cleanly
   const recPath = join(standaloneRoot, 'skill-index', 'codex-user', 'receipt.json');
   const recMut = JSON.parse(readFileSync(recPath, 'utf8'));
@@ -965,4 +971,27 @@ test('IndexReader.df validates 1 <= df <= n, mixed v3+v4 corpora size ngramTotal
       return true;
     },
   );
+
+  // 4. Mid-publish v3->v4 swap (v4 index.bin alongside v3 receipt.json) refuses pinned expected_catalog_hash and reports opened binary ranker version
+  const pubCatDir = join(host.paths.stateRoot, 'skill-index', 'a');
+  const v4BinBytes = readFileSync(join(pubCatDir, 'index.bin'));
+  const origRecStr = readFileSync(join(pubCatDir, 'receipt.json'), 'utf8');
+  convertCatalogToV3(host.paths.stateRoot, 'a');
+  const v3Rec = JSON.parse(readFileSync(join(pubCatDir, 'receipt.json'), 'utf8'));
+  // Simulate v4 index.bin swapped in before receipt.json is replaced
+  writeFileSync(join(pubCatDir, 'index.bin'), v4BinBytes);
+  await assert.rejects(
+    () => resolveSkills(
+      { message: 'invoice report', harness: 'codex', expected_catalog_hash: v3Rec.catalog.catalog_hash },
+      { runtime: host, catalogs: ['a'], offline: true, env: {} },
+    ),
+    (e) => e instanceof ResolverError && e.code === 'skill_catalog_mismatch',
+  );
+  const unpinnedPub = await resolveSkills(
+    { message: 'invoice report', harness: 'codex' },
+    { runtime: host, catalogs: ['a'], offline: true, env: {} },
+  );
+  assert.equal(unpinnedPub.output.ranker.version, 4);
+  assert.equal(unpinnedPub.output.meta.index_stale, true);
+  writeFileSync(join(pubCatDir, 'receipt.json'), origRecStr);
 });
