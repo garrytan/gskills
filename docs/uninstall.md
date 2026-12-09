@@ -43,6 +43,12 @@ It keeps what you changed or added in `~/.gskills`: a skill you edited, in `skil
 
 It is safe to run twice: the second time it says there is nothing to remove. It changes nothing while an install is unfinished (finish it with `./install.mjs --resume` or undo it with `gskills rollback` first), or, for a linked install, when it can't find the `gbrain` command it needs to take gskills out of GBrain's settings. If you set `GSKILLS_HOME` when you installed, set it again before you run `gskills uninstall`. If a GBrain command fails part way, it prints the commands to run yourself and exits with 1. If it can't take gskills' guard rules, hooks or followed plugins out of `~/.claude/settings.json` or `~/.codex/config.toml` (for example, the file is a symbolic link or can't be read), it says gskills is partly uninstalled, keeps `~/.gskills/state.json` and the cleanup records it still needs, lists what to fix, and exits with 1; fix those, then run `gskills uninstall --yes` again.
 
+### Automatic sync schedule & rollback hold
+
+- `gskills uninstall --yes` acquires `sync.lock` before `install.lock`, removes any registered `launchd`/`systemd`/`cron` sync trigger BEFORE deleting `~/.gskills`, cleans `~/.gskills/bin/gskills-sync`, `~/.gskills/app-generations`, `~/.gskills/sync`, and per-home run logs, and copies any in-progress staged merge work into `~/gskills-kept-*`. If OS trigger removal fails, uninstall aborts without deleting `~/.gskills` (`GSKILLS_SYNC_SCHEDULE_REMOVE_FAILED`) and prints the exact raw removal command (pass `--force` to override).
+- Partial `gskills uninstall --harness <name> --yes` keeps the sync schedule active for remaining harnesses and refreshes the sync launcher.
+- `gskills rollback` records a `rollback_hold` in `~/.gskills/sync/state.json` so scheduled sync will not reinstall the rolled-back commit until you pass `gskills sync --clear-hold`. If rolling back to a release that predates `gskills sync`, rollback unloads the OS trigger or replaces the launcher with a self-contained rollback stub.
+
 Two things stay as they are. GBrain's skill resolver stays on, because GBrain may load your own skills through it; `gbrain setup claude-code --skill-loading off` (or `codex`) turns it off. Installs from before this command don't record whether they set the session budget, so the 8000 budget stays: `gbrain config unset skills.resolver.session_token_budget` puts GBrain's default back.
 
 Start a new session afterwards. If Codex asks you to review its remaining hooks, check that they are GBrain's and approve them.

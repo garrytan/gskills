@@ -318,6 +318,7 @@ This public repository starts at `v1.0.0` as a single clean export from a privat
 - [Supported harnesses and reproducible proof matrix](docs/harnesses.md)
 - [Real-world production receipts](docs/production-receipts.md)
 - [Install and upgrade](docs/install.md)
+- [Automatic sync and OS scheduling](docs/sync.md): `gskills sync`, recurring `launchd`/`systemd`/`cron` scheduling, Stage-2 `--context`/`--dispatch`, and local skill discovery
 - [Core resolver library (`@gskills/core`)](packages/core/README.md)
 - [Levels](docs/levels.md)
 - [Sets](docs/sets.md)

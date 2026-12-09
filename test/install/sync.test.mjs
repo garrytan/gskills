@@ -13,7 +13,7 @@ import {
 import { DEFAULT_ORIGIN } from '../../lib/install/release.mjs';
 import { takeLock } from '../../lib/install/main.mjs';
 import { checkSkill, gskillsTreeDigest, materializeConflictWorkdir } from '../../lib/install/merge-core.mjs';
-import { refreshHarnessCopiesForSkill } from '../../lib/install/sync.mjs';
+import { prepareHarnessCopySwap, refreshHarnessCopiesForSkill } from '../../lib/install/sync.mjs';
 import { doctor as cronDoctor } from '../../skills/cron-doctor/scripts/doctor.mjs';
 import { gskillsPaths, hashTree, sha256, treeDigest } from '../../lib/install/util.mjs';
 import {
@@ -1211,5 +1211,132 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(metrics.safety_blocked_caught).toBe(2);
     expect(metrics.llm_calls).toBe(0);
     expect(metrics.network_calls).toBe(0);
+  });
+
+  test('PR-2 follow-up hardening: 2-phase swap rollback & expected-absence guard, submit meta digest check, post-install resume preserving rollback journal, strict sync_id validation, mine_backed parity, and retry/ack-shadow lock', () => {
+    const root = testDir('sync-pr2-hardening');
+    const env = makeSelfContainedEnv(root);
+    const v1 = publishRelease(root, 'v1.0.0', 'skills-v1', { stable: true });
+    expect(install(REPO, ['--release', 'v1.0.0', '--origin', v1.origin, '--yes', '--harness', 'codex'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    const sp = syncPaths(paths, env);
+
+    // 1. Strict sync_id rejection: '.' and '..' and traversal rejected on submit and apply!
+    const badSubmit = gskillsJson(['sync', 'submit', '..', '--skill', 'fixture-plain-helper', '--dir', paths.skills], env);
+    expect(badSubmit.status).toBe(2);
+    const badApply = gskillsJson(['sync', 'apply', '.'], env);
+    expect(badApply.status).toBe(2);
+
+    // 2. prepareHarnessCopySwap: 2-phase rollback restores live dir + expectedAbsent blocks concurrently created secondary copy!
+    const swapRoot = path.join(root, 'swap2');
+    const secRoot = path.join(swapRoot, 'claude-skills');
+    const swapPaths = { skills: path.join(swapRoot, 'skills'), gskills: path.join(swapRoot, 'gskills') };
+    const primLive = path.join(swapPaths.skills, 'demo-skill');
+    const candSrc = path.join(swapRoot, 'cand');
+    fs.mkdirSync(primLive, { recursive: true });
+    fs.mkdirSync(candSrc, { recursive: true });
+    fs.mkdirSync(secRoot, { recursive: true });
+    fs.writeFileSync(path.join(primLive, 'SKILL.md'), '# Live v1\n');
+    fs.writeFileSync(path.join(candSrc, 'SKILL.md'), '# Merged v2\n');
+    const ocWs = path.join(swapRoot, 'oc-ws');
+    fs.mkdirSync(path.join(ocWs, 'skills'), { recursive: true });
+    const fakeState = { install_profile: 'standalone', harnesses: { openclaw: { standalone_workspace: ocWs } }, skills: {} };
+    const secCopy = path.join(ocWs, 'skills', 'demo-skill');
+    // Pre-create expectedAbsent secondary copy -> must throw GSKILLS_SYNC_APPLY_STALE!
+    fs.mkdirSync(secCopy, { recursive: true });
+    fs.writeFileSync(path.join(secCopy, 'SKILL.md'), '# Concurrent user edit\n');
+    expect(() => prepareHarnessCopySwap(swapPaths, fakeState, 'demo-skill', candSrc, {
+      expectedAbsent: new Set([secCopy]),
+    })).toThrow(/GSKILLS_SYNC_APPLY_STALE|appeared concurrently/);
+    // Clean secondary copy -> swapLive then rollback() restores original primary copy byte-for-byte!
+    fs.rmSync(secCopy, { recursive: true, force: true });
+    const swapHandle = prepareHarnessCopySwap(swapPaths, { harnesses: {}, skills: {} }, 'demo-skill', candSrc);
+    swapHandle.swapLive();
+    expect(fs.readFileSync(path.join(primLive, 'SKILL.md'), 'utf8')).toBe('# Merged v2\n');
+    swapHandle.rollback();
+    expect(fs.readFileSync(path.join(primLive, 'SKILL.md'), 'utf8')).toBe('# Live v1\n');
+
+    // 3. Post-install resume from completed stage1-result.json preserves rollback journal ID!
+    const origJournal = readJson(paths.journal);
+    const resumeSyncId = 'sync-resume-test-1';
+    const resumeWorkDir = path.join(sp.workDir, resumeSyncId);
+    fs.mkdirSync(resumeWorkDir, { recursive: true });
+    fs.writeFileSync(path.join(resumeWorkDir, 'stage1-result.json'), JSON.stringify({
+      journal_id: origJournal.id,
+      added: [],
+      updated: [],
+      removed: [],
+      auto_merged: [],
+      prepared: [],
+      unsaved_edits: [],
+      host_shadowed: [],
+    }, null, 2));
+    updateSyncState(paths, env, (s) => {
+      s.in_progress_sync_id = resumeSyncId;
+      s.in_progress_commit = v1.commit;
+      return s;
+    });
+    const resumedRes = gskillsJson(['sync', '--channel', 'stable'], env);
+    expect(resumedRes.status, resumedRes.out).toBe(0);
+    expect(resumedRes.body.data.resumed).toBe(true);
+    expect(readJson(paths.journal).id).toBe(origJournal.id);
+    expect(readSyncState(paths, env).in_progress_sync_id).toBeNull();
+
+    // 4. MINE_BACKED_MERGE_KINDS includes needs_layer2_audit/safety_blocked while mine_backed:false merge_base_unknown survives idle sync!
+    updateSyncState(paths, env, (s) => {
+      s.pending_queue = [
+        { item_id: 'needs_layer2_audit:fixture-plain-helper', skill: 'fixture-plain-helper', kind: 'needs_layer2_audit', human_only: true, mine_backed: true, attempts: 0 },
+        { item_id: 'merge_base_unknown:fixture-meeting-prep', skill: 'fixture-meeting-prep', kind: 'merge_base_unknown', human_only: false, mine_backed: false, attempts: 1 },
+      ];
+      return s;
+    });
+    const idleRec = gskillsJson(['sync', '--channel', 'stable'], env);
+    expect(idleRec.status, idleRec.out).toBe(4);
+    const afterQ = readSyncState(paths, env).pending_queue;
+    // mine_backed: true item with no pending ref in mine was reconciled out; mine_backed: false item survived with attempts unchanged!
+    expect(afterQ.some((q) => q.skill === 'fixture-plain-helper')).toBe(false);
+    const keptBase = afterQ.find((q) => q.skill === 'fixture-meeting-prep');
+    expect(keptBase).toBeTruthy();
+    expect(keptBase.attempts).toBe(1);
+
+    // 5. Tampered staged candidate snapshot fails sync apply with GSKILLS_SYNC_APPLY_STALE!
+    const liveSkill = path.join(paths.skills, 'fixture-plain-helper');
+    const origSkillText = fs.readFileSync(path.join(liveSkill, 'SKILL.md'), 'utf8');
+    fs.writeFileSync(path.join(liveSkill, 'SKILL.md'), origSkillText + '\nLocal tweak.\n');
+    expect(gskills(['mine', 'save', 'fixture-plain-helper'], env).status).toBe(0);
+    const v2 = publishRelease(root, 'v1.0.1', 'skills-v1', {
+      origin: v1.origin,
+      stable: true,
+      edit: (src) => {
+        const md = path.join(src, 'skills', 'fixture-plain-helper', 'SKILL.md');
+        fs.writeFileSync(md, origSkillText + '\nUpstream conflicting tweak.\n');
+      },
+    });
+    const clashSync = gskillsJson(['sync', '--channel', 'stable'], env);
+    expect(clashSync.status, clashSync.out).toBe(4);
+    const clashId = clashSync.body.sync_id;
+    const candDir = path.join(root, 'valid-cand');
+    fs.cpSync(liveSkill, candDir, { recursive: true });
+    fs.writeFileSync(path.join(candDir, 'SKILL.md'), origSkillText + '\nCombined clean tweak.\n');
+    const subRes = gskillsJson(['sync', 'submit', clashId, '--skill', 'fixture-plain-helper', '--dir', candDir], env);
+    expect(subRes.status, subRes.out).toBe(0);
+    // Tamper staged copy after submit!
+    fs.appendFileSync(path.join(sp.stagedDir, clashId, 'fixture-plain-helper', 'SKILL.md'), '\nTampered post-submit!\n');
+    const tamperApply = gskillsJson(['sync', 'apply', clashId, '--skill', 'fixture-plain-helper'], env);
+    expect(tamperApply.status).toBe(7);
+    expect(tamperApply.err?.code).toBe('GSKILLS_SYNC_APPLY_STALE');
+
+    // 6. sync retry and sync ack-shadow respect sync.lock contention (GSKILLS_SYNC_LOCK_BUSY)!
+    const heldLock = acquireSyncLock(paths, env, { mode: 'test-hold' });
+    try {
+      const busyRetry = gskillsJson(['sync', 'retry', 'fixture-plain-helper'], env);
+      expect(busyRetry.status).toBe(1);
+      expect(busyRetry.err?.code).toBe('GSKILLS_SYNC_LOCK_BUSY');
+      const busyAck = gskillsJson(['sync', 'ack-shadow', 'fixture-plain-helper'], env);
+      expect(busyAck.status).toBe(1);
+      expect(busyAck.err?.code).toBe('GSKILLS_SYNC_LOCK_BUSY');
+    } finally {
+      heldLock.release();
+    }
   });
 });
