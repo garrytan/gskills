@@ -27,13 +27,14 @@ import { id as RULE_ID, run as runRule, scanSource } from '../../tools/check/rul
 import { makeEnv, REPO, shimBin, testDir } from './helpers.mjs';
 
 describe('harness capability registry', () => {
-  test('active recognized harnesses include claude-code, codex, hermes, grok, muse, and openclaw', () => {
-    expect(HARNESS_IDS).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw']);
+  test('active recognized harnesses include claude-code, codex, hermes, grok, muse, grok-bot, and openclaw', () => {
+    expect(HARNESS_IDS).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot']);
     expect(isKnownHarness('claude-code')).toBe(true);
     expect(isKnownHarness('codex')).toBe(true);
     expect(isKnownHarness('hermes')).toBe(true);
     expect(isKnownHarness('grok')).toBe(true);
     expect(isKnownHarness('muse')).toBe(true);
+    expect(isKnownHarness('grok-bot')).toBe(true);
     expect(isKnownHarness('openclaw')).toBe(true);
     expect(isKnownHarness('unknown-harness')).toBe(false);
     expect(isKnownHarness('toString')).toBe(false);
@@ -129,6 +130,19 @@ describe('harness capability registry', () => {
       collisionScan: true,
       testedRange: '>=1.4.25 <2.0.0',
     });
+    expect(getHarness('grok-bot')).toMatchObject({
+      label: 'Grok Bot',
+      autoDetect: false,
+      catalog: null,
+      hooks: false,
+      levels: false,
+      guard: false,
+      follow: false,
+      gbrainSetup: false,
+      pluginHost: null,
+      collisionScan: false,
+      testedRange: null,
+    });
     expect(getHarness('openclaw')).toMatchObject({
       label: 'OpenClaw',
       autoDetect: false,
@@ -144,11 +158,11 @@ describe('harness capability registry', () => {
   });
 
   test('listHarnesses filters by capability object or predicate function', () => {
-    expect(listHarnesses().map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw']);
+    expect(listHarnesses().map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot']);
     expect(listHarnesses({ autoDetect: true }).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse']);
     expect(listHarnesses({ follow: true }).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes']);
     expect(listHarnesses({ guard: true }).map((h) => h.id)).toEqual(['claude-code', 'codex']);
-    expect(listHarnesses({ hooks: false }).map((h) => h.id)).toEqual(['grok', 'muse', 'openclaw']);
+    expect(listHarnesses({ hooks: false }).map((h) => h.id)).toEqual(['grok', 'muse', 'openclaw', 'grok-bot']);
     expect(listHarnesses({ pluginHost: 'claude' }).map((h) => h.id)).toEqual(['claude-code']);
     expect(listHarnesses({ pluginHost: 'grok' }).map((h) => h.id)).toEqual(['grok']);
     expect(listHarnesses({ pluginHost: 'muse' }).map((h) => h.id)).toEqual(['muse']);
@@ -167,6 +181,7 @@ describe('harness helper predicates', () => {
     expect(harnessLabel('hermes')).toBe('Hermes Agent');
     expect(harnessLabel('grok')).toBe('Grok Build');
     expect(harnessLabel('muse')).toBe('Muse Code');
+    expect(harnessLabel('grok-bot')).toBe('Grok Bot');
     expect(harnessLabel('openclaw')).toBe('OpenClaw');
     expect(harnessLabel('unknown')).toBe('unknown');
 

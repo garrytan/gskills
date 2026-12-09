@@ -1,6 +1,6 @@
 # Supported harnesses and reproducible proof matrix
 
-gskills installs into five terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Hermes Agent** (`hermes`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) covering all five installer harnesses (including pinned Hermes `v2026.9.24`, a `v2026.8.3` minimum-floor compatibility smoke target, and the keyless real-Hermes wire proof at [tools/ci/hermes-wire-proof.mjs](../tools/ci/hermes-wire-proof.mjs)) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
+gskills installs into five terminal coding harnesses—**Claude Code** (`claude-code`), **Codex** (`codex`), **Hermes Agent** (`hermes`), **Grok Build** (`grok`), and **Muse Code** (`muse`)—plus one hosted Linux box harness—**Grok Bot** (`grok-bot`)—and ships a sandboxed 2-tier proof runner at [tools/harness-proof/run.mjs](../tools/harness-proof/run.mjs) covering all five installer harnesses (including pinned Hermes `v2026.9.24`, a `v2026.8.3` minimum-floor compatibility smoke target, and the keyless real-Hermes wire proof at [tools/ci/hermes-wire-proof.mjs](../tools/ci/hermes-wire-proof.mjs)) so anyone can verify install, discovery, unforced activation, and uninstall on their own machine. In non-root Linux containers (measured against the 129-skill catalog at `main` commit `d5365a3127c7`), all 4 harnesses pass keyless offline verification (`$0`), Claude Code (native), Codex (native, `--dangerously-bypass-hook-trust`), and Grok Build (OpenRouter `x-ai/grok-4.20`) pass `3/3` (`pass^3`) live unforced `qr-code` activation with exact grid output, and Muse Code runs `offline_only` until `META_API_KEY` is set; separately, all 4 harnesses passed `1/1` native-account live proofs with byte-for-byte exact SVG output on `macOS arm64 (native OAuth)` (Muse via project `.agents/skills/` uncompacted; see table below). Reproduce the keyless offline sweep in under 30 seconds with `node tools/harness-proof/run.mjs --offline --harness auto` (requires Node 20.11+, Bun 1.4.4, and either local harness CLIs or the local Docker image).
 
 ## What each harness supports
 
@@ -11,8 +11,9 @@ gskills installs into five terminal coding harnesses—**Claude Code** (`claude-
 | **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml`, optional low-idle `--resolver-only` path-routed mode, or GBrain split ownership | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
 | **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user` | No native Muse hooks in v1 | Intact inside plugin bundle |
+| **Grok Bot** | `--harness grok-bot` | Level 0 (on-request) | No-follow workflow projection into `/home/box/agent-data/workflows/<slug>/` (`--grok-bot-dir` / `GSKILLS_GROK_BOT_DIR`) with single-line YAML description normalization and optional remote `--with-brain` | No native hooks; hosted box discovers `workflows/*/SKILL.md` | Backing scripts/lib/config stay in `~/.gskills`; rendered Markdown rewrites script paths to exact absolute paths |
 
-None of the five adapters writes into `~/.agents/skills/`. All four CLIs scan `~/.agents/skills/`, so writing gskills there would duplicate Claude Code skills, bypass Codex's hook-gated resolver, and break the 43 skill scripts that import `../../../lib/`.
+None of these adapters writes into `~/.agents/skills/`. All four CLIs scan `~/.agents/skills/`, so writing gskills there would duplicate Claude Code skills, bypass Codex's hook-gated resolver, and break the 43 skill scripts that import `../../../lib/`.
 
 ## 4-Harness Proof Matrix
 
@@ -180,6 +181,34 @@ node tools/harness-proof/run.mjs --offline --harness hermes --hermes-mode resolv
 ```bash
 node tools/harness-proof/render.mjs --from <raw-dir> --out <out-dir> --html <file.html>
 ```
+
+## Grok Bot
+
+**Grok Bot** (`--harness grok-bot`) targets a hosted Linux box that discovers workflows from `/home/box/agent-data/workflows/<slug>/SKILL.md`. It is separate from **Grok Build** (`--harness grok`, the terminal CLI plugin host), is never auto-detected on desktop machines, and sits outside the terminal `tools/harness-proof` Docker matrix (live hosted-box activation is verified separately on an operator box).
+
+### Quickstart
+
+Prerequisites on the box: Node.js 20.11+, Bun 1.4.4+, and Git.
+
+```bash
+git clone https://github.com/garrytan/gskills.git ~/gskills
+
+# Preview every workflow change without writing anything
+~/gskills/install.mjs --harness grok-bot --dry-run
+
+# Project all 89 standalone skills into /home/box/agent-data/workflows
+~/gskills/install.mjs --yes --harness grok-bot
+```
+
+Then verify in chat: `Try: make a QR code for https://example.com`.
+
+### Day-2 commands and options
+
+- **Custom target folder:** `--grok-bot-dir <dir>` or `GSKILLS_GROK_BOT_DIR=<dir>`.
+- **Catalog footprint & narrowing:** Default `--harness grok-bot` projects all **89** standalone (`none` + `optional`) skills (~35.1 KB of `name` + single-line `description` metadata; ~50.9 KB across all 134 catalog skills). Pass `--set <name>` (e.g. `--set default`) to narrow projected workflows.
+- **Built-in collision & edit protection:** Built-in host workflow slugs (`canvas`, `meetings`, `routines`, etc.), extra `--grok-bot-reserved <slug,...>` names, pre-existing unmanaged folders, and symlinks are never overwritten. Local edits inside managed workflows are preserved on `gskills sync` (override one with `--take-upstream-skill <slug>`).
+- **Remote GBrain (`--with-brain`):** Opt into remote-compatible `brain_mode: required` skills using either a configured remote `gbrain` launcher (`--gbrain-root <dir>` or `--gbrain-bin <path>`) or a fallback `--brain-bridge <executable>`. Disable later with `--no-with-brain` (removes unedited managed remote workflows and moves locally edited ones to `~/.gskills/set-aside/grok-bot/<slug>`).
+- **Health, sync, and scoped detach:** `gskills status`, `gskills doctor`, `gskills sync`, `gskills skills off|on <slug>`, `gskills uninstall --harness grok-bot --dry-run`, and `gskills uninstall --harness grok-bot --yes` (detaches managed workflows while keeping `~/.gskills` intact; run `gskills uninstall --yes` to remove `~/.gskills` too).
 
 ## Related docs
 

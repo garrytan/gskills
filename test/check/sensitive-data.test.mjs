@@ -36,6 +36,15 @@ test("each shape fires on a seeded synthetic value", () => {
   for (const x of f) expect(x.message).not.toContain("jordan");
 });
 
+test("narrow Grok Bot workflows path passes while other box home paths still fail", () => {
+  const allowed = "Default path: " + seed("/home/", "box/agent-data/workflows") + "\n";
+  expect(run({ "docs/grok-bot.md": allowed }, "sensitive-data")).toEqual([]);
+
+  const blocked = "Private file: " + seed("/home/", "box/private-file") + "\n";
+  const f = run({ "docs/grok-bot.md": blocked }, "sensitive-data");
+  expect(f.map((x) => x.line + " " + x.rule)).toEqual(["1 sensitive-data/home-path"]);
+});
+
 test("a token in a file too large or too binary to read as text still fires", () => {
   const token = seed("gh", "p_", "Q7mZ2kR9vT4wL1pX8nB3cH6jD5fG0sYaUeIo");
   const big = "a".repeat(2 * 1024 * 1024 + 1) + "\ntoken " + token + "\n";

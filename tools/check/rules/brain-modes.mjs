@@ -45,6 +45,29 @@ export function run(ctx) {
     } else if (usesBrain && declared === "none") {
       out.push(finding(id, file, 0, name + " uses GBrain and must declare brain_mode: required or optional"));
     }
+    if (modes[name]?.remote_mcp !== undefined) {
+      const rm = modes[name].remote_mcp;
+      if (!rm || typeof rm !== "object" || Array.isArray(rm)) {
+        out.push(finding(id, file, 0, name + " remote_mcp must be an object"));
+      } else {
+        if (typeof rm.supported !== "boolean") {
+          out.push(finding(id, file, 0, name + " remote_mcp.supported must be a boolean"));
+        }
+        if (typeof rm.requires_gbrain_cli !== "boolean") {
+          out.push(finding(id, file, 0, name + " remote_mcp.requires_gbrain_cli must be a boolean"));
+        }
+        if (!Array.isArray(rm.required_ops) || rm.required_ops.some((op) => typeof op !== "string" || !/^[a-z][a-z0-9_]*$/.test(op))) {
+          out.push(finding(id, file, 0, name + " remote_mcp.required_ops must be an array of lowercase snake_case operation names"));
+        } else if (rm.supported === true && declared === "required" && rm.required_ops.length === 0) {
+          out.push(finding(id, file, 0, name + " remote_mcp.required_ops must list at least one operation when supported is true"));
+        }
+        if (rm.reason !== null && (typeof rm.reason !== "string" || !rm.reason.trim())) {
+          out.push(finding(id, file, 0, name + " remote_mcp.reason must be null or a non-empty string"));
+        } else if (rm.supported === false && (typeof rm.reason !== "string" || !rm.reason.trim())) {
+          out.push(finding(id, file, 0, name + " remote_mcp.reason must explain why supported is false"));
+        }
+      }
+    }
   }
   for (const name of Object.keys(modes)) if (!names.has(name)) out.push(finding(id, file, 0, "unknown skill: " + name));
   return out;

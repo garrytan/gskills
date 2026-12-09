@@ -51,3 +51,41 @@ test("brain-modes rule ignores non-distributed skills/<slug>/evals/ files", () =
   }, "brain-modes");
   expect(ok).toEqual([]);
 });
+
+test("brain-modes rule validates optional remote_mcp schema", () => {
+  const ok = run({
+    "skills/remote-ok/SKILL.md": skill("remote-ok", "", "# Remote\n\nRuns gbrain query.\n"),
+    "skills/remote-no/SKILL.md": skill("remote-no", "", "# Host only\n\nRuns gbrain doctor.\n"),
+    "brain-modes.json": JSON.stringify({
+      skills: {
+        "remote-ok": {
+          brain_mode: "required",
+          remote_mcp: { supported: true, required_ops: ["query"], requires_gbrain_cli: false, reason: null },
+        },
+        "remote-no": {
+          brain_mode: "required",
+          remote_mcp: { supported: false, required_ops: [], requires_gbrain_cli: false, reason: "requires host-only admin commands" },
+        },
+      },
+    }),
+  }, "brain-modes");
+  expect(ok).toEqual([]);
+
+  const bad = run({
+    "skills/bad-nonreq/SKILL.md": skill("bad-nonreq", "", "# Standalone\n\nOffline only.\n"),
+    "skills/bad-ops/SKILL.md": skill("bad-ops", "", "# Remote\n\nRuns gbrain query.\n"),
+    "skills/bad-reason/SKILL.md": skill("bad-reason", "", "# Host only\n\nRuns gbrain doctor.\n"),
+    "brain-modes.json": JSON.stringify({
+      skills: {
+        "bad-nonreq": { brain_mode: "none", remote_mcp: { supported: true, required_ops: ["query"], requires_gbrain_cli: false } },
+        "bad-ops": { brain_mode: "required", remote_mcp: { supported: true, required_ops: [], requires_gbrain_cli: "no" } },
+        "bad-reason": { brain_mode: "required", remote_mcp: { supported: false } },
+      },
+    }),
+  }, "brain-modes");
+  const msgs = bad.map((f) => f.message).join("\n");
+  expect(msgs).toContain("bad-nonreq declares remote_mcp");
+  expect(msgs).toContain("bad-ops remote_mcp.required_ops");
+  expect(msgs).toContain("bad-ops remote_mcp.requires_gbrain_cli");
+  expect(msgs).toContain("bad-reason remote_mcp.reason");
+});
