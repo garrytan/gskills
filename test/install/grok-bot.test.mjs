@@ -308,6 +308,15 @@ describe('Grok Bot full 89-skill catalog projection, space paths, lint, and real
     expect(r2.status).toBe(0);
     const st2 = readJson(paths.state);
     expect(Object.keys(st2.harnesses['grok-bot'].installed).length).toBe(89);
+
+    // Removing one optional set from an --all / default Grok Bot install removes only that set, keeping default intact!
+    const r3 = install(REPO, ['--yes', '--harness', 'grok-bot', '--remove-set', 'writing'], env);
+    expect(r3.status).toBe(0);
+    const st3 = readJson(paths.state);
+    const afterRemove = Object.keys(st3.harnesses['grok-bot'].installed).length;
+    expect(afterRemove).toBeGreaterThan(20);
+    expect(afterRemove).toBeLessThan(89);
+    expect('qr-code' in st3.harnesses['grok-bot'].installed).toBe(true);
   });
 });
 
@@ -486,6 +495,16 @@ process.exit(1);
     const asideMd = path.join(paths.gskills, 'set-aside', 'grok-bot', 'meeting-gold-standard', 'SKILL.md');
     expect(fs.existsSync(asideMd)).toBe(true);
     expect(fs.readFileSync(asideMd, 'utf8')).toContain('MY_REMOTE_EDIT');
+
+    // 4. Re-enable --with-brain, edit again, and withdraw a second time -> BOTH edits preserved!
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--with-brain', '--gbrain-root', gbRoot], env).status).toBe(0);
+    fs.appendFileSync(path.join(wf, 'meeting-gold-standard', 'SKILL.md'), '\n<!-- SECOND_REMOTE_EDIT -->\n');
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--no-with-brain'], env).status).toBe(0);
+    const asideEntries = fs.readdirSync(path.join(paths.gskills, 'set-aside', 'grok-bot')).filter((n) => n.startsWith('meeting-gold-standard'));
+    expect(asideEntries.length).toBe(2);
+    const allAsideTexts = asideEntries.map((n) => fs.readFileSync(path.join(paths.gskills, 'set-aside', 'grok-bot', n, 'SKILL.md'), 'utf8'));
+    expect(allAsideTexts.some((t) => t.includes('MY_REMOTE_EDIT'))).toBe(true);
+    expect(allAsideTexts.some((t) => t.includes('SECOND_REMOTE_EDIT'))).toBe(true);
   });
 
   test('mock --brain-bridge skips CLI-spawning skills and never leaks tokens/URLs on probe failure', () => {
@@ -719,6 +738,19 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     rollback(paths, { force: true });
     expect(fs.readFileSync(path.join(slot, 'SKILL.md'), 'utf8')).toBe('BEFORE_CONTENT');
     expect(fs.readdirSync(wf)).toEqual(['qr-code']);
+
+    // Foreign workflow appearing during exclusive claim is untouched by subsequent rollback
+    const foreignSlot = path.join(wf, 'foreign-race');
+    const j2 = Journal.open(paths, { argv: ['--harness', 'grok-bot'] });
+    j2.touch(foreignSlot, { externalRestoreParent: path.dirname(wf) });
+    fs.mkdirSync(foreignSlot, { recursive: true });
+    fs.writeFileSync(path.join(foreignSlot, 'SKILL.md'), 'FOREIGN_OWNED');
+    const raceClaim = claimNewSlot(foreignSlot, { 'SKILL.md': { content: Buffer.from('OURS'), mode: 0o644 } }, { rootAbs: wf, rootReal: realPath(wf) });
+    expect(raceClaim.status).toBe('preexisting_folder');
+    j2.untouch(foreignSlot);
+    j2.finish();
+    rollback(paths, { force: false });
+    expect(fs.readFileSync(path.join(foreignSlot, 'SKILL.md'), 'utf8')).toBe('FOREIGN_OWNED');
   });
 
   test('mixed-harness coexistence: Codex (--set default) + Grok Bot projects all 89 workflows resolving backing scripts via paths.skills and paths.app', () => {

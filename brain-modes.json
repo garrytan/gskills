@@ -121,13 +121,10 @@
     "brain-image-embed": {
       "brain_mode": "required",
       "remote_mcp": {
-        "supported": true,
+        "supported": false,
+        "required_ops": [],
         "requires_gbrain_cli": false,
-        "required_ops": [
-          "search",
-          "append_page"
-        ],
-        "reason": null
+        "reason": "requires local $BRAIN_DIR notes vault, attachment storage, and git commits"
       }
     },
     "brain-librarian": {
@@ -391,13 +388,10 @@
     "file-archive-ingestion": {
       "brain_mode": "required",
       "remote_mcp": {
-        "supported": true,
+        "supported": false,
+        "required_ops": [],
         "requires_gbrain_cli": false,
-        "required_ops": [
-          "search",
-          "append_page"
-        ],
-        "reason": null
+        "reason": "requires local $BRAIN_DIR notes vault and git commits for archived pages"
       }
     },
     "firecrawl": {
