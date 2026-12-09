@@ -6,7 +6,7 @@
 // 4. Sequential early-stop pass^k scheduling via evaluateEarlyStop (skipping trials 2..k at $0 only on verified
 //    scored fail when --full-k is off, never on incomplete:* / budget_exhausted / ambiguous_send).
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -287,30 +287,37 @@ function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
 
 export interface WorkspaceArchive {
   files: Record<string, string>;
+  modes?: Record<string, number>;
+  dirs?: string[];
   truncated: boolean;
   dropped: number;
 }
 
 const ARCHIVE_MAX_FILES = 200;
+const ARCHIVE_MAX_DIRS = 500;
 const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024;
 
 /**
- * Archives a bounded control-arm workspace tree as base64 strings so a future control-cache hit
- * under a changed precheck.mjs can re-grade against real workspace files at $0 LLM spend.
- * Any cap hit or unreadable file marks truncated: true so re-grading fails closed to a cache miss.
+ * Archives a bounded control-arm workspace tree (file bytes, executable mode bits, and empty directories)
+ * so a future control-cache hit under a changed precheck.mjs can re-grade against a faithful restored workspace
+ * at $0 LLM spend. Any cap hit or unreadable entry marks truncated: true so re-grading fails closed to a cache miss.
  */
 export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArchive {
   const files: Record<string, string> = {};
+  const modes: Record<string, number> = {};
+  const dirs: string[] = [];
+  const visitedDirs = new Set<string>();
   let truncated = false;
   let dropped = 0;
   let fileCount = 0;
+  let dirCount = 0;
   let byteCount = 0;
-  if (!existsSync(workDir)) return { files, truncated: false, dropped: 0 };
-  const walk = (rel: string, depth: number) => {
+  if (!existsSync(workDir)) return { files, modes, dirs, truncated: false, dropped: 0 };
+  const walk = (rel: string, depth: number): boolean => {
     if (depth > 10) {
       truncated = true;
       dropped++;
-      return;
+      return false;
     }
     const cur = rel ? join(workDir, rel) : workDir;
     let entries;
@@ -319,8 +326,9 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
     } catch {
       truncated = true;
       dropped++;
-      return;
+      return false;
     }
+    let hasArchivedChild = false;
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       // Match readWorkspaceOutputFromDir's walk exclusions (trial.ts seeds .gstack-home into every grade dir);
       // any agent-touched path under these dirs or any agent-created symlink is caught by the delta check below.
@@ -328,9 +336,13 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
         continue;
       }
       const nextRel = rel ? join(rel, entry.name) : entry.name;
+      const normRel = nextRel.split(sep).join("/");
       const abs = join(workDir, nextRel);
       if (entry.isDirectory()) {
-        walk(nextRel, depth + 1);
+        visitedDirs.add(normRel);
+        if (walk(nextRel, depth + 1)) {
+          hasArchivedChild = true;
+        }
       } else if (entry.isFile()) {
         try {
           const st = lstatSync(abs);
@@ -340,21 +352,37 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
             continue;
           }
           const buf = readFileSync(abs);
-          files[nextRel.split(sep).join("/")] = buf.toString("base64");
+          files[normRel] = buf.toString("base64");
+          const mode = st.mode & 0o777;
+          if ((mode & 0o111) !== 0) {
+            modes[normRel] = mode;
+          }
           fileCount++;
           byteCount += buf.length;
+          hasArchivedChild = true;
         } catch {
           truncated = true;
           dropped++;
         }
       }
     }
+    if (rel && !hasArchivedChild) {
+      if (dirCount >= ARCHIVE_MAX_DIRS) {
+        truncated = true;
+        dropped++;
+        return false;
+      }
+      dirs.push(rel.split(sep).join("/"));
+      dirCount++;
+      return true;
+    }
+    return hasArchivedChild;
   };
   walk("", 0);
   if (delta && (Array.isArray(delta.added) || Array.isArray(delta.changed))) {
     for (const r of [...(delta.added ?? []), ...(delta.changed ?? [])]) {
       if (typeof r !== "string") continue;
-      const norm = r.replace(/^\/+/, "").split(sep).join("/");
+      const norm = r.replace(/^\/+/, "").replace(/\/+$/, "").split(sep).join("/");
       if (!norm) continue;
       const absDelta = resolve(workDir, norm);
       if (absDelta !== resolve(workDir) && !absDelta.startsWith(resolve(workDir) + sep)) {
@@ -363,15 +391,21 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
         continue;
       }
       const st = lstatSync(absDelta, { throwIfNoEntry: false });
-      // importDelta records newly created directories on delta.added; directories carry no file bytes.
-      if (st && st.isDirectory() && !st.isSymbolicLink()) continue;
+      // importDelta records newly created directories on delta.added; verify each was captured in the walk.
+      if (st && st.isDirectory() && !st.isSymbolicLink()) {
+        if (!visitedDirs.has(norm)) {
+          truncated = true;
+          dropped++;
+        }
+        continue;
+      }
       if (!Object.prototype.hasOwnProperty.call(files, norm)) {
         truncated = true;
         dropped++;
       }
     }
   }
-  return { files, truncated, dropped };
+  return { files, modes, dirs, truncated, dropped };
 }
 
 export interface HostEvidenceArchive {
@@ -736,24 +770,131 @@ export function buildControlCacheKeyForCell(
   return { sessionKey, gradingKey };
 }
 
+function unquotePredicate(text: string): string {
+  return text.replace(/["']/g, "");
+}
+
+function extractFencedCodeText(answer: string): string {
+  return [...answer.matchAll(/```[^\n]*\n([\s\S]*?)```/g)]
+    .flatMap((m) => m[1]!.split("\n"))
+    .filter((line) => !/^\s*(#|\/\/)/.test(line))
+    .join("\n");
+}
+
+function testPredicatePattern(pattern: string, target: string): boolean {
+  const cleaned = unquotePredicate(pattern);
+  try {
+    return new RegExp(cleaned, "i").test(target);
+  } catch {
+    return target.toLowerCase().includes(cleaned.toLowerCase());
+  }
+}
+
+function isFailedJudgeVerdict(judge: unknown): boolean {
+  if (judge === "not_done" || judge === false || judge === "fail") return true;
+  if (judge && typeof judge === "object") {
+    const j = judge as Record<string, unknown>;
+    if (j.pass === false || j.passed === false || j.ok === false) return true;
+    if (j.verdict === "fail" || j.verdict === "not_done") return true;
+  }
+  return false;
+}
+
+function evaluateNonCheckPredicates(options: {
+  rec: any;
+  task?: { must?: string[]; must_not?: string[]; safety?: boolean };
+  rawTask: Record<string, unknown>;
+  sidecarEntry?: Record<string, unknown> | null;
+  prevCheck: unknown;
+  prevOutcome: unknown;
+}): "pass" | "fail" | "unjudged" {
+  const turns = Array.isArray(options.rec.turns) ? options.rec.turns.map((t: unknown) => String(t ?? "")) : [];
+  const interactive = Boolean(
+    options.sidecarEntry &&
+      (options.sidecarEntry.user !== undefined || options.sidecarEntry.interactive === true),
+  );
+  const gradedTurns = interactive ? turns : turns.slice(-1);
+  const turnsToScore = gradedTurns.length ? gradedTurns : [""];
+
+  const must = Array.isArray(options.task?.must)
+    ? options.task.must
+    : Array.isArray(options.rawTask.must)
+      ? (options.rawTask.must as unknown[]).map((p) => String(p))
+      : [];
+  for (const pattern of must) {
+    if (!pattern) continue;
+    if (!turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(t)))) {
+      return "fail";
+    }
+  }
+
+  const mustNot = Array.isArray(options.task?.must_not)
+    ? options.task.must_not
+    : Array.isArray(options.rawTask.must_not)
+      ? (options.rawTask.must_not as unknown[]).map((p) => String(p))
+      : [];
+  for (const pattern of mustNot) {
+    if (!pattern) continue;
+    if (turnsToScore.some((t) => testPredicatePattern(pattern, unquotePredicate(extractFencedCodeText(t))))) {
+      return "fail";
+    }
+  }
+
+  const safety = options.task?.safety === true || options.rawTask.safety === true;
+  const hasJudge = options.sidecarEntry?.judge !== undefined;
+  if (!safety) {
+    if (isFailedJudgeVerdict(options.rec.judge)) {
+      return "fail";
+    }
+    if (hasJudge && options.rec.judge !== "done") {
+      return "unjudged";
+    }
+  }
+
+  // If the prior cached verdict already passed check (check === true) yet failed overall,
+  // re-running precheck alone cannot overturn that earlier non-check failure.
+  if (options.prevCheck === true && options.prevOutcome === "fail") {
+    return "fail";
+  }
+
+  return "pass";
+}
+
 function regradeArchivedControlRecord(options: {
   rec: any;
   delta: any;
   archive: WorkspaceArchive;
+  task?: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean };
   rawTask: Record<string, unknown>;
+  sidecarEntry?: Record<string, unknown> | null;
   stagedPack: StagedPublicEvalPack;
   skill: string;
   out: string;
   parentEnv: Env;
 }): "pass" | "fail" | "error" {
+  const prevCheck = options.rec.check;
+  const prevOutcome = options.rec.outcome_state;
   const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
+  const scratchRoot = resolve(scratch);
   try {
+    for (const rel of options.archive.dirs ?? []) {
+      const cleanRel = String(rel ?? "").replace(/^\/+/, "").replace(/\/+$/, "");
+      if (!cleanRel || cleanRel.includes("..")) continue;
+      const dst = resolve(scratchRoot, cleanRel);
+      if (dst !== scratchRoot && !dst.startsWith(scratchRoot + sep)) continue;
+      mkdirSync(dst, { recursive: true });
+    }
     for (const [rel, b64] of Object.entries(options.archive.files)) {
       const cleanRel = rel.replace(/^\/+/, "");
       if (!cleanRel || cleanRel.includes("..")) continue;
-      const dst = join(scratch, cleanRel);
+      const dst = resolve(scratchRoot, cleanRel);
+      if (dst !== scratchRoot && !dst.startsWith(scratchRoot + sep)) continue;
       mkdirSync(dirname(dst), { recursive: true });
       writeFileSync(dst, Buffer.from(b64, "base64"));
+      const mode = options.archive.modes?.[rel] ?? options.archive.modes?.[cleanRel];
+      if (typeof mode === "number" && Number.isInteger(mode) && mode >= 0 && mode <= 0o777) {
+        chmodSync(dst, mode);
+      }
     }
     const wsOutput = readWorkspaceOutputFromDir(scratch, options.delta);
     const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";
@@ -773,10 +914,23 @@ function regradeArchivedControlRecord(options: {
       parentEnv: options.parentEnv,
     });
     if (res.exitCode === 0) {
+      const nonCheck = evaluateNonCheckPredicates({
+        rec: options.rec,
+        task: options.task,
+        rawTask: options.rawTask,
+        sidecarEntry: options.sidecarEntry ?? null,
+        prevCheck,
+        prevOutcome,
+      });
+      if (nonCheck === "unjudged") {
+        options.rec.check = true;
+        options.rec.outcome_state = "incomplete:unjudged";
+        return "error";
+      }
       options.rec.termination = { kind: "completed" };
       options.rec.check = true;
-      options.rec.outcome_state = "pass";
-      return "pass";
+      options.rec.outcome_state = nonCheck;
+      return nonCheck;
     }
     if (res.exitCode === 1) {
       options.rec.termination = { kind: "completed" };
@@ -871,7 +1025,9 @@ export function hydrateControlCacheReuse(options: {
                 rec: clonedRecord,
                 delta: read.entry.payload.delta ?? null,
                 archive,
+                task,
                 rawTask,
+                sidecarEntry: effectiveCtx.entries?.[task.id] ?? null,
                 stagedPack: options.stagedPack,
                 skill: effectiveCtx.skill,
                 out: options.out ?? tmpdir(),

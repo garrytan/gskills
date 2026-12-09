@@ -343,9 +343,148 @@ describe('research schema & hygiene', () => {
     expect('endPublishedDate' in payload).toBe(false);
   });
 
-  test('rejects broken frontmatter and duplicate keys cleanly', () => {
+  test('rejects broken frontmatter and duplicate keys cleanly (top-level and source YAML mappings)', () => {
     expect(parseResearchFrontmatter('no frontmatter here').error).toBeTruthy();
     const dup = ['---', 'skill: a', 'skill: b', '---', ''].join('\n');
     expect(parseResearchFrontmatter(dup).error).toContain('duplicate');
+
+    // Duplicate key in inline flow source mapping must be rejected.
+    const dupInlineFlow = [
+      '---',
+      'skill: qr-code',
+      'tier: pointer',
+      'last_researched: 2026-12-07',
+      'refresh_cadence_days: 180',
+      'research_scope: "QR docs"',
+      'sources:',
+      '  - { url: "https://www.qrcode.com/en/about/standards.html", url: "https://docs.python.org/3/", title: "QR", checked_at: "2026-12-07", license_class: "official_docs" }',
+      '---',
+      '',
+      '## Verified Primary Sources',
+      '- [QR](https://docs.python.org/3/)',
+      '',
+    ].join('\n');
+    const inlineParsed = parseResearchFrontmatter(dupInlineFlow);
+    expect(inlineParsed.error).toContain('duplicate');
+    const inlineValidated = validateResearchDoc(dupInlineFlow, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE });
+    expect(inlineValidated.ok).toBe(false);
+    expect(inlineValidated.errors[0].message).toContain('duplicate');
+
+    // Duplicate key in multi-line block source mapping (both matching the - line key and sibling indented keys).
+    const dupBlockFirst = [
+      '---',
+      'skill: qr-code',
+      'tier: pointer',
+      'last_researched: 2026-12-07',
+      'refresh_cadence_days: 180',
+      'research_scope: "QR docs"',
+      'sources:',
+      '  - url: "https://www.qrcode.com/en/about/standards.html"',
+      '    url: "https://docs.python.org/3/"',
+      '    title: "QR"',
+      '    checked_at: "2026-12-07"',
+      '    license_class: "official_docs"',
+      '---',
+      '',
+      '## Verified Primary Sources',
+      '- [QR](https://docs.python.org/3/)',
+      '',
+    ].join('\n');
+    expect(parseResearchFrontmatter(dupBlockFirst).error).toContain('duplicate');
+
+    const dupBlockSibling = [
+      '---',
+      'skill: qr-code',
+      'tier: pointer',
+      'last_researched: 2026-12-07',
+      'refresh_cadence_days: 180',
+      'research_scope: "QR docs"',
+      'sources:',
+      '  - url: "https://www.qrcode.com/en/about/standards.html"',
+      '    title: "QR"',
+      '    checked_at: "2026-12-07"',
+      '    license_class: "non_permissive"',
+      '    license_class: "official_docs"',
+      '---',
+      '',
+      '## Verified Primary Sources',
+      '- [QR](https://www.qrcode.com/en/about/standards.html)',
+      '',
+    ].join('\n');
+    expect(parseResearchFrontmatter(dupBlockSibling).error).toContain('duplicate');
+    expect(validateResearchDoc(dupBlockSibling, { expectedSkill: 'qr-code', nowDate: SAMPLE_DATE }).ok).toBe(false);
+  });
+
+  test('rejects credential-bearing URL fragments while preserving ordinary docs anchors', () => {
+    // Ordinary documentation anchors must remain valid.
+    for (const cleanUrl of [
+      'https://docs.python.org/3/library/os.html#installation',
+      'https://docs.python.org/3/library/token.html#token',
+      'https://docs.github.com/en/authentication#api-key-rotation',
+      'https://docs.example.com/guide#tab=python&lang=en',
+      'https://docs.example.com/guide#:~:text=overview',
+      'https://docs.example.com/guide#L10-L25',
+    ]) {
+      expect(validateSourceUrl(cleanUrl).ok).toBe(true);
+      expect(scanOutboundText(`See ${cleanUrl}`).ok).toBe(true);
+    }
+
+    // Credential-bearing fragments (standard, hash-router, and percent-encoded) must be rejected.
+    for (const badFragUrl of [
+      'https://docs.example.com/callback#access_token=abc123def',
+      'https://docs.example.com/callback#token=secretval',
+      'https://docs.example.com/callback#api_key=key123',
+      'https://docs.example.com/callback#id_token=opaque123',
+      'https://docs.example.com/app#/callback?access_token=xyz123',
+      'https://docs.example.com/callback#foo=1&secret=hidden',
+      'https://docs.example.com/callback#access_token%3Dencoded123',
+    ]) {
+      expect(validateSourceUrl(badFragUrl).ok).toBe(false);
+      expect(scanOutboundText(`Inspect ${badFragUrl}`).findings.map((f) => f.kind)).toContain('signed-url');
+    }
+  });
+
+  test('scans percent-decoded URL path, query, and fragment values with safe malformed-escape fallback', () => {
+    const encodedEmail = ['alice', 'corp-real.io'].join('%40');
+    const doubleEncodedEmail = ['alice', 'corp-real.io'].join('%2540');
+    const encodedHome = ['%2FUsers%2F', 'jordan_real%2Fnotes'].join('');
+    const encodedPrivateNested = 'https%3A%2F%2F127.0.0.1%2Fadmin';
+
+    // Query, double-encoded query, path, fragment, nested URL, and malformed-escape-adjacent secrets are all refused.
+    const emailQueryUrl = `https://docs.python.org/3/search.html?q=${encodedEmail}`;
+    expect(validateSourceUrl(emailQueryUrl).ok).toBe(false);
+    expect(scanOutboundText(`search ${emailQueryUrl}`).findings.map((f) => f.kind)).toContain('email');
+
+    const doubleEncodedUrl = `https://docs.python.org/3/search.html?q=${doubleEncodedEmail}`;
+    expect(validateSourceUrl(doubleEncodedUrl).ok).toBe(false);
+    expect(scanOutboundText(doubleEncodedUrl).findings.map((f) => f.kind)).toContain('email');
+
+    const pathEncodedUrl = `https://docs.python.org/3/files/${encodedHome}`;
+    expect(validateSourceUrl(pathEncodedUrl).ok).toBe(false);
+    expect(scanOutboundText(pathEncodedUrl).findings.map((f) => f.kind)).toContain('home-path');
+
+    const fragEncodedUrl = `https://docs.python.org/3/guide#contact=${encodedEmail}`;
+    expect(validateSourceUrl(fragEncodedUrl).ok).toBe(false);
+    expect(scanOutboundText(fragEncodedUrl).findings.map((f) => f.kind)).toContain('email');
+
+    const nestedPrivateUrl = `https://docs.python.org/3/redirect?next=${encodedPrivateNested}`;
+    expect(validateSourceUrl(nestedPrivateUrl).ok).toBe(false);
+    expect(scanOutboundText(nestedPrivateUrl).findings.map((f) => f.kind)).toContain('private-host-url');
+
+    // Malformed percent escape (%ZZ or truncated UTF-8 %E0%A4%A) must not crash or blind detection of adjacent secrets.
+    const malformedWithSecret = `https://docs.python.org/3/search.html?bad=%ZZ&trunc=%E0%A4%A&q=${encodedEmail}`;
+    expect(validateSourceUrl(malformedWithSecret).ok).toBe(false);
+    expect(scanOutboundText(malformedWithSecret).findings.map((f) => f.kind)).toContain('email');
+
+    // Clean percent-encoded URLs and benign malformed escapes without secrets still pass.
+    expect(validateSourceUrl('https://docs.python.org/3/search.html?q=hello%20world').ok).toBe(true);
+    expect(validateSourceUrl('https://docs.python.org/3/search.html?q=alice%40example.com').ok).toBe(true);
+    expect(validateSourceUrl('https://docs.python.org/3/search.html?raw=%ZZ').ok).toBe(true);
+
+    // redactUrlForError must redact percent-encoded sensitive path segments too.
+    const redactedPath = redactUrlForError(`https://docs.python.org/users/${encodedEmail}`);
+    expect(redactedPath).toBe('https://docs.python.org/[redacted]');
+    expect(redactedPath).not.toContain('alice');
+    expect(redactedPath).not.toContain('corp-real');
   });
 });

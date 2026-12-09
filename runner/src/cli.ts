@@ -255,7 +255,15 @@ export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; 
   }
   if (!explicitJudge && models.length > 1) {
     const picked = defaultProductionJudgeFor(models);
-    if (picked) out.push("--judge-model", picked);
+    if (!picked) {
+      return {
+        ok: false,
+        code: "E_JUDGE_POLICY",
+        message: "no active non-Google cross-family judge can score all subjects in one call: " + models.join(", "),
+        fix: "Split subjects into separate calls by provider family (or pass an eligible --judge-model).",
+      };
+    }
+    out.push("--judge-model", picked);
   }
   return { ok: true, rest: out };
 }

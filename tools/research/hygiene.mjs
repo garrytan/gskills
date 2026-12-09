@@ -30,7 +30,7 @@ export const ALLOWED_PERMISSIVE_SPDX = Object.freeze([
 
 export const ALLOWED_PERMISSIVE_SPDX_SET = new Set(ALLOWED_PERMISSIVE_SPDX);
 
-const SIGNED_PARAM = /^(?:x-(?:amz|goog)-(?:signature|credential|security-token)|signature|sig|token|access[_-]?token|auth|api[_-]?key|apikey|key|password|secret)$/i;
+const SIGNED_PARAM = /^(?:x-(?:amz|goog)-(?:signature|credential|security-token)|signature|sig|token|(?:access|id|refresh|session)[_-]?token|auth|api[_-]?key|apikey|key|password|passwd|secret|client[_-]?secret)$/i;
 
 const OUTBOUND_RULES = [
   ...PRIVACY_RULES,
@@ -100,12 +100,39 @@ export function isPrivateHostname(hostname) {
   return isPrivateIpv4(Number(m[1]), Number(m[2]));
 }
 
+export function safeDecodeUrlComponent(value) {
+  let cur = String(value ?? '');
+  for (let pass = 0; pass < 2; pass++) {
+    if (!cur.includes('%')) break;
+    let next;
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      next = cur.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+        try {
+          return decodeURIComponent(run);
+        } catch {
+          return run.replace(/%[0-9a-fA-F]{2}/g, (byte) => {
+            const code = parseInt(byte.slice(1), 16);
+            return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : byte;
+          });
+        }
+      });
+    }
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
 export function redactUrlForError(rawUrl) {
   try {
     const u = new URL(String(rawUrl ?? '').trim());
     const safeOrigin = `${u.protocol}//${u.host}`;
     if (!scanOutboundText(safeOrigin).ok) return '[redacted-url]';
-    const pathPart = u.pathname && scanOutboundText(u.pathname).ok ? u.pathname : '/[redacted]';
+    const decodedPath = safeDecodeUrlComponent(u.pathname);
+    const pathSafe = u.pathname && scanOutboundText(u.pathname).ok && scanOutboundText(decodedPath).ok;
+    const pathPart = pathSafe ? u.pathname : '/[redacted]';
     const suffix = u.username || u.password || u.search || u.hash ? ' [redacted]' : '';
     return `${safeOrigin}${pathPart}${suffix}`;
   } catch {
@@ -214,19 +241,49 @@ export function inferLicenseClassFromUrl(rawUrl, allowHosts = []) {
   }
 }
 
+function findCredentialFragmentParam(hash) {
+  const raw = String(hash ?? '').replace(/^#/, '');
+  if (!raw) return null;
+  const variants = new Set([raw, safeDecodeUrlComponent(raw)]);
+  for (const variant of variants) {
+    for (const section of variant.split('?')) {
+      for (const pair of section.split(/[&;]/)) {
+        const eqIdx = pair.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const rawKey = pair.slice(0, eqIdx).trim().replace(/^[!/]+/, '');
+        if (!rawKey) continue;
+        const decodedKey = safeDecodeUrlComponent(rawKey);
+        if (SIGNED_PARAM.test(rawKey)) return rawKey;
+        if (SIGNED_PARAM.test(decodedKey)) return decodedKey;
+      }
+    }
+  }
+  return null;
+}
+
 function checkParsedUrlSafety(parsed) {
   if (parsed.username || parsed.password) {
     return { ok: false, kind: 'url-credentials', label: 'a URL with embedded credentials', reason: 'URLs with embedded credentials are refused' };
   }
   for (const key of parsed.searchParams.keys()) {
-    if (SIGNED_PARAM.test(key)) {
+    const decodedKey = safeDecodeUrlComponent(key);
+    if (SIGNED_PARAM.test(key) || SIGNED_PARAM.test(decodedKey)) {
       return {
         ok: false,
         kind: 'signed-url',
         label: 'a URL with signed or credential query parameters',
-        reason: `signed or credential query parameter "${key}" is refused`,
+        reason: `signed or credential query parameter "${decodedKey}" is refused`,
       };
     }
+  }
+  const credFrag = findCredentialFragmentParam(parsed.hash);
+  if (credFrag) {
+    return {
+      ok: false,
+      kind: 'signed-url',
+      label: 'a URL with credential-bearing fragment parameters',
+      reason: `credential-bearing fragment parameter "${credFrag}" is refused`,
+    };
   }
   if (isPrivateHostname(parsed.hostname)) {
     return {
@@ -241,21 +298,49 @@ function checkParsedUrlSafety(parsed) {
 
 const EMBEDDED_URL_RE = /https?:\/\/[^\s<>"'\x60\]]+/gi;
 
+function scanTextAgainstRules(line, lineNum, findings) {
+  for (const rule of OUTBOUND_RULES) {
+    rule.re.lastIndex = 0;
+    let match;
+    while ((match = rule.re.exec(line))) {
+      if (!rule.ok(match[0], line, match.index, match[1])) {
+        findings.push({ kind: rule.kind, label: rule.label, line: lineNum });
+        break;
+      }
+    }
+  }
+}
+
+function collectDecodedUrlSlices(parsed) {
+  const slices = new Set();
+  const add = (val) => {
+    if (typeof val === 'string' && val.length > 0) slices.add(val);
+  };
+  add(safeDecodeUrlComponent(parsed.pathname));
+  if (parsed.search) {
+    const rawQuery = parsed.search.slice(1);
+    add(safeDecodeUrlComponent(rawQuery));
+    add(safeDecodeUrlComponent(rawQuery.replace(/\+/g, ' ')));
+  }
+  for (const [key, val] of parsed.searchParams.entries()) {
+    add(safeDecodeUrlComponent(key));
+    add(safeDecodeUrlComponent(val));
+  }
+  if (parsed.hash) {
+    const rawHash = parsed.hash.slice(1);
+    add(safeDecodeUrlComponent(rawHash));
+    add(safeDecodeUrlComponent(rawHash.replace(/\+/g, ' ')));
+  }
+  return [...slices];
+}
+
 export function scanOutboundText(text) {
   const input = String(text ?? '');
   const findings = [];
   const lines = input.split(/\r?\n/);
   lines.forEach((line, idx) => {
-    for (const rule of OUTBOUND_RULES) {
-      rule.re.lastIndex = 0;
-      let match;
-      while ((match = rule.re.exec(line))) {
-        if (!rule.ok(match[0], line, match.index, match[1])) {
-          findings.push({ kind: rule.kind, label: rule.label, line: idx + 1 });
-          break;
-        }
-      }
-    }
+    const lineNum = idx + 1;
+    scanTextAgainstRules(line, lineNum, findings);
     EMBEDDED_URL_RE.lastIndex = 0;
     let urlMatch;
     while ((urlMatch = EMBEDDED_URL_RE.exec(line))) {
@@ -264,7 +349,23 @@ export function scanOutboundText(text) {
         const parsed = new URL(candidate);
         const safety = checkParsedUrlSafety(parsed);
         if (!safety.ok) {
-          findings.push({ kind: safety.kind, label: safety.label, line: idx + 1 });
+          findings.push({ kind: safety.kind, label: safety.label, line: lineNum });
+        }
+        for (const decodedSlice of collectDecodedUrlSlices(parsed)) {
+          scanTextAgainstRules(decodedSlice, lineNum, findings);
+          const nestedRe = new RegExp(EMBEDDED_URL_RE.source, 'gi');
+          let nestedMatch;
+          while ((nestedMatch = nestedRe.exec(decodedSlice))) {
+            const nestedCandidate = nestedMatch[0].replace(/[.,;:!?)]+$/, '');
+            try {
+              const nestedSafety = checkParsedUrlSafety(new URL(nestedCandidate));
+              if (!nestedSafety.ok) {
+                findings.push({ kind: nestedSafety.kind, label: nestedSafety.label, line: lineNum });
+              }
+            } catch {
+              // Non-URL decoded slice
+            }
+          }
         }
       } catch {
         // Non-URL prose token
@@ -297,6 +398,39 @@ export function validateSourceUrl(rawUrl) {
     return { ok: false, reason: `URL contains sensitive or restricted data (${kinds})` };
   }
   return { ok: true, url: parsed.href };
+}
+
+/**
+ * Shared redirect provenance check used by both generate.mjs and check-freshness.mjs so
+ * cross-host redirects and --allow-host overrides enforce identical rules across generation and audit.
+ */
+export function checkRedirectProvenance(originalUrl, finalUrl, { licenseClass, allowHosts = [] } = {}) {
+  if (!finalUrl || finalUrl === originalUrl) {
+    return { ok: true, license_class: licenseClass };
+  }
+  const finalCheck = validateSourceUrl(finalUrl);
+  if (!finalCheck.ok) {
+    return { ok: false, reason: `redirect target invalid: ${finalCheck.reason}` };
+  }
+  let origHost;
+  let finalHost;
+  try {
+    origHost = new URL(originalUrl).hostname.toLowerCase();
+    finalHost = new URL(finalUrl).hostname.toLowerCase();
+  } catch {
+    return { ok: false, reason: 'redirect target URL could not be parsed' };
+  }
+  if (origHost === finalHost) {
+    return { ok: true, license_class: licenseClass };
+  }
+  if (licenseClass === 'permissive') {
+    return { ok: true, license_class: 'permissive' };
+  }
+  const inferred = inferLicenseClassFromUrl(finalUrl, allowHosts);
+  if (!validateSourceLicense({ license_class: inferred }).ok) {
+    return { ok: false, reason: `cross-host redirect landed on unlisted host (${finalHost})` };
+  }
+  return { ok: true, license_class: inferred };
 }
 
 export function validateSourceLicense(source) {

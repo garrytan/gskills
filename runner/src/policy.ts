@@ -47,8 +47,19 @@ export const TIER2_MODELS = [
 /** Full active subject roster (zero gpt-6.2-sol). */
 export const ALL_SUBJECT_MODELS = [...TIER1_MODELS, ...TIER2_MODELS] as const;
 
-/** Strictly non-Google production judges. */
+/** Strictly non-Google primary production judges. */
 export const PRODUCTION_JUDGES = ["claude-opus-5-5", "gpt-6.2-astra"] as const;
+
+/**
+ * Explicit strictly non-Google third-family fallback judges for single calls that mix both
+ * Anthropic and OpenAI subjects (e.g. `--tier 2` or `--tier all`), where neither primary
+ * production judge can score without self-family overlap.
+ */
+export const MIXED_FAMILY_FALLBACK_JUDGES = [
+  "x-ai/grok-4.7",
+  "meta/muse-spark-1.3",
+  "deepseek/deepseek-v4-pro",
+] as const;
 
 /**
  * Four-family calibration panel pool in strict preference order:
@@ -244,19 +255,65 @@ export function productionJudgesFor(subjectModel: string): string[] {
   });
 }
 
-/** Picks the default strictly non-Google cross-family production judge for one or more subjects in a call. */
-export function defaultProductionJudgeFor(subjects: readonly string[]): string | null {
+export interface DefaultJudgeSelection {
+  judge: string;
+  tier: "production" | "mixed_family_fallback";
+  reason: string;
+}
+
+function isEligibleJudge(judge: string, families: ReadonlySet<ModelFamily>, policy: GskillsPolicy): boolean {
+  if (isRetiredModel(judge)) return false;
+  const jf = modelFamily(judge);
+  if (!jf || jf === "google" || families.has(jf)) return false;
+  const row = policy.models[judge];
+  return Boolean(row && !row.refused_because && row.roles.includes("judge"));
+}
+
+/**
+ * Resolves the default strictly non-Google cross-family judge for one or more subjects in a call:
+ * 1. Seats the first eligible primary production judge (`claude-opus-5-5`, `gpt-6.2-astra`).
+ * 2. When a single call mixes both Anthropic and OpenAI subjects, explicitly falls back to the
+ *    documented third-family pool (`x-ai/grok-4.7` first, then `meta/muse-spark-1.3`, then
+ *    `deepseek/deepseek-v4-pro`), keeping zero self-family votes and zero Google judges.
+ */
+export function resolveDefaultProductionJudge(
+  subjects: readonly string[],
+  options: { policy?: GskillsPolicy } = {},
+): DefaultJudgeSelection | null {
+  const policy = options.policy ?? readGskillsPolicy().policy;
   const families = new Set(subjects.map((s) => modelFamily(s)).filter((f): f is ModelFamily => f !== null));
   for (const judge of PRODUCTION_JUDGES) {
-    const jf = modelFamily(judge);
-    if (jf && jf !== "google" && !families.has(jf)) return judge;
+    if (isEligibleJudge(judge, families, policy)) {
+      return {
+        judge,
+        tier: "production",
+        reason: "primary strictly non-Google cross-family production judge",
+      };
+    }
   }
-  // When a single call pairs both Anthropic and OpenAI subjects, seat the top non-self third-family judge.
-  for (const judge of CALIBRATION_JUDGE_POOL) {
-    const jf = modelFamily(judge);
-    if (jf && jf !== "google" && !families.has(jf)) return judge;
+  for (const judge of MIXED_FAMILY_FALLBACK_JUDGES) {
+    if (isEligibleJudge(judge, families, policy)) {
+      return {
+        judge,
+        tier: "mixed_family_fallback",
+        reason:
+          "mixed Anthropic+OpenAI subject call fell back to non-Google third-family judge " +
+          judge +
+          " (split subjects by provider family to judge solely with " +
+          PRODUCTION_JUDGES.join(" / ") +
+          ")",
+      };
+    }
   }
   return null;
+}
+
+/** Picks the default strictly non-Google cross-family production judge for one or more subjects in a call. */
+export function defaultProductionJudgeFor(
+  subjects: readonly string[],
+  policy: GskillsPolicy = readGskillsPolicy().policy,
+): string | null {
+  return resolveDefaultProductionJudge(subjects, { policy })?.judge ?? null;
 }
 
 /**

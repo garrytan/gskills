@@ -4,6 +4,7 @@ import { main, normalizeRunnerModelFlags, splitArgs } from "../../runner/src/cli
 import {
   ALL_SUBJECT_MODELS,
   CALIBRATION_JUDGE_POOL,
+  MIXED_FAMILY_FALLBACK_JUDGES,
   NEON_DEFAULT_OUTPUT_CAPS,
   PRODUCTION_JUDGES,
   TIER1_MODELS,
@@ -16,6 +17,7 @@ import {
   modelFamily,
   readGskillsPolicy,
   requiredProviderKeys,
+  resolveDefaultProductionJudge,
   resolveSubjectModels,
   validateJudgeAssignment,
 } from "../../runner/src/policy.ts";
@@ -153,5 +155,51 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     const syntheticEnv = Object.fromEntries(reqTier1.map((name) => [name, "present"]));
     const okExit = await main(["check-keys", "--tier", "1"], syntheticEnv);
     expect(okExit).toBe(0);
+  });
+
+  test("mixed-family auto-judge policy explicitly documents x-ai/grok-4.7 fallback, honors policy refusals, and never seats Google or gpt-6.2-sol", () => {
+    expect(MIXED_FAMILY_FALLBACK_JUDGES).toEqual([
+      "x-ai/grok-4.7",
+      "meta/muse-spark-1.3",
+      "deepseek/deepseek-v4-pro",
+    ]);
+
+    const tier1Sel = resolveDefaultProductionJudge(TIER1_MODELS);
+    expect(tier1Sel).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+
+    const googleSel = resolveDefaultProductionJudge(["google/gemini-4-carbon", "google/gemini-4-neon"]);
+    expect(googleSel).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+
+    const tier2Sel = resolveDefaultProductionJudge(TIER2_MODELS);
+    expect(tier2Sel).toMatchObject({ judge: "x-ai/grok-4.7", tier: "mixed_family_fallback" });
+    expect(tier2Sel?.reason).toContain("mixed Anthropic+OpenAI");
+
+    const allSel = resolveDefaultProductionJudge(ALL_SUBJECT_MODELS);
+    expect(allSel).toMatchObject({ judge: "x-ai/grok-4.7", tier: "mixed_family_fallback" });
+    expect(modelFamily(allSel!.judge)).not.toBe("google");
+    expect(isRetiredModel(allSel!.judge)).toBe(false);
+
+    // Respects policy.models refused_because on fallback judges.
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    const customPolicy = structuredClone(policy);
+    customPolicy.models["x-ai/grok-4.7"]!.refused_because = "temporarily unavailable";
+    const nextFallback = resolveDefaultProductionJudge(TIER2_MODELS, { policy: customPolicy });
+    expect(nextFallback).toMatchObject({ judge: "meta/muse-spark-1.3", tier: "mixed_family_fallback" });
+
+    // normalizeRunnerModelFlags injects documented x-ai/grok-4.7 on mixed Anthropic+OpenAI calls.
+    const normMixed = normalizeRunnerModelFlags(["--model", "claude-fable-5-2,gpt-6.2-astra"]);
+    expect(normMixed.ok).toBe(true);
+    if (normMixed.ok) {
+      expect(normMixed.rest).toContain("--judge-model");
+      expect(normMixed.rest[normMixed.rest.indexOf("--judge-model") + 1]).toBe("x-ai/grok-4.7");
+    }
+
+    // Fails closed with E_JUDGE_POLICY if subjects occupy every non-Google judge family.
+    const exhausted = normalizeRunnerModelFlags([
+      "--model",
+      "claude-opus-5-5,gpt-6.2-astra,x-ai/grok-4.7,meta/muse-spark-1.3,deepseek/deepseek-v4-pro",
+    ]);
+    expect(exhausted.ok).toBe(false);
+    if (!exhausted.ok) expect(exhausted.code).toBe("E_JUDGE_POLICY");
   });
 });

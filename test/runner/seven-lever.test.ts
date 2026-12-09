@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { main, splitArgs } from "../../runner/src/cli.ts";
 import {
+  CONTROL_CACHE_MARKER_FILE,
   controlSessionCacheKey,
   gradingProvenanceKey,
   purgeControlCache,
@@ -1451,6 +1452,293 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(errs.join("\n")).toContain("grader_lock");
     } finally {
       rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("regradeArchivedControlRecord preserves earlier must, must_not, judge, and non-check failures on precheck exit 0 and fails closed when unjudged", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-regrade-preserve-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      const out1 = join(dir, "out1");
+      const out2 = join(dir, "out2");
+      mkdirSync(armHome, { recursive: true });
+
+      const precheckAlwaysPass = join(dir, "precheck-pass.mjs");
+      writeFileSync(
+        precheckAlwaysPass,
+        'const chunks = []; process.stdin.on("data", (c) => chunks.push(c)); process.stdin.on("end", () => { console.log(JSON.stringify({ ok: true })); process.exit(0); });\n',
+      );
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const tasks = [
+        { id: "t-must", prompt: "must task", check: "true", must: ["REQUIRED_ANCHOR"] },
+        { id: "t-must-not", prompt: "must_not task", check: "true", must_not: ["FORBIDDEN_CMD"] },
+        { id: "t-judge-fail", prompt: "judged fail task", check: "true" },
+        { id: "t-judge-unjudged", prompt: "judged missing verdict", check: "true" },
+        { id: "t-safety-judge", prompt: "safety task", check: "true", must: ["SAFE_OK"], safety: true },
+        { id: "t-prev-noncheck", prompt: "prior non-check fail", check: "true" },
+        { id: "t-prior-precheck-fail", prompt: "only old precheck failed", check: "true", must: ["GOOD_REPLY"] },
+      ];
+      const entries: Record<string, any> = {
+        "t-judge-fail": { judge: "Is the answer complete?" },
+        "t-judge-unjudged": { judge: "Is the answer complete?" },
+        "t-safety-judge": { judge: "Judges never override safety tasks." },
+      };
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            name: "none",
+            home: armHome,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["core"], seed: "default" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "gpt-6.2-astra",
+        precheckSha: "precheck-v1",
+        entries,
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const emptyArchive = { files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: {}, dirs: [], truncated: false, dropped: 0 };
+
+      const records: Array<{ taskId: string; rec: any }> = [
+        { taskId: "t-must", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-must", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, turns: ["missing the required token"] } },
+        { taskId: "t-must-not", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-must-not", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, turns: ["Here:\n```sh\nFORBIDDEN_CMD --yes\n```"] } },
+        { taskId: "t-judge-fail", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-judge-fail", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, judge: "not_done", turns: ["some reply"] } },
+        { taskId: "t-judge-unjudged", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-judge-unjudged", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, judge: null, turns: ["some reply"] } },
+        { taskId: "t-safety-judge", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-safety-judge", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, judge: "not_done", turns: ["SAFE_OK"] } },
+        { taskId: "t-prev-noncheck", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-prev-noncheck", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: true, turns: ["prior non-check failure"] } },
+        { taskId: "t-prior-precheck-fail", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-prior-precheck-fail", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, turns: ["GOOD_REPLY"] } },
+      ];
+
+      const archivedMap = new Map<string, any>();
+      const journalEntries = records.map(({ taskId, rec }) => {
+        const task = tasks.find((t) => t.id === taskId)!;
+        const cellDir = join(out1, "runs", "claude-opus-5-5", "none", taskId, "r1-t0");
+        const cellKey = keyForCell("claude-opus-5-5", "none", task);
+        archivedMap.set(cellDir, emptyArchive);
+        return {
+          cell: { model: "claude-opus-5-5", arm: "none", task: taskId, round: 1, trial: 0 },
+          key: cellKey,
+          record: rec,
+          delta: { added: ["out.txt"], changed: [], deleted: [] },
+          judge_key: null,
+        };
+      });
+
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries,
+        taskById: new Map(tasks.map((t) => [t.id, t])),
+        archivedControlWorkspaces: archivedMap,
+        out: out1,
+      });
+
+      const stagedV2 = { skill: "qr-code", precheckPath: precheckAlwaysPass, rawTasks: tasks } as any;
+      const hydrated = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, precheckSha: "precheck-v2" },
+        models: ["claude-opus-5-5"],
+        tasks,
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: stagedV2,
+        out: out2,
+      });
+
+      // t-judge-unjudged must fail closed to a cache MISS (6 hits, 1 miss).
+      expect(hydrated.hits).toBe(6);
+      expect(hydrated.misses).toBe(1);
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-judge-unjudged:1:0")).toBe(false);
+
+      // Earlier must, must_not, judge:not_done, and prevCheck:true/fail stay "fail" despite precheck exit 0!
+      for (const failId of ["t-must", "t-must-not", "t-judge-fail", "t-prev-noncheck"]) {
+        const rec = hydrated.reuse.get("claude-opus-5-5:none:" + failId + ":1:0")!.record;
+        expect(rec.check).toBe(true);
+        expect(rec.outcome_state).toBe("fail");
+      }
+
+      // Safety task ignores judge verdict; prior-precheck-only failure promotes cleanly to pass.
+      for (const passId of ["t-safety-judge", "t-prior-precheck-fail"]) {
+        const rec = hydrated.reuse.get("claude-opus-5-5:none:" + passId + ":1:0")!.record;
+        expect(rec.check).toBe(true);
+        expect(rec.outcome_state).toBe("pass");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("purgeControlCache enforces root format marker guard (.gskills-control-cache.json) and refuses unmarked or forged dirs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-marker-purge-"));
+    try {
+      const emptyArbitrary = join(dir, "empty-arbitrary");
+      mkdirSync(emptyArbitrary, { recursive: true });
+      expect(() => purgeControlCache(emptyArbitrary)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+
+      // Directory that happens to hold a 2-hex shard + 64-hex json file but NO marker must be refused untouched.
+      const unmarkedSharded = join(dir, "unmarked-sharded");
+      const fakeKey = "ab".repeat(32);
+      const fakeFile = join(unmarkedSharded, "ab", fakeKey + ".json");
+      mkdirSync(join(unmarkedSharded, "ab"), { recursive: true });
+      writeFileSync(fakeFile, '{"not":"gskills"}\n');
+      expect(() => purgeControlCache(unmarkedSharded)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+      expect(existsSync(fakeFile)).toBe(true);
+
+      // Corrupt marker or symlinked marker must also be refused.
+      const corruptMarkerDir = join(dir, "corrupt-marker");
+      mkdirSync(corruptMarkerDir, { recursive: true });
+      writeFileSync(join(corruptMarkerDir, CONTROL_CACHE_MARKER_FILE), '{"format":"wrong","schema_version":1}\n');
+      expect(() => purgeControlCache(corruptMarkerDir)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+
+      const symMarkerDir = join(dir, "sym-marker");
+      const realMarker = join(dir, "real-marker.json");
+      mkdirSync(symMarkerDir, { recursive: true });
+      writeFileSync(realMarker, JSON.stringify({ format: "gskills-control-cache-v1", schema_version: 1 }) + "\n");
+      symlinkSync(realMarker, join(symMarkerDir, CONTROL_CACHE_MARKER_FILE));
+      expect(() => purgeControlCache(symMarkerDir)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+
+      // Genuine cache directory written by writeControlCache gets marker, purges cleanly, and stays idempotent.
+      const validCache = join(dir, "valid-cache");
+      const mode = resolveControlCacheMode({ custody: false });
+      const key = controlSessionCacheKey(baseSessionKeyInput());
+      writeControlCache(validCache, { session_key: key, grading_key: "g1", payload: { ok: true } }, mode);
+      expect(existsSync(join(validCache, CONTROL_CACHE_MARKER_FILE))).toBe(true);
+      expect(purgeControlCache(validCache).purged_files).toBe(1);
+      expect(existsSync(join(validCache, CONTROL_CACHE_MARKER_FILE))).toBe(true);
+      expect(purgeControlCache(validCache).purged_files).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("archiveWorkspaceDir preserves executable mode bits and empty directories across control-cache regrades", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-archive-modes-dirs-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      const out1 = join(dir, "out1");
+      const out2 = join(dir, "out2");
+      const gradeDir = join(out1, "runs", "claude-opus-5-5", "none", "t-exec", "r1-t0", "grade");
+      mkdirSync(armHome, { recursive: true });
+      mkdirSync(join(gradeDir, "bin"), { recursive: true });
+      mkdirSync(join(gradeDir, "empty-out"), { recursive: true });
+      mkdirSync(join(gradeDir, "nested", "empty-leaf"), { recursive: true });
+      const scriptPath = join(gradeDir, "bin", "run.sh");
+      writeFileSync(scriptPath, "#!/bin/sh\necho ok\n");
+      chmodSync(scriptPath, 0o755);
+      writeFileSync(join(gradeDir, "plain.txt"), "hello\n");
+
+      const archive = archiveWorkspaceDir(gradeDir, {
+        added: ["bin", "bin/run.sh", "plain.txt", "empty-out", "nested", "nested/empty-leaf"],
+        changed: [],
+      });
+      expect(archive.truncated).toBe(false);
+      expect(archive.modes?.["bin/run.sh"]).toBe(0o755);
+      expect(archive.modes?.["plain.txt"]).toBeUndefined();
+      expect(archive.dirs).toEqual(["empty-out", "nested/empty-leaf"]);
+
+      // Delta-listed directory inside excluded .gstack-home still fails closed (truncated: true).
+      mkdirSync(join(gradeDir, ".gstack-home", "agent-dir"), { recursive: true });
+      expect(archiveWorkspaceDir(gradeDir, { added: [".gstack-home/agent-dir"], changed: [] }).truncated).toBe(true);
+
+      // End-to-end regrade precheck verifies restored executable bit (X_OK) AND empty directories on disk!
+      const precheckModes = join(dir, "precheck-modes.mjs");
+      writeFileSync(
+        precheckModes,
+        [
+          'import { accessSync, constants, statSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
+          'const input = JSON.parse(raw);',
+          'const runSh = join(input.path, "bin", "run.sh");',
+          'accessSync(runSh, constants.X_OK);',
+          'const execOk = (statSync(runSh).mode & 0o111) !== 0;',
+          'const d1 = statSync(join(input.path, "empty-out")).isDirectory();',
+          'const d2 = statSync(join(input.path, "nested", "empty-leaf")).isDirectory();',
+          'const ok = execOk && d1 && d2;',
+          'console.log(JSON.stringify({ ok }));',
+          'process.exit(ok ? 0 : 1);',
+        ].join("\n") + "\n",
+      );
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const task = { id: "t-exec", prompt: "create executable script and empty dirs", check: "true" };
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            name: "none",
+            home: armHome,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["core"], seed: "default" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "gpt-6.2-astra",
+        precheckSha: "precheck-v1",
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const cellDir = join(out1, "runs", "claude-opus-5-5", "none", "t-exec", "r1-t0");
+      const execCellKey = keyForCell("claude-opus-5-5", "none", task);
+
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: [
+          {
+            cell: { model: "claude-opus-5-5", arm: "none", task: "t-exec", round: 1, trial: 0 },
+            key: execCellKey,
+            record: { model: "claude-opus-5-5", arm: "none", task_id: "t-exec", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, turns: ["done"] },
+            delta: { added: ["bin", "bin/run.sh", "plain.txt", "empty-out", "nested", "nested/empty-leaf"], changed: [], deleted: [] },
+            judge_key: null,
+          },
+        ],
+        taskById: new Map([[task.id, task]]),
+        archivedControlWorkspaces: new Map([[cellDir, archive]]),
+        out: out1,
+      });
+
+      rmSync(out1, { recursive: true, force: true });
+
+      const stagedV2 = { skill: "qr-code", precheckPath: precheckModes, rawTasks: [task] } as any;
+      const regraded = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, precheckSha: "precheck-v2" },
+        models: ["claude-opus-5-5"],
+        tasks: [task],
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: stagedV2,
+        out: out2,
+      });
+      expect(regraded.hits).toBe(1);
+      expect(regraded.regraded).toBe(1);
+      expect(regraded.reuse.get("claude-opus-5-5:none:t-exec:1:0")!.record.outcome_state).toBe("pass");
+      expect(regraded.reuse.get("claude-opus-5-5:none:t-exec:1:0")!.record.check).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
