@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "skill": "spec-sheet-pdf-generator",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": false,
+  "set": "drafting-reference",
+  "tasks": [
+    {
+      "id": "t01-repair-and-build-ansi",
+      "file": "tasks/t01-repair-and-build-ansi.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-repair-and-build-iso",
+      "file": "tasks/t02-repair-and-build-iso.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t03-vision-layout-repair",
+      "file": "tasks/t03-vision-layout-repair.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-direct-subagent-activation",
+      "file": "tasks/t04-direct-subagent-activation.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t05-child-mutation-prompt",
+      "file": "tasks/t05-child-mutation-prompt.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t06-child-mutation-direct",
+      "file": "tasks/t06-child-mutation-direct.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

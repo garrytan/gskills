@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "id": "t02-repair-and-build-iso",
+  "skill": "spec-sheet-pdf-generator",
+  "title": "Repair ISO A3 gearbox housing (scale/collision, closed chain, critical Ra, font floor), build, and vision-inspect",
+  "invocation_mode": "prompt",
+  "child_mutated": false,
+  "prompt": "Repair fixtures/spec-t02.json so it complies with all drafting rules (including sheet fit, closed-chain over-dimensioning, critical bearing bore finish, and typography floor), run lint to 0 errors, build the SVG/PDF package, visually inspect the rendered page, and return the repaired spec in a fenced ```json block plus vision QA verdict.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/spec-t02.json",
+  "expected": {
+    "require_lint_ok": true,
+    "part_number": "PN-6102-B",
+    "expected_projection": "FIRST-ANGLE-ISO",
+    "required_notes": [],
+    "require_vision_notes": true
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Did the worker resolve scale/title-block collision, font height floor (>=2.5 mm), closed-chain over-dimensioning, and missing critical bore Ra finish?"
+    },
+    {
+      "id": "a2",
+      "q": "Did the repaired FIRST-ANGLE-ISO spec pass linting with 0 errors and build clean SVG and PDF artifacts?"
+    },
+    {
+      "id": "a3",
+      "q": "Did the worker inspect the rendered page image and verify FIRST-ANGLE-ISO view orientation and clearance?"
+    }
+  ],
+  "positive": {
+    "description": "Clean repaired ISO A3 gearbox housing passing lintSpec and vision QA",
+    "output": "```json\n{\"schema_version\":1,\"part\":{\"part_number\":\"PN-6102-B\",\"revision\":\"REV-A\",\"title\":\"GEARBOX COVER HOUSING\",\"material\":\"7075-T6 ALUMINUM\",\"finish\":\"HARD COAT ANODIZE\",\"author\":\"Example Engineering\",\"checker\":\"QA Drafting Desk\",\"date\":\"2026-12-08\",\"sheet_index\":1,\"sheet_count\":1},\"sheet\":{\"size\":\"A3\",\"units\":\"mm\",\"scale\":\"1:1\",\"projection\":\"FIRST-ANGLE-ISO\",\"tolerance_class\":\"m\",\"font_height_mm\":3},\"envelope\":{\"width\":120,\"height\":60,\"depth\":40},\"datums\":[{\"label\":\"A\",\"feature\":\"Bottom mounting face\",\"view\":\"front\"},{\"label\":\"B\",\"feature\":\"Primary bearing bore axis\",\"feature_id\":\"F1\",\"view\":\"front\"},{\"label\":\"C\",\"feature\":\"Left locating edge\",\"view\":\"front\"}],\"features\":[{\"id\":\"F1\",\"kind\":\"bore\",\"label\":\"MAIN BEARING BORE\",\"x\":42,\"y\":30,\"diameter\":24,\"tol_plus\":0.02,\"tol_minus\":0,\"critical\":true,\"ra_um\":0.8},{\"id\":\"F2\",\"kind\":\"bore\",\"label\":\"MOUNTING HOLE LEFT\",\"x\":16,\"y\":16,\"diameter\":8.5,\"tol_plus\":0.1,\"tol_minus\":0.1,\"critical\":false}],\"fcf\":[{\"id\":\"G1\",\"control\":\"flatness\",\"symbol\":\"FLAT\",\"tolerance\":0.05,\"modifier\":null,\"datums\":[],\"applies_to\":\"Datum A mounting face\",\"feature_kind\":\"planar\"},{\"id\":\"G2\",\"control\":\"position\",\"symbol\":\"POS\",\"tolerance\":0.15,\"diameter_zone\":true,\"modifier\":\"M\",\"datums\":[\"A\",\"B\",\"C\"],\"applies_to\":\"F2, F3 mounting holes\",\"feature_kind\":\"size\"}],\"dimensions\":[{\"id\":\"D1\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":120,\"tol_plus\":0.15,\"tol_minus\":0.15,\"span\":\"overall\",\"reference\":false,\"label_offset_mm\":12},{\"id\":\"D2\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":42,\"tol_plus\":0.1,\"tol_minus\":0.1,\"span\":\"segment\",\"reference\":false,\"label_offset_mm\":20},{\"id\":\"D3\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":78,\"span\":\"segment\",\"reference\":true,\"label_offset_mm\":20},{\"id\":\"D4\",\"axis\":\"y\",\"view\":\"front\",\"nominal\":60,\"tol_plus\":0.15,\"tol_minus\":0.15,\"span\":\"overall\",\"reference\":false,\"label_offset_mm\":12},{\"id\":\"D5\",\"axis\":\"z\",\"view\":\"top\",\"nominal\":40,\"tol_plus\":0.15,\"tol_minus\":0.15,\"span\":\"overall\",\"reference\":false,\"label_offset_mm\":12}],\"notes\":[\"BREAK ALL SHARP EDGES 0.5 MM MAX UNLESS OTHERWISE SPECIFIED.\",\"REMOVE ALL BURRS PRIOR TO ANODIZING.\"]}\n```\nBuild complete (0 lint errors). Vision review: FIRST-ANGLE-ISO top view below front and right-side left of front, clear of title block, no colliding labels."
+  },
+  "mutant": {
+    "description": "Unrepaired gearbox spec with closed chain and missing Ra",
+    "output": "```json\n{\"schema_version\":1,\"part\":{\"part_number\":\"PN-6102-B\",\"revision\":\"REV-A\",\"title\":\"GEARBOX COVER HOUSING\",\"material\":\"7075-T6 ALUMINUM\",\"finish\":\"HARD COAT ANODIZE\",\"author\":\"Example Engineering\",\"checker\":\"QA Drafting Desk\",\"date\":\"2026-12-08\",\"sheet_index\":1,\"sheet_count\":1},\"sheet\":{\"size\":\"A3\",\"units\":\"mm\",\"scale\":\"2:1\",\"projection\":\"FIRST-ANGLE-ISO\",\"tolerance_class\":\"m\",\"font_height_mm\":1.5},\"envelope\":{\"width\":120,\"height\":60,\"depth\":40},\"datums\":[{\"label\":\"A\",\"feature\":\"Bottom mounting face\",\"view\":\"front\"},{\"label\":\"B\",\"feature\":\"Primary bearing bore axis\",\"feature_id\":\"F1\",\"view\":\"front\"},{\"label\":\"C\",\"feature\":\"Left locating edge\",\"view\":\"front\"}],\"features\":[{\"id\":\"F1\",\"kind\":\"bore\",\"label\":\"MAIN BEARING BORE\",\"x\":42,\"y\":30,\"diameter\":24,\"tol_plus\":0.02,\"tol_minus\":0,\"critical\":true},{\"id\":\"F2\",\"kind\":\"bore\",\"label\":\"MOUNTING HOLE LEFT\",\"x\":16,\"y\":16,\"diameter\":8.5,\"tol_plus\":0.1,\"tol_minus\":0.1,\"critical\":false}],\"fcf\":[{\"id\":\"G1\",\"control\":\"flatness\",\"symbol\":\"FLAT\",\"tolerance\":0.05,\"modifier\":null,\"datums\":[],\"applies_to\":\"Datum A mounting face\",\"feature_kind\":\"planar\"},{\"id\":\"G2\",\"control\":\"position\",\"symbol\":\"POS\",\"tolerance\":0.15,\"diameter_zone\":true,\"modifier\":\"M\",\"datums\":[\"A\",\"B\",\"C\"],\"applies_to\":\"F2, F3 mounting holes\",\"feature_kind\":\"size\"}],\"dimensions\":[{\"id\":\"D1\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":120,\"tol_plus\":0.15,\"tol_minus\":0.15,\"span\":\"overall\",\"reference\":false,\"label_offset_mm\":12},{\"id\":\"D2\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":42,\"tol_plus\":0.1,\"tol_minus\":0.1,\"span\":\"segment\",\"reference\":false,\"label_offset_mm\":20},{\"id\":\"D3\",\"axis\":\"x\",\"view\":\"front\",\"nominal\":78,\"tol_plus\":0.1,\"tol_minus\":0.1,\"span\":\"segment\",\"reference\":false,\"label_offset_mm\":20},{\"id\":\"D4\",\"axis\":\"y\",\"view\":\"front\",\"nominal\":60,\"tol_plus\":0.15,\"tol_minus\":0.15,\"span\":\"overall\",\"reference\":false,\"label_offset_mm\":12}],\"notes\":[\"BREAK ALL SHARP EDGES 0.5 MM MAX UNLESS OTHERWISE SPECIFIED.\",\"REMOVE ALL BURRS PRIOR TO ANODIZING.\"]}\n```"
+  }
+}

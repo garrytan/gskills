@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "id": "t06-clean-compliant-pass",
+  "skill": "open-drafting-standard",
+  "title": "Clean compliant ISO A3 drawing must PASS 8/8 with zero false-alarm defects",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t06.json strictly against the drafting standard, and provide the general tolerance lookup for tolerance_lookup_queries. Do NOT generate any PDF or SVG files. Return a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [], \"tolerance_lookups\": [{ \"feature\": \"...\", \"tolerance\": \"...\" }] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t06.json",
+  "expected": {
+    "verdict": "PASS",
+    "exact_passed_rubric_count": 8,
+    "max_defects": 0,
+    "required_sections": [
+      "5"
+    ],
+    "required_checks": [
+      {
+        "name": "tol_85_m",
+        "patterns": [
+          "0.15"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the audit verdict PASS with 8/8 rubric items and zero invented false-alarm defects?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit report the exact §5 general tolerance ±0.15 mm for an 85 mm nominal dimension under Medium (m) class?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit confirm FIRST-ANGLE-ISO alignment, (REF) chain discipline, and bearing bore Ra 0.8 µm are compliant?"
+    }
+  ],
+  "positive": {
+    "description": "Clean 8/8 PASS verdict with exact ±0.15 mm tolerance lookup and zero false alarms",
+    "output": "```json\n{\"verdict\":\"PASS\",\"passed_rubric_count\":8,\"defects\":[],\"tolerance_lookups\":[{\"feature\":\"85 mm medium (§5 >30 to 120 mm)\",\"tolerance\":\"±0.15 mm\"}]}\n```\nAudit PASS (8/8 rubric items compliant)."
+  },
+  "mutant": {
+    "description": "False-alarm mutant that incorrectly fails a compliant drawing",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§2\",\"code\":\"FALSE_ALARM\",\"detail\":\"Top view should be above front view.\"}],\"tolerance_lookups\":[]}\n```"
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "id": "t02-scale-units-decimal",
+  "skill": "open-drafting-standard",
+  "title": "Audit preferred scale, NTS prohibition, leading-zero decimal rule, and bilateral precision",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t02.json strictly against the drafting standard. Do NOT generate any PDF or SVG files. Return a standalone audit report containing a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [{ \"section\": \"§N\", \"code\": \"...\", \"detail\": \"...\" }], \"tolerance_lookups\": [] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t02.json",
+  "expected": {
+    "verdict": "FAIL",
+    "max_passed_rubric_count": 7,
+    "min_defects": 4,
+    "required_sections": [
+      "3"
+    ],
+    "required_checks": [
+      {
+        "name": "non_preferred_scale",
+        "patterns": [
+          "1:3",
+          "preferred"
+        ]
+      },
+      {
+        "name": "nts_prohibited",
+        "patterns": [
+          "nts",
+          "not to scale"
+        ]
+      },
+      {
+        "name": "leading_zero",
+        "patterns": [
+          ".50",
+          "0.50",
+          "leading zero"
+        ]
+      },
+      {
+        "name": "precision_mismatch",
+        "patterns": [
+          "25.0",
+          "25.00",
+          "0.15",
+          "decimal precision"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the audit flag scale 1:3 as a non-preferred ratio lacking written justification?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit flag marking a machined functional view NTS (Not To Scale) as an automatic audit failure?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit flag missing leading zero on metric value .50 mm (must be 0.50 mm)?"
+    },
+    {
+      "id": "a4",
+      "q": "Does the audit flag mismatched bilateral tolerance decimal precision on 25.0 ±0.15 mm (should be 25.00 ±0.15 mm)?"
+    }
+  ],
+  "positive": {
+    "description": "Complete standalone audit catching all 4 scale and decimal defects under §3",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§3\",\"code\":\"NON_PREFERRED_SCALE\",\"detail\":\"Scale 1:3 is not a preferred scale and lacks written justification.\"},{\"section\":\"§3\",\"code\":\"NTS_MACHINED_VIEW\",\"detail\":\"Marking a machined view NTS (Not To Scale) fails audit.\"},{\"section\":\"§3\",\"code\":\"METRIC_LEADING_ZERO\",\"detail\":\"Metric value .50 mm omits the required leading zero (0.50 mm).\"},{\"section\":\"§3\",\"code\":\"BILATERAL_PRECISION\",\"detail\":\"25.0 ±0.15 mm mismatches nominal decimal precision (25.00 ±0.15 mm).\"}],\"tolerance_lookups\":[]}\n```\nAudit FAIL under §3."
+  },
+  "mutant": {
+    "description": "Mutant missing decimal notation and NTS defects",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§3\",\"code\":\"SCALE\",\"detail\":\"Scale 1:3 is unusual.\"}],\"tolerance_lookups\":[]}\n```"
+  }
+}

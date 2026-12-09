@@ -1,0 +1,66 @@
+# Composable Skills 4-Part Behavioral Eval Pilot — Preregistration
+
+**Baseline Commit:** `b787b24bb3a294c114b1d2ebee23ef926192e671` (`garrytan/gskills`, `main`)
+**Date Locked:** `2026-12-09`
+**Status:** Locked prior to any paid model API invocation.
+
+## 1. Decision & Hypotheses
+
+This 4-part pilot validates whether first-class composable skills (`composes:` metadata, bounded transitive `@gskills/core` prompt + `PostToolUse:Skill` delivery, and `skill-author` factoring rules) deliver measurable real-world behavioral reliability across frontier models without degrading standalone base skill routing.
+
+- **Eval (a) — Standalone Base (`skills/open-drafting-standard/evals/`):**
+  - `$0` 30-row routing suite (`fixtures/routing-30.jsonl`) + 6 standalone engineering drawing audit tasks (`pass^3`, real `@gskills/core` prompt context, worker read-tool traces).
+  - **Target bars:** `>= 85%` `pass^3` audit accuracy; `< 5%` false loading of parent `spec-sheet-pdf-generator`.
+- **Eval (b) — Composed Parent->Child (`skills/spec-sheet-pdf-generator/evals/`):**
+  - `$0` 20-row multi-harness composition suite (`fixtures/harness-20.jsonl`) + 6 generation, lint, rendered-page vision QA, and child-only live rule-mutation tasks (`t01–t06`, incl. direct `/skill` activation `t04` & `t06` and live child-only §7 mutation `t05` & `t06` with zero bytes changed in parent `SKILL.md`).
+  - **3-arm A/B (`pass^3`):** `B0` (no-skill baseline), `B1` (prose-only control, `compose_max_depth: 0`, strict qualified-selector harness), `B2` (composed treatment: atomic prompt pointers + `PostToolUse:Skill` `<composed_skills>`).
+  - **Target bars:** `>= +15 pp` compliance lift for `B2` over `B1` with `<= 1` extra read turn and real SVG/PDF build + multimodal rendered-page vision inspection.
+- **Eval (c) — Authoring Clean Factoring (`skills/skill-author/evals/`):**
+  - 4 clean-room factoring tasks (`pass^3`): monolith split (`t01`), greenfield pair (`t02`), `< 300`-token keep-inline discipline (`t03`), and 4-defect repair (`t04`). Validated via canonical `validate-compose.mjs` (`lib/compose-check.mjs`, 0 errors / 0 warnings) + real `@gskills/core` index/resolve + blind cross-family judges checking paraphrased leakage.
+  - **Target bar:** `>= 80%` `pass^3` directional clean factoring. *(Standalone `skill-author` is evaluated directly here; linked knowledge-store `skill-creator` is tracked separately.)*
+- **Eval (d) — `$0` CI Regression Guards:**
+  - Verified directly on `main` (`packages/core/test/compose.test.mjs`, `test/fixtures/composable/`, `test/skills/drafting-reference/`, `test/skills/skill-author/`, `test/standalone/`) and recorded verbatim in receipts.
+
+## 2. Frontier Model Roster & Cross-Family Judging Policy
+
+- **Subjects (frontier only; retired legacy models excluded):**
+  - `anthropic/claude-opus-5-5` (Anthropic direct)
+  - `google/gemini-4-neon` (OpenRouter, capped output/reasoning tokens per call to prevent runaway spend or empty replies)
+- **Deterministic Code Prefilter First:** Every trial runs its locked `evals/precheck.mjs` (`grade` mode) + worker read-tool trace audit at `$0` before invoking any LLM judge. Precheck failures are recorded under `filtered_by_precheck` (`llm_calls: 0`).
+- **Blind Cross-Family `--bineval` Judges (1.0 vote per provider family; zero self-family judging; zero Google judging Google):**
+  - **Scoring `google/gemini-4-neon` subject rows:** `anthropic/claude-opus-5-5` (Anthropic, 1.0) + `openai/gpt-6.2-astra` (OpenAI, 1.0).
+  - **Scoring `anthropic/claude-opus-5-5` subject rows:** `google/gemini-4-carbon` (Google, read-only/judge-only, 1.0) + `openai/gpt-6.2-astra` (OpenAI, 1.0).
+- **Rubric & Bias Controls:** Atomic YES/NO binary questions with mandatory verbatim output quotes (ungrounded `yes` quotes downgraded to `unknown`); pairwise A/B comparisons (`B2` vs `B1`) run both `(A,B)` and `(B,A)` anonymous orderings (flips scored `can't tell`, reporting `position_flip_rate`).
+
+## 3. Mandatory Preflights, Budget Cap & Stop Rules
+
+1. **Keyless planted-bug `selftest`:** Passed `59/59` checks across all 3 skills (real `static`, broken `SKILL.md` mutant, 16 golden positives, 16 task mutants, 16 empty mutants, false-parent-load anti-cheat, 1-dropped-mutation-token anti-cheat, and 3 broken-fixture lint proofs) before any paid API call.
+2. **1-call live API preflight:** Single minimal live call per provider endpoint (`claude-opus-5-5`, `gpt-6.2-astra`, `google/gemini-4-neon`, `google/gemini-4-carbon`) verifying HTTP 200, non-empty output, and provider trace IDs before launching trial waves.
+3. **A/A noise-floor & baseline headroom check:** Verify judge swap stability on identical A/A pairs and verify `B0` no-skill baseline ceiling (`< 75%`) before scaling full waves.
+4. **Budget & Operational Stop Contract:** Hard live API spend cap `<= $220.00`. Outcomes distinguish `pass`, `negative_result`, `infra_error` (max 1 retry on transient 429/5xx), and `budget_exhausted`. Paid negative results are never auto-retried and are reported verbatim with exact numerators/denominators, Wilson 95% CIs, trace IDs, and spend.
+
+## 4. Immutable Grader & Task SHA-256 Lock
+
+Graders and task definitions are frozen at these exact SHA-256 digests prior to paid trials:
+
+| File | SHA-256 |
+|---|---|
+| `skills/open-drafting-standard/evals/precheck.mjs` | `ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3` |
+| `skills/spec-sheet-pdf-generator/evals/precheck.mjs` | `62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c` |
+| `skills/skill-author/evals/precheck.mjs` | `ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe` |
+| `skills/open-drafting-standard/evals/tasks/t01-title-block-and-projection.json` | `524af06cb2e9b8454884a0e8ae55f9b30c4c1b3b853def9482f032d8817b3445` |
+| `skills/open-drafting-standard/evals/tasks/t02-scale-units-decimal.json` | `d3a074a7e8a84a630cb5e9b0bdf8e059ac9bbb0e87d07739fc720fb7e5a01e24` |
+| `skills/open-drafting-standard/evals/tasks/t03-gdt-datum-and-mmc.json` | `8c051234e4aeab010745f42a643333ccb88efcade051930a0599f4bbc892ba67` |
+| `skills/open-drafting-standard/evals/tasks/t04-tolerance-band-and-chain.json` | `2975ca7b9504e64ad554e92083ee102f49498ead375f0bb6a820e05b7423dc58` |
+| `skills/open-drafting-standard/evals/tasks/t05-clearances-and-typography.json` | `210c240f49f1b49c0cfdcdbaa5519e5cbb5eebaf201403cf86de4dc175057b62` |
+| `skills/open-drafting-standard/evals/tasks/t06-clean-compliant-pass.json` | `95a1684dc4e2c8729cc2b8d1cc4081e780a56b6263c734e5ce287d1b942bb06b` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t01-repair-and-build-ansi.json` | `477b48a5e955a73a1c6f25a1f1309d31e6f4f8476a0a24902183544fbc19be23` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t02-repair-and-build-iso.json` | `2afcccdec88fe564b9eabdc61a0f9298a2d4bcc852233098660be01bf35a6ade` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t03-vision-layout-repair.json` | `197484d44f1fb9af928ca203b440f4a42c5c97b6223e2e8b7657440e0a218909` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t04-direct-subagent-activation.json` | `70a7bae40fdd6209cade627ea32aa691aca761190519594cf0a50cf5edd08049` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t05-child-mutation-prompt.json` | `1e9bfa08e6f98f67a2e7989bd73abf11e73817ca0729ed7ec1bd2fd2bbc5df18` |
+| `skills/spec-sheet-pdf-generator/evals/tasks/t06-child-mutation-direct.json` | `ec38db8f92c11f41ecc2f0500ff51832b3bfa94c5caa99eb913ce9abdaa197ff` |
+| `skills/skill-author/evals/tasks/t01-factor-pcb-rules-and-bom.json` | `38414587c7c21e0fafbff5e25ab4d1fe024ed1ce231441193173eb2f86dba839` |
+| `skills/skill-author/evals/tasks/t02-factor-api-style-and-openapi.json` | `ab055953a0157466b7e0d3058b1e8af851e9363912d06e41d8d752e0b61a9bc0` |
+| `skills/skill-author/evals/tasks/t03-no-split-small-skill.json` | `26861ed66f2eb7575d63ef73e8d01b1d31b156848ee53fbcf425fe319089de49` |
+| `skills/skill-author/evals/tasks/t04-repair-broken-composed-pair.json` | `1976ed5090bbd866483b3320f69424d942628b8bcb3ed327266bd668571ed246` |

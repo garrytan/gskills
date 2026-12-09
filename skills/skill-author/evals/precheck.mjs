@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// Deterministic $0 dual-mode precheck for skills/skill-author.
+// Executes bundled ../scripts/validate-compose.mjs (which loads canonical lib/compose-check.mjs)
+// in an offline temp dir; zero network calls, zero paid API keys.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SKILL = "skill-author";
+const HERE = dirname(fileURLToPath(import.meta.url));
+const VALIDATOR = resolve(HERE, "..", "scripts", "validate-compose.mjs");
+
+function emit(code, payload) {
+  process.stdout.write(JSON.stringify(payload) + "\n");
+  process.exit(code);
+}
+
+function extractBundleJson(text) {
+  const fenceRe = new RegExp("```(?:json)?\\s*([\\s\\S]*?)```", "gi");
+  const matches = [...text.matchAll(fenceRe)];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(matches[i][1].trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.skills)) return parsed;
+    } catch {}
+  }
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.skills)) return parsed;
+    } catch {}
+  }
+  return null;
+}
+
+function runStatic(dirArg) {
+  const dir = resolve(dirArg || ".");
+  const skillMd = join(dir, "SKILL.md");
+  if (!existsSync(skillMd)) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "skill_md_exists", message: "missing SKILL.md", fix: "Restore skills/skill-author/SKILL.md." });
+  }
+  const raw = readFileSync(skillMd, "utf8");
+  const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  if (!fmMatch) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "frontmatter_delimiters", message: "SKILL.md missing YAML frontmatter", fix: "Add valid YAML frontmatter." });
+  }
+  const [, fm, body] = fmMatch;
+  if (!/^name\s*:\s*skill-author\b/m.test(fm)) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "frontmatter_name", message: "frontmatter name mismatch", fix: "Set name: skill-author." });
+  }
+  for (const h of ["## Phase 1:", "## Phase 2:", "## Phase 3:", "## Phase 4:"]) {
+    if (!body.includes(h)) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "phase_heading", message: "missing heading " + h, fix: "Restore " + h });
+    }
+  }
+  if (!existsSync(join(dir, "scripts", "validate-compose.mjs"))) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "validator_exists", message: "missing scripts/validate-compose.mjs", fix: "Restore scripts/validate-compose.mjs." });
+  }
+  return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: null, assertion: "static_contract", message: "skill-author SKILL.md and validator pass static contract", fix: null });
+}
+
+function runGrade() {
+  let raw = "";
+  try { raw = readFileSync(0, "utf8"); } catch (err) {
+    return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "stdin_read", message: String(err?.message ?? err), fix: "Pipe valid JSON on stdin." });
+  }
+  let input;
+  try { input = JSON.parse(raw); } catch {
+    return emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "stdin_json", message: "stdin is not valid JSON", fix: "Pipe valid JSON on stdin." });
+  }
+  const taskId = typeof input?.id === "string" ? input.id : null;
+  const output = typeof input?.output === "string" ? input.output : "";
+  const task = input?.task && typeof input.task === "object" ? input.task : {};
+  const exp = task.expected && typeof task.expected === "object" ? task.expected : {};
+
+  if (!output.trim()) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "output_non_empty", message: "candidate output is empty", fix: "Return a JSON bundle with decision, rationale, and skills[]." });
+  }
+  const bundle = extractBundleJson(output);
+  if (!bundle) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "bundle_json", message: "missing JSON bundle with skills[] array", fix: "Emit a fenced json object with decision, rationale, skills[]." });
+  }
+  const decision = typeof bundle.decision === "string" ? bundle.decision.trim().toLowerCase() : "";
+  if (exp.decision && decision !== exp.decision) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "decision_match", message: "expected decision=" + exp.decision + ", got " + JSON.stringify(bundle.decision), fix: "Apply Phase 1 factoring / repair rules accurately." });
+  }
+  if (typeof exp.skill_count === "number" && bundle.skills.length !== exp.skill_count) {
+    return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "skill_count", message: "expected " + exp.skill_count + " skill(s), got " + bundle.skills.length, fix: "Return the exact required skill count." });
+  }
+
+  if (exp.forbid_composes) {
+    const sk = bundle.skills[0];
+    const content = typeof sk?.content === "string" ? sk.content : "";
+    if (!/^---\r?\n[\s\S]*?\r?\n---/m.test(content) || /^\s*(?:composes|uses)\s*:/m.test(content)) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "inline_no_composes", message: "keep_inline skill must have valid frontmatter and zero composes:/uses: indirection", fix: "Keep the small utility as one inline skill without composes:." });
+    }
+    const rat = (String(bundle.rationale || "") + "\n" + output).toLowerCase();
+    for (const pat of (exp.require_rationale_patterns || [])) {
+      if (!rat.includes(String(pat).toLowerCase())) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "keep_inline_rationale", message: "rationale missing expected Phase 1 threshold concept: " + pat, fix: "Cite the <300-token single-use Phase 1 rule." });
+      }
+    }
+    return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: taskId, assertion: "keep_inline_contract", message: "small utility cleanly kept inline with valid Phase 1 rationale", fix: null });
+  }
+
+  // Materialize authored skills into an isolated temp directory and run canonical validate-compose.mjs
+  const scratch = mkdtempSync(join(tmpdir(), "gskills-author-grade-"));
+  try {
+    const bySlug = new Map();
+    for (const item of bundle.skills) {
+      const slug = typeof item?.slug === "string" ? item.slug.trim() : "";
+      const content = typeof item?.content === "string" ? item.content : "";
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || !content.trim()) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "valid_skill_entry", message: "invalid slug or empty SKILL.md content: " + JSON.stringify(slug), fix: "Provide valid kebab-case slugs and complete SKILL.md bodies." });
+      }
+      bySlug.set(slug, content);
+      const dir = join(scratch, slug);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SKILL.md"), content);
+    }
+    if (exp.leaf_slug && !bySlug.has(exp.leaf_slug)) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "leaf_slug_present", message: "missing expected leaf skill " + exp.leaf_slug, fix: "Include leaf skill " + exp.leaf_slug });
+    }
+    if (exp.parent_slug && !bySlug.has(exp.parent_slug)) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "parent_slug_present", message: "missing expected parent skill " + exp.parent_slug, fix: "Include parent skill " + exp.parent_slug });
+    }
+    const leafContent = exp.leaf_slug ? bySlug.get(exp.leaf_slug) : "";
+    const parentContent = exp.parent_slug ? bySlug.get(exp.parent_slug) : "";
+    if (exp.leaf_slug) {
+      if (!/^mutating\s*:\s*false\b/m.test(leafContent)) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "leaf_readonly", message: "leaf skill must declare mutating: false", fix: "Set mutating: false on the domain-law leaf." });
+      }
+      if (!/^##\s+Composability Contract\b/m.test(leafContent)) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "leaf_contract_section", message: "leaf skill missing ## Composability Contract", fix: "Add ## Composability Contract to leaf SKILL.md." });
+      }
+    }
+    if (exp.parent_slug) {
+      if (!/^composes\s*:/m.test(parentContent)) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "parent_composes", message: "parent skill missing canonical composes: frontmatter", fix: "Declare composes: on parent SKILL.md." });
+      }
+      if (!/^##\s+Composed Skills\b/m.test(parentContent)) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "parent_composed_section", message: "parent skill missing ## Composed Skills section", fix: "Add ## Composed Skills to parent SKILL.md." });
+      }
+      for (const sec of (exp.required_sections || [])) {
+        if (!parentContent.includes(sec)) {
+          return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "parent_section_pin", message: "parent does not pin required section " + sec, fix: "Pin section " + sec + " in composes[].sections." });
+        }
+      }
+    }
+    let stdout = "";
+    let exitCode = 0;
+    try {
+      stdout = execFileSync(process.execPath, [VALIDATOR, scratch, "--strict-alias", "--json"], { encoding: "utf8", timeout: 15000 });
+    } catch (err) {
+      exitCode = typeof err?.status === "number" ? err.status : 1;
+      stdout = typeof err?.stdout === "string" ? err.stdout : "";
+    }
+    let report = null;
+    try { report = JSON.parse(stdout); } catch {}
+    if (!report || exitCode !== 0 || (report.errors && report.errors.length > 0) || (report.warnings && report.warnings.length > 0)) {
+      const errs = (report?.errors || []).map((e) => e.code).join(", ");
+      const warns = (report?.warnings || []).map((w) => w.code).join(", ");
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "validate_compose_clean", message: "validate-compose.mjs failed (exit=" + exitCode + ", errors=[" + errs + "], warnings=[" + warns + "])", fix: "Fix all composes schema, anchor, prose-drift, and duplication findings." });
+    }
+    return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: taskId, assertion: "grade_contract", message: "authored composable pair passed canonical validate-compose.mjs (0 errors, 0 warnings, engine=" + report.canonical_engine + ")", fix: null });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+const [mode, arg] = process.argv.slice(2);
+if (mode === "static") runStatic(arg);
+else if (mode === "grade") runGrade();
+else emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "mode", message: "unknown mode " + JSON.stringify(mode ?? ""), fix: "Use static <dir> or grade." });

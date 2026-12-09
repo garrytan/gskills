@@ -1,0 +1,53 @@
+{
+  "drawing_id": "DWG-5101",
+  "sheet": {
+    "format": "ISO A3 (landscape)",
+    "width_mm": 420,
+    "height_mm": 297,
+    "margins_mm": {
+      "top": 10,
+      "right": 10,
+      "bottom": 10,
+      "left": 20
+    },
+    "zone_markers": true
+  },
+  "title_block": {
+    "position": "lower-right",
+    "width_mm": 180,
+    "part_number": "PN-5101-A",
+    "revision": "REV-B",
+    "title": "ACTUATOR MOUNTING PLATE",
+    "material_finish": "6061-T6 Aluminum, Clear Anodize",
+    "units": "mm",
+    "scale": "1:1",
+    "projection": "FIRST-ANGLE-ISO",
+    "projection_cone_symbol": "concentric circles left, truncated cone right",
+    "general_tolerance_class": "m",
+    "pagination": "SHEET 1 OF 1",
+    "author": "Example Engineering",
+    "checker": "",
+    "date": "12/09/2026"
+  },
+  "views": {
+    "top_view_position": "directly above front view",
+    "right_side_view_position": "directly to the right of front view",
+    "title_block_overlap": "Right-side view lower corner extends 6 mm inside the title-block bounding box"
+  },
+  "typography": {
+    "border_mm": 0.7,
+    "outline_mm": 0.5,
+    "hidden_mm": 0.25,
+    "centerline_mm": 0.25,
+    "dim_text_mm": 3
+  },
+  "datums": [
+    "A",
+    "B"
+  ],
+  "fcf": [
+    "[perp | 0.05 | A]"
+  ],
+  "dimensions_ok": true,
+  "critical_features_ok": true
+}

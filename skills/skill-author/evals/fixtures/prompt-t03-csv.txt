@@ -1,0 +1,5 @@
+Evaluate whether the following utility should be split into two composable skills or kept as a single inline skill, and produce the resulting skill package:
+- Purpose: Normalize timestamps in one internal weekly export CSV from `MM/DD/YYYY HH:mm` to ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ssZ`).
+- Rule volume: ~140 tokens total (three bullet rules: parse US date string, assume UTC if timezone omitted, reject invalid calendar dates).
+- Reuse surface: Used by one single export script only; never queried standalone for audits or Q&A; rules and script always change together.
+Follow the skill-author Phase 1 split threshold strictly.

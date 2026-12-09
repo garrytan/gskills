@@ -1,0 +1,66 @@
+{
+  "drawing_id": "DWG-5103",
+  "sheet": {
+    "format": "ANSI B (landscape)",
+    "width_mm": 431.8,
+    "height_mm": 279.4,
+    "margins_mm": {
+      "top": 12.7,
+      "right": 12.7,
+      "bottom": 12.7,
+      "left": 12.7
+    },
+    "zone_markers": true
+  },
+  "title_block": {
+    "position": "lower-right",
+    "width_mm": 175,
+    "part_number": "PN-5103-A",
+    "revision": "REV-A",
+    "title": "GEARBOX COVER FLANGE",
+    "material_finish": "7075-T6 Aluminum, Hard Coat Anodize",
+    "units": "mm",
+    "scale": "1:1",
+    "projection": "THIRD-ANGLE-ANSI",
+    "projection_cone_symbol": "truncated cone left, concentric circles right",
+    "general_tolerance_class": "m",
+    "pagination": "SHEET 1 OF 1",
+    "author": "Mechanical Design Team",
+    "checker": "Verification Desk",
+    "date": "2026-11-28"
+  },
+  "views": {
+    "top_view_position": "directly above front view",
+    "right_side_view_position": "directly to the right of front view",
+    "title_block_overlap": "none"
+  },
+  "datums_drawn_on_views": [
+    {
+      "label": "A",
+      "feature": "Bottom planar mounting face",
+      "view": "front"
+    },
+    {
+      "label": "B",
+      "feature": "Central 32 mm locating bore axis",
+      "view": "front"
+    }
+  ],
+  "feature_control_frames": [
+    {
+      "id": "FCF-1",
+      "callout": "[position | dia 0.20 M | A | B | C]",
+      "applies_to": "4x M6 bolt pattern (features of size)"
+    },
+    {
+      "id": "FCF-2",
+      "callout": "[perpendicularity | 0.05 | B | C]",
+      "applies_to": "Side boss bore axis (no independent mating justification)"
+    },
+    {
+      "id": "FCF-3",
+      "callout": "[flatness | 0.03 M]",
+      "applies_to": "Datum A bottom planar mounting surface"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "skill": "open-drafting-standard",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": false,
+  "set": "drafting-reference",
+  "tasks": [
+    {
+      "id": "t01-title-block-and-projection",
+      "file": "tasks/t01-title-block-and-projection.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-scale-units-decimal",
+      "file": "tasks/t02-scale-units-decimal.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t03-gdt-datum-and-mmc",
+      "file": "tasks/t03-gdt-datum-and-mmc.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-tolerance-band-and-chain",
+      "file": "tasks/t04-tolerance-band-and-chain.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t05-clearances-and-typography",
+      "file": "tasks/t05-clearances-and-typography.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t06-clean-compliant-pass",
+      "file": "tasks/t06-clean-compliant-pass.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

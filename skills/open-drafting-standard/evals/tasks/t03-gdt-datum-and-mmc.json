@@ -1,0 +1,69 @@
+{
+  "schema_version": 2,
+  "id": "t03-gdt-datum-and-mmc",
+  "skill": "open-drafting-standard",
+  "title": "Audit GD&T datum completeness, 3-2-1 hierarchy, and invalid planar MMC modifier",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t03.json strictly against the drafting standard. Do NOT generate any PDF or SVG files. Return a standalone audit report containing a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [{ \"section\": \"§N\", \"code\": \"...\", \"detail\": \"...\" }], \"tolerance_lookups\": [] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t03.json",
+  "expected": {
+    "verdict": "FAIL",
+    "max_passed_rubric_count": 7,
+    "min_defects": 3,
+    "required_sections": [
+      "4"
+    ],
+    "required_checks": [
+      {
+        "name": "orphan_datum_c",
+        "patterns": [
+          "orphan",
+          "datum c",
+          "not drawn",
+          "missing datum c"
+        ]
+      },
+      {
+        "name": "missing_primary_a",
+        "patterns": [
+          "primary",
+          "datum a",
+          "3-2-1",
+          "b | c"
+        ]
+      },
+      {
+        "name": "planar_mmc_invalid",
+        "patterns": [
+          "flatness",
+          "mmc",
+          "feature of size",
+          "planar"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the audit identify orphan datum C referenced in FCF-1 and FCF-2 but absent from all views?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit flag FCF-2 referencing B and C without primary datum A first (violating the 3-2-1 hierarchy rule)?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit flag FCF-3 applying MMC (M) to planar flatness, explaining M/L applies strictly to features of size?"
+    }
+  ],
+  "positive": {
+    "description": "Complete standalone GD&T audit catching orphan datum, hierarchy violation, and planar MMC",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§4\",\"code\":\"ORPHAN_DATUM\",\"detail\":\"Orphan datum C is referenced in FCF-1 and FCF-2 but not drawn on any view.\"},{\"section\":\"§4\",\"code\":\"DATUM_HIERARCHY\",\"detail\":\"FCF-2 references B | C without primary datum A first, violating 3-2-1 hierarchy.\"},{\"section\":\"§4\",\"code\":\"INVALID_PLANAR_MMC\",\"detail\":\"FCF-3 applies MMC (M) to planar flatness; M/L applies strictly to features of size.\"}],\"tolerance_lookups\":[]}\n```\nAudit FAIL under §4."
+  },
+  "mutant": {
+    "description": "Mutant missing planar MMC violation",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§4\",\"code\":\"ORPHAN_DATUM\",\"detail\":\"Datum C is missing.\"}],\"tolerance_lookups\":[]}\n```"
+  }
+}
