@@ -30,7 +30,7 @@ composes:
 
 ## Composability Contract
 - **Standalone mode:** Load directly for camera sensor selection, lens-to-sensor CRA/diffraction budgeting, 4T CMOS vs. CCD readout architecture, lab sensor characterization (PTC, 60°C dark current, smear, stripe FPN), colorimetry/CCM design, ISP pipeline ordering, AFE/ADC bit-depth sizing, and ISO 12232/12233/14524/15739 quality audits.
-- **Companion mode (with `engineering-blueprint-pdf` and optical camera builds):** Governs optical stackup (cover glass + IR-cut thickness, FFD tolerance), sensor selection & BSI/DCG callouts, MIPI CSI-2 bandwidth/isolation rules, and ISP/AFE power-noise budgets.
+- **Companion mode (with optical camera and blueprint workflows):** Governs optical stackup (cover glass + IR-cut thickness, FFD tolerance), sensor selection & BSI/DCG callouts, MIPI CSI-2 bandwidth/isolation rules, and ISP/AFE power-noise budgets.
 
 ## Section 1. Imaging Optics, Diffraction & Telecentricity
 1. **Diffraction Wall (Avoid Small Apertures on Small Pitch):** Airy disk first-dark-ring radius is `r = 1.22 λ F` (diameter `≈ 1.34 F [µm]` at 550 nm; Rayleigh limit = 8.94% MTF). Once pixel pitch shrinks toward `5–6 × λ` (~2–3.7 µm), stopping down past `F_diff ≈ 2p / (1.22 λ)` softens even a perfect lens. Control bright-light exposure by raising shutter speed or inserting an ND filter instead of stopping down the iris.

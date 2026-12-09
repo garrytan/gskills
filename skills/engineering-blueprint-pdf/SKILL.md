@@ -1,11 +1,11 @@
 ---
 name: engineering-blueprint-pdf
 version: 1.0.0
-description: "Generate print-ready, ASME Y14.5 / ISO 128 engineering blueprint PDFs from real CAD geometry and a single-source-of-truth spec, including an ELI10 plain-English reader layer. Composes technical-drawing-giesecke and dfm-bralla (required) plus art-of-electronics, printed-circuits-coombs, emc-engineering-ott, and hardware-supply-chain (optional)."
+description: "Generate print-ready, ASME Y14.5 / ISO 128 mechanical and hardware engineering blueprint drawings from real CAD geometry and a single-source-of-truth spec, with ELI10 reader callouts. Composes technical-drawing-giesecke and dfm-bralla (required) plus art-of-electronics, printed-circuits-coombs, emc-engineering-ott, and hardware-supply-chain (optional)."
 triggers:
   - "engineering blueprint pdf"
-  - "generate cad shop drawing pdf"
-  - "asme y14.5 blueprint packet"
+  - "cad shop drawing sheet set"
+  - "asme y14.5 shop drawing set"
   - "hardware release drawing set"
   - "section view cad blueprint"
   - "tolerance stack-up blueprint"

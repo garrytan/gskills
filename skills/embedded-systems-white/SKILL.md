@@ -31,7 +31,7 @@ composes:
 
 ## Composability Contract
 - **Standalone mode:** Load directly for microcontroller firmware architecture, HAL/driver design, PCB bring-up, interrupt/state-machine concurrency, watchdog hygiene, SPI/I2C/UART/DMA buffering, bootloader/OTA safety, RAM/flash/speed profiling, fixed-point math, and battery power budgeting.
-- **Companion mode (with `engineering-blueprint-pdf` and hardware-firmware builds):** Governs MCU-to-peripheral pin/bus contracts, 3-GPIO hardware revision strapping, DMA ping-pong sizing, power-gating back-power prevention, and bring-up/manufacturing test plans.
+- **Companion mode (with hardware-firmware and blueprint workflows):** Governs MCU-to-peripheral pin/bus contracts, 3-GPIO hardware revision strapping, DMA ping-pong sizing, power-gating back-power prevention, and bring-up/manufacturing test plans.
 
 ## Section 1. System Architecture, HALs & Hardware Bring-Up
 1. **Three-View Architecture Before Coding:** Draw (a) **Architecture Block Diagram** (MCU center, buses inside, peripherals outside, separating bus drivers from device drivers), (b) **Hierarchy of Control** (flags shared-resource contention across unrelated branches), and (c) **Layered View** (box width scales with complexity and caller fan-in; shared drivers stretch wide automatically).

@@ -32,7 +32,7 @@ composes:
 
 ## Composability Contract
 - **Standalone mode:** Load directly for plastic enclosure CAD reviews, resin selection, wall/rib/fillet/draft sizing, gating and weld-line placement, shrinkage/warpage triage, press-fit/snap-fit/screw-boss/insert design, ultrasonic/laser welding, and Design for Recyclability.
-- **Companion mode (with `engineering-blueprint-pdf` and hardware enclosures):** Governs housing wall/rib ratios, optical/lens datum bosses, battery-door snap-fit geometry, 1/4"-20 brass insert retention, TPE two-shot overmold interlocks, dust/moisture sealing lands, and EMI-shielding trade-offs.
+- **Companion mode (with hardware enclosure and blueprint workflows):** Governs housing wall/rib ratios, optical/lens datum bosses, battery-door snap-fit geometry, 1/4"-20 brass insert retention, TPE two-shot overmold interlocks, dust/moisture sealing lands, and EMI-shielding trade-offs.
 
 ## Section 1. Material Screening & Polymer Physics
 1. **Screen by Non-Geometry Properties First:** Filter the 30,000+ resin grades by properties geometry cannot fix—CLTE, optical transparency, chemical resistance, softening temperature, and agency approvals (UL-94 at actual minimum wall). Engineer stiffness via ribs and section modulus in a tougher resin before reaching for brittle glass-filled grades.

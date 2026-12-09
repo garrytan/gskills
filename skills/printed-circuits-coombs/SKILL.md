@@ -1,7 +1,7 @@
 ---
 name: printed-circuits-coombs
 version: 1.0.0
-description: "PCB materials, symmetric stack-up, controlled impedance, IPC-2152 current capacity, thermal vias, HDI/BGA fanout, surface finishes, rigid-flex dynamic cables, and fab-package standards distilled from Coombs & Holden's Printed Circuits Handbook (7th Ed.). Composable standalone or with kicad-atopile-pcb, emc-engineering-ott, spi-bogatin, and engineering-blueprint-pdf."
+description: "PCB materials, symmetric stack-up, controlled impedance, IPC-2152 current capacity, thermal vias, HDI/BGA fanout, surface finishes, rigid-flex dynamic cables, and fab-package standards distilled from Coombs & Holden's Printed Circuits Handbook (7th Ed.). Composable standalone or with PCB layout, EMC, signal-integrity, and hardware blueprint workflows."
 triggers:
   - "pcb stack-up design"
   - "controlled impedance table"
@@ -21,7 +21,7 @@ proactive: on-request
 
 ## Composability Contract
 - **Standalone mode:** Load directly for PCB stack-up design, high-Tg material selection, impedance tables, BGA/HDI fanout, moving-sensor FPC/rigid-flex design, and fab/assembly release packages.
-- **Composed mode (for `kicad-atopile-pcb`, `emc-engineering-ott`, and `engineering-blueprint-pdf`):** Governs PCB fabrication drawings, stack-up tables, impedance callouts, rigid-flex bend specs, and production board readiness gates.
+- **Composed mode (for PCB layout, EMC review, and hardware blueprint workflows):** Governs PCB fabrication drawings, stack-up tables, impedance callouts, rigid-flex bend specs, and production board readiness gates.
 
 ## Section 1. Base Materials & Symmetric Stack-Up
 1. High-Tg Lead-Free FR-4: default to Tg >= 170C, Td >= 340C (e.g., Isola 370HR / FR408HR) for SoM carriers and dense mixed-signal PCBs.

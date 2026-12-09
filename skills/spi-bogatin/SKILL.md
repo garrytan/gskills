@@ -37,7 +37,7 @@ composes:
 
 ## Composability Contract
 - **Standalone mode:** Load directly for high-speed PCB stack-up design, rise-time/bandwidth budgeting, return-path audits, termination and via-stub sizing, lossy FR4 vs. low-Df laminate selection, NEXT/FEXT crosstalk mitigation, differential-pair routing and skew budgets, S-parameter diagnostics, and FDTIM PDN decoupling design.
-- **Companion mode (with `kicad-atopile-pcb` and `engineering-blueprint-pdf`):** Governs high-speed stack-up tables, controlled-impedance callouts, via-spacing/backdrill rules, differential-pair termination schematics, and PDN decoupling/plane-cavity BOM and layout notes.
+- **Companion mode (with PCB layout and hardware blueprint workflows):** Governs high-speed stack-up tables, controlled-impedance callouts, via-spacing/backdrill rules, differential-pair termination schematics, and PDN decoupling/plane-cavity BOM and layout notes.
 
 ## Section 1. Bandwidth, Rise Time & Verification Discipline
 1. **Rule #0 (Slowest Legal Rise Time):** Always use the longest rise time your timing budget permits. SI/PI/EMC failures scale with edge rate (`dV/dt`, `dI/dt`), not clock frequency; interconnects stop being transparent above `F_clock ≈ 100 MHz` or `RT < 1 ns`.

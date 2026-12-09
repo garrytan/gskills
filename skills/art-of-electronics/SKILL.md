@@ -1,7 +1,7 @@
 ---
 name: art-of-electronics
 version: 1.0.0
-description: "Practical electronics, power-budget, decoupling, grounding, protection, bus-interfacing (I2C/SPI/USB/MIPI), and low-noise hardware rules distilled from Horowitz & Hill's The Art of Electronics (3rd Ed.). Composable standalone or with kicad-atopile-pcb, emc-engineering-ott, and engineering-blueprint-pdf."
+description: "Practical electronics, power-budget, decoupling, grounding, protection, bus-interfacing (I2C/SPI/USB/MIPI), and low-noise hardware rules distilled from Horowitz & Hill's The Art of Electronics (3rd Ed.). Composable standalone or with PCB layout, EMC review, and hardware blueprint workflows."
 triggers:
   - "circuit schematic audit"
   - "rail power budget"
@@ -21,7 +21,7 @@ proactive: on-request
 
 ## Composability Contract
 - **Standalone mode:** Load directly for power-supply design, decoupling/grounding reviews, I2C/SPI/GPIO interfacing, switch debouncing, ESD/reverse-polarity protection, and low-noise sensor analog design.
-- **Composed mode (for `kicad-atopile-pcb`, `emc-engineering-ott`, and `engineering-blueprint-pdf`):** Governs electrical schematic sheets, power-budget tables, connector pinouts, pull-up/bus-capacitance checks, and input-protection notes.
+- **Composed mode (for PCB layout, EMC review, and hardware blueprint workflows):** Governs electrical schematic sheets, power-budget tables, connector pinouts, pull-up/bus-capacitance checks, and input-protection notes.
 
 ## Section 1. Power Distribution, Budgets & Protection
 1. Explicit Power Budget Table: sum nominal and peak current/wattage per rail and verify >= 30% thermal/supply headroom (target >= 2x peak draw for USB-C PD / battery supplies).

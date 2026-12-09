@@ -1,7 +1,7 @@
 ---
 name: dfm-bralla
 version: 1.0.0
-description: "Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering rules distilled from James G. Bralla's Design for Manufacturability Handbook (2nd Ed.). Composable standalone for CNC, 3D-print, molding, and assembly audits, or with engineering-blueprint-pdf, parametric-cad-prototype, injection-molding-malloy, and hardware-supply-chain."
+description: "Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering rules distilled from James G. Bralla's Design for Manufacturability Handbook (2nd Ed.). Composable standalone for CNC, 3D-print, molding, and assembly audits, or with CAD prototyping, injection molding, sourcing, and hardware blueprint workflows."
 triggers:
   - "dfm review"
   - "dfa fastener audit"
@@ -21,7 +21,7 @@ proactive: on-request
 
 ## Composability Contract
 - **Standalone mode:** Load directly to audit CAD parts, CNC toolpaths, 3D-printed/molded enclosures, fastener schedules, tolerance-cost trade-offs, and assembly sequences.
-- **Composed mode (for `engineering-blueprint-pdf` and `hardware-supply-chain`):** Provides manufacturing, boss/insert, CNC fillet/wall, DFA fastener, and poka-yoke rules every released blueprint must satisfy.
+- **Composed mode (for hardware blueprint and sourcing workflows):** Provides manufacturing, boss/insert, CNC fillet/wall, DFA fastener, and poka-yoke rules every released blueprint must satisfy.
 
 ## Section 1. Core DFM & Tolerance-Cost Laws
 1. Minimize part count (Boothroyd-Dewhurst 3-question test: relative motion? different material? service access?).

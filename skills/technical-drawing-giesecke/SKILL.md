@@ -1,7 +1,7 @@
 ---
 name: technical-drawing-giesecke
 version: 1.0.0
-description: "Canonical ASME Y14.5 / Y14.3 / Y14.2 / ISO 128 technical drawing, GD&T, sectioning, dimensioning, fits, fasteners, electronic diagram, and ELI10 plain-English reader layer standard distilled from Giesecke 16th Edition. Composable standalone or with engineering-blueprint-pdf."
+description: "Canonical ASME Y14.5 / Y14.3 / Y14.2 / ISO 128 technical drawing, GD&T, sectioning, dimensioning, fits, fasteners, electronic diagram, and ELI10 reader-callout standard distilled from Giesecke 16th Edition. Composable standalone or with hardware blueprint workflows."
 triggers:
   - "asme y14.5 drawing review"
   - "gd&t datum scheme"
@@ -21,7 +21,7 @@ proactive: on-request
 
 ## Composability Contract
 - **Standalone mode:** Load this skill directly when auditing a CAD drawing, designing a datum scheme or GD&T feature control frame, choosing ISO/ANSI fits, calling out screw threads/tapped holes, specifying section views, or reviewing working drawings and electrical schematics.
-- **Composed mode (for `engineering-blueprint-pdf` and other generator skills):** Parent skills own the file pipeline, CAD export, and rendering; this skill is the normative drafting law for lineweights, projection alignment, section hatching, dimension placement, tolerances/GD&T, fasteners, schematics, and drawing-check sign-off. Never duplicate these rules in parent skills—reference the numbered sections below.
+- **Composed mode (for hardware blueprint and drawing-generator skills):** Parent skills own the file pipeline, CAD export, and rendering; this skill is the normative drafting law for lineweights, projection alignment, section hatching, dimension placement, tolerances/GD&T, fasteners, schematics, and drawing-check sign-off. Never duplicate these rules in parent skills—reference the numbered sections below.
 
 ---
 

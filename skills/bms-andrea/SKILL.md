@@ -21,7 +21,7 @@ proactive: on-request
 
 ## Composability Contract
 - **Standalone mode:** Load directly for Li-Ion pack architecture (`xPyS` vs. parallel strings), BMS topology/ASIC selection, passive/active balancing and redistribution sizing, current sensing, contactor/precharge calculations, charger/inverter interfacing, EMI wire routing, and live commissioning audits.
-- **Companion mode (with `engineering-blueprint-pdf`):** Governs battery pack electrical schematics, cell-tap harness rules, HV/LV isolation boundaries, contactor/precharge BOM sizing, thermal/balancing budgets, and mechanical fastening callouts.
+- **Companion mode (with hardware blueprint workflows):** Governs battery pack electrical schematics, cell-tap harness rules, HV/LV isolation boundaries, contactor/precharge BOM sizing, thermal/balancing budgets, and mechanical fastening callouts.
 
 ## Section 1. Pack Topology, Resistance & Safe Operating Area
 1. **Parallel Cells First, Never Parallel Strings:** Wire cells directly in parallel into blocks before wiring blocks in series (e.g., 4S4P, not 4×4S1P). Always verify voltage matching (typically `< 50 mV` delta, or equalize through a current-limiting resistor first) before connecting cells in parallel to avoid uncontrolled inrush currents. Parallel-cell lattices cut BMS hardware by N× and let healthy neighbors prop up a weak cell; parallel strings focus the entire pack voltage drop onto one high-resistance cell until it crashes or reverses polarity.
