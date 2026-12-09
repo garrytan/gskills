@@ -928,4 +928,313 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(fs.lstatSync(recreatedDir).isDirectory()).toBe(true);
     expect(fs.readFileSync(userMarkerFile, 'utf8')).toBe('keep-me-safe');
   });
+
+  // ── 11. Post-commit rollback + interrupted recovery + unrelated file safety ──
+  test('11. gskills rollback restores migrated symlinks, recovers interrupted migrations, and preserves unrelated files on failure', async () => {
+    // 11A: Committed migration followed by install.mjs --rollback MUST restore original Codex symlinks.
+    const rbHome = makeCodexMachine('mig-post-commit-rollback');
+    const names = standaloneSkillNames().slice(0, 3);
+    const seeded = seedLegacyPackSymlinks(rbHome.root, path.join(rbHome.paths.codex, 'skills'), names, { variant: 'identical' });
+    const prev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], rbHome.env);
+    expect(prev.status, prev.out).toBe(0);
+    const token = parseLastJson(prev.stdout).codex_migration.plan_token;
+    const app = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--standalone', '--yes', '--json'], rbHome.env);
+    expect(app.status, app.out).toBe(0);
+    for (const r of seeded.records) {
+      expect(fs.existsSync(r.linkPath)).toBe(false);
+      expect(fs.existsSync(path.join(rbHome.paths.skills, r.name, 'SKILL.md'))).toBe(true);
+    }
+    expect(fs.existsSync(path.join(rbHome.paths.gskills, 'codex-migration-active.json'))).toBe(false);
+    const jAfter = readJson(rbHome.paths.journal);
+    expect(jAfter.codex_migration?.adopted).toEqual([...names].sort());
+
+    const rb = install(REPO, ['--rollback', '--force'], rbHome.env);
+    expect(rb.status, rb.out).toBe(0);
+    expect(rb.out).toContain('Restored 3 migrated Codex symlinks');
+    for (const r of seeded.records) {
+      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
+    }
+
+    // 11B: Interrupted migration before Journal.open (simulated SIGKILL via active pointer + moved links)
+    // MUST block a new install with GSKILLS_PARTIAL_INSTALL and recover cleanly via install.mjs --rollback.
+    const intr = makeCodexMachine('mig-interrupted-sigkill');
+    const iNames = standaloneSkillNames().slice(0, 2);
+    const iSeeded = seedLegacyPackSymlinks(intr.root, path.join(intr.paths.codex, 'skills'), iNames, { variant: 'identical' });
+    const fakeMigId = '2026-12-09T20-00-00-000Z-deadbeef';
+    const fakeMigDir = path.join(intr.paths.gskills, 'migrations', fakeMigId);
+    const fakeSymlinksDir = path.join(fakeMigDir, 'symlinks');
+    fs.mkdirSync(fakeSymlinksDir, { recursive: true });
+    const manifestEntries = iSeeded.records.map((r) => {
+      const backupLink = path.join(fakeSymlinksDir, r.name);
+      fs.renameSync(r.linkPath, backupLink);
+      return { skill: r.name, original_path: r.linkPath, backup_link_path: backupLink, link_target: r.targetDir };
+    });
+    const fakeManifest = path.join(fakeMigDir, 'manifest.json');
+    fs.writeFileSync(fakeManifest, JSON.stringify({ schema_version: 1, id: fakeMigId, status: 'in_progress', symlinks: manifestEntries }, null, 2));
+    fs.writeFileSync(path.join(intr.paths.gskills, 'codex-migration-active.json'), JSON.stringify({ schema_version: 1, migration_id: fakeMigId, backup_dir: fakeMigDir, manifest_path: fakeManifest }, null, 2));
+
+    const blocked = install(REPO, ['--harness', 'codex', '--standalone', '--yes', '--json'], intr.env);
+    expect(blocked.status).not.toBe(0);
+    expect(jsonError(blocked).code).toBe('GSKILLS_PARTIAL_INSTALL');
+
+    const recovered = install(REPO, ['--rollback'], intr.env);
+    expect(recovered.status, recovered.out).toBe(0);
+    expect(recovered.out).toContain('Recovered interrupted Codex migration');
+    expect(fs.existsSync(path.join(intr.paths.gskills, 'codex-migration-active.json'))).toBe(false);
+    for (const r of iSeeded.records) {
+      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
+    }
+
+    // 11C: Failed migration rollback MUST NOT delete an unrelated file/folder created under ~/.gskills during the run.
+    const unr = makeCodexMachine('mig-preserve-unrelated');
+    const uNames = standaloneSkillNames().slice(0, 2);
+    const uSeeded = seedLegacyPackSymlinks(unr.root, path.join(unr.paths.codex, 'skills'), uNames, { variant: 'different' });
+    const uPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], unr.env);
+    expect(uPrev.status, uPrev.out).toBe(0);
+    const uToken = parseLastJson(uPrev.stdout).codex_migration.plan_token;
+    const unrelatedDir = path.join(unr.paths.gskills, 'custom-user-notes');
+    const unrelatedFile = path.join(unrelatedDir, 'keep.txt');
+    const uRc = await installApi(
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', uToken, '--standalone', '--yes', '--json'],
+      {
+        srcDir: REPO,
+        env: unr.env,
+        log: () => {},
+        migrateHooks: {
+          beforeInstall: () => {
+            fs.mkdirSync(unrelatedDir, { recursive: true });
+            fs.writeFileSync(unrelatedFile, 'do-not-delete-me');
+            throw new Error('injected failure after concurrent external write');
+          },
+        },
+      },
+    );
+    expect(uRc).toBe(1);
+    expect(fs.readFileSync(unrelatedFile, 'utf8')).toBe('do-not-delete-me');
+    for (const r of uSeeded.records) {
+      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
+    }
+  });
+
+  // ── 12. Follow-override token consistency, empty Codex home, mutually exclusive flags & Apply command flags ──
+  test('12. follow-override preview/apply token matches, fresh Codex home works, --rollback conflict rejected, and Apply command preserves flags', () => {
+    // 12A: Followed-source override (skill set aside in follow/replaced) MUST match token between preview and apply.
+    const fol = makeCodexMachine('mig-follow-override');
+    const baseIns = install(REPO, ['--harness', 'codex', '--standalone', '--yes'], fol.env);
+    expect(baseIns.status, baseIns.out).toBe(0);
+    const allNames = standaloneSkillNames();
+    const followedSkill = allNames[0];
+    const adoptSkill = allNames[1];
+    // Simulate a followed source replacing followedSkill: set aside release copy in follow/replaced + record source.
+    const followRoot = path.join(fol.paths.gskills, 'follow');
+    const replacedDir = path.join(followRoot, 'replaced', followedSkill);
+    const followCodexDir = path.join(followRoot, 'codex', followedSkill);
+    fs.mkdirSync(path.dirname(replacedDir), { recursive: true });
+    fs.renameSync(path.join(fol.paths.skills, followedSkill), replacedDir);
+    fs.mkdirSync(followCodexDir, { recursive: true });
+    fs.writeFileSync(path.join(followCodexDir, 'SKILL.md'), '---\nname: ' + followedSkill + '\ndescription: followed override\n---\n# Override\n');
+    fs.writeFileSync(path.join(followRoot, 'records.json'), JSON.stringify({
+      schema: 1,
+      sources: {
+        'local-test': {
+          identity: 'local-test',
+          harnesses: ['codex'],
+          replace: [followedSkill],
+        },
+      },
+    }, null, 2));
+    // Also remove managed adoptSkill and seed a Codex-only symlink to adopt.
+    fs.rmSync(path.join(fol.paths.skills, adoptSkill), { recursive: true, force: true });
+    const aSeeded = seedLegacyPackSymlinks(fol.root, path.join(fol.paths.codex, 'skills'), [adoptSkill], { variant: 'identical' });
+
+    const fPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], fol.env);
+    expect(fPrev.status, fPrev.out).toBe(0);
+    const fToken = parseLastJson(fPrev.stdout).codex_migration.plan_token;
+    const fApp = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', fToken, '--standalone', '--yes', '--json'], fol.env);
+    expect(fApp.status, fApp.out).toBe(0);
+    expect(parseLastJson(fApp.stdout).codex_migration.status).toBe('applied');
+    expect(fs.existsSync(aSeeded.records[0].linkPath)).toBe(false);
+    expect(fs.existsSync(path.join(fol.paths.skills, adoptSkill, 'SKILL.md'))).toBe(true);
+    // Followed override stays set aside cleanly (not leaked into ~/.gskills/skills).
+    expect(fs.existsSync(replacedDir)).toBe(true);
+
+    // 12B: Fresh Codex home WITHOUT ~/.codex/skills directory MUST preview & apply with 0 adopted links cleanly.
+    const fresh = makeCodexMachine('mig-fresh-no-skills-dir');
+    expect(fs.existsSync(path.join(fresh.paths.codex, 'skills'))).toBe(false);
+    const frPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], fresh.env);
+    expect(frPrev.status, frPrev.out).toBe(0);
+    const frPlan = parseLastJson(frPrev.stdout).codex_migration;
+    expect(frPlan.counts.selected_adopt).toBe(0);
+    const frApp = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', frPlan.plan_token, '--standalone', '--yes', '--json'], fresh.env);
+    expect(frApp.status, frApp.out).toBe(0);
+
+    // 12C: --migrate-codex preview --rollback and apply --rollback MUST fail with GSKILLS_USAGE before touching journal.
+    const rbConflict1 = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--rollback', '--json'], fresh.env);
+    expect(rbConflict1.status).not.toBe(0);
+    expect(jsonError(rbConflict1).code).toBe('GSKILLS_USAGE');
+    const rbConflict2 = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', 'cmig_1234', '--rollback', '--json'], fresh.env);
+    expect(rbConflict2.status).not.toBe(0);
+    expect(jsonError(rbConflict2).code).toBe('GSKILLS_USAGE');
+    // Fresh install state MUST still be intact (not rolled back!).
+    expect(fs.existsSync(fresh.paths.state)).toBe(true);
+
+    // 12D: Printed Apply command MUST preserve behavior-changing flags (--no-schedule, --no-auto-update, --level).
+    const flagHome = makeCodexMachine('mig-apply-flags');
+    seedLegacyPackSymlinks(flagHome.root, path.join(flagHome.paths.codex, 'skills'), [allNames[0]], { variant: 'identical' });
+    const flagPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--no-schedule', '--no-auto-update', '--level', '0'], flagHome.env);
+    expect(flagPrev.status, flagPrev.out).toBe(0);
+    const applyLine = flagPrev.stdout.split('\n').find((l) => l.includes('Apply command:')) ?? '';
+    expect(applyLine).toContain('--no-schedule');
+    expect(applyLine).toContain('--no-auto-update');
+    expect(applyLine).toContain('--level 0');
+    expect(applyLine).toContain('--standalone');
+  });
+
+  // ── 13. Configured Hermes external_dirs + OpenClaw extraDirs sharing & move-boundary digest TOCTOU ──
+  test('13. configured Hermes external_dirs & OpenClaw extraDirs mark Codex links shared, and target digest drift at move boundary aborts', async () => {
+    const sh = makeCodexMachine('mig-configured-roots');
+    const names = standaloneSkillNames().slice(0, 3);
+    const seeded = seedLegacyPackSymlinks(sh.root, path.join(sh.paths.codex, 'skills'), names, { variant: 'identical' });
+
+    // Point Hermes config.yaml skills.external_dirs at an external dir holding link 0's target.
+    const hermesExtDir = path.join(sh.root, 'hermes-ext-skills');
+    fs.mkdirSync(hermesExtDir, { recursive: true });
+    fs.symlinkSync(seeded.records[0].targetDir, path.join(hermesExtDir, names[0]));
+    fs.mkdirSync(sh.paths.hermes, { recursive: true });
+    fs.writeFileSync(path.join(sh.paths.hermes, 'config.yaml'), 'skills:\n  external_dirs:\n    - ' + JSON.stringify(hermesExtDir) + '\n');
+
+    // Point OpenClaw openclaw.json skills.load.extraDirs at an external dir holding link 1's target.
+    const ocExtDir = path.join(sh.root, 'openclaw-ext-skills');
+    fs.mkdirSync(ocExtDir, { recursive: true });
+    fs.symlinkSync(seeded.records[1].targetDir, path.join(ocExtDir, names[1]));
+    const ocStateDir = path.join(sh.paths.home, '.openclaw');
+    fs.mkdirSync(ocStateDir, { recursive: true });
+    fs.writeFileSync(path.join(ocStateDir, 'openclaw.json'), JSON.stringify({ skills: { load: { extraDirs: [ocExtDir] } } }, null, 2));
+
+    const prev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], sh.env);
+    expect(prev.status, prev.out).toBe(0);
+    const plan = parseLastJson(prev.stdout).codex_migration;
+    const e0 = plan.entries.find((e) => e.name === names[0]);
+    const e1 = plan.entries.find((e) => e.name === names[1]);
+    const e2 = plan.entries.find((e) => e.name === names[2]);
+    expect(e0.classification).toBe('ambiguous');
+    expect(e0.reasons).toContain('shared_target_other_harness');
+    expect(e0.shared_with.some((s) => s.harness === 'hermes')).toBe(true);
+    expect(e1.classification).toBe('ambiguous');
+    expect(e1.reasons).toContain('shared_target_other_harness');
+    expect(e1.shared_with.some((s) => s.harness === 'openclaw')).toBe(true);
+    expect(e2.classification).toBe('identical');
+    expect(plan.counts.selected_adopt).toBe(1);
+
+    // Move-boundary TOCTOU: mutate target content of link 1 while link 0 is moved under --migrate-select identical.
+    const drift = makeCodexMachine('mig-target-digest-toctou');
+    const dNames = standaloneSkillNames().slice(0, 2);
+    const dSeeded = seedLegacyPackSymlinks(drift.root, path.join(drift.paths.codex, 'skills'), dNames, { variant: 'identical' });
+    const dPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--migrate-select', 'identical', '--standalone', '--json'], drift.env);
+    expect(dPrev.status, dPrev.out).toBe(0);
+    const dToken = parseLastJson(dPrev.stdout).codex_migration.plan_token;
+    const dLogs = [];
+    const dRc = await installApi(
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', dToken, '--migrate-select', 'identical', '--standalone', '--yes', '--json'],
+      {
+        srcDir: REPO,
+        env: drift.env,
+        log: (line) => dLogs.push(line),
+        migrateHooks: {
+          afterMoveSymlink: (_entry, idx) => {
+            if (idx === 0) {
+              fs.appendFileSync(path.join(dSeeded.records[1].targetDir, 'SKILL.md'), '\n<!-- mutated mid-move -->\n');
+            }
+          },
+        },
+      },
+    );
+    expect(dRc).toBe(7);
+    // Symlink 0 MUST have been atomically restored on abort!
+    expect(fs.lstatSync(dSeeded.records[0].linkPath).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(dSeeded.records[0].linkPath)).toBe(dSeeded.records[0].targetDir);
+  });
+
+  // ── 14. --resume preserves explicit --standalone & OpenClaw refreshIndex uses fallback Bun env ──
+  test('14. --resume preserves --standalone against broken GBrain, and OpenClaw refreshIndex receives resolved fallback Bun env', () => {
+    // 14A: Unfinished journal from an explicit --standalone install MUST resume standalone even if a broken GBrain is configured.
+    const resHome = makeCodexMachine('mig-resume-standalone');
+    // Seed a configured GBrain at paths.gbrainDir whose wrapper fails hard if probed.
+    const gbDir = resHome.paths.gbrainDir;
+    fs.mkdirSync(gbDir, { recursive: true });
+    fs.writeFileSync(path.join(gbDir, 'config.json'), JSON.stringify({ engine: 'pglite' }));
+    const brokenGb = path.join(resHome.shim, 'gbrain');
+    fs.writeFileSync(brokenGb, '#!/bin/sh\necho "broken gbrain runtime" >&2\nexit 1\n');
+    fs.chmodSync(brokenGb, 0o755);
+    fs.mkdirSync(resHome.paths.gskills, { recursive: true });
+    fs.writeFileSync(resHome.paths.journal, JSON.stringify({
+      schema_version: 1,
+      id: '2026-12-09T20-00-00-000Z',
+      status: 'failed',
+      failed_step: 'skills',
+      started_at: '2026-12-09T20:00:00.000Z',
+      argv: ['--harness', 'codex', '--standalone', '--yes'],
+      source: { kind: 'checkout', path: REPO },
+      selected_harnesses: ['codex'],
+      install_profile: 'standalone',
+      standalone_explicit: true,
+      steps: [],
+      touched: [],
+    }, null, 2));
+
+    const resumed = install(REPO, ['--resume', '--yes'], resHome.env);
+    expect(resumed.status, resumed.out).toBe(0);
+    const st = readJson(resHome.paths.state);
+    expect(st.install_profile).toBe('standalone');
+    expect(st.standalone_explicit).toBe(true);
+
+    // 14B: OpenClaw refreshIndex MUST invoke gbrain with the resolved working fallback Bun PATH, not the broken primary PATH.
+    const oc = makeCodexMachine('mig-openclaw-fallback-bun');
+    const badBunDir = path.join(oc.root, 'bad-bun');
+    const goodBunDir = path.join(oc.root, '.bun', 'bin');
+    fs.mkdirSync(badBunDir, { recursive: true });
+    fs.mkdirSync(goodBunDir, { recursive: true });
+    fs.writeFileSync(path.join(badBunDir, 'bun'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.3.0"; exit 0; fi\necho "dyld: bad bun" >&2\nexit 134\n');
+    fs.chmodSync(path.join(badBunDir, 'bun'), 0o755);
+    fs.writeFileSync(path.join(goodBunDir, 'bun'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.4.4"; exit 0; fi\necho "good-bun-ok"\nexit 0\n');
+    fs.chmodSync(path.join(goodBunDir, 'bun'), 0o755);
+    const ocProbeLog = path.join(oc.root, 'gbrain-openclaw-env.log');
+    const gbBin = path.join(oc.shim, 'gbrain');
+    fs.writeFileSync(gbBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "gbrain 0.60.826.0"\n  exit 0\nfi\nif [ "$1" = "setup" ] && [ "$2" = "openclaw" ]; then\n  echo "$PATH" > ' + JSON.stringify(ocProbeLog) + '\n  bun -e "1" >/dev/null 2>&1 || exit 134\n  echo "{\"ok\":true}"\n  exit 0\nfi\necho "{}"\nexit 0\n');
+    fs.chmodSync(gbBin, 0o755);
+    const ocState = path.join(oc.root, '.openclaw');
+    const ocPluginDir = path.join(ocState, 'gbrain', 'gbrain-skill-resolver');
+    fs.mkdirSync(ocPluginDir, { recursive: true });
+    fs.writeFileSync(path.join(ocPluginDir, 'index.js'), 'const HOME = ' + JSON.stringify(path.join(oc.root, '.gbrain')) + ';\n');
+    fs.mkdirSync(path.join(oc.root, '.gbrain'), { recursive: true });
+    fs.writeFileSync(path.join(oc.root, '.gbrain', 'config.json'), JSON.stringify({ engine: 'pglite' }));
+    const ocWs = path.join(ocState, 'workspace');
+    fs.mkdirSync(ocWs, { recursive: true });
+    const ocCli = path.join(oc.shim, 'openclaw');
+    fs.writeFileSync(ocCli, [
+      '#!/bin/sh',
+      'if [ "$1" = "--version" ]; then echo "openclaw 1.0.0"; exit 0; fi',
+      'if [ "$1" = "config" ] && [ "$2" = "get" ]; then echo "[]"; exit 0; fi',
+      'if [ "$1" = "config" ] && [ "$2" = "set" ]; then exit 0; fi',
+      'if [ "$1" = "agents" ]; then printf "%s\\n" ' + shellQuote(JSON.stringify([{ id: 'main', workspace: ocWs }])) + '; exit 0; fi',
+      'if [ "$1" = "skills" ]; then printf "%s\\n" ' + shellQuote('{"skills":[]}') + '; exit 0; fi',
+      'echo "{}"',
+    ].join('\n') + '\n');
+    fs.chmodSync(ocCli, 0o755);
+
+    const ocEnv = { ...oc.env, PATH: badBunDir + ':' + oc.shim + ':/usr/bin:/bin', HOME: oc.root, GBRAIN_HOME: oc.root, OPENCLAW_STATE_DIR: ocState };
+    const ocIns = install(REPO, ['--harness', 'openclaw', '--level', '0', '--yes'], ocEnv);
+    expect(ocIns.status, ocIns.out).toBe(0);
+    expect(fs.existsSync(ocProbeLog)).toBe(true);
+    expect(fs.readFileSync(ocProbeLog, 'utf8').trim().startsWith(goodBunDir + ':')).toBe(true);
+    // Rollback of the OpenClaw install MUST also invoke gbrain refreshIndex with the working fallback Bun env.
+    fs.rmSync(ocProbeLog, { force: true });
+    const ocRb = install(REPO, ['--rollback', '--force'], ocEnv);
+    expect(ocRb.status, ocRb.out).toBe(0);
+    expect(fs.existsSync(ocProbeLog)).toBe(true);
+    expect(fs.readFileSync(ocProbeLog, 'utf8').trim().startsWith(goodBunDir + ':')).toBe(true);
+  });
 });
