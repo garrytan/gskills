@@ -14,7 +14,7 @@ import { deflateSync } from "node:zlib";
 import { writeZipArchive } from "../../../lib/core/converters.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SPECS_PATH = join(HERE, "fixtures", "corpus-specs.json");
+const SPECS_PATH = join(HERE, "spec-data", "corpus-specs.json");
 
 function sha256Buf(buf) {
   return createHash("sha256").update(buf).digest("hex");
@@ -201,7 +201,7 @@ for fp in font_paths:
     except Exception:
         pass
 if font is None:
-    font = ImageFont.load_default()
+    raise RuntimeError("Pinned monospace TrueType font (DejaVuSansMono.ttf or LiberationMono-Regular.ttf) is required for deterministic OCR raster rendering")
 y = 140
 for line in payload["lines"]:
     draw.text((90, y), line, fill=0, font=font)
@@ -257,7 +257,7 @@ function buildMixedPdfManual(manual, outPath) {
     for (let p = 0; p < ch.pages; p++) {
       const pageNum = globalPage++;
       if (ocrMap.has(pageNum)) {
-        // Scanned page: ONLY an 18-char selectable text header ("Vesper-4 Rev 4.2") + full raster PNG image XObject!
+        // Scanned page: ONLY a 16-char selectable text header ("Vesper-4 Rev 4.2") + full raster PNG image XObject!
         const ocrCh = ocrMap.get(pageNum);
         const { width, height, raw } = renderOcrPageGrayscaleRaw(ocrCh.ocr_lines);
         const compressed = deflateSync(raw, { level: 6 });
@@ -268,7 +268,7 @@ function buildMixedPdfManual(manual, outPath) {
         const imgFooter = Buffer.from("\nendstream", "latin1");
         const imgId = addObj(Buffer.concat([imgHeader, compressed, imgFooter]));
 
-        // Keep raw text layer to exact 18-char header so naive skip-text OCR skips it while per-page gate flags it!
+        // Keep raw text layer to exact 16-char header so naive skip-text OCR skips it while per-page gate flags it!
         const streamStr = [
           "q",
           "612 0 0 792 0 0 cm",

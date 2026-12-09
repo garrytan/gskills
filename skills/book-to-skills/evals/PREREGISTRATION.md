@@ -56,3 +56,16 @@ Any modification to the deterministic grader, probe schema, task set, or synthet
 2. 1-call live API preflight across all 4 required endpoints must return HTTP 200 non-empty responses.
 3. A/A noise-floor check (8 identical swap pairs per cross-family judge pair) must complete prior to Wave 1 and be reported alongside results.
 4. **Half-N interim look (Task 30/60):** Check cumulative spend (`<= $125` target at half-N), verify Arm 0 ceiling (`< 75%`) and unforced activation (`>= 50%`), and inspect for systematic errors before launching Wave 2. All wins, ties, losses, flips, and safety-filter stops are reported without omission.
+
+---
+
+## Amendment 1 (2026-12-09 — Post-Run Fixture Isolation, Contract Hardening, and Power Footnote)
+
+No locked evaluation grader, task file, or paid-run dataset was altered. `precheck.mjs`, `probe.v1.schema.json`, `manifest.json`, and all 68 task JSONs (`tasks/*.json`) remain byte-identical to commit `306c32c56044d929120da45fc0fec5a99d2d56e6`.
+
+1. **Public-runner fixture boundary isolation:** Moved `corpus-specs.json` (byte-identical SHA-256 `bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20`), `probe-v1-golden.json`, and `probe-v1-invalid.json` from `evals/fixtures/` to `evals/spec-data/` so public runners that stage `evals/fixtures/` into subject sandboxes never expose plaintext OCR source specifications or contract-test goldens. (Our powered 4-arm evaluation already ran against an isolated sandbox containing only materialized books, Stage-1 chunks, verified atoms, digests, and distilled skills, and never mounted `evals/fixtures/`.)
+2. **Contract test & corpus builder updates:**
+   - `probe-contract-test.mjs` (updated SHA-256 `da50b0724d1ef2aea28aaf1e238ee23892aa832d5e6438e0bf8c98d563a36cc2`) now enforces all required `probe.v1` probe and telemetry fields (rejecting missing `task_id`/`files_read`/`title`/`must`/`expected_book_slugs` and negative `cost_usd` without unhandled exceptions), executes `precheck.mjs grade` across all 68 `positive.output`/`mutant.output` pairs, and asserts both the `spec-data/corpus-specs.json` SHA-256 and the 68-task sorted bundle SHA-256.
+   - `build-corpus.mjs` (updated SHA-256 `98eea2f051f30a40267559ad408a3b6a5d1710103d547d20acba54aed40bfd2b`) now reads `spec-data/corpus-specs.json` and fails closed if a pinned monospace TrueType font is absent.
+3. **68-task sorted bundle SHA-256 recipe:** The locked bundle hash `9226b715bf50261d754967d7ebedb8c3e1e896569f911afaf0aff168549fe784` is computed by sorting `manifest.json`'s `tasks` entries ascending by `r.file` and feeding UTF-8 `r.file + "\n"` followed by the raw bytes of each task JSON into a single SHA-256 stream.
+4. **Power footnote:** Exact two-sided McNemar power for `N = 60` paired tasks per subject is `~48–51%` for `14–16 pp` effects (at `25–35%` discordance) and reaches `80%` at `~18.3–21.8 pp`. Accordingly, `receipts/RESULTS.md` reports exact two-sided McNemar `p`-values per subject (`N = 60`) alongside pooled two-subject (`N = 120`) paired counts and blind pairwise binomial `p`-values.

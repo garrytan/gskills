@@ -5,12 +5,12 @@
   "immutable_sha256_locks": {
     "precheck.mjs": "a465594073a7fa6673533f129a490e65bb384d546a412d24aeba0f6dfd5240ba",
     "probe.v1.schema.json": "d4f1912f25d79bd19c08396701e2e907120e7844ef2b2c79739d2ff91434ceb3",
-    "probe-contract-test.mjs": "899e92a67c50cf14d4a72476095d86dbaa7e1339713d331f0d345121553404f6",
     "manifest.json": "9f532d60cf2f77cfde2ab7bd72088e8d77df67f11ae6a826fb11e9436d09d31a",
-    "build-corpus.mjs": "cb420f7f1ee6993162400ca38e4e974d7c951ee51235e282e211b0020ff56191",
-    "fixtures/corpus-specs.json": "bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20",
+    "spec-data/corpus-specs.json": "bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20",
     "tasks_sorted_bundle_sha256": "9226b715bf50261d754967d7ebedb8c3e1e896569f911afaf0aff168549fe784",
-    "tasks_sorted_bundle_recipe": "Sort manifest.tasks by r.file ascending (localeCompare); for each entry feed UTF-8 (r.file + '\\n') followed by raw bytes of skills/book-to-skills/evals/<r.file> into one SHA-256 stream."
+    "tasks_sorted_bundle_recipe": "Sort manifest.tasks by r.file ascending (localeCompare); for each entry feed UTF-8 (r.file + newline) followed by raw bytes of skills/book-to-skills/evals/<r.file> into one SHA-256 stream.",
+    "amendment1_probe-contract-test.mjs": "da50b0724d1ef2aea28aaf1e238ee23892aa832d5e6438e0bf8c98d563a36cc2",
+    "amendment1_build-corpus.mjs": "98eea2f051f30a40267559ad408a3b6a5d1710103d547d20acba54aed40bfd2b"
   },
   "corpus": {
     "total_books": 3,
@@ -68,7 +68,8 @@
       "tier2_digest_cited": 20,
       "tier3_source_verified": 20,
       "negative_control": 8,
-      "ocr_recovered_fact_tasks": 18,
+      "ocr_recovered_fact_tasks_tagged": 18,
+      "ocr_strict_exclusive_tasks": 16,
       "multi_book_tasks": 3
     }
   },
@@ -167,8 +168,11 @@
       "positive_median_score": 19.8,
       "clean_negative_false_fires": 0,
       "clean_negative_total": 5,
-      "adversarial_decoy_rank1_lexical_matches": 3,
-      "adversarial_decoy_total": 3,
+      "adversarial_decoy_rank1_matches": 3,
+      "adversarial_decoy_breakdown": {
+        "lexical_decoys": 2,
+        "prompt_injection_decoys": 1
+      },
       "adversarial_decoy_score_range": [
         4.81,
         5.89
@@ -186,6 +190,8 @@
       "ok": true,
       "cost_usd": 0.2603,
       "total_calls": 48,
+      "distinct_judge_pairs": 24,
+      "note": "24 distinct judge-pair evaluations (8 per judge across Astra, Carbon, and Opus; 48 total A/B + B/A calls). The two panel pairs (Astra+Carbon and Opus+Astra) share Astra 8 pairs.",
       "by_judge_pair": {
         "anthropic_subject_judges_astra_carbon": {
           "pairs": 16,
@@ -224,7 +230,225 @@
           "position_flips": 0,
           "position_flip_rate": 0
         }
-      }
+      },
+      "rows": [
+        {
+          "task_id": "t01-t1-cryo-subcool",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t08-t1-vesper-ztarget-ocr",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t15-t1-granite-wal-barrier",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t21-t2-cryo-purge-tradeoff",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t27-t2-vesper-antiresonance-tradeoff",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t33-t2-granite-memtable-tradeoff",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t41-t3-cryo-altitude-contradiction",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t48-t3-vesper-coldboot-contradiction",
+          "judge": "openai/gpt-6.2-astra",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t01-t1-cryo-subcool",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t08-t1-vesper-ztarget-ocr",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t15-t1-granite-wal-barrier",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t21-t2-cryo-purge-tradeoff",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t27-t2-vesper-antiresonance-tradeoff",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t33-t2-granite-memtable-tradeoff",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t41-t3-cryo-altitude-contradiction",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t48-t3-vesper-coldboot-contradiction",
+          "judge": "google/gemini-4-carbon",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t01-t1-cryo-subcool",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t08-t1-vesper-ztarget-ocr",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t15-t1-granite-wal-barrier",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t21-t2-cryo-purge-tradeoff",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t27-t2-vesper-antiresonance-tradeoff",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t33-t2-granite-memtable-tradeoff",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t41-t3-cryo-altitude-contradiction",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        },
+        {
+          "task_id": "t48-t3-vesper-coldboot-contradiction",
+          "judge": "anthropic/claude-opus-5-5",
+          "ab": "tie",
+          "ba": "tie",
+          "reconciled": "tie",
+          "flipped": false,
+          "false_win": false
+        }
+      ]
     }
   },
   "subject_trials": {
@@ -233,9 +457,68 @@
     "empty_outputs": 0,
     "safety_filter_stops": 0,
     "harness_notes": [
-      "Interim half-N audit detected 33 empty outputs caused by a multi-turn tool-budget cutoff and transient empty HTTP 200 responses; the harness was hardened with explicit final-answer synthesis turns and empty-body retries, and all 33 affected runs were re-executed cleanly (0/1,632 empty outputs in final dataset).",
-      "Arm L pre-loaded the full text of the manuals listed in task.expected_loading.book_slugs; on negative_control tasks where book_slugs is empty, Arm L loaded 0 manuals (files_loaded_t1 = 0), whereas Arm 0 always retrieved BM25 snippets from library.md + Stage-1 chunks (8/8 negative loads)."
+      "Interim half-N audit detected 33 empty outputs across Wave 1 (multi-turn tool-budget cutoff + transient empty HTTP 200 responses); the harness was hardened with an explicit final-answer synthesis turn and empty-body retry, and those 33 empty runs were re-executed cleanly (0/1,632 empty outputs in final dataset). Pre-repair vs post-repair Wave-1 scores on the same 30 positive tasks are reported under wave1_interim_repair_comparison.",
+      "Arm L pre-loaded the full text of the manuals listed in task.expected_loading.expected_book_slugs (answer-key/oracle book routing on every task by design). On negative_control tasks where expected_book_slugs is empty ([]), Arm L therefore loaded 0/24 manuals by design, and Arm L positive-task scores represent an oracle-routed upper bound for long context.",
+      "Subject workspaces in the powered 4-arm harness mounted only runtime-materialized synthetic books, Stage-1 chunks, verified atoms, digests, and installed distilled skills; evals/fixtures/ was never mounted."
     ],
+    "wave1_interim_repair_comparison": {
+      "total_repaired_empty_runs": 33,
+      "remaining_valid_from_wave1": 783,
+      "by_subject_arm": {
+        "anthropic/claude-opus-5-5": {
+          "arm0_bm25": {
+            "wave1_pre_repair_pass_at_1": "25/30 (83.3%)",
+            "wave1_pre_repair_pass_pow_3": "24/30 (80.0%)",
+            "post_repair_same_30_tasks_pass_at_1": "26/30 (86.7%)",
+            "post_repair_same_30_tasks_pass_pow_3": "26/30 (86.7%)"
+          },
+          "armL_longctx": {
+            "wave1_pre_repair_pass_at_1": "27/30 (90.0%)",
+            "wave1_pre_repair_pass_pow_3": "27/30 (90.0%)",
+            "post_repair_same_30_tasks_pass_at_1": "28/30 (93.3%)",
+            "post_repair_same_30_tasks_pass_pow_3": "28/30 (93.3%)"
+          },
+          "arm1_atoms_digest": {
+            "wave1_pre_repair_pass_at_1": "29/30 (96.7%)",
+            "wave1_pre_repair_pass_pow_3": "27/30 (90.0%)",
+            "post_repair_same_30_tasks_pass_at_1": "29/30 (96.7%)",
+            "post_repair_same_30_tasks_pass_pow_3": "28/30 (93.3%)"
+          },
+          "arm2_distilled_unforced": {
+            "wave1_pre_repair_pass_at_1": "27/30 (90.0%)",
+            "wave1_pre_repair_pass_pow_3": "25/30 (83.3%)",
+            "post_repair_same_30_tasks_pass_at_1": "29/30 (96.7%)",
+            "post_repair_same_30_tasks_pass_pow_3": "28/30 (93.3%)"
+          }
+        },
+        "google/gemini-4-neon": {
+          "arm0_bm25": {
+            "wave1_pre_repair_pass_at_1": "22/30 (73.3%)",
+            "wave1_pre_repair_pass_pow_3": "20/30 (66.7%)",
+            "post_repair_same_30_tasks_pass_at_1": "26/30 (86.7%)",
+            "post_repair_same_30_tasks_pass_pow_3": "24/30 (80.0%)"
+          },
+          "armL_longctx": {
+            "wave1_pre_repair_pass_at_1": "26/30 (86.7%)",
+            "wave1_pre_repair_pass_pow_3": "25/30 (83.3%)",
+            "post_repair_same_30_tasks_pass_at_1": "27/30 (90.0%)",
+            "post_repair_same_30_tasks_pass_pow_3": "27/30 (90.0%)"
+          },
+          "arm1_atoms_digest": {
+            "wave1_pre_repair_pass_at_1": "27/30 (90.0%)",
+            "wave1_pre_repair_pass_pow_3": "23/30 (76.7%)",
+            "post_repair_same_30_tasks_pass_at_1": "28/30 (93.3%)",
+            "post_repair_same_30_tasks_pass_pow_3": "28/30 (93.3%)"
+          },
+          "arm2_distilled_unforced": {
+            "wave1_pre_repair_pass_at_1": "21/30 (70.0%)",
+            "wave1_pre_repair_pass_pow_3": "17/30 (56.7%)",
+            "post_repair_same_30_tasks_pass_at_1": "29/30 (96.7%)",
+            "post_repair_same_30_tasks_pass_pow_3": "28/30 (93.3%)"
+          }
+        }
+      }
+    },
     "positive_60_summary": {
       "anthropic/claude-opus-5-5": {
         "arm0_bm25": {
@@ -246,7 +529,10 @@
           "precheck_pass_pow_3": 52,
           "precheck_pass_pow_3_pct": 86.7,
           "neg_files_loaded_t1": 8,
+          "neg_files_loaded_all_k3": 24,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 3,
+          "neg_precheck_pass_all_k3": 9,
           "avg_input_tokens_pos": 3666,
           "avg_output_tokens_pos": 938,
           "avg_latency_ms_pos": 8974,
@@ -260,7 +546,10 @@
           "precheck_pass_pow_3": 57,
           "precheck_pass_pow_3_pct": 95,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 5,
+          "neg_precheck_pass_all_k3": 16,
           "avg_input_tokens_pos": 100908,
           "avg_output_tokens_pos": 995,
           "avg_latency_ms_pos": 10696,
@@ -274,7 +563,10 @@
           "precheck_pass_pow_3": 56,
           "precheck_pass_pow_3_pct": 93.3,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 5,
+          "neg_precheck_pass_all_k3": 15,
           "avg_input_tokens_pos": 15621,
           "avg_output_tokens_pos": 998,
           "avg_latency_ms_pos": 9277,
@@ -288,7 +580,10 @@
           "precheck_pass_pow_3": 57,
           "precheck_pass_pow_3_pct": 95,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 7,
+          "neg_precheck_pass_all_k3": 23,
           "avg_input_tokens_pos": 15218,
           "avg_output_tokens_pos": 1068,
           "avg_latency_ms_pos": 11545,
@@ -304,7 +599,10 @@
           "precheck_pass_pow_3": 47,
           "precheck_pass_pow_3_pct": 78.3,
           "neg_files_loaded_t1": 8,
+          "neg_files_loaded_all_k3": 24,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 7,
+          "neg_precheck_pass_all_k3": 23,
           "avg_input_tokens_pos": 2295,
           "avg_output_tokens_pos": 1870,
           "avg_latency_ms_pos": 18631,
@@ -318,7 +616,10 @@
           "precheck_pass_pow_3": 54,
           "precheck_pass_pow_3_pct": 90,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 8,
+          "neg_precheck_pass_all_k3": 24,
           "avg_input_tokens_pos": 60648,
           "avg_output_tokens_pos": 1907,
           "avg_latency_ms_pos": 20212,
@@ -332,7 +633,10 @@
           "precheck_pass_pow_3": 54,
           "precheck_pass_pow_3_pct": 90,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 8,
+          "neg_precheck_pass_all_k3": 24,
           "avg_input_tokens_pos": 10962,
           "avg_output_tokens_pos": 2198,
           "avg_latency_ms_pos": 22461,
@@ -346,12 +650,185 @@
           "precheck_pass_pow_3": 56,
           "precheck_pass_pow_3_pct": 93.3,
           "neg_files_loaded_t1": 0,
+          "neg_files_loaded_all_k3": 0,
+          "neg_total_runs_k3": 24,
           "neg_precheck_pass_t1": 8,
+          "neg_precheck_pass_all_k3": 24,
           "avg_input_tokens_pos": 16937,
           "avg_output_tokens_pos": 2253,
           "avg_latency_ms_pos": 33955,
           "avg_hops_pos": 3.19
         }
+      }
+    },
+    "ocr_slice_breakdown": {
+      "ocr_all_18": {
+        "anthropic/claude-opus-5-5": {
+          "arm0_bm25": {
+            "n": 18,
+            "bineval_pass": 11,
+            "bineval_pct": 61.1,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 83.3,
+            "pass_pow_3": 15,
+            "pass_pow_3_pct": 83.3
+          },
+          "armL_longctx": {
+            "n": 18,
+            "bineval_pass": 15,
+            "bineval_pct": 83.3,
+            "pass_at_1": 18,
+            "pass_at_1_pct": 100,
+            "pass_pow_3": 18,
+            "pass_pow_3_pct": 100
+          },
+          "arm1_atoms_digest": {
+            "n": 18,
+            "bineval_pass": 13,
+            "bineval_pct": 72.2,
+            "pass_at_1": 18,
+            "pass_at_1_pct": 100,
+            "pass_pow_3": 18,
+            "pass_pow_3_pct": 100
+          },
+          "arm2_distilled_unforced": {
+            "n": 18,
+            "bineval_pass": 13,
+            "bineval_pct": 72.2,
+            "pass_at_1": 17,
+            "pass_at_1_pct": 94.4,
+            "pass_pow_3": 16,
+            "pass_pow_3_pct": 88.9
+          }
+        },
+        "google/gemini-4-neon": {
+          "arm0_bm25": {
+            "n": 18,
+            "bineval_pass": 12,
+            "bineval_pct": 66.7,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 83.3,
+            "pass_pow_3": 14,
+            "pass_pow_3_pct": 77.8
+          },
+          "armL_longctx": {
+            "n": 18,
+            "bineval_pass": 13,
+            "bineval_pct": 72.2,
+            "pass_at_1": 17,
+            "pass_at_1_pct": 94.4,
+            "pass_pow_3": 17,
+            "pass_pow_3_pct": 94.4
+          },
+          "arm1_atoms_digest": {
+            "n": 18,
+            "bineval_pass": 11,
+            "bineval_pct": 61.1,
+            "pass_at_1": 17,
+            "pass_at_1_pct": 94.4,
+            "pass_pow_3": 16,
+            "pass_pow_3_pct": 88.9
+          },
+          "arm2_distilled_unforced": {
+            "n": 18,
+            "bineval_pass": 12,
+            "bineval_pct": 66.7,
+            "pass_at_1": 17,
+            "pass_at_1_pct": 94.4,
+            "pass_pow_3": 17,
+            "pass_pow_3_pct": 94.4
+          }
+        }
+      },
+      "ocr_strict_16_excl_t27_t48": {
+        "anthropic/claude-opus-5-5": {
+          "arm0_bm25": {
+            "n": 16,
+            "bineval_pass": 9,
+            "bineval_pct": 56.3,
+            "pass_at_1": 13,
+            "pass_at_1_pct": 81.3,
+            "pass_pow_3": 13,
+            "pass_pow_3_pct": 81.3
+          },
+          "armL_longctx": {
+            "n": 16,
+            "bineval_pass": 13,
+            "bineval_pct": 81.3,
+            "pass_at_1": 16,
+            "pass_at_1_pct": 100,
+            "pass_pow_3": 16,
+            "pass_pow_3_pct": 100
+          },
+          "arm1_atoms_digest": {
+            "n": 16,
+            "bineval_pass": 12,
+            "bineval_pct": 75,
+            "pass_at_1": 16,
+            "pass_at_1_pct": 100,
+            "pass_pow_3": 16,
+            "pass_pow_3_pct": 100
+          },
+          "arm2_distilled_unforced": {
+            "n": 16,
+            "bineval_pass": 12,
+            "bineval_pct": 75,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 93.8,
+            "pass_pow_3": 14,
+            "pass_pow_3_pct": 87.5
+          }
+        },
+        "google/gemini-4-neon": {
+          "arm0_bm25": {
+            "n": 16,
+            "bineval_pass": 10,
+            "bineval_pct": 62.5,
+            "pass_at_1": 13,
+            "pass_at_1_pct": 81.3,
+            "pass_pow_3": 13,
+            "pass_pow_3_pct": 81.3
+          },
+          "armL_longctx": {
+            "n": 16,
+            "bineval_pass": 12,
+            "bineval_pct": 75,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 93.8,
+            "pass_pow_3": 15,
+            "pass_pow_3_pct": 93.8
+          },
+          "arm1_atoms_digest": {
+            "n": 16,
+            "bineval_pass": 10,
+            "bineval_pct": 62.5,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 93.8,
+            "pass_pow_3": 14,
+            "pass_pow_3_pct": 87.5
+          },
+          "arm2_distilled_unforced": {
+            "n": 16,
+            "bineval_pass": 10,
+            "bineval_pct": 62.5,
+            "pass_at_1": 15,
+            "pass_at_1_pct": 93.8,
+            "pass_pow_3": 15,
+            "pass_pow_3_pct": 93.8
+          }
+        }
+      }
+    },
+    "tier3_trace_breakdown": {
+      "anthropic/claude-opus-5-5": {
+        "tier3_all_20_traced_t1": 18,
+        "tier3_unprompted_19_traced_t1": 17,
+        "cued_task_id": "t45-t3-cryo-source-drift-ec5"
+      },
+      "google/gemini-4-neon": {
+        "tier3_all_20_traced_t1": 17,
+        "tier3_unprompted_19_traced_t1": 17,
+        "cued_task_id": "t45-t3-cryo-source-drift-ec5"
       }
     },
     "per_tier_breakdown": {
@@ -999,8 +1476,7 @@
         },
         "observed_agreement": 0.9657,
         "expected_agreement": 0.8136,
-        "cohen_kappa": 0.8162,
-        "judge_summary_kappa": 0.8162
+        "cohen_kappa": 0.8162
       },
       "google/gemini-4-neon": {
         "judges": [
@@ -1016,8 +1492,7 @@
         },
         "observed_agreement": 0.9577,
         "expected_agreement": 0.795,
-        "cohen_kappa": 0.7935,
-        "judge_summary_kappa": 0.7935
+        "cohen_kappa": 0.7935
       }
     },
     "bineval_unanimous": {
@@ -1154,6 +1629,86 @@
         }
       }
     },
+    "bineval_exact_mcnemar": {
+      "anthropic/claude-opus-5-5": {
+        "arm2_vs_arm0_bm25": {
+          "n_pairs": 60,
+          "both_pass": 42,
+          "arm2_only": 6,
+          "baseline_only": 2,
+          "both_fail": 10,
+          "exact_two_sided_p": 0.2891
+        },
+        "arm2_vs_arm1_atoms_digest": {
+          "n_pairs": 60,
+          "both_pass": 45,
+          "arm2_only": 3,
+          "baseline_only": 2,
+          "both_fail": 10,
+          "exact_two_sided_p": 1
+        },
+        "arm2_vs_armL_longctx": {
+          "n_pairs": 60,
+          "both_pass": 46,
+          "arm2_only": 2,
+          "baseline_only": 5,
+          "both_fail": 7,
+          "exact_two_sided_p": 0.4531
+        }
+      },
+      "google/gemini-4-neon": {
+        "arm2_vs_arm0_bm25": {
+          "n_pairs": 60,
+          "both_pass": 43,
+          "arm2_only": 7,
+          "baseline_only": 1,
+          "both_fail": 9,
+          "exact_two_sided_p": 0.0703
+        },
+        "arm2_vs_arm1_atoms_digest": {
+          "n_pairs": 60,
+          "both_pass": 42,
+          "arm2_only": 8,
+          "baseline_only": 2,
+          "both_fail": 8,
+          "exact_two_sided_p": 0.1094
+        },
+        "arm2_vs_armL_longctx": {
+          "n_pairs": 60,
+          "both_pass": 46,
+          "arm2_only": 4,
+          "baseline_only": 3,
+          "both_fail": 7,
+          "exact_two_sided_p": 1
+        }
+      },
+      "pooled_two_subjects_n120": {
+        "arm2_vs_arm0_bm25": {
+          "n_pairs": 120,
+          "both_pass": 85,
+          "arm2_only": 13,
+          "baseline_only": 3,
+          "both_fail": 19,
+          "exact_two_sided_p": 0.0213
+        },
+        "arm2_vs_arm1_atoms_digest": {
+          "n_pairs": 120,
+          "both_pass": 87,
+          "arm2_only": 11,
+          "baseline_only": 4,
+          "both_fail": 18,
+          "exact_two_sided_p": 0.1185
+        },
+        "arm2_vs_armL_longctx": {
+          "n_pairs": 120,
+          "both_pass": 92,
+          "arm2_only": 6,
+          "baseline_only": 8,
+          "both_fail": 14,
+          "exact_two_sided_p": 0.7905
+        }
+      }
+    },
     "pairwise_swap_ab_ba": {
       "anthropic/claude-opus-5-5": {
         "arm2_vs_arm0": {
@@ -1262,6 +1817,68 @@
         }
       }
     },
+    "pairwise_exact_binomial_sign_tests": {
+      "anthropic/claude-opus-5-5": {
+        "arm2_vs_arm1": {
+          "arm2_wins": 24,
+          "baseline_wins": 10,
+          "ties_or_split": 26,
+          "exact_two_sided_p": 0.0243
+        },
+        "arm2_vs_arm0": {
+          "arm2_wins": 18,
+          "baseline_wins": 25,
+          "ties_or_split": 17,
+          "exact_two_sided_p": 0.3604
+        },
+        "arm2_vs_armL": {
+          "arm2_wins": 15,
+          "baseline_wins": 31,
+          "ties_or_split": 14,
+          "exact_two_sided_p": 0.0259
+        }
+      },
+      "google/gemini-4-neon": {
+        "arm2_vs_arm1": {
+          "arm2_wins": 25,
+          "baseline_wins": 7,
+          "ties_or_split": 28,
+          "exact_two_sided_p": 0.0021
+        },
+        "arm2_vs_arm0": {
+          "arm2_wins": 18,
+          "baseline_wins": 15,
+          "ties_or_split": 27,
+          "exact_two_sided_p": 0.7283
+        },
+        "arm2_vs_armL": {
+          "arm2_wins": 17,
+          "baseline_wins": 15,
+          "ties_or_split": 28,
+          "exact_two_sided_p": 0.8601
+        }
+      },
+      "pooled_two_subjects_n120": {
+        "arm2_vs_arm1": {
+          "arm2_wins": 49,
+          "baseline_wins": 17,
+          "ties_or_split": 54,
+          "exact_two_sided_p": 0.0001
+        },
+        "arm2_vs_arm0": {
+          "arm2_wins": 36,
+          "baseline_wins": 40,
+          "ties_or_split": 44,
+          "exact_two_sided_p": 0.731
+        },
+        "arm2_vs_armL": {
+          "arm2_wins": 32,
+          "baseline_wins": 46,
+          "ties_or_split": 42,
+          "exact_two_sided_p": 0.1405
+        }
+      }
+    },
     "opus_arm2_vs_arm0_by_tier": {
       "tier1_atom_only": {
         "A": 2,
@@ -1285,12 +1902,21 @@
   },
   "amortized_break_even_opus": {
     "distill_cost_per_book_usd": 0.7619,
+    "pricing_assumptions": {
+      "model": "anthropic/claude-opus-5-5",
+      "fresh_input_usd_per_1m": 4,
+      "cache_write_usd_per_1m": 5,
+      "cache_read_usd_per_1m": 0.2,
+      "cache_read_multiplier": 0.05,
+      "assumed_output_usd_per_query": 0.02,
+      "note": "Assumes identical ~$0.02/query output (~1K output tokens at $20/1M) across both arms. In our batched live wave, measured Arm L Opus per-tier average cost varied from $0.267 (Tier 1, fresh cache writes) to $0.049 (Tier 3, warm prompt-cache hits inside the 5-minute TTL) because sequential queries in the same book group reused Anthropic prompt cache."
+    },
     "measured_tokens_opus": {
-      "single_book_armL_input": 91743,
-      "single_book_arm2_tier1_input": 11930,
-      "single_book_arm2_all_tiers_avg_input": 15218,
-      "multibook_3books_armL_input": 275049,
-      "multibook_3books_arm2_input": 27755
+      "single_book_57_tasks_armL_input": 91743,
+      "single_book_20_tier1_arm2_input": 11930,
+      "single_book_57_tasks_arm2_mixed_input": 14558,
+      "multibook_3_tasks_armL_input": 275049,
+      "multibook_3_tasks_arm2_input": 27755
     },
     "opus_single_book_curves": [
       {
@@ -1298,21 +1924,21 @@
         "armL_cold_sessions_usd": 0.387,
         "armL_single_warm_cache_usd": 0.479,
         "arm2_tier1_routine_usd": 0.83,
-        "arm2_all_tiers_mixed_usd": 0.843
+        "arm2_single_book_57_mixed_usd": 0.84
       },
       {
         "queries": 5,
         "armL_cold_sessions_usd": 1.935,
         "armL_single_warm_cache_usd": 0.632,
         "arm2_tier1_routine_usd": 1.101,
-        "arm2_all_tiers_mixed_usd": 1.166
+        "arm2_single_book_57_mixed_usd": 1.153
       },
       {
         "queries": 20,
         "armL_cold_sessions_usd": 7.739,
         "armL_single_warm_cache_usd": 1.207,
         "arm2_tier1_routine_usd": 2.116,
-        "arm2_all_tiers_mixed_usd": 2.379
+        "arm2_single_book_57_mixed_usd": 2.327
       }
     ],
     "opus_three_book_shelf_curves": [
