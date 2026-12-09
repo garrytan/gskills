@@ -46,6 +46,9 @@ export function run(ctx) {
       out.push(finding(id, file, 0, name + " uses GBrain and must declare brain_mode: required or optional"));
     }
     if (modes[name]?.remote_mcp !== undefined) {
+      if (declared !== "required") {
+        out.push(finding(id, file, 0, name + " declares remote_mcp, which is only valid on brain_mode: required skills"));
+      }
       const rm = modes[name].remote_mcp;
       if (!rm || typeof rm !== "object" || Array.isArray(rm)) {
         out.push(finding(id, file, 0, name + " remote_mcp must be an object"));

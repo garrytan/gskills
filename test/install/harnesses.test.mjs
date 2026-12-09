@@ -140,7 +140,7 @@ describe('harness capability registry', () => {
       follow: false,
       gbrainSetup: false,
       pluginHost: null,
-      collisionScan: false,
+      collisionScan: true,
       testedRange: null,
     });
     expect(getHarness('openclaw')).toMatchObject({
