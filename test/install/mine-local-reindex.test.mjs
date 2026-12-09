@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
+import { takeLock } from '../../lib/install/main.mjs';
 import { reindexStandaloneCatalogs, tryNonBlockingLock } from '../../lib/install/resolver.mjs';
 import { gskills, install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
@@ -132,6 +133,18 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     const replacementBody = String(process.pid) + '\nother-owner-token\n';
     fs.writeFileSync(lockFile, replacementBody);
     release();
+    expect(fs.existsSync(lockFile)).toBe(true);
+    expect(fs.readFileSync(lockFile, 'utf8')).toBe(replacementBody);
+    fs.rmSync(lockFile, { force: true });
+
+    // takeLock shares the exact same .reap mutex + (dev, ino, body) ownership protocol as tryNonBlockingLock
+    fs.writeFileSync(lockFile, '999999999\nstale-takeLock\n');
+    const releaseMain = takeLock(paths, env);
+    expect(fs.readFileSync(lockFile, 'utf8').trim()).toBe(String(process.pid));
+    expect(tryNonBlockingLock(paths)).toBeNull();
+    fs.rmSync(lockFile, { force: true });
+    fs.writeFileSync(lockFile, replacementBody);
+    releaseMain();
     expect(fs.existsSync(lockFile)).toBe(true);
     expect(fs.readFileSync(lockFile, 'utf8')).toBe(replacementBody);
     fs.rmSync(lockFile, { force: true });

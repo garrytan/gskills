@@ -195,4 +195,24 @@ test('fresh standalone uninstall removes empty skeleton settings/hooks files cre
   expect(unUser.status, unUser.out).toBe(0);
   expect(fs.existsSync(userSettings)).toBe(true);
   expect(readJson(userSettings).theme).toBe('dark');
+
+  // Changing XDG_CONFIG_HOME before Muse uninstall cleans only the recorded install path and never touches the new profile
+  const rootDrift = testDir('un-muse-xdg-drift');
+  const origXdg = path.join(rootDrift, 'xdg-orig');
+  const otherXdg = path.join(rootDrift, 'xdg-other');
+  const envDrift = { ...makeShimEnv(rootDrift), XDG_CONFIG_HOME: origXdg };
+  const srcDrift = makeSource(rootDrift, 'skills-v1');
+  fs.writeFileSync(path.join(srcDrift, 'brain-modes.json'), JSON.stringify({ skills: bm }, null, 2) + '\n');
+  const origMuseSettings = path.join(origXdg, 'muse', 'settings.json');
+  const otherMuseSettings = path.join(otherXdg, 'muse', 'settings.json');
+  const insDrift = install(srcDrift, ['--yes', '--harness', 'muse'], envDrift);
+  expect(insDrift.status, insDrift.out).toBe(0);
+  fs.mkdirSync(path.dirname(origMuseSettings), { recursive: true });
+  fs.writeFileSync(origMuseSettings, '{}\n');
+  fs.mkdirSync(path.dirname(otherMuseSettings), { recursive: true });
+  fs.writeFileSync(otherMuseSettings, '{}\n');
+  const unDrift = gskills(['uninstall', '--yes'], { ...envDrift, XDG_CONFIG_HOME: otherXdg });
+  expect(unDrift.status, unDrift.out).toBe(0);
+  expect(fs.existsSync(origMuseSettings)).toBe(false);
+  expect(fs.existsSync(otherMuseSettings)).toBe(true);
 });

@@ -951,8 +951,9 @@ describe('Grok Build plugin-host lifecycle', () => {
     const reg = readJson(paths.grokPluginRegistry);
     const allPlugins = Object.values(reg.repos ?? {}).flatMap((r) => Object.keys(r.plugins ?? {}));
     expect(allPlugins).not.toContain('gsk');
-    // P4: fresh HOME uninstall prunes dangling enabled = ["gsk"] from ~/.grok/config.toml (removing empty config)
-    expect(fs.existsSync(paths.grokConfig)).toBe(false);
+    // P4: uninstall prunes dangling enabled = ["gsk"] from pre-existing ~/.grok/config.toml without deleting the user's pre-existing file
+    expect(fs.existsSync(paths.grokConfig)).toBe(true);
+    expect(fs.readFileSync(paths.grokConfig, 'utf8')).not.toContain('gsk');
   });
 
   test('pruneGrokPluginConfig removes only gsk while preserving other plugins, sections, and comments', () => {
@@ -986,5 +987,49 @@ describe('Grok Build plugin-host lifecycle', () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.pluginsEnabled).toEqual(['other-plugin']);
     expect(parsed.pluginsDisabled).toEqual([]);
+
+    // Multiline """ string containing apostrophe and fake [plugins]/enabled = ["gsk"] is preserved verbatim + CRLF preserved
+    fs.writeFileSync(
+      paths.grokConfig,
+      [
+        '[notes]',
+        'example = """',
+        "don't touch this example",
+        '[plugins]',
+        'enabled = ["gsk"]',
+        '"""',
+        '',
+        '[plugins]',
+        'enabled = ["gsk"]',
+        '',
+      ].join('\r\n'),
+    );
+    const multiRes = pruneGrokPluginConfig(paths, 'gsk');
+    expect(multiRes).toEqual({ changed: true, removed: false });
+    const afterMulti = fs.readFileSync(paths.grokConfig, 'utf8');
+    expect(afterMulti).toContain('\r\n');
+    expect(afterMulti).toContain(["don't touch this example", '[plugins]', 'enabled = ["gsk"]', '"""'].join('\r\n'));
+    const parsedMulti = parseGrokConfig(afterMulti);
+    expect(parsedMulti.ok).toBe(true);
+    expect(parsedMulti.pluginsEnabled).toEqual([]);
+
+    // Pre-existing user config containing only [plugins] enabled = ["gsk"] with removeIfEmpty: false is preserved empty instead of deleted
+    fs.writeFileSync(paths.grokConfig, '[plugins]\nenabled = ["gsk"]\n');
+    const keepEmptyRes = pruneGrokPluginConfig(paths, 'gsk', { removeIfEmpty: false });
+    expect(keepEmptyRes).toEqual({ changed: true, removed: false });
+    expect(fs.existsSync(paths.grokConfig)).toBe(true);
+    expect(fs.readFileSync(paths.grokConfig, 'utf8')).toBe('');
+
+    // Fresh HOME Grok install -> uninstall removes the gskills-created empty ~/.grok/config.toml completely
+    const freshRoot = testDir('grok-fresh-prune');
+    const freshSrc = makeStandaloneSource(freshRoot, 'skills-v1');
+    const freshBin = makeGrokShim(freshRoot);
+    const freshEnv = grokEnv(freshRoot, freshBin);
+    const freshPaths = gskillsPaths(freshEnv);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(false);
+    expect(install(freshSrc, ['--harness', 'grok', '--yes'], freshEnv).status).toBe(0);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(true);
+    expect(gskills(['uninstall', '--yes'], freshEnv).status).toBe(0);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(false);
   });
 });

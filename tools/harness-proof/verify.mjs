@@ -492,23 +492,42 @@ export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, spe
 
   const automateScript = path.resolve(repoRoot, 'skills', 'automate-workflow', 'scripts', 'automate.mjs');
   const args = [automateScript, 'validate-skill', path.resolve(resolvedSkillDir), '--spec', path.resolve(resolvedSpec), '--json'];
-  const absWorkRoot = path.resolve(rootAnchor);
-  const absTmpRoot = path.resolve(os.tmpdir());
+  const canonicalOrResolve = (p) => {
+    try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+  };
+  const untrustedRoots = [...new Set([
+    path.resolve(rootAnchor),
+    canonicalOrResolve(rootAnchor),
+    path.resolve(os.tmpdir()),
+    canonicalOrResolve(os.tmpdir()),
+  ])];
   const resolveTrustedNode = () => {
     if (!process.versions?.bun) return process.execPath;
     const isInside = (cand, dir) => {
       const rel = path.relative(dir, cand);
       return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
     };
-    const pathDirs = (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(path.delimiter);
-    for (const dir of pathDirs) {
+    const isUntrusted = (cand) => untrustedRoots.some((root) => isInside(cand, root));
+    const searchDirs = [
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      ...(process.env.PATH || '').split(path.delimiter),
+    ];
+    const seenDirs = new Set();
+    for (const dir of searchDirs) {
       if (!dir || !path.isAbsolute(dir)) continue;
       const absDir = path.resolve(dir);
-      if (isInside(absDir, absWorkRoot) || isInside(absDir, absTmpRoot)) continue;
+      if (seenDirs.has(absDir)) continue;
+      seenDirs.add(absDir);
+      const realDir = canonicalOrResolve(absDir);
+      if (isUntrusted(absDir) || isUntrusted(realDir)) continue;
       const cand = path.join(absDir, 'node');
       try {
         fs.accessSync(cand, fs.constants.X_OK);
-        if (fs.statSync(cand).isFile()) return cand;
+        const realCand = fs.realpathSync(cand);
+        if (isUntrusted(realCand)) continue;
+        if (fs.statSync(realCand).isFile()) return realCand;
       } catch {}
     }
     return process.execPath;

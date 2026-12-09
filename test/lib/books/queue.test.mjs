@@ -1284,6 +1284,29 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
       fs.rmSync(sp.atomsDir, { force: true });
     }
 
+    // 3b. Symlinked digests/ pointing to bookRoot itself is refused and leaves the source book intact
+    const origBookBytes = fs.readFileSync(srcFile, 'utf8');
+    fs.symlinkSync(booksRoot, sp.digestsDir);
+    try {
+      expect(() =>
+        markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: goodReceipt, env }),
+      ).toThrow(/dedicated subdirectories/);
+      expect(fs.readFileSync(srcFile, 'utf8')).toBe(origBookBytes);
+    } finally {
+      fs.rmSync(sp.digestsDir, { force: true });
+    }
+
+    // 3c. Atom carrying source_offset without normalized_sha256 is rejected before filing
+    const { normalized_sha256: _omitNorm, ...atomWithoutNorm } = baseReceipt.atoms[0];
+    const unpinnedOffsetReceipt = {
+      ...baseReceipt,
+      normalized_sha256: goodNormSha,
+      atoms: [{ ...atomWithoutNorm, source_offset: [0, 10] }],
+    };
+    expect(() =>
+      markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: unpinnedOffsetReceipt, env }),
+    ).toThrow(/missing required 64-hex normalized_sha256/);
+
     // 4. With valid containment and matching normalized_sha256, filing succeeds and records normalized_sha256
     const okRes = markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: goodReceipt, env });
     expect(okRes.entry.normalized_sha256).toBe(goodNormSha);

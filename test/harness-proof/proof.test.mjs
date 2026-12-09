@@ -1324,7 +1324,16 @@ describe('Pass-4 regression fixes', () => {
     const dir = mkTmp('hp-redact-trunc-');
     const outDir = path.join(dir, 'out');
     fs.mkdirSync(path.join(outDir, 'traces'), { recursive: true });
-    fs.writeFileSync(path.join(outDir, 'receipt.json'), JSON.stringify({ schema_version: 1, rows: [] }), 'utf8');
+    fs.writeFileSync(path.join(outDir, 'receipt.json'), JSON.stringify({
+      schema_version: 1,
+      date: '2026-12-06',
+      commit: '0000000',
+      tier: 'live',
+      scenario: 'qr-code',
+      host: 'test',
+      spend: { actual_usd: 0, estimated_usd: 0, unknown_usd: 0 },
+      rows: [],
+    }), 'utf8');
     fs.writeFileSync(path.join(outDir, 'traces', 'stale-old-run.log'), 'old paid trial trace', 'utf8');
 
     const opaqueSecret = 'OPAQUE_CANARY_9876543210_SECRET_TOKEN_XYZ';
@@ -1941,8 +1950,11 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     fs.writeFileSync(specFile, JSON.stringify(spec, null, 2));
     const scaf = await scaffoldSkill(specFile, { out: poisonWork });
     expect(scaf.ok).toBe(true);
+    // Also test a PATH directory outside poisonWork containing a symlink pointing to poisonWork/node
+    const symlinkBinDir = mkTmp('hp-sym-bin-');
+    fs.symlinkSync(poisonNode, path.join(symlinkBinDir, 'node'));
     const prevPath = process.env.PATH;
-    process.env.PATH = poisonWork + path.delimiter + (prevPath || '');
+    process.env.PATH = poisonWork + path.delimiter + symlinkBinDir + path.delimiter + (prevPath || '');
     let vRes;
     try {
       vRes = verifyAutomateWorkflow(poisonWork, REPO_ROOT, { skillDir: scaf.skill_dir, specPath: specFile });
@@ -1952,7 +1964,7 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     expect(vRes.ok, vRes.reason || '').toBe(true);
     expect(vRes.verdict).toBe('validated');
 
-    // 2. writeProofOutputs refuses clearing an existing unrelated traces/ dir when receipt.json marker is absent
+    // 2. writeProofOutputs refuses overwriting unrelated traces/, receipt.json, matrix.md, generic v1 JSON, or non-proof HTML
     const unrelatedOut = mkTmp('hp-unrelated-out-');
     const userTrace = path.join(unrelatedOut, 'traces', 'keep-me.txt');
     fs.mkdirSync(path.dirname(userTrace), { recursive: true });
@@ -1971,6 +1983,30 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
       writeProofOutputs(unrelatedOut, sampleReceipt, { rawTraces: [] }),
     ).toThrow(/receipt\.json marker/);
     expect(fs.readFileSync(userTrace, 'utf8')).toBe('important user file\n');
+
+    // Generic { schema_version: 1, rows: [] } without harness-proof fields is also refused
+    fs.writeFileSync(path.join(unrelatedOut, 'receipt.json'), JSON.stringify({ schema_version: 1, rows: [] }));
+    expect(() =>
+      writeProofOutputs(unrelatedOut, sampleReceipt, { rawTraces: [] }),
+    ).toThrow(/receipt\.json marker/);
+    expect(fs.readFileSync(userTrace, 'utf8')).toBe('important user file\n');
+
+    // Unrelated matrix.md without traces/ is also refused
+    const matrixOnlyOut = mkTmp('hp-matrix-only-');
+    fs.writeFileSync(path.join(matrixOnlyOut, 'matrix.md'), '# My notes\n');
+    expect(() =>
+      writeProofOutputs(matrixOnlyOut, sampleReceipt, { rawTraces: [] }),
+    ).toThrow(/receipt\.json marker/);
+    expect(fs.readFileSync(path.join(matrixOnlyOut, 'matrix.md'), 'utf8')).toBe('# My notes\n');
+
+    // Unrelated HTML file is refused
+    const freshOut = mkTmp('hp-fresh-html-');
+    const unrelatedHtml = path.join(freshOut, 'other.html');
+    fs.writeFileSync(unrelatedHtml, '<html><title>User Page</title></html>');
+    expect(() =>
+      writeProofOutputs(path.join(freshOut, 'out'), sampleReceipt, { htmlPath: unrelatedHtml, rawTraces: [] }),
+    ).toThrow(/non-harness-proof HTML/);
+    expect(fs.readFileSync(unrelatedHtml, 'utf8')).toContain('User Page');
 
     // Once a valid harness-proof receipt.json marker exists, writeProofOutputs cleanly replaces traces/
     fs.writeFileSync(path.join(unrelatedOut, 'receipt.json'), JSON.stringify(sampleReceipt, null, 2));

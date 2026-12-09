@@ -675,6 +675,33 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(pinnedSync.status, pinnedSync.out).toBe(0);
     expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
     expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
+    // 2b. After re-opting into channel tracking, a set change (gskills add) MUST NOT clear track_channel_explicit!
+    const reOptIn = gskillsJson(['sync', 'config', '--channel', 'stable'], env);
+    expect(reOptIn.status, reOptIn.out).toBe(0);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(true);
+    const setAdd = run(bun(), [path.join(REPO, 'lib', 'install', 'cli.mjs'), 'add', 'default', '--yes'], env);
+    expect(setAdd.status, setAdd.out).toBe(0);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(true);
+
+    // 2c. Crash recovery from an unpinned sync retried with --expect-commit must still record the pin on the receipt!
+    const recUnpinned = readJson(paths.receipt);
+    recUnpinned.source.commit_pinned = false;
+    delete recUnpinned.source.expect_commit;
+    fs.writeFileSync(paths.receipt, JSON.stringify(recUnpinned, null, 2) + '\n');
+    const crashSyncId = 'sync-crash-unpinned-1';
+    const crashDir = path.join(syncPaths(paths, env).workDir, crashSyncId);
+    fs.mkdirSync(crashDir, { recursive: true });
+    fs.writeFileSync(path.join(crashDir, 'stage1-result.json'), JSON.stringify({ journal_id: 'j-crash-1', conflicts: [], kept: [] }) + '\n');
+    updateSyncState(paths, env, (s) => {
+      s.in_progress_sync_id = crashSyncId;
+      s.in_progress_commit = v2.commit;
+      return s;
+    });
+    const pinnedRetry = gskillsJson(['sync', '--expect-commit', v2.commit], env);
+    expect(pinnedRetry.status, pinnedRetry.out).toBe(0);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
+    expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
+
     const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
     const schedAfterPin = gskillsJson(['sync', '--scheduled'], env);
     expect(schedAfterPin.status, schedAfterPin.out).toBe(0);
