@@ -21,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadRows } from './lib/rows.ts';
+import { engineLabel } from './lib/gate.ts';
 import { pairedDiff, pct } from './lib/stats.ts';
 
 const HERE = import.meta.dir;
@@ -58,7 +59,7 @@ function check(dir: string, label: string): void {
 
 function header(dir: string): string {
   const r = readJson(join(dir, 'results.json')).receipt;
-  return 'GBrain ' + r.gbrain_version + ', gskills commit ' + String(r.prereg.head).slice(0, 7) + (r.counted ? ', counted' : ', not counted');
+  return engineLabel(r) + ', gskills commit ' + String(r.prereg.head).slice(0, 7) + (r.counted ? ', counted' : ', not counted');
 }
 
 function table(dir: string, title: string): void {

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * gskills resolver bench: runs GBrain's `gbrain skills resolve` over labelled
- * rows in each harness setup and judges the result against bench/PREREG.md.
+ * gskills resolver bench: runs GBrain's `gbrain skills resolve` or the local
+ * bundled `@gskills/core` resolver (`--engine core`) over labelled rows in
+ * each harness setup and judges the result against bench/PREREG.md.
  * Usage: see bench/README.md.
  */
 import { createHash } from 'node:crypto';
@@ -12,23 +13,90 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assignHalves, loadRows, parseRows, type Row } from './lib/rows.ts';
 import { ALL_SETUPS, materialize, OPENCLAW_TURN, parseSetup, setupName, type CatalogSpec, type Materialized, type SetupId } from './lib/topology.ts';
-import { cliEngine, libEngine, type Engine } from './lib/engine.ts';
+import { cliEngine, computeCoreEngineSha256, coreColdEngine, coreEngine, CORE_ENGINE_DIRS, formatEngineDiagnostic, libEngine, scrubDiagnostic, type Engine, type EngineKind, type TurnOutput } from './lib/engine.ts';
 import { perSkill, scoreRow, summarize, type RowResult } from './lib/score.ts';
 import { BARS, judge, leftOutLine, regression, type LeftOut } from './lib/bars.ts';
 import { estimateListing } from './lib/listing.ts';
 import { buildSessions, replay } from './lib/replay.ts';
 import { pct, type PairedDiff } from './lib/stats.ts';
-import { isGateExcluded, staleRun } from './lib/gate.ts';
+import { engineLabel, isGateExcluded, staleRun } from './lib/gate.ts';
 
 const HERE = import.meta.dir;
 const REPO = resolve(HERE, '..');
 
+export const BENCH_CORE_EXAMPLE =
+  'bun bench/run.ts --engine core --counted --gbrain-skills <gbrain-skills-dir> --gskills skills --gstack-claude <claude-skills> --gstack-codex <codex-skills> $(printf -- "--rows %s " bench/rows/*.jsonl bench/routing/w*/*.jsonl) --sets all --previous <prev-dir> --parity 40 --replay --out <fresh-out-dir>';
+
+export interface EngineSelection {
+  engineKind: EngineKind;
+  gbrainCmd: string[] | null;
+  gbrainSrc?: string;
+}
+
+/** Validate --engine / --gbrain / --gbrain-src combinations before doing any work. */
+export function resolveEngineSelection(o: { engine?: string; gbrain?: string; 'gbrain-src'?: string }): EngineSelection {
+  const raw = o.engine;
+  if (raw !== undefined && raw !== 'gbrain' && raw !== 'core') {
+    throw new Error(`BENCH_USAGE_ERROR: invalid --engine "${raw}" (valid values: gbrain, core). Example: ${BENCH_CORE_EXAMPLE} (see bench/README.md)`);
+  }
+  const engineKind: EngineKind = (raw as EngineKind | undefined) ?? 'gbrain';
+  if (engineKind === 'core') {
+    if (o['gbrain-src'] !== undefined || o.gbrain !== undefined) {
+      throw new Error(`BENCH_USAGE_ERROR: --engine core cannot be combined with --gbrain or --gbrain-src. Use --engine core alone (e.g. ${BENCH_CORE_EXAMPLE}), or --engine gbrain --gbrain <command> [--gbrain-src <dir>] (see bench/README.md)`);
+    }
+    return { engineKind: 'core', gbrainCmd: null };
+  }
+  const cmd = (o.gbrain ?? 'gbrain').split(' ').filter(Boolean);
+  if (!cmd.length) {
+    throw new Error('BENCH_USAGE_ERROR: --gbrain must name a non-empty command (see bench/README.md)');
+  }
+  return { engineKind: 'gbrain', gbrainCmd: cmd, gbrainSrc: o['gbrain-src'] };
+}
+
 /** A counted run compares itself with the run before it (PREREG.md, amendment 1); only the first counted run may skip that, and it must say so. */
-export function countedRunGuard(o: { counted: boolean; previous?: string; first: boolean; half?: string }): void {
+export function countedRunGuard(o: { counted: boolean; previous?: string; first: boolean; half?: string; engineKind?: EngineKind; setups?: string; parity?: number }): void {
   if (o.half !== undefined && o.half !== 'dev') throw new Error(`--half takes only dev: held-out rows are scored by counted runs alone`);
   if (o.counted && o.half) throw new Error('a counted run scores every row; --half dev is for choosing between wordings on development rows');
   if (o.first && o.previous) throw new Error('--first and --previous contradict each other: a first run has no previous run');
   if (o.counted && !o.previous && !o.first) throw new Error('a counted run needs --previous <the previous counted run\'s output folder> for the paired regression check; pass --first only for the first counted run');
+  if (o.counted && o.engineKind === 'core' && o.setups !== undefined) {
+    throw new Error('BENCH_USAGE_ERROR: a counted --engine core run must not set --setups; remove --setups so all four standard setups are measured (see bench/README.md)');
+  }
+  if (o.counted && o.engineKind === 'core' && (o.parity === undefined || !Number.isInteger(o.parity) || o.parity < 40)) {
+    throw new Error('BENCH_USAGE_ERROR: a counted --engine core run needs --parity of at least 40 (see bench/README.md)');
+  }
+}
+
+export interface GbrainSkillsCheckout {
+  path: string;
+  commit: string | null;
+  clean: boolean;
+  reason?: string;
+}
+
+/** Verify whether --gbrain-skills sits inside a clean git checkout with a recorded commit SHA. */
+export function checkGbrainSkillsCheckout(dir: string): GbrainSkillsCheckout {
+  const abs = resolve(dir);
+  if (!existsSync(abs)) return { path: abs, commit: null, clean: false, reason: 'folder does not exist' };
+  const git = (cwd: string, args: string[]) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+  const topRes = git(abs, ['rev-parse', '--show-toplevel']);
+  const headRes = git(abs, ['rev-parse', 'HEAD']);
+  const top = topRes.stdout.trim();
+  const commit = headRes.stdout.trim();
+  if (topRes.status !== 0 || headRes.status !== 0 || !top || !/^[0-9a-f]{40}$/.test(commit)) {
+    return { path: abs, commit: null, clean: false, reason: 'not inside a git checkout with a recorded commit' };
+  }
+  const rel = relative(realpathSync(top), realpathSync(abs)) || '.';
+  const diff = git(top, ['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', rel]);
+  const extra = git(top, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
+  if (diff.status !== 0 || extra.status !== 0) {
+    return { path: abs, commit, clean: false, reason: 'unable to inspect git cleanliness' };
+  }
+  const dirty = [...diff.stdout.split('\0'), ...extra.stdout.split('\0')].filter(Boolean);
+  if (dirty.length) {
+    return { path: abs, commit, clean: false, reason: `has uncommitted changes (${dirty.slice(0, 3).join(', ')})` };
+  }
+  return { path: abs, commit, clean: true };
 }
 
 /** Setups whose rows file the previous run's folder lacks; a counted run refuses to start without them, since its gate is the paired comparison. */
@@ -146,8 +214,9 @@ export function previousLabels(prevDir: string, repo = REPO): Map<string, string
  * bench (bars, scoring, project skills, rows) matched the commit. A counted run
  * refuses to start unless bench/ is committed and unchanged, and unless skills/,
  * sets.json and the coverage file match the commit it records (Amendment 14).
+ * For --engine core, packages/core/ and lib/core/ must also have zero dirty files.
  */
-export function preregReceipt(counted: boolean, repo = REPO) {
+export function preregReceipt(counted: boolean, repo = REPO, opts?: { engineKind?: EngineKind }) {
   const text = readFileSync(join(repo, 'bench', 'PREREG.md'));
   const sha256 = createHash('sha256').update(text).digest('hex');
   const git = (args: string[]) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
@@ -159,6 +228,21 @@ export function preregReceipt(counted: boolean, repo = REPO) {
   if (counted && !clean) throw new Error('a counted run needs bench/ (PREREG.md, the bars, the rows) committed and unchanged; commit it first');
   const stale = counted ? staleRun(head, 'this run', repo) : [];
   if (stale.length) throw new Error('a counted run needs skills/, sets.json and coverage/gbrain-skills.json committed and unchanged; commit them first (' + stale.join('; ') + ')');
+  if (counted && opts?.engineKind === 'core') {
+    const coreDiff = git(['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', 'packages/core', 'lib/core']);
+    const coreUntracked = git(['ls-files', '--others', '--exclude-standard', '-z', '--', 'packages/core', 'lib/core']);
+    const engineExtra = git(['ls-files', '--others', '-z', '--', ...CORE_ENGINE_DIRS]);
+    if (coreDiff.status !== 0 || coreUntracked.status !== 0 || engineExtra.status !== 0) {
+      throw new Error('a counted --engine core run could not verify git cleanliness of packages/core/ and lib/core/');
+    }
+    const dirtyCore = [...new Set([...coreDiff.stdout.split('\0'), ...coreUntracked.stdout.split('\0'), ...engineExtra.stdout.split('\0')].filter(Boolean))];
+    if (dirtyCore.length) {
+      throw new Error('a counted --engine core run needs packages/core/ and lib/core/ committed and unchanged; commit them first (' + dirtyCore.slice(0, 5).join(', ') + (dirtyCore.length > 5 ? ' and ' + (dirtyCore.length - 5) + ' more' : '') + ')');
+    }
+    if (!computeCoreEngineSha256(repo)) {
+      throw new Error('a counted --engine core run requires packages/core/src/resolver/ and lib/core/resolver.js in this repository');
+    }
+  }
   return { sha256, committed_in: commit, head, bench_clean: clean };
 }
 
@@ -181,10 +265,52 @@ export function measuredSpec(spec: CatalogSpec, setups: SetupId[], head: string,
   return { ...spec, gskills: committedFolders(head, spec.gskills, into, repo), ...(crowded ? { distractors: committedFolders(head, [spec.distractors!], into, repo)[0] } : {}) };
 }
 
-/** A parity mismatch fails the setup's verdict and wave gate and is the reason the run does not count, whether or not it has a previous run. */
-export function parityFailure(setup: string, parity: { mismatches: string[] } | undefined, verdict: { pass: boolean; reasons: string[] }, waveGate: { pass: boolean; reasons: string[] } | null): string | null {
-  if (!parity?.mismatches.length) return null;
-  const why = `in-process results differ from the CLI on ${setup}'s rows ${parity.mismatches.join(', ')}, so this run does not count (PREREG.md, amendment 15)`;
+export interface ParityRowComparison {
+  ok: boolean;
+  errored: boolean;
+  reasons: string[];
+}
+
+/**
+ * Canonical warm-vs-cold parity check on one row: requires zero errors on both
+ * sides (even when the expected block is empty), identical block bytes,
+ * identical ordered suggestions[].id and suggestions[].catalog, and identical
+ * canonical scoreRow() outcomes (kind, hit, rank, suggested, block_reason).
+ */
+export function compareParityRow(m: Materialized, row: Row, warm: TurnOutput, cold: TurnOutput): ParityRowComparison {
+  const reasons: string[] = [];
+  let errored = false;
+  if (warm.error) { errored = true; reasons.push(`warm error ${warm.error.code}`); }
+  if (cold.error) { errored = true; reasons.push(`cold error ${cold.error.code}`); }
+  if (warm.block !== cold.block) reasons.push('block differs');
+  const warmIds = warm.suggestions.map(s => s.id);
+  const coldIds = cold.suggestions.map(s => s.id);
+  if (JSON.stringify(warmIds) !== JSON.stringify(coldIds)) reasons.push('suggestion ids differ');
+  const warmCats = warm.suggestions.map(s => s.catalog);
+  const coldCats = cold.suggestions.map(s => s.catalog);
+  if (JSON.stringify(warmCats) !== JSON.stringify(coldCats)) reasons.push('suggestion catalogs differ');
+  const srWarm = scoreRow(m, row, warm);
+  const srCold = scoreRow(m, row, cold);
+  if (
+    srWarm.kind !== srCold.kind
+    || srWarm.hit !== srCold.hit
+    || srWarm.rank !== srCold.rank
+    || JSON.stringify(srWarm.suggested) !== JSON.stringify(srCold.suggested)
+    || srWarm.block_reason !== srCold.block_reason
+  ) {
+    reasons.push('canonical scoreRow differs');
+  }
+  return { ok: reasons.length === 0, errored, reasons };
+}
+
+/** A parity mismatch or parity error fails the setup's verdict and wave gate and is the reason the run does not count, whether or not it has a previous run. */
+export function parityFailure(setup: string, parity: { mismatches: string[]; errors?: number } | undefined, verdict: { pass: boolean; reasons: string[] }, waveGate: { pass: boolean; reasons: string[] } | null): string | null {
+  const hasMismatch = Boolean(parity?.mismatches?.length);
+  const errorCount = typeof parity?.errors === 'number' ? parity.errors : 0;
+  if (!hasMismatch && errorCount <= 0) return null;
+  const why = hasMismatch
+    ? `in-process results differ from the CLI on ${setup}'s rows ${parity!.mismatches.join(', ')}, so this run does not count (PREREG.md, amendment 15)${errorCount > 0 ? ` (${errorCount} parity error(s))` : ''}`
+    : `parity check hit ${errorCount} error(s) on ${setup}, so this run does not count (PREREG.md, amendment 15)`;
   verdict.pass = false;
   verdict.reasons.push(why);
   if (waveGate) { waveGate.pass = false; waveGate.reasons.push(why); }
@@ -194,7 +320,8 @@ export function parityFailure(setup: string, parity: { mismatches: string[] } | 
 async function main() {
   const { values } = parseArgs({
     options: {
-      gbrain: { type: 'string', default: 'gbrain' },
+      engine: { type: 'string' },
+      gbrain: { type: 'string' },
       'gbrain-src': { type: 'string' },
       'gbrain-skills': { type: 'string' },
       keep: { type: 'string', default: join(REPO, 'coverage', 'gbrain-skills.json') },
@@ -222,18 +349,49 @@ async function main() {
       keepTmp: { type: 'boolean', default: false },
     },
   });
-  const need = (k: string, v: unknown) => { if (!v || (Array.isArray(v) && !v.length)) throw new Error(`--${k} is required`); };
+  const selection = resolveEngineSelection({ engine: values.engine, gbrain: values.gbrain, 'gbrain-src': values['gbrain-src'] });
+  const need = (k: string, v: unknown) => {
+    if (!v || (Array.isArray(v) && !v.length)) {
+      throw new Error(`BENCH_USAGE_ERROR: --${k} is required (see bench/README.md)`);
+    }
+  };
   need('gbrain-skills', values['gbrain-skills']); need('rows', values.rows); need('out', values.out);
-  countedRunGuard({ counted: !!values.counted, previous: values.previous, first: !!values.first, half: values.half });
-  const prereg = preregReceipt(!!values.counted);
-  const cmd = values.gbrain!.split(' ').filter(Boolean);
-  const engine: Engine = values['gbrain-src'] ? await libEngine(cmd, resolve(values['gbrain-src'])) : cliEngine(cmd);
-  const parityEngine = values['gbrain-src'] && Number(values.parity) > 0 ? cliEngine(cmd) : null;
-  const cliVersion = values['gbrain-src'] ? cliEngine(cmd).version() : engine.version();
-  if (values['gbrain-src']) {
-    if (!cliVersion.includes(engine.version())) throw new Error(`--gbrain reports "${cliVersion}" but --gbrain-src is ${engine.version()}; point both at the same GBrain release`);
-    if (values.counted && !parityEngine) throw new Error('a counted in-process run needs --parity of at least 1 (PREREG.md: the in-process resolver is checked against the CLI)');
+  const parityCount = Number(values.parity);
+  if (!Number.isInteger(parityCount) || parityCount < 0) {
+    throw new Error(`BENCH_USAGE_ERROR: --parity must be a non-negative integer (got "${values.parity}"; see bench/README.md)`);
   }
+  countedRunGuard({
+    counted: !!values.counted,
+    previous: values.previous,
+    first: !!values.first,
+    half: values.half,
+    engineKind: selection.engineKind,
+    setups: values.setups,
+    parity: parityCount,
+  });
+  const gbrainSkillsInfo = selection.engineKind === 'core' ? checkGbrainSkillsCheckout(values['gbrain-skills']!) : null;
+  if (values.counted && selection.engineKind === 'core' && (!gbrainSkillsInfo?.commit || !gbrainSkillsInfo.clean)) {
+    throw new Error(`a counted --engine core run needs --gbrain-skills to point to a clean pinned git checkout (${gbrainSkillsInfo?.reason ?? 'unknown'})`);
+  }
+  const prereg = preregReceipt(!!values.counted, REPO, { engineKind: selection.engineKind });
+
+  let engine: Engine;
+  let parityEngine: Engine | null = null;
+  let cliVersion: string | null = null;
+  if (selection.engineKind === 'core') {
+    engine = await coreEngine(REPO);
+    parityEngine = parityCount > 0 ? await coreColdEngine(REPO) : null;
+  } else {
+    const cmd = selection.gbrainCmd!;
+    engine = selection.gbrainSrc ? await libEngine(cmd, resolve(selection.gbrainSrc)) : cliEngine(cmd);
+    parityEngine = selection.gbrainSrc && parityCount > 0 ? cliEngine(cmd) : null;
+    cliVersion = selection.gbrainSrc ? cliEngine(cmd).version() : engine.version();
+    if (selection.gbrainSrc) {
+      if (!cliVersion.includes(engine.version())) throw new Error(`--gbrain reports "${cliVersion}" but --gbrain-src is ${engine.version()}; point both at the same GBrain release`);
+      if (values.counted && !parityEngine) throw new Error('a counted in-process run needs --parity of at least 1 (PREREG.md: the in-process resolver is checked against the CLI)');
+    }
+  }
+
   const rows: Row[] = assignHalves(loadRows(values.rows!)).filter(r => !values.half || r.half === values.half);
   const outsideRows = rowsOutsideRepo(values.rows!);
   const rowsSha = createHash('sha256').update(rows.map(r => JSON.stringify(r)).join('\n')).digest('hex');
@@ -270,7 +428,7 @@ async function main() {
     const missing = missingPreviousRows(prevDir, setups);
     if (missing.length) throw new Error(`--previous ${prevDir} has no rows file for ${missing.join(', ')}; a counted run needs the previous run's rows for every setup it measures`);
   }
-  for (const f of readdirSync(out)) if (f === 'results.json' || f === 'summary.md' || /^rows-.*-with-sets\.jsonl$/.test(f)) rmSync(join(out, f), { force: true });
+  for (const f of readdirSync(out)) if (f === 'results.json' || f === 'summary.md' || /^rows-.*\.jsonl$/.test(f)) rmSync(join(out, f), { force: true });
   const work = mkdtempSync(join(tmpdir(), 'gskills-bench-'));
   const committed = values.counted ? mkdtempSync(join(tmpdir(), 'gskills-bench-')) : null;
   const measured: CatalogSpec = committed ? measuredSpec(spec, setups, prereg.head!, committed) : spec;
@@ -282,63 +440,115 @@ async function main() {
       const name = setupName(setup);
       const m: Materialized = materialize(join(root, name), setup, spec);
       const turn = { harness: setup.harness, top_k: BARS.topK, top_gate: BARS.topGate, ...(setup.harness === 'openclaw' ? OPENCLAW_TURN : {}) };
-      for (const c of m.catalogs) engine.build(m.gbrainHome, c.build);
-      const catalogs = m.catalogs.map(c => c.name);
-      const results: RowResult[] = [];
-      let catalogHash = '';
-      for (const row of rows) {
-        const o = await engine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
-        if (o.error) throw new Error(`${name} row ${row.id}: resolver error ${o.error.code}`);
-        catalogHash = o.catalog_hash;
-        results.push(scoreRow(m, row, o));
-      }
-      let parity: { checked: number; mismatches: string[] } | undefined;
-      if (parityEngine) {
-        const sample = rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / Number(values.parity))) === 0).slice(0, Number(values.parity));
-        const mismatches: string[] = [];
-        for (const row of sample) {
-          const a = await engine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
-          const b = await parityEngine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
-          if (a.block !== b.block || JSON.stringify(a.suggestions.map(s => s.id)) !== JSON.stringify(b.suggestions.map(s => s.id))) mismatches.push(row.id);
-        }
-        parity = { checked: sample.length, mismatches };
-      }
-      const held = results.filter(r => r.half === 'heldout' && r.kind !== 'absent');
-      const taskShare = held.length ? held.filter(r => r.source === 'task-list').length / held.length : 0;
-      const heldout = summarize(results, 'heldout');
-      const verdict = judge(heldout, taskShare);
-      const skills = perSkill(results, m.present.gskills);
-      let reg: ReturnType<typeof regression> | { pass: false; error: string } | undefined;
-      if (prevDir) {
-        try {
-          const prev = readFileSync(join(prevDir, `rows-${name}.jsonl`), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as RowResult);
-          if (prev.some(p => !p.accepted)) {
-            prevLabels ??= previousLabels(prevDir);
-            for (const p of prev) if (!p.accepted) p.accepted = prevLabels.get(p.id);
+      try {
+        for (const c of m.catalogs) await engine.build(m.gbrainHome, c.build);
+        const catalogs = m.catalogs.map(c => c.name);
+        const results: RowResult[] = [];
+        let catalogHash = '';
+        for (const row of rows) {
+          const o = await engine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
+          if (o.error) {
+            throw new Error(formatEngineDiagnostic({
+              code: o.error.code,
+              op: 'resolve',
+              engine: engine.kind,
+              engineVersion: engine.engineVersion(),
+              setup: name,
+              rowId: row.id,
+              detail: o.error.message ?? `resolver error ${o.error.code}`,
+            }));
           }
-          reg = regression(results, prev);
-        } catch (e) { reg = { pass: false, error: String(e) }; }
+          catalogHash = o.catalog_hash;
+          results.push(scoreRow(m, row, o));
+        }
+        let parity: { checked: number; mismatches: string[]; errors: number } | undefined;
+        if (parityEngine) {
+          const sample = rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / parityCount)) === 0).slice(0, parityCount);
+          const mismatches: string[] = [];
+          let errors = 0;
+          for (const row of sample) {
+            try {
+              const a = await engine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
+              const b = await parityEngine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
+              const cmp = compareParityRow(m, row, a, b);
+              if (cmp.errored) errors++;
+              if (!cmp.ok) {
+                mismatches.push(row.id);
+                console.error(formatEngineDiagnostic({
+                  code: cmp.errored ? 'BENCH_PARITY_ERROR' : 'BENCH_PARITY_MISMATCH',
+                  op: 'parity',
+                  engine: engine.kind,
+                  engineVersion: engine.engineVersion(),
+                  setup: name,
+                  rowId: row.id,
+                  detail: cmp.reasons.join('; '),
+                }));
+              }
+            } catch (err) {
+              errors++;
+              mismatches.push(row.id);
+              console.error(formatEngineDiagnostic({
+                code: 'BENCH_PARITY_ERROR',
+                op: 'parity',
+                engine: engine.kind,
+                engineVersion: engine.engineVersion(),
+                setup: name,
+                rowId: row.id,
+                detail: err instanceof Error ? err.message : String(err),
+              }));
+            }
+          }
+          parity = { checked: sample.length, mismatches, errors };
+          if (values.counted && selection.engineKind === 'core' && sample.length < 40) {
+            notCounted ??= `${name} checked only ${sample.length} parity rows (need at least 40)`;
+          }
+        }
+        const held = results.filter(r => r.half === 'heldout' && r.kind !== 'absent');
+        const taskShare = held.length ? held.filter(r => r.source === 'task-list').length / held.length : 0;
+        const heldout = summarize(results, 'heldout');
+        const verdict = judge(heldout, taskShare);
+        const skills = perSkill(results, m.present.gskills);
+        let reg: ReturnType<typeof regression> | { pass: false; error: string } | undefined;
+        if (prevDir) {
+          try {
+            const prev = readFileSync(join(prevDir, `rows-${name}.jsonl`), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as RowResult);
+            if (prev.some(p => !p.accepted)) {
+              prevLabels ??= previousLabels(prevDir);
+              for (const p of prev) if (!p.accepted) p.accepted = prevLabels.get(p.id);
+            }
+            reg = regression(results, prev);
+          } catch (e) { reg = { pass: false, error: String(e) }; }
+        }
+        const waveGate = !reg ? null : { pass: reg.pass, reasons: 'error' in reg ? [`regression check could not run: ${reg.error}`] : reg.reasons };
+        const parityWhy = parityFailure(name, parity, verdict, waveGate);
+        if (parityWhy && values.counted) notCounted ??= parityWhy;
+        let replays;
+        if (values.replay) {
+          await engine.close();
+          const sessions = buildSessions(rows.filter(r => r.expected_skill === null || results.find(x => x.id === r.id)?.kind === 'skill'), Number(values['replay-sessions']), 30);
+          replays = [];
+          for (const b of values['replay-budgets']!.split(',').map(Number)) {
+            try {
+              replays.push(await replay(engine, m, sessions, b, turn, name));
+            } finally {
+              await engine.close();
+            }
+          }
+        }
+        writeFileSync(join(out, `rows-${name}${suffix}.jsonl`), results.map(r => JSON.stringify(r)).join('\n') + '\n');
+        report.push({
+          setup: name, catalogs, catalog_hash: catalogHash,
+          present: Object.fromEntries(Object.entries(m.present).map(([k, v]) => [k, v.length])),
+          duplicates: m.duplicates,
+          heldout, dev: summarize(results, 'dev'), task_list_share: taskShare, verdict, wave_gate: waveGate,
+          per_skill: { measured: skills.length, failing: skills.filter(s => !s.pass), all: skills },
+          regression: reg, replay: replays, parity,
+          native_listing: setup.harness === 'claude-code' ? estimateListing(m.nativeListing) : null,
+        });
+        console.error(`${name}${suffix}: right skill ${heldout.skill.k}/${heldout.skill.n}, no-skill blocks ${heldout.noSkill.k}/${heldout.noSkill.n} -> release bars ${verdict.pass ? 'PASS' : 'FAIL'}${waveGate ? `, wave gate ${waveGate.pass ? 'PASS' : 'FAIL'}` : ''}${reg && !('error' in reg) ? ` (${leftOutLine(reg.left_out)})` : ''}`);
+      } finally {
+        await engine.close();
       }
-      const waveGate = !reg ? null : { pass: reg.pass, reasons: 'error' in reg ? [`regression check could not run: ${reg.error}`] : reg.reasons };
-      const parityWhy = parityFailure(name, parity, verdict, waveGate);
-      if (parityWhy && values.counted) notCounted ??= parityWhy;
-      let replays;
-      if (values.replay) {
-        const sessions = buildSessions(rows.filter(r => r.expected_skill === null || results.find(x => x.id === r.id)?.kind === 'skill'), Number(values['replay-sessions']), 30);
-        replays = [];
-        for (const b of values['replay-budgets']!.split(',').map(Number)) replays.push(await replay(engine, m, sessions, b, turn, name));
-      }
-      writeFileSync(join(out, `rows-${name}${suffix}.jsonl`), results.map(r => JSON.stringify(r)).join('\n') + '\n');
-      report.push({
-        setup: name, catalogs, catalog_hash: catalogHash,
-        present: Object.fromEntries(Object.entries(m.present).map(([k, v]) => [k, v.length])),
-        duplicates: m.duplicates,
-        heldout, dev: summarize(results, 'dev'), task_list_share: taskShare, verdict, wave_gate: waveGate,
-        per_skill: { measured: skills.length, failing: skills.filter(s => !s.pass), all: skills },
-        regression: reg, replay: replays, parity,
-        native_listing: setup.harness === 'claude-code' ? estimateListing(m.nativeListing) : null,
-      });
-      console.error(`${name}${suffix}: right skill ${heldout.skill.k}/${heldout.skill.n}, no-skill blocks ${heldout.noSkill.k}/${heldout.noSkill.n} -> release bars ${verdict.pass ? 'PASS' : 'FAIL'}${waveGate ? `, wave gate ${waveGate.pass ? 'PASS' : 'FAIL'}` : ''}${reg && !('error' in reg) ? ` (${leftOutLine(reg.left_out)})` : ''}`);
     }
     return report;
   };
@@ -351,15 +561,32 @@ async function main() {
       try {
         withSets = await measure({ ...measured, gskillsExclude: excludedSkills(sets, extraSets) }, undefined, setsWork, '-with-sets');
       } catch (e) {
-        withSetsError = e instanceof Error ? e.message : String(e);
+        withSetsError = scrubDiagnostic(e instanceof Error ? e.message : String(e));
         console.error(`with-sets table not measured: ${withSetsError}`);
+        if (values.counted) {
+          notCounted ??= `with-sets table failed (${withSetsError}); fix the named cause and retry into a fresh --out directory`;
+          console.error('Partial output is uncounted; fix the named cause and retry into a fresh --out directory.');
+        }
       }
     }
   } finally {
+    await engine.close();
+    if (parityEngine) await parityEngine.close();
     if (!values.keepTmp) for (const d of [work, setsWork, committed]) if (d) rmSync(d, { recursive: true, force: true });
   }
   const receipt = {
-    label: values.label, gbrain_version: engine.version(), gbrain_cli_version: cliVersion, engine: engine.kind, counted: !!values.counted && !notCounted, not_counted_reason: notCounted, first: !!values.first, prereg,
+    label: values.label,
+    engine_kind: engine.engineKind,
+    engine_version: engine.engineVersion(),
+    engine_sha256: engine.engineSha256(),
+    gbrain_version: engine.engineKind === 'core' ? null : engine.version(),
+    gbrain_cli_version: engine.engineKind === 'core' ? null : cliVersion,
+    engine: engine.kind,
+    ...(gbrainSkillsInfo ? { gbrain_skills: gbrainSkillsInfo } : {}),
+    counted: !!values.counted && !notCounted,
+    not_counted_reason: notCounted,
+    first: !!values.first,
+    prereg,
     rows: { count: rows.length, sha256: rowsSha, files: values.rows!.map(f => ({ path: f, sha256: fileHash(f) })) },
     keep: { path: values.keep, sha256: fileHash(values.keep!), names: spec.gbrainKeep.length },
     gskills: spec.gskills, previous: prevDir ?? null, setups_left_out: leftOut,
@@ -369,13 +596,13 @@ async function main() {
   };
   writeFileSync(join(out, 'results.json'), JSON.stringify({ receipt, setups: report, with_sets: extraSets && (withSets || withSetsError) ? { sets: extraSets, gates: 'nothing', ...(withSetsError ? { error: withSetsError } : { setups: withSets }) } : null }, null, 2) + '\n');
   writeFileSync(join(out, 'summary.md'), renderSummary(receipt, report, withSets ?? undefined) + (withSetsError ? `\n## With optional sets: ${extraSets!.join(', ')} (not measured)\n\n${withSetsError}\n` : ''));
-  process.exitCode = exitCode(report, leftOut.length > 0, !!notCounted);
+  process.exitCode = values.counted && withSetsError ? 1 : exitCode(report, leftOut.length > 0, !!notCounted);
 }
 
 export function renderSummary(receipt: Record<string, unknown>, report: Record<string, unknown>[], withSets?: Record<string, unknown>[]): string {
   const oc = (receipt.settings as { openclaw?: { top_k: number; min_match_strength: string; top_gate: number } } | undefined)?.openclaw;
   const crowded = report.find(r => (r.present as Record<string, number>).distractor > 0);
-  const lines = [`# Resolver bench: ${receipt.label}`, '', `GBrain ${receipt.gbrain_version}, top_k ${BARS.topK}, top_gate ${BARS.topGate}, engine ${receipt.engine}.`
+  const lines = [`# Resolver bench: ${receipt.label}`, '', `${engineLabel(receipt)}, top_k ${BARS.topK}, top_gate ${BARS.topGate}, engine ${receipt.engine}.`
     + (oc ? ` The openclaw setups send top_k ${oc.top_k} and min_match_strength ${oc.min_match_strength}, with top_gate ${oc.top_gate}.` : '')
     + (crowded ? ` ${crowded.setup} also has ${(crowded.present as Record<string, number>).distractor} distractor skills in its catalog.` : ''), '',
     '| Setup | Skills present (GBrain, gskills) | Rows left out (skill absent) | Right skill in block (held-out) | 95% CI | Block on no-skill rows | 95% CI | Paired change vs previous run (wave gate) | Release bars |', '|---|---|---|---|---|---|---|---|---|'];
@@ -409,4 +636,14 @@ export function renderSummary(receipt: Record<string, unknown>, report: Record<s
   return lines.join('\n') + '\n';
 }
 
-if (import.meta.main) main().catch(e => { console.error(`bench: ${e instanceof Error ? e.message : e}`); process.exit(1); });
+if (import.meta.main) {
+  main().catch(e => {
+    const raw = e instanceof Error ? e.message : String(e);
+    const scrubbed = scrubDiagnostic(raw);
+    console.error(`bench: ${scrubbed}`);
+    if (!scrubbed.startsWith('BENCH_USAGE_ERROR:')) {
+      console.error('Partial output is uncounted; fix the named cause and retry into a fresh --out directory.');
+    }
+    process.exit(1);
+  });
+}

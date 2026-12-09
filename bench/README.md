@@ -37,8 +37,55 @@ bun bench/run.ts \
   --parity 40 --out bench-out
 ```
 
+### Native `@gskills/core` engine (`--engine core`)
+
+Pass `--engine core` to measure the local bundled `lib/core/resolver.js` directly via `openCatalog(...).resolve(...)` with cold subprocess parity (`bench/lib/core-cold-worker.mjs`). Valid `--engine` values are `gbrain` (default) and `core`; `--engine core` cannot be combined with `--gbrain` or `--gbrain-src`.
+
+Counted bridge run (`--first`, writing both default and all-sets tables into one `--out` directory):
+
+```bash
+bun bench/run.ts --engine core --counted \
+  --gbrain-skills ../gbrain/skills --gskills skills \
+  --gstack-claude ~/.claude/skills --gstack-codex ~/.codex/skills \
+  $(printf -- '--rows %s ' bench/rows/*.jsonl bench/routing/w*/*.jsonl) \
+  --sets all --first --parity 40 --replay \
+  --out bench/results/<bridge-label>
+```
+
+Counted wave run into a fresh output directory (abort unless `bench/run.ts` exits `0` or `3`, then run `bench/gate.ts` once on that directory):
+
+```bash
+out=bench/results/<wave-label>
+bun bench/run.ts --engine core --counted \
+  --gbrain-skills ../gbrain/skills --gskills skills \
+  --gstack-claude ~/.claude/skills --gstack-codex ~/.codex/skills \
+  $(printf -- '--rows %s ' bench/rows/*.jsonl bench/routing/w*/*.jsonl) \
+  --previous bench/results/<prev-label> \
+  --sets all --parity 40 --replay --out "$out"
+rc=$?
+if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then exit "$rc"; fi
+bun bench/gate.ts "$out"
+```
+
+Non-counted GBrain guard run (including OpenClaw setups):
+
+```bash
+bun bench/run.ts --engine gbrain --gbrain "bun ../gbrain/src/cli.ts" \
+  --gbrain-skills ../gbrain/skills --gskills skills \
+  --gstack-claude ~/.claude/skills --gstack-codex ~/.codex/skills \
+  $(printf -- '--rows %s ' bench/rows/*.jsonl bench/routing/w*/*.jsonl) \
+  --half dev --sets all --out /tmp/gbrain-guard
+bun bench/run.ts --engine gbrain --gbrain "bun ../gbrain/src/cli.ts" \
+  --gbrain-skills ../gbrain/skills --gskills skills \
+  $(printf -- '--rows %s ' bench/rows/*.jsonl bench/routing/w*/*.jsonl) \
+  --half dev --setups openclaw,openclaw+crowded --out /tmp/gbrain-guard-openclaw
+```
+
+For read-only single-catalog prompt inspection outside the bench, use `gskills skills resolve --text "<prompt>" --dir ./skills --explain-target <skill-id> --json`.
+
 | Option | What it does |
 |---|---|
+| `--engine <gbrain\|core>` | resolver engine to measure (default `gbrain`). `core` uses the local bundled `lib/core/resolver.js` and records `engine_kind: "core"`, `engine_version`, `engine_sha256` (over `packages/core/src/` and `lib/core/`), and `gbrain_version: null`; cannot be combined with `--gbrain` or `--gbrain-src` |
 | `--gskills <dir>` | a folder of gskills skills (`<name>/SKILL.md`); repeatable |
 | `--sets-file <file>` | which skills are in the default set and which in optional sets (default: `sets.json` at the repository root); gskills skills in optional sets are left out of the gated catalog. A skill the file doesn't list counts as default, and with no file every skill is default |
 | `--sets <names\|all>` | also measure every setup with the default set plus these optional sets (comma-separated, or `all`), in a second table. It gates nothing except the launch gate's all-sets verdict and the change gate's all-sets rows ([amendment 13](PREREG.md#amendment-13-2026-11-24)): it gets no paired regression check of its own, and its release-bar verdict counts only for the launch gate. An unknown set name stops the run and lists the known sets |
@@ -67,6 +114,12 @@ The run writes `results.json` (every number, the GBrain version, each row file a
 
 ```bash
 bun bench/gate.ts bench-out
+```
+
+For `--engine core` runs, `bench/gate.ts` verifies `engine_version`, `engine_sha256` (recomputed directly against `packages/core/src/` and `lib/core/` in the working tree being gated), `gbrain_version: null`, and 40/40 cold-vs-warm parity with zero errors on every setup. `bench/gate.json` also supports an optional validated `archived_epochs[]` list for preserving closed historical epochs without adding active carry. For a preregistered cross-engine bridge check against an immutable baseline pair, pass `--bridge-base <default-dir> --bridge-all-sets <all-sets-dir>`:
+
+```bash
+bun bench/gate.ts bench-out --bridge-base bench/results/books-pr2-4 --bridge-all-sets bench/results/books-pr2-4-all-sets
 ```
 
 ## Setups
