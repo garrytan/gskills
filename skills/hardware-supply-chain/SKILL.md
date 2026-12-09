@@ -24,7 +24,7 @@ credentials:
     optional: true
     via: direct
     env_fallback: EXA_API_KEY
-  - provider: digikey
+  - provider: digikey-client-id
     kind: oauth2
     scopes:
       - products:read
@@ -32,9 +32,20 @@ credentials:
     offline_capable: true
     optional: true
     via: direct
-    env_fallback:
-      - DIGIKEY_CLIENT_ID
-      - DIGIKEY_CLIENT_SECRET
+    any_of_group: digikey
+    any_of_min: 2
+    env_fallback: DIGIKEY_CLIENT_ID
+  - provider: digikey-client-secret
+    kind: oauth2
+    scopes:
+      - products:read
+    mutating: false
+    offline_capable: true
+    optional: true
+    via: direct
+    any_of_group: digikey
+    any_of_min: 2
+    env_fallback: DIGIKEY_CLIENT_SECRET
   - provider: mouser
     kind: api_key
     scopes:

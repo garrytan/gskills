@@ -20,7 +20,7 @@ For installer harnesses, clone once (`git clone https://github.com/garrytan/gski
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse` *(add `--set <name>` to stay under Muse's 32 KB `skills_catalog` cap)* | **Level 0:** native local `gsk` plugin *(see [Muse Code](#muse-code))* |
 | **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | **Level 0** additive `skills.load.extraDirs` by default (never overwrites host skills; levels 1–3 via GBrain's OpenClaw resolver — see [OpenClaw](#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | **Admin UI → Skills → Skill packs** (or `POST /v1/admin/skill-packs`): register `https://github.com/garrytan/gskills`, then **Browse skills…** → import into scopes | Governed org, team, channel, or project skill store — public repo, no deploy token needed *(see [QM](#qm) for helper-script limits)* |
-| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (89 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
+| **Any other agent** *(Cursor, Windsurf, Cline, Goose, Pi, custom / local LLM)* | Clone to `~/gskills` and point your agent's skills path at `~/gskills/skills` (or symlink standalone `~/gskills/skills/<name>`), or paste the 1-line prompt below | Standard `SKILL.md` skills directly (104 standalone without GBrain), or zero-DB local per-turn routing via [`@gskills/core`](packages/core/README.md) *(see [Any other agent](#any-other-agent))* |
 
 ## Install
 
@@ -260,7 +260,7 @@ If you used Internal or Personal mode, or published the app, tell GBrain so `gbr
 
 ## How gskills fits with GBrain and gstack
 
-- **[GBrain](https://github.com/garrytan/gbrain)** is the agent's memory and its skill resolver. GBrain 0.60.781.0 ships 76 skills of its own. 50 of them, for running the brain, stay in GBrain; the other 26 are moving into gskills. gskills has 134 skills for the rest of a personal agent's work (when GBrain already provides a skill with the same name, the installer keeps GBrain's copy), and can link to GBrain 0.60.781.0 or newer.
+- **[GBrain](https://github.com/garrytan/gbrain)** is the agent's memory and its skill resolver. GBrain 0.60.781.0 ships 76 skills of its own. 50 of them, for running the brain, stay in GBrain; the other 26 are moving into gskills. gskills has 149 skills for the rest of a personal agent's work (when GBrain already provides a skill with the same name, the installer keeps GBrain's copy), and can link to GBrain 0.60.781.0 or newer.
 - **[gstack](https://github.com/garrytan/gstack)** is a set of skills for building software with an agent, also by Garry Tan: planning, code review, QA and shipping. gskills is for everything else. They install side by side, and GBrain's resolver chooses from both. On Claude Code that costs gskills accuracy and shows a skill on more requests that need none; on Codex it costs less (below).
 
 ## What the routing bench measured

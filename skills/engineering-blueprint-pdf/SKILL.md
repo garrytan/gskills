@@ -78,7 +78,7 @@ composes:
 
 Owns the **mechanical-to-board-level blueprint pipeline**: B-Rep 2D vector export, section cutaways, electrical/PCB fab sheets, single-source spec linting, ELI10 reader layer, and visual review.
 
-- **9.0+ Iteration Bar:** Push every release packet toward `>= 9.0 / 10` — iterate automatically on all fixable CAD, schematic, tolerance, and drafting defects until visual review hits `>= 9.0` or only bench-measurement gates remain.
+- **Bounded Visual Review Bar:** Cap visual review iterations at **at most 2 review rounds** — stop as soon as visual review returns `SHIP` (or after 2 rounds / no-progress plateau, reporting remaining defects or bench-measurement gates). Ask the user once before the first paid `visual-design-eval` call.
 
 ## Board-Level Blueprint Extension (Sheets 4 & 5)
 Hardware packets with custom or integrated electronics MUST extend down to board level:
@@ -89,7 +89,7 @@ Hardware packets with custom or integrated electronics MUST extend down to board
 2. **Board-Level PCB, EMC & Dynamic Flex Sheet (`printed-circuits-coombs` + `emc-engineering-ott`):**
    - Enforce Ott mandatory physical invariants (#1–5) and verify evidence-selected heuristics (#6–9) rather than mandating blindly.
    - **Mirror-symmetric Stack-Up Table** (layers, copper weight, dielectric, `Tg >= 170C`, bow/twist `<= 0.75%`, adjacent solid reference planes), **Controlled-Impedance Table** (`90 ohm diff` USB 3.0, `100 ohm diff` MIPI/SLVS-EC/DP, `50 ohm SE`, TDR coupon), and **IPC-2152 Thermal & Fab Notes** (high-current widths, thermal via pitch/VIPPO, `ENIG`, `IPC-6012 Class 2`).
-   - **Dynamic Flex (FPC) Rolling-Loop Drawing:** list every layer (Cu, PI, coverlay, adhesive) summing to exact total thickness; never claim a cross-hatched GND plane on a 1-layer flex; assert dynamic `R_bend >= 100x` thickness for screening (`10x` static-only), perpendicular routing, ZIF stiffeners, and supplier cycle qualification.
+   - **Dynamic Flex (FPC) Rolling-Loop Drawing:** list every layer (Cu, PI, coverlay, adhesive) summing to exact total thickness; never claim a cross-hatched GND plane on a 1-layer flex; assert dynamic `R_bend >= 100x` thickness for screening (static install per IPC-2223: `>= 6x` single-sided, `>= 12x` double-sided, `>= 24x` multilayer), perpendicular routing, ZIF stiffeners, and supplier cycle qualification.
 3. **Connector, Pinout & Harness Spec:**
    - **Connector Schedule Table:** MPN/family, pin count, pin-1 keying, voltage/current and mating-cycle ratings, AWG or flex pitch for every `J#`/`P#`.
    - **Pinout & Signal-Integrity Map:** pin-by-pin table (power, adjacent GND returns, voltage domain, ESD placement).
@@ -99,7 +99,7 @@ Hardware packets with custom or integrated electronics MUST extend down to board
    - Run `hardware-supply-chain` (Exa, direct fetch, authorized DigiKey/Mouser APIs) to live-verify every BOM SKU, price, stock/lead time, and datasheet/STEP BEFORE locking CAD or releasing a BOM.
    - Use `blender-cad-render` (headless Cycles CPU, `use_denoising=False` when OIDN is absent) for true-geometry 3D exploded visual guides.
 5. **Single-Source Pre-Render Linter (`lint_report.json`):**
-   - Assert B-Rep aspect ratio `< 1%`, zero-collision clearances (including mated plug bays), `100%` BOM balloon coverage with plain-English role labels, symmetric PCB copper weights, exact flex thickness sum and dynamic `R_bend / t_flex >= 100` (static `>= 10`), `>= 30%` power headroom, supply-voltage max margin, I2C `R_min <= R_eq <= R_max`, connector derating, and moving-stage blocking force `>= 1.5x` worst-case vertical payload weight.
+   - Assert B-Rep aspect ratio `< 1%`, zero-collision clearances (including mated plug bays), `100%` BOM balloon coverage with plain-English role labels, symmetric PCB copper weights, exact flex thickness sum and dynamic `R_bend / t_flex >= 100` (static per IPC-2223: `>= 6x` 1L, `>= 12x` 2L, `>= 24x` multilayer), `>= 30%` power headroom, supply-voltage max margin, I2C `R_min <= R_eq <= R_max`, connector derating, and moving-stage blocking force `>= 1.5x` worst-case vertical payload weight.
 
 ## 8 Ironclad Rules (Non-Negotiable)
 
@@ -122,7 +122,7 @@ Hardware packets with custom or integrated electronics MUST extend down to board
    Draw vector interconnect schematics with exact connector types, pin numbers, and bus labels. Tie every assembly view's numbered circular **BOM balloons** 1:1 to the BOM and fastener schedule with role-first labels.
 
 7. **Explicit 1D Tolerance Stack-Up & Honest Evidence Tags.**
-   Whenever functional precision beats process tolerance (e.g., `±3.57 um` focus on a `±0.10 mm` 3D print), add a 1D stack-up diagram + table showing the shim/adjustment closure. Tag claims `CAD-CHECKED`, `SIMULATED`, `CALCULATED`, or `MEASURED`. Render all pages with `pdftoppm`, inspect visually, and run an independent multi-family vision review (e.g., `visual-design-eval`) before release.
+   Whenever functional precision beats process tolerance (e.g., `±3.57 um` focus on a `±0.10 mm` 3D print), add a 1D stack-up diagram + table showing the shim/adjustment closure. Tag claims `CAD-CHECKED`, `SIMULATED`, `CALCULATED`, or `MEASURED`. Render all pages with `pdftoppm`, inspect visually, and (after asking the user once before the first paid call) run at most 2 rounds of independent multi-family vision review (`visual-design-eval`), stopping on `SHIP` or plateau with remaining findings reported.
 
 8. **ELI10 Plain-English Reader Layer.**
    Keep full machinist/fab precision AND make every sheet immediately readable to a smart layperson without hunting acronyms:

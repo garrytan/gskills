@@ -26,7 +26,7 @@ proactive: on-request
 ## Section 1. Power Distribution, Budgets & Protection
 1. Explicit Power Budget Table: sum nominal and peak current/wattage per rail and verify >= 30% thermal/supply headroom (target >= 2x peak draw for USB-C PD / battery supplies).
 2. Decoupling: bulk storage (10-100 uF) at power entry + local 0.1 uF X7R ceramic bypass caps right at every IC power pin with minimal return loop area.
-3. Protection: reverse-polarity protection (P-MOSFET ideal diode/Schottky), TVS surge/ESD diodes, PTC/eFuse overcurrent protection; flyback diodes on all inductive loads.
+3. Protection: reverse-polarity protection (P-MOSFET ideal diode/Schottky), TVS surge/ESD diodes, PTC/eFuse overcurrent protection; flyback diodes across unidirectionally driven inductive loads (relays, solenoids, single-ended drivers), and the driver's four-quadrant recirculation path / RC snubber / bidirectional TVS for reversible H-bridge motor drives (never a unidirectional diode across a reversing motor).
 4. Quiet Sensor Rails: isolate low-noise imaging/analog rails (e.g., image sensors or precision ADCs) from noisy digital/SMPS rails via ferrite/LC + low-noise LDO.
 
 ## Section 2. Grounding & Signal Integrity

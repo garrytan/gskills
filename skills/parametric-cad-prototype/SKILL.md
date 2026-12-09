@@ -43,7 +43,7 @@ For studio-lit Cycles CPU exploded assembly renders beyond a quick matplotlib pr
 
 ## 3. Export Both CNC and 3D-Print Formats
 - Export every part to both `.step` (for CNC machining shops) and `.stl` (`cq.exporters.export(solid, stl_path, tolerance=0.05, angularTolerance=0.1)` for FDM/SLA slicers).
-- If a repository's `.gitignore` excludes `*.stl`, stage explicit export files with `git add -f <path>` when printable artifacts should stay tracked alongside `.step`.
+- Respect the repository's `.gitignore`: if `*.stl` is ignored, keep `.stl` outputs untracked unless the user explicitly asks to commit binary meshes alongside `.step` (and confirm before running `git add -f <path>`).
 
 ## 4. Verify Watertightness and Print Metrics with trimesh
 - Load every exported `.stl` with `trimesh.load(path)` and verify:

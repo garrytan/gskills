@@ -11,7 +11,7 @@ import {
   validateComposeGraph,
 } from '../../../lib/compose-check.mjs';
 import { lineRules } from '../../../lib/content-policy.mjs';
-import { parseCredentialRequirements } from '../../../lib/core/credentials.js';
+import { EnvCredentialProvider, parseCredentialRequirements } from '../../../lib/core/credentials.js';
 import { chooseSets } from '../../../lib/install/sets.mjs';
 import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
@@ -150,6 +150,29 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     expect(bpText).toContain('ELI10 Plain-English Reader Layer');
     expect(bpText).toContain('HOW THIS WORKS');
     expect(bpText).toContain('JARGON DECODER');
+    expect(bpText).not.toMatch(/iterate automatically[^\n]*until visual review hits/i);
+    expect(bpText).toMatch(/at most 2 review rounds/i);
+    const bmsText = skills.find((s) => s.slug === 'bms-andrea').text;
+    expect(bmsText).toContain('max(0,');
+    expect(bmsText).not.toContain('pulsed normally-closed (NC) series daisy-chain');
+  });
+
+  test('hardware-supply-chain DigiKey OAuth2 pair requires both DIGIKEY_CLIENT_ID and DIGIKEY_CLIENT_SECRET', async () => {
+    const hscText = fs.readFileSync(path.join(REPO, 'skills', 'hardware-supply-chain', 'SKILL.md'), 'utf8');
+    const parsed = parseCredentialRequirements(checkParseFrontmatter(hscText).data.credentials, { skillEnv: [], strict: true });
+    expect(parsed.problems).toEqual([]);
+    const checkDk = async (env) => {
+      const res = await new EnvCredentialProvider({ env }).checkReadiness(parsed.credentials);
+      const dkItems = res.items.filter((i) => i.any_of_group === 'digikey');
+      return {
+        readyCount: dkItems.filter((i) => i.readiness === 'ready').length,
+        satisfied: dkItems.filter((i) => i.readiness === 'ready').length >= 2,
+      };
+    };
+    expect(await checkDk({})).toEqual({ readyCount: 0, satisfied: false });
+    expect(await checkDk({ DIGIKEY_CLIENT_ID: 'id-only' })).toEqual({ readyCount: 1, satisfied: false });
+    expect(await checkDk({ DIGIKEY_CLIENT_SECRET: 'secret-only' })).toEqual({ readyCount: 1, satisfied: false });
+    expect(await checkDk({ DIGIKEY_CLIENT_ID: 'id', DIGIKEY_CLIENT_SECRET: 'secret' })).toEqual({ readyCount: 2, satisfied: true });
   });
 
   test('all 15 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
@@ -196,11 +219,19 @@ describe('hardware composable skill set (15 skills, full registration & offline 
       if (slug === 'hardware-supply-chain') {
         const parsedCreds = parseCredentialRequirements(data.credentials, { skillEnv: [], strict: true });
         expect(parsedCreds.problems, slug).toEqual([]);
-        expect(parsedCreds.credentials.map((c) => c.provider)).toEqual(['exa', 'digikey', 'mouser']);
+        expect(parsedCreds.credentials.map((c) => c.provider)).toEqual([
+          'exa',
+          'digikey-client-id',
+          'digikey-client-secret',
+          'mouser',
+        ]);
         for (const c of parsedCreds.credentials) {
           expect(c.optional, slug + ':' + c.provider).toBe(true);
           expect(c.mutating, slug + ':' + c.provider).toBe(false);
         }
+        const dk = parsedCreds.credentials.filter((c) => c.any_of_group === 'digikey');
+        expect(dk).toHaveLength(2);
+        expect(dk.every((c) => c.any_of_min === 2)).toBe(true);
       } else {
         expect(data.credentials, slug).toBeUndefined();
       }

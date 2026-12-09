@@ -62,7 +62,7 @@ composes:
 3. **Lockless SPSC Circular Buffers:** Firmware spends 50% of its life with pointers wrapped around. Force buffer size to a power of two (`((write - read) & (size - 1))`), reserve 1 blank sentinel slot, and let producer touch only `write` and consumer touch only `read`.
 4. **Bootloader & Brick-Loader Safety:**
    - Prefer **onboard ROM bootloaders** or **dual-bank A/B flash** with automatic rollback.
-   - If forced into a **RAM-resident brick loader**, minimize the unrecoverable "dangerous time" (between flash erase and verified rewrite): download and CRC-verify the entire image into scratch/cannibalized RAM first, verify the loader's own checksum, disable all interrupts, and erase+program in one uninterrupted pass. Prove RAM execution first with a tiny "RAM Blinky."
+   - If forced into a **RAM-resident brick loader**, minimize the unrecoverable "dangerous time" (between flash erase and verified rewrite): download the full image into scratch RAM, verify cryptographic signature (e.g., Ed25519/ECDSA over SHA-256), target-hardware/version metadata, and transfer CRC integrity (a CRC alone never authorizes flashing), verify the loader's own integrity, mask interrupts, and erase+program in one uninterrupted pass. Prove RAM execution first with a tiny "RAM Blinky."
    - Copy the vendor default `.ld` linker script and make small incremental edits verified in the `.map` file.
 
 ## Section 4. Resource Budgets, Profiling, Fixed-Point Math & Low Power
@@ -82,6 +82,6 @@ composes:
    - **RF Reality:** Never roll a custom wireless stack on v1 (environmental physics like spring tree leaves absorbing 2.4 GHz will blindside bench tests); buy a certified module first.
 
 ## Section 5. Modern Cortex-M / RISC-V Calibration Notes
-- **ISRs & Atomicity:** Do not globally `__disable_irq()` inside Cortex-M ISRs; use NVIC priority grouping and `BASEPRI`. On load-store RISC/ARM cores, `REG |= BIT` is 3 instructions (not atomic)—use hardware `BSRR`/`SET`/`CLR` registers, C11 `<stdatomic.h>`, and `__DMB()` + D-cache maintenance around DMA buffers.
+- **ISRs & Atomicity:** On Cortex-M3/M4/M7/M33+, avoid global `__disable_irq()` inside ISRs and use NVIC priority grouping with `BASEPRI`; on Cortex-M0/M0+ (which lack `BASEPRI`), use brief save-and-restore `PRIMASK` critical sections. On load-store RISC/ARM cores, `REG |= BIT` is 3 instructions (not atomic)—use hardware `BSRR`/`SET`/`CLR` registers, C11 `<stdatomic.h>`, and `__DMB()` + D-cache maintenance around DMA buffers.
 - **Sleep Entry Race:** On Cortex-M, execute `WFI` with `PRIMASK` set (or MSP430 atomic `LPM3 | GIE`) so an interrupt cannot slip between checking `gInterruptCause == 0` and entering sleep.
 - **Cryptography:** Ignore legacy references to DES or short keys; use AES-128/256, ChaCha20-Poly1305, Ed25519/ECDSA, SHA-256, and MCUboot or hardware secure elements.

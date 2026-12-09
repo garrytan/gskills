@@ -1,7 +1,7 @@
 ---
 name: emc-engineering-ott
 version: 1.0.0
-description: "Field-measured EMC, EMI, grounding, shielding, PDN decoupling, ESD, and mixed-signal PCB layout principles distilled from Henry W. Ott's Electromagnetic Compatibility Engineering (Wiley, 2009). Separates mandatory physical invariants from evidence-selected review heuristics, and optionally composes printed-circuits-coombs and art-of-electronics."
+description: "Field-measured EMC, EMI, grounding, shielding, PDN decoupling, ESD, and mixed-signal PCB layout principles distilled from Henry Ott's Electromagnetic Compatibility Engineering (Wiley, 2009). Separates mandatory physical invariants from evidence-selected review heuristics, and optionally composes printed-circuits-coombs and art-of-electronics."
 triggers:
   - "emc pcb review"
   - "emi grounding and shielding"
