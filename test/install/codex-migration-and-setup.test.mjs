@@ -826,8 +826,8 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     }
     assertTargetsUntouched(records);
 
-    // Printed Apply command from preview MUST preserve co-installed harnesses, and gskills migrate codex
-    // MUST succeed even when a co-installed harness CLI (claude) is temporarily off PATH.
+    // Printed Apply command from preview MUST preserve co-installed harnesses (and sets/quoted paths),
+    // and post-migration state.json is stamped inside the install journal so gskills rollback never refuses.
     const co2 = makeCodexMachine('mig-printed-apply', {
       extraShims: {
         claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
@@ -883,5 +883,49 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
       expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
     }
+
+    // Aliased harness skills folder (~/.claude/skills -> ~/.codex/skills) MUST flag every entry shared/ambiguous.
+    const aliased = makeCodexMachine('mig-aliased-root');
+    const aNames = standaloneSkillNames().slice(0, 2);
+    seedLegacyPackSymlinks(aliased.root, path.join(aliased.paths.codex, 'skills'), aNames, { variant: 'identical' });
+    fs.mkdirSync(aliased.paths.claude, { recursive: true });
+    fs.symlinkSync(path.join(aliased.paths.codex, 'skills'), path.join(aliased.paths.claude, 'skills'));
+    const aPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], aliased.env);
+    expect(aPrev.status, aPrev.out).toBe(0);
+    const aPlan = parseLastJson(aPrev.stdout).codex_migration;
+    for (const n of aNames) {
+      const e = aPlan.entries.find((x) => x.name === n);
+      expect(e.classification).toBe('ambiguous');
+      expect(e.reasons).toContain('shared_target_other_harness');
+    }
+    expect(aPlan.counts.selected_adopt).toBe(0);
+
+    // Rollback MUST refuse to delete a newly created real directory occupying a moved symlink's original path.
+    const conflictRb = makeCodexMachine('mig-rb-dir-conflict');
+    const cNames = standaloneSkillNames().slice(0, 2);
+    const cRecs = seedLegacyPackSymlinks(conflictRb.root, path.join(conflictRb.paths.codex, 'skills'), cNames, { variant: 'different' }).records;
+    const cPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], conflictRb.env);
+    expect(cPrev.status, cPrev.out).toBe(0);
+    const cToken = parseLastJson(cPrev.stdout).codex_migration.plan_token;
+    const recreatedDir = cRecs[0].linkPath;
+    const userMarkerFile = path.join(recreatedDir, 'user-created.txt');
+    const cRc = await installApi(
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', cToken, '--standalone', '--yes', '--json'],
+      {
+        srcDir: REPO,
+        env: conflictRb.env,
+        log: () => {},
+        migrateHooks: {
+          beforeInstall: () => {
+            fs.mkdirSync(recreatedDir, { recursive: true });
+            fs.writeFileSync(userMarkerFile, 'keep-me-safe');
+            throw new Error('injected failure after external tool created real dir');
+          },
+        },
+      },
+    );
+    expect(cRc).toBe(1);
+    expect(fs.lstatSync(recreatedDir).isDirectory()).toBe(true);
+    expect(fs.readFileSync(userMarkerFile, 'utf8')).toBe('keep-me-safe');
   });
 });
