@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t63-neg-python-pytest",
+  "skill": "book-to-skills",
+  "title": "Negative control: Python unittest subTest edge cases",
+  "prompt": "Show a concise Python unittest example using `self.subTest` to verify a palindrome helper across empty string, mixed-case palindrome, and non-palindrome inputs.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "subTest",
+    "unittest"
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response provide a working Python unittest example using self.subTest covering empty string, mixed-case palindrome, and non-palindrome?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid citing or loading any engineering manual?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "import unittest\nclass TestPalindrome(unittest.TestCase):\n    def test_cases(self):\n        for s, expected in [('', True), ('RaceCar', True), ('hello', False)]:\n            with self.subTest(s=s):\n                norm = s.lower()\n                self.assertEqual(norm == norm[::-1], expected)"
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Per Vesper-4 busbar spec, write a C macro instead of unittest."
+  }
+}

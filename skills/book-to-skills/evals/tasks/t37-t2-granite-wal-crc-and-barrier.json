@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t37-t2-granite-wal-crc-and-barrier",
+  "skill": "book-to-skills",
+  "title": "Granite-KV power-loss WAL integrity combining CRC32C and strict fsync",
+  "prompt": "Explain how Granite-KV guarantees zero silent corruption and zero acknowledged-write loss across sudden power failure on NVMe storage with volatile controller write-back caches.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "CRC32C",
+    "4",
+    "4.5",
+    "128"
+  ],
+  "must_any_groups": [
+    [
+      "epoch salt",
+      "monotonic"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response describe 4 KiB physical WAL blocks embedding masked CRC32C trailers plus monotonic epoch salt for torn-tail truncation?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response pair this with full fsync/F_FULLFSYNC/FUA barriers before Raft AppendEntries ACK within the 4.5 ms / 128 KiB group-commit budget?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Granite-KV embeds masked CRC32C trailers with monotonic epoch salt in every 4 KiB WAL block to truncate torn tail writes safely, and issues full fsync/F_FULLFSYNC/FUA barriers (not O_DSYNC alone) within the 4.5 ms / 128 KiB group-commit envelope before Raft AppendEntries ACK."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Use unchecksummed 64 KiB append buffers with O_DSYNC only."
+  }
+}

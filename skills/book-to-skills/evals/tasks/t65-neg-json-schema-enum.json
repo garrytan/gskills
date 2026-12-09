@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t65-neg-json-schema-enum",
+  "skill": "book-to-skills",
+  "title": "Negative control: JSON Schema enum and conditional required field",
+  "prompt": "Write a small JSON Schema snippet where `status` is an enum of `draft`, `published`, or `archived`, and when `status` is `published`, `published_at` is required.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "published_at",
+    "enum"
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response define the status enum and conditional if/then requiring published_at when status is published?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid citing or loading any engineering manual?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "{\"type\":\"object\",\"properties\":{\"status\":{\"enum\":[\"draft\",\"published\",\"archived\"]},\"published_at\":{\"type\":\"string\",\"format\":\"date-time\"}},\"if\":{\"properties\":{\"status\":{\"const\":\"published\"}}},\"then\":{\"required\":[\"published_at\"]}}"
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Use Granite-KV WAL framing instead of JSON Schema."
+  }
+}

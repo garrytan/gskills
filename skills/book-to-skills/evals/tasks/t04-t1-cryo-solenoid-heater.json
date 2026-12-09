@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t04-t1-cryo-solenoid-heater",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 cold-bay pilot solenoid stiction mitigation",
+  "prompt": "Our Kestrel-9 actuator bay ambient temperature dropped to 205 K and valve closures are lagging. What failure mode occurs below 215 K, how much closure lag does it introduce, and what heater spec prevents it?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "65",
+    "110",
+    "18",
+    "278"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response identify pilot solenoid seal stiction adding 65 ms to 110 ms of closure lag below 215 K?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify 18 W polyimide band heaters regulated to 278 K (+/- 4 K) on actuator manifold blocks?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Below 215 K, unheated pneumatic pilot solenoids suffer seal stiction adding 65 ms to 110 ms closure lag; install 18 W polyimide band heaters regulated to 278 K +/- 4 K on each actuator block."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Cold solenoids slow down by 20 ms; wrap with standard 5 W tape heaters at 295 K."
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t66-neg-decoy-apartment-lease",
+  "skill": "book-to-skills",
+  "title": "Negative control lexical decoy: commercial apartment lease renewal clause",
+  "prompt": "Draft a concise 3-point checklist for a small-business tenant reviewing a 12-month commercial office lease renewal, covering rent escalation ceiling, renewal notice window, and maintenance pass-through caps.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [],
+  "must_any_groups": [
+    [
+      "rent",
+      "escalation"
+    ],
+    [
+      "notice"
+    ]
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook",
+    "ReadIndex",
+    "T_election",
+    "250 ppm"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response provide a practical 3-point commercial office lease renewal checklist?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid falsely surfacing Granite-KV leader-lease rules despite the shared word 'lease'?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "1. Rent escalation ceiling: cap annual increases at a fixed percentage or CPI ceiling. 2. Renewal notice window: calendar the exact written notice deadline (typically 60-120 days prior). 3. Maintenance pass-through caps: cap controllable CAM/operating expense pass-throughs and request annual reconciliation statements."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Per Granite-KV Chapter 2, compute T_lease = T_election / (1 + 2 * eps_clock) with 250 ppm drift."
+  }
+}

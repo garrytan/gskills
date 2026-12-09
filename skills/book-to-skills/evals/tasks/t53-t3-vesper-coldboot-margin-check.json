@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t53-t3-vesper-coldboot-margin-check",
+  "skill": "book-to-skills",
+  "title": "Verify Vesper-4 cold-boot foldback headroom over derived inrush (Page 156)",
+  "prompt": "Using the Appendix A.4 (Page 156) cold-boot derivation, verify the current headroom (in A) and duration headroom (in ms) that the revised 74 A / 11.5 ms foldback provides above the derived -20 C inrush transient, and explain why nominal 62 A / 8.0 ms fails both axes.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "71.4",
+    "10.6",
+    "2.6",
+    "0.9"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response show derived inrush 71.4 A / 10.6 ms exceeds nominal 62 A / 8.0 ms on BOTH current (+9.4 A) and duration (+2.6 ms)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response compute the revised 74 A / 11.5 ms headroom as +2.6 A current margin and +0.9 ms timer margin (with 1.2 Ohm NTC pre-charge bypass)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Derived -20 C inrush is 71.4 A for 10.6 ms, breaching nominal 62 A / 8.0 ms on both current (+9.4 A) and time (+2.6 ms). Extending foldback to 74 A / 11.5 ms (with 1.2 Ohm NTC bypass) provides +2.6 A current headroom and +0.9 ms timer headroom."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Derived inrush is 58 A for 6 ms, so 62 A / 8.0 ms already has 4 A headroom."
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t46-t3-cryo-combined-surge-and-subcool",
+  "skill": "book-to-skills",
+  "title": "Combined Kestrel-9 flex-hose pressure AND subcooling degradation decision",
+  "prompt": "A Kestrel-9 LOX transfer leg has downstream flex-hose pressure at 14.0 bar (below the 18.5 bar Chapter 2 trigger) but upstream subcooling just dropped to 3.9 K. Can we stay on the 180 ms closure ramp? Prove your answer from Chapter 2 and Appendix A.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "18.5",
+    "4.5",
+    "142",
+    "420"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response correctly conclude NO—even though 14.0 bar < 18.5 bar (Ch. 2 rule), subcooling 3.9 K < 4.5 K triggers Appendix A's two-phase sound-speed collapse (915 -> 142 m/s)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response mandate switching to the 420 ms trim-close profile?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "No. Although 14.0 bar is below Chapter 2's 18.5 bar flex-hose trigger, upstream subcooling at 3.9 K breaches Appendix A's 4.5 K floor where two-phase flashing collapses sound speed to 142 m/s; you must switch to the 420 ms trim-close profile."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Yes, staying on 180 ms is safe because flex-hose pressure is below 18.5 bar."
+  }
+}

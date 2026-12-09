@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t32-t2-vesper-decoupling-synthesis",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 full-band PDN decoupling strategy across ceramic and polymer stages",
+  "prompt": "Design a compliant Vesper-4 0.85 V decoupling strategy combining DC-bias derating, anti-resonance damping, target impedance, and sense-line routing across chapters.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "1.85",
+    "48",
+    "470",
+    "3.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response combine Z_target <= 1.85 mOhm (100 kHz-42 MHz) with 85 C DC-bias derating (up to 48% loss at 50% bias)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response prevent 6.8 MHz anti-resonance via staggered decades + 2 x 470 uF 160 mOhm polymer bulk caps and 100 Ohm differential sense within 3.5 mm?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Meet Z_target <= 1.85 mOhm (100 kHz-42 MHz) by sizing Class-II ceramics from 85 C DC-bias curves (up to 48 percent loss at 50 percent Vrated), staggering decades (<= 18 identical 22 uF) with 2 x 470 uF 160 mOhm polymer bulk caps, and routing 100 Ohm differential sense lines within 3.5 mm of the die bumps."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Use 30 identical 22 uF ceramics sized from zero-volt ratings and route single-ended sense lines."
+  }
+}

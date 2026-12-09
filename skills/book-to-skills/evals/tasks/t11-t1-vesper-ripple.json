@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t11-t1-vesper-ripple",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 0.85 V core rail dynamic voltage ripple window",
+  "prompt": "Under a 110 A / 40 ns transient load step on a Vesper-4 0.85 V core rail, what is the maximum allowed peak-to-peak dynamic ripple percentage and millivolt window, and how close must differential sense lines terminate?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "2.8",
+    "47.6",
+    "3.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state +/- 2.8% peak-to-peak ripple (47.6 mV total window) on the 0.85 V rail?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify differential 100 Ohm sense traces terminating within 3.5 mm of primary load die bumps?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Allow at most +/- 2.8 percent ripple (47.6 mV peak-to-peak window) during a 110 A / 40 ns step, with 100 Ohm differential sense traces terminating within 3.5 mm of the load die bumps."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Allow +/- 5 percent ripple (85 mV window) and terminate sense lines within 25 mm."
+  }
+}

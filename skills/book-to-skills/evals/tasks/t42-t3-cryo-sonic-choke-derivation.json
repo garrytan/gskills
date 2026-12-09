@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t42-t3-cryo-sonic-choke-derivation",
+  "skill": "book-to-skills",
+  "title": "Why Kestrel-9 180 ms valve ramp fails under two-phase flashing (Appendix A)",
+  "prompt": "Explain from first principles in the Kestrel-9 Appendix A derivation why the Chapter 2 180 ms valve closure ramp stops satisfying slow-valve criteria when upstream subcooling falls to 3.8 K inside a 12 m transfer leg, citing the sound-speed shift and vapor quality.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "0.04",
+    "915",
+    "142",
+    "420",
+    "4.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite homogeneous equilibrium sound speed dropping from 915 m/s to 142 m/s at vapor quality x = 0.04?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain that acoustic reflection time triples across the 12 m leg, forcing switch to 420 ms trim-close whenever upstream subcooling falls below 4.5 K?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Per Appendix A Boundary Derivation K9-BD2, two-phase flashing at vapor quality x = 0.04 collapses sound speed from 915 m/s to 142 m/s, tripling acoustic reflection time inside a 12 m leg; therefore 180 ms violates slow-valve criteria and must switch to 420 ms trim-close whenever upstream subcooling drops below 4.5 K."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Sound speed stays near 915 m/s during flashing, so 180 ms closure remains valid."
+  }
+}

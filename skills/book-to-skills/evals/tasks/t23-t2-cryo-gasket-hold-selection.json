@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t23-t2-cryo-gasket-hold-selection",
+  "skill": "book-to-skills",
+  "title": "Select Kestrel-9 flange seal for 110-hour uninterrupted cryo hold",
+  "prompt": "A mission profile requires a 110-hour uninterrupted cryogenic hold on a Kestrel-9 manifold with zero access for warm re-torque. Why do virgin PTFE gaskets fail this profile, and what alternate seal, groove finish, and bolt preload must be specified?",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "72",
+    "96",
+    "0.4",
+    "22.0"
+  ],
+  "must_any_groups": [
+    [
+      "Inconel",
+      "C-ring",
+      "silver-plated"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that virgin PTFE loses 28% bolt preload past 72 h and requires warm re-torque at 260 K?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify substituting silver-plated Inconel C-rings in 0.4 um Ra lapped grooves at 22.0 N-m bolt preload for holds > 96 h?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Virgin PTFE loses 28 percent preload past 72 hours and needs a 260 K warm re-torque; for holds exceeding 96 hours without warm access, switch to silver-plated Inconel C-rings in 0.4 um Ra lapped grooves torqued to 22.0 N-m."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Double-stack virgin PTFE gaskets and torque them to 14.5 N-m for a 110-hour hold."
+  }
+}

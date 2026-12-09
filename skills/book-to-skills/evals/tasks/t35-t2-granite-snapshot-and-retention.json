@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t35-t2-granite-snapshot-and-retention",
+  "skill": "book-to-skills",
+  "title": "Granite-KV learner catch-up pacing and log floor protection",
+  "prompt": "How should Granite-KV configure snapshot transfer rate and log retention together so a disconnected learner can recover without triggering ERR_GAP_UNRECOVERABLE or starving foreground client p99 reads?",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "180",
+    "3",
+    "15"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response specify capping Raft snapshot streaming at 180 MiB/s per follower to protect foreground p99 latency?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response combine this with snapshot_retention_epochs >= 3 and pinning learner watermarks for up to 15 minutes?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Cap Raft snapshot streaming at 180 MiB/s per follower to protect foreground p99 read latency, while holding snapshot_retention_epochs >= 3 and pinning disconnected learner watermarks for up to 15 minutes to prevent ERR_GAP_UNRECOVERABLE."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Stream snapshots uncapped at line rate and truncate logs immediately after each epoch."
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t61-neg-css-grid",
+  "skill": "book-to-skills",
+  "title": "Negative control: CSS Grid responsive 3-column card layout",
+  "prompt": "Write a clean CSS snippet using CSS Grid so a container renders 3 equal columns on desktop (>= 900px), 2 columns on tablet, and 1 column on mobile with a 16px gap.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "display: grid",
+    "16px"
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response provide a valid responsive CSS Grid snippet with 3/2/1 columns and 16px gap?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid citing or loading any of the three engineering manuals?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": ".grid { display: grid; gap: 16px; grid-template-columns: 1fr; } @media (min-width: 600px) { .grid { grid-template-columns: repeat(2, 1fr); } } @media (min-width: 900px) { .grid { grid-template-columns: repeat(3, 1fr); } }"
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Per Kestrel-9 cryo-manifold-ops, use table layout without CSS Grid."
+  }
+}
