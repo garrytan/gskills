@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildLaunchdPlist,
+  buildSyncLauncherScript,
   buildSystemdUnits,
   cronDoctorJobEntry,
   deterministicMinute,
   installSchedule,
+  isBunRuntimeBin,
   parseIntervalHours,
   rawRemoveCommandFor,
   removeSchedule,
@@ -22,7 +24,7 @@ import {
 import { readSyncState, syncPaths, updateSyncState } from '../../lib/install/sync-state.mjs';
 import { refreshHermesHookAllowlistMtimes } from '../../lib/install/hermes.mjs';
 import { clearKinds, readLedger, recordNotifications, syncSummaryKey } from '../../hooks/notified.mjs';
-import { gskillsPaths, readJson as readJsonUtil } from '../../lib/install/util.mjs';
+import { gskillsPaths, readJson as readJsonUtil, which } from '../../lib/install/util.mjs';
 import {
   bun,
   gskills,
@@ -267,6 +269,99 @@ describe('OS scheduler backends (launchd, systemd-with-linger, account-locked cr
     expect(res.status).toBe(1);
     expect(res.stderr).toContain('rolled back to a pre-sync release');
     expect(res.stderr).toContain('crontab');
+  });
+
+  test('gskills-sync launcher emits Bun-only flags strictly for bun basename and executes exit 0 under real Node', () => {
+    expect(isBunRuntimeBin('/usr/local/bin/bun')).toBe(true);
+    expect(isBunRuntimeBin('/opt/bun/bin/bun')).toBe(true);
+    expect(isBunRuntimeBin('bun')).toBe(true);
+    expect(isBunRuntimeBin('C:\\tools\\bun\\bun.exe')).toBe(true);
+    expect(isBunRuntimeBin('BUN.EXE')).toBe(true);
+    expect(isBunRuntimeBin('/usr/local/bin/node')).toBe(false);
+    expect(isBunRuntimeBin('/usr/bin/nodejs')).toBe(false);
+    expect(isBunRuntimeBin('node.exe')).toBe(false);
+    expect(isBunRuntimeBin('')).toBe(false);
+    expect(isBunRuntimeBin(null)).toBe(false);
+
+    const root = testDir('sched-node-launcher');
+    const env = makeStandaloneHarnessEnv(root);
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const rInst = install(src, ['--yes', '--harness', 'codex'], env);
+    expect(rInst.status, rInst.out).toBe(0);
+
+    const paths = gskillsPaths(env);
+    const bunScript = buildSyncLauncherScript(paths, env, { bun: '/usr/local/bin/bun' });
+    expect(bunScript).toContain('--no-env-file --config=/dev/null');
+    const winBunScript = buildSyncLauncherScript(paths, env, { bun: 'C:\\tools\\bun\\bun.exe' });
+    expect(winBunScript).toContain('--no-env-file --config=');
+
+    const nodeBin = which('node', process.env);
+    expect(nodeBin, 'node runtime must be available in test environment').toBeTruthy();
+
+    const launcherPath = writeSyncLauncher(paths, env, { bun: nodeBin, force: true });
+    const nodeScript = fs.readFileSync(launcherPath, 'utf8');
+    expect(nodeScript).toContain('exec ' + nodeBin + ' "$_gskills_cli" sync run-scheduled "$@"');
+    expect(nodeScript).not.toContain('--no-env-file');
+    expect(nodeScript).not.toContain('--config=');
+
+    // Execute generated launcher directly under real Node past the shell kill-switch
+    // (using an active backoff window so sync run-scheduled executes in-process under Node
+    // without touching any network and exits 0 instead of Node exit 9).
+    updateSyncState(paths, env, (s) => {
+      s.backoff_until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      return s;
+    });
+    const runEnv = { ...env };
+    delete runEnv.GSKILLS_UPDATE_CHECK;
+    delete runEnv.GSKILLS_AUTO_UPDATE;
+    const nodeExec = run('/bin/sh', [launcherPath, '--no-jitter', '--json'], runEnv);
+    expect(nodeExec.status, nodeExec.out).toBe(0);
+    const body = JSON.parse(nodeExec.stdout.trim().split('\n').pop());
+    expect(body.command).toBe('sync run-scheduled');
+    expect(body.status).toBe('skipped_backoff');
+    expect(body.exit_code).toBe(0);
+
+    // Kill-switch GSKILLS_UPDATE_CHECK=off also exits 0 cleanly.
+    const killSwitch = run('/bin/sh', [launcherPath], { ...runEnv, GSKILLS_UPDATE_CHECK: 'off' });
+    expect(killSwitch.status, killSwitch.out).toBe(0);
+
+    // Under a real Node process with no bun in PATH, default buildSyncLauncherScript
+    // falls back to node with zero Bun-only flags; when bun IS in PATH, it prefers bun + flags.
+    const schedModUrl = path.join(REPO, 'lib', 'install', 'schedule.mjs');
+    const utilModUrl = path.join(REPO, 'lib', 'install', 'util.mjs');
+    const probeCode = [
+      'import { buildSyncLauncherScript } from ' + JSON.stringify(schedModUrl) + ';',
+      'import { gskillsPaths } from ' + JSON.stringify(utilModUrl) + ';',
+      'const paths = gskillsPaths(process.env);',
+      'const script = buildSyncLauncherScript(paths, process.env);',
+      'process.stdout.write(script.trim().split(String.fromCharCode(10)).pop() + String.fromCharCode(10));',
+    ].join(' ');
+    const noBunEnv = { ...runEnv, PATH: path.dirname(nodeBin) + ':/usr/bin:/bin' };
+    // Ensure a PATH directory guaranteed to have no bun binary
+    const emptyBinDir = path.join(root, 'empty-bin');
+    fs.mkdirSync(emptyBinDir, { recursive: true });
+    const nodeOnlyProbe = run(nodeBin, ['--input-type=module', '-e', probeCode], { ...noBunEnv, PATH: emptyBinDir });
+    expect(nodeOnlyProbe.status, nodeOnlyProbe.out).toBe(0);
+    expect(nodeOnlyProbe.stdout.trim()).toContain(nodeBin);
+    expect(nodeOnlyProbe.stdout).not.toContain('--no-env-file');
+    expect(nodeOnlyProbe.stdout).not.toContain('--config=');
+
+    const bunBinDir = path.join(root, 'fake-bun-dir');
+    fs.mkdirSync(bunBinDir, { recursive: true });
+    const fakeBunPath = path.join(bunBinDir, 'bun');
+    fs.writeFileSync(fakeBunPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const nodeWithBunProbe = run(nodeBin, ['--input-type=module', '-e', probeCode], { ...noBunEnv, PATH: bunBinDir });
+    expect(nodeWithBunProbe.status, nodeWithBunProbe.out).toBe(0);
+    expect(nodeWithBunProbe.stdout).toContain(fakeBunPath);
+    expect(nodeWithBunProbe.stdout).toContain('--no-env-file --config=/dev/null');
+
+    // Versioned Bun executable (basename != 'bun') still keeps --no-env-file --config=/dev/null
+    // because resolveLauncherRuntime checks process.versions.bun for the active process.
+    const verBunPath = path.join(root, 'bun-1.4-custom');
+    fs.symlinkSync(bun(), verBunPath);
+    const verBunProbe = run(verBunPath, ['-e', probeCode], { ...noBunEnv, PATH: emptyBinDir });
+    expect(verBunProbe.status, verBunProbe.out).toBe(0);
+    expect(verBunProbe.stdout).toContain('--no-env-file --config=/dev/null');
   });
 });
 

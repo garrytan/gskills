@@ -8,7 +8,7 @@ import {
   slugifySkillName,
   stageNormalizedCandidate,
 } from '../../lib/install/sync-discovery.mjs';
-import { autoHealHostRoots, sameRealOpenclawSetup } from '../../lib/install/mine-host.mjs';
+import { autoHealHostRoots, hostRootsFile, hostStatus, sameRealOpenclawSetup } from '../../lib/install/mine-host.mjs';
 import { readSyncState, updateSyncState } from '../../lib/install/sync-state.mjs';
 import { gskillsPaths, readJson as readJsonUtil } from '../../lib/install/util.mjs';
 import {
@@ -428,5 +428,76 @@ describe('OpenClaw stale host-roots auto-healing and mine host refresh --rebind'
     expect(rebindRes.status, rebindRes.out).toBe(0);
     const reboundState = readJsonUtil(paths.state);
     expect(reboundState.harnesses.openclaw.state_dir).toBe(otherState);
+  });
+
+  test('doctor does not report GSKILLS_MINE_HOST_ROOTS_STALE when $GSKILLS_HOME/mine is absent, while keeping stale detection once mine is initialized', () => {
+    const root = testDir('oc-doctor-absent-mine');
+    const { env, ocWorkspace, ocCfgPath } = makeOpenclawTestEnv(root, { linked: true });
+    const src = makeSource(root, 'skills-v1');
+    addSetsJson(src);
+
+    // 1. Fresh OpenClaw install where $GSKILLS_HOME/mine is absent and no host-roots.json exists:
+    expect(install(src, ['--yes', '--harness', 'openclaw', '--no-host-history'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+    expect(fs.existsSync(paths.mine)).toBe(false);
+    expect(fs.existsSync(hostRootsFile(paths))).toBe(false);
+
+    const docAbsent = gskillsJson(['doctor'], env);
+    expect(docAbsent.status, docAbsent.out).toBe(0);
+    expect(docAbsent.body.doctor.mine.exists).toBe(false);
+    expect(docAbsent.body.doctor.mine.problem).toBeNull();
+    expect(docAbsent.body.doctor.mine.host.stale).toBe(false);
+
+    // 2. Even if an orphaned/drifted host-roots.json exists while $GSKILLS_HOME/mine is absent,
+    // doctor and hostStatus must not emit false-positive GSKILLS_MINE_HOST_ROOTS_STALE:
+    fs.mkdirSync(path.dirname(hostRootsFile(paths)), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(hostRootsFile(paths), JSON.stringify({
+      schema: 1,
+      roots_policy_gen: 4,
+      refreshed_at: new Date().toISOString(),
+      setup: { state_dir: path.join(root, 'stale-state-dir') },
+      config_files: [],
+      roots: [],
+    }, null, 2) + '\n');
+    expect(hostStatus(paths, env, { g: null }).stale).toBeNull();
+    const docOrphanedRoots = gskillsJson(['doctor'], env);
+    expect(docOrphanedRoots.status, docOrphanedRoots.out).toBe(0);
+    expect(docOrphanedRoots.body.doctor.mine.exists).toBe(false);
+    expect(docOrphanedRoots.body.doctor.mine.problem).toBeNull();
+    expect(docOrphanedRoots.body.doctor.mine.host.stale).toBe(false);
+
+    // 3. Once mine IS initialized with a captured host skill, doctor detects real host-roots drift:
+    const hostSkillDir = path.join(ocWorkspace, 'skills', 'host-local-check');
+    fs.mkdirSync(hostSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(hostSkillDir, 'SKILL.md'),
+      '---\nname: host-local-check\ndescription: Local OpenClaw host skill for doctor stale test.\n---\n\n# Host Local Check\n',
+    );
+    const enableHost = gskills(['mine', 'host', 'on'], env);
+    expect(enableHost.status, enableHost.out).toBe(0);
+    const refreshHost = gskills(['mine', 'host', 'refresh'], env);
+    expect(refreshHost.status, refreshHost.out).toBe(0);
+    const saveHostRes = gskills(['mine', 'save'], env);
+    expect(saveHostRes.status, saveHostRes.out).toBe(0);
+    expect(fs.existsSync(path.join(paths.mine, '.git'))).toBe(true);
+
+    const docFresh = gskillsJson(['doctor'], env);
+    expect(docFresh.status, docFresh.out).toBe(0);
+    expect(docFresh.body.doctor.mine.exists).toBe(true);
+    expect(docFresh.body.doctor.mine.problem).toBeNull();
+    expect(docFresh.body.doctor.mine.host.stale).toBe(false);
+
+    // Mutate openclaw.json so recorded host-roots.json genuinely drifts:
+    const cfg = JSON.parse(fs.readFileSync(ocCfgPath, 'utf8'));
+    cfg.skills = cfg.skills || {};
+    cfg.skills.load = cfg.skills.load || {};
+    cfg.skills.load.extraDirs = [...(cfg.skills.load.extraDirs ?? []), path.join(root, 'new-extra-dir')];
+    fs.writeFileSync(ocCfgPath, JSON.stringify(cfg, null, 2) + '\n');
+
+    const docStale = gskillsJson(['doctor'], env);
+    expect(docStale.status, docStale.out).toBe(0);
+    expect(docStale.body.doctor.mine.exists).toBe(true);
+    expect(docStale.body.doctor.mine.problem).toBe('GSKILLS_MINE_HOST_ROOTS_STALE');
+    expect(docStale.body.doctor.mine.host.stale).toBe(true);
   });
 });
