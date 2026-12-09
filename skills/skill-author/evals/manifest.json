@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "skill": "skill-author",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": false,
+  "set": "agent-upkeep",
+  "tasks": [
+    {
+      "id": "t01-factor-pcb-rules-and-bom",
+      "file": "tasks/t01-factor-pcb-rules-and-bom.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-factor-api-style-and-openapi",
+      "file": "tasks/t02-factor-api-style-and-openapi.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t03-no-split-small-skill",
+      "file": "tasks/t03-no-split-small-skill.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-repair-broken-composed-pair",
+      "file": "tasks/t04-repair-broken-composed-pair.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

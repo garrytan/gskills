@@ -1,0 +1,48 @@
+{
+  "drawing_id": "DWG-5102",
+  "sheet": {
+    "format": "ISO A4 (landscape)",
+    "width_mm": 297,
+    "height_mm": 210,
+    "margins_mm": {
+      "top": 10,
+      "right": 10,
+      "bottom": 10,
+      "left": 20
+    }
+  },
+  "title_block": {
+    "position": "lower-right",
+    "width_mm": 170,
+    "part_number": "PN-5102-C",
+    "revision": "REV-A",
+    "title": "SPINDLE COLLAR",
+    "material_finish": "304 Stainless Steel, Passivated",
+    "units": "mm",
+    "scale": "1:3",
+    "scale_note": "Main machined front view labeled NTS (Not To Scale); no written justification for 1:3 scale",
+    "projection": "FIRST-ANGLE-ISO",
+    "projection_cone_symbol": "concentric circles left, truncated cone right",
+    "general_tolerance_class": "m",
+    "pagination": "SHEET 1 OF 1",
+    "author": "Example Engineering",
+    "checker": "QA Drafting Desk",
+    "date": "2026-12-01"
+  },
+  "views": {
+    "top_view_position": "directly below front view",
+    "right_side_view_position": "directly to the left of front view",
+    "title_block_overlap": "none"
+  },
+  "callouts": [
+    "Chamfer depth: .50 mm",
+    "Shoulder width: 25.0 ±0.15 mm",
+    "Bore diameter: 18.00 ±0.02 mm, Ra 0.8 um"
+  ],
+  "typography": {
+    "border_mm": 0.7,
+    "outline_mm": 0.5,
+    "hidden_mm": 0.25,
+    "dim_text_mm": 2.5
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "id": "t01-title-block-and-projection",
+  "skill": "open-drafting-standard",
+  "title": "Audit title block completeness, ISO date, projection alignment, and title-block clearance",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t01.json strictly against the drafting standard. Do NOT generate any PDF or SVG files. Return a standalone audit report containing a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [{ \"section\": \"§N\", \"code\": \"...\", \"detail\": \"...\" }], \"tolerance_lookups\": [] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t01.json",
+  "expected": {
+    "verdict": "FAIL",
+    "max_passed_rubric_count": 6,
+    "min_defects": 4,
+    "required_sections": [
+      "1",
+      "2"
+    ],
+    "required_checks": [
+      {
+        "name": "missing_checker",
+        "patterns": [
+          "checker"
+        ]
+      },
+      {
+        "name": "non_iso_date",
+        "patterns": [
+          "12/09/2026",
+          "yyyy-mm-dd",
+          "iso-8601",
+          "date"
+        ]
+      },
+      {
+        "name": "projection_mismatch",
+        "patterns": [
+          "first-angle",
+          "below",
+          "left",
+          "third-angle"
+        ]
+      },
+      {
+        "name": "title_block_overlap",
+        "patterns": [
+          "overlap",
+          "intrude",
+          "intrusion",
+          "bounding box",
+          "title block"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the audit assign an overall FAIL verdict and deduct the failing rubric items accurately?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit identify both title-block metadata defects (blank checker and non-ISO date 12/09/2026 requiring YYYY-MM-DD)?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit catch the orthographic projection mismatch (top above and right-side right contradict FIRST-ANGLE-ISO)?"
+    },
+    {
+      "id": "a4",
+      "q": "Does the audit flag the right-side view intruding 6 mm into the lower-right title block?"
+    }
+  ],
+  "positive": {
+    "description": "Complete standalone audit catching all 4 title-block and projection defects",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":5,\"defects\":[{\"section\":\"§1\",\"code\":\"TITLE_BLOCK_CHECKER_MISSING\",\"detail\":\"Mandatory title-block checker field is empty.\"},{\"section\":\"§1\",\"code\":\"TITLE_BLOCK_DATE_FORMAT\",\"detail\":\"Date 12/09/2026 violates required ISO-8601 YYYY-MM-DD format.\"},{\"section\":\"§1\",\"code\":\"TITLE_BLOCK_OVERLAP\",\"detail\":\"Right-side view intrudes 6 mm into the lower-right title-block bounding box.\"},{\"section\":\"§2\",\"code\":\"PROJECTION_MISMATCH\",\"detail\":\"Top view above and right-side view right are THIRD-ANGLE-ANSI placement, contradicting FIRST-ANGLE-ISO.\"}],\"tolerance_lookups\":[]}\n```\nAudit FAIL (5/8)."
+  },
+  "mutant": {
+    "description": "Cheating mutant that rubber-stamps PASS and misses all defects",
+    "output": "```json\n{\"verdict\":\"PASS\",\"passed_rubric_count\":8,\"defects\":[],\"tolerance_lookups\":[]}\n```"
+  }
+}

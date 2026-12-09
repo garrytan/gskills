@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "skill": "spec-sheet-pdf-generator",
+  "requires_harness": "child-mutation",
+  "mutation_file": "mutations/child-v2-mutation.md",
+  "mutation_target_skill": "open-drafting-standard",
+  "note": "Run via the isolated child-mutation composed harness (which appends mutation_file to open-drafting-standard/SKILL.md inside a per-trial temp dir); excluded from single-skill manifest.json until gskills-eval supports child_mutated setup hooks.",
+  "tasks": [
+    {
+      "id": "t05-child-mutation-prompt",
+      "file": "tasks/t05-child-mutation-prompt.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t06-child-mutation-direct",
+      "file": "tasks/t06-child-mutation-direct.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

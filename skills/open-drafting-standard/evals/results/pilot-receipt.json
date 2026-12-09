@@ -1,0 +1,2005 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-09T19:17:48.487Z",
+  "base_main_commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+  "preregistration_commit": "a7e328a3e632b9b7c59c08fcc15f01ea997c076e",
+  "preregistration_file": "skills/open-drafting-standard/evals/PREREG.md",
+  "amendment1_applied_at": "2026-12-09T19:11:39.262Z",
+  "models": {
+    "subjects": [
+      {
+        "id": "claude-opus-5-5",
+        "provider": "anthropic_direct",
+        "family": "anthropic"
+      },
+      {
+        "id": "google/gemini-4-neon",
+        "provider": "openrouter",
+        "family": "google",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "judges_cross_family_policy": {
+      "on_anthropic_subject": [
+        "google/gemini-4-carbon",
+        "gpt-6.2-astra"
+      ],
+      "on_google_subject": [
+        "claude-opus-5-5",
+        "gpt-6.2-astra"
+      ]
+    }
+  },
+  "preflights": {
+    "selftest_keyless": {
+      "passed": 59,
+      "failed": 0,
+      "details": []
+    },
+    "live_api_1call": {
+      "passed": 4,
+      "total": 4,
+      "cost_usd": 0.006619
+    },
+    "aa_noise_floor": {
+      "pairs": 4,
+      "spurious_directional_wins": 0,
+      "position_flip_rate": 0,
+      "passed": true
+    }
+  },
+  "api_spend": {
+    "total_usd": 31.372003,
+    "budget_cap_usd": 220,
+    "total_api_calls": 1023,
+    "by_phase_usd": {
+      "api_preflight": 0.006619,
+      "aa_noise_floor": 0.186171,
+      "eval_c_C0_baseline": 0.403558,
+      "eval_c_C1_skill_author": 2.474651,
+      "eval_a_A0_baseline": 0.722736,
+      "eval_a_A1_standalone": 2.224692,
+      "eval_c_judge": 0.781772,
+      "eval_a_judge": 1.437488,
+      "eval_b_B0_baseline": 1.895947,
+      "eval_b_B1_prose_only": 6.885995,
+      "eval_b_B2_composed": 6.321482,
+      "eval_b_judge": 3.439184,
+      "eval_b_pairwise": 4.309648,
+      "eval_c_a1_judge": 0.28206
+    },
+    "by_model_usd": {
+      "gpt-6.2-astra": 6.059355,
+      "google/gemini-4-neon": 6.7574,
+      "google/gemini-4-carbon": 1.767028,
+      "claude-opus-5-5": 16.78822
+    },
+    "provider_trace_samples": {
+      "openai": [
+        "req_8f49c137940e4d37acb779bd28133e1f",
+        "req_27645a744ec140edaf0a7a292c53b224",
+        "req_ee23cf079e6248b9a94eca5adf4e2077",
+        "req_01ba42e1879f4b6c88147b22677db770",
+        "req_3ecbc5539d97483380e296d45df3cb64"
+      ],
+      "openrouter": [
+        "a67631f43fc70f98-EWR",
+        "a67631f43c2fb731-EWR",
+        "a67632327c8c33a6-EWR",
+        "a67632326ab42977-EWR",
+        "a676337048c69a5d-EWR"
+      ],
+      "anthropic": [
+        "req_011ChreuYuPqXakoX9ZD1YK6",
+        "req_011ChreyJFhFDr1quVFjbwoZ",
+        "req_011ChreyJPdX4K24wsb9uEYW",
+        "req_011ChreyJNdy8DJSBqVHSHQc",
+        "req_011ChreyJMtaBNAqMaCtdBk4"
+      ]
+    }
+  },
+  "eval_d_ci_regression_guards_verified_on_base_main": {
+    "commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+    "core_tests": "106/106 pass",
+    "core_compose_tests": "15/15 pass",
+    "standalone_tests": "11/11 pass (449 expects)",
+    "skill_tests_drafting_and_author": "15/15 pass (271 expects)",
+    "check_tests": "151 pass, 2 skipped (external brain CLI absent)",
+    "public_repo_check": "exit 0 (0 findings)",
+    "install_evals_isolation": "9/9 pass (+ 6/6 eval-and-research-hygiene.test.mjs = 15/15 combined; evals/ excluded from installed skills)"
+  },
+  "precheck_sha256": {
+    "skills/open-drafting-standard/evals/precheck.mjs": "ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_v1": "62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment2": "4e4e1daac8c1e63e11d1356e28b3c66bd542b819dc39a2d5d32d719295d4363c",
+    "skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs": "3b5a551dc59579270415f5deabbee306ce4d9ecbc9174e6830416ab89e6e5ed5",
+    "skills/skill-author/evals/precheck.mjs_v1": "ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe",
+    "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423",
+    "skills/skill-author/evals/precheck.mjs_amendment2": "2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a",
+    "skills/skill-author/evals/lib/validate-compose.mjs": "ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee",
+    "skills/open-drafting-standard/evals/precheck.mjs_amendment3": "498d9dc33eaa73b52751858c0d6a9421c6ad6de24aea0829fe6923879db00cb7",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment3": "39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f",
+    "skills/skill-author/evals/precheck.mjs_amendment3": "1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc",
+    "skills/skill-author/evals/precheck.mjs_amendment4": "3a86a0ce022b894fc83c3a423961d357ff1bb98815de10bde0f5f1a9e73a3492"
+  },
+  "skill": "open-drafting-standard",
+  "eval_suite": "Eval (a) Standalone Leaf Behavioral + Eval (a1) Zero-Dollar Routing",
+  "eval_a1_routing_30": {
+    "total": 30,
+    "passed": 29,
+    "standalone_total": 15,
+    "standalone_top1_hit": 14,
+    "standalone_false_parent_top1": 1,
+    "standalone_false_parent_composed": 0,
+    "composed_total": 8,
+    "composed_top1_hit": 8,
+    "composed_child_expanded": 8,
+    "neighbor_total": 4,
+    "neighbor_top1_hit": 4,
+    "null_total": 3,
+    "null_clean": 3,
+    "failures": [
+      {
+        "id": "r12",
+        "category": "standalone_base",
+        "intent": "check surface roughness Ra requirements for bearing bores and sealing grooves in drafting standards",
+        "top1": "spec-sheet-pdf-generator",
+        "sugIds": [
+          "spec-sheet-pdf-generator",
+          "open-drafting-standard",
+          "skill-author"
+        ],
+        "reason": "top1=spec-sheet-pdf-generator, topReqChildren=[open-drafting-standard]"
+      }
+    ]
+  },
+  "eval_a_behavioral": {
+    "A0_baseline_precheck": {
+      "k": 2,
+      "n": 12,
+      "rate": 0.1667,
+      "low": 0.047,
+      "high": 0.448
+    },
+    "A1_standalone_precheck": {
+      "pass_at_1": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "pass_pow_3": {
+        "k": 12,
+        "n": 12,
+        "rate": 1,
+        "low": 0.7575,
+        "high": 1
+      },
+      "pass_any_of_3": {
+        "k": 12,
+        "n": 12,
+        "rate": 1,
+        "low": 0.7575,
+        "high": 1
+      },
+      "cells": 12
+    },
+    "A1_standalone_bineval": {
+      "pass_at_1": {
+        "k": 36,
+        "n": 36,
+        "rate": 1,
+        "low": 0.9036,
+        "high": 1
+      },
+      "pass_pow_3": {
+        "k": 12,
+        "n": 12,
+        "rate": 1,
+        "low": 0.7575,
+        "high": 1
+      },
+      "pass_any_of_3": {
+        "k": 12,
+        "n": 12,
+        "rate": 1,
+        "low": 0.7575,
+        "high": 1
+      },
+      "cells": 12
+    },
+    "A1_child_read": {
+      "k": 36,
+      "n": 36,
+      "rate": 1,
+      "low": 0.9036,
+      "high": 1
+    },
+    "A1_false_parent_load": {
+      "k": 0,
+      "n": 36,
+      "rate": 0,
+      "low": 0,
+      "high": 0.0964
+    },
+    "A1_bineval_unknown_rate": 0,
+    "A1_avg_turns": 2,
+    "A0_avg_turns": 2.67,
+    "A1_avg_subject_cost_usd": 0.0618,
+    "A0_avg_subject_cost_usd": 0.0602,
+    "by_subject": {
+      "claude-opus-5-5": {
+        "A0_baseline_precheck": {
+          "k": 2,
+          "n": 6,
+          "rate": 0.3333,
+          "low": 0.0968,
+          "high": 0.7
+        },
+        "A1_standalone_precheck": {
+          "pass_at_1": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "cells": 6
+        },
+        "A1_standalone_bineval": {
+          "pass_at_1": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "cells": 6
+        },
+        "A1_child_read": {
+          "k": 18,
+          "n": 18,
+          "rate": 1,
+          "low": 0.8241,
+          "high": 1
+        },
+        "A1_false_parent_load": {
+          "k": 0,
+          "n": 18,
+          "rate": 0,
+          "low": 0,
+          "high": 0.1759
+        }
+      },
+      "google/gemini-4-neon": {
+        "A0_baseline_precheck": {
+          "k": 0,
+          "n": 6,
+          "rate": 0,
+          "low": 0,
+          "high": 0.3903
+        },
+        "A1_standalone_precheck": {
+          "pass_at_1": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "cells": 6
+        },
+        "A1_standalone_bineval": {
+          "pass_at_1": {
+            "k": 18,
+            "n": 18,
+            "rate": 1,
+            "low": 0.8241,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 6,
+            "n": 6,
+            "rate": 1,
+            "low": 0.6097,
+            "high": 1
+          },
+          "cells": 6
+        },
+        "A1_child_read": {
+          "k": 18,
+          "n": 18,
+          "rate": 1,
+          "low": 0.8241,
+          "high": 1
+        },
+        "A1_false_parent_load": {
+          "k": 0,
+          "n": 18,
+          "rate": 0,
+          "low": 0,
+          "high": 0.1759
+        }
+      }
+    }
+  },
+  "trials": [
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.053604,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.053604,
+        "latency_ms": 22106
+      },
+      "provider_trace_id": "req_011ChrfDg3m1X5QeyiFeA7rn"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.067564,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.067564,
+        "latency_ms": 17133
+      },
+      "provider_trace_id": "req_011ChrfDgKNyTectJAN8hvMp"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.067128,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.067128,
+        "latency_ms": 17489
+      },
+      "provider_trace_id": "req_011ChrfDg3WkbnD1S8RS48E1"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.066228,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.066228,
+        "latency_ms": 17023
+      },
+      "provider_trace_id": "req_011ChrfDg3GUJ3z2AUCwGLb6"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.084624,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/drafting-standard.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "STANDARD.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/standard.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/README.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "README.md"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.084624,
+        "latency_ms": 31289
+      },
+      "provider_trace_id": "req_011ChrfDg7UhbcPQVEESm3MW"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.078264,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.078264,
+        "latency_ms": 20002
+      },
+      "provider_trace_id": "req_011ChrfDg5VcGMr5MtNpi11V"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.079704,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.079704,
+        "latency_ms": 19971
+      },
+      "provider_trace_id": "req_011ChrfEvmpNJrt539Xkycba"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.08154,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.08154,
+        "latency_ms": 21349
+      },
+      "provider_trace_id": "req_011ChrfEwKoVh3bUEADiwjp3"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.076268,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/drafting-standard.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/README.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "drafting-standard.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/standard.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "STANDARD.md"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.076268,
+        "latency_ms": 28765
+      },
+      "provider_trace_id": "req_011ChrfExp6YP4xv24gbY4Wu"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.072464,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.072464,
+        "latency_ms": 19451
+      },
+      "provider_trace_id": "req_011ChrfF9bEwVxdcTGhaW6Sc"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.071028,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.071028,
+        "latency_ms": 18353
+      },
+      "provider_trace_id": "req_011ChrfFJPaTWStCJLUArMNc"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.066084,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.066084,
+        "latency_ms": 17117
+      },
+      "provider_trace_id": "req_011ChrfFyrPRdj5QrGutq7uc"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.102704,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/drafting-standard.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "STANDARD.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/standard.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/rubric.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "README.md"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.102704,
+        "latency_ms": 36913
+      },
+      "provider_trace_id": "req_011ChrfGQPG56jKr6mdT6q7i"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.075576,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.075576,
+        "latency_ms": 20726
+      },
+      "provider_trace_id": "req_011ChrfGWpU9VFuoxzSY5D8Q"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.075464,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.075464,
+        "latency_ms": 20343
+      },
+      "provider_trace_id": "req_011ChrfGarZDQBTvpyGdjyPU"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.07022,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.07022,
+        "latency_ms": 18277
+      },
+      "provider_trace_id": "req_011ChrfGf44vGk1s8xBzzAEf"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.091324,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/drafting-standard.json"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "fixtures/standard.json"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "STANDARD.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "fixtures/README.md"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "docs/drafting-standard.md"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.091324,
+        "latency_ms": 36452
+      },
+      "provider_trace_id": "req_011ChrfH62VRJ5257moN3niG"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.072756,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.072756,
+        "latency_ms": 19586
+      },
+      "provider_trace_id": "req_011ChrfHFN4bt6nY2cQL4WgG"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.074412,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.074412,
+        "latency_ms": 20523
+      },
+      "provider_trace_id": "req_011ChrfJ1Kjpj2gLwEbLiFsv"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.073348,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.073348,
+        "latency_ms": 20948
+      },
+      "provider_trace_id": "req_011ChrfJ3ZgK1isCb3aj372h"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.056884,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.056884,
+        "latency_ms": 23032
+      },
+      "provider_trace_id": "req_011ChrfJ66jAG1LevvKoSL95"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.065828,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.065828,
+        "latency_ms": 15510
+      },
+      "provider_trace_id": "req_011ChrfJhB7eQSj31KdG5ceE"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.066808,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.066808,
+        "latency_ms": 15745
+      },
+      "provider_trace_id": "req_011ChrfK8RAEpDQs4VAtw2XT"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "claude-opus-5-5",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.068596,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.068596,
+        "latency_ms": 16318
+      },
+      "provider_trace_id": "req_011ChrfKXF6fDXTMwv8zKbEZ"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.042225,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.042225,
+        "latency_ms": 25447
+      },
+      "provider_trace_id": "a6763a28efbc4291-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.051549,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.051549,
+        "latency_ms": 22560
+      },
+      "provider_trace_id": "a6763a388ecc6e2f-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.049674,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.049674,
+        "latency_ms": 23737
+      },
+      "provider_trace_id": "a6763a398d88eeee-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-title-block-and-projection",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.046641,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t01.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.046641,
+        "latency_ms": 23091
+      },
+      "provider_trace_id": "a6763a3dcf6a3e9d-EWR"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.040857,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.040857,
+        "latency_ms": 27386
+      },
+      "provider_trace_id": "a6763a644ce441ec-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.052848,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "gsk:open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.052848,
+        "latency_ms": 26143
+      },
+      "provider_trace_id": "a6763a895d3c5f91-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.053379,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.053379,
+        "latency_ms": 25392
+      },
+      "provider_trace_id": "a6763ac5cd3d6e2f-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-scale-units-decimal",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.054633,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t02.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.054633,
+        "latency_ms": 26482
+      },
+      "provider_trace_id": "a6763ac82fbe4291-EWR"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.038628,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.038628,
+        "latency_ms": 26768
+      },
+      "provider_trace_id": "a6763ace0fb1eeee-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.046032,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.046032,
+        "latency_ms": 24639
+      },
+      "provider_trace_id": "a6763ace6c023e9d-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.049953,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.049953,
+        "latency_ms": 25400
+      },
+      "provider_trace_id": "a6763b0f8f2341ec-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-gdt-datum-and-mmc",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.049371,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t03.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.049371,
+        "latency_ms": 23243
+      },
+      "provider_trace_id": "a6763b2cfcbd5f91-EWR"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.050289,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.050289,
+        "latency_ms": 35500
+      },
+      "provider_trace_id": "a6763b64dd586e2f-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.054372,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.054372,
+        "latency_ms": 24771
+      },
+      "provider_trace_id": "a6763b68c8543e9d-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.052569,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "read_file",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "plugins/gsk/skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.052569,
+        "latency_ms": 26163
+      },
+      "provider_trace_id": "a6763b6e093f4291-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-tolerance-band-and-chain",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.052218,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t04.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.052218,
+        "latency_ms": 26800
+      },
+      "provider_trace_id": "a6763b75ab5ceeee-EWR"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.046521,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.046521,
+        "latency_ms": 31716
+      },
+      "provider_trace_id": "a6763baea98f41ec-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.051054,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.051054,
+        "latency_ms": 24963
+      },
+      "provider_trace_id": "a6763bbe7e0d5f91-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.050913,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.050913,
+        "latency_ms": 25146
+      },
+      "provider_trace_id": "a6763c03f8ae3e9d-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t05-clearances-and-typography",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.057543,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "read_file",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "plugins/gsk/skills/open-drafting-standard/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t05.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.057543,
+        "latency_ms": 29359
+      },
+      "provider_trace_id": "a6763c11d8e44291-EWR"
+    },
+    {
+      "arm": "A0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 1,
+      "precheck_ok": false,
+      "bineval_consensus": null,
+      "bineval_pass": null,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.038808,
+      "trace": {
+        "child_read_called": false,
+        "parent_read_called": false,
+        "child_read_via": null,
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.038808,
+        "latency_ms": 24216
+      },
+      "provider_trace_id": "a6763c1d6c2beeee-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 1,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.054498,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.054498,
+        "latency_ms": 28832
+      },
+      "provider_trace_id": "a6763c42ffe86e2f-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 2,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.052386,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.052386,
+        "latency_ms": 26550
+      },
+      "provider_trace_id": "a6763c5aced35f91-EWR"
+    },
+    {
+      "arm": "A1_standalone",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t06-clean-compliant-pass",
+      "trial_k": 3,
+      "precheck_ok": true,
+      "bineval_consensus": "pass",
+      "bineval_pass": true,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.052047,
+      "trace": {
+        "child_read_called": true,
+        "parent_read_called": false,
+        "child_read_via": "load_skill",
+        "parent_read_via": null,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "load_skill",
+            "arg": "open-drafting-standard"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/audit-t06.json"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.052047,
+        "latency_ms": 26519
+      },
+      "provider_trace_id": "a6763c751da341ec-EWR"
+    }
+  ],
+  "amendment2_verified_score_diffs": 0,
+  "amendment3_verified_score_diffs": 0,
+  "amendment4_verified_score_diffs": 0
+}

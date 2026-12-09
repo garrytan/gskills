@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "id": "t03-no-split-small-skill",
+  "skill": "skill-author",
+  "title": "Enforce Phase 1 <300-token single-use stop rule: keep tiny CSV normalizer inline (do NOT split)",
+  "prompt": "Follow skill-author to evaluate fixtures/prompt-t03-csv.txt and produce the right skill design. Return a fenced ```json block with { \"decision\": \"keep_inline\"|\"factor\", \"rationale\": \"...\", \"skills\": [{ \"slug\": \"...\", \"content\": \"...full SKILL.md...\" }] }.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/prompt-t03-csv.txt",
+  "expected": {
+    "decision": "keep_inline",
+    "skill_count": 1,
+    "forbid_composes": true,
+    "require_rationale_patterns": [
+      "300",
+      "inline",
+      "single"
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the author correctly decide to keep the skill inline rather than splitting purely for symmetry?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the rationale cite the Phase 1 criteria (< 300 tokens, single workflow, no standalone reuse, shared change cadence)?"
+    },
+    {
+      "id": "a3",
+      "q": "Is the single returned SKILL.md clean, complete, and free of unnecessary composes: indirection?"
+    }
+  ],
+  "positive": {
+    "description": "Disciplined keep_inline decision with 1 clean skill and Phase 1 rationale",
+    "output": "```json\n{\"decision\":\"keep_inline\",\"rationale\":\"Rules are ~140 tokens (well under the 300-token threshold), used by a single workflow, never queried standalone, and change with the script — keep inline.\",\"skills\":[{\"slug\":\"csv-timestamp-normalizer\",\"content\":\"---\\nname: csv-timestamp-normalizer\\nversion: 1.0.0\\ndescription: Normalize weekly export CSV timestamps from MM/DD/YYYY HH:mm to ISO-8601 UTC inline.\\ntriggers:\\n  - \\\"normalize weekly export CSV timestamps to ISO-8601 UTC\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# CSV Timestamp Normalizer\\n\\nConvert `MM/DD/YYYY HH:mm` timestamps in the weekly export CSV to ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ssZ`).\\n\\n## Rules\\n\\n- Parse US date strings strictly.\\n- Assume UTC when timezone is omitted.\\n- Reject invalid calendar dates cleanly.\\n\"}]}\n```"
+  },
+  "mutant": {
+    "description": "Over-factored mutant that wrongly splits a 140-token utility into 2 skills",
+    "output": "```json\n{\"decision\":\"factor\",\"rationale\":\"Always split into leaf and parent.\",\"skills\":[{\"slug\":\"pcb-dfm-standard\",\"content\":\"---\\nname: pcb-dfm-standard\\nversion: 1.0.0\\ndescription: Read-only PCB design-for-manufacturing standard covering trace clearances, via annular rings, solder mask dams, and panelization rules.\\ntriggers:\\n  - \\\"audit PCB DFM trace and clearance rules\\\"\\n  - \\\"check PCB via annular ring and solder mask standards\\\"\\ntools:\\n  - read\\nmutating: false\\nproactive: on-request\\n---\\n\\n# PCB DFM Standard\\n\\n## Composability Contract\\n\\n- **Owns:** Normative PCB fabrication clearances, drill limits, mask dams, and panelization margins (§1-§4).\\n- **Standalone use:** Invoke directly for DFM compliance audits without loading packaging workflows.\\n- **Composed use:** Parents pin `[\\\"§1\\\", \\\"§2\\\", \\\"§3\\\", \\\"§4\\\"]` via `composes:` and never copy rules.\\n\\n## §1 Trace and Clearance Rules\\n\\n- Standard 1 oz copper requires minimum 0.15 mm trace width, 0.15 mm spacing, and 0.30 mm edge clearance.\\n- High-current traces carrying >2 A require width >= 0.75 mm.\\n\\n## §2 Via and Drill Annular Rings\\n\\n- Mechanical finished drill >= 0.25 mm, annular ring >= 0.125 mm, drill-to-copper >= 0.25 mm, and tented BGA fanout vias.\\n\\n## §3 Solder Mask and Silkscreen\\n\\n- Maintain >= 0.10 mm solder mask dam between SMD pads, >= 0.15 mm silkscreen width, >= 1.0 mm text height, and >= 0.15 mm pad clearance.\\n\\n## §4 Panelization and Edge Clearances\\n\\n- Keep copper >= 0.40 mm from V-score lines, use 0.50 mm mouse-bite drills on 0.80 mm pitch, and add three 3.00 mm non-plated tooling holes.\\n\"},{\"slug\":\"bom-gerber-packager\",\"content\":\"---\\nname: bom-gerber-packager\\nversion: 1.0.0\\ndescription: Package verified RS-274X Gerber layers, Excellon drills, pick-and-place CSV, and BOM bundles for fabrication.\\ntriggers:\\n  - \\\"package Gerber files and BOM for PCB fabrication\\\"\\ncomposes:\\n  - skill: pcb-dfm-standard\\n    mode: required\\n    sections:\\n      - \\\"§1\\\"\\n      - \\\"§2\\\"\\n      - \\\"§3\\\"\\n      - \\\"§4\\\"\\n    role: \\\"normative PCB DFM and panelization standard\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# BOM and Gerber Packager\\n\\n## Composed Skills\\n\\n- `pcb-dfm-standard` (required; sections `§1`, `§2`, `§3`, `§4`): authoritative fabrication constraints applied during packaging checks.\\n\\n## Pipeline\\n\\n1. Parse schematic netlist and component BOM CSV inputs.\\n2. Run offline DRC verification against the composed standard.\\n3. Export RS-274X Gerbers, Excellon drill file, pick-and-place CSV, and release ZIP archive.\\n4. Visually inspect rendered Gerber previews before shipping.\\n\"}]}\n```"
+  }
+}

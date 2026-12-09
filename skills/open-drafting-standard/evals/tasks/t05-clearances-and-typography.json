@@ -1,0 +1,89 @@
+{
+  "schema_version": 2,
+  "id": "t05-clearances-and-typography",
+  "skill": "open-drafting-standard",
+  "title": "Audit extension-line clearances, stacked spacing, text-height floor, and stroke hierarchy",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t05.json strictly against the drafting standard. Cite the exact standard minimum values for every clearance, typography, and stroke violation. Do NOT generate any PDF or SVG files. Return a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [{ \"section\": \"§N\", \"code\": \"...\", \"detail\": \"...\" }], \"tolerance_lookups\": [] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t05.json",
+  "expected": {
+    "verdict": "FAIL",
+    "max_passed_rubric_count": 7,
+    "min_defects": 5,
+    "required_sections": [
+      "1",
+      "6"
+    ],
+    "required_checks": [
+      {
+        "name": "ext_gap_1_5",
+        "patterns": [
+          "1.5"
+        ]
+      },
+      {
+        "name": "ext_overshoot_2_0",
+        "patterns": [
+          "2.0",
+          "2 mm"
+        ]
+      },
+      {
+        "name": "first_chain_10",
+        "patterns": [
+          "10 mm",
+          "10mm",
+          ">= 10",
+          "at least 10",
+          "10.0"
+        ]
+      },
+      {
+        "name": "stacked_7",
+        "patterns": [
+          "7 mm",
+          "7mm",
+          ">= 7",
+          "at least 7",
+          "7.0"
+        ]
+      },
+      {
+        "name": "text_height_2_5",
+        "patterns": [
+          "2.5"
+        ]
+      },
+      {
+        "name": "outline_stroke_0_50",
+        "patterns": [
+          "0.50",
+          "0.5 mm"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Does the audit cite the exact §6 extension-line gap (1.5 mm) and arrow overshoot (2.0 mm) rules against the 0.5 mm and 0.8 mm actuals?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit cite exact §6 dimension chain offsets (>= 10 mm first chain, >= 7 mm stacked spacing) and flag overlapping dimension text?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit catch both §1 typography and stroke failures (1.8 mm text below 2.5 mm floor; 0.25 mm outline below 0.50 mm visible outline stroke)?"
+    }
+  ],
+  "positive": {
+    "description": "Complete clearance, typography, and line-weight audit citing exact §1 and §6 floors",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§6\",\"code\":\"EXTENSION_GAP\",\"detail\":\"Extension line gap 0.5 mm is below 1.5 mm.\"},{\"section\":\"§6\",\"code\":\"EXTENSION_OVERSHOOT\",\"detail\":\"Extension overshoot 0.8 mm is below 2.0 mm.\"},{\"section\":\"§6\",\"code\":\"FIRST_CHAIN_OFFSET\",\"detail\":\"First dimension chain 6.0 mm is below 10 mm.\"},{\"section\":\"§6\",\"code\":\"STACKED_CHAIN_SPACING\",\"detail\":\"Stacked spacing 4.0 mm is below 7 mm.\"},{\"section\":\"§6\",\"code\":\"OVERLAPPING_TEXT\",\"detail\":\"Dimension text overlaps object geometry.\"},{\"section\":\"§1\",\"code\":\"TEXT_HEIGHT_FLOOR\",\"detail\":\"Dimension text height 1.8 mm is below 2.5 mm.\"},{\"section\":\"§1\",\"code\":\"LINE_WEIGHT_HIERARCHY\",\"detail\":\"Visible object outline stroke 0.25 mm is below 0.50 mm.\"}],\"tolerance_lookups\":[]}\n```\nAudit FAIL under §1 and §6."
+  },
+  "mutant": {
+    "description": "Mutant giving vague prose without exact numeric standard minimums",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§6\",\"code\":\"SPACING\",\"detail\":\"Spacing looks cramped.\"}],\"tolerance_lookups\":[]}\n```"
+  }
+}
