@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "part": {
+    "part_number": "PN-6105-A",
+    "revision": "REV-A",
+    "title": "HYDRAULIC MANIFOLD BLOCK",
+    "material": "4140 ALLOY STEEL",
+    "finish": "ZINC NICKEL PLATE",
+    "author": "Example Engineering",
+    "checker": "QA Drafting Desk",
+    "date": "2026-12-08",
+    "sheet_index": 1,
+    "sheet_count": 1
+  },
+  "sheet": {
+    "size": "A3",
+    "units": "mm",
+    "scale": "1:1",
+    "projection": "THIRD-ANGLE-ANSI",
+    "tolerance_class": "m",
+    "font_height_mm": 3
+  },
+  "envelope": {
+    "width": 120,
+    "height": 60,
+    "depth": 40
+  },
+  "datums": [
+    {
+      "label": "A",
+      "feature": "Bottom mounting face",
+      "view": "front"
+    },
+    {
+      "label": "B",
+      "feature": "Primary bearing bore axis",
+      "feature_id": "F1",
+      "view": "front"
+    },
+    {
+      "label": "C",
+      "feature": "Left locating edge",
+      "view": "front"
+    }
+  ],
+  "features": [
+    {
+      "id": "F1",
+      "kind": "bore",
+      "label": "MAIN BEARING BORE",
+      "x": 42,
+      "y": 30,
+      "diameter": 24,
+      "tol_plus": 0.02,
+      "tol_minus": 0,
+      "critical": true,
+      "ra_um": 0.8
+    },
+    {
+      "id": "F2",
+      "kind": "bore",
+      "label": "MOUNTING HOLE LEFT",
+      "x": 16,
+      "y": 16,
+      "diameter": 8.5,
+      "tol_plus": 0.1,
+      "tol_minus": 0.1,
+      "critical": false
+    },
+    {
+      "id": "F3",
+      "kind": "bore",
+      "label": "MOUNTING HOLE RIGHT",
+      "x": 104,
+      "y": 16,
+      "diameter": 8.5,
+      "tol_plus": 0.1,
+      "tol_minus": 0.1,
+      "critical": false
+    }
+  ],
+  "fcf": [
+    {
+      "id": "G1",
+      "control": "flatness",
+      "symbol": "FLAT",
+      "tolerance": 0.05,
+      "modifier": null,
+      "datums": [],
+      "applies_to": "Datum A mounting face",
+      "feature_kind": "planar"
+    },
+    {
+      "id": "G2",
+      "control": "position",
+      "symbol": "POS",
+      "tolerance": 0.15,
+      "diameter_zone": true,
+      "modifier": "M",
+      "datums": [
+        "A",
+        "B",
+        "C"
+      ],
+      "applies_to": "F2, F3 mounting holes",
+      "feature_kind": "size"
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "D1",
+      "axis": "x",
+      "view": "front",
+      "nominal": 120,
+      "tol_plus": 0.15,
+      "tol_minus": 0.15,
+      "span": "overall",
+      "reference": false,
+      "label_offset_mm": 12
+    },
+    {
+      "id": "D2",
+      "axis": "x",
+      "view": "front",
+      "nominal": 42,
+      "tol_plus": 0.1,
+      "tol_minus": 0.1,
+      "span": "segment",
+      "reference": false,
+      "label_offset_mm": 20
+    },
+    {
+      "id": "D3",
+      "axis": "x",
+      "view": "front",
+      "nominal": 78,
+      "span": "segment",
+      "reference": true,
+      "label_offset_mm": 20
+    },
+    {
+      "id": "D4",
+      "axis": "y",
+      "view": "front",
+      "nominal": 60,
+      "tol_plus": 0.15,
+      "tol_minus": 0.15,
+      "span": "overall",
+      "reference": false,
+      "label_offset_mm": 12
+    },
+    {
+      "id": "D5",
+      "axis": "z",
+      "view": "top",
+      "nominal": 40,
+      "tol_plus": 0.15,
+      "tol_minus": 0.15,
+      "span": "overall",
+      "reference": false,
+      "label_offset_mm": 12
+    }
+  ],
+  "notes": [
+    "PRESSURE TEST TO 210 BAR PRIOR TO SHIPMENT."
+  ]
+}

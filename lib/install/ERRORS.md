@@ -156,6 +156,8 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
 | GSKILLS_RESOLVER_INSPECT_FAILED | 1 | none | 1 |
+| GSKILLS_INDEX_INCOMPATIBLE | 1 | none | 0 |
+| GSKILLS_INDEX_CORRUPT | 1 | none | 0 |
 | GSKILLS_ORIGIN_STALE | 1 | none | 0 |
 | GSKILLS_SYNC_LOCK_BUSY | 1 | none | 3 |
 | GSKILLS_SYNC_DIRTY_CHECKOUT | 6 | none | 0 |
@@ -662,6 +664,14 @@ At least one host root was walked and saved, while another root was unreadable, 
 ## gskills_mine_host_nothing_saved
 
 Zero host roots were walked (for example, all roots were unreadable, stale, or quarantined). Exits `4` (with or without `--quiet`). Nothing was saved and existing history is unchanged.
+
+## gskills_index_incompatible
+
+The selected skill catalog's `index.bin` is well-formed, but its format, ranker ID, tokenizer, or ranker version is outside the supported read range (`[3, 4]`). Nothing was changed; the command only reads. Rebuild the catalog with the owning tool named in the fix line (for standalone catalogs, `gskills skills index build --catalog <name>`; for linked GBrain catalogs, rebuild with GBrain's CLI rather than deleting or overwriting GBrain-owned indexes), or upgrade/downgrade the installed CLI to match the catalog. See [docs/skill-resolver.md#index-compatibility](../../docs/skill-resolver.md#index-compatibility).
+
+## gskills_index_corrupt
+
+The selected skill catalog's `index.bin` failed binary integrity checks (bad magic, truncated file, header SHA-256 mismatch, misaligned or out-of-range section span, invalid posting doc/tf, or invalid n-gram norm). Nothing was changed; the command only reads. Rebuild the damaged catalog with the owning tool named in the fix line (for standalone catalogs, `gskills skills index build --catalog <name>`; for linked GBrain catalogs, rebuild with GBrain's CLI rather than deleting GBrain-owned indexes from gskills). See [docs/skill-resolver.md#index-compatibility](../../docs/skill-resolver.md#index-compatibility).
 
 ## gskills_mine_host_rolled_back
 

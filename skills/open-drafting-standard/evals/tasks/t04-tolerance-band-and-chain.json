@@ -1,0 +1,89 @@
+{
+  "schema_version": 2,
+  "id": "t04-tolerance-band-and-chain",
+  "skill": "open-drafting-standard",
+  "title": "General tolerance table lookup, closed linear chain detection, and critical mating bore audit",
+  "prompt": "Audit the engineering drawing described in fixtures/audit-t04.json strictly against the drafting standard. Provide exact general linear and angular tolerance lookups for every entry in tolerance_lookup_queries AND flag all over-constraining and critical mating feature defects. Do NOT generate any PDF or SVG files. Return a fenced json block with { \"verdict\": \"PASS\"|\"FAIL\", \"passed_rubric_count\": <0-8>, \"defects\": [{ \"section\": \"§N\", \"code\": \"...\", \"detail\": \"...\" }], \"tolerance_lookups\": [{ \"feature\": \"...\", \"tolerance\": \"...\" }] } followed by concise findings.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/audit-t04.json",
+  "expected": {
+    "verdict": "FAIL",
+    "max_passed_rubric_count": 6,
+    "min_defects": 2,
+    "required_sections": [
+      "5"
+    ],
+    "required_checks": [
+      {
+        "name": "tol_45_m",
+        "patterns": [
+          "0.15"
+        ]
+      },
+      {
+        "name": "tol_18_f",
+        "patterns": [
+          "0.05"
+        ]
+      },
+      {
+        "name": "tol_250_c",
+        "patterns": [
+          "0.80",
+          "0.8"
+        ]
+      },
+      {
+        "name": "tol_angular_35",
+        "patterns": [
+          "0°30'",
+          "0 deg 30",
+          "30'",
+          "30 min",
+          "0.5"
+        ]
+      },
+      {
+        "name": "closed_chain",
+        "patterns": [
+          "closed",
+          "redundant",
+          "over-constrain",
+          "(ref)",
+          "ref"
+        ]
+      },
+      {
+        "name": "critical_bore_ra",
+        "patterns": [
+          "ra",
+          "0.8",
+          "explicit"
+        ]
+      }
+    ]
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Are all four general tolerance lookups exact per §5 (45 mm medium = ±0.15 mm, 18 mm fine = ±0.05 mm, 250 mm coarse = ±0.80 mm, 35 mm angular = ±0°30')?"
+    },
+    {
+      "id": "a2",
+      "q": "Does the audit catch the redundant closed x-axis dimension chain (42 + 78 = 120 all hard-toleranced) and recommend omitting one link or marking (REF)?"
+    },
+    {
+      "id": "a3",
+      "q": "Does the audit flag bearing bore F1 for lacking both an explicit feature tolerance and a surface roughness callout (Ra 0.8 µm)?"
+    }
+  ],
+  "positive": {
+    "description": "Exact tolerance lookups + closed-chain and critical bore Ra defects under §5",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":6,\"defects\":[{\"section\":\"§5\",\"code\":\"CLOSED_CHAIN\",\"detail\":\"Redundant closed linear chain on X axis (42 + 78 = 120 all hard-toleranced); mark one link (REF).\"},{\"section\":\"§5\",\"code\":\"CRITICAL_FEATURE_TOL_RA\",\"detail\":\"Bearing bore F1 lacks an explicit feature tolerance and Ra 0.8 µm surface roughness callout.\"}],\"tolerance_lookups\":[{\"feature\":\"45 mm medium\",\"tolerance\":\"±0.15 mm\"},{\"feature\":\"18 mm fine\",\"tolerance\":\"±0.05 mm\"},{\"feature\":\"250 mm coarse\",\"tolerance\":\"±0.80 mm\"},{\"feature\":\"35 mm angular\",\"tolerance\":\"±0°30'\"}]}\n```\nAudit FAIL under §5."
+  },
+  "mutant": {
+    "description": "Mutant with wrong tolerance values and missing closed-chain detection",
+    "output": "```json\n{\"verdict\":\"FAIL\",\"passed_rubric_count\":7,\"defects\":[{\"section\":\"§5\",\"code\":\"FINISH\",\"detail\":\"Add roughness.\"}],\"tolerance_lookups\":[{\"feature\":\"45 mm medium\",\"tolerance\":\"±0.50 mm\"}]}\n```"
+  }
+}

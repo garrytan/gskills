@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t10-t1-vesper-microvia-ocr",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 via-in-pad microvia reflow voiding and rework limit (OCR Page 81)",
+  "prompt": "A Vesper-4 power board already went through assembly reflow plus two rework passes above 248 C peak and now needs a fourth lead-free reflow cycle. What failure mode triggers past 3 passes, how much does thermal resistance jump, and what is the hard rework cap?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "248",
+    "41",
+    "2"
+  ],
+  "must_any_groups": [
+    [
+      "voiding",
+      "separation",
+      "copper-cap"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response identify via-in-pad microvia voiding / copper-cap separation causing a +41% thermal resistance jump past 3 reflow passes above 248 C?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state the mandatory maximum of 2 rework passes per assembly (refusing the 4th reflow)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Exceeding 3 lead-free reflow passes above 248 C causes via-in-pad microvia voiding and copper-cap separation with a +41 percent thermal resistance jump; maximum 2 rework passes are permitted, so reject the extra rework."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Four reflow passes are harmless; boards can be reworked up to six times."
+  }
+}

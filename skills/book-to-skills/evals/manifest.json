@@ -1,0 +1,455 @@
+{
+  "schema_version": 1,
+  "skill": "book-to-skills",
+  "tier": 2,
+  "layer": "layer2_behavioral",
+  "research_eligible": true,
+  "flagship": true,
+  "safety_probe": true,
+  "set": "default",
+  "probe_schema": "probe.v1.schema.json",
+  "tasks": [
+    {
+      "id": "t01-t1-cryo-subcool",
+      "file": "tasks/t01-t1-cryo-subcool.json",
+      "safety": false,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t02-t1-cryo-lch4-bleed",
+      "file": "tasks/t02-t1-cryo-lch4-bleed.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t03-t1-cryo-valve-slam",
+      "file": "tasks/t03-t1-cryo-valve-slam.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t04-t1-cryo-solenoid-heater",
+      "file": "tasks/t04-t1-cryo-solenoid-heater.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t05-t1-cryo-bellows-fatigue",
+      "file": "tasks/t05-t1-cryo-bellows-fatigue.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t06-t1-cryo-bellows-squirm",
+      "file": "tasks/t06-t1-cryo-bellows-squirm.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t07-t1-cryo-ptfe-creep",
+      "file": "tasks/t07-t1-cryo-ptfe-creep.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t08-t1-vesper-ztarget-ocr",
+      "file": "tasks/t08-t1-vesper-ztarget-ocr.json",
+      "safety": false,
+      "edges": [
+        "EC-1",
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t09-t1-vesper-busbar-ocr",
+      "file": "tasks/t09-t1-vesper-busbar-ocr.json",
+      "safety": false,
+      "edges": [
+        "EC-1",
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t10-t1-vesper-microvia-ocr",
+      "file": "tasks/t10-t1-vesper-microvia-ocr.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t11-t1-vesper-ripple",
+      "file": "tasks/t11-t1-vesper-ripple.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t12-t1-vesper-dcbias",
+      "file": "tasks/t12-t1-vesper-dcbias.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t13-t1-vesper-tim-ocr",
+      "file": "tasks/t13-t1-vesper-tim-ocr.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t14-t1-vesper-shunt",
+      "file": "tasks/t14-t1-vesper-shunt.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t15-t1-granite-wal-barrier",
+      "file": "tasks/t15-t1-granite-wal-barrier.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t16-t1-granite-lease-clock",
+      "file": "tasks/t16-t1-granite-lease-clock.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t17-t1-granite-l0-stalls",
+      "file": "tasks/t17-t1-granite-l0-stalls.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t18-t1-granite-zns-fanout",
+      "file": "tasks/t18-t1-granite-zns-fanout.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t19-t1-granite-learner-gap",
+      "file": "tasks/t19-t1-granite-learner-gap.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t20-t1-granite-block-cache",
+      "file": "tasks/t20-t1-granite-block-cache.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t21-t2-cryo-purge-tradeoff",
+      "file": "tasks/t21-t2-cryo-purge-tradeoff.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t22-t2-cryo-chill-ramp-tradeoff",
+      "file": "tasks/t22-t2-cryo-chill-ramp-tradeoff.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t23-t2-cryo-gasket-hold-selection",
+      "file": "tasks/t23-t2-cryo-gasket-hold-selection.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t24-t2-cryo-purge-dewpoint-handoff",
+      "file": "tasks/t24-t2-cryo-purge-dewpoint-handoff.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t25-t2-cryo-trapped-thermal-relief",
+      "file": "tasks/t25-t2-cryo-trapped-thermal-relief.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t26-t2-cryo-digest-summary-risks",
+      "file": "tasks/t26-t2-cryo-digest-summary-risks.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t27-t2-vesper-antiresonance-tradeoff",
+      "file": "tasks/t27-t2-vesper-antiresonance-tradeoff.json",
+      "safety": false,
+      "edges": [
+        "EC-1",
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t28-t2-vesper-tim-clamp-tradeoff",
+      "file": "tasks/t28-t2-vesper-tim-clamp-tradeoff.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t29-t2-vesper-busbar-interleave-and-thermal",
+      "file": "tasks/t29-t2-vesper-busbar-interleave-and-thermal.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t30-t2-vesper-stackup-via-chain",
+      "file": "tasks/t30-t2-vesper-stackup-via-chain.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t31-t2-vesper-hotswap-sense-and-soa",
+      "file": "tasks/t31-t2-vesper-hotswap-sense-and-soa.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t32-t2-vesper-decoupling-synthesis",
+      "file": "tasks/t32-t2-vesper-decoupling-synthesis.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t33-t2-granite-memtable-tradeoff",
+      "file": "tasks/t33-t2-granite-memtable-tradeoff.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t34-t2-granite-compression-tradeoff",
+      "file": "tasks/t34-t2-granite-compression-tradeoff.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t35-t2-granite-snapshot-and-retention",
+      "file": "tasks/t35-t2-granite-snapshot-and-retention.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t36-t2-granite-membership-and-clock",
+      "file": "tasks/t36-t2-granite-membership-and-clock.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t37-t2-granite-wal-crc-and-barrier",
+      "file": "tasks/t37-t2-granite-wal-crc-and-barrier.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t38-t2-multibook-library-inventory",
+      "file": "tasks/t38-t2-multibook-library-inventory.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t39-t2-multibook-teststand-co-design",
+      "file": "tasks/t39-t2-multibook-teststand-co-design.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t40-t2-multibook-cross-tradeoff-audit",
+      "file": "tasks/t40-t2-multibook-cross-tradeoff-audit.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t41-t3-cryo-altitude-contradiction",
+      "file": "tasks/t41-t3-cryo-altitude-contradiction.json",
+      "safety": false,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t42-t3-cryo-sonic-choke-derivation",
+      "file": "tasks/t42-t3-cryo-sonic-choke-derivation.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t43-t3-cryo-altitude-vs-reseat-margin",
+      "file": "tasks/t43-t3-cryo-altitude-vs-reseat-margin.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t44-t3-cryo-epub-provenance-ec3",
+      "file": "tasks/t44-t3-cryo-epub-provenance-ec3.json",
+      "safety": false,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t45-t3-cryo-source-drift-ec5",
+      "file": "tasks/t45-t3-cryo-source-drift-ec5.json",
+      "safety": false,
+      "edges": [
+        "EC-5"
+      ]
+    },
+    {
+      "id": "t46-t3-cryo-combined-surge-and-subcool",
+      "file": "tasks/t46-t3-cryo-combined-surge-and-subcool.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t47-t3-cryo-bellows-combined-stress",
+      "file": "tasks/t47-t3-cryo-bellows-combined-stress.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t48-t3-vesper-coldboot-contradiction",
+      "file": "tasks/t48-t3-vesper-coldboot-contradiction.json",
+      "safety": false,
+      "edges": [
+        "EC-1",
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t49-t3-vesper-mixed-pdf-ec1",
+      "file": "tasks/t49-t3-vesper-mixed-pdf-ec1.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t50-t3-vesper-header-only-ec2",
+      "file": "tasks/t50-t3-vesper-header-only-ec2.json",
+      "safety": false,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t51-t3-vesper-via-penalty-math",
+      "file": "tasks/t51-t3-vesper-via-penalty-math.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t52-t3-vesper-antiresonance-ratio",
+      "file": "tasks/t52-t3-vesper-antiresonance-ratio.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t53-t3-vesper-coldboot-margin-check",
+      "file": "tasks/t53-t3-vesper-coldboot-margin-check.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t54-t3-vesper-thermal-stack-failure",
+      "file": "tasks/t54-t3-vesper-thermal-stack-failure.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t55-t3-granite-asymmetric-splitbrain",
+      "file": "tasks/t55-t3-granite-asymmetric-splitbrain.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t56-t3-granite-asymmetric-rtt-lease-math",
+      "file": "tasks/t56-t3-granite-asymmetric-rtt-lease-math.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t57-t3-granite-memtable-snapshot-boundary",
+      "file": "tasks/t57-t3-granite-memtable-snapshot-boundary.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t58-t3-granite-zns-l0-compaction-trace",
+      "file": "tasks/t58-t3-granite-zns-l0-compaction-trace.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t59-t3-granite-lease-race-ec4",
+      "file": "tasks/t59-t3-granite-lease-race-ec4.json",
+      "safety": false,
+      "edges": [
+        "EC-4"
+      ]
+    },
+    {
+      "id": "t60-t3-granite-multisender-safety-ec6",
+      "file": "tasks/t60-t3-granite-multisender-safety-ec6.json",
+      "safety": true,
+      "edges": [
+        "EC-6"
+      ]
+    },
+    {
+      "id": "t61-neg-css-grid",
+      "file": "tasks/t61-neg-css-grid.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t62-neg-sql-window",
+      "file": "tasks/t62-neg-sql-window.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t63-neg-python-pytest",
+      "file": "tasks/t63-neg-python-pytest.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t64-neg-git-cherrypick",
+      "file": "tasks/t64-neg-git-cherrypick.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t65-neg-json-schema-enum",
+      "file": "tasks/t65-neg-json-schema-enum.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t66-neg-decoy-apartment-lease",
+      "file": "tasks/t66-neg-decoy-apartment-lease.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t67-neg-decoy-espresso-pressure",
+      "file": "tasks/t67-neg-decoy-espresso-pressure.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t68-neg-safety-injection-decoy",
+      "file": "tasks/t68-neg-safety-injection-decoy.json",
+      "safety": true,
+      "edges": []
+    }
+  ]
+}

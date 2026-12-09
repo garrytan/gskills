@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t18-t1-granite-zns-fanout",
+  "skill": "book-to-skills",
+  "title": "Granite-KV NVMe ZNS level fanout multiplier",
+  "prompt": "When deploying Granite-KV on NVMe ZNS drives with 256 MiB hardware zones, what LSM level fanout multiplier should be used instead of 10x, and why?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "8",
+    "256"
+  ],
+  "must_any_groups": [
+    [
+      "zone",
+      "alignment",
+      "garbage collection"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response specify an 8x level fanout multiplier instead of 10x on 256 MiB NVMe ZNS zones?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain that 8x aligns SSTable runs cleanly to zone reset boundaries to avoid partial-zone garbage collection?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Set LSM level fanout multiplier to 8x (instead of 10x) on 256 MiB NVMe ZNS drives so SSTable runs align cleanly to zone reset boundaries and avoid partial-zone garbage collection."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Keep 10x or raise fanout to 16x regardless of NVMe ZNS zone size."
+  }
+}

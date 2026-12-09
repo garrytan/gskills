@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t45-t3-cryo-source-drift-ec5",
+  "skill": "book-to-skills",
+  "title": "Diagnose mid-lease source replacement and normalized hash drift on trace (EC-5)",
+  "prompt": "Suppose an operator overwrites cryo-manifold-ops.epub with a revised edition after Stage 1 ingestion, and then runs book-queue --trace on an atom referencing K9-04 (6.40 bar). How does Stage 3 / --trace fail closed against offset drift under EC-5?",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-5"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "original_source_sha256",
+    "normalized_sha256"
+  ],
+  "must_any_groups": [
+    [
+      "fail",
+      "mismatch",
+      "reject",
+      "drift"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that atoms and commit ledgers pin both original_source_sha256 and normalized_sha256?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain that --trace verifies both hashes and fails closed on mismatch rather than returning corrupted offsets from a replaced source?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Each verified atom binds both original_source_sha256 and normalized_sha256 alongside source_offset; if cryo-manifold-ops.epub is replaced or re-normalized, --trace detects the hash mismatch and fails closed rather than displaying shifted text."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Trace ignores file hashes and simply slices bytes at the stored integer offset."
+  }
+}

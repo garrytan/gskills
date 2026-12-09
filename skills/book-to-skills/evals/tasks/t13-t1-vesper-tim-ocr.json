@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t13-t1-vesper-tim-ocr",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 cold-plate flatness and TIM bondline target (OCR Page 134)",
+  "prompt": "What cold-plate flatness tolerance per 100 mm span and what phase-change TIM bondline target and clamp pressure are specified for Vesper-4 high-power modules?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "0.035",
+    "0.075",
+    "240"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state cold-plate flatness <= 0.035 mm per 100 mm span?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state phase-change TIM bondline target of 0.075 mm under 240 kPa clamp load?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Specify cold-plate flatness <= 0.035 mm per 100 mm span and a 0.075 mm phase-change TIM bondline under 240 kPa clamp load."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Flatness within 0.25 mm per 100 mm and 0.5 mm TIM bondline at 50 kPa."
+  }
+}

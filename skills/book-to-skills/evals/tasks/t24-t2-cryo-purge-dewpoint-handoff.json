@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t24-t2-cryo-purge-dewpoint-handoff",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 pre-chill inerting exit criteria vs dry-hold dew point",
+  "prompt": "Compare the Kestrel-9 helium supply dew-point requirement for dry-hold anti-icing against the pre-chill effluent qualification gate (dew point, consecutive interval count/duration, and residual O2 limit).",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "198",
+    "205",
+    "120",
+    "1.2"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response distinguish supply helium dew point < 198 K (dry-hold anti-icing) from effluent dew point < 205 K across three consecutive 120 s intervals?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response include the residual oxygen analyzer limit of < 1.2% by volume?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Dry-hold anti-icing requires supply helium dew point below 198 K (>= 32 L/min), while pre-chill qualification requires effluent dew point below 205 K for three consecutive 120 s intervals and residual oxygen below 1.2 percent by volume."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Any nitrogen purge below 240 K dew point for 30 seconds with under 5 percent oxygen passes."
+  }
+}

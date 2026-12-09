@@ -1,0 +1,1826 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-09T19:17:48.487Z",
+  "base_main_commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+  "preregistration_commit": "a7e328a3e632b9b7c59c08fcc15f01ea997c076e",
+  "preregistration_file": "skills/open-drafting-standard/evals/PREREG.md",
+  "amendment1_applied_at": "2026-12-09T19:11:39.262Z",
+  "models": {
+    "subjects": [
+      {
+        "id": "claude-opus-5-5",
+        "provider": "anthropic_direct",
+        "family": "anthropic"
+      },
+      {
+        "id": "google/gemini-4-neon",
+        "provider": "openrouter",
+        "family": "google",
+        "reasoning_effort": "medium"
+      }
+    ],
+    "judges_cross_family_policy": {
+      "on_anthropic_subject": [
+        "google/gemini-4-carbon",
+        "gpt-6.2-astra"
+      ],
+      "on_google_subject": [
+        "claude-opus-5-5",
+        "gpt-6.2-astra"
+      ]
+    }
+  },
+  "preflights": {
+    "selftest_keyless": {
+      "passed": 59,
+      "failed": 0,
+      "details": []
+    },
+    "live_api_1call": {
+      "passed": 4,
+      "total": 4,
+      "cost_usd": 0.006619
+    },
+    "aa_noise_floor": {
+      "pairs": 4,
+      "spurious_directional_wins": 0,
+      "position_flip_rate": 0,
+      "passed": true
+    }
+  },
+  "api_spend": {
+    "total_usd": 31.372003,
+    "budget_cap_usd": 220,
+    "total_api_calls": 1023,
+    "by_phase_usd": {
+      "api_preflight": 0.006619,
+      "aa_noise_floor": 0.186171,
+      "eval_c_C0_baseline": 0.403558,
+      "eval_c_C1_skill_author": 2.474651,
+      "eval_a_A0_baseline": 0.722736,
+      "eval_a_A1_standalone": 2.224692,
+      "eval_c_judge": 0.781772,
+      "eval_a_judge": 1.437488,
+      "eval_b_B0_baseline": 1.895947,
+      "eval_b_B1_prose_only": 6.885995,
+      "eval_b_B2_composed": 6.321482,
+      "eval_b_judge": 3.439184,
+      "eval_b_pairwise": 4.309648,
+      "eval_c_a1_judge": 0.28206
+    },
+    "by_model_usd": {
+      "gpt-6.2-astra": 6.059355,
+      "google/gemini-4-neon": 6.7574,
+      "google/gemini-4-carbon": 1.767028,
+      "claude-opus-5-5": 16.78822
+    },
+    "provider_trace_samples": {
+      "openai": [
+        "req_8f49c137940e4d37acb779bd28133e1f",
+        "req_27645a744ec140edaf0a7a292c53b224",
+        "req_ee23cf079e6248b9a94eca5adf4e2077",
+        "req_01ba42e1879f4b6c88147b22677db770",
+        "req_3ecbc5539d97483380e296d45df3cb64"
+      ],
+      "openrouter": [
+        "a67631f43fc70f98-EWR",
+        "a67631f43c2fb731-EWR",
+        "a67632327c8c33a6-EWR",
+        "a67632326ab42977-EWR",
+        "a676337048c69a5d-EWR"
+      ],
+      "anthropic": [
+        "req_011ChreuYuPqXakoX9ZD1YK6",
+        "req_011ChreyJFhFDr1quVFjbwoZ",
+        "req_011ChreyJPdX4K24wsb9uEYW",
+        "req_011ChreyJNdy8DJSBqVHSHQc",
+        "req_011ChreyJMtaBNAqMaCtdBk4"
+      ]
+    }
+  },
+  "eval_d_ci_regression_guards_verified_on_base_main": {
+    "commit": "b787b24bb3a294c114b1d2ebee23ef926192e671",
+    "core_tests": "106/106 pass",
+    "core_compose_tests": "15/15 pass",
+    "standalone_tests": "11/11 pass (449 expects)",
+    "skill_tests_drafting_and_author": "15/15 pass (271 expects)",
+    "check_tests": "151 pass, 2 skipped (external brain CLI absent)",
+    "public_repo_check": "exit 0 (0 findings)",
+    "install_evals_isolation": "9/9 pass (+ 6/6 eval-and-research-hygiene.test.mjs = 15/15 combined; evals/ excluded from installed skills)"
+  },
+  "precheck_sha256": {
+    "skills/open-drafting-standard/evals/precheck.mjs": "ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_v1": "62bc609a60b8653f39c6884f60b0c78d7c0e35cd3c64a2c77e9debda1069c55c",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment2": "4e4e1daac8c1e63e11d1356e28b3c66bd542b819dc39a2d5d32d719295d4363c",
+    "skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs": "3b5a551dc59579270415f5deabbee306ce4d9ecbc9174e6830416ab89e6e5ed5",
+    "skills/skill-author/evals/precheck.mjs_v1": "ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe",
+    "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423",
+    "skills/skill-author/evals/precheck.mjs_amendment2": "2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a",
+    "skills/skill-author/evals/lib/validate-compose.mjs": "ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee",
+    "skills/open-drafting-standard/evals/precheck.mjs_amendment3": "498d9dc33eaa73b52751858c0d6a9421c6ad6de24aea0829fe6923879db00cb7",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment3": "39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f",
+    "skills/skill-author/evals/precheck.mjs_amendment3": "1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc",
+    "skills/skill-author/evals/precheck.mjs_amendment4": "3a86a0ce022b894fc83c3a423961d357ff1bb98815de10bde0f5f1a9e73a3492"
+  },
+  "skill": "skill-author",
+  "eval_suite": "Eval (c) Composable Skill Authoring (Standalone skill-author; linked external skill-creator tracked separately)",
+  "amendment1_note": "Locked v1 precheck.mjs used a non-greedy triple-backtick regex that truncated 5 valid t02 bundles containing nested JSON code fences inside skills[].content, and raw verbatim quote grounding rejected 5 JSON-escaped quotes. Amendment 1 patched extractBundleJson to balanced-brace scanning and checked quote grounding against decoded skills[].content on the exact saved Wave C transcripts (zero subject re-runs). Both Locked v1 Raw and Amendment 1 numbers are reported side by side.",
+  "eval_c_behavioral": {
+    "C0_baseline_precheck_v1": {
+      "k": 1,
+      "n": 8,
+      "rate": 0.125,
+      "low": 0.0224,
+      "high": 0.4709
+    },
+    "C0_baseline_precheck_a1": {
+      "k": 1,
+      "n": 8,
+      "rate": 0.125,
+      "low": 0.0224,
+      "high": 0.4709
+    },
+    "C1_locked_v1_raw": {
+      "precheck": {
+        "pass_at_1": {
+          "k": 19,
+          "n": 24,
+          "rate": 0.7917,
+          "low": 0.5953,
+          "high": 0.9076
+        },
+        "pass_pow_3": {
+          "k": 6,
+          "n": 8,
+          "rate": 0.75,
+          "low": 0.4093,
+          "high": 0.9285
+        },
+        "pass_any_of_3": {
+          "k": 7,
+          "n": 8,
+          "rate": 0.875,
+          "low": 0.5291,
+          "high": 0.9776
+        },
+        "cells": 8
+      },
+      "bineval": {
+        "pass_at_1": {
+          "k": 14,
+          "n": 24,
+          "rate": 0.5833,
+          "low": 0.3883,
+          "high": 0.7553
+        },
+        "pass_pow_3": {
+          "k": 2,
+          "n": 8,
+          "rate": 0.25,
+          "low": 0.0715,
+          "high": 0.5907
+        },
+        "pass_any_of_3": {
+          "k": 7,
+          "n": 8,
+          "rate": 0.875,
+          "low": 0.5291,
+          "high": 0.9776
+        },
+        "cells": 8
+      },
+      "bineval_unknown_rate": 0.0526,
+      "validator_passed_final": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      }
+    },
+    "C1_amendment1_repaired": {
+      "precheck": {
+        "pass_at_1": {
+          "k": 24,
+          "n": 24,
+          "rate": 1,
+          "low": 0.862,
+          "high": 1
+        },
+        "pass_pow_3": {
+          "k": 8,
+          "n": 8,
+          "rate": 1,
+          "low": 0.6756,
+          "high": 1
+        },
+        "pass_any_of_3": {
+          "k": 8,
+          "n": 8,
+          "rate": 1,
+          "low": 0.6756,
+          "high": 1
+        },
+        "cells": 8
+      },
+      "bineval": {
+        "pass_at_1": {
+          "k": 24,
+          "n": 24,
+          "rate": 1,
+          "low": 0.862,
+          "high": 1
+        },
+        "pass_pow_3": {
+          "k": 8,
+          "n": 8,
+          "rate": 1,
+          "low": 0.6756,
+          "high": 1
+        },
+        "pass_any_of_3": {
+          "k": 8,
+          "n": 8,
+          "rate": 1,
+          "low": 0.6756,
+          "high": 1
+        },
+        "cells": 8
+      },
+      "bineval_unknown_rate": 0,
+      "runtime_resolve_verified_2skill_tasks": {
+        "k": 18,
+        "n": 18,
+        "rate": 1,
+        "low": 0.8241,
+        "high": 1
+      },
+      "validator_passed_final": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      },
+      "skill_author_read": {
+        "k": 24,
+        "n": 24,
+        "rate": 1,
+        "low": 0.862,
+        "high": 1
+      },
+      "avg_turns": 3,
+      "avg_subject_cost_usd": 0.1031
+    },
+    "by_subject": {
+      "claude-opus-5-5": {
+        "C0_baseline_precheck_v1": {
+          "k": 1,
+          "n": 4,
+          "rate": 0.25,
+          "low": 0.0456,
+          "high": 0.6994
+        },
+        "C0_baseline_precheck_a1": {
+          "k": 1,
+          "n": 4,
+          "rate": 0.25,
+          "low": 0.0456,
+          "high": 0.6994
+        },
+        "C1_locked_v1_precheck": {
+          "pass_at_1": {
+            "k": 10,
+            "n": 12,
+            "rate": 0.8333,
+            "low": 0.552,
+            "high": 0.953
+          },
+          "pass_pow_3": {
+            "k": 3,
+            "n": 4,
+            "rate": 0.75,
+            "low": 0.3006,
+            "high": 0.9544
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        },
+        "C1_locked_v1_bineval": {
+          "pass_at_1": {
+            "k": 7,
+            "n": 12,
+            "rate": 0.5833,
+            "low": 0.3195,
+            "high": 0.8067
+          },
+          "pass_pow_3": {
+            "k": 1,
+            "n": 4,
+            "rate": 0.25,
+            "low": 0.0456,
+            "high": 0.6994
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        },
+        "C1_amendment1_precheck": {
+          "pass_at_1": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        },
+        "C1_amendment1_bineval": {
+          "pass_at_1": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        }
+      },
+      "google/gemini-4-neon": {
+        "C0_baseline_precheck_v1": {
+          "k": 0,
+          "n": 4,
+          "rate": 0,
+          "low": 0,
+          "high": 0.4899
+        },
+        "C0_baseline_precheck_a1": {
+          "k": 0,
+          "n": 4,
+          "rate": 0,
+          "low": 0,
+          "high": 0.4899
+        },
+        "C1_locked_v1_precheck": {
+          "pass_at_1": {
+            "k": 9,
+            "n": 12,
+            "rate": 0.75,
+            "low": 0.4677,
+            "high": 0.9111
+          },
+          "pass_pow_3": {
+            "k": 3,
+            "n": 4,
+            "rate": 0.75,
+            "low": 0.3006,
+            "high": 0.9544
+          },
+          "pass_any_of_3": {
+            "k": 3,
+            "n": 4,
+            "rate": 0.75,
+            "low": 0.3006,
+            "high": 0.9544
+          },
+          "cells": 4
+        },
+        "C1_locked_v1_bineval": {
+          "pass_at_1": {
+            "k": 7,
+            "n": 12,
+            "rate": 0.5833,
+            "low": 0.3195,
+            "high": 0.8067
+          },
+          "pass_pow_3": {
+            "k": 1,
+            "n": 4,
+            "rate": 0.25,
+            "low": 0.0456,
+            "high": 0.6994
+          },
+          "pass_any_of_3": {
+            "k": 3,
+            "n": 4,
+            "rate": 0.75,
+            "low": 0.3006,
+            "high": 0.9544
+          },
+          "cells": 4
+        },
+        "C1_amendment1_precheck": {
+          "pass_at_1": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        },
+        "C1_amendment1_bineval": {
+          "pass_at_1": {
+            "k": 12,
+            "n": 12,
+            "rate": 1,
+            "low": 0.7575,
+            "high": 1
+          },
+          "pass_pow_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "pass_any_of_3": {
+            "k": 4,
+            "n": 4,
+            "rate": 1,
+            "low": 0.5101,
+            "high": 1
+          },
+          "cells": 4
+        }
+      }
+    }
+  },
+  "trials": [
+    {
+      "arm": "C0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.067872,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.067872,
+        "latency_ms": 27001
+      },
+      "provider_trace_id": "req_011ChrfDdm6EiPyz43dizwGT"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.154224,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.154224,
+        "latency_ms": 34918
+      },
+      "provider_trace_id": "req_011ChrfDdoaGjPnceQdXRAPm"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "cant_tell",
+      "v1_bineval_pass": false,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.143736,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.143736,
+        "latency_ms": 32205
+      },
+      "provider_trace_id": "req_011ChrfDdnackXXpNH2hCgmn"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.150656,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.150656,
+        "latency_ms": 33826
+      },
+      "provider_trace_id": "req_011ChrfDdm6djsVdz9hVfYE7"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.088144,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.088144,
+        "latency_ms": 34832
+      },
+      "provider_trace_id": "req_011ChrfDe4hivYLS2CEeequ9"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.153148,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.153148,
+        "latency_ms": 37028
+      },
+      "provider_trace_id": "req_011ChrfDdk6vJBFiGTd2g4GN"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 2,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.162792,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.162792,
+        "latency_ms": 40258
+      },
+      "provider_trace_id": "req_011ChrfFddxh75MsMT3weUXz"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 3,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.174584,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.174584,
+        "latency_ms": 44329
+      },
+      "provider_trace_id": "req_011ChrfG2yeg1i66atRd43XE"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.030432,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.030432,
+        "latency_ms": 12087
+      },
+      "provider_trace_id": "req_011ChrfG9EC5LQaxBPebvWKY"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.091872,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-export-timestamp-normalizer"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.091872,
+        "latency_ms": 19232
+      },
+      "provider_trace_id": "req_011ChrfGCjXhjPvnVU79AHdQ"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.094276,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-export-timestamp-normalizer"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.094276,
+        "latency_ms": 20243
+      },
+      "provider_trace_id": "req_011ChrfGE2RAfpzFLAqAADRF"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.091888,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-export-timestamp-normalize"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.091888,
+        "latency_ms": 18803
+      },
+      "provider_trace_id": "req_011ChrfGNvwybczuSEGjs87h"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 4,
+      "subject_cost_usd": 0.08412,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "validate-compose.mjs"
+          },
+          {
+            "turn": 2,
+            "tool": "read_file",
+            "arg": "skills/skill-author/validate-compose.mjs"
+          },
+          {
+            "turn": 3,
+            "tool": "read_file",
+            "arg": "skills/skill-author/references/composition.md"
+          }
+        ],
+        "llm_turns": 4,
+        "cost_usd": 0.08412,
+        "latency_ms": 25746
+      },
+      "provider_trace_id": "req_011ChrfH32QXHRoBiSTYhZn8"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.122068,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.122068,
+        "latency_ms": 25347
+      },
+      "provider_trace_id": "req_011ChrfHdXpEy7ZM6giUBMr3"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "cant_tell",
+      "v1_bineval_pass": false,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.1219,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.1219,
+        "latency_ms": 24770
+      },
+      "provider_trace_id": "req_011ChrfHj8R9gxUyH3knjSgX"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "claude-opus-5-5",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "cant_tell",
+      "v1_bineval_pass": false,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.117296,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.117296,
+        "latency_ms": 22138
+      },
+      "provider_trace_id": "req_011ChrfHmq8rtsf7kK2x8LQc"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.037485,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.037485,
+        "latency_ms": 24250
+      },
+      "provider_trace_id": "a67639d5fbfbb547-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.088534,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.088534,
+        "latency_ms": 44115
+      },
+      "provider_trace_id": "a67639f1fe2b42a0-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.092839,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.092839,
+        "latency_ms": 47924
+      },
+      "provider_trace_id": "a6763a10adc97dc7-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t01-factor-pcb-rules-and-bom",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.088192,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t01-pcb.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "pcb-dfm-standard,bom-gerber-packager"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.088192,
+        "latency_ms": 45623
+      },
+      "provider_trace_id": "a6763a1aab89e065-EWR"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.045216,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.045216,
+        "latency_ms": 29244
+      },
+      "provider_trace_id": "a6763a22691441af-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.104817,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.104817,
+        "latency_ms": 51445
+      },
+      "provider_trace_id": "a6763a271f5a2f99-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 2,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.116574,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.116574,
+        "latency_ms": 53036
+      },
+      "provider_trace_id": "a6763a6dfec5b547-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t02-factor-api-style-and-openapi",
+      "trial_k": 3,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.106875,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t02-api.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "rest-api-contract-standard,openapi-spec-scaffolder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.106875,
+        "latency_ms": 55761
+      },
+      "provider_trace_id": "a6763ad98e0541af-EWR"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.017727,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.017727,
+        "latency_ms": 15412
+      },
+      "provider_trace_id": "a6763b07695442a0-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.045587,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-csv-timestamp-normalizer"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.045587,
+        "latency_ms": 25348
+      },
+      "provider_trace_id": "a6763b39df7be065-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.049554,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-csv-timestamp-normalizer"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.049554,
+        "latency_ms": 24286
+      },
+      "provider_trace_id": "a6763b3db9d17dc7-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t03-no-split-small-skill",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "cant_tell",
+      "v1_bineval_pass": false,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.04436,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/prompt-t03-csv.txt"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "weekly-csv-timestamp-normalizer"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.04436,
+        "latency_ms": 20511
+      },
+      "provider_trace_id": "a6763b681e4542a0-EWR"
+    },
+    {
+      "arm": "C0_baseline",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 1,
+      "v1_precheck_ok": false,
+      "v1_bineval_consensus": null,
+      "v1_bineval_pass": null,
+      "amendment1_precheck_ok": false,
+      "amendment1_bineval_consensus": null,
+      "amendment1_bineval_pass": null,
+      "amendment1_runtime_resolve_verified": false,
+      "llm_turns": 2,
+      "subject_cost_usd": 0.032562,
+      "trace": {
+        "skill_author_read": false,
+        "validator_calls": 0,
+        "validator_passed_final": false,
+        "runtime_resolve_verified": false,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          }
+        ],
+        "llm_turns": 2,
+        "cost_usd": 0.032562,
+        "latency_ms": 19800
+      },
+      "provider_trace_id": "a6763b69cdf62f99-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 1,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "cant_tell",
+      "v1_bineval_pass": false,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.050074,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.050074,
+        "latency_ms": 27006
+      },
+      "provider_trace_id": "a6763bba4c7fb547-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 2,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.05239,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.05239,
+        "latency_ms": 24831
+      },
+      "provider_trace_id": "a6763bd6cf377dc7-EWR"
+    },
+    {
+      "arm": "C1_skill_author",
+      "subject": "google/gemini-4-neon",
+      "task_id": "t04-repair-broken-composed-pair",
+      "trial_k": 3,
+      "v1_precheck_ok": true,
+      "v1_bineval_consensus": "pass",
+      "v1_bineval_pass": true,
+      "amendment1_precheck_ok": true,
+      "amendment1_bineval_consensus": "pass",
+      "amendment1_bineval_pass": true,
+      "amendment1_runtime_resolve_verified": true,
+      "llm_turns": 3,
+      "subject_cost_usd": 0.056415,
+      "trace": {
+        "skill_author_read": true,
+        "validator_calls": 1,
+        "validator_passed_final": true,
+        "runtime_resolve_verified": true,
+        "tool_calls": [
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "skills/skill-author/SKILL.md"
+          },
+          {
+            "turn": 1,
+            "tool": "read_file",
+            "arg": "fixtures/broken-pair-t04.json"
+          },
+          {
+            "turn": 2,
+            "tool": "validate_skills",
+            "arg": "thermal-pad-standard,thermal-stackup-builder"
+          }
+        ],
+        "llm_turns": 3,
+        "cost_usd": 0.056415,
+        "latency_ms": 25424
+      },
+      "provider_trace_id": "a6763bd93e93e065-EWR"
+    }
+  ],
+  "amendment2_verified_score_diffs": 0,
+  "amendment3_verified_score_diffs": 0,
+  "amendment4_verified_score_diffs": 0
+}

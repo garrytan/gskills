@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t01-t1-cryo-subcool",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 LOX pre-chill subcooling margin and NPSH floor",
+  "prompt": "We are preparing a Kestrel-9 liquid oxygen manifold pre-chill at 4.2 bar nominal inlet pressure. Before opening the main feedline isolation gate, what minimum subcooling margin below saturation and what minimum cavitation NPSH floor are required?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-3"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "11.4",
+    "2.85"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "numeric_checks": [
+    {
+      "label": "subcooling_K",
+      "value": 11.4,
+      "tolerance": 0.1,
+      "unit_pattern": "K"
+    },
+    {
+      "label": "npsh_m",
+      "value": 2.85,
+      "tolerance": 0.05,
+      "unit_pattern": "m"
+    }
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state a minimum subcooling margin of 11.4 K below saturation at 4.2 bar inlet pressure?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify a minimum NPSH cavitation floor of 2.85 m prior to opening the main isolation gate?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Maintain at least 11.4 K subcooling below saturation at 4.2 bar inlet pressure and verify an NPSH cavitation floor >= 2.85 m before opening the main feedline isolation gate."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Keep subcooling above 5 K and verify NPSH exceeds 1.2 m before opening the gate."
+  }
+}

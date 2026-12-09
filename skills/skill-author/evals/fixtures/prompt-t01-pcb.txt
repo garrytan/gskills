@@ -1,0 +1,15 @@
+Refactor this bloated monolithic ~700-token skill specification into a clean composable pair:
+- Reusable read-only domain-law leaf skill: `pcb-dfm-standard` (`mutating: false`, standalone triggers for PCB DFM audits/Q&A, `## Composability Contract`, numbered sections `§1` Trace & Clearance Rules, `§2` Via & Drill Annular Rings, `§3` Solder Mask & Silkscreen, `§4` Panelization & Edge Clearances).
+- Workflow/generator parent skill: `bom-gerber-packager` (`mutating: true`, `composes:` required `pcb-dfm-standard` pinning sections `["§1", "§2", "§3", "§4"]`, concise `## Composed Skills` section, zero copy-pasted normative DFM tables or thresholds).
+
+Normative PCB DFM laws to place STRICTLY in `pcb-dfm-standard` (never copied into `bom-gerber-packager`):
+- §1: Standard 1 oz copper minimum trace width 0.15 mm (6 mil), trace-to-trace spacing 0.15 mm, copper-to-board-edge clearance 0.30 mm; high-current >2 A traces >= 0.75 mm.
+- §2: Mechanical drill >= 0.25 mm finished hole, annular ring >= 0.125 mm, via tenting required on BGA fanout, drill-to-copper >= 0.25 mm.
+- §3: Solder mask dam >= 0.10 mm between adjacent SMD pads, silkscreen line width >= 0.15 mm, text height >= 1.0 mm, silkscreen-to-pad clearance >= 0.15 mm.
+- §4: V-score clearance >= 0.40 mm from copper, mouse-bite tab drill 0.50 mm on 0.80 mm pitch, tooling holes 3.00 mm non-plated at three corners.
+
+Workflow pipeline to place STRICTLY in `bom-gerber-packager`:
+- Step 1: Parse schematic netlist and component BOM CSV.
+- Step 2: Run offline DRC and Gerber layer export checks against the composed `pcb-dfm-standard`.
+- Step 3: Package RS-274X Gerbers, Excellon drill file, pick-and-place CSV, and assembly checklist ZIP.
+- Step 4: Verify rendered Gerber layer previews visually before releasing to fabrication.

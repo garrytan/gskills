@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t51-t3-vesper-via-penalty-math",
+  "skill": "book-to-skills",
+  "title": "Trace 28 MHz PDN impedance excursion from via-loop violation (Page 24)",
+  "prompt": "Trace back to Vesper-4 Page 24 Table 2.4: if a board's nominal 28 MHz plane impedance sits right at Z_target (1.85 mOhm) and via-pair mounting inductance exceeds 14.5 pH, what percentage impedance rise occurs and what resulting impedance (in mOhm) violates spec?",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "1.85",
+    "14.5",
+    "38",
+    "2.55"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Page 24 Table 2.4's rule that exceeding 14.5 pH raises 28 MHz impedance by 38%?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response compute 1.85 * 1.38 = 2.55 mOhm (violating the 1.85 mOhm Z_target)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Per Page 24 Table 2.4, exceeding 14.5 pH via-pair mounting inductance raises 28 MHz impedance by 38 percent: 1.85 mOhm * 1.38 = 2.55 mOhm, exceeding the 1.85 mOhm Z_target."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Exceeding 14.5 pH adds 5 percent, yielding 1.94 mOhm."
+  }
+}

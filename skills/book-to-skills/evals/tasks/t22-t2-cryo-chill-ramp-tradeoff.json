@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t22-t2-cryo-chill-ramp-tradeoff",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 accelerated chill-down ramp vs flange warp trade-off",
+  "prompt": "Operations wants to accelerate Kestrel-9 manifold chill-down to 10 K/min to save 18 minutes of pad prep time. Explain the cross-chapter thermal trade-off and specify the safe chill-down ramp ceiling.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "9.5",
+    "48",
+    "6.2"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response note that exceeding 9.5 K/min saves 18 minutes but induces circumferential flange gradients > 48 K that warp split-ring seats?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response enforce the <= 6.2 K/min chill-down ramp limit across heavy weld-neck flanges?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Pushing chill-down past 9.5 K/min saves 18 minutes but drives circumferential flange thermal deltas above 48 K, warping split-ring seats. Hold chill-down ramp rates at or below 6.2 K/min across heavy weld-neck flanges."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "10 K/min is acceptable as long as chill-down finishes under 20 minutes."
+  }
+}

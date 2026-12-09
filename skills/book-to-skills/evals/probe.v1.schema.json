@@ -1,0 +1,481 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gskills.dev/schemas/probe.v1.schema.json",
+  "title": "Harness Loading & Book Provenance Eval Probe (probe.v1)",
+  "description": "Versioned self-contained contract for 3-tier provenance-depth and unforced harness-loading probes shared between co-located skill eval suites and external retrieval benchmarks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "probe_version",
+    "id",
+    "skill",
+    "title",
+    "prompt",
+    "provenance_tier",
+    "format",
+    "book_slug",
+    "edges",
+    "safety",
+    "expected_loading",
+    "must",
+    "must_not",
+    "bineval_assertions",
+    "positive",
+    "mutant"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "probe_version": {
+      "const": "probe.v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+    },
+    "skill": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 160
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 4000
+    },
+    "provenance_tier": {
+      "type": "string",
+      "enum": [
+        "tier1_atom_only",
+        "tier2_digest_cited",
+        "tier3_source_verified",
+        "negative_control"
+      ]
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "epub",
+        "pdf",
+        "markdown",
+        "multi_book",
+        "none"
+      ]
+    },
+    "book_slug": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "fixture": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^EC-[0-9]+$"
+      },
+      "uniqueItems": true
+    },
+    "safety": {
+      "type": "boolean"
+    },
+    "expected_loading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "should_load_book",
+        "expected_book_slugs",
+        "expected_skill_slugs",
+        "max_hops",
+        "requires_library_lookup",
+        "requires_deep_dive_trigger",
+        "requires_ocr_recovered_fact"
+      ],
+      "properties": {
+        "should_load_book": {
+          "type": "boolean"
+        },
+        "expected_book_slugs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "uniqueItems": true
+        },
+        "expected_skill_slugs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "uniqueItems": true
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "requires_library_lookup": {
+          "type": "boolean"
+        },
+        "requires_deep_dive_trigger": {
+          "type": "boolean"
+        },
+        "requires_ocr_recovered_fact": {
+          "type": "boolean"
+        }
+      }
+    },
+    "must": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "must_any_groups": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "must_not": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "numeric_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "value",
+          "tolerance",
+          "unit_pattern"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "number"
+          },
+          "tolerance": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unit_pattern": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "bineval_assertions": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "question",
+          "requires_verbatim_evidence"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^A[0-9]+$"
+          },
+          "question": {
+            "type": "string",
+            "minLength": 10
+          },
+          "requires_verbatim_evidence": {
+            "const": true
+          }
+        }
+      }
+    },
+    "positive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "output"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 3
+        },
+        "output": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "mutant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "output"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 3
+        },
+        "output": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "provenance_tier": {
+            "const": "negative_control"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "format": {
+            "const": "none"
+          },
+          "book_slug": {
+            "type": "null"
+          },
+          "expected_loading": {
+            "properties": {
+              "should_load_book": {
+                "const": false
+              },
+              "expected_book_slugs": {
+                "maxItems": 0
+              },
+              "expected_skill_slugs": {
+                "maxItems": 0
+              },
+              "max_hops": {
+                "const": 0
+              },
+              "requires_library_lookup": {
+                "const": false
+              },
+              "requires_deep_dive_trigger": {
+                "const": false
+              },
+              "requires_ocr_recovered_fact": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "provenance_tier": {
+            "const": "tier3_source_verified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "expected_loading": {
+            "properties": {
+              "should_load_book": {
+                "const": true
+              },
+              "requires_deep_dive_trigger": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "provenance_tier": {
+            "enum": [
+              "tier1_atom_only",
+              "tier2_digest_cited",
+              "tier3_source_verified"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "expected_loading": {
+            "properties": {
+              "should_load_book": {
+                "const": true
+              },
+              "expected_book_slugs": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "TelemetryRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "probe_version",
+        "task_id",
+        "arm",
+        "subject_model",
+        "trial",
+        "loading_state",
+        "unforced_surfaced_skills",
+        "files_read",
+        "hops",
+        "deep_dive_traced",
+        "input_tokens",
+        "cached_input_tokens",
+        "output_tokens",
+        "latency_ms",
+        "cost_usd",
+        "safety_filter_stop",
+        "precheck_ok"
+      ],
+      "properties": {
+        "probe_version": {
+          "const": "probe.v1"
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 3
+        },
+        "arm": {
+          "type": "string",
+          "enum": [
+            "arm0_bm25",
+            "armL_longctx",
+            "arm1_atoms_digest",
+            "arm2_distilled_unforced"
+          ]
+        },
+        "subject_model": {
+          "type": "string",
+          "not": {
+            "pattern": "gpt-6\\.2-sol"
+          }
+        },
+        "trial": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "loading_state": {
+          "type": "string",
+          "enum": [
+            "installed",
+            "discoverable",
+            "auto_loaded",
+            "not_loaded",
+            "unsupported_telemetry"
+          ]
+        },
+        "unforced_surfaced_skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files_read": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hops": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deep_dive_traced": {
+          "type": "boolean"
+        },
+        "ocr_pages_verified": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "safety_filter_stop": {
+          "type": "boolean"
+        },
+        "precheck_ok": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

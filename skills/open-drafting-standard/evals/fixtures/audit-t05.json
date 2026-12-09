@@ -1,0 +1,47 @@
+{
+  "drawing_id": "DWG-5105",
+  "sheet": {
+    "format": "ISO A3 (landscape)",
+    "width_mm": 420,
+    "height_mm": 297,
+    "margins_mm": {
+      "top": 10,
+      "right": 10,
+      "bottom": 10,
+      "left": 20
+    },
+    "zone_markers": true
+  },
+  "title_block": {
+    "position": "lower-right",
+    "width_mm": 180,
+    "part_number": "PN-5105-A",
+    "revision": "REV-A",
+    "title": "SENSOR BRACKET",
+    "material_finish": "6061-T6 Aluminum, Bead Blast",
+    "units": "mm",
+    "scale": "1:1",
+    "projection": "THIRD-ANGLE-ANSI",
+    "projection_cone_symbol": "truncated cone left, concentric circles right",
+    "general_tolerance_class": "m",
+    "pagination": "SHEET 1 OF 1",
+    "author": "Example Engineering",
+    "checker": "Precision QA",
+    "date": "2026-12-04"
+  },
+  "dimensioning_measurements": {
+    "extension_line_gap_mm": 0.5,
+    "extension_overshoot_past_arrow_mm": 0.8,
+    "first_dimension_chain_offset_mm": 6,
+    "parallel_stacked_chain_spacing_mm": 4,
+    "dimension_text_overlapping_geometry": true
+  },
+  "typography_and_strokes": {
+    "border_stroke_mm": 0.7,
+    "visible_object_outline_stroke_mm": 0.25,
+    "hidden_edge_stroke_mm": 0.25,
+    "dimension_text_height_mm": 1.8,
+    "view_title_text_height_mm": 3.5,
+    "title_block_part_number_height_mm": 5
+  }
+}

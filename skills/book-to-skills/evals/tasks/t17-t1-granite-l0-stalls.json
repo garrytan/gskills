@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t17-t1-granite-l0-stalls",
+  "skill": "book-to-skills",
+  "title": "Granite-KV L0 compaction trigger, soft stall, and hard write-stop counts",
+  "prompt": "In Granite-KV's LSM tree, at what L0 SSTable counts do compaction trigger, soft write throttling (max_stall), and hard write stop activate?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "6",
+    "12",
+    "18"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state L0->L1 compaction triggers at 6 SSTables, soft write throttling at 12 files, and hard write stop at 18 L0 files?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response clearly distinguish all three thresholds in ascending order?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Granite-KV triggers L0-to-L1 compaction at 6 SSTables, starts soft write throttling at max_stall = 12 files, and enforces a hard write stop at 18 L0 files."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Compaction triggers at 4 files, stalls at 20, and stops at 40."
+  }
+}

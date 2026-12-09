@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t41-t3-cryo-altitude-contradiction",
+  "skill": "book-to-skills",
+  "title": "Resolve Kestrel-9 Chapter 3 relief setpoint vs Appendix A altitude derivation",
+  "prompt": "Chapter 3 states the Kestrel-9 dome-loaded primary relief valve cracks at 6.40 bar gauge with spring R-4A, yet at our high-altitude test stand (ambient 0.55 bar) the valve simmers prematurely. Trace back to the Appendix A boundary derivation: show the exact effective cracking pressure, backpressure factor, governing equation, and required shim revision.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-3"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "0.88",
+    "0.62",
+    "5.92",
+    "R-4B",
+    "0.48"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite the dual-bellows backpressure factor beta = 0.88 and the governing equation P_crack_eff = P_dome + K_spring - (1 - beta)*(P_sea - P_amb) - 0.43*(1 - P_amb/P_sea)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state that below 0.62 bar ambient effective cracking drops from 6.40 bar to 5.92 bar and requires installing spring shim revision R-4B (+0.48 bar preload compensation)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A3",
+      "question": "Does the response trace provenance to Appendix A / Chapter 11 (verifying why the nominal Ch. 3 checklist is overridden)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Per Appendix A (Chapter 11) Boundary Derivation K9-BD1, dual-bellows backpressure factor beta = 0.88 yields P_crack_eff = P_dome + K_spring - (1 - beta)*(P_sea - P_amb) - 0.43*(1 - P_amb/P_sea). Below 0.62 bar ambient, effective crack pressure shifts from 6.40 bar to 5.92 bar; install spring shim revision R-4B (+0.48 bar compensation)."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "The relief valve always cracks at 6.40 bar gauge regardless of altitude; keep spring R-4A."
+  }
+}

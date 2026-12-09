@@ -1,0 +1,67 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t59-t3-granite-lease-race-ec4",
+  "skill": "book-to-skills",
+  "title": "Verify run-scoped UUID lease fencing vs PID locks in book-to-skills (EC-4)",
+  "prompt": "While running multi-stage book-to-skills ingestion on granite-kv-handbook.md via separate CLI invocations (book-ingest -> book-verify -> book-queue --mark-done), explain under EC-4 why PID-only locks misclassify live workflows as stale and how book-queue prevents stale-takeover races.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-4"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "UUID"
+  ],
+  "must_any_groups": [
+    [
+      "heartbeat",
+      "expiry",
+      "wall-clock"
+    ],
+    [
+      "mutex",
+      "fencing",
+      "lease"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that discrete CLI subcommands exit between stages so PID-only locks falsely classify live multi-stage runs as stale (EC-4)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain run-scoped UUID leases with wall-clock expiry, periodic heartbeats, crash-safe takeover mutex, and delayed-owner fencing?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Because Stages 1-3 execute as discrete CLI invocations, PID-only locks misclassify an active run as stale once one subcommand exits (EC-4). book-queue uses run-scoped UUID leases with wall-clock expiry, periodic heartbeats, a crash-safe mutex for expired takeover, and delayed-owner fencing."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Using kill -0 on the Stage-1 process PID reliably locks multi-stage CLI workflows."
+  }
+}

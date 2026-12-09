@@ -1,12 +1,12 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { buildSkillIndex, type BuildInput, type BuildReceipt } from './build.js';
-import { formatCliPrefix, ResolverError, type ResolverErrorCode, type ResolverFix } from './errors.js';
+import { formatCliPrefix, ResolverError, type ResolverContext, type ResolverErrorCode, type ResolverFix } from './errors.js';
 import type { HostAdapters, HostRuntimeData } from '../host.js';
 
 export const BUILD_THREAD_MARKER = 'gbrain-skill-resolver-build-thread-v1';
 
 export interface WorkerBuildJob { [BUILD_THREAD_MARKER]: true; input: BuildInput; runtime: HostRuntimeData }
-type Failure = { resolver: true; code: ResolverErrorCode; message: string; fix: ResolverFix; context: Record<string, string | number | boolean> } | { resolver: false; name: string; message: string; code?: string };
+type Failure = { resolver: true; code: ResolverErrorCode; message: string; fix: ResolverFix; context: ResolverContext } | { resolver: false; name: string; message: string; code?: string };
 type Reply = { receipt: BuildReceipt } | { failure: Failure };
 
 function revive(f: Failure): Error {

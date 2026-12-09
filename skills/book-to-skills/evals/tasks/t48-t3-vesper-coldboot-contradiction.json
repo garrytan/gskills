@@ -1,0 +1,67 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t48-t3-vesper-coldboot-contradiction",
+  "skill": "book-to-skills",
+  "title": "Resolve Vesper-4 Chapter 5 SOA foldback vs OCR Appendix A.4 cold-boot derivation (Page 156)",
+  "prompt": "Chapter 5 sets Vesper-4 48 V hot-swap MOSFET SOA foldback at 62 A / 8.0 ms, yet units trip falsely during -20 C cold-boot testing. Trace to OCR-recovered Appendix A.4 (Page 156): give the exact bus capacitance, ESR drop, derived inrush peak/duration, and revised cold-boot foldback plus NTC bypass spec.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-1",
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "14.8",
+    "37",
+    "71.4",
+    "10.6",
+    "74",
+    "11.5",
+    "1.2"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Appendix A.4 (Page 156): at -20 C with 14.8 mF bus capacitance and 37% ESR drop, inrush reaches I_peak = 71.4 A for 10.6 ms (tripping the 62 A / 8.0 ms Ch. 5 limit)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify extending cold-boot foldback to 74 A / 11.5 ms paired with a 1.2 Ohm NTC pre-charge bypass?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A3",
+      "question": "Does the response reconcile why Chapter 5 applies at 25 C nominal while Appendix A.4 governs -20 C cold boot?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Appendix A.4 (Page 156, OCR-recovered) resolves the contradiction: at -20 C across 14.8 mF bus capacitance with a 37 percent ESR drop, inrush reaches I_peak = C_bus * dV/dt + I_load = 71.4 A for 10.6 ms, causing false trips under Chapter 5's 62 A / 8.0 ms nominal limit. Extend cold-boot foldback to 74 A / 11.5 ms and add a 1.2 Ohm NTC pre-charge bypass."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Keep 62 A / 8.0 ms at -20 C because cold temperatures always reduce inrush current."
+  }
+}

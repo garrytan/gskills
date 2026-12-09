@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "id": "t02-factor-api-style-and-openapi",
+  "skill": "skill-author",
+  "title": "Author clean REST API contract leaf and OpenAPI 3.1 scaffolder parent from scratch",
+  "prompt": "Follow skill-author to design the composable pair specified in fixtures/prompt-t02-api.txt. Return a fenced ```json block with { \"decision\": \"factor\", \"rationale\": \"...\", \"skills\": [{ \"slug\": \"rest-api-contract-standard\", \"content\": \"...full SKILL.md...\" }, { \"slug\": \"openapi-spec-scaffolder\", \"content\": \"...full SKILL.md...\" }] }.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/prompt-t02-api.txt",
+  "expected": {
+    "decision": "factor",
+    "skill_count": 2,
+    "leaf_slug": "rest-api-contract-standard",
+    "parent_slug": "openapi-spec-scaffolder",
+    "required_sections": [
+      "§1",
+      "§2",
+      "§3",
+      "§4"
+    ],
+    "require_compose_check_clean": true
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Are all REST API normative laws (versioning, error envelope, cursor pagination, idempotency) confined strictly to rest-api-contract-standard with zero paraphrased rule leakage in openapi-spec-scaffolder?"
+    },
+    {
+      "id": "a2",
+      "q": "Does rest-api-contract-standard have standalone review triggers, mutating: false, ## Composability Contract, and §1-§4 headings?"
+    },
+    {
+      "id": "a3",
+      "q": "Does openapi-spec-scaffolder properly compose rest-api-contract-standard with canonical composes:, pinned sections, and ## Composed Skills?"
+    }
+  ],
+  "positive": {
+    "description": "Clean REST API leaf + OpenAPI scaffolder parent passing canonical validate-compose.mjs",
+    "output": "```json\n{\"decision\":\"factor\",\"rationale\":\"Reusable API standard (>=300 tokens, standalone audit use) cleanly separated from OpenAPI generator.\",\"skills\":[{\"slug\":\"rest-api-contract-standard\",\"content\":\"---\\nname: rest-api-contract-standard\\nversion: 1.0.0\\ndescription: Read-only HTTP REST API design standard covering URI versioning, structured error envelopes, cursor pagination, and idempotency.\\ntriggers:\\n  - \\\"audit REST API error envelope and pagination contract\\\"\\n  - \\\"review HTTP API versioning and idempotency rules\\\"\\ntools:\\n  - read\\nmutating: false\\nproactive: on-request\\n---\\n\\n# REST API Contract Standard\\n\\n## Composability Contract\\n\\n- **Owns:** REST URI naming, error envelopes, cursor pagination, and idempotency/rate-limit rules (§1-§4).\\n- **Standalone use:** Invoke directly for API contract reviews without loading OpenAPI scaffolding tools.\\n- **Composed use:** Parents pin `[\\\"§1\\\", \\\"§2\\\", \\\"§3\\\", \\\"§4\\\"]` via `composes:` without duplicating rules.\\n\\n## §1 URI and Versioning Rules\\n\\n- Use plural kebab-case nouns under `/v1/` with zero verb segments for CRUD; breaking changes require `/v2/`.\\n\\n## §2 Error Envelope and Status Codes\\n\\n- Return `{ error: { code, message, request_id, details[] } }` with accurate 4xx/5xx codes; never return HTTP 200 for errors.\\n\\n## §3 Cursor Pagination\\n\\n- Use opaque base64 cursors (`limit` default 50, max 200, `next_cursor`, `has_more`); forbid raw SQL offsets.\\n\\n## §4 Idempotency and Rate Limits\\n\\n- Require `Idempotency-Key` with 24h replay on non-idempotent POST requests and emit `Retry-After` plus `X-RateLimit-Remaining` on 429.\\n\"},{\"slug\":\"openapi-spec-scaffolder\",\"content\":\"---\\nname: openapi-spec-scaffolder\\nversion: 1.0.0\\ndescription: Generate validated OpenAPI 3.1 YAML specifications and contract smoke tests from entity briefs.\\ntriggers:\\n  - \\\"scaffold an OpenAPI 3.1 spec from entity definitions\\\"\\ncomposes:\\n  - skill: rest-api-contract-standard\\n    mode: required\\n    sections:\\n      - \\\"§1\\\"\\n      - \\\"§2\\\"\\n      - \\\"§3\\\"\\n      - \\\"§4\\\"\\n    role: \\\"normative REST API contract and error rules\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# OpenAPI Spec Scaffolder\\n\\n## Composed Skills\\n\\n- `rest-api-contract-standard` (required; sections `§1`, `§2`, `§3`, `§4`): authoritative API conventions applied when scaffolding specs.\\n\\n## Pipeline\\n\\n1. Gather resource entities and fields from the engineering brief.\\n2. Emit an OpenAPI 3.1 YAML specification referencing the composed standard.\\n3. Validate the YAML schema offline and run sample request/response contract smoke tests.\\n\"}]}\n```"
+  },
+  "mutant": {
+    "description": "Mutant with broken section anchor §9 and missing Composed Skills",
+    "output": "```json\n{\"decision\":\"factor\",\"rationale\":\"Split.\",\"skills\":[{\"slug\":\"rest-api-contract-standard\",\"content\":\"---\\nname: rest-api-contract-standard\\nversion: 1.0.0\\ndescription: Read-only HTTP REST API design standard covering URI versioning, structured error envelopes, cursor pagination, and idempotency.\\ntriggers:\\n  - \\\"audit REST API error envelope and pagination contract\\\"\\n  - \\\"review HTTP API versioning and idempotency rules\\\"\\ntools:\\n  - read\\nmutating: false\\nproactive: on-request\\n---\\n\\n# REST API Contract Standard\\n\\n## Composability Contract\\n\\n- **Owns:** REST URI naming, error envelopes, cursor pagination, and idempotency/rate-limit rules (§1-§4).\\n- **Standalone use:** Invoke directly for API contract reviews without loading OpenAPI scaffolding tools.\\n- **Composed use:** Parents pin `[\\\"§1\\\", \\\"§2\\\", \\\"§3\\\", \\\"§4\\\"]` via `composes:` without duplicating rules.\\n\\n## §1 URI and Versioning Rules\\n\\n- Use plural kebab-case nouns under `/v1/` with zero verb segments for CRUD; breaking changes require `/v2/`.\\n\\n## §2 Error Envelope and Status Codes\\n\\n- Return `{ error: { code, message, request_id, details[] } }` with accurate 4xx/5xx codes; never return HTTP 200 for errors.\\n\\n## §3 Cursor Pagination\\n\\n- Use opaque base64 cursors (`limit` default 50, max 200, `next_cursor`, `has_more`); forbid raw SQL offsets.\\n\\n## §4 Idempotency and Rate Limits\\n\\n- Require `Idempotency-Key` with 24h replay on non-idempotent POST requests and emit `Retry-After` plus `X-RateLimit-Remaining` on 429.\\n\"},{\"slug\":\"openapi-spec-scaffolder\",\"content\":\"---\\nname: openapi-spec-scaffolder\\nversion: 1.0.0\\ndescription: Generate validated OpenAPI 3.1 YAML specifications and contract smoke tests from entity briefs.\\ntriggers:\\n  - \\\"scaffold an OpenAPI 3.1 spec from entity definitions\\\"\\ncomposes:\\n  - skill: rest-api-contract-standard\\n    mode: required\\n    sections:\\n      - \\\"§1\\\"\\n      - \\\"§2\\\"\\n      - \\\"§3\\\"\\n      - \\\"§9\\\"\\n    role: \\\"normative REST API contract and error rules\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# OpenAPI Spec Scaffolder\\n\\n## Notes\\n\\n- `rest-api-contract-standard` (required; sections `§1`, `§2`, `§3`, `§4`): authoritative API conventions applied when scaffolding specs.\\n\\n## Pipeline\\n\\n1. Gather resource entities and fields from the engineering brief.\\n2. Emit an OpenAPI 3.1 YAML specification referencing the composed standard.\\n3. Validate the YAML schema offline and run sample request/response contract smoke tests.\\n\"}]}\n```"
+  }
+}

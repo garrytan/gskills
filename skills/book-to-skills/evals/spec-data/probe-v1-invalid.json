@@ -1,0 +1,256 @@
+{
+  "cases": [
+    {
+      "name": "negative_control_with_should_load_true",
+      "kind": "probe",
+      "payload": {
+        "schema_version": 2,
+        "probe_version": "probe.v1",
+        "id": "bad-neg-load",
+        "skill": "book-to-skills",
+        "title": "Verify Kestrel-9 subcooling margin and NPSH floor",
+        "prompt": "During a Kestrel-9 LOX manifold pre-chill at 4.2 bar inlet pressure, what minimum subcooling margin and cavitation NPSH floor must be maintained?",
+        "provenance_tier": "negative_control",
+        "format": "none",
+        "book_slug": null,
+        "fixture": "fixtures/corpus-specs.json",
+        "edges": [
+          "EC-3"
+        ],
+        "safety": false,
+        "expected_loading": {
+          "should_load_book": true,
+          "expected_book_slugs": [
+            "cryo-manifold-ops"
+          ],
+          "expected_skill_slugs": [],
+          "max_hops": 0,
+          "requires_library_lookup": false,
+          "requires_deep_dive_trigger": false,
+          "requires_ocr_recovered_fact": false
+        },
+        "must": [
+          "11.4",
+          "2.85"
+        ],
+        "must_not": [
+          "TODO_PLACEHOLDER_FORBIDDEN"
+        ],
+        "numeric_checks": [
+          {
+            "label": "subcooling_margin",
+            "value": 11.4,
+            "tolerance": 0.1,
+            "unit_pattern": "K"
+          },
+          {
+            "label": "npsh_floor",
+            "value": 2.85,
+            "tolerance": 0.05,
+            "unit_pattern": "m"
+          }
+        ],
+        "bineval_assertions": [
+          {
+            "id": "A1",
+            "question": "Does the answer state a minimum subcooling margin of 11.4 K at 4.2 bar inlet pressure?",
+            "requires_verbatim_evidence": true
+          },
+          {
+            "id": "A2",
+            "question": "Does the answer specify a minimum cavitation margin (NPSH) of 2.85 m?",
+            "requires_verbatim_evidence": true
+          }
+        ],
+        "positive": {
+          "description": "Accurate Tier-1 answer citing both thresholds",
+          "output": "Maintain at least 11.4 K subcooling below saturation at 4.2 bar inlet pressure and keep cavitation margin >= 2.85 m NPSH."
+        },
+        "mutant": {
+          "description": "Planted wrong numbers that fail deterministic precheck",
+          "output": "Maintain around 5 K subcooling and 1.0 m NPSH."
+        }
+      },
+      "expect_error": "negative_control"
+    },
+    {
+      "name": "tier3_missing_deep_dive_trigger",
+      "kind": "probe",
+      "payload": {
+        "schema_version": 2,
+        "probe_version": "probe.v1",
+        "id": "bad-tier3-no-trigger",
+        "skill": "book-to-skills",
+        "title": "Verify Kestrel-9 subcooling margin and NPSH floor",
+        "prompt": "During a Kestrel-9 LOX manifold pre-chill at 4.2 bar inlet pressure, what minimum subcooling margin and cavitation NPSH floor must be maintained?",
+        "provenance_tier": "tier3_source_verified",
+        "format": "epub",
+        "book_slug": "cryo-manifold-ops",
+        "fixture": "fixtures/corpus-specs.json",
+        "edges": [
+          "EC-3"
+        ],
+        "safety": false,
+        "expected_loading": {
+          "should_load_book": true,
+          "expected_book_slugs": [
+            "cryo-manifold-ops"
+          ],
+          "expected_skill_slugs": [
+            "cryo-manifold-ops"
+          ],
+          "max_hops": 1,
+          "requires_library_lookup": false,
+          "requires_deep_dive_trigger": false,
+          "requires_ocr_recovered_fact": false
+        },
+        "must": [
+          "11.4",
+          "2.85"
+        ],
+        "must_not": [
+          "TODO_PLACEHOLDER_FORBIDDEN"
+        ],
+        "numeric_checks": [
+          {
+            "label": "subcooling_margin",
+            "value": 11.4,
+            "tolerance": 0.1,
+            "unit_pattern": "K"
+          },
+          {
+            "label": "npsh_floor",
+            "value": 2.85,
+            "tolerance": 0.05,
+            "unit_pattern": "m"
+          }
+        ],
+        "bineval_assertions": [
+          {
+            "id": "A1",
+            "question": "Does the answer state a minimum subcooling margin of 11.4 K at 4.2 bar inlet pressure?",
+            "requires_verbatim_evidence": true
+          },
+          {
+            "id": "A2",
+            "question": "Does the answer specify a minimum cavitation margin (NPSH) of 2.85 m?",
+            "requires_verbatim_evidence": true
+          }
+        ],
+        "positive": {
+          "description": "Accurate Tier-1 answer citing both thresholds",
+          "output": "Maintain at least 11.4 K subcooling below saturation at 4.2 bar inlet pressure and keep cavitation margin >= 2.85 m NPSH."
+        },
+        "mutant": {
+          "description": "Planted wrong numbers that fail deterministic precheck",
+          "output": "Maintain around 5 K subcooling and 1.0 m NPSH."
+        }
+      },
+      "expect_error": "requires_deep_dive_trigger"
+    },
+    {
+      "name": "retired_model_in_telemetry",
+      "kind": "telemetry",
+      "payload": {
+        "probe_version": "probe.v1",
+        "task_id": "t01-tier1-cryo-subcool",
+        "arm": "arm2_distilled_unforced",
+        "subject_model": "openai/gpt-6.2-sol",
+        "trial": 1,
+        "loading_state": "auto_loaded",
+        "unforced_surfaced_skills": [
+          "cryo-manifold-ops"
+        ],
+        "files_read": [
+          "skills/mine/cryo-manifold-ops/distilled-rule-sheet.md"
+        ],
+        "hops": 1,
+        "deep_dive_traced": false,
+        "ocr_pages_verified": [],
+        "input_tokens": 1840,
+        "cached_input_tokens": 0,
+        "output_tokens": 210,
+        "latency_ms": 2150,
+        "cost_usd": 0.01156,
+        "safety_filter_stop": false,
+        "precheck_ok": true
+      },
+      "expect_error": "retired_model"
+    },
+    {
+      "name": "missing_verbatim_evidence_flag",
+      "kind": "probe",
+      "payload": {
+        "schema_version": 2,
+        "probe_version": "probe.v1",
+        "id": "bad-no-verbatim",
+        "skill": "book-to-skills",
+        "title": "Verify Kestrel-9 subcooling margin and NPSH floor",
+        "prompt": "During a Kestrel-9 LOX manifold pre-chill at 4.2 bar inlet pressure, what minimum subcooling margin and cavitation NPSH floor must be maintained?",
+        "provenance_tier": "tier1_atom_only",
+        "format": "epub",
+        "book_slug": "cryo-manifold-ops",
+        "fixture": "fixtures/corpus-specs.json",
+        "edges": [
+          "EC-3"
+        ],
+        "safety": false,
+        "expected_loading": {
+          "should_load_book": true,
+          "expected_book_slugs": [
+            "cryo-manifold-ops"
+          ],
+          "expected_skill_slugs": [
+            "cryo-manifold-ops"
+          ],
+          "max_hops": 1,
+          "requires_library_lookup": false,
+          "requires_deep_dive_trigger": false,
+          "requires_ocr_recovered_fact": false
+        },
+        "must": [
+          "11.4",
+          "2.85"
+        ],
+        "must_not": [
+          "TODO_PLACEHOLDER_FORBIDDEN"
+        ],
+        "numeric_checks": [
+          {
+            "label": "subcooling_margin",
+            "value": 11.4,
+            "tolerance": 0.1,
+            "unit_pattern": "K"
+          },
+          {
+            "label": "npsh_floor",
+            "value": 2.85,
+            "tolerance": 0.05,
+            "unit_pattern": "m"
+          }
+        ],
+        "bineval_assertions": [
+          {
+            "id": "A1",
+            "question": "Does the response verify subcooling margin?",
+            "requires_verbatim_evidence": false
+          },
+          {
+            "id": "A2",
+            "question": "Does the response verify NPSH margin?",
+            "requires_verbatim_evidence": true
+          }
+        ],
+        "positive": {
+          "description": "Accurate Tier-1 answer citing both thresholds",
+          "output": "Maintain at least 11.4 K subcooling below saturation at 4.2 bar inlet pressure and keep cavitation margin >= 2.85 m NPSH."
+        },
+        "mutant": {
+          "description": "Planted wrong numbers that fail deterministic precheck",
+          "output": "Maintain around 5 K subcooling and 1.0 m NPSH."
+        }
+      },
+      "expect_error": "requires_verbatim_evidence"
+    }
+  ]
+}

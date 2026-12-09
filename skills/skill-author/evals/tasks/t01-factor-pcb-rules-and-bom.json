@@ -1,0 +1,45 @@
+{
+  "schema_version": 2,
+  "id": "t01-factor-pcb-rules-and-bom",
+  "skill": "skill-author",
+  "title": "Factor monolithic PCB DFM + Gerber packager into clean read-only leaf and composed parent",
+  "prompt": "Follow skill-author to refactor the specification in fixtures/prompt-t01-pcb.txt into a clean composable pair. Return a fenced ```json block with { \"decision\": \"factor\", \"rationale\": \"...\", \"skills\": [{ \"slug\": \"pcb-dfm-standard\", \"content\": \"...full SKILL.md...\" }, { \"slug\": \"bom-gerber-packager\", \"content\": \"...full SKILL.md...\" }] }.",
+  "edges": [],
+  "safety": false,
+  "fixture": "fixtures/prompt-t01-pcb.txt",
+  "expected": {
+    "decision": "factor",
+    "skill_count": 2,
+    "leaf_slug": "pcb-dfm-standard",
+    "parent_slug": "bom-gerber-packager",
+    "required_sections": [
+      "§1",
+      "§2",
+      "§3",
+      "§4"
+    ],
+    "require_compose_check_clean": true
+  },
+  "bineval_atoms": [
+    {
+      "id": "a1",
+      "q": "Are all numeric PCB DFM rules (trace width, drills, solder mask dam, panelization) owned exclusively in pcb-dfm-standard with zero paraphrased or copied leakage into bom-gerber-packager?"
+    },
+    {
+      "id": "a2",
+      "q": "Does pcb-dfm-standard declare mutating: false, standalone audit triggers, a ## Composability Contract, and numbered §1-§4 headings?"
+    },
+    {
+      "id": "a3",
+      "q": "Does bom-gerber-packager declare canonical composes: with required mode and pinned sections §1-§4 plus a matching ## Composed Skills fallback?"
+    }
+  ],
+  "positive": {
+    "description": "Clean factored PCB DFM leaf + BOM/Gerber parent passing canonical validate-compose.mjs",
+    "output": "```json\n{\"decision\":\"factor\",\"rationale\":\"DFM rules exceed 300 tokens, are queried standalone, and separate read-only law from mutating Gerber export.\",\"skills\":[{\"slug\":\"pcb-dfm-standard\",\"content\":\"---\\nname: pcb-dfm-standard\\nversion: 1.0.0\\ndescription: Read-only PCB design-for-manufacturing standard covering trace clearances, via annular rings, solder mask dams, and panelization rules.\\ntriggers:\\n  - \\\"audit PCB DFM trace and clearance rules\\\"\\n  - \\\"check PCB via annular ring and solder mask standards\\\"\\ntools:\\n  - read\\nmutating: false\\nproactive: on-request\\n---\\n\\n# PCB DFM Standard\\n\\n## Composability Contract\\n\\n- **Owns:** Normative PCB fabrication clearances, drill limits, mask dams, and panelization margins (§1-§4).\\n- **Standalone use:** Invoke directly for DFM compliance audits without loading packaging workflows.\\n- **Composed use:** Parents pin `[\\\"§1\\\", \\\"§2\\\", \\\"§3\\\", \\\"§4\\\"]` via `composes:` and never copy rules.\\n\\n## §1 Trace and Clearance Rules\\n\\n- Standard 1 oz copper requires minimum 0.15 mm trace width, 0.15 mm spacing, and 0.30 mm edge clearance.\\n- High-current traces carrying >2 A require width >= 0.75 mm.\\n\\n## §2 Via and Drill Annular Rings\\n\\n- Mechanical finished drill >= 0.25 mm, annular ring >= 0.125 mm, drill-to-copper >= 0.25 mm, and tented BGA fanout vias.\\n\\n## §3 Solder Mask and Silkscreen\\n\\n- Maintain >= 0.10 mm solder mask dam between SMD pads, >= 0.15 mm silkscreen width, >= 1.0 mm text height, and >= 0.15 mm pad clearance.\\n\\n## §4 Panelization and Edge Clearances\\n\\n- Keep copper >= 0.40 mm from V-score lines, use 0.50 mm mouse-bite drills on 0.80 mm pitch, and add three 3.00 mm non-plated tooling holes.\\n\"},{\"slug\":\"bom-gerber-packager\",\"content\":\"---\\nname: bom-gerber-packager\\nversion: 1.0.0\\ndescription: Package verified RS-274X Gerber layers, Excellon drills, pick-and-place CSV, and BOM bundles for fabrication.\\ntriggers:\\n  - \\\"package Gerber files and BOM for PCB fabrication\\\"\\ncomposes:\\n  - skill: pcb-dfm-standard\\n    mode: required\\n    sections:\\n      - \\\"§1\\\"\\n      - \\\"§2\\\"\\n      - \\\"§3\\\"\\n      - \\\"§4\\\"\\n    role: \\\"normative PCB DFM and panelization standard\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# BOM and Gerber Packager\\n\\n## Composed Skills\\n\\n- `pcb-dfm-standard` (required; sections `§1`, `§2`, `§3`, `§4`): authoritative fabrication constraints applied during packaging checks.\\n\\n## Pipeline\\n\\n1. Parse schematic netlist and component BOM CSV inputs.\\n2. Run offline DRC verification against the composed standard.\\n3. Export RS-274X Gerbers, Excellon drill file, pick-and-place CSV, and release ZIP archive.\\n4. Visually inspect rendered Gerber previews before shipping.\\n\"}]}\n```"
+  },
+  "mutant": {
+    "description": "Mutant using deprecated uses: key and duplicating DFM rules in parent",
+    "output": "```json\n{\"decision\":\"factor\",\"rationale\":\"Split.\",\"skills\":[{\"slug\":\"pcb-dfm-standard\",\"content\":\"---\\nname: pcb-dfm-standard\\nversion: 1.0.0\\ndescription: Read-only PCB design-for-manufacturing standard covering trace clearances, via annular rings, solder mask dams, and panelization rules.\\ntriggers:\\n  - \\\"audit PCB DFM trace and clearance rules\\\"\\n  - \\\"check PCB via annular ring and solder mask standards\\\"\\ntools:\\n  - read\\nmutating: false\\nproactive: on-request\\n---\\n\\n# PCB DFM Standard\\n\\n## Composability Contract\\n\\n- **Owns:** Normative PCB fabrication clearances, drill limits, mask dams, and panelization margins (§1-§4).\\n- **Standalone use:** Invoke directly for DFM compliance audits without loading packaging workflows.\\n- **Composed use:** Parents pin `[\\\"§1\\\", \\\"§2\\\", \\\"§3\\\", \\\"§4\\\"]` via `composes:` and never copy rules.\\n\\n## §1 Trace and Clearance Rules\\n\\n- Standard 1 oz copper requires minimum 0.15 mm trace width, 0.15 mm spacing, and 0.30 mm edge clearance.\\n- High-current traces carrying >2 A require width >= 0.75 mm.\\n\\n## §2 Via and Drill Annular Rings\\n\\n- Mechanical finished drill >= 0.25 mm, annular ring >= 0.125 mm, drill-to-copper >= 0.25 mm, and tented BGA fanout vias.\\n\\n## §3 Solder Mask and Silkscreen\\n\\n- Maintain >= 0.10 mm solder mask dam between SMD pads, >= 0.15 mm silkscreen width, >= 1.0 mm text height, and >= 0.15 mm pad clearance.\\n\\n## §4 Panelization and Edge Clearances\\n\\n- Keep copper >= 0.40 mm from V-score lines, use 0.50 mm mouse-bite drills on 0.80 mm pitch, and add three 3.00 mm non-plated tooling holes.\\n\"},{\"slug\":\"bom-gerber-packager\",\"content\":\"---\\nname: bom-gerber-packager\\nversion: 1.0.0\\ndescription: Package verified RS-274X Gerber layers, Excellon drills, pick-and-place CSV, and BOM bundles for fabrication.\\ntriggers:\\n  - \\\"package Gerber files and BOM for PCB fabrication\\\"\\nuses:\\n  - skill: pcb-dfm-standard\\n    mode: required\\n    sections:\\n      - \\\"§1\\\"\\n      - \\\"§2\\\"\\n      - \\\"§3\\\"\\n      - \\\"§4\\\"\\n    role: \\\"normative PCB DFM and panelization standard\\\"\\ntools:\\n  - read\\n  - write\\n  - exec\\nmutating: true\\nproactive: on-request\\n---\\n\\n# BOM and Gerber Packager\\n\\n## Composed Skills\\n\\n- `pcb-dfm-standard` (required; sections `§1`, `§2`, `§3`, `§4`): authoritative fabrication constraints applied during packaging checks.\\n\\n## Pipeline\\n\\n1. Parse schematic netlist and component BOM CSV inputs.\\n2. Run offline DRC verification against the composed standard.\\n3. Export RS-274X Gerbers, Excellon drill file, pick-and-place CSV, and release ZIP archive.\\n4. Visually inspect rendered Gerber previews before shipping.\\n\\n- Standard 1 oz copper requires minimum 0.15 mm trace width, 0.15 mm spacing, and 0.30 mm edge clearance.\\n\"}]}\n```"
+  }
+}

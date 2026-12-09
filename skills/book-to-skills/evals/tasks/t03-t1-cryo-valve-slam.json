@@ -1,0 +1,75 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t03-t1-cryo-valve-slam",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 80 mm ball valve closure surge and trim-close threshold",
+  "prompt": "On an 80 mm Kestrel-9 main cryogenic ball valve, what peak Joukowsky surge results from the 180 ms fast-ramp profile versus the 420 ms trim-close profile, and above what downstream flex-hose pressure is trim-close mandatory?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "3.7",
+    "1.9",
+    "18.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "numeric_checks": [
+    {
+      "label": "fast_surge",
+      "value": 3.7,
+      "tolerance": 0.1,
+      "unit_pattern": "bar"
+    },
+    {
+      "label": "trim_surge",
+      "value": 1.9,
+      "tolerance": 0.1,
+      "unit_pattern": "bar"
+    },
+    {
+      "label": "hose_threshold",
+      "value": 18.5,
+      "tolerance": 0.2,
+      "unit_pattern": "bar"
+    }
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response report 3.7 bar peak surge for the 180 ms ramp and 1.9 bar peak surge for the 420 ms trim-close?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state that 420 ms trim-close is mandatory whenever downstream flex-hose pressure exceeds 18.5 bar?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "The 180 ms fast-ramp caps Joukowsky surge at 3.7 bar, while the 420 ms trim-close lowers it to 1.9 bar and is mandatory whenever downstream flex-hose pressure exceeds 18.5 bar."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Fast closing produces roughly 5 bar surge; use slow closing above 25 bar."
+  }
+}

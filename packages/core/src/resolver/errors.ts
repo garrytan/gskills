@@ -34,11 +34,14 @@ export interface ResolverFix {
   argv?: string[];
 }
 
+export type ResolverContextValue = string | number | boolean | readonly number[];
+export type ResolverContext = Record<string, ResolverContextValue>;
+
 export class ResolverError extends Error {
   readonly code: ResolverErrorCode;
   readonly fix: ResolverFix;
-  readonly context: Record<string, string | number | boolean>;
-  constructor(code: ResolverErrorCode, message: string, fix: ResolverFix, context: Record<string, string | number | boolean> = {}) {
+  readonly context: ResolverContext;
+  constructor(code: ResolverErrorCode, message: string, fix: ResolverFix, context: ResolverContext = {}) {
     super(message);
     this.name = 'ResolverError';
     this.code = code;

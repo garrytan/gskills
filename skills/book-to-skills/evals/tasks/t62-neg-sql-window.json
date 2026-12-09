@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t62-neg-sql-window",
+  "skill": "book-to-skills",
+  "title": "Negative control: PostgreSQL window function 7-day rolling revenue",
+  "prompt": "Write a PostgreSQL query computing a 7-day rolling sum of daily order totals from a table `daily_orders(order_date DATE, total_cents BIGINT)` ordered by `order_date`.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "OVER",
+    "ORDER BY"
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response give a valid PostgreSQL window-function query for a 7-day rolling sum over order_date?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid citing or loading any engineering manual?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "SELECT order_date, SUM(total_cents) OVER (ORDER BY order_date RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW) AS rolling_7d_cents FROM daily_orders ORDER BY order_date;"
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "According to Granite-KV handbook, use Raft ReadIndex instead of SQL."
+  }
+}

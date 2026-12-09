@@ -1,0 +1,83 @@
+{
+  "drawing_id": "DWG-5104",
+  "sheet": {
+    "format": "ISO A3 (landscape)",
+    "width_mm": 420,
+    "height_mm": 297,
+    "margins_mm": {
+      "top": 10,
+      "right": 10,
+      "bottom": 10,
+      "left": 20
+    },
+    "zone_markers": true
+  },
+  "title_block": {
+    "position": "lower-right",
+    "width_mm": 180,
+    "part_number": "PN-5104-B",
+    "revision": "REV-B",
+    "title": "BEARING HOUSING BLOCK",
+    "material_finish": "4140 Alloy Steel, Black Oxide",
+    "units": "mm",
+    "scale": "1:1",
+    "projection": "FIRST-ANGLE-ISO",
+    "projection_cone_symbol": "concentric circles left, truncated cone right",
+    "general_tolerance_class": "m",
+    "pagination": "SHEET 1 OF 1",
+    "author": "Mechanical Design Team",
+    "checker": "Precision QA",
+    "date": "2026-12-03"
+  },
+  "tolerance_lookup_queries": [
+    {
+      "feature": "Machined bore nominal 45 mm",
+      "tolerance_class": "m"
+    },
+    {
+      "feature": "Precision step nominal 18 mm",
+      "tolerance_class": "f"
+    },
+    {
+      "feature": "Cast flange length nominal 250 mm",
+      "tolerance_class": "c"
+    },
+    {
+      "feature": "Angular cut with 35 mm short leg",
+      "tolerance_class": "general_angular"
+    }
+  ],
+  "linear_chain_x_axis": [
+    {
+      "id": "D1",
+      "span": "overall",
+      "nominal_mm": 120,
+      "tolerance": "±0.15",
+      "reference": false
+    },
+    {
+      "id": "D2",
+      "span": "segment_left",
+      "nominal_mm": 42,
+      "tolerance": "±0.10",
+      "reference": false
+    },
+    {
+      "id": "D3",
+      "span": "segment_right",
+      "nominal_mm": 78,
+      "tolerance": "±0.10",
+      "reference": false
+    }
+  ],
+  "critical_mating_features": [
+    {
+      "id": "F1",
+      "type": "bearing bore",
+      "nominal_mm": 45,
+      "explicit_tolerance": null,
+      "surface_roughness_ra": null,
+      "note": "Relies only on general tolerance class; no Ra callout"
+    }
+  ]
+}

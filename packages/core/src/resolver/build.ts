@@ -17,8 +17,8 @@ import { join, resolve } from 'node:path';
 import type { HostAdapters, HostRuntimeData } from '../host.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { ensureDir, readBounded, writeFileDurable } from './fsutil.js';
-import { CALIBRATION_SPLIT_SHA256, encodeIndex, HINT_CHARS, RANKER_ID, RANKER_VERSION, VARIANT_PARAMS, type Variant } from './index-format.js';
-import { bundledContentHash, bundledStaleness, hostVersionStale, pickerVersionMatches, listCatalogs, readReceipt } from './catalog-files.js';
+import { CALIBRATION_SPLIT_SHA256, encodeIndex, HINT_CHARS, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS, VARIANT_PARAMS, type Variant } from './index-format.js';
+import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, listCatalogs, readReceipt } from './catalog-files.js';
 import { acquireLease, holdsLease, releaseLease, tryAcquireLease } from './lock.js';
 import { catalogDir, skillIndexRoot, assertCatalogName } from './paths.js';
 import { gcSessions, loadSession, sessionKey } from './session.js';
@@ -315,7 +315,20 @@ export async function catalogStatus(name: string, opts: { runtime: HostRuntimeDa
   let indexVerified = false;
   try { indexVerified = sha(readFileSync(join(dir, 'index.bin'))) === r.index.index_hash; } catch { /* missing */ }
   let staleReason: string | null = indexVerified ? null : 'index_hash_mismatch';
-  if (!staleReason && (r.schema_version!==RECEIPT_SCHEMA_VERSION || r.ranker?.id !== RANKER_ID || r.ranker?.version !== RANKER_VERSION || r.ranker?.tokenizer !== TOKENIZER_ID)) staleReason = 'ranker_changed';
+  const supportedRankerVersion = (SUPPORTED_READ_RANKER_VERSIONS as readonly number[]).includes(r.ranker?.version);
+  const hostOwnsCatalog = r.build?.rebuild_argv
+    ? canHostRebuild(r, opts.runtime)
+    : Boolean(r.build?.args?.length && opts.runtime.rebuildCommandPrefix.length && opts.runtime.rebuildCommandPrefix.every((part, i) => r.build.args[i] === part));
+  if (
+    !staleReason
+    && (
+      r.schema_version !== RECEIPT_SCHEMA_VERSION
+      || r.ranker?.id !== RANKER_ID
+      || !supportedRankerVersion
+      || (r.ranker.version < RANKER_VERSION && hostOwnsCatalog)
+      || r.ranker?.tokenizer !== TOKENIZER_ID
+    )
+  ) staleReason = 'ranker_changed';
   if (!staleReason && !pickerVersionMatches(home,name,r)) staleReason = 'picker_prompt_changed';
   if (!staleReason && hostVersionStale(r, opts.runtime)) staleReason = 'gbrain_version_changed';
   if (!staleReason) {
