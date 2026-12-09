@@ -43,7 +43,7 @@ Every EMI problem has three elements: **source, coupling path, receptor** — br
 1. **Uninterrupted Return Paths:** Never route high-speed signals or clocks across a ground-plane split. Keep continuous solid reference planes adjacent to high-speed layers; add stitching capacitors whenever a signal transitions to a power-plane reference (e.g., L3 next to L4 PWR).
 2. **Mixed-Signal Partitioning by Placement:** Use ONE continuous ground plane and partition analog sensor front-end from digital/clock/switching circuits by physical placement — never by cutting slots under high-speed traces.
 3. **Interface-Specific Impedance & Channel Budgets:** Match differential impedance (e.g., 100 ohm MIPI/SLVS-EC, 90 ohm USB 3.0) and intra-pair skew to the specific interface specification and fab stack-up field solver.
-4. **PDN Impedance & Stability:** Decouple ICs locally with low-inductance paths (short parallel vias, multiple capacitance decades) and verify PDN target impedance (`Z_target = dV/dI`) and regulator loop stability.
+4. **PDN Impedance & Stability:** Decouple ICs locally with low-inductance paths (short parallel vias, equal-value MLCCs paired with controlled-ESR bulk damping rather than unverified mixed capacitance decades that create parallel anti-resonance impedance peaks) and verify PDN target impedance (`Z_target = dV/dI`) and regulator loop stability.
 5. **Low-Inductance ESD Return Path:** Place ESD/TVS protection immediately at external I/O connectors (trace inductance ~15 nH/in generates hundreds of volts during fast ESD edges) and bond PCB ground to metal chassis at the I/O zone with multiple low-inductance contacts (not a single long pigtail).
 
 ## Evidence-Selected Review Heuristics (Verify — Do Not Mandate Blindly)
