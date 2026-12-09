@@ -51,6 +51,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_BUN_MISSING | 1 | none | 3 |
 | GSKILLS_GBRAIN_MISSING | 1 | none | 3 |
 | GSKILLS_GBRAIN_TOO_OLD | 1 | none | 3 |
+| GSKILLS_GBRAIN_RUNTIME_ERROR | 1 | none | 3 |
 | GSKILLS_HARNESS_NOT_FOUND | 1 | none | 3 |
 | GSKILLS_OPENCLAW_NOT_FOUND | 1 | none | 3 |
 | GSKILLS_OPENCLAW_SKILLS_LIST_FAILED | 1 | none | 3 |
@@ -172,6 +173,8 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_SYNC_FAILING | 1 | none | 1 |
 | GSKILLS_SYNC_NO_ADAPTER | 1 | none | 0 |
 | GSKILLS_SYNC_RUNTIME_UPGRADE_REQUIRED | 6 | none | 0 |
+| GSKILLS_MIGRATE_STALE | 7 | none | 0 |
+| GSKILLS_MIGRATE_FAILED | 1 | none | 1 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -190,6 +193,18 @@ The installed GBrain is older than `requires.gbrain.version` in `gskills.json`. 
 ## gskills_harness_not_found
 
 None of the supported harnesses (`claude`, `codex`, `grok`, or `muse`) is usable on PATH, or a harness named with `--harness` is missing (or Muse Code's launcher has not been initialized online yet). Install one, or pass the harness you have.
+
+## gskills_gbrain_runtime_error
+
+Probing `gbrain --version` failed with a runtime error (non-zero exit code, spawn failure, or unparseable output) instead of reporting a GBrain version. The error reports the exact exit code, stderr snippet, selected `gbrain` binary path, and every `bun` binary candidate checked (both `PATH` and `~/.bun/bin/bun`). Fix: upgrade or put the working `~/.bun/bin` ahead of `PATH`, repair the GBrain installation, or run `install.mjs --standalone` to install standalone skills without GBrain.
+
+## gskills_migrate_stale
+
+The live Codex skills directory, symlink targets, or gskills install state changed between the migration preview and apply (`--migrate-confirm <token>`). Nothing was changed. Re-run preview (`install.mjs --harness codex --migrate-codex preview` or `gskills migrate codex --preview`) to inspect the current state and obtain a fresh plan token.
+
+## gskills_migrate_failed
+
+A Codex symlink migration stopped partway while moving symlinks or running the install step and rolled back automatically. Every moved symlink and prior gskills state file was restored to its previous working set with zero partial state. Inspect the underlying cause in the error message and retry after fixing it.
 
 ## gskills_openclaw_not_found
 
