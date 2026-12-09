@@ -681,4 +681,34 @@ describe("the outputs the workflow reads", () => {
     expect(installRun).toContain('claude --version | grep -F "$CLAUDE_CODE_VERSION"');
     expect(installRun).toContain('codex --version | grep -F "$CODEX_VERSION"');
   });
+
+  test("release-train.yml gates packages/core changes behind approval and publishes verified @gskills/core release assets before promoting stable", () => {
+    const releaseDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
+    const planStep = releaseDoc.jobs["plan-and-verify"].steps.find((s) => s.id === "plan");
+    expect(String(planStep?.run ?? "")).toContain('"packages/core"');
+
+    const payloadSteps = releaseDoc.jobs["publish-payload-release"].steps;
+    expect(payloadSteps.some((s) => String(s.name ?? "").includes("@gskills/core") || String(s.run ?? "").includes("gh release"))).toBe(false);
+
+    const runtimeSteps = releaseDoc.jobs["publish-runtime-release"].steps;
+    const tagIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Tag verified runtime release"));
+    const publishIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Publish @gskills/core tarball"));
+    const promoteIdx = runtimeSteps.findIndex((s) => String(s.name ?? "").includes("Promote stable tag"));
+    expect(tagIdx).toBeGreaterThanOrEqual(0);
+    expect(publishIdx).toBeGreaterThan(tagIdx);
+    expect(promoteIdx).toBeGreaterThan(publishIdx);
+
+    const tagRun = String(runtimeSteps[tagIdx].run ?? "");
+    expect(tagRun).not.toContain("refs/tags/stable");
+
+    const publishRun = String(runtimeSteps[publishIdx].run ?? "");
+    expect(publishRun).not.toContain("--clobber");
+    expect(publishRun).toContain("Refusing to overwrite existing release asset");
+    expect(publishRun).toContain("gh release create");
+    expect(publishRun).toContain("gh release upload");
+
+    const promoteRun = String(runtimeSteps[promoteIdx].run ?? "");
+    expect(promoteRun).toContain("refs/tags/stable");
+    expect(promoteRun).toContain("--force-with-lease");
+  });
 });

@@ -39,7 +39,9 @@ jobs:
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       promote_stable_due: ${{ steps.plan.outputs.promote_stable_due }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
-      manifest_cache_key: ${{ steps.manifest.outputs.manifest_cache_key }}
+      manifest_cache_key: ${{ steps.core-tarball.outputs.release_cache_key }}
+      core_tarball_name: ${{ steps.core-tarball.outputs.tarball_name }}
+      core_tarball_sha256: ${{ steps.core-tarball.outputs.tarball_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,7 +116,8 @@ jobs:
               prevRuntimeDigest = JSON.parse(prevManifestText)?.runtime_digest ?? null;
             } catch {}
             const nextManifest = buildManifest(dirSource(process.cwd(), { tracked: true }), { commit: head, tag: null, checks: null });
-            const changed = !prevRuntimeDigest || prevRuntimeDigest !== nextManifest.runtime_digest;
+            const coreChanged = execFileSync("git", ["diff", "--name-only", stableSha, head, "--", "packages/core"], { encoding: "utf8" }).trim().length > 0;
+            const changed = !prevRuntimeDigest || prevRuntimeDigest !== nextManifest.runtime_digest || coreChanged;
             process.stdout.write(changed ? "true" : "false");
           ' "$HEAD_SHA" "$STABLE_SHA")"
 
@@ -299,15 +302,34 @@ jobs:
             --out "$OUT_DIR"
           SHA="$(sha256sum "$OUT_DIR/gskills-manifest.json" | awk '{print $1}')"
           echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
-          echo "manifest_cache_key=release-train-manifest-${{ github.run_id }}-${{ github.run_attempt }}-$SHA" >> "$GITHUB_OUTPUT"
           echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
 
-      - name: Save verified manifest for publish jobs
+      - name: Pack and verify @gskills/core release tarball
+        if: steps.plan.outputs.needs_release == 'true'
+        id: core-tarball
+        run: |
+          npm ci --ignore-scripts
+          node packages/core/scripts/build.mjs --check
+          node packages/core/scripts/package-smoke.mjs
+          OUT_DIR="$RUNNER_TEMP/release-out"
+          mkdir -p "$OUT_DIR"
+          CORE_VER="$(node -p "require('./packages/core/package.json').version")"
+          TGZ_NAME="gskills-core-${CORE_VER}.tgz"
+          npm pack --workspace packages/core --pack-destination "$OUT_DIR"
+          [ -f "$OUT_DIR/$TGZ_NAME" ] || { echo "::error::Expected $TGZ_NAME missing"; exit 1; }
+          TGZ_SHA="$(sha256sum "$OUT_DIR/$TGZ_NAME" | awk '{print $1}')"
+          printf '%s  %s\n' "$TGZ_SHA" "$TGZ_NAME" > "$OUT_DIR/${TGZ_NAME}.sha256"
+          echo "tarball_name=$TGZ_NAME" >> "$GITHUB_OUTPUT"
+          echo "tarball_sha256=$TGZ_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_cache_key=release-train-out-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.manifest.outputs.manifest_sha256 }}-$TGZ_SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified $TGZ_NAME sha256=$TGZ_SHA"
+
+      - name: Save verified release artifacts for publish jobs
         if: steps.plan.outputs.needs_release == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
-          key: ${{ steps.manifest.outputs.manifest_cache_key }}
+          path: ${{ runner.temp }}/release-out
+          key: ${{ steps.core-tarball.outputs.release_cache_key }}
 
   publish-payload-release:
     name: publish payload-only release
@@ -330,11 +352,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Restore verified manifest
+      - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          path: ${{ runner.temp }}/release-out
           key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified payload release and manifest blob
         env:
@@ -403,11 +425,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Restore verified manifest
+      - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          path: ${{ runner.temp }}/release-out
           key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified runtime release and manifest blob
         env:
@@ -438,18 +460,76 @@ jobs:
             EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
             [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
-          if [ "$PROMOTE_STABLE" = "true" ]; then
-            CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
-            if [ -n "$CUR_STABLE_REF" ]; then
-              git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
-              if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
-                echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
-                exit 0
+
+      - name: Publish @gskills/core tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TGZ_NAME: ${{ needs.plan-and-verify.outputs.core_tarball_name }}
+          EXPECTED_TGZ_SHA: ${{ needs.plan-and-verify.outputs.core_tarball_sha256 }}
+        run: |
+          TGZ="$RUNNER_TEMP/release-out/$TGZ_NAME"
+          SUM="$RUNNER_TEMP/release-out/${TGZ_NAME}.sha256"
+          [ -f "$TGZ" ] && [ -f "$SUM" ] || { echo "::error::Verified @gskills/core tarball or checksum missing"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$TGZ" | awk '{print $1}')"
+          [ "$ACTUAL_SHA" = "$EXPECTED_TGZ_SHA" ] || { echo "::error::Tarball digest mismatch ($ACTUAL_SHA != $EXPECTED_TGZ_SHA)"; exit 1; }
+          EXPECTED_SUM_LINE="$(printf '%s  %s' "$EXPECTED_TGZ_SHA" "$TGZ_NAME")"
+          ACTUAL_SUM_LINE="$(tr -d '\r\n' < "$SUM")"
+          [ "$ACTUAL_SUM_LINE" = "$EXPECTED_SUM_LINE" ] || { echo "::error::Checksum file content mismatch"; exit 1; }
+          if gh release view "$NEXT_TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name')"
+            VERIFY_DIR="$RUNNER_TEMP/verify-release-assets"
+            rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
+            for FILE in "$TGZ" "$SUM"; do
+              NAME="$(basename "$FILE")"
+              if printf '%s\n' "$EXISTING_ASSETS" | grep -Fxq "$NAME"; then
+                gh release download "$NEXT_TAG" -p "$NAME" -D "$VERIFY_DIR"
+                LOCAL_DIGEST="$(sha256sum "$FILE" | awk '{print $1}')"
+                REMOTE_DIGEST="$(sha256sum "$VERIFY_DIR/$NAME" | awk '{print $1}')"
+                if [ "$LOCAL_DIGEST" != "$REMOTE_DIGEST" ]; then
+                  echo "::error::Refusing to overwrite existing release asset $NAME on $NEXT_TAG (remote=$REMOTE_DIGEST local=$LOCAL_DIGEST)"
+                  exit 1
+                fi
+                echo "Verified existing identical release asset $NAME ($LOCAL_DIGEST)"
+              else
+                gh release upload "$NEXT_TAG" "$FILE"
               fi
-              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-              git push "--force-with-lease=refs/tags/stable:$CUR_STABLE_REF" origin refs/tags/stable
-            else
-              git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
-              git push origin refs/tags/stable
+            done
+          else
+            gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+          fi
+          FINAL_ASSETS="$(gh release view "$NEXT_TAG" --json assets --jq '.assets[].name')"
+          printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "$TGZ_NAME" || { echo "::error::Release asset $TGZ_NAME missing after publish"; exit 1; }
+          printf '%s\n' "$FINAL_ASSETS" | grep -Fxq "${TGZ_NAME}.sha256" || { echo "::error::Release asset ${TGZ_NAME}.sha256 missing after publish"; exit 1; }
+
+      - name: Promote stable tag after verified release assets are live
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ needs.plan-and-verify.outputs.head_sha }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          PROMOTE_STABLE: ${{ github.event_name == 'schedule' && needs.plan-and-verify.outputs.promote_stable_due || inputs.promote_stable }}
+        run: |
+          if [ "$PROMOTE_STABLE" != "true" ]; then
+            echo "Skipping stable promotion (PROMOTE_STABLE=$PROMOTE_STABLE)."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH_B64"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH_B64"
+          CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
+          if [ -n "$CUR_STABLE_REF" ]; then
+            git fetch --quiet origin +refs/tags/stable:refs/remotes/origin/stable-live
+            if ! git merge-base --is-ancestor 'refs/remotes/origin/stable-live^{commit}' "$HEAD_SHA"; then
+              echo "::warning::Skipping stable promotion: current stable ($CUR_STABLE_REF) is not an ancestor of $HEAD_SHA (preventing rollback)."
+              exit 0
             fi
+            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+            git push "--force-with-lease=refs/tags/stable:$CUR_STABLE_REF" origin refs/tags/stable
+          else
+            git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
+            git push origin refs/tags/stable
           fi

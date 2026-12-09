@@ -310,19 +310,10 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
 
   test('validateConfig supports optional archived_epochs[] strictly without weakening segments or adding active carry', () => {
     const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-    const withArchived = {
-      ...cfg,
-      segments: [],
-      archived_epochs: [
-        {
-          epoch: 'gbrain-0.60.794.0',
-          amendment: 'Amendment 88, 2026-12-09',
-          reason: 'archived legacy v2 epoch verbatim',
-          baseline: cfg.baseline,
-          segments: cfg.segments,
-        },
-      ],
-    };
+    expect(validateConfig(cfg)).toBe(cfg);
+    expect(Array.isArray(cfg.archived_epochs)).toBe(true);
+    expect(cfg.archived_epochs.length).toBeGreaterThanOrEqual(1);
+    const withArchived = structuredClone(cfg);
     expect(validateConfig(withArchived)).toBe(withArchived);
     expect(carriedPoints(withArchived.segments, 'default', 'claude-code', 'right_skill')).toBe(0);
     expect(carriedPoints(withArchived.segments, 'all-sets', 'codex+gstack', 'shown_when_none')).toBe(0);
@@ -340,33 +331,30 @@ describe('core engine digest, tree-verified staleness, and gate branching', () =
     const bridgeCand = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
     const baseDefault = join(ROOT, 'bench', 'results', 'books-pr2-4');
     const baseAll = join(ROOT, 'bench', 'results', 'books-pr2-4-all-sets');
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    const preResetCfg = {
+      limit_points: 1,
+      baseline: { default: 'bench/results/checkpoint-794', all_sets: 'bench/results/checkpoint-794-all-sets', amendment: 'Amendment 22, 2026-12-02' },
+      renames: {},
+      segments: cfg.archived_epochs[0].segments.slice(0, 2),
+    };
+    const preResetCfgFile = join(tmp('pre-reset-cfg-'), 'gate.json');
+    writeFileSync(preResetCfgFile, JSON.stringify(preResetCfg));
 
-    // Ordinary gate() MUST still refuse this --first cross-engine candidate
-    const normal = gate(bridgeCand, undefined, CONFIG, ROOT, t.dir);
+    // Ordinary gate() MUST still refuse this --first cross-engine candidate against legacy pre-reset baseline
+    const normal = gate(bridgeCand, undefined, preResetCfgFile, ROOT, t.dir);
     expect(normal.pass).toBe(false);
     expect(normal.notes.join(' ')).toMatch(/GATE_RUN_FIRST/);
     expect(normal.notes.join(' ')).toMatch(/a new build is a reset/);
 
     // When books-pr2-4 is NOT named in gate.json, bridgeGate treats it as information only (GATE_BRIDGE_UNRECORDED)
-    const unrecorded = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, CONFIG, ROOT, t.dir);
+    const unrecorded = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, preResetCfgFile, ROOT, t.dir);
     expect(unrecorded.recordedInConfig).toBe(false);
     expect(unrecorded.pass).toBe(false);
     expect(unrecorded.notes.join(' ')).toMatch(/GATE_BRIDGE_UNRECORDED/);
 
-    // When gate.json records books-pr2-4 in archived_epochs[].baseline, bridgeGate passes on matching rows
-    // AND carries books-pr2-4's real cumulative total from checkpoint-794 (+0.84 on all-sets claude-code right_skill)
-    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
-    const recCfgFile = join(tmp('bridge-cfg-'), 'gate.json');
-    writeFileSync(recCfgFile, JSON.stringify({
-      ...cfg,
-      archived_epochs: [{
-        epoch: 'gbrain-0.60.794.0-books',
-        amendment: 'test bridge',
-        reason: 'test recorded bridge baseline',
-        baseline: { default: 'bench/results/books-pr2-4', all_sets: 'bench/results/books-pr2-4-all-sets', amendment: 'test' },
-        segments: cfg.segments,
-      }],
-    }));
+    // Committed Amendment 88 bench/gate.json records books-pr2-4 in archived_epochs[].baseline with full closing carry (+0.84)
+    const recCfgFile = CONFIG;
     const ok = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, recCfgFile, ROOT, t.dir);
     expect(ok.recordedInConfig).toBe(true);
     expect(ok.notes).toEqual([]);
@@ -551,7 +539,7 @@ describe('shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, an
     expect([0, 3]).toContain(r.status);
     const res = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'));
     expect(res.receipt.engine_kind).toBe('core');
-    expect(res.receipt.engine_version).toBe('@gskills/core@1.0.0+r3');
+    expect(res.receipt.engine_version).toBe('@gskills/core@1.1.0+r4');
     expect(res.receipt.engine_sha256).toBe(computeCoreEngineSha256(ROOT));
     expect(res.receipt.gbrain_version).toBeNull();
     expect(res.receipt.gbrain_cli_version).toBeNull();
@@ -562,7 +550,7 @@ describe('shipping v3 --engine core 40/40 cold-vs-warm parity, replay parity, an
       expect(s.replay).toHaveLength(2);
     }
     const md = readFileSync(join(out, 'summary.md'), 'utf8');
-    expect(md).toContain('@gskills/core@1.0.0+r3');
+    expect(md).toContain('@gskills/core@1.1.0+r4');
     expect(md).not.toContain('GBrain null');
   }, 120_000);
 
@@ -1065,7 +1053,7 @@ process.exit(1);
     expect(outHuge).toContain('...[truncated]');
   });
 
-  test('candidateProblems rejects mismatched ranker.version (@gskills/core@1.0.0+r999 on ranker-3 tree) even with valid sha256', () => {
+  test('candidateProblems rejects mismatched ranker.version (@gskills/core@1.1.0+r999 on ranker-4 tree) even with valid sha256', () => {
     const t = makeCoreFixtureRepo();
     cpSync(join(ROOT, 'lib', 'core'), join(t.dir, 'lib', 'core'), { recursive: true });
     gitIn(t.dir, 'add', 'lib/core');
@@ -1073,10 +1061,10 @@ process.exit(1);
     const head = gitIn(t.dir, 'rev-parse', 'HEAD').stdout.trim();
     const sha = computeCoreEngineSha256(t.dir)!;
     const forged = coreRunCopy('books-pr2-4-all-sets', head, sha, (x) => {
-      x.receipt.engine_version = '@gskills/core@1.0.0+r999';
+      x.receipt.engine_version = '@gskills/core@1.1.0+r999';
     });
     const probs = candidateProblems(JSON.parse(readFileSync(join(forged, 'results.json'), 'utf8')), 'forged', t.dir);
-    expect(probs.join(' ')).toMatch(/GATE_ENGINE_STALE.*1\.0\.0\+r999.*1\.0\.0\+r3/);
+    expect(probs.join(' ')).toMatch(/GATE_ENGINE_STALE.*1\.1\.0\+r999.*1\.0\.0\+r4/);
   });
 
   test('cliEngine normalizes raw "gbrain X.Y.Z.W" version for receipt.gbrain_version and engine_version while keeping rawVersion', () => {
@@ -1176,7 +1164,10 @@ process.exit(1);
     // Deliberately set archived_epochs[0].segments to [] while active cfg.segments carries +0.09 (total +0.84 through books-pr2-4)
     const sameEngCfgFile = join(tmp('same-arch-'), 'gate.json');
     writeFileSync(sameEngCfgFile, JSON.stringify({
-      ...cfg,
+      limit_points: 1,
+      baseline: { default: 'bench/results/checkpoint-794', all_sets: 'bench/results/checkpoint-794-all-sets', amendment: 'Amendment 22, 2026-12-02' },
+      renames: {},
+      segments: cfg.archived_epochs[0].segments.slice(0, 2),
       archived_epochs: [{
         epoch: 'gbrain-same-engine-intermediate',
         amendment: 'test',

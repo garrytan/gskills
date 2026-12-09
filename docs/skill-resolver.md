@@ -137,21 +137,40 @@ Invalid `compose_*` values disable composition only (`compose_config_invalid`) a
 - `optional_omitted`: all required dependencies loaded, while one or more optional dependencies were omitted (unavailable, over a turn limit or budget, or blocked by cross-source trust policy).
 - `composes_missing`: a legacy index was built without composition metadata while a matched `SKILL.md` declares `composes:`. The turn still serves the uncomposed block, marks `index_stale: true`, and prints the exact rebuild command.
 
-### Inspecting composition offline
+### Inspecting routing and composition offline
 
-Use the read-only CLI commands to inspect any skill's dependency DAG, effective required/optional edges, token budget estimate, and missing or blocked edges without mutating state or sessions:
+Use the read-only CLI commands to inspect any skill's dependency DAG, effective required/optional edges, token budget estimate, or offline prompt scores without mutating state or sessions:
 
 ```bash
 # Inspect one skill's transitive dependency DAG and required token estimate
 gskills skills resolve <slug> [--json]
 
-# Inspect an offline prompt match (opens a temporary local view on Grok/Muse installs)
-gskills skills resolve --text "generate a component spec sheet" [--catalog <name>] [--explain-target <id>] [--json]
+# Inspect an offline prompt match (works standalone or linked; --dir ./skills inspects a local folder)
+gskills skills resolve --text "generate a component spec sheet" [--catalog <name>] [--dir ./skills] [--explain-target <id>] [--json]
 
 # Display the dependency tree for one skill or all composable skills
 gskills skills tree [slug] [--json]
 ```
 
+**Score and explain semantics (`@gskills/core@1.1.0`, ranker v4):**
+
+- **`Suggestion.score`:** On v4 catalogs, each candidate's dimensionless match ratio combines corpus-wide BM25F (`w.body = 0.20`) with stopword-filtered 4096-bucket FNV-1a 3/4-character n-gram sublinear (`sqrt(tf)`) bucket-IDF cosine (with corpus-wide bucket-DF attenuation across multi-catalog turns) over skill metadata (`name`, `triggers`, `routing`, `description`, `whenToUse` — never `body`): `ratio = bm25 / maxIdf(totalN) + 2.0 * max(0, sim - 0.15)`, scaled back by `maxIdf(totalN)` on `Suggestion.score`. Multi-catalog turns merge globally by `ratio` (with deterministic tie-breaking) rather than round-robin, and apply a strictly post-gate, lexical-only `+0.25` rerank boost to eligible project-scope skills (`ratio >= 0.25`) without altering gate membership or vector-RRF ordering.
+- **`explain.rank` vs. global merge:** When you pass `--explain-target <id>`, `explain.rank` reports the skill's catalog-local rank inside its own catalog; the final `suggestions[]` array reflects the global cross-catalog merge order (including post-gate project rerank or additive global vector RRF when vectors are active).
+
 See [installer errors](../lib/install/ERRORS.md#composable-skill-diagnostics-and-fixes) for the complete `reason -> fix` table covering runtime diagnostics, static validator sub-codes, and install-time closure warnings.
+
+## Index compatibility
+
+`@gskills/core@1.1.0` introduces binary index ranker **v4** (adding four aligned n-gram sections inside `index.bin` alongside an internal zero-copy in-memory reader for indexes up to 16 MiB) while preserving backward-compatible **v3|v4 dual reading**:
+
+- **Supported read versions:** `ranker.version` in `[3, 4]` (`format = 1`, `ranker.id = bm25f-a5`, `tokenizer = gbrain-skill-lex-v2`).
+- **Linked GBrain catalogs:** If you run a linked GBrain install whose `~/.gbrain/skill-index/` is still on ranker **v3**, gskills routes cleanly against the v3 index with zero blackout, zero `stale.stamp` writes, and zero background rebuild attempts. GBrain continues to own its own catalogs until GBrain upgrades.
+- **Standalone catalogs:** Existing standalone v3 catalogs continue serving immediately on turn 1 while scheduling a background v4 rebuild when `auto_rebuild` is enabled (with a 60-second retry cooldown and a 3-attempt per-generation cap if a rebuild repeatedly fails). When `auto_rebuild` is `false`, routing continues on v3 and `gskills doctor` reports an advisory stale-ranker entry with the exact shell-quoted rebuild command (`gskills skills index build --catalog <name>`, or `gskills install --resolver-only` for standalone Hermes).
+- **Error codes on read-only inspection (`gskills skills resolve --text ...` and `gskills doctor`):**
+  - `GSKILLS_INDEX_INCOMPATIBLE`: the index file is well-formed, but its format, ranker ID, tokenizer, or ranker version is outside `[3, 4]` (for example v2 or a future v5). `gskills doctor` exits non-zero (`status: "mismatch"`) for active gskills-owned incompatible indexes across configured harness state roots (linked GBrain-owned catalogs are reported as advisory `linked_incompatible` so GBrain continues managing its own catalogs). Rebuild with the owning tool named in the fix line or match your CLI version.
+  - `GSKILLS_INDEX_CORRUPT`: the index file or receipt is missing its counterpart or failed integrity checks (bad magic, truncated file, header or index SHA-256 mismatch, misaligned/out-of-range section, invalid `termDf`, invalid posting doc/tf, or invalid n-gram norm). `gskills doctor` exits non-zero (`status: "mismatch"`) for active gskills-owned catalogs. Rebuild the damaged catalog with its owning tool; never delete GBrain-owned indexes from gskills.
+- **Safe router rollback:** Do **not** run bare `gskills rollback` solely to revert a router upgrade — `gskills rollback` undoes whichever installer or skill change was recorded most recently, which may be an unrelated skill edit. To roll back safely:
+  1. Run `gskills rollback --dry-run` first to verify what an installer rollback would touch; or
+  2. Check out or install the previous v3 `gskills` release directly and rebuild your standalone catalogs with `gskills skills index build --catalog <name>` (for standalone Hermes, `gskills install --resolver-only`).
 
 GBrain's [skill resolver guide](https://github.com/garrytan/gbrain/blob/master/docs/guides/skill-resolver.md) explains the ranking, the gate and the session budget in detail.

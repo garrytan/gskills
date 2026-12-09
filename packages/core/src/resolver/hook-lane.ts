@@ -1,8 +1,8 @@
 import {readJsonFile,readLaneSettings,scanRouterCarriers,LANE_PAYLOAD_CHARS_MAX} from '../util/carriers.js';
 export {readLaneSettings,skillResolverOwner,type LaneSettings,LANE_PAYLOAD_CHARS_MAX,LANE_PAYLOAD_CHARS_MIN,LANE_PAYLOAD_CHARS_DEFAULT} from '../util/carriers.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Worker } from 'node:worker_threads';
@@ -20,8 +20,8 @@ import type { TurnOutput } from './resolve.js';
 import type { LaneWorkerPins, LaneWorkerTurn } from './hook-worker.js';
 import { laneWorkerFailed, laneWorkerReady, takeLaneWorker } from './lane-worker.js';
 import { releaseLease } from './lock.js';
-import { isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
-import { RANKER_ID, RANKER_VERSION } from './index-format.js';
+import { extractRebuildSubcommand, isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
+import { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { readBookSurfacingGate } from './book-index.js';
 
@@ -82,7 +82,10 @@ export function decodeLaneOutput(harness: LaneHarness, line: string): string {
     return '';
   }
 }
-const SPAWN_INTERVAL_MS = 60_000;
+export const REBUILD_RETRY_COOLDOWN_MS = 60_000;
+export const MAX_REBUILD_ATTEMPTS = 3;
+const SPAWN_INTERVAL_MS = REBUILD_RETRY_COOLDOWN_MS;
+const SPAWN_LOCK_STALE_MS = 5_000;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
 const COMMIT_RESERVE_MS = 10;
 /** Time kept back from the deadline after the session GC pass, for the exit. */
@@ -165,16 +168,85 @@ const LANE_IO: Record<LaneHarness, HarnessIo> = {
   },
 };
 
-/** Start a detached gbrain command (a catalog build, or observed capture under observe-<harness>) at most once a minute per key (stamp under logs/). */
-async function scheduleBuild(home: string, catalog: string, args: string[], spawnFn: (argv: string[]) => void): Promise<boolean> {
-  const stamp = join(logsDir(home), `spawn-${assertCatalogName(catalog)}.stamp`);
-  try { if (Date.now() - (await stat(stamp)).mtimeMs < SPAWN_INTERVAL_MS) return false; } catch { /* none */ }
+/** Start a detached catalog build command at most once per cooldown and at most MAX_REBUILD_ATTEMPTS times per broken/stale index generation (atomic lock + stamp under logs/). */
+async function scheduleBuild(
+  home: string,
+  catalog: string,
+  args: string[],
+  spawnFn: (argv: string[]) => void,
+  opts: { generation?: string; cooldownMs?: number; maxAttempts?: number } = {},
+): Promise<boolean> {
+  const safeName = assertCatalogName(catalog);
+  const dir = logsDir(home);
+  const stamp = join(dir, `spawn-${safeName}.stamp`);
+  const lock = join(dir, `spawn-${safeName}.lock`);
+  const cooldownMs = opts.cooldownMs ?? SPAWN_INTERVAL_MS;
+  const maxAttempts = opts.maxAttempts ?? MAX_REBUILD_ATTEMPTS;
+  const generation = opts.generation ?? '';
   try {
-    await mkdir(logsDir(home), { recursive: true, mode: 0o700 });
-    await writeFile(stamp, '', { mode: 0o600 });
-    spawnFn(args);
-    return true;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
   } catch { return false; }
+
+  const lockToken = `${process.pid}:${randomBytes(8).toString('hex')}`;
+  let locked = false;
+  for (let pass = 0; pass < 2 && !locked; pass++) {
+    try {
+      await writeFile(lock, lockToken, { flag: 'wx', mode: 0o600 });
+      locked = true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | null)?.code !== 'EEXIST') return false;
+      try {
+        const st = await stat(lock);
+        if (Date.now() - st.mtimeMs < SPAWN_LOCK_STALE_MS) return false;
+        const stolen = `${lock}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
+        try {
+          await rename(lock, stolen);
+          await unlink(stolen).catch(() => {});
+        } catch {
+          // Another process already reclaimed or released the stale lock.
+        }
+      } catch {
+        // Lock disappeared between EEXIST and stat; retry once.
+      }
+    }
+  }
+  if (!locked) return false;
+
+  let shouldSpawn = false;
+  try {
+    let prevGen = '';
+    let prevAttempts = 0;
+    let stampMtime: number | null = null;
+    try {
+      const st = await stat(stamp);
+      stampMtime = st.mtimeMs;
+      const raw = (await readFile(stamp, 'utf8')).trim();
+      if (raw) {
+        const parsed = JSON.parse(raw) as { generation?: unknown; attempts?: unknown };
+        if (typeof parsed.generation === 'string') prevGen = parsed.generation;
+        if (typeof parsed.attempts === 'number' && Number.isInteger(parsed.attempts) && parsed.attempts >= 0) prevAttempts = parsed.attempts;
+      }
+    } catch { /* no stamp yet or unreadable legacy stamp */ }
+
+    const ageMs = stampMtime !== null ? Date.now() - stampMtime : Infinity;
+    const sameGen = prevGen === generation;
+    if (sameGen && prevAttempts >= maxAttempts) return false;
+    if (stampMtime !== null && (sameGen || prevGen === '') && ageMs < cooldownMs) return false;
+
+    const nextAttempts = sameGen ? prevAttempts + 1 : 1;
+    const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+    await writeFile(tmp, JSON.stringify({ generation, attempts: nextAttempts }), { mode: 0o600 });
+    await rename(tmp, stamp);
+    shouldSpawn = true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      if ((await readFile(lock, 'utf8')) === lockToken) await unlink(lock);
+    } catch { /* lock already gone */ }
+  }
+  if (shouldSpawn) spawnFn(args);
+  return shouldSpawn;
 }
 
 export interface LaneIo {
@@ -319,7 +391,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   ]);
   const catalogs = [...(userSkills !== null ? [userCatalogName(harness)] : []), ...(pluginsSkills !== null ? [CLAUDE_PLUGINS_CATALOG] : [])];
   if (project && project.skills !== null) catalogs.push(project.name);
-  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn);
+  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn, { generation: 'initial' });
   if (catalogs.length === 0) return { outcome: 'no_catalog' };
   const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
   if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
@@ -421,47 +493,46 @@ async function projectCatalog(harness: 'claude-code' | 'codex', root: string, ho
   } catch { return null; }
 }
 
-/** Rebuild each catalog the turn marked stale (stale.stamp), or incompatible after an upgrade, from its receipt's recorded command; healthy sibling catalogs stay untouched. */
+/** Rebuild each host-authorized catalog the turn marked stale (stale.stamp), upgradeable (< RANKER_VERSION), or incompatible, from its receipt's recorded command; linked/sibling catalogs stay untouched. */
 async function scheduleStaleRebuilds(
   runtime: HostRuntimeData,
   home: string,
   catalogs: string[],
   spawnFn: (argv: string[]) => void,
-  opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean } = {},
+  opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean; cooldownMs?: number } = {},
 ): Promise<void> {
-  interface Candidate { name: string; argv: string[]; stale: boolean; incompatible: boolean }
+  interface Candidate { name: string; argv: string[]; generation: string; stale: boolean; incompatible: boolean; upgradeable: boolean }
   const candidates: Candidate[] = [];
   let sawIncompatible = false;
   for (const name of catalogs) {
     try {
-      const stale = await stat(catalogFile(home, name, 'stale.stamp')).then(() => true, () => false);
+      const staleStat = await stat(catalogFile(home, name, 'stale.stamp')).catch(() => null);
+      const stale = staleStat !== null;
       if (!opts.checkIncompatibleReceipt && !stale) continue;
       const receipt = await readJsonFile(catalogFile(home, name, 'receipt.json'), RECEIPT_CAP_BYTES);
-      const incompatible = !isValidReceiptShape(receipt)
+      const validShape = isValidReceiptShape(receipt);
+      const incompatible = !validShape
         || receipt.schema_version !== 1
         || receipt.ranker.id !== RANKER_ID
-        || receipt.ranker.version !== RANKER_VERSION
+        || !(SUPPORTED_READ_RANKER_VERSIONS as readonly number[]).includes(receipt.ranker.version)
         || receipt.ranker.tokenizer !== TOKENIZER_ID;
+      const upgradeable = validShape && !incompatible && receipt.ranker.version < RANKER_VERSION;
       if (incompatible) sawIncompatible = true;
-      const buildObj = receipt && typeof receipt === 'object' && !Array.isArray(receipt)
-        ? (receipt as { build?: unknown }).build
-        : undefined;
-      const argv = buildObj && typeof buildObj === 'object' && !Array.isArray(buildObj)
-        ? (buildObj as { rebuild_argv?: unknown }).rebuild_argv
-        : undefined;
-      if (!Array.isArray(argv) || argv.some(a => typeof a !== 'string')) continue;
-      const prefix = runtime.rebuildCommandPrefix.length && runtime.rebuildCommandPrefix.every((part, i) => argv[i] === part)
-        ? runtime.rebuildCommandPrefix : runtime.allowedRebuildPrefixes.includes(argv[0]) ? [argv[0]] : [];
-      if (!prefix.length || argv.slice(prefix.length, prefix.length + 3).join(' ') !== 'skills index build') continue;
-      candidates.push({ name, argv: (argv as string[]).slice(prefix.length), stale, incompatible });
+      const subArgv = extractRebuildSubcommand(receipt, runtime);
+      if (!subArgv) continue;
+      const recVer = validShape ? String(receipt.ranker.version) : 'invalid';
+      const recHash = validShape && typeof receipt.index?.index_hash === 'string' ? receipt.index.index_hash : 'nohash';
+      const kind = incompatible ? 'incompat' : upgradeable ? 'upgrade' : stale ? 'stale' : 'fallback';
+      const generation = `${recVer}:${recHash}:${kind}`;
+      candidates.push({ name, argv: subArgv, generation, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;
     }
   }
   const toRun = opts.fallbackAllIfNoneIncompatible && !sawIncompatible
     ? candidates
-    : candidates.filter(c => c.stale || c.incompatible);
+    : candidates.filter(c => c.stale || c.incompatible || c.upgradeable);
   for (const c of toRun) {
-    try { await scheduleBuild(home, c.name, c.argv, spawnFn); } catch { /* best effort */ }
+    try { await scheduleBuild(home, c.name, c.argv, spawnFn, { generation: c.generation, cooldownMs: opts.cooldownMs }); } catch { /* best effort */ }
   }
 }

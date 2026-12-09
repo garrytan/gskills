@@ -1,6 +1,6 @@
 {
   "name": "@gskills/core",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Local skill resolver, router, hook editor, dormancy tracker, pack reader, and offline safety gate for gskills.",
   "type": "module",
   "license": "MIT",

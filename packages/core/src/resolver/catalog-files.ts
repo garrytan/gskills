@@ -119,6 +119,32 @@ function sameHostBuilder(args: readonly string[] | undefined, prefix: readonly s
   return args[0] === 'gbrain';
 }
 
+/** Extract the 'skills index build ...' subcommand if this host runtime is authorized to run receipt.build.rebuild_argv. */
+export function extractRebuildSubcommand(
+  receipt: unknown,
+  runtime: Pick<HostRuntimeData, 'rebuildCommandPrefix' | 'allowedRebuildPrefixes'>,
+): string[] | null {
+  if (!isRecord(receipt)) return null;
+  const buildObj = receipt.build;
+  if (!isRecord(buildObj)) return null;
+  const argv = buildObj.rebuild_argv;
+  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a): a is never => typeof a !== 'string')) return null;
+  const prefix = runtime.rebuildCommandPrefix.length && runtime.rebuildCommandPrefix.every((part, i) => argv[i] === part)
+    ? runtime.rebuildCommandPrefix
+    : runtime.allowedRebuildPrefixes.includes(argv[0] as string) ? [argv[0] as string] : [];
+  if (!prefix.length) return null;
+  if (argv.slice(prefix.length, prefix.length + 3).join(' ') !== 'skills index build') return null;
+  return (argv as string[]).slice(prefix.length);
+}
+
+/** True when this host runtime is allowed to spawn/stamp rebuilds for the given catalog receipt. */
+export function canHostRebuild(
+  receipt: unknown,
+  runtime: Pick<HostRuntimeData, 'rebuildCommandPrefix' | 'allowedRebuildPrefixes'>,
+): boolean {
+  return extractRebuildSubcommand(receipt, runtime) !== null;
+}
+
 export function hostVersionStale(
   receipt: BuildReceipt,
   runtime: Pick<HostRuntimeData, 'hostId' | 'hostVersion' | 'rebuildCommandPrefix'>,
