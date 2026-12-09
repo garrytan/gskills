@@ -118,7 +118,7 @@ export function staleRun(head: unknown, label: string, tree = REPO, opts?: Stale
   }
   if (opts?.engineKind === 'core') {
     const cdiff = git('diff', '--no-renames', '--name-only', '-z', head, '--', ...CORE_GATE_INPUTS);
-    const cextra = git('ls-files', '--others', '-z', '--', ...CORE_ENGINE_DIRS);
+    const cextra = git('ls-files', '--others', '--exclude-standard', '-z', '--', ...CORE_ENGINE_DIRS);
     if (cdiff.status !== 0 || cextra.status !== 0) {
       problems.push('GATE_RUN_COMMIT_UNKNOWN: cannot compare core engine inputs with ' + at + ': ' + (cdiff.stderr || cextra.stderr).trim());
     } else {

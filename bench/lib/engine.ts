@@ -46,6 +46,7 @@ export interface Engine {
   build(gbrainHome: string, args: string[]): Promise<void>;
   resolve(gbrainHome: string, catalogs: string[], input: TurnInput): Promise<TurnOutput>;
   version(): string;
+  rawVersion?(): string;
   engineVersion(): string;
   engineSha256(): string | null;
   close(): Promise<void>;
@@ -65,20 +66,85 @@ export interface EngineDiagnostic {
 }
 
 const SECRET_ENV_KEY = /(?:^|_)(?:API_KEY|ACCESS_KEY|SECRET|SECRET_KEY|TOKEN|PASSWORD|PASSWD|PAT|CREDENTIALS?|AUTH|PRIVATE_KEY)(?:$|_)|(?:DATABASE|REDIS|MONGO|POSTGRES|MYSQL|AMQP)_URL$/i;
+const SECRET_FIELD_SUFFIX = /(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization|credentials?)$/i;
+const MAX_SCRUB_SCAN_CHARS = 16384;
+export const COLD_WORKER_TIMEOUT_MS = 30_000;
 
-/** Bound and redact diagnostic text so secrets and raw child stderr never leak into logs or receipts. */
+const isKeyChar = (c: number) =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45 || c === 46;
+
+/** Single-pass O(n) redactor for quoted or unquoted secret key=value / "key": "value" pairs (including truncated values). */
+function redactKeyValueSecrets(s: string): string {
+  let out = '';
+  let last = 0;
+  const n = s.length;
+  for (let i = 0; i < n; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch !== 58 && ch !== 61) continue;
+    let kEnd = i;
+    while (kEnd > last && (s.charCodeAt(kEnd - 1) === 32 || s.charCodeAt(kEnd - 1) === 9)) kEnd--;
+    let quote = 0;
+    if (kEnd > last && (s.charCodeAt(kEnd - 1) === 34 || s.charCodeAt(kEnd - 1) === 39)) {
+      quote = s.charCodeAt(kEnd - 1);
+      kEnd--;
+    }
+    let kStart = kEnd;
+    const minStart = Math.max(last, kEnd - 64);
+    while (kStart > minStart && isKeyChar(s.charCodeAt(kStart - 1))) kStart--;
+    if (kStart === kEnd) continue;
+    if (quote !== 0 && (kStart === 0 || s.charCodeAt(kStart - 1) !== quote)) continue;
+    const key = s.slice(kStart, kEnd);
+    if (!SECRET_FIELD_SUFFIX.test(key)) continue;
+
+    let vStart = i + 1;
+    while (vStart < n && (s.charCodeAt(vStart) === 32 || s.charCodeAt(vStart) === 9)) vStart++;
+    if (vStart >= n) continue;
+
+    let vEnd = vStart;
+    const vq = s.charCodeAt(vStart);
+    if (vq === 34 || vq === 39) {
+      vEnd = vStart + 1;
+      while (vEnd < n) {
+        const c = s.charCodeAt(vEnd);
+        if (c === 92 && vEnd + 1 < n) { vEnd += 2; continue; }
+        if (c === vq) { vEnd++; break; }
+        vEnd++;
+      }
+    } else {
+      while (vEnd < n) {
+        const c = s.charCodeAt(vEnd);
+        if (c <= 32 || c === 44 || c === 59 || c === 125 || c === 93) break;
+        vEnd++;
+      }
+    }
+    if (vEnd <= vStart) continue;
+    out += s.slice(last, vStart) + '[REDACTED]';
+    last = vEnd;
+    i = vEnd - 1;
+  }
+  return last === 0 ? s : out + s.slice(last);
+}
+
+/** Bound and redact diagnostic text in linear time so secrets and raw child stderr never leak into logs or receipts. */
 export function scrubDiagnostic(text: string, maxLen = 500): string {
-  const cleaned = String(text ?? '')
-    .replace(/-{5}BEGIN [A-Z0-9 ]+PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z0-9 ]+PRIVATE KEY-{5}/g, '[REDACTED_KEY]')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^:@\s/]+:[^@\s/]+)@/gi, '$1[REDACTED]@')
-    .replace(/(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
-    .replace(/\b(?:sk[-][A-Za-z0-9_-]{8,}|gh[pousr][_][A-Za-z0-9_]{8,}|github[_]pat[_][A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs][-][A-Za-z0-9-]{8,})\b/g, '[REDACTED]')
-    .replace(/(["']?)([A-Za-z0-9_.-]*(?:api[_-]?key|access[_-]?key|secret|token|password|passwd|authorization|credentials?))\1\s*([:=])\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi, '$1$2$1$3[REDACTED]')
+  const raw = String(text ?? '');
+  const wasLong = raw.length > MAX_SCRUB_SCAN_CHARS;
+  const bounded = wasLong ? raw.slice(0, MAX_SCRUB_SCAN_CHARS) : raw;
+  const pemScrubbed = bounded
+    .replace(/-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}[\s\S]*?-{5}END [A-Z0-9 ]*PRIVATE KEY-{5}/g, '[REDACTED_KEY]')
+    .replace(/-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}[\s\S]*$/g, '[REDACTED_KEY]');
+  const cleaned = redactKeyValueSecrets(
+    pemScrubbed
+      .replace(/([a-z][a-z0-9+.-]{0,16}:\/\/)([^:@\s/]{1,128}:[^@\s/]{1,256})@/gi, '$1[REDACTED]@')
+      .replace(/(?:Bearer|Basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
+      .replace(/\b(?:sk[-][A-Za-z0-9_-]{8,}|gh[pousr][_][A-Za-z0-9_]{8,}|github[_]pat[_][A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{16,}|xox[baprs][-][A-Za-z0-9-]{8,})\b/g, '[REDACTED]'),
+  )
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/ {2,}/g, ' ')
     .trim();
-  if (cleaned.length <= maxLen) return cleaned;
-  return cleaned.slice(0, Math.max(0, maxLen - 14)).trimEnd() + ' ...[truncated]';
+  const full = wasLong ? cleaned + ' ...[truncated]' : cleaned;
+  if (full.length <= maxLen) return full;
+  return full.slice(0, Math.max(0, maxLen - 14)).trimEnd() + ' ...[truncated]';
 }
 
 export function formatEngineDiagnostic(d: EngineDiagnostic): string {
@@ -308,7 +374,12 @@ export function cliEngine(cmd: string[]): Engine {
       }
       return JSON.parse(r.stdout) as TurnOutput;
     },
-    version: readVersion,
+    version: () => {
+      const raw = readVersion();
+      const m = /\d+\.\d+\.\d+\.\d+/.exec(raw);
+      return m ? m[0] : raw;
+    },
+    rawVersion: readVersion,
     engineVersion: () => {
       const raw = readVersion();
       const m = /\d+\.\d+\.\d+\.\d+/.exec(raw);
@@ -477,11 +548,12 @@ export async function coreEngine(repo = REPO): Promise<Engine> {
  */
 export async function coreColdEngine(
   repo = REPO,
-  opts: { workerPath?: string; nodeBin?: string } = {},
+  opts: { workerPath?: string; nodeBin?: string; timeoutMs?: number } = {},
 ): Promise<Engine> {
   const { mod, engineVersion, engineSha } = await loadCoreResolverBundle(repo);
   const workerPath = opts.workerPath ?? COLD_WORKER;
   const nodeBin = opts.nodeBin ?? 'node';
+  const timeoutMs = opts.timeoutMs ?? COLD_WORKER_TIMEOUT_MS;
 
   return {
     kind: 'core',
@@ -489,7 +561,18 @@ export async function coreColdEngine(
     async build(gbrainHome, args) {
       const buildInput = parseBuildArgs(args);
       const runtime = coreBenchRuntime(gbrainHome, engineVersion);
-      await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome) });
+      try {
+        await mod.buildSkillIndex(buildInput, { runtime, env: coreChildEnv(gbrainHome) });
+      } catch (err) {
+        const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : 'BENCH_ENGINE_BUILD_FAILED';
+        throw new Error(formatEngineDiagnostic({
+          code,
+          op: 'build',
+          engine: 'core-cold',
+          engineVersion,
+          detail: err instanceof Error ? err.message : String(err),
+        }));
+      }
     },
     async resolve(gbrainHome, catalogs, input) {
       const payload = JSON.stringify({
@@ -504,14 +587,18 @@ export async function coreColdEngine(
         input: payload,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
       });
       if (r.error) {
+        const timedOut = (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT';
         throw new Error(formatEngineDiagnostic({
-          code: 'BENCH_COLD_SPAWN_FAILED',
+          code: timedOut ? 'BENCH_COLD_TIMEOUT' : 'BENCH_COLD_SPAWN_FAILED',
           op: 'parity',
           engine: 'core-cold',
           engineVersion,
-          detail: r.error.message,
+          signal: r.signal,
+          detail: timedOut ? 'cold core worker exceeded ' + timeoutMs + 'ms timeout' : r.error.message,
         }));
       }
       if (r.status !== 0) {

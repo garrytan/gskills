@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import {
+  cliEngine,
   computeCoreEngineSha256,
   coreChildEnv,
   coreColdEngine,
@@ -27,6 +28,7 @@ import { materialize, parseSetup, type CatalogSpec } from '../../bench/lib/topol
 import { assignHalves, loadRows, type Row } from '../../bench/lib/rows.ts';
 import {
   checkGbrainSkillsCheckout,
+  committedSubtree,
   compareParityRow,
   countedRunGuard,
   parityFailure,
@@ -124,10 +126,11 @@ describe('engine selection and counted guard validation', () => {
   });
 
   test('enforces --engine core counted refusal guards (--setups, --parity < 40, dirty core, dirty gbrain-skills)', () => {
-    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', setups: 'codex', parity: 40 })).toThrow(/--setups/);
-    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 0 })).toThrow(/--parity of at least 40/);
-    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 39 })).toThrow(/--parity of at least 40/);
-    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 40 })).not.toThrow();
+    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', setups: 'codex', parity: 40, gstackClaude: '/tmp/c', gstackCodex: '/tmp/x' })).toThrow(/--setups/);
+    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 40 })).toThrow(/all four standard setups/);
+    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 0, gstackClaude: '/tmp/c', gstackCodex: '/tmp/x' })).toThrow(/--parity of at least 40/);
+    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 39, gstackClaude: '/tmp/c', gstackCodex: '/tmp/x' })).toThrow(/--parity of at least 40/);
+    expect(() => countedRunGuard({ counted: true, first: true, engineKind: 'core', parity: 40, gstackClaude: '/tmp/c', gstackCodex: '/tmp/x' })).not.toThrow();
 
     const nonGit = tmp('gbrain-skills-nongit-');
     expect(checkGbrainSkillsCheckout(nonGit)).toMatchObject({ commit: null, clean: false });
@@ -1038,6 +1041,166 @@ process.exit(1);
       await cold.close();
     }
   }, 60_000);
+
+  test('scrubDiagnostic redacts PKCS#8 PEMs (complete and truncated) and runs in linear time on large unbroken strings', () => {
+    const beginPkcs8 = ['-----', 'BEGIN ', 'PRIVATE KEY', '-----'].join('');
+    const endPkcs8 = ['-----', 'END ', 'PRIVATE KEY', '-----'].join('');
+    const body = 'MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCtestbody';
+    const fullPem = 'err: ' + beginPkcs8 + '\n' + body + '\n' + endPkcs8 + ' tail';
+    const scrubbedFull = scrubDiagnostic(fullPem);
+    expect(scrubbedFull).not.toContain(body);
+    expect(scrubbedFull).toContain('[REDACTED_KEY]');
+
+    const truncatedPem = 'err: ' + beginPkcs8 + '\n' + body;
+    const scrubbedTrunc = scrubDiagnostic(truncatedPem);
+    expect(scrubbedTrunc).not.toContain(body);
+    expect(scrubbedTrunc).toContain('[REDACTED_KEY]');
+
+    // Linear-time guard: 100k unbroken chars must scrub in well under 200ms
+    const huge = 'a'.repeat(100_000);
+    const t0 = performance.now();
+    const outHuge = scrubDiagnostic(huge);
+    // gstack-timing-ok: bound proves O(n) scrubbing over 100k unbroken chars instead of quadratic backtracking
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(outHuge).toContain('...[truncated]');
+  });
+
+  test('candidateProblems rejects mismatched ranker.version (@gskills/core@1.0.0+r999 on ranker-3 tree) even with valid sha256', () => {
+    const t = makeCoreFixtureRepo();
+    cpSync(join(ROOT, 'lib', 'core'), join(t.dir, 'lib', 'core'), { recursive: true });
+    gitIn(t.dir, 'add', 'lib/core');
+    gitIn(t.dir, 'commit', '-q', '-m', 'real bundle');
+    const head = gitIn(t.dir, 'rev-parse', 'HEAD').stdout.trim();
+    const sha = computeCoreEngineSha256(t.dir)!;
+    const forged = coreRunCopy('books-pr2-4-all-sets', head, sha, (x) => {
+      x.receipt.engine_version = '@gskills/core@1.0.0+r999';
+    });
+    const probs = candidateProblems(JSON.parse(readFileSync(join(forged, 'results.json'), 'utf8')), 'forged', t.dir);
+    expect(probs.join(' ')).toMatch(/GATE_ENGINE_STALE.*1\.0\.0\+r999.*1\.0\.0\+r3/);
+  });
+
+  test('cliEngine normalizes raw "gbrain X.Y.Z.W" version for receipt.gbrain_version and engine_version while keeping rawVersion', () => {
+    const work = tmp('cli-ver-');
+    const fakeCli = join(work, 'fake-gbrain.mjs');
+    writeFileSync(fakeCli, 'console.log("gbrain 0.60.794.0");\n');
+    const eng = cliEngine(['node', fakeCli]);
+    expect(eng.version()).toBe('0.60.794.0');
+    expect(eng.rawVersion?.()).toBe('gbrain 0.60.794.0');
+    expect(eng.engineVersion()).toBe('gbrain@0.60.794.0');
+    const sample = JSON.parse(readFileSync(join(ROOT, 'bench', 'results', 'checkpoint-794', 'results.json'), 'utf8'));
+    sample.receipt.engine_kind = 'gbrain';
+    sample.receipt.gbrain_version = eng.version();
+    sample.receipt.gbrain_cli_version = eng.rawVersion?.();
+    sample.receipt.engine_version = eng.engineVersion();
+    expect(unqualified(sample, 'cli-only')).toEqual([]);
+  });
+
+  test('committedSubtree rejects escaping symlinks inside a pinned gbrain_skills checkout', () => {
+    const work = tmp('gb-sym-');
+    const repo = join(work, 'repo');
+    mkdirSync(join(repo, 'skills', 'bad'), { recursive: true });
+    writeFileSync(join(work, 'host-secret.txt'), 'outside');
+    symlinkSync(join(work, 'host-secret.txt'), join(repo, 'skills', 'bad', 'SKILL.md'));
+    gitIn(repo, 'init', '-q');
+    gitIn(repo, 'add', '-A');
+    gitIn(repo, 'commit', '-q', '-m', 'symlink');
+    const head = gitIn(repo, 'rev-parse', 'HEAD').stdout.trim();
+    expect(() => committedSubtree(repo, head, 'skills', join(work, 'extract'))).toThrow(/BENCH_GBRAIN_SKILLS_SYMLINK/);
+  });
+
+  test('output collision guard refuses symlinked out/rows-codex.jsonl passed via --rows without unlinking it', () => {
+    const work = tmp('out-sym-');
+    const out = join(work, 'out');
+    mkdirSync(out, { recursive: true });
+    const realRows = join(work, 'committed.jsonl');
+    writeFileSync(realRows, JSON.stringify({ id: 's1', intent: 'hi', expected_skill: null, source: 'task-list', half: 'heldout' }) + '\n');
+    const symInOut = join(out, 'rows-codex.jsonl');
+    symlinkSync(realRows, symInOut);
+
+    const gbSkills = join(work, 'gb');
+    mkdirSync(join(gbSkills, 'kept-a'), { recursive: true });
+    writeFileSync(join(gbSkills, 'kept-a', 'SKILL.md'), '---\nname: kept-a\ndescription: k\n---\n');
+    const keepFile = join(work, 'keep.json');
+    writeFileSync(keepFile, JSON.stringify({ skills: { 'kept-a': { disposition: 'keep' } } }));
+
+    const r = spawnSync('bun', [
+      RUN, '--engine', 'core', '--gbrain-skills', gbSkills, '--keep', keepFile,
+      '--gskills', join(ROOT, 'skills'), '--rows', symInOut, '--setups', 'codex', '--out', out,
+    ], { encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('BENCH_USAGE_ERROR');
+    expect(r.stderr).toContain('collides with generated output');
+    expect(existsSync(symInOut)).toBe(true);
+    expect(readFileSync(realRows, 'utf8')).toContain('"s1"');
+  }, 60_000);
+
+  test('staleRun for core ignores git-ignored .DS_Store under packages/core/src and lib/core consistently with computeCoreEngineSha256', () => {
+    const t = makeCoreFixtureRepo();
+    writeFileSync(join(t.dir, '.gitignore'), '.DS_Store\n');
+    gitIn(t.dir, 'add', '.gitignore');
+    gitIn(t.dir, 'commit', '-q', '-m', 'ignore ds');
+    const head = gitIn(t.dir, 'rev-parse', 'HEAD').stdout.trim();
+    const sha = computeCoreEngineSha256(t.dir)!;
+    writeFileSync(join(t.dir, 'packages', 'core', 'src', '.DS_Store'), 'junk');
+    writeFileSync(join(t.dir, 'lib', 'core', '.DS_Store'), 'junk');
+    expect(staleRun(head, 'cand', t.dir, { engineKind: 'core', engineSha256: sha })).toEqual([]);
+  });
+
+  test('counted --engine core refuses up front when --gstack-claude or --gstack-codex is omitted', () => {
+    const work = tmp('core-missing-gstack-');
+    const gbRepo = join(work, 'gb');
+    mkdirSync(join(gbRepo, 'skills', 'kept-a'), { recursive: true });
+    writeFileSync(join(gbRepo, 'skills', 'kept-a', 'SKILL.md'), '---\nname: kept-a\ndescription: k\n---\n');
+    gitIn(gbRepo, 'init', '-q');
+    gitIn(gbRepo, 'add', '-A');
+    gitIn(gbRepo, 'commit', '-q', '-m', 'pin');
+
+    const r = spawnSync('bun', [
+      RUN, '--engine', 'core', '--counted', '--first', '--parity', '40',
+      '--gbrain-skills', join(gbRepo, 'skills'),
+      '--gskills', join(ROOT, 'skills'),
+      '--rows', join(ROOT, 'bench', 'rows', 'no-skill.jsonl'),
+      '--out', join(work, 'out'),
+    ], { encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('BENCH_USAGE_ERROR');
+    expect(r.stderr).toContain('all four standard setups');
+  }, 30_000);
+
+  test('same-engine archived_epochs bridge carries active cfg.segments rather than archived.segments', () => {
+    const t = makeCoreFixtureRepo();
+    const bridgeCand = coreRunCopy('books-pr2-4-all-sets', t.head, t.sha, (x) => { x.receipt.first = true; });
+    const baseDefault = join(ROOT, 'bench', 'results', 'books-pr2-4');
+    const baseAll = join(ROOT, 'bench', 'results', 'books-pr2-4-all-sets');
+    const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    // Deliberately set archived_epochs[0].segments to [] while active cfg.segments carries +0.09 (total +0.84 through books-pr2-4)
+    const sameEngCfgFile = join(tmp('same-arch-'), 'gate.json');
+    writeFileSync(sameEngCfgFile, JSON.stringify({
+      ...cfg,
+      archived_epochs: [{
+        epoch: 'gbrain-same-engine-intermediate',
+        amendment: 'test',
+        reason: 'intermediate run on same engine',
+        baseline: { default: 'bench/results/books-pr2-4', all_sets: 'bench/results/books-pr2-4-all-sets', amendment: 'test' },
+        segments: [],
+      }],
+    }));
+    const ok = bridgeGate(bridgeCand, undefined, baseDefault, baseAll, sameEngCfgFile, ROOT, t.dir);
+    expect(ok.notes).toEqual([]);
+    expect(ok.pass).toBe(true);
+    // Must carry cfg.segments (+0.09) + active->books-pr2-4 (+0.75) = ~0.84, NOT 0 + 0.75 = 0.75!
+    expect(ok.report['all-sets']!['claude-code']!.rightSkill.carried).toBeGreaterThan(0.8);
+  });
+
+  test('coreColdEngine enforces timeoutMs and fails with BENCH_COLD_TIMEOUT instead of hanging', async () => {
+    const work = tmp('cold-timeout-');
+    const hangWorker = join(work, 'hang.mjs');
+    writeFileSync(hangWorker, 'setInterval(() => {}, 10000);\n');
+    const eng = await coreColdEngine(ROOT, { workerPath: hangWorker, timeoutMs: 150 });
+    await expect(
+      eng.resolve(join(work, 'home'), ['cat'], { message: 'hello', harness: 'claude-code', top_k: 5, top_gate: 0.6 }),
+    ).rejects.toThrow(/BENCH_COLD_TIMEOUT/);
+  }, 30_000);
 
   test('bench/README.md documents runnable --engine core, --counted, v3 guard, --bridge-base, and --explain-target without stale flags', () => {
     const readme = readFileSync(join(ROOT, 'bench', 'README.md'), 'utf8');

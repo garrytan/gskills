@@ -13,11 +13,14 @@
  * tree being gated or was counted with --first, its table with every optional set leaves a set out, or its engine build differs
  * from the baseline's (a new build is a reset). 1: an error.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { previousLabels, readSets } from './run.ts';
+import { computeCoreEngineSha256 } from './lib/engine.ts';
 import { carriedPoints, changeGate, engineIdentity, engineLabel, GATE_INPUTS, INSTALLS, isGateExcluded, sameEngine, SETUPS, staleRun, validateConfig, type GateConfig, type GateRow, type RateGate, type SetupGate } from './lib/gate.ts';
 
 const REPO = resolve(import.meta.dir, '..');
@@ -28,6 +31,35 @@ const readRows = (f: string): GateRow[] => readFileSync(f, 'utf8').trim().split(
 const CORE_VERSION_RE = /^@gskills\/core@\d+\.\d+\.\d+(?:[-+][^\s]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const COMMIT_RE = /^[0-9a-f]{40}$/;
+
+const coreVersionCache = new Map<string, { exact: string | null; pkgVer: string } | null>();
+
+/** Read exact @gskills/core@<pkgVersion>+r<rankerVersion> from the tree being gated (cached per repo + engine sha). */
+function expectedCoreEngineVersion(repo: string): { exact: string | null; pkgVer: string } | null {
+  const pkgPath = join(repo, 'packages', 'core', 'package.json');
+  const bundlePath = join(repo, 'lib', 'core', 'resolver.js');
+  if (!existsSync(pkgPath)) return null;
+  const pkgVer = String(readJson(pkgPath)?.version ?? '');
+  if (!pkgVer) return null;
+  let sha = '';
+  try { sha = computeCoreEngineSha256(repo) ?? ''; } catch { sha = ''; }
+  const cacheKey = `${resolve(repo)}\0${pkgVer}\0${sha}`;
+  if (coreVersionCache.has(cacheKey)) return coreVersionCache.get(cacheKey)!;
+  let rankerVer: number | null = null;
+  if (existsSync(bundlePath)) {
+    const probe = spawnSync('node', [
+      '--input-type=module',
+      '-e',
+      `import { errorTurnOutput, ResolverError } from ${JSON.stringify(pathToFileURL(bundlePath).href)}; const o = errorTurnOutput(new ResolverError('p','p',{suggestion:'p'}), { hostVersion: ${JSON.stringify(pkgVer)} }); process.stdout.write(String(o?.ranker?.version ?? ''));`,
+    ], { encoding: 'utf8', timeout: 10_000 });
+    if (probe.status === 0 && /^\d+$/.test(probe.stdout.trim())) {
+      rankerVer = Number(probe.stdout.trim());
+    }
+  }
+  const result = { exact: rankerVer !== null ? `@gskills/core@${pkgVer}+r${rankerVer}` : null, pkgVer };
+  coreVersionCache.set(cacheKey, result);
+  return result;
+}
 
 function checkSetupTable(table: unknown, label: string, tableName: string, why: string[]): any[] {
   if (!Array.isArray(table)) {
@@ -120,12 +152,11 @@ export function candidateProblems(results: any, label: string, repo = REPO, opts
   if (r?.first && !opts?.allowFirst) why.push('GATE_RUN_FIRST: ' + label + ' was counted with --first, so it skipped the 3-point check against the previous run; a --first run, such as a reset\'s bridge, becomes a baseline only when a dated amendment names it in bench/gate.json (Amendment 14)');
   const eng = engineIdentity(r);
   if (eng.kind === 'core' && eng.version) {
-    const pkgPath = join(repo, 'packages', 'core', 'package.json');
-    if (existsSync(pkgPath)) {
-      const treePkgVer = String(readJson(pkgPath)?.version ?? '');
-      if (treePkgVer && !eng.version.startsWith(`@gskills/core@${treePkgVer}+r`)) {
-        why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + treePkgVer);
-      }
+    const expected = expectedCoreEngineVersion(repo);
+    if (expected?.exact && eng.version !== expected.exact) {
+      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but the tree being gated ships ' + expected.exact);
+    } else if (expected && !expected.exact && !eng.version.startsWith(`@gskills/core@${expected.pkgVer}+r`)) {
+      why.push('GATE_ENGINE_STALE: ' + label + ' ran on ' + eng.version + ', but packages/core/package.json in the tree being gated is ' + expected.pkgVer);
     }
   }
   const staleOpts = eng.kind === 'core' ? { engineKind: 'core' as const, engineSha256: eng.sha256 } : undefined;
@@ -220,8 +251,8 @@ function resolveBridgeCarry(
     if (sameEngine(activeRes.receipt, bridgeRes.receipt)) {
       return {
         recorded: true,
-        segments: archived.segments,
-        carryTable: computeIntermediateCarry(activeDir, activeAllDir, baseDir, baseAllDir, archived.segments, cfg, repo),
+        segments: cfg.segments,
+        carryTable: computeIntermediateCarry(activeDir, activeAllDir, baseDir, baseAllDir, cfg.segments, cfg, repo),
         carryNote: null,
       };
     }

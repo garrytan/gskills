@@ -7,9 +7,9 @@
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { assignHalves, loadRows, parseRows, type Row } from './lib/rows.ts';
 import { ALL_SETUPS, materialize, OPENCLAW_TURN, parseSetup, setupName, type CatalogSpec, type Materialized, type SetupId } from './lib/topology.ts';
@@ -54,13 +54,16 @@ export function resolveEngineSelection(o: { engine?: string; gbrain?: string; 'g
 }
 
 /** A counted run compares itself with the run before it (PREREG.md, amendment 1); only the first counted run may skip that, and it must say so. */
-export function countedRunGuard(o: { counted: boolean; previous?: string; first: boolean; half?: string; engineKind?: EngineKind; setups?: string; parity?: number }): void {
+export function countedRunGuard(o: { counted: boolean; previous?: string; first: boolean; half?: string; engineKind?: EngineKind; setups?: string; parity?: number; gstackClaude?: string; gstackCodex?: string }): void {
   if (o.half !== undefined && o.half !== 'dev') throw new Error(`--half takes only dev: held-out rows are scored by counted runs alone`);
   if (o.counted && o.half) throw new Error('a counted run scores every row; --half dev is for choosing between wordings on development rows');
   if (o.first && o.previous) throw new Error('--first and --previous contradict each other: a first run has no previous run');
   if (o.counted && !o.previous && !o.first) throw new Error('a counted run needs --previous <the previous counted run\'s output folder> for the paired regression check; pass --first only for the first counted run');
   if (o.counted && o.engineKind === 'core' && o.setups !== undefined) {
     throw new Error('BENCH_USAGE_ERROR: a counted --engine core run must not set --setups; remove --setups so all four standard setups are measured (see bench/README.md)');
+  }
+  if (o.counted && o.engineKind === 'core' && (!o.gstackClaude || !o.gstackCodex)) {
+    throw new Error('BENCH_USAGE_ERROR: a counted --engine core run must measure all four standard setups; pass both --gstack-claude and --gstack-codex (see bench/README.md)');
   }
   if (o.counted && o.engineKind === 'core' && (o.parity === undefined || !Number.isInteger(o.parity) || o.parity < 40)) {
     throw new Error('BENCH_USAGE_ERROR: a counted --engine core run needs --parity of at least 40 (see bench/README.md)');
@@ -91,13 +94,13 @@ export function checkGbrainSkillsCheckout(dir: string): GbrainSkillsCheckout {
   }
   const relRaw = relative(realpathSync(top), realpathSync(abs));
   const rel = relRaw ? relRaw.split(sep).join('/') : '.';
-  const treeSpec = rel === '.' ? 'HEAD^{tree}' : `HEAD:${rel}`;
+  const treeSpec = rel === '.' ? `${commit}^{tree}` : `${commit}:${rel}`;
   const treeRes = git(top, ['rev-parse', treeSpec]);
   const tree = treeRes.stdout.trim();
   if (treeRes.status !== 0 || !/^[0-9a-f]{40}$/.test(tree)) {
-    return { path: abs, rel, commit, tree: null, clean: false, repoRoot: top, reason: `subtree ${rel} is not committed at HEAD` };
+    return { path: abs, rel, commit, tree: null, clean: false, repoRoot: top, reason: `subtree ${rel} is not committed at ${commit.slice(0, 12)}` };
   }
-  const diff = git(top, ['diff', '--no-renames', '--name-only', '-z', 'HEAD', '--', rel]);
+  const diff = git(top, ['diff', '--no-renames', '--name-only', '-z', commit, '--', rel]);
   const extra = git(top, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
   if (diff.status !== 0 || extra.status !== 0) {
     return { path: abs, rel, commit, tree, clean: false, repoRoot: top, reason: 'unable to inspect git cleanliness' };
@@ -105,6 +108,10 @@ export function checkGbrainSkillsCheckout(dir: string): GbrainSkillsCheckout {
   const dirty = [...diff.stdout.split('\0'), ...extra.stdout.split('\0')].filter(Boolean);
   if (dirty.length) {
     return { path: abs, rel, commit, tree, clean: false, repoRoot: top, reason: `has uncommitted changes (${dirty.slice(0, 3).join(', ')})` };
+  }
+  const headAfter = git(top, ['rev-parse', 'HEAD']);
+  if (headAfter.status !== 0 || headAfter.stdout.trim() !== commit) {
+    return { path: abs, rel, commit, tree, clean: false, repoRoot: top, reason: 'HEAD moved while inspecting checkout' };
   }
   return { path: abs, rel, commit, tree, clean: true, repoRoot: top };
 }
@@ -279,6 +286,32 @@ export function committedFolders(head: string, dirs: string[], into: string, rep
   });
 }
 
+/** Refuse any symlink inside an extracted subtree whose target escapes that root. */
+function assertNoEscapingSymlinks(rootDir: string): void {
+  const rootCanon = realpathSync(rootDir);
+  const walk = (dir: string) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, ent.name);
+      if (ent.isSymbolicLink()) {
+        const rawTarget = readlinkSync(abs);
+        const resolved = resolve(dirname(abs), rawTarget);
+        const insideLogical = resolved === rootCanon || resolved.startsWith(rootCanon + sep);
+        let insideReal = insideLogical;
+        if (insideLogical && existsSync(resolved)) {
+          const targetCanon = realpathSync(resolved);
+          insideReal = targetCanon === rootCanon || targetCanon.startsWith(rootCanon + sep);
+        }
+        if (!insideLogical || !insideReal) {
+          throw new Error(`BENCH_GBRAIN_SKILLS_SYMLINK: refusing symlink escaping pinned gbrain_skills subtree: ${relative(rootCanon, abs)}`);
+        }
+      } else if (ent.isDirectory()) {
+        walk(abs);
+      }
+    }
+  };
+  walk(rootCanon);
+}
+
 /** Extract one pinned subtree from an external git checkout at a recorded commit into a fresh folder. */
 export function committedSubtree(repoRoot: string, commit: string, rel: string, into: string): string {
   mkdirSync(into, { recursive: true });
@@ -287,7 +320,9 @@ export function committedSubtree(repoRoot: string, commit: string, rel: string, 
   if (archive.status !== 0) throw new Error('cannot read ' + rel + ' at ' + commit.slice(0, 12) + ': ' + archive.stderr.toString().trim());
   const tar = spawnSync('tar', ['-x', '-C', into], { input: archive.stdout });
   if (tar.status !== 0) throw new Error('cannot extract ' + rel + ': ' + tar.stderr.toString().trim());
-  return rel === '.' ? into : join(into, rel);
+  const dest = rel === '.' ? into : join(into, rel);
+  assertNoEscapingSymlinks(dest);
+  return dest;
 }
 
 /** What a counted run measures: the in-repo gskills folders, for a crowded setup the distractor folder, and (when pinned) the external GBrain skills subtree, each extracted from the commit it records (Amendments 14 and 15). */
@@ -411,6 +446,8 @@ async function main() {
     engineKind: selection.engineKind,
     setups: values.setups,
     parity: parityCount,
+    gstackClaude: values['gstack-claude'],
+    gstackCodex: values['gstack-codex'],
   });
   const gbrainSkillsInfo = selection.engineKind === 'core' ? checkGbrainSkillsCheckout(values['gbrain-skills']!) : null;
   if (values.counted && selection.engineKind === 'core' && (!gbrainSkillsInfo?.commit || !gbrainSkillsInfo.clean)) {
@@ -428,7 +465,9 @@ async function main() {
     const cmd = selection.gbrainCmd!;
     engine = selection.gbrainSrc ? await libEngine(cmd, resolve(selection.gbrainSrc)) : cliEngine(cmd);
     parityEngine = selection.gbrainSrc && parityCount > 0 ? cliEngine(cmd) : null;
-    cliVersion = selection.gbrainSrc ? cliEngine(cmd).version() : engine.version();
+    cliVersion = selection.gbrainSrc
+      ? (cliEngine(cmd).rawVersion?.() ?? cliEngine(cmd).version())
+      : (engine.rawVersion?.() ?? engine.version());
     if (selection.gbrainSrc) {
       if (!cliVersion.includes(engine.version())) throw new Error(`--gbrain reports "${cliVersion}" but --gbrain-src is ${engine.version()}; point both at the same GBrain release`);
       if (values.counted && !parityEngine) throw new Error('a counted in-process run needs --parity of at least 1 (PREREG.md: the in-process resolver is checked against the CLI)');
@@ -461,6 +500,9 @@ async function main() {
     : null;
   if (notCounted) console.error(`not counted: ${notCounted}`);
   const leftOut = leftOutSetups(setups, spec, !!values.setups);
+  if (values.counted && selection.engineKind === 'core' && (leftOut.length > 0 || setups.length !== 4)) {
+    throw new Error(`BENCH_USAGE_ERROR: a counted --engine core run must measure all four standard setups (missing: ${leftOut.map(l => `${l.setup} (${l.reason})`).join('; ') || 'incomplete setup list'}; pass --gstack-claude and --gstack-codex; see bench/README.md)`);
+  }
   if (leftOut.length) console.error(`setups left out: ${leftOut.map(l => `${l.setup} (${l.reason})`).join('; ')}`);
   const out = resolve(values.out!);
   mkdirSync(out, { recursive: true });
@@ -477,9 +519,17 @@ async function main() {
   }
   const inputFiles = [...values.rows!, values.keep!, setsFile].filter(f => existsSync(f));
   for (const f of inputFiles) {
-    const canon = realpathSync(f);
+    const absInput = resolve(f);
+    const parentCanon = realpathSync(dirname(absInput));
+    const entryCanon = join(parentCanon, basename(absInput));
+    const targetCanon = realpathSync(absInput);
     for (const gen of generated) {
-      if (canon === join(outCanon, gen)) {
+      const genEntry = join(outCanon, gen);
+      let genTarget: string | null = null;
+      if (existsSync(genEntry)) {
+        try { genTarget = realpathSync(genEntry); } catch { genTarget = null; }
+      }
+      if (entryCanon === genEntry || targetCanon === genEntry || (genTarget !== null && targetCanon === genTarget)) {
         throw new Error(`BENCH_USAGE_ERROR: input file ${f} collides with generated output ${gen} in ${out}; pass a fresh --out directory`);
       }
     }
@@ -499,6 +549,11 @@ async function main() {
       try {
         for (const c of m.catalogs) await engine.build(m.gbrainHome, c.build);
         const catalogs = m.catalogs.map(c => c.name);
+        const sample = parityEngine
+          ? rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / parityCount)) === 0).slice(0, parityCount)
+          : [];
+        const sampleIds = new Set(sample.map(r => r.id));
+        const warmSamples = new Map<string, TurnOutput>();
         const results: RowResult[] = [];
         let catalogHash = '';
         for (const row of rows) {
@@ -514,17 +569,17 @@ async function main() {
               detail: o.error.message ?? `resolver error ${o.error.code}`,
             }));
           }
+          if (sampleIds.has(row.id)) warmSamples.set(row.id, o);
           catalogHash = o.catalog_hash;
           results.push(scoreRow(m, row, o));
         }
         let parity: { checked: number; mismatches: string[]; errors: number } | undefined;
         if (parityEngine) {
-          const sample = rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / parityCount)) === 0).slice(0, parityCount);
           const mismatches: string[] = [];
           let errors = 0;
           for (const row of sample) {
             try {
-              const a = await engine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
+              const a = warmSamples.get(row.id)!;
               const b = await parityEngine.resolve(m.gbrainHome, catalogs, { message: row.intent, ...turn });
               const cmp = compareParityRow(m, row, a, b);
               if (cmp.errored) errors++;
