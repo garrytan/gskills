@@ -1339,4 +1339,31 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
       heldLock.release();
     }
   });
+
+  test('gskills sync schedule --help, -h, help, and subcommand --help print usage and exit 0', () => {
+    const root = testDir('sync-sched-help');
+    const env = makeSelfContainedEnv(root);
+    const cli = path.join(REPO, 'lib', 'install', 'cli.mjs');
+
+    for (const argv of [
+      ['sync', 'schedule', '--help'],
+      ['sync', 'schedule', '-h'],
+      ['sync', 'schedule', 'help'],
+      ['sync', 'schedule', 'install', '--help'],
+      ['sync', 'schedule', 'status', '-h'],
+    ]) {
+      const r = run(bun(), [cli, ...argv], env);
+      expect(r.status, argv.join(' ') + ': ' + r.out).toBe(0);
+      expect(r.stdout).toContain('Usage: gskills sync schedule');
+      expect(r.stdout).toContain('install|on');
+      expect(r.stdout).toContain('remove|off');
+      expect(r.stdout).toContain('--backend print');
+    }
+
+    const bad = run(bun(), [cli, 'sync', 'schedule', '--unknown-flag', '--json'], env);
+    expect(bad.status).toBe(2);
+    const err = jsonError(bad);
+    expect(err?.code).toBe('GSKILLS_USAGE');
+    expect(err?.fix).toContain('sync schedule --help');
+  });
 });
