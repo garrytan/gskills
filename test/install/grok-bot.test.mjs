@@ -788,4 +788,160 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(path.join(paths.skills, appBackedSlug))).toBe(false);
     expect(gskills(['doctor', '--json'], env).status).toBe(0);
   });
+
+  test('ensureGbrain scope regression: grok and muse with a configured GBrain still install gbrain profile', () => {
+    for (const h of ['grok', 'muse']) {
+      const root = testDir('gb-gbrain-scope-' + h);
+      const shim = shimBin(root, {
+        [h]: 'echo "' + h + ' 1.0.0"',
+        gbrain: [
+          'if [ "$1" = "--version" ]; then echo "gbrain 0.60.826.0"; exit 0; fi',
+          'if [ "$1" = "skills" ] && [ "$2" = "index" ]; then exit 0; fi',
+          'echo "{}"',
+        ].join('\n'),
+      });
+      const env = makeEnv(root, { PATH: shim + ':' + makeEnv(root).PATH });
+      const paths = gskillsPaths(env);
+      fs.mkdirSync(paths.gbrainDir, { recursive: true });
+      fs.writeFileSync(paths.gbrainConfig, JSON.stringify({ engine: 'pglite' }));
+      const src = makeMiniSource(root);
+      const r = install(src, ['--harness', h, '--yes', '--dry-run'], env);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).not.toContain('available with gskills link-brain');
+      expect(r.out).toContain('copy 3 skills into');
+    }
+  });
+
+  test('partial Grok Bot apply + --resume adopts claimed slots and finishes partial mkdir slots without orphaning', () => {
+    const root = testDir('gb-resume-partial');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    const src = makeMiniSource(root);
+
+    // First install cleanly to get paths.app/paths.skills, then simulate a crashed fresh grok-bot-sync
+    const r0 = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
+    expect(r0.status, r0.out).toBe(0);
+    const st0 = readJson(paths.state);
+    const slugs = Object.keys(st0.harnesses['grok-bot'].installed).sort();
+    expect(slugs.length).toBeGreaterThanOrEqual(2);
+    const [claimedSlug, partialSlug] = slugs;
+    const claimedDigest = st0.harnesses['grok-bot'].installed[claimedSlug].rendered_digest;
+
+    // Roll back state.harnesses['grok-bot'].installed to empty (pre-step state), leave claimedSlug fully written,
+    // leave partialSlug as an empty mkdir (mid-claimNewSlot crash), and mark journal as failed at grok-bot-sync.
+    for (const s of slugs.slice(2)) fs.rmSync(path.join(wf, s), { recursive: true, force: true });
+    fs.rmSync(path.join(wf, partialSlug), { recursive: true, force: true });
+    fs.mkdirSync(path.join(wf, partialSlug), { recursive: true });
+
+    const preCrashState = { ...st0, harnesses: { 'grok-bot': { ...st0.harnesses['grok-bot'], installed: {}, skipped: {}, status: 'pending' } } };
+    fs.writeFileSync(paths.state, JSON.stringify(preCrashState, null, 2));
+    const j = readJson(paths.journal);
+    j.status = 'failed';
+    j.failed_step = 'grok-bot-sync';
+    j.steps = (j.steps || []).filter((s) => s !== 'grok-bot-sync');
+    j.folder_host_intents = {
+      [claimedSlug]: { slug: claimedSlug, dest: path.join(wf, claimedSlug), kind: 'install', desired_digest: claimedDigest, state: 'claimed' },
+      [partialSlug]: { slug: partialSlug, dest: path.join(wf, partialSlug), kind: 'install', desired_digest: 'partial', state: 'claiming' },
+    };
+    fs.writeFileSync(paths.journal, JSON.stringify(j, null, 2));
+
+    // Resume must adopt claimedSlug AND finish partialSlug (neither classified as preexisting_folder!)
+    const resumed = install(src, ['--resume', '--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env);
+    expect(resumed.status, resumed.out).toBe(0);
+    const stAfter = readJson(paths.state);
+    expect(stAfter.harnesses['grok-bot'].installed[claimedSlug]).toBeTruthy();
+    expect(stAfter.harnesses['grok-bot'].installed[partialSlug]).toBeTruthy();
+    expect(fs.existsSync(path.join(wf, partialSlug, 'SKILL.md'))).toBe(true);
+    expect(stAfter.harnesses['grok-bot'].skipped?.[claimedSlug]).toBeUndefined();
+    expect(stAfter.harnesses['grok-bot'].skipped?.[partialSlug]).toBeUndefined();
+
+    // Full uninstall cleans up every adopted & resumed workflow with zero orphans left behind
+    const un = gskills(['uninstall', '--yes'], env);
+    expect(un.status, un.out).toBe(0);
+    expect(fs.readdirSync(wf)).toEqual([]);
+  });
+
+  test('ambient GBRAIN_BIN env does not override --brain-bridge, and repeated set-aside preview matches suffixed apply path', () => {
+    const root = testDir('gb-bridge-aside');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const src = makeMiniSource(root);
+    const bridge = makeExecutable(path.join(root, 'bin', 'my-bridge'), [
+      '#!/usr/bin/env node',
+      'console.log(JSON.stringify({',
+      '  transport: "oauth",',
+      '  scopes: ["read", "write"],',
+      '  write_source: "agent",',
+      '  direct_write: { prefixes: null },',
+      '  available_operations: ["query", "search", "get_page", "list_pages", "get_backlinks"],',
+      '}));',
+    ].join('\n') + '\n');
+    const bogusGbrain = makeExecutable(path.join(root, 'bin', 'bogus-gbrain'), '#!/bin/sh\nexit 1\n');
+
+    const env = makeEnv(root, { GBRAIN_BIN: bogusGbrain });
+    const r1 = install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--brain-bridge', bridge], env);
+    expect(r1.status, r1.out).toBe(0);
+    const paths = gskillsPaths(env);
+    const st = readJson(paths.state);
+    expect(st.harnesses['grok-bot'].brain_adapter).toBe('mcp-bridge');
+    expect(st.harnesses['grok-bot'].brain_bridge).toBe(bridge);
+
+    // Edit one remote workflow, withdraw once (creates base set-aside), re-enable, edit again, preview dry-run -> must show suffixed path!
+    const remoteSlug = Object.keys(st.harnesses['grok-bot'].installed).find((s) => st.harnesses['grok-bot'].installed[s].brain_mode === 'required');
+    expect(remoteSlug).toBeTruthy();
+    fs.appendFileSync(path.join(wf, remoteSlug, 'SKILL.md'), '\n<!-- first edit -->\n');
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain'], env).status).toBe(0);
+    expect(fs.existsSync(path.join(paths.gskills, 'set-aside', 'grok-bot', remoteSlug, 'SKILL.md'))).toBe(true);
+
+    // Re-enable, edit again, dry-run withdraw -> preview path must be suffixed (not colliding with base set-aside!)
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--brain-bridge', bridge], env).status).toBe(0);
+    fs.appendFileSync(path.join(wf, remoteSlug, 'SKILL.md'), '\n<!-- second edit -->\n');
+    const dry2 = install(src, ['--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain', '--dry-run', '--json'], env);
+    expect(dry2.status, dry2.out).toBe(0);
+    const dryRow = JSON.parse(dry2.stdout).rows.find((r) => r.slug === remoteSlug);
+    expect(dryRow.action).toBe('set_aside_edited');
+    expect(dryRow.detail).toMatch(new RegExp(remoteSlug + '-\\d{4}-'));
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--no-with-brain'], env).status).toBe(0);
+    const asideEntries = fs.readdirSync(path.join(paths.gskills, 'set-aside', 'grok-bot')).filter((n) => n.startsWith(remoteSlug));
+    expect(asideEntries.length).toBe(2);
+  });
+
+  test('scoped detach of sole grok-bot harness refuses silent auto-detect on subsequent bare install, and sync does not mkdir unmounted workflows parent', () => {
+    const root = testDir('gb-detach-and-sync');
+    const mountParent = path.join(root, 'agent-data');
+    const wf = path.join(mountParent, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const shim = shimBin(root, { codex: 'echo "codex-cli 0.172.0"' });
+    const env = makeEnv(root, { PATH: shim + ':' + makeEnv(root).PATH });
+    const src = makeMiniSource(root);
+
+    // 1. Install sole grok-bot harness
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env).status).toBe(0);
+    // Simulate unmounted agent-data parent: install without --grok-bot-dir (how sync runs) must fail closed with GSKILLS_GROK_BOT_DIR_MISSING
+    fs.rmSync(mountParent, { recursive: true, force: true });
+    const unmounted = install(src, ['--yes', '--harness', 'grok-bot', '--json'], env);
+    expect(unmounted.status).not.toBe(0);
+    const parseErr = (r) => {
+      const obj = JSON.parse((r.stderr || r.stdout).trim().split('\n').pop());
+      return obj.error ?? obj;
+    };
+    expect(parseErr(unmounted).code).toBe('GSKILLS_GROK_BOT_DIR_MISSING');
+    expect(fs.existsSync(mountParent)).toBe(false);
+
+    // Restore mount and detach sole grok-bot harness via scoped uninstall
+    fs.mkdirSync(wf, { recursive: true });
+    expect(install(src, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf], env).status).toBe(0);
+    const det = gskills(['uninstall', '--harness', 'grok-bot', '--yes'], env);
+    expect(det.status, det.out).toBe(0);
+    expect(readJson(gskillsPaths(env).state).all_harnesses_detached).toBe(true);
+
+    // Bare install without --harness must refuse auto-detecting codex!
+    const bare = install(src, ['--yes', '--json'], env);
+    expect(bare.status).toBe(2);
+    const bareErr = parseErr(bare);
+    expect(bareErr.code).toBe('GSKILLS_USAGE');
+    expect(bareErr.message).toContain('detached');
+  });
 });
