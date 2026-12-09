@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildRecords, generateTldr, indexKey, richText, validateSpec, writeTldr } from "../../../skills/tldraw-diagram/scripts/tldraw.mjs";
+import { buildRecords, generateTldr, indexKey, parseCliArgs, richText, validateSpec, writeTldr } from "../../../skills/tldraw-diagram/scripts/tldraw.mjs";
 
 const SPEC = {
   pageName: "Demo",
@@ -76,5 +76,40 @@ describe("tldraw-diagram", () => {
     expect(validateSpec({ nodes: [{ id: 7 }] })[0]).toContain("must be a string");
     expect(validateSpec({ nodes: [null] })[0]).toContain("must be an object");
     expect(validateSpec({ texts: [{ text: "t", w: -5 }] })[0]).toContain("w must be a positive number");
+  });
+
+  test("rejects non-string names/labels, out-of-frame children, bad CLI flags, and creates parent dirs", () => {
+    expect(validateSpec({ pageName: 42 })[0]).toContain("pageName must be a string");
+    expect(validateSpec({ frames: [{ id: "f1", name: { a: 1 } }] })[0]).toContain("name must be a string");
+    expect(validateSpec({ nodes: [{ id: "n1", label: 123 }] })[0]).toContain("label must be a string");
+    const overflow = validateSpec({ frames: [{ id: "f1", w: 300, h: 200 }], nodes: [{ id: "n1", parent: "f1", x: 150, y: 50, w: 200, h: 100 }] });
+    expect(overflow[0]).toContain("overflows parent frame");
+    const negChild = validateSpec({ frames: [{ id: "f1", w: 300, h: 200 }], nodes: [{ id: "n1", parent: "f1", x: -10, y: 0, w: 100, h: 50 }] });
+    expect(negChild[0]).toContain("overflows parent frame");
+    const dir = mkdtempSync(join(tmpdir(), "tl-nested-"));
+    const nested = join(dir, "sub", "deep", "diagram.tldr");
+    writeTldr(SPEC, nested);
+    expect(JSON.parse(readFileSync(nested, "utf8")).tldrawFileFormatVersion).toBe(1);
+    expect(() => parseCliArgs(["--unknown", "a.json", "b.tldr"])).toThrow("unknown option");
+    expect(() => parseCliArgs(["a.json"])).toThrow("usage:");
+    expect(parseCliArgs(["a.json", "b.tldr", "--overwrite"])).toEqual({ specPath: "a.json", outPath: "b.tldr", overwrite: true });
+  });
+
+  test("enforces strict key allowlists, non-empty specs, no self-loops, CRLF richText, high indexKey, and same-file guard", () => {
+    const k1108 = indexKey(1108);
+    const k1109 = indexKey(1109);
+    const k2000 = indexKey(2000);
+    expect(k1108 < k1109).toBe(true);
+    expect(k1109 < k2000).toBe(true);
+    expect(k1109.startsWith("d")).toBe(true);
+    expect(richText("a\r\n\r\nb")).toEqual(richText("a\n\nb"));
+    expect(validateSpec({}).join("\n")).toContain("at least one");
+    expect(validateSpec({ tldrawFileFormatVersion: 1, records: [] }).join("\n")).toContain("unknown top-level key");
+    expect(validateSpec({ nodes: [{ id: "a", width: 100, text: "oops" }] }).join("\n")).toContain("unknown key");
+    expect(validateSpec({ nodes: [{ id: "a" }], edges: [{ from: "a", to: "a" }] }).join("\n")).toContain("self-loop");
+    const dir = mkdtempSync(join(tmpdir(), "tl-same-"));
+    const p = join(dir, "board.tldr");
+    writeTldr(SPEC, p);
+    expect(() => writeTldr(SPEC, p, { overwrite: true, specPath: p })).toThrow("same file");
   });
 });

@@ -118,3 +118,8 @@ diagram belongs in a brain page, keep the `.excalidraw` source next to the
 page and embed the PNG; `brain-storage` can upload the image to the user's own
 bucket when they keep images there. Sharing the diagram anywhere else is the
 user's call.
+
+## Hardening notes
+
+- **Boundaries:** Owns editable `.excalidraw` architecture, flowchart, and whiteboard diagrams (MIT ecosystem). Use `tldraw-diagram` only when the user specifically wants a `.tldr` file, and `page-layout` / `render-pdf` for publication documents.
+- **Bound-text geometry & validation:** Compute explicit bound-text `width`/`height`/`x`/`y` coordinates and container padding so Excalidraw's real web app renders labels centered without clipping; `scripts/render.mjs` validates strictly positive finite numeric dimensions/coordinates/stroke widths, checks arrow binding integrity, rejects unknown flags, requires `--overwrite` to replace existing files, and refuses input-equals-output aliasing.

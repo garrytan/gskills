@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, linkSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkTranscript, cutArgs, seconds, transcribe } from "../../../skills/video-clip/scripts/clip.mjs";
+import { spawnSync } from "node:child_process";
+import { checkTranscript, cutArgs, parseSubArgs, seconds, transcribe } from "../../../skills/video-clip/scripts/clip.mjs";
 
 function audioDir() {
   const d = mkdtempSync(join(tmpdir(), "vc-"));
@@ -71,7 +72,7 @@ describe("video-clip", () => {
   test("transcribe sends the audio with the key from the environment and writes the text on success", async () => {
     const d = audioDir();
     const { fetchFn, calls } = fakeFetch(200, "So the real reason we built it.\n");
-    const r = await transcribe(join(d, "clip-1.wav"), join(d, "clip-1.txt"), { key: "test-key", fetchFn });
+    const r = await transcribe(join(d, "clip-1.wav"), join(d, "clip-1.txt"), { key: "test-key", yes: true, fetchFn });
     expect(r.ok).toBe(true);
     expect(readFileSync(join(d, "clip-1.txt"), "utf8")).toBe("So the real reason we built it.\n");
     expect(calls.length).toBe(1);
@@ -81,14 +82,14 @@ describe("video-clip", () => {
     expect(calls[0].init.body.get("model")).toBe("gpt-transcribe");
     expect(calls[0].init.body.get("file").name).toBe("clip-1.wav");
     const other = fakeFetch(200, "x");
-    await transcribe(join(d, "clip-1.wav"), join(d, "clip-1b.txt"), { key: "test-key", fetchFn: other.fetchFn, model: "whisper-1" });
+    await transcribe(join(d, "clip-1.wav"), join(d, "clip-1b.txt"), { key: "test-key", yes: true, fetchFn: other.fetchFn, model: "whisper-1" });
     expect(other.calls[0].init.body.get("model")).toBe("whisper-1");
   });
 
   test("transcribe writes nothing on an HTTP error, without a key, or over an existing file", async () => {
     const d = audioDir();
     const bad = fakeFetch(401, JSON.stringify({ error: { code: "invalid_api_key", message: "Incorrect API key provided: te**ey" } }));
-    const r = await transcribe(join(d, "clip-1.wav"), join(d, "clip-1.txt"), { key: "test-key", fetchFn: bad.fetchFn });
+    const r = await transcribe(join(d, "clip-1.wav"), join(d, "clip-1.txt"), { key: "test-key", yes: true, fetchFn: bad.fetchFn });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("HTTP 401 (invalid_api_key)");
     expect(r.error).not.toContain("te**ey");
@@ -169,12 +170,12 @@ describe("video-clip", () => {
   test("transcribe never writes over a file that appears while the request runs, and reports a network failure", async () => {
     const d = audioDir();
     const racing = async () => { writeFileSync(join(d, "late.txt"), "a draft"); return { ok: true, status: 200, text: async () => "transcript" }; };
-    const r = await transcribe(join(d, "clip-1.wav"), join(d, "late.txt"), { key: "test-key", fetchFn: racing });
+    const r = await transcribe(join(d, "clip-1.wav"), join(d, "late.txt"), { key: "test-key", yes: true, fetchFn: racing });
     expect(r.ok).toBe(false);
     expect(r.error).toContain("appeared while the request ran");
     expect(readFileSync(join(d, "late.txt"), "utf8")).toBe("a draft");
     const down = async () => { throw new Error("getaddrinfo ENOTFOUND"); };
-    const n = await transcribe(join(d, "clip-1.wav"), join(d, "never.txt"), { key: "test-key", fetchFn: down });
+    const n = await transcribe(join(d, "clip-1.wav"), join(d, "never.txt"), { key: "test-key", yes: true, fetchFn: down });
     expect(n).toMatchObject({ ok: false });
     expect(n.error).toContain("nothing was written");
     expect(existsSync(join(d, "never.txt"))).toBe(false);
@@ -187,5 +188,47 @@ describe("video-clip: an output that is the input under another name", () => {
     writeFileSync(join(d, "in.mp4"), "source");
     linkSync(join(d, "in.mp4"), join(d, "out.mp4"));
     expect(() => cutArgs(join(d, "in.mp4"), 0, 1, join(d, "out.mp4"), { overwrite: true })).toThrow("is the input file");
+  });
+
+  test("enforces protocol_whitelist, CLI --yes consent gate, safe missing-file check, and strict flag parsing", async () => {
+    const c = cutArgs("in.mp4", 1, 2, "out.mp4");
+    expect(c.args.slice(c.args.indexOf("-protocol_whitelist"), c.args.indexOf("-protocol_whitelist") + 2)).toEqual(["-protocol_whitelist", "file"]);
+    const d = audioDir();
+    const { fetchFn, calls } = fakeFetch(200, "hi");
+    const plan = await transcribe(join(d, "clip-1.wav"), join(d, "out.txt"), { key: "test-key", yes: false, fetchFn });
+    expect(plan).toMatchObject({ ok: false, needs_yes: true, plan: { uploads_to: "api.openai.com" } });
+    expect(calls.length).toBe(0);
+    const cli = spawnSync(process.execPath, ["skills/video-clip/scripts/clip.mjs", "transcribe", join(d, "clip-1.wav"), join(d, "out.txt")], { cwd: process.cwd(), env: { ...process.env, OPENAI_API_KEY: "test-key" }, encoding: "utf8" });
+    expect(cli.status).toBe(4);
+    const chk = spawnSync(process.execPath, ["skills/video-clip/scripts/clip.mjs", "check", join(d, "missing.txt"), "--first", "hello"], { cwd: process.cwd(), encoding: "utf8" });
+    expect(chk.status).toBe(1);
+    expect(chk.stderr).toContain("transcript file not found");
+    expect(() => parseSubArgs(["--unknown"], { valueFlags: ["first"] })).toThrow("unknown option");
+    expect(() => parseSubArgs(["--pre", "--vertical"], { valueFlags: ["pre"], boolFlags: ["vertical"] })).toThrow("needs a value");
+  });
+
+  test("fails closed on default fetchFn, handles JSON transcription responses, and validates punctuation-only check flags", async () => {
+    const d = audioDir();
+    const plan = await transcribe(join(d, "clip-1.wav"), join(d, "closed.txt"), { key: "test-key" });
+    expect(plan).toMatchObject({ ok: false, needs_yes: true });
+    // Even with a custom wrapped fetchFn, yes still defaults to false
+    const wrapped = fakeFetch(200, "should not upload");
+    const wrappedPlan = await transcribe(join(d, "clip-1.wav"), join(d, "wrapped.txt"), { key: "test-key", fetchFn: wrapped.fetchFn });
+    expect(wrappedPlan).toMatchObject({ ok: false, needs_yes: true });
+    expect(wrapped.calls.length).toBe(0);
+    const jsonResp = fakeFetch(200, JSON.stringify({ text: "hello world" }));
+    const okJson = await transcribe(join(d, "clip-1.wav"), join(d, "json.txt"), { key: "test-key", yes: true, fetchFn: jsonResp.fetchFn });
+    expect(okJson.ok).toBe(true);
+    expect(readFileSync(join(d, "json.txt"), "utf8")).toBe("hello world");
+    if (process.platform !== "win32") {
+      const { statSync } = await import("node:fs");
+      const owResp = fakeFetch(200, "private speech");
+      const ow = await transcribe(join(d, "clip-1.wav"), join(d, "json.txt"), { key: "test-key", yes: true, overwrite: true, fetchFn: owResp.fetchFn });
+      expect(ow.ok).toBe(true);
+      expect(statSync(join(d, "json.txt")).mode & 0o777).toBe(0o600);
+    }
+    const badCheck = checkTranscript("hello world", { first: "hello", last: "..." });
+    expect(badCheck.ok).toBe(false);
+    expect(badCheck.problems[0]).toContain("at least one word");
   });
 });

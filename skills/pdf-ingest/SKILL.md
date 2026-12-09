@@ -130,3 +130,5 @@ suggests...") so it isn't mistaken for the document's claim.
 Add a backlink from each page you touched to the document page. Then tell the
 user: pages created, pages updated with new facts, pages that couldn't be read,
 and any restrictions you recorded.
+
+See [hardening.md](hardening.md).

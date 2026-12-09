@@ -12,7 +12,10 @@ export const DECISIONS = ["eligible", "ineligible", "pending"];
 export class InputError extends Error {}
 
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
-export const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+export function readJson(file) {
+  if (!file || !existsSync(file)) throw new InputError("missing file: " + String(file));
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch (e) { throw new InputError(file + ": not valid JSON (" + e.message + ")"); }
+}
 
 export function writeJson(file, value) {
   mkdirSync(dirname(file), { recursive: true });
@@ -132,7 +135,7 @@ export const partialKey = (text) => /-----BEGIN [A-Z ]*PRIVATE KEY/.test(String(
 const escapeRe = (s) => s.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
 const termRe = (term) => new RegExp("(?<![\\p{L}\\p{N}_])" + escapeRe(term) + "(?![\\p{L}\\p{N}_])", "giu");
 const BARE_HOST_RE = /\b(?:www\.[\w-]+(?:\.[\w-]+)+|[\w-]+\.(?:vercel\.app|netlify\.app|herokuapp\.com|pages\.dev|github\.io|gitlab\.io|fly\.dev|onrender\.com|replit\.app|web\.app|firebaseapp\.com|streamlit\.app|glitch\.me))\b/gi;
-export const DOMAIN_RE = /(?<![\w$]\(|\b(?:from|require\(|import)\s*["'])\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}(?:com|org|net|io|ai|app|dev|co|xyz|gg|tech)\b(?!\.?[\w(\[-]|\s*=|;)/g;
+export const DOMAIN_RE = /(?<![\w$]\(|\b(?:from|require\(|import)\s*["'])\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,8}(?:com|org|net|io|ai|app|dev|co|xyz|gg|tech)\b(?!\.?[\w(\[-]|\s*=|;)/gi;
 const MARKER_RE = /<{3,}|>{3,}/g;
 
 // Every string in a packet, one per line, so a name right after a line break or tab is still seen (JSON text would hide it behind \n or \t).
@@ -177,7 +180,7 @@ export function findLeaks(text, terms) {
   const t = String(text ?? "").normalize("NFC");
   const hits = terms.filter((term) => termRe(term).test(t));
   for (const [label, re] of [["login", LOGIN_URL_RE], ["url", URL_RE], ["email", EMAIL_RE], ["repo host", HOST_RE], ["site", BARE_HOST_RE], ["secret", SECRET_RE], ["data marker", MARKER_RE]]) if (new RegExp(re.source, "i").test(t)) hits.push(label);
-  if (!hits.includes("site") && new RegExp(DOMAIN_RE.source).test(t)) hits.push("site");
+  if (!hits.includes("site") && new RegExp(DOMAIN_RE.source, "i").test(t)) hits.push("site");
   return hits;
 }
 

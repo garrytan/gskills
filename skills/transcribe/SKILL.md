@@ -142,3 +142,8 @@ asks to file it.
   `**Attendees:** [[people/alice-example]], [[people/bob-example]]` line.
 - **Podcasts, talks, lectures, and public interviews:** hand the transcript to
   `media-enrichment` (`type: media`) for a page worth reading.
+
+## Hardening notes
+
+- **Boundaries & upload consent:** For standalone local audio/video transcription (`.mp3`, `.m4a`, `.wav`, `.mp4`, `.mov`) with timestamps and speaker diarization (AssemblyAI default, Deepgram, or Groq Whisper). Use `voice-note-ingest` to capture quick voice memos straight into GBrain, `video-clip` to cut clips, and `audio-archive-to-clips` to mine archive folders. Always show the dry-run duration/cost/provider host plan and ask before uploading sensitive or private recordings (refuses remote URLs).
+- **Script hardening (`scripts/transcribe.mjs`):** Runs `sameFile` aliasing checks BEFORE `--resume` so output can never clobber the source file, uses `ffprobe` visual-stream detection to strip video/cover streams prior to upload, normalizes input paths via `resolve(file)`, writes transcript outputs with `0600` permissions, requires `--overwrite` before replacing existing files, and enforces `protocol_whitelist`.

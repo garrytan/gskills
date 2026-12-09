@@ -103,3 +103,5 @@ publishing-checks set grades it against a typography rubric.
 Give the PDF with its page count, keep the Markdown source next to it, and
 delete the temporary preview folder the report named unless the user wants it. Sending the PDF to anyone
 other than the user is their call: ask first.
+
+See [hardening.md](hardening.md).

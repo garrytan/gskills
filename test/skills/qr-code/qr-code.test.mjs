@@ -111,6 +111,18 @@ describe("qr-code follow-up fixes", () => {
     expect(parseArgs([payload, "--png", "w.png"])).toMatchObject({ secret: true, text: false });
     expect(parseArgs(["https://example.com/menu"]).secret).toBe(false);
   });
+
+  test("supports -- literal payloads, open Wi-Fi text mode, non-empty WPA password, and no-clobber default", () => {
+    expect(parseArgs(["--", "--literal"]).data).toBe("--literal");
+    expect(parseArgs(["--wifi", "CafeOpen", "--security", "none", "--text"]).secret).toBe(false);
+    expect(() => parseArgs(["--wifi", "SecureNet", "--png", "a.png"])).toThrow(/non-empty password/);
+    expect(() => parseArgs(["hi", "--png", "same.out", "--svg", "same.out"])).toThrow(/different file paths/);
+    const dir = mkdtempSync(join(tmpdir(), "qr-noclobber-"));
+    const f = join(dir, "out.png");
+    writeFileSync(f, "keep");
+    expect(() => writeSafely(f, "new", { overwrite: false })).toThrow(/already exists/);
+    expect(readFileSync(f, "utf8")).toBe("keep");
+  });
 });
 
 describe("qr-code: temporary files and logins", () => {
@@ -165,5 +177,22 @@ describe("qr-code licence notice", () => {
     const header = script.slice(0, script.indexOf("\nimport ")).split("\n").map((l) => l.replace(/^\/\/ ?/, "")).join("\n");
     expect(block).toContain("Permission is hereby granted");
     expect(header).toContain(block);
+  });
+
+  test("validates --level in parseArgs, supports --flag=value and --stdin, rejects single-dash flags and extra --wifi text", () => {
+    expect(() => parseArgs(["--level", "Z", "hi"])).toThrow(/--level/);
+    expect(() => parseArgs(["-h", "hi"])).toThrow(/unknown option/);
+    expect(() => parseArgs(["--wifi", "Guest", "--security", "none", "extra", "--png", "a.png"])).toThrow(/positional/);
+    expect(parseArgs(["--level=H", "--png=out.png", "hello"])).toMatchObject({ level: "H", png: "out.png", data: "hello" });
+    expect(parseArgs(["--stdin", "--png", "card.png"], { readStdin: () => "BEGIN:VCARD\nFN:Ada\nEND:VCARD\n" }).data).toContain("BEGIN:VCARD");
+    expect(() => parseArgs(["https://example.com/r?access_token=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?X-Amz-Signature=deadbeef"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r#token=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?accessToken=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?clientSecret=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?idToken=abc123"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?sig=deadbeef"])).toThrow(/secret token/);
+    expect(() => parseArgs(["https://example.com/r?access%5Ftoken=abc123"])).toThrow(/secret token/);
+    expect(parseArgs(["https://example.com/r?page=1&sort=asc"]).data).toBe("https://example.com/r?page=1&sort=asc");
   });
 });

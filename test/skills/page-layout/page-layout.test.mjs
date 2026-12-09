@@ -471,4 +471,20 @@ describe("page-layout hardening", () => {
       for (const f of ["150%", "one", "line two", "Svg shown"]) expect(r.stdout).not.toContain("MISSING " + f + "\n");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 60000);
+
+  test("prefers Chrome for Testing over Playwright and exits 2 on missing inputs or bad finish flags", () => {
+    const home = mkdtempSync(join(tmpdir(), "pl-order-"));
+    try {
+      const cft = join(home, "cft", "chrome", "linux-1", "chrome-linux64");
+      const pw = join(home, ".cache", "ms-playwright", "chromium-1", "chrome-linux");
+      mkdirSync(cft, { recursive: true }); mkdirSync(pw, { recursive: true });
+      writeFileSync(join(cft, "chrome"), ""); writeFileSync(join(pw, "chrome"), "");
+      expect(findChrome({ env: { PATH: "" }, home })).toBe(join(cft, "chrome"));
+      expect(spawnSync(process.execPath, [join(scripts, "render.mjs"), join(home, "nope.html")], { encoding: "utf8" }).status).toBe(2);
+      expect(spawnSync(process.execPath, [join(scripts, "copycheck.mjs"), join(home, "nope.html"), join(home, "nope.txt")], { encoding: "utf8" }).status).toBe(2);
+      const dummy = join(home, "in.png"); writeFileSync(dummy, "x");
+      expect(spawnSync(process.execPath, [join(scripts, "finish.mjs"), dummy, join(home, "out.png"), "--size", "100x100px", "--ink", "nothex"], { encoding: "utf8" }).status).toBe(2);
+      expect(spawnSync(process.execPath, [join(scripts, "finish.mjs"), dummy, join(home, "out.png"), "--size", "100x100px", "--mode", "bad"], { encoding: "utf8" }).status).toBe(2);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
 });

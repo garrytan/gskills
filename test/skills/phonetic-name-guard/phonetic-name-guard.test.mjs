@@ -52,4 +52,24 @@ describe("phonetic-name-guard", () => {
     writeFileSync(join(dir, "people", "dana-sample.md"), "no heading\n");
     expect(namesFromDir(join(dir, "people")).sort()).toEqual(["Ann Example", "Ben Okafor", "dana sample"]);
   });
+
+  test("handles short surnames, Last/First comma form, hyphenated surnames and exact non-Latin names", () => {
+    expect(compare("John Li", "John Xu")).toBeNull();
+    expect(compare("John Li", "John Ma")).toBeNull();
+    expect(compare("Example, Ann", "Ann Eksample")).not.toBeNull();
+    expect(compare("Alex Smith-Jones", "Alex Smith Jones")).not.toBeNull();
+    expect(guard("田中 太郎", ["田中 太郎"]).map((m) => m.reasons)).toEqual([["exact-name"]]);
+  });
+
+  test("parses people/ slugs, preserves mixed-script names, handles post-comma credentials and reads aliases/subfolders", () => {
+    expect(guard("Ann Eksample", ["people/ann-example"]).length).toBe(1);
+    expect(guard("Ann Eksample", ["people/ann-example\tperson\t2026-01-01\tAnn Example"]).length).toBe(1);
+    expect(guard("Alex 田中", ["Alex 佐藤", "Alex 田中"]).map((m) => m.name)).toEqual(["Alex 田中"]);
+    expect(compare("Jane Doe", "Jane Doe, PhD")).not.toBeNull();
+    expect(compare("Alex Smith Jones", "Alex Smith-Jones Jr.")).not.toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), "png-l2-"));
+    mkdirSync(join(dir, "sub"), { recursive: true });
+    writeFileSync(join(dir, "sub", "rob.md"), "---\ntitle: Robert Example\naliases:\n  - Bob Example\n---\n");
+    expect(namesFromDir(dir)).toContain("Bob Example");
+  });
 });

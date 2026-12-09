@@ -8,7 +8,7 @@
 //          [--gap-lines 1] [--gutter 1line|12pt] [--font "Source Serif 4 Text"] [--weight 400] [--spread] [--out DIR] [--no-sandbox]
 // --margins is top,inside,bottom,outside (inside is the left margin of a single page and the margin at the fold
 // of a spread). Units: in, mm, cm, pt, px. --body is size/leading in pt. --gutter defaults to one line of leading.
-import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -32,13 +32,22 @@ const cols = +opt('--cols'), rows = +opt('--rows'), gapLines = +opt('--gap-lines
 if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1) die('--cols and --rows are whole numbers');
 if (!Number.isInteger(gapLines) || gapLines < 0) die('--gap-lines is a whole number of empty lines: a half line puts the next column off the baseline');
 const gutS = opt('--gutter', '1line'), gut = /line$/.test(gutS) ? parseFloat(gutS) * lead : toPt(gutS, 'pt');
-const font = opt('--font', 'Source Serif 4 Text'), weight = ({ normal: '400', bold: '700' })[opt('--weight', '400')] || opt('--weight', '400'), spread = args.includes('--spread');
+const font = opt('--font', 'Source Serif 4 Text');
+const weight = ({ normal: '400', bold: '700' })[opt('--weight', '400')] || opt('--weight', '400');
+const spread = args.includes('--spread');
+const overwrite = args.includes('--overwrite');
 const out = resolve(opt('--out', '.'));
+const gridJsonPath = join(out, 'grid.json'), gridCssPath = join(out, 'grid.css');
+const isOwnJson = (p) => { try { const j = JSON.parse(readFileSync(p, 'utf8')); return j && (j.generator === 'page-layout grid.mjs' || (j.version === 1 && j.typeArea && j.columns)); } catch { return false; } };
+const isOwnCss = (p) => { try { return readFileSync(p, 'utf8').startsWith('/* grid.css, written by grid.mjs:'); } catch { return false; } };
+if (!overwrite && existsSync(gridJsonPath) && !isOwnJson(gridJsonPath)) die(gridJsonPath + ' already exists and was not written by grid.mjs; pass --overwrite or a different --out folder');
+if (!overwrite && existsSync(gridCssPath) && !isOwnCss(gridCssPath)) die(gridCssPath + ' already exists and was not written by grid.mjs; pass --overwrite or a different --out folder');
 mkdirSync(out, { recursive: true });
 
 // Body font metrics at the body size, measured in Chrome with the bundled fonts: where the baseline sits in a line
 // of the given leading, the cap height, and how many characters of ordinary English fit per point of measure.
-const b = await launch({ noSandbox: args.includes('--no-sandbox') });
+let b;
+try { b = await launch({ noSandbox: args.includes('--no-sandbox') }); } catch (e) { die(e.message); }
 let m;
 try {
   const html = '<!doctype html><link rel="stylesheet" href="' + pathToFileURL(join(here, '..', 'assets', 'fonts.css')).href + '"><body style="margin:0">' +
@@ -46,7 +55,7 @@ try {
     '<span id="s" style="font:' + weight + ' ' + size + 'pt \'' + font + '\';white-space:nowrap">The grid makes the page an order the reader can follow, line by line and column by column, and the pictures sit in it.</span>';
   const tmpDir = mkdtempSync(join(tmpdir(), 'page-layout-grid-')), f = join(tmpDir, 'measure.html'); writeFileSync(f, html);
   await b.goto(pathToFileURL(f).href);
-  m = await b.evaluate('document.fonts.ready.then(() => { const t = document.getElementById("t").getBoundingClientRect(), k = document.getElementById("m").getBoundingClientRect(); const c = document.createElement("canvas").getContext("2d"); c.font = getComputedStyle(document.getElementById("t")).font; const s = document.getElementById("s"); return { base: (k.bottom - t.top) * 0.75, cap: c.measureText("H").actualBoundingBoxAscent * 0.75, perPt: s.textContent.length / (s.getBoundingClientRect().width * 0.75), loaded: [...document.fonts].some(f => f.status === "loaded" && f.family.replace(/["\x27]/g, "") === ' + JSON.stringify(font) + ' && f.weight === ' + JSON.stringify(weight) + ') }; })');
+  m = await b.evaluate('document.fonts.ready.then(() => { const t = document.getElementById("t").getBoundingClientRect(), k = document.getElementById("m").getBoundingClientRect(); const c = document.createElement("canvas").getContext("2d"); c.font = getComputedStyle(document.getElementById("t")).font; const s = document.getElementById("s"); return { base: (k.bottom - t.top) * 0.75, cap: c.measureText("H").actualBoundingBoxAscent * 0.75, perPt: s.textContent.length / (s.getBoundingClientRect().width * 0.75), loaded: [...document.fonts].some(f => { if (f.status !== "loaded" || f.family.replace(/["\x27]/g, "") !== ' + JSON.stringify(font) + ') return false; const w = String(f.weight).trim(); const want = String(' + JSON.stringify(weight) + '); const norm = (v) => v === "normal" ? 400 : v === "bold" ? 700 : Number(v); const range = w.split(/\s+/).map(norm); const wn = norm(want); return range.length === 2 ? (wn >= range[0] && wn <= range[1]) : norm(w) === wn; }) }; })');
   rmSync(tmpDir, { recursive: true, force: true });
 } finally { await b.close(); }
 if (!m.loaded) die('font "' + font + '" ' + weight + ' is not one of the bundled fonts (see assets/fonts.css)');
@@ -68,7 +77,7 @@ const colX = x0 => Array.from({ length: cols }, (_, c) => [+(x0 + c * (colW + gu
 const variants = spread ? { left: colX(mo), right: colX(mi) } : { single: colX(mi) };
 const charsPerLine = colW * m.perPt, wordsPerLine = charsPerLine / 6;
 const r3 = v => +v.toFixed(3);
-const grid = { version: 1, unit: 'pt', trim: [r3(W), r3(H)], margins: { top: r3(mt), inside: r3(mi), bottom: r3(bottom), outside: r3(mo), bottomAsked: r3(mb) }, body: { font, weight: +weight, size, leading: lead, baseline: r3(m.base), cap: r3(m.cap) },
+const grid = { generator: 'page-layout grid.mjs', version: 1, unit: 'pt', trim: [r3(W), r3(H)], margins: { top: r3(mt), inside: r3(mi), bottom: r3(bottom), outside: r3(mo), bottomAsked: r3(mb) }, body: { font, weight: +weight, size, leading: lead, baseline: r3(m.base), cap: r3(m.cap) },
   cols, rows, gutter: r3(gut), colWidth: r3(colW), linesPerField: k, gapLines, lines, typeArea: { top: r3(mt), height: r3(areaH) }, firstBaseline: r3(mt + m.base), fieldTops, fieldBottoms, columns: variants,
   spread, measure: { charsPerLine: Math.round(charsPerLine), wordsPerLine: +wordsPerLine.toFixed(1) } };
 writeFileSync(join(out, 'grid.json'), JSON.stringify(grid, null, 2) + '\n');

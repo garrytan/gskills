@@ -16,7 +16,6 @@
   const pageNo = el => pages.indexOf(el.closest('.page')) + 1;
   const add = (sev, check, el, msg) => issues.push({ sev, check, page: el ? pageNo(el) : 0, where: desc(el), msg });
   const visible = el => { const cs = getComputedStyle(el); return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0; };
-  const flagged = (el, attr) => !!el.closest('[' + attr + ']');
   const fs = el => parseFloat(getComputedStyle(el).fontSize);
 
   function words(el) {

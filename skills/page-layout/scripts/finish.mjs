@@ -6,22 +6,45 @@
 //   --focus  x,y from 0 to 1: which part of the picture survives the crop (0.5,0.5 is the centre; 0.5,0.3 keeps the top)
 //   --mode   duotone maps tone onto two inks (ink and paper); gray writes press grayscale; keep leaves colour, only crops and sizes
 //   trim     removes a flat margin or drawn frame around the picture (on by default; --no-trim to keep it)
-import { writeFileSync, readFileSync } from 'node:fs';
-import { resolve, extname } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { dirname, resolve, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './cdp.mjs';
 
 const a = process.argv.slice(2);
 const opt = (k, d) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; };
-const [inp, outp] = a.filter((x, i) => !x.startsWith('--') && !(i && a[i - 1].startsWith('--') && !['--no-trim', '--no-sandbox'].includes(a[i - 1])));
-if (!inp || !outp || !opt('--size')) { console.error('usage: node finish.mjs IN OUT.png --size 8.625x11.125in [--ppi 300] [--focus 0.5,0.5] [--mode keep|gray|duotone]'); process.exit(2); }
+const overwrite = a.includes('--overwrite');
+const [inp, outp] = a.filter((x, i) => !x.startsWith('--') && !(i && a[i - 1].startsWith('--') && !['--no-trim', '--no-sandbox', '--overwrite'].includes(a[i - 1])));
+if (!inp || !outp || !opt('--size')) { console.error('usage: node finish.mjs IN OUT.png --size 8.625x11.125in [--ppi 300] [--focus 0.5,0.5] [--mode keep|gray|duotone] [--ink #111111] [--paper #ffffff] [--contrast 1] [--grain 0.025] [--no-trim] [--overwrite] [--no-sandbox]'); process.exit(2); }
+const failArg = (msg) => { console.error('finish.mjs: ' + msg); process.exit(2); };
+if (!existsSync(resolve(inp))) failArg('input image not found: ' + resolve(inp));
+if (resolve(inp) === resolve(outp)) failArg('input and output paths must be different');
+if (existsSync(resolve(outp)) && !overwrite) failArg('output file already exists: ' + resolve(outp) + ' (pass --overwrite to replace it)');
 const ppi = Number(opt('--ppi', '300'));
+if (!Number.isFinite(ppi) || ppi <= 0) failArg('--ppi must be a positive number');
 const m = opt('--size').match(/^([\d.]+)x([\d.]+)(in|px|mm)?$/);
-if (!m) throw new Error('--size like 8.625x11.125in, 210x297mm or 2550x3300px');
+if (!m) failArg('--size must look like 8.625x11.125in, 210x297mm or 2550x3300px');
 const k = m[3] === 'px' ? 1 : m[3] === 'mm' ? ppi / 25.4 : ppi;
 const W = Math.round(+m[1] * k), H = Math.round(+m[2] * k);
-const [fx, fy] = opt('--focus', '0.5,0.5').split(',').map(Number);
-const cfg = { W, H, fx, fy, mode: opt('--mode', 'keep'), ink: opt('--ink', '#111111'), paper: opt('--paper', '#ffffff'), contrast: Number(opt('--contrast', '1')), grain: Number(opt('--grain', '0.025')), trim: !a.includes('--no-trim'), jpeg: /\.jpe?g$/i.test(outp) };
+if (!(W > 0 && H > 0)) failArg('--size produced zero width or height');
+const focusParts = opt('--focus', '0.5,0.5').split(',').map(Number);
+if (focusParts.length !== 2 || focusParts.some((v) => !Number.isFinite(v) || v < 0 || v > 1)) failArg('--focus must be two numbers between 0 and 1, e.g. 0.5,0.4');
+const [fx, fy] = focusParts;
+const mode = opt('--mode', 'keep');
+if (!['keep', 'gray', 'duotone'].includes(mode)) failArg('--mode must be keep, gray or duotone');
+const normHex = (val, flag) => {
+  const s = String(val || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/i.test(s)) return '#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+  failArg(flag + ' must be a hex colour like #111111 or #fff');
+};
+const ink = normHex(opt('--ink', '#111111'), '--ink');
+const paper = normHex(opt('--paper', '#ffffff'), '--paper');
+const contrast = Number(opt('--contrast', '1'));
+if (!Number.isFinite(contrast) || contrast <= 0) failArg('--contrast must be a positive number');
+const grain = Number(opt('--grain', '0.025'));
+if (!Number.isFinite(grain) || grain < 0) failArg('--grain must be a non-negative number');
+const cfg = { W, H, fx, fy, mode, ink, paper, contrast, grain, trim: !a.includes('--no-trim'), jpeg: /\.jpe?g$/i.test(outp) };
 const mime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[extname(inp).toLowerCase()] || 'image/png';
 const dataUrl = 'data:' + mime + ';base64,' + readFileSync(resolve(inp)).toString('base64');
 
@@ -81,10 +104,12 @@ const job = async (src, c) => {
   return { png: btoa(s), trimmed: [L, T, w - R, h - B], crop: [sx, sy, cw, ch], source: [w, h], upscale: +up.toFixed(2) };
 };
 
-const b = await launch({ noSandbox: a.includes('--no-sandbox') });
+let b;
+try { b = await launch({ noSandbox: a.includes('--no-sandbox') }); } catch (e) { failArg(e.message); }
 try {
   await b.goto('about:blank');
   const r = await b.evaluate('(' + job.toString() + ')(' + JSON.stringify(dataUrl) + ',' + JSON.stringify(cfg) + ')');
+  mkdirSync(dirname(resolve(outp)), { recursive: true });
   writeFileSync(resolve(outp), Buffer.from(r.png, 'base64'));
-  console.log('wrote ' + outp + ' ' + W + 'x' + H + ' px (' + (W / ppi).toFixed(3) + 'x' + (H / ppi).toFixed(3) + ' in at ' + ppi + ' ppi), mode ' + cfg.mode + ', trimmed ' + r.trimmed.join('/') + ' px from ' + r.source.join('x') + ', upscaled ' + r.upscale + 'x' + (r.upscale > 2.2 ? '  NOTE: more than 2x upscale; detail will be soft in print, use a larger original or place it smaller' : ''));
+  console.log('wrote ' + outp + ' ' + W + 'x' + H + ' px (' + (W / ppi).toFixed(3) + 'x' + (H / ppi).toFixed(3) + ' in at ' + ppi + ' ppi), mode ' + cfg.mode + ', trimmed ' + r.trimmed.join('/') + ' px from ' + r.source.join('x') + ', upscaled ' + r.upscale + 'x' + (r.upscale > 2 ? '  NOTE: more than 2x upscale; detail will be soft in print, use a larger original or place it smaller' : ''));
 } finally { await b.close(); }
