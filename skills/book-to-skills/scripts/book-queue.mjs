@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,31 +85,27 @@ export async function runDemo({ json = false } = {}) {
       leaseId: claim.lease.lease_id,
       env,
       verifyReceipt: {
+        ...verified,
         mode: "book",
         shelf_slug: claim.lease.slug,
         title: "Synthetic Telemetry & Durability Mini-Handbook",
         original_source_sha256: ingest.manifest.original_source_sha256,
         normalizer_version: ingest.manifest.normalizer_version,
-        atoms_verified: verified.atoms_verified,
-        rejection_rate: verified.rejection_rate,
         visibility: "public",
-        concepts: ["atomic-durability", "fenced-lease", "subprocess-quota"],
+        sensitivity: "public",
       },
     });
 
     const query = queryBooks({ root: bookRoot, query: "fenced-lease", env });
-    const firstAtom = (verified.atoms ?? verified.verified)[0];
+    const filedAtomPath = done.atom_paths?.[0];
+    const reloadedAtom = filedAtomPath ? JSON.parse(readFileSync(filedAtomPath, "utf8")) : null;
+    if (!reloadedAtom || !done.digest_path) {
+      throw new Error("Demo markDone did not persist standalone digest and atom artifacts on disk.");
+    }
     const trace = traceAtom({
       root: bookRoot,
       env,
-      atom: {
-        shelf_slug: ingest.manifest.shelf_slug,
-        original_source_ref: claim.book.path,
-        original_source_sha256: ingest.manifest.original_source_sha256,
-        normalized_sha256: ingest.manifest.normalized_sha256,
-        book_quote: firstAtom.book_quote,
-        source_offset: firstAtom.source_offset,
-      },
+      atom: reloadedAtom,
     });
 
     const summary = {
@@ -141,7 +137,15 @@ export async function main(argv = process.argv.slice(2)) {
   return queueMain(argv);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  (() => {
+    const a = resolve(process.argv[1]);
+    const b = fileURLToPath(import.meta.url);
+    if (a === b) return true;
+    try { return realpathSync(a) === realpathSync(b); } catch { return false; }
+  })()
+) {
   const code = await main(process.argv.slice(2));
   process.exit(code);
 }

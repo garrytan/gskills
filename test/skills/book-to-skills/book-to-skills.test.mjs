@@ -6,6 +6,7 @@ import path from 'node:path';
 import { validateComposeDirs } from '../../../lib/compose-check.mjs';
 import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
 import { validateResearchDoc } from '../../../tools/research/schema.mjs';
+import { validateSpec } from '../../../skills/automate-workflow/scripts/automate.mjs';
 
 setDefaultTimeout(30_000);
 
@@ -14,7 +15,7 @@ const SKILL_DIR = path.join(REPO, 'skills', 'book-to-skills');
 const SCRIPTS_DIR = path.join(SKILL_DIR, 'scripts');
 
 describe('skills/book-to-skills — packaging, compose closure, research, demo, shims, and routing', () => {
-  test('passes gskills mine lint, default-set optional compose closure, RESEARCH.md schema, and reference specs', () => {
+  test('passes gskills mine lint, default-set optional compose closure, RESEARCH.md schema, and reference specs', async () => {
     const lint = spawnSync(path.join(REPO, 'bin', 'gskills'), ['mine', 'lint', SKILL_DIR, '--json'], {
       cwd: REPO,
       encoding: 'utf8',
@@ -50,9 +51,11 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
     expect(fs.existsSync(path.join(SKILL_DIR, 'references', 'atom-schema.md'))).toBe(true);
     expect(fs.existsSync(path.join(SKILL_DIR, 'references', 'sample-handbook.md'))).toBe(true);
     const cronSpec = JSON.parse(fs.readFileSync(path.join(SKILL_DIR, 'references', 'book-cron-spec.json'), 'utf8'));
-    expect(cronSpec.opt_in_only).toBe(true);
-    expect(cronSpec.watcher.command).toEqual(['node', 'lib/books/queue-precheck.mjs', '--json']);
-    expect(cronSpec.execution.stage4_policy).toBe('draft_first_require_explicit_opt_in');
+    const cronVal = await validateSpec(cronSpec);
+    expect(cronVal.ok, JSON.stringify(cronVal.errors)).toBe(true);
+    expect(cronSpec.trigger.precheck_script).toBe('scripts/book-precheck.mjs');
+    expect(cronSpec.trigger.on_observation_error).toBe('alert');
+    expect(cronSpec.trigger.concurrency).toBe('single_flight');
 
     // SKILL.md frontmatter uses single-line YAML description
     const skillText = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
@@ -76,19 +79,41 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
     expect(out.trace_verified).toBe(true);
     expect(out.stage4_status).toBe('gated_opt_in');
 
-    for (const script of [
-      'book-queue.mjs',
-      'book-ingest.mjs',
-      'book-verify.mjs',
-      'book-distill.mjs',
-      'book-distill-check.mjs',
-      'book-precheck.mjs',
-    ]) {
-      const h = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, script), '--help'], {
-        cwd: REPO,
-        encoding: 'utf8',
-      });
-      expect(h.status, script + ': ' + h.stderr).toBe(0);
+    // Verify all 6 shims execute cleanly both directly and through a symlinked skill install directory (Astra #6)
+    const symlinkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'book-to-skills-sym-'));
+    try {
+      const linkedSkill = path.join(symlinkRoot, 'book-to-skills');
+      fs.symlinkSync(SKILL_DIR, linkedSkill);
+      for (const script of [
+        'book-queue.mjs',
+        'book-ingest.mjs',
+        'book-verify.mjs',
+        'book-distill.mjs',
+        'book-distill-check.mjs',
+        'book-precheck.mjs',
+      ]) {
+        const h = spawnSync(process.execPath, [path.join(linkedSkill, 'scripts', script), '--help'], {
+          cwd: symlinkRoot,
+          encoding: 'utf8',
+        });
+        expect(h.status, script + ': ' + h.stderr).toBe(0);
+        expect((h.stdout + h.stderr).trim().length, script + ' must execute through symlink and emit output').toBeGreaterThan(0);
+      }
+
+      // Astra #10: --atoms <verified.json> --check-qualification --json runs through the shim
+      const atomsFile = path.join(symlinkRoot, 'verified.json');
+      fs.writeFileSync(atomsFile, JSON.stringify({ atoms: [{ slug: 'a1', technical_kind: 'principle', book_quote_verified: true }] }));
+      const qualRun = spawnSync(
+        process.execPath,
+        [path.join(linkedSkill, 'scripts', 'book-distill.mjs'), '--atoms', atomsFile, '--check-qualification', '--json'],
+        { cwd: symlinkRoot, encoding: 'utf8' },
+      );
+      expect(qualRun.status, qualRun.stderr).toBe(0);
+      const qualDoc = JSON.parse(qualRun.stdout.trim());
+      expect(qualDoc.qualified).toBe(false);
+      expect(qualDoc.actionable_count).toBe(1);
+    } finally {
+      fs.rmSync(symlinkRoot, { recursive: true, force: true });
     }
   });
 

@@ -444,5 +444,43 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(canonRes.atoms[0].concepts).toEqual(['feedline-pressure', 'delta-p']);
     expect(canonRes.rejected).toHaveLength(1);
     expect(canonRes.rejected[0].reasons.join(' ')).toContain('Invalid kebab-case concept');
+
+    // Privacy invariant: private atoms inside a public book never leak concepts into public receipt.concepts
+    const mixedRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      sensitivity: 'public',
+      candidates: [
+        {
+          title: 'Public Principle',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Public batch invariant.',
+          lesson: 'Public batch invariant.',
+          concepts: ['public-batch-rule'],
+          visibility: 'public',
+          sensitivity: 'public',
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Private Note',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Private checksum annotation.',
+          lesson: 'Keep private.',
+          concepts: ['secret-internal-concept'],
+          visibility: 'private',
+          sensitivity: 'private',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(mixedRes.atoms).toHaveLength(2);
+    expect(mixedRes.concepts).toEqual(['public-batch-rule']);
+    expect(mixedRes.concepts).not.toContain('secret-internal-concept');
+    expect(mixedRes.sensitivity).toBe('public');
   });
 });

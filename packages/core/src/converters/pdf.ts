@@ -548,6 +548,12 @@ export async function extractPdfWithOcr(
         }
 
         const ocrDeadline = Date.now() + totalBudgetMs;
+        const scratchEnv: NodeJS.ProcessEnv = {
+          ...env,
+          TMPDIR: scratchDir,
+          TEMP: scratchDir,
+          TMP: scratchDir,
+        };
 
         if (uncachedFlagged.length > 0) {
           if (useOcrmypdf && probe.backends.ocrmypdf.path) {
@@ -573,7 +579,7 @@ export async function extractPdfWithOcr(
                 ocrPdfPath,
               ],
               {
-                env,
+                env: scratchEnv,
                 timeoutMs: remainingMs,
                 quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
                 quotaPollMs: 50,
@@ -667,7 +673,7 @@ export async function extractPdfWithOcr(
                 probe.backends.pdftoppm.path,
                 ['-png', '-r', String(dpi), '-f', String(p), '-l', String(p), pdfPath, prefix],
                 {
-                  env,
+                  env: scratchEnv,
                   timeoutMs: pageTimeout,
                   quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
                   quotaPollMs: 50,
@@ -714,7 +720,7 @@ export async function extractPdfWithOcr(
                 const tessRes = await runBoundedSubprocess(
                   probe.backends.tesseract.path,
                   [imgPath, 'stdout', '-l', lang],
-                  { env, timeoutMs: pageTimeout },
+                  { env: scratchEnv, timeoutMs: pageTimeout },
                 );
                 if (tessRes.timedOut) {
                   throw new DocumentConversionError(

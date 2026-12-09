@@ -330,9 +330,25 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(approveCli.status, approveCli.stderr).toBe(0);
     expect(JSON.parse(approveCli.stdout.trim()).status).toBe('approved');
 
+    // Unbound --approval-status returns informational status only (authorized: false, can_execute: false)
     const statusCli = spawnSync(process.execPath, [queueScript, '--approval-status', '--root', booksRoot, '--run-id', pre.run_id, '--json'], { env: cliEnv, encoding: 'utf8' });
     expect(statusCli.status, statusCli.stderr).toBe(0);
-    expect(JSON.parse(statusCli.stdout.trim()).authorized).toBe(true);
+    const statusDoc = JSON.parse(statusCli.stdout.trim());
+    expect(statusDoc.status).toBe('approved');
+    expect(statusDoc.authorized).toBe(false);
+    expect(statusDoc.can_execute).toBe(false);
+    expect(statusDoc.binding_verified).toBe(false);
+
+    // Strict --resume-approval with all 3 bindings authorizes execution
+    const resumeCli = spawnSync(
+      process.execPath,
+      [queueScript, '--resume-approval', '--root', booksRoot, '--run-id', pre.run_id, '--source-sha256', shaA, '--stage', 'stage3', '--max-chunks', '5', '--json'],
+      { env: cliEnv, encoding: 'utf8' },
+    );
+    expect(resumeCli.status, resumeCli.stderr).toBe(0);
+    const resumeDoc = JSON.parse(resumeCli.stdout.trim());
+    expect(resumeDoc.authorized).toBe(true);
+    expect(resumeDoc.can_execute).toBe(true);
 
     // Re-preflighting the same run_id resets an approved run back to pending (unauthorized)
     const rePre = preflightApproval({ root: booksRoot, runId: pre.run_id, originalSourceSha256: shaA, stage: 'stage3', maxChunks: 5, env });
@@ -788,5 +804,168 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
       },
     });
     expect(doneRes.done).toBe(true);
+  });
+
+  test('review hardening: indented library.md guard, non-regular source drift, private-atom index stripping, on-disk artifact filing, and --migrate-to-gbrain', async () => {
+    const { booksRoot, env } = makeWorkspace('review-hardening');
+    const bookFile = path.join(booksRoot, 'inbox', 'control-handbook.md');
+    const bookText = '# Control Handbook\n\nAlways verify closed-loop stability margins with gain and phase checks before deploying actuator firmware.\n';
+    fs.writeFileSync(bookFile, bookText, 'utf8');
+    const sp = storePaths(booksRoot, env);
+
+    // Astra #2: user-authored library.md with indented nested YAML matching generated keys must NOT be overwritten
+    fs.writeFileSync(
+      sp.libraryFile,
+      [
+        '---',
+        'title: My Custom Reading List',
+        'notes: |',
+        '  subtype: book-library',
+        '  dream_generated: true',
+        '---',
+        '',
+        'Personal notes.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const c0 = claimBook({ root: booksRoot, env });
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c0.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c0.lease.slug,
+          original_source_sha256: c0.lease.source_sha256,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+    fs.unlinkSync(sp.libraryFile);
+
+    // Astra #7 / Opus #2 / Targeted #1: replacing leased source with a directory throws GSKILLS_BOOKS_SOURCE_DRIFT
+    fs.unlinkSync(bookFile);
+    fs.mkdirSync(bookFile);
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c0.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c0.lease.slug,
+          original_source_sha256: c0.lease.source_sha256,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/not a regular file/i);
+    fs.rmdirSync(bookFile);
+    fs.writeFileSync(bookFile, bookText, 'utf8');
+
+    // Astra #1 + #8 + #11: ingest, markDone with mixed public/private atoms persists digest & atoms, strips private concept from book-index.json, traces on-disk atom, and emits --migrate-to-gbrain write plan
+    const ing = await ingestBook({ file: bookFile, root: booksRoot, shelf: 'inbox', slug: 'control-handbook', env });
+    const quote = 'Always verify closed-loop stability margins with gain and phase checks before deploying actuator firmware.';
+    const startOff = ing.manifest.chunks[0].start_offset + fs.readFileSync(ing.manifest.chunks[0].path, 'utf8').indexOf(quote);
+    const receiptWithAtoms = {
+      mode: 'book',
+      shelf_slug: c0.lease.slug,
+      title: 'Control Handbook',
+      original_source_sha256: ing.manifest.original_source_sha256,
+      normalized_sha256: ing.manifest.normalized_sha256,
+      normalizer_version: ing.manifest.normalizer_version,
+      digest_slug: ing.manifest.canonical_source_slug,
+      atoms_verified: 2,
+      rejection_rate: 0,
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['stability-margins', 'leaked-private-concept'],
+      atoms: [
+        {
+          slug: 'atoms/2026-01-01-stability-margins',
+          type: 'atom',
+          title: 'Verify Stability Margins',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Verify gain and phase margins.',
+          lesson: 'Verify gain and phase margins.',
+          concepts: ['stability-margins'],
+          visibility: 'public',
+          sensitivity: 'public',
+          dream_generated: true,
+          chunk_id: ing.manifest.chunks[0].chunk_id,
+          book_quote: quote,
+          book_quote_offset: 0,
+          book_quote_verified: true,
+          book_chunk_sha256: ing.manifest.chunks[0].sha256,
+          original_source_sha256: ing.manifest.original_source_sha256,
+          normalized_sha256: ing.manifest.normalized_sha256,
+          normalizer_version: ing.manifest.normalizer_version,
+          digest_slug: ing.manifest.canonical_source_slug,
+          shelf_slug: c0.lease.slug,
+          original_source_ref: bookFile,
+          source_offset: [startOff, startOff + quote.length],
+        },
+        {
+          slug: 'atoms/2026-01-01-private-note',
+          type: 'atom',
+          title: 'Private Actuator Note',
+          atom_type: 'insight',
+          technical_kind: 'heuristic',
+          body: 'Private note.',
+          lesson: 'Keep private.',
+          concepts: ['leaked-private-concept'],
+          visibility: 'private',
+          sensitivity: 'private',
+          dream_generated: true,
+          chunk_id: ing.manifest.chunks[0].chunk_id,
+          book_quote: quote,
+          book_quote_offset: 0,
+          book_quote_verified: true,
+          book_chunk_sha256: ing.manifest.chunks[0].sha256,
+          original_source_sha256: ing.manifest.original_source_sha256,
+          normalized_sha256: ing.manifest.normalized_sha256,
+          normalizer_version: ing.manifest.normalizer_version,
+          digest_slug: ing.manifest.canonical_source_slug,
+          shelf_slug: c0.lease.slug,
+          original_source_ref: bookFile,
+          source_offset: [startOff, startOff + quote.length],
+        },
+      ],
+    };
+
+    const done = markDone({ root: booksRoot, leaseId: c0.lease.lease_id, env, verifyReceipt: receiptWithAtoms });
+    expect(done.done).toBe(true);
+    expect(done.digest_path && fs.existsSync(done.digest_path)).toBe(true);
+    expect(done.atom_paths.length).toBe(2);
+    expect(fs.existsSync(done.atom_paths[0])).toBe(true);
+
+    // book-index.json carries sensitivity and ONLY public-atom concepts
+    const idx = JSON.parse(fs.readFileSync(sp.indexFile, 'utf8'));
+    expect(idx.books[0].sensitivity).toBe('public');
+    expect(idx.books[0].concepts).toEqual(['stability-margins']);
+
+    // Reopen filed atom JSON from disk and trace cleanly
+    const filedAtom = JSON.parse(fs.readFileSync(done.atom_paths[0], 'utf8'));
+    const traced = traceAtom({ root: booksRoot, env, atom: filedAtom });
+    expect(traced.verified).toBe(true);
+    expect(traced.normalized_verified).toBe(true);
+
+    // CLI --migrate-to-gbrain emits resumable put_pages + add_link(atom-provenance) + library payloads
+    const queueScript = path.resolve(import.meta.dir, '../../../lib/books/queue.mjs');
+    const mig = spawnSync(process.execPath, [queueScript, '--migrate-to-gbrain', '--root', booksRoot, '--json'], {
+      env: { ...process.env, ...env },
+      encoding: 'utf8',
+    });
+    expect(mig.status, mig.stderr).toBe(0);
+    const migDoc = JSON.parse(mig.stdout.trim());
+    expect(migDoc.books_migrated).toBe(1);
+    expect(migDoc.plans[0].atoms_count).toBe(2);
+    expect(migDoc.plans[0].write_plan.links.every((l) => l.params.link_source === 'atom-provenance')).toBe(true);
   });
 });

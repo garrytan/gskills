@@ -44,13 +44,20 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
         const remainingMs = message.deadlineMs - (performance.now() - turnT0);
         if (remainingMs >= 15) {
           try {
-            const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown } | null;
+            const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown; min_match_strength?: unknown } | null;
             const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
             const harness = (typeof turnInput?.harness === 'string' ? turnInput.harness : 'claude-code') as Harness;
             const pathRouted = harness === 'hermes' && message.runtime.hermesPathRouted === true;
             const exclude = Array.isArray(turnInput?.exclude)
               ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
               : undefined;
+            const minMatchStrength =
+              turnInput?.min_match_strength === 'name' ||
+              turnInput?.min_match_strength === 'triggers' ||
+              turnInput?.min_match_strength === 'routing' ||
+              turnInput?.min_match_strength === 'body'
+                ? turnInput.min_match_strength
+                : undefined;
             const augmented = applyBookIndexSurfacing(output, pending, {
               stateRoot: message.runtime.paths.stateRoot,
               runtime: message.runtime,
@@ -61,6 +68,7 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
               exclude,
               hidden: message.runtime.hiddenSkills,
               preloaded: message.preloaded,
+              minMatchStrength,
               deadlineMs: Math.max(1, remainingMs - 5),
               bookSurfacing: message.bookSurfacing,
             });

@@ -47,11 +47,12 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { RESUGGEST_AFTER_TURNS, type Suggestion, type TurnOutput } from './resolve.js';
+import { RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
 const BOOK_INDEX_FILE_CAP_BYTES = 2 * 1024 * 1024;
+const BOOK_INDEX_TOTAL_CAP_BYTES = 2 * 1024 * 1024;
 const STATE_FILE_CAP_BYTES = 2 * 1024 * 1024;
 const MAX_STORES_SCAN = 64;
 const MAX_BOOKS_SCAN = 2048;
@@ -86,6 +87,7 @@ export interface BookIndexEntry {
   readonly visibility: string;
   readonly sensitivity?: string;
   readonly atoms_verified?: number;
+  readonly public_atoms_verified?: number;
   readonly outcome?: string;
   readonly skill_slug?: string | null;
   readonly digest_slug?: string | null;
@@ -188,15 +190,24 @@ function stripSkillPrefix(id: string): string {
   return s.startsWith('gsk:') ? s.slice(4) : s;
 }
 
-function readGskillsStateSummary(stateRoot: string): { level: number | null; disabledSkills: string[] } {
+function readGskillsStateSummary(stateRoot: string): {
+  exists: boolean;
+  readable: boolean;
+  level: number | null;
+  disabledSkills: string[];
+} {
+  const stateFile = join(stateRoot, 'state.json');
+  if (!existsSync(stateFile)) {
+    return { exists: false, readable: true, level: null, disabledSkills: [] };
+  }
   try {
-    const stateFile = join(stateRoot, 'state.json');
-    if (!existsSync(stateFile)) return { level: null, disabledSkills: [] };
     const head = readHeadRegular(stateFile, STATE_FILE_CAP_BYTES);
-    if (!head || head.size > STATE_FILE_CAP_BYTES) return { level: null, disabledSkills: [] };
+    if (!head || head.size > STATE_FILE_CAP_BYTES) {
+      return { exists: true, readable: false, level: null, disabledSkills: [] };
+    }
     const doc = JSON.parse(head.bytes.toString('utf8')) as Record<string, unknown>;
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-      return { level: null, disabledSkills: [] };
+      return { exists: true, readable: false, level: null, disabledSkills: [] };
     }
     const level = typeof doc.level === 'number' && Number.isInteger(doc.level) && doc.level >= 0 && doc.level <= 3
       ? doc.level
@@ -204,9 +215,9 @@ function readGskillsStateSummary(stateRoot: string): { level: number | null; dis
     const disabledSkills = Array.isArray(doc.disabled_skills)
       ? doc.disabled_skills.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map(stripSkillPrefix)
       : [];
-    return { level, disabledSkills };
+    return { exists: true, readable: true, level, disabledSkills };
   } catch {
-    return { level: null, disabledSkills: [] };
+    return { exists: true, readable: false, level: null, disabledSkills: [] };
   }
 }
 
@@ -222,19 +233,25 @@ function readConfigInitiativeLevel(section: Record<string, unknown>): number | n
  * Evaluate all five surfacing guards for a hook lane turn (zero network, zero LLM, <0.2 ms).
  */
 function resolveBookStateRoots(stateRoot: string, env: NodeJS.ProcessEnv): {
+  ok: true;
   primaryBooksStateRoot: string;
   booksStateRoots: string[];
-} {
-  const gskillsRoot = gskillsStateRoot(env, env.HOME || env.USERPROFILE || homedir());
+} | { ok: false } {
+  let gskillsRoot: string;
+  try {
+    gskillsRoot = gskillsStateRoot(env, env.HOME || env.USERPROFILE || homedir());
+  } catch {
+    return { ok: false };
+  }
   const sameRoot = realPathOrResolve(gskillsRoot) === realPathOrResolve(stateRoot);
   const hasHookStateJson = existsSync(join(stateRoot, 'state.json'));
   // On GBrain-linked installs, hook stateRoot is ~/.gbrain (no state.json) while gskills state.json and books live under gskillsRoot (~/.gskills).
   // Also honor explicit GSKILLS_HOME when distinct from stateRoot.
   const useGskillsRoot = !sameRoot && (Boolean(env.GSKILLS_HOME?.trim()) || !hasHookStateJson);
   if (useGskillsRoot) {
-    return { primaryBooksStateRoot: gskillsRoot, booksStateRoots: [gskillsRoot, stateRoot] };
+    return { ok: true, primaryBooksStateRoot: gskillsRoot, booksStateRoots: [gskillsRoot, stateRoot] };
   }
-  return { primaryBooksStateRoot: stateRoot, booksStateRoots: [stateRoot] };
+  return { ok: true, primaryBooksStateRoot: stateRoot, booksStateRoots: [stateRoot] };
 }
 
 export function readBookSurfacingGate(
@@ -253,10 +270,35 @@ export function readBookSurfacingGate(
 ): BookSurfacingContext {
   const cwd = opts.cwd ?? process.cwd();
   const env = opts.env ?? process.env;
-  const { primaryBooksStateRoot, booksStateRoots } = resolveBookStateRoots(stateRoot, env);
+  const resolvedRoots = resolveBookStateRoots(stateRoot, env);
+  if (!resolvedRoots.ok) {
+    return {
+      enabled: false,
+      reason: 'invalid_state_root',
+      activeStoreId: null,
+      defaultStoreId: computeBookStoreId(join(stateRoot, 'books')),
+      booksStateRoots: [stateRoot],
+      disabledSkills: [],
+      audience: 'others',
+      initiativeLevel: 0,
+    };
+  }
+  const { primaryBooksStateRoot, booksStateRoots } = resolvedRoots;
   const { activeStoreId, defaultStoreId } = resolveActiveBookStoreId(primaryBooksStateRoot, cwd, env);
   const primaryStateInfo = readGskillsStateSummary(primaryBooksStateRoot);
   const hookStateInfo = primaryBooksStateRoot === stateRoot ? null : readGskillsStateSummary(stateRoot);
+  if (!primaryStateInfo.readable || (hookStateInfo && !hookStateInfo.readable)) {
+    return {
+      enabled: false,
+      reason: 'unreadable_state_json',
+      activeStoreId,
+      defaultStoreId,
+      booksStateRoots,
+      disabledSkills: [],
+      audience: 'others',
+      initiativeLevel: 0,
+    };
+  }
   const stateInfo = {
     level: primaryStateInfo.level ?? hookStateInfo?.level ?? null,
     disabledSkills: [...new Set([...primaryStateInfo.disabledSkills, ...(hookStateInfo?.disabledSkills ?? [])])],
@@ -357,11 +399,16 @@ export function readBookSurfacingGate(
   };
 }
 
-function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store: BookIndexStore; books: BookIndexEntry[] } | null {
+function readSingleStoreIndex(
+  idxPath: string,
+  fallbackStoreId: string,
+  remainingBytes: number,
+): { store: BookIndexStore; books: BookIndexEntry[]; bytesRead: number } | null {
   try {
-    if (!existsSync(idxPath)) return null;
-    const head = readHeadRegular(idxPath, BOOK_INDEX_FILE_CAP_BYTES);
-    if (!head || head.size > BOOK_INDEX_FILE_CAP_BYTES) return null;
+    if (remainingBytes <= 0 || !existsSync(idxPath)) return null;
+    const cap = Math.min(BOOK_INDEX_FILE_CAP_BYTES, remainingBytes);
+    const head = readHeadRegular(idxPath, cap);
+    if (!head || head.size > cap) return null;
     const doc = JSON.parse(head.bytes.toString('utf8')) as Record<string, unknown>;
     if (!doc || typeof doc !== 'object' || !Array.isArray(doc.books)) return null;
     const storeId = typeof doc.store_id === 'string' && doc.store_id.trim() ? doc.store_id.trim() : fallbackStoreId;
@@ -385,6 +432,9 @@ function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store
       const atomsVerified = typeof b.atoms_verified === 'number' && Number.isFinite(b.atoms_verified)
         ? b.atoms_verified
         : undefined;
+      const publicAtomsVerified = typeof b.public_atoms_verified === 'number' && Number.isFinite(b.public_atoms_verified)
+        ? b.public_atoms_verified
+        : undefined;
       const outcome = typeof b.outcome === 'string' ? b.outcome.trim().toLowerCase() : undefined;
       books.push({
         store_id: storeId,
@@ -394,6 +444,7 @@ function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store
         visibility,
         ...(sensitivity !== undefined ? { sensitivity } : {}),
         ...(atomsVerified !== undefined ? { atoms_verified: atomsVerified } : {}),
+        ...(publicAtomsVerified !== undefined ? { public_atoms_verified: publicAtomsVerified } : {}),
         ...(outcome !== undefined ? { outcome } : {}),
         skill_slug: skillSlug,
         digest_slug: digestSlug,
@@ -403,6 +454,7 @@ function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store
     return {
       store: { store_id: storeId, book_root: bookRoot, book_count: books.length },
       books,
+      bytesRead: head.size,
     };
   } catch {
     return null;
@@ -416,8 +468,9 @@ function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store
  */
 export function readMergedBookIndex(
   stateRoot: string,
-  opts: { activeStoreId?: string | null; extraStateRoots?: readonly string[] } = {},
+  opts: { activeStoreId?: string | null; extraStateRoots?: readonly string[]; checkDeadline?: () => void } = {},
 ): MergedBookIndex {
+  const check = opts.checkDeadline ?? (() => {});
   const stateRoots: string[] = [];
   const seenStateRoots = new Set<string>();
   for (const r of [stateRoot, ...(opts.extraStateRoots ?? [])]) {
@@ -436,8 +489,10 @@ export function readMergedBookIndex(
   const books: BookIndexEntry[] = [];
   const seenStores = new Set<string>();
   const seenBooks = new Set<string>();
+  let totalBytesRead = 0;
 
   for (const r of roots) {
+    check();
     if (!existsSync(r.dir)) continue;
     let entries;
     try {
@@ -446,12 +501,15 @@ export function readMergedBookIndex(
       continue;
     }
     for (const entry of entries) {
+      check();
       if (stores.length >= MAX_STORES_SCAN || books.length >= MAX_BOOKS_SCAN) break;
+      if (totalBytesRead >= BOOK_INDEX_TOTAL_CAP_BYTES) break;
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (r.skipNames?.has(entry.name)) continue;
       const idxPath = join(r.dir, entry.name, 'book-index.json');
-      const loaded = readSingleStoreIndex(idxPath, entry.name);
+      const loaded = readSingleStoreIndex(idxPath, entry.name, BOOK_INDEX_TOTAL_CAP_BYTES - totalBytesRead);
       if (!loaded) continue;
+      totalBytesRead += loaded.bytesRead;
       if (opts.activeStoreId && loaded.store.store_id !== opts.activeStoreId) continue;
       if (seenStores.has(loaded.store.store_id)) continue;
       seenStores.add(loaded.store.store_id);
@@ -487,9 +545,11 @@ function distinctiveTokens(raw: string): string[] {
 
 function isEligiblePublicBook(b: BookIndexEntry): boolean {
   if (b.visibility !== 'public') return false;
-  if (b.sensitivity === 'private') return false;
+  // Fail closed when sensitivity is missing (older index) or non-public so private-atom metadata never enters prompts.
+  if (b.sensitivity !== 'public') return false;
   if (b.outcome === 'failed') return false;
   if (b.atoms_verified !== undefined && b.atoms_verified <= 0) return false;
+  if (b.public_atoms_verified !== undefined && b.public_atoms_verified <= 0) return false;
   return true;
 }
 
@@ -505,6 +565,7 @@ export function matchBookIndex(
     disabledSkills?: readonly string[];
     availableSkills: ReadonlyMap<string, CatalogSkillInfo>;
     requireStrong?: boolean;
+    checkDeadline?: () => void;
   },
 ): BookSurfacingMatch | null {
   const promptTokens = lexTerms(prompt);
@@ -520,9 +581,12 @@ export function matchBookIndex(
     return direct;
   };
 
+  const check = opts.checkDeadline ?? (() => {});
   let best: BookSurfacingMatch | null = null;
+  let scanned = 0;
 
   for (const book of index.books) {
+    if ((scanned++ & 15) === 0) check();
     if (!isEligiblePublicBook(book)) continue;
 
     let score = 0;
@@ -674,6 +738,7 @@ function openCatalogsAndLookupSkills(
   catalogs: readonly string[],
   candidateBareSlugs: ReadonlySet<string>,
   audience: 'owner' | 'others',
+  checkDeadline: () => void = () => {},
 ): OpenedBookCatalogs {
   const found = new Map<string, CatalogSkillInfo>();
   const views: ComposeCatalogView[] = [];
@@ -687,6 +752,7 @@ function openCatalogsAndLookupSkills(
   }
 
   for (const catalog of catalogs) {
+    checkDeadline();
     const idxPath = catalogFile(stateRoot, catalog, 'index.bin');
     if (!existsSync(idxPath)) continue;
     let reader: IndexReader | null = null;
@@ -772,6 +838,7 @@ export function applyBookIndexSurfacing(
     exclude?: readonly string[];
     hidden?: readonly string[];
     preloaded?: readonly string[];
+    minMatchStrength?: MatchStrength;
     deadlineMs?: number;
     bookSurfacing: BookSurfacingContext;
   },
@@ -808,11 +875,18 @@ export function applyBookIndexSurfacing(
   const effectiveCap = Math.min(BLOCK_TOKEN_CAP, remaining);
   if (sessionTokenBudget === 0 || effectiveCap <= 0) return { output: out, pending };
 
+  // Respect effective primary cap (top_k / kEff) before spending work on book augmentation
+  const existingPrimaries = out.suggestions.filter(s => s.match_strength !== 'composed').length;
+  if (out.ranker.k > 0 && existingPrimaries >= out.ranker.k) {
+    return { output: out, pending };
+  }
+
   const primaryBooksRoot = bookSurfacing.booksStateRoots?.[0] ?? params.stateRoot;
   const extraRoots = bookSurfacing.booksStateRoots ? bookSurfacing.booksStateRoots.slice(1) : [];
   const index = readMergedBookIndex(primaryBooksRoot, {
     activeStoreId: bookSurfacing.activeStoreId,
     extraStateRoots: extraRoots,
+    checkDeadline,
   });
   if (index.books.length === 0) return { output: out, pending };
   checkDeadline();
@@ -827,19 +901,23 @@ export function applyBookIndexSurfacing(
     params.catalogs,
     candidateSlugs,
     bookSurfacing.audience,
+    checkDeadline,
   );
   try {
     if (opened.found.size === 0) return { output: out, pending };
 
-    // Mirror resolveSkills 50% pacing: past half the session budget with no skill
-    // suggestions, only strong full-title / distilled-slug matches remain eligible
-    // (evaluated before winner selection so a non-strong concept book cannot shadow a strong match).
-    const requireStrong = sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
+    // Mirror resolveSkills 50% pacing and min_match_strength:
+    // - past 50% session spend with no skill suggestions, only strong title/slug matches qualify;
+    // - when caller specifies min_match_strength stricter than 'body', only strong title/slug matches qualify.
+    const strictStrength = Boolean(params.minMatchStrength && params.minMatchStrength !== 'body');
+    const requireStrong =
+      strictStrength || (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0);
     const match = matchBookIndex(params.prompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: bookSurfacing.disabledSkills,
       availableSkills: opened.found,
       requireStrong,
+      checkDeadline,
     });
     if (!match) return { output: out, pending };
 
