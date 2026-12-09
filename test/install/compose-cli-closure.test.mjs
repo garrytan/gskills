@@ -1073,13 +1073,25 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(ocDefRes.ok).toBe(false);
     expect(ocDefRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth')).toBe(true);
 
-    // Mixed claude-code + openclaw host WITHOUT explicit skills.resolver config does NOT false-fail valid depth-2 chains
+    // Mixed claude-code + openclaw host WITHOUT explicit compose_* overrides does NOT false-fail valid depth-2 chains,
+    // both with no config.json AND with a real standalone config.json carrying enabled/session_token_budget/per_harness.dirs.
     const mixedDefRes = checkInstalledComposeClosure(
       ocDefPaths,
       { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { 'claude-code': { mode: 'plugin' }, openclaw: { mode: 'extraDirs' } } },
       { env: ocDefEnv },
     );
     expect(mixedDefRes.ok, JSON.stringify(mixedDefRes.warnings)).toBe(true);
+    fs.mkdirSync(ocDefPaths.gskills, { recursive: true });
+    fs.writeFileSync(
+      path.join(ocDefPaths.gskills, 'config.json'),
+      JSON.stringify({ skills: { resolver: { enabled: true, session_token_budget: 4000, per_harness: { codex: { dirs: ['/tmp'] } } } } }, null, 2),
+    );
+    const mixedWithUnrelatedCfg = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { 'claude-code': { mode: 'plugin' }, openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(mixedWithUnrelatedCfg.ok, JSON.stringify(mixedWithUnrelatedCfg.warnings)).toBe(true);
 
     // resolveSetClosure unions kept on-disk composes AND new release composes so neither copy drops a required child
     const unionDir = testDir('union-kept-release');
