@@ -17,6 +17,10 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 
 On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse` to pick specific harnesses. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](../README.md#qm) Skill Pack import or [any other Agent Skills-compatible harness](../README.md#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the README quick-start. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 87 default standalone-eligible skills (69 with no GBrain dependency and 18 brain-optional; 89 standalone-eligible across all sets, including 2 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 55-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
+**Explicit standalone mode (`--standalone` / `--no-brain`).** To install or sync strictly without GBrain—even if `~/.gbrain` exists or GBrain is broken or outdated—pass `--standalone` (alias `--no-brain`) to `install.mjs` or `gskills sync`. Standalone mode records `standalone_explicit: true` in `~/.gskills/state.json`, so subsequent upgrades, `gskills sync`, `gskills doctor`, and `gskills status` keep running standalone without needing `GBRAIN_HOME` workarounds.
+
+**Bun and GBrain runtime resolution.** When checking GBrain, gskills compares the `bun` found on `PATH` against `~/.bun/bin/bun`. If an older `PATH` `bun` fails to execute `gbrain --version` and a newer `~/.bun/bin/bun` succeeds, gskills uses `~/.bun/bin/bun` automatically and reports the shadowed `PATH` binary. If `gbrain` fails to start or crashes under every Bun candidate, gskills stops with `GSKILLS_GBRAIN_RUNTIME_ERROR` (naming the exact `gbrain` binary, Bun candidates, exit code, and stderr) instead of misreporting it as `GSKILLS_GBRAIN_TOO_OLD`.
+
 **Link an existing brain.** Once GBrain is installed and configured, run `gskills link-brain --dry-run` to see which skills would be added, then `gskills link-brain`. A standalone install keeps using the local index until you link it. Linking keeps your chosen sets and switches the resolver to `$GBRAIN_HOME/.gbrain` (default `~/.gbrain`). The full standalone profile can now use the 45 brain-required skills too. The old local history stays where it was. If you move your linked brain, set `GBRAIN_HOME` to its new parent folder and run `gskills link-brain` again. Other commands use the recorded link. For a new brain, install GBrain first, then run `gbrain init --pglite --no-embedding`.
 
 To see every file the installer would change before it changes anything:
@@ -42,6 +46,24 @@ In Codex, approve the new or changed gskills commands in `/hooks`. Then start a 
 - Adds per-turn routing and a session-start brief for your [level](levels.md). Claude Code also records completed Skill calls. Codex approves commands individually; gskills does not grant that approval.
 - Sets the resolver's per-session budget for skill suggestions to 8,000 tokens, unless you already set your own. GBrain's default of 2,000 runs out part way through a long session.
 - Sets the level: 2 on a first install, otherwise the one you had.
+
+### Migrating existing Codex skill symlinks
+
+By default, normal installs and upgrades never touch existing skill symlinks in `~/.codex/skills` (so duplicate skill names are skipped cleanly). When you want gskills to take over existing Codex skill symlinks explicitly, run a two-step preview and apply:
+
+```bash
+# 1. Read-only preview: classifies every skill and prints a plan token
+~/gskills/install.mjs --harness codex --migrate-codex preview --standalone
+# or after install:
+gskills migrate codex --preview
+
+# 2. Apply the exact previewed plan (moves only selected symlinks to ~/.gskills/migrations/<id>/symlinks/)
+~/gskills/install.mjs --harness codex --migrate-codex apply --migrate-confirm <token> --standalone --yes
+# or after install:
+gskills migrate codex --apply --confirm <token> --yes
+```
+
+Each Codex skill is classified into one of six categories: `already_managed`, `new`, `identical`, `different`, `locally_modified` (only when a known base exists from a gskills state digest or `--migrate-baseline <json>`), or `ambiguous` (real directories, chained or broken symlinks, or targets shared with another harness such as Claude Code, OpenClaw, Hermes, Grok, Muse, or `~/.agents/skills`). Only single-hop Codex symlinks classified as `identical` or `different` are selected by default (`--migrate-select <a,b>` narrows the selection). Real directories and external symlink target trees are never edited or deleted, a structured backup is written under `~/.gskills/migrations/<id>/`, any failure rolls back cleanly, re-running is an idempotent no-op, and subsequent `gskills sync` runs update adopted skills automatically.
 
 If a skill with the same name is already installed from somewhere else, including a skill folder linked in from another place, the installer counts it for the harness that loads it: Claude Code reads `~/.claude/skills` and enabled GBrain plugins, Codex reads `~/.agents/skills` and `~/.codex/skills`. When every harness you install for already has the skill, gskills skips its copy and says so. When only some do, gskills installs its copy for the others: it leaves the skill out of its Claude Code plugin if Claude Code has one, and if only Codex has one, Codex sees both copies, and the installer names that skill so you can remove one.
 
