@@ -696,4 +696,90 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     expect(resOptIn.warnings).toEqual([]);
     expect(resOptIn.skills.map((s) => s.name)).toEqual(['host-child', 'parent-demo']);
   });
+
+  test('review regressions: offline receipt enforces expectedUrl/expectedPrincipal, online reprobe reconciles narrowed grant, and scheduled update uses cached remote caps', () => {
+    const { root, env, paths } = makeBaseMachine('remote-review-reg');
+    // 1. Offline receipt with explicit --expected-url / --expected-principal fails closed on mismatch
+    //    and requires live verification instead of bypassing assertions via offline receipt.
+    const offlineUnreachable = makeFakeLauncher(root, 'offline-id-brain', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED offline staging' },
+      connection: { status: 'installed', verified: false, mcp_url: 'https://brain-a.example.test/mcp', client_id: 'agent-a' },
+    });
+    expect(() => probeGbrainCapabilities(offlineUnreachable.binPath, {
+      env,
+      gbrainRoot: offlineUnreachable.launcherRoot,
+      allowOfflineReceipt: true,
+      expectedUrl: 'https://brain-b.example.test/mcp',
+    })).toThrow(/URL mismatch/);
+    expect(() => probeGbrainCapabilities(offlineUnreachable.binPath, {
+      env,
+      gbrainRoot: offlineUnreachable.launcherRoot,
+      allowOfflineReceipt: true,
+      expectedPrincipal: 'agent-b',
+    })).toThrow(/principal mismatch/);
+    // Even when receipt URL matches, explicit assertion requires live probe (fails unreachable rather than trusting unverified receipt).
+    expect(() => probeGbrainCapabilities(offlineUnreachable.binPath, {
+      env,
+      gbrainRoot: offlineUnreachable.launcherRoot,
+      allowOfflineReceipt: true,
+      expectedUrl: 'https://brain-a.example.test/mcp',
+    })).toThrow(/unreachable/i);
+
+    // 2. Offline-staged install -> same-commit online sync against memory-reader (read-only) reconciles & removes write-required skills.
+    const originRepo = path.join(root, 'origin-gskills');
+    fs.cpSync(REPO, originRepo, {
+      recursive: true,
+      filter: (s) => !s.includes(path.sep + '.git') && !s.includes(path.sep + 'node_modules'),
+    });
+    const gitBin = whichReal('git');
+    const { spawnSync } = require('node:child_process');
+    const git = (args) => {
+      const r = spawnSync(gitBin, args, { cwd: originRepo, encoding: 'utf8', env: { ...env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test' } });
+      if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+      return r.stdout.trim();
+    };
+    git(['init', '-b', 'main']);
+    git(['add', '.']);
+    git(['commit', '-m', 'seed']);
+
+    const launcher = makeFakeLauncher(root, 'reconcile-brain', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED offline during build' },
+      connection: { status: 'installed', verified: false, mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-reconcile' },
+    });
+    const rStaged = install(originRepo, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath, '--sync-channel', 'main', '--no-schedule'], env);
+    expect(rStaged.status, rStaged.out).toBe(0);
+    const stBefore = readJson(paths.state);
+    expect(stBefore.remote_probe).toBe('unverified');
+    // Write-required skill was provisionally admitted while unverified:
+    expect(stBefore.skills['daily-task-manager']).toBeTruthy();
+
+    // Bring remote launcher online with a read-only grant (memory-reader) —
+    // even with harness-connection.json still carrying verified: false from image build!
+    fs.writeFileSync(launcher.cfgFile, JSON.stringify({ whoami: ENVELOPES.memoryReader }, null, 2));
+    const rSyncReconcile = gskills(['sync', '--channel', 'main', '--origin', originRepo, '--json'], env);
+    // Exit 0 or 4 (optional compose_broken queue item on default set when skill-author is not installed)
+    expect([0, 4]).toContain(rSyncReconcile.status);
+    const stAfterReconcile = readJson(paths.state);
+    expect(stAfterReconcile.remote_probe).toBe('verified');
+    expect(stAfterReconcile.skills['daily-task-manager']).toBeUndefined();
+    expect(fs.existsSync(path.join(paths.skills, 'daily-task-manager'))).toBe(false);
+    expect(stAfterReconcile.remote_skipped.some((e) => e.name === 'daily-task-manager')).toBe(true);
+
+    // 3. Scheduled sync with a NEW upstream commit while remote GBrain is unreachable
+    //    succeeds using cached remote capabilities (--allow-cached-remote propagated through buildInstallArgv).
+    fs.writeFileSync(path.join(originRepo, 'README.md'), 'upstream bump\n');
+    git(['add', 'README.md']);
+    git(['commit', '-m', 'bump']);
+    const head2 = git(['rev-parse', 'HEAD']);
+    fs.writeFileSync(launcher.cfgFile, JSON.stringify({
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED transient outage during scheduled update' },
+    }, null, 2));
+    const rScheduledUpdate = gskills(['sync', '--scheduled', '--channel', 'main', '--origin', originRepo, '--json'], env);
+    expect([0, 4]).toContain(rScheduledUpdate.status);
+    const stAfterUpdate = readJson(paths.state);
+    expect(stAfterUpdate.install_profile).toBe('remote');
+    expect(stAfterUpdate.skills['daily-task-manager']).toBeUndefined();
+    const recAfterUpdate = readJson(paths.receipt);
+    expect(recAfterUpdate.source?.commit).toBe(head2);
+  });
 });
