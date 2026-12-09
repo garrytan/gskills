@@ -10,10 +10,12 @@ import {
   inspectFolderInventory,
   inventoryDigest,
   realPath,
+  removeManagedSlotIfUnedited,
 } from '../../lib/install/folder-host.mjs';
 import {
   BUILTIN_RESERVED_NAMES,
   detachGrokBot,
+  inspectGrokBotHealth,
   lintRenderedGrokBotFile,
   normalizeGrokBotFrontmatter,
   renderSkillTreeForGrokBot,
@@ -943,5 +945,78 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     const bareErr = parseErr(bare);
     expect(bareErr.code).toBe('GSKILLS_USAGE');
     expect(bareErr.message).toContain('detached');
+  });
+
+  test('security & crash invariants: rollback guards claimed intent edits, renderer rejects source symlinks, null digest refuses delete, --gbrain-bin validates basename, transport never leaks, doctor flags failed status, and narrowing detaches grok-bot', () => {
+    const root = testDir('gb-hardening');
+    const wf = path.join(root, 'workflows');
+    fs.mkdirSync(wf, { recursive: true });
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+
+    // 1. Rollback without --force refuses deleting a claimed install slot edited after crash
+    const slot = path.join(wf, 'qr-code');
+    const j = Journal.open(paths, { argv: ['--harness', 'grok-bot'] });
+    j.touch(slot, { externalRestoreParent: path.dirname(wf) });
+    const cl = claimNewSlot(slot, { 'SKILL.md': { content: Buffer.from('CLAIMED_ORIG'), mode: 0o644 } }, { rootAbs: wf, rootReal: realPath(wf) });
+    j.data.folder_host_intents = { 'qr-code': { slug: 'qr-code', dest: path.resolve(slot), kind: 'install', desired_digest: cl.digest, state: 'claimed' } };
+    j.fail(new Error('crash before stamp'));
+    fs.writeFileSync(path.join(slot, 'SKILL.md'), 'POST_CRASH_EDIT');
+    let rbErr = null;
+    try { rollback(paths, { force: false }); } catch (e) { rbErr = e; }
+    expect(rbErr?.code).toBe('GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.readFileSync(path.join(slot, 'SKILL.md'), 'utf8')).toBe('POST_CRASH_EDIT');
+    rollback(paths, { force: true });
+    expect(fs.existsSync(slot)).toBe(false);
+
+    // 2. removeManagedSlotIfUnedited refuses deleting when expectedDigest is null
+    fs.mkdirSync(slot, { recursive: true });
+    fs.writeFileSync(path.join(slot, 'SKILL.md'), 'UNVERIFIABLE');
+    const nullRm = removeManagedSlotIfUnedited(slot, { rootAbs: wf, rootReal: realPath(wf), expectedDigest: null });
+    expect(nullRm.status).toBe('kept_edited');
+    expect(fs.existsSync(path.join(slot, 'SKILL.md'))).toBe(true);
+    fs.rmSync(slot, { recursive: true, force: true });
+
+    // 3. Renderer refuses symlinks inside source skill tree
+    const secretFile = path.join(root, 'private.txt');
+    fs.writeFileSync(secretFile, 'PRIVATE_BYTES');
+    const srcSym = makeMiniSource(root);
+    fs.symlinkSync(secretFile, path.join(srcSym, 'skills', 'qr-code', 'leak.md'));
+    const symRun = install(srcSym, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--json'], env);
+    expect(symRun.status).not.toBe(0);
+    const symErrObj = JSON.parse((symRun.stderr || symRun.stdout).trim().split('\n').pop());
+    expect((symErrObj.error ?? symErrObj).code).toBe('GSKILLS_GROK_BOT_RENDER_FAILED');
+
+    // 4. --gbrain-bin rejects non-gbrain basenames & redacts unsupported transport values
+    const badNameBin = makeExecutable(path.join(root, 'bin', 'remote-brain'), '#!/bin/sh\necho "{}"\n');
+    const badNameRun = install(makeMiniSource(root), ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--gbrain-bin', badNameBin, '--json'], env);
+    expect(badNameRun.status).not.toBe(0);
+    const badNameErr = JSON.parse((badNameRun.stderr || badNameRun.stdout).trim().split('\n').pop());
+    expect((badNameErr.error ?? badNameErr).context?.reason).toBe('unsupported_launcher_name');
+
+    const leakSecret = 'https://user:SuperSecretPass99@example.invalid/mcp';
+    const leakBin = makeExecutable(path.join(root, 'bin', 'gbrain'), '#!/usr/bin/env node\nconsole.log(JSON.stringify({ transport: ' + JSON.stringify(leakSecret) + ' }));\n');
+    const leakRun = install(makeMiniSource(root), ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wf, '--with-brain', '--gbrain-bin', leakBin, '--json'], env);
+    expect(leakRun.status).not.toBe(0);
+    expect(leakRun.out).not.toContain('SuperSecretPass99');
+
+    // 5. inspectGrokBotHealth flags status: 'failed'
+    const health = inspectGrokBotHealth(paths, { harnesses: { 'grok-bot': { status: 'failed', last_error: 'GSKILLS_GROK_BOT_BRAIN_UNAVAILABLE', workflows_dir: wf, workflows_dir_real: realPath(wf), installed: {} } } });
+    expect(health.status).toBe('mismatch');
+    expect(health.problems.some((p) => p.kind === 'sync_failed')).toBe(true);
+
+    // 6. Narrowing a mixed install (codex,grok-bot -> codex) detaches grok-bot workflows instead of orphaning them
+    const root2 = testDir('gb-narrow');
+    const wf2 = path.join(root2, 'workflows');
+    fs.mkdirSync(wf2, { recursive: true });
+    const shim2 = shimBin(root2, { codex: 'echo "codex-cli 0.172.0"' });
+    const env2 = makeEnv(root2, { PATH: shim2 + ':' + makeEnv(root2).PATH });
+    const src2 = makeMiniSource(root2);
+    expect(install(src2, ['--yes', '--harness', 'codex,grok-bot', '--grok-bot-dir', wf2], env2).status).toBe(0);
+    expect(fs.existsSync(path.join(wf2, 'qr-code', 'SKILL.md'))).toBe(true);
+    const narrow = install(src2, ['--yes', '--harness', 'codex'], env2);
+    expect(narrow.status, narrow.out).toBe(0);
+    expect(fs.existsSync(path.join(wf2, 'qr-code'))).toBe(false);
+    expect(readJson(gskillsPaths(env2).state).harnesses['grok-bot']).toBeUndefined();
   });
 });

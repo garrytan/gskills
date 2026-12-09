@@ -686,7 +686,8 @@
         "required_ops": [
           "search",
           "get_page",
-          "put_page"
+          "put_page",
+          "list_pages"
         ],
         "reason": null
       }
