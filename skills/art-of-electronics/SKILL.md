@@ -1,12 +1,7 @@
 ---
 name: art-of-electronics
 version: 1.0.0
-description: |
-  Practical electronics, power-budget, decoupling, grounding, protection,
-  bus-interfacing (I2C/SPI/USB/MIPI), and low-noise hardware rules distilled
-  from Horowitz & Hill's The Art of Electronics (3rd Ed.). Composable: usable
-  standalone for circuit and schematic audits, or composed by
-  kicad-atopile-pcb, emc-engineering-ott, and engineering-blueprint-pdf.
+description: "Practical electronics, power-budget, decoupling, grounding, protection, bus-interfacing (I2C/SPI/USB/MIPI), and low-noise hardware rules distilled from Horowitz & Hill's The Art of Electronics (3rd Ed.). Composable standalone or with kicad-atopile-pcb, emc-engineering-ott, and engineering-blueprint-pdf."
 triggers:
   - "circuit schematic audit"
   - "rail power budget"

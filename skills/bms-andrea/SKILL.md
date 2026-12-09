@@ -1,12 +1,7 @@
 ---
 name: bms-andrea
 version: 1.0.0
-description: |
-  Li-Ion battery management system (BMS) selection, balancing, SOC/SOH
-  estimation, contactor and precharge sizing, pack topology, EMI routing, and
-  commissioning rules distilled from Davide Andrea's Battery Management Systems
-  for Large Lithium-Ion Battery Packs. Usable standalone or alongside hardware
-  blueprint workflows.
+description: "Li-Ion battery management system (BMS) selection, balancing, SOC/SOH estimation, contactor and precharge sizing, pack topology, EMI routing, and commissioning rules distilled from Davide Andrea's Battery Management Systems for Large Lithium-Ion Battery Packs. Usable standalone or alongside hardware blueprint workflows."
 triggers:
   - "li-ion bms design"
   - "battery pack topology"

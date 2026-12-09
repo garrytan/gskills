@@ -1,12 +1,7 @@
 ---
 name: kicad-atopile-pcb
 version: 1.0.0
-description: |
-  Code-first PCB and schematic engineering using atopile 0.2.x (ato) and
-  headless KiCad 9 (kicad-cli). Covers --non-interactive builds,
-  --exit-code-violations DRC/ERC, IPC-356/IPC-2581 fab outputs, and verified
-  3D STEP round-tripping. Composes art-of-electronics, printed-circuits-coombs,
-  emc-engineering-ott, and optionally hardware-supply-chain.
+description: "Code-first PCB and schematic engineering using atopile 0.2.x (ato) and headless KiCad 9 (kicad-cli). Covers --non-interactive builds, --exit-code-violations DRC/ERC, IPC-356/IPC-2581 fab outputs, and verified 3D STEP round-tripping. Composes art-of-electronics, printed-circuits-coombs, emc-engineering-ott, and optionally hardware-supply-chain."
 triggers:
   - "atopile pcb build"
   - "kicad cli drc and erc"

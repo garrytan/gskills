@@ -1,12 +1,7 @@
 ---
 name: hardware-supply-chain
 version: 1.0.0
-description: |
-  Live-verified hardware BOM sourcing, vendor datasheet and STEP verification,
-  authorized distributor API lookup, lifecycle and lead-time gating, and
-  v0.1-vs-v1 make-vs-buy discipline. Synthesizes practitioner sourcing
-  principles (Huang, NASA RP-1228, Ashby, Hopp & Spearman, SAE AS5553) and
-  optionally composes dfm-bralla.
+description: "Live-verified hardware BOM sourcing, vendor datasheet and STEP verification, authorized distributor API lookup, lifecycle and lead-time gating, and v0.1-vs-v1 make-vs-buy discipline. Synthesizes practitioner sourcing principles (Huang, NASA RP-1228, Ashby, Hopp & Spearman, SAE AS5553) and optionally composes dfm-bralla."
 triggers:
   - "verify hardware bom"
   - "live bom sourcing"

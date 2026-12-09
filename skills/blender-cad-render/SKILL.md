@@ -1,11 +1,7 @@
 ---
 name: blender-cad-render
 version: 1.0.0
-description: |
-  Headless Blender Cycles CPU studio renderer for true-geometry 3D exploded
-  assemblies from STL, OBJ, or GLB meshes (tessellated from CadQuery STEP or
-  KiCad GLB). Enforces zero AI geometry hallucinations, deterministic exit
-  codes, Blender 3.4.x vs. 4.x API branching, and bounding-box verification.
+description: "Headless Blender Cycles CPU studio renderer for true-geometry 3D exploded assemblies from STL, OBJ, or GLB meshes (tessellated from CadQuery STEP or KiCad GLB). Enforces zero AI geometry hallucinations, deterministic exit codes, Blender 3.4.x vs. 4.x API branching, and bounding-box verification."
 triggers:
   - "headless blender cad render"
   - "exploded assembly 3d render"

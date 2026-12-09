@@ -1,13 +1,7 @@
 ---
 name: printed-circuits-coombs
 version: 1.0.0
-description: |
-  PCB materials, symmetric stack-up, controlled impedance, IPC-2152 current
-  capacity, thermal vias, HDI/BGA fanout, surface finishes, rigid-flex dynamic
-  cables, and fab-package standards distilled from Coombs & Holden's Printed
-  Circuits Handbook (7th Ed.). Composable: usable standalone for PCB design and
-  DFM reviews, or composed by kicad-atopile-pcb, emc-engineering-ott, and
-  engineering-blueprint-pdf.
+description: "PCB materials, symmetric stack-up, controlled impedance, IPC-2152 current capacity, thermal vias, HDI/BGA fanout, surface finishes, rigid-flex dynamic cables, and fab-package standards distilled from Coombs & Holden's Printed Circuits Handbook (7th Ed.). Composable standalone or with kicad-atopile-pcb, emc-engineering-ott, spi-bogatin, and engineering-blueprint-pdf."
 triggers:
   - "pcb stack-up design"
   - "controlled impedance table"

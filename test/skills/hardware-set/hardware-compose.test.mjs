@@ -28,11 +28,16 @@ const HARDWARE_SLUGS = [
   'blender-cad-render',
   'bms-andrea',
   'dfm-bralla',
+  'embedded-systems-white',
   'emc-engineering-ott',
   'engineering-blueprint-pdf',
   'hardware-supply-chain',
+  'image-sensors-nakamura',
+  'injection-molding-malloy',
   'kicad-atopile-pcb',
+  'parametric-cad-prototype',
   'printed-circuits-coombs',
+  'spi-bogatin',
   'technical-drawing-giesecke',
 ];
 
@@ -62,53 +67,56 @@ function loadHardwareSkills() {
   });
 }
 
-describe('hardware composable skill set (Phase-1 offline verification)', () => {
-  test('validateComposeGraph passes with 0 errors and 0 warnings across the 10-skill DAG', () => {
+describe('hardware composable skill set (15 skills, full registration & offline verification)', () => {
+  test('hardware set is registered in sets.json (not default) and brain-modes.json with validateComposeGraph returning 0 errors and 0 warnings', () => {
     const skills = loadHardwareSkills();
-    const existingSets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
-    const simulatedSets = {
-      ...existingSets,
-      hardware: {
-        description: 'Hardware engineering standards and composable blueprint/PCB workflows.',
-        skills: HARDWARE_SLUGS,
-      },
-    };
-    const existingModes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
-    const simulatedModes = {
-      ...existingModes,
-      ...Object.fromEntries(HARDWARE_SLUGS.map((slug) => [slug, { brain_mode: 'none' }])),
-    };
+    const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+
+    expect(sets.hardware).toBeDefined();
+    expect(sets.hardware.opt_in_only).toBeUndefined();
+    expect([...sets.hardware.skills].sort()).toEqual(HARDWARE_SLUGS);
+    for (const slug of HARDWARE_SLUGS) {
+      expect(sets.default.skills, slug + ' must never be in default').not.toContain(slug);
+      expect(modes[slug], slug).toEqual({ brain_mode: 'none' });
+    }
 
     const res = validateComposeGraph(skills, {
       aliasMode: 'error',
-      sets: simulatedSets,
-      brainModes: simulatedModes,
+      sets,
+      brainModes: modes,
     });
     expect(res.ok, JSON.stringify(res.findings, null, 2)).toBe(true);
     expect(res.findings).toEqual([]);
 
-    // Verify leaf skills have no outgoing composes edges.
     for (const slug of LEAF_SLUGS) {
       const meta = parseSkillComposeMeta(skills.find((s) => s.slug === slug).text, { slug });
       expect(meta.composes, slug).toEqual([]);
       expect(res.graphs[slug].descendants, slug).toEqual([]);
     }
 
-    // Verify mid-tier optional composers.
-    const supplyMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'hardware-supply-chain').text, {
-      slug: 'hardware-supply-chain',
-    });
-    expect(supplyMeta.composes.map((e) => [e.skill, e.mode])).toEqual([['dfm-bralla', 'optional']]);
+    const expectedOptionalEdges = {
+      'hardware-supply-chain': [['dfm-bralla', 'optional']],
+      'emc-engineering-ott': [
+        ['printed-circuits-coombs', 'optional'],
+        ['art-of-electronics', 'optional'],
+      ],
+      'parametric-cad-prototype': [['dfm-bralla', 'optional']],
+      'spi-bogatin': [
+        ['printed-circuits-coombs', 'optional'],
+        ['emc-engineering-ott', 'optional'],
+      ],
+      'image-sensors-nakamura': [['art-of-electronics', 'optional']],
+      'embedded-systems-white': [['art-of-electronics', 'optional']],
+      'injection-molding-malloy': [['dfm-bralla', 'optional']],
+    };
+    for (const [slug, expected] of Object.entries(expectedOptionalEdges)) {
+      const meta = parseSkillComposeMeta(skills.find((s) => s.slug === slug).text, { slug });
+      expect(meta.composes.map((e) => [e.skill, e.mode]), slug).toEqual(expected);
+      expect(res.graphs[slug].descendants.length, slug).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxChildren);
+      expect(res.graphs[slug].maxDepth, slug).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxDepth);
+    }
 
-    const emcMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'emc-engineering-ott').text, {
-      slug: 'emc-engineering-ott',
-    });
-    expect(emcMeta.composes.map((e) => [e.skill, e.mode])).toEqual([
-      ['printed-circuits-coombs', 'optional'],
-      ['art-of-electronics', 'optional'],
-    ]);
-
-    // Verify kicad-atopile-pcb orchestrator topology and budgets.
     const kicadMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'kicad-atopile-pcb').text, {
       slug: 'kicad-atopile-pcb',
     });
@@ -116,11 +124,9 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
     expect(kicadMeta.composes.filter((e) => e.mode === 'optional').length).toBe(1);
     const kicadGraph = res.graphs['kicad-atopile-pcb'];
     expect(kicadGraph.descendants.length).toBe(5);
-    expect(kicadGraph.descendants.length).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxChildren);
     expect(kicadGraph.maxDepth).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxDepth);
     expect(kicadGraph.requiredClosureTokens).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.tokenBudget);
 
-    // Verify engineering-blueprint-pdf orchestrator topology and required token closure.
     const bpMeta = parseSkillComposeMeta(skills.find((s) => s.slug === 'engineering-blueprint-pdf').text, {
       slug: 'engineering-blueprint-pdf',
     });
@@ -128,19 +134,27 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
     expect(bpMeta.composes.filter((e) => e.mode === 'optional').length).toBe(4);
     const bpGraph = res.graphs['engineering-blueprint-pdf'];
     expect(bpGraph.descendants.length).toBe(6);
-    expect(bpGraph.descendants.length).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.maxChildren);
     expect(bpGraph.requiredClosureTokens).toBeLessThanOrEqual(DEFAULT_COMPOSE_LIMITS.tokenBudget);
 
-    // Verify technical-drawing-giesecke §1..§7 heading anchors resolve cleanly.
     const tdText = skills.find((s) => s.slug === 'technical-drawing-giesecke').text;
     const tdHeadings = extractHeadings(extractFrontmatter(tdText).body);
     for (const sec of ['§1', '§2', '§3', '§4', '§5', '§6', '§7']) {
       expect(matchesSectionAnchor(sec, tdHeadings), sec).toBe(true);
     }
+    expect(tdText).toContain('HOW THIS WORKS');
+    expect(tdText).toContain('JARGON DECODER');
+    const bpText = skills.find((s) => s.slug === 'engineering-blueprint-pdf').text;
+    expect(bpText).toContain('ELI10 Plain-English Reader Layer');
+    expect(bpText).toContain('HOW THIS WORKS');
+    expect(bpText).toContain('JARGON DECODER');
   });
 
-  test('all 10 skills have valid frontmatter, brain_mode: none, mutating: false, zero env leaks, and clean credentials', () => {
+  test('all 15 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, mutating: false, zero env leaks, and clean credentials', () => {
     for (const { slug, path: rel, text } of loadHardwareSkills()) {
+      const descLine = text.split(/\r?\n/).find((l) => l.startsWith('description:'));
+      expect(descLine, slug + ' missing description: line').toBeDefined();
+      expect(descLine.trim().endsWith('|') || descLine.trim().endsWith('>'), slug + ' description must be single-line').toBe(false);
+
       const core = extractFrontmatter(text);
       const chk = checkParseFrontmatter(text);
       const lc = loadCheckFrontmatter(text);
@@ -151,6 +165,7 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
       const data = chk.data;
       expect(data.name, slug).toBe(slug);
       expect(typeof data.version, slug).toBe('string');
+      expect(data.description.includes('\n'), slug + ' description must not contain newlines').toBe(false);
       expect(data.description.length, slug).toBeGreaterThanOrEqual(20);
       expect(data.description.length, slug).toBeLessThanOrEqual(1024);
       expect(Array.isArray(data.triggers) && data.triggers.length >= 4, slug).toBe(true);
@@ -183,7 +198,7 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
     }
   });
 
-  test('zero private path leaks, sensitive-data hits, or content-policy hits across all 20 hardware files, and gskills mine lint passes', () => {
+  test('zero private path leaks, sensitive-data hits, or content-policy hits across all 30 hardware files, and gskills mine lint passes', () => {
     for (const slug of HARDWARE_SLUGS) {
       const skillDir = path.join(REPO, 'skills', slug);
       for (const fileName of ['SKILL.md', 'routing-eval.jsonl']) {
@@ -212,9 +227,9 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
       expect(report.summary.warnings, slug).toBe(0);
       expect(report.skills[0].findings, slug).toEqual([]);
     }
-  });
+  }, 30000);
 
-  test('routing-eval.jsonl schema (20 rows x 10 skills) and offline full-catalog discovery check', async () => {
+  test('routing-eval.jsonl schema (20 rows x 15 skills = 300 rows) and offline full-catalog discovery check', async () => {
     const allRows = [];
     for (const slug of HARDWARE_SLUGS) {
       const raw = fs.readFileSync(path.join(REPO, 'skills', slug, 'routing-eval.jsonl'), 'utf8');
@@ -256,9 +271,8 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
     try {
       const fullDir = path.join(root, 'full');
       fs.mkdirSync(fullDir, { recursive: true });
-      const existingModes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
-      const catalogNames = new Set([...Object.keys(existingModes), ...HARDWARE_SLUGS]);
-      for (const name of catalogNames) {
+      const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+      for (const name of Object.keys(modes)) {
         fs.cpSync(path.join(REPO, 'skills', name), path.join(fullDir, name), { recursive: true });
       }
 
@@ -282,7 +296,7 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
       };
 
       await buildSkillIndex({ catalog: 'full-hw', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('full-hw', { runtime })).receipt.skill_count).toBe(catalogNames.size);
+      expect((await catalogStatus('full-hw', { runtime })).receipt.skill_count).toBe(Object.keys(modes).length);
 
       const hwSet = new Set(HARDWARE_SLUGS);
       let posHits = 0;
@@ -306,11 +320,11 @@ describe('hardware composable skill set (Phase-1 offline verification)', () => {
           if (ids[0] && hwSet.has(ids[0])) nullHardwareTop1++;
         }
       }
-      expect(posHits).toBeGreaterThanOrEqual(95);
-      expect(posTop1).toBeGreaterThanOrEqual(80);
-      expect(nbHits).toBeGreaterThanOrEqual(65);
-      expect(nullEmpty).toBeGreaterThanOrEqual(24);
-      expect(nullHardwareTop1).toBeLessThanOrEqual(1);
+      expect(posHits).toBeGreaterThanOrEqual(140);
+      expect(posTop1).toBeGreaterThanOrEqual(115);
+      expect(nbHits).toBeGreaterThanOrEqual(95);
+      expect(nullEmpty).toBeGreaterThanOrEqual(35);
+      expect(nullHardwareTop1).toBeLessThanOrEqual(2);
 
       for (const msg of [
         'make a pdf of my workshop notes',

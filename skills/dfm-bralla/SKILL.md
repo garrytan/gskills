@@ -1,12 +1,7 @@
 ---
 name: dfm-bralla
 version: 1.0.0
-description: |
-  Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering
-  rules distilled from James G. Bralla's Design for Manufacturability Handbook
-  (2nd Ed.). Composable: usable standalone for CNC, 3D-print, molding, and
-  assembly audits, or composed by engineering-blueprint-pdf and
-  hardware-supply-chain.
+description: "Design for Manufacturability (DFM) and Design for Assembly (DFA) engineering rules distilled from James G. Bralla's Design for Manufacturability Handbook (2nd Ed.). Composable standalone for CNC, 3D-print, molding, and assembly audits, or with engineering-blueprint-pdf, parametric-cad-prototype, injection-molding-malloy, and hardware-supply-chain."
 triggers:
   - "dfm review"
   - "dfa fastener audit"

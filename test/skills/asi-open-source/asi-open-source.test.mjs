@@ -65,8 +65,8 @@ describe('asi-open-source skill', () => {
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(89);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(134);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(104);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(149);
 
       const rows = fs
         .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

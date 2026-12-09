@@ -1,12 +1,7 @@
 ---
 name: technical-drawing-giesecke
 version: 1.0.0
-description: |
-  Canonical ASME Y14.5 / Y14.3 / Y14.2 / ISO 128 technical drawing, GD&T,
-  sectioning, dimensioning, fits, fasteners, and electronic diagram standard
-  distilled from Giesecke 16th Edition. Composable: usable standalone for any
-  CAD, shop drawing, or GD&T review, or composed by generator skills such as
-  engineering-blueprint-pdf.
+description: "Canonical ASME Y14.5 / Y14.3 / Y14.2 / ISO 128 technical drawing, GD&T, sectioning, dimensioning, fits, fasteners, electronic diagram, and ELI10 plain-English reader layer standard distilled from Giesecke 16th Edition. Composable standalone or with engineering-blueprint-pdf."
 triggers:
   - "asme y14.5 drawing review"
   - "gd&t datum scheme"
@@ -82,3 +77,4 @@ Before releasing any drawing set, verify all 8 gates:
 - [ ] Critical functional loops (optical, moving stages, mating clearances) have closed 1D tolerance stack-ups.
 - [ ] Title block, zones, projection symbol, general tolerances, and revision history block are complete with zero text collisions.
 - **Plain-English Balloon Labels:** Keep every circled BOM item number AND place a short plain-English part name directly beside the balloon (e.g., `(6) CAMERA MODULE`, `(7) LINEAR STAGE`, `(16) DISPLAY`) on all section, detail, and exploded views so a human reader never has to hunt across the sheet to the BOM table.
+- **ELI10 Reader Layer & Jargon Decoder:** Every technical sheet must include a short plain-English **"HOW THIS WORKS"** box (1–3 everyday sentences explaining what the drawing shows and how it works, zero unexplained jargon) plus a compact **"JARGON DECODER"** legend translating every abbreviation and symbol on that sheet (e.g., `Datum A`, `FFD`, `SHCS/FHCS`, `TVS/OVP`, `TDR`, `COTS`, `PETG-CF`, `↧ depth`, `Ø diameter`, `± tolerance`) into plain English so any layperson can follow the entire packet without sacrificing ASME Y14.5 or IEEE 315 rigor.
