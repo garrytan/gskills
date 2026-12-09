@@ -780,7 +780,7 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     expect(restoredStatus.status).toBe('ok');
   });
 
-  test('10. regression guards: --migrate-codex apply --dry-run is rejected with zero mutations, and gskills migrate codex preserves co-installed harnesses', () => {
+  test('10. regression guards: --migrate-codex apply --dry-run is rejected, co-installed harnesses & printed apply command preserve all harnesses, and partial rollback keeps active journal', async () => {
     const { root, env, paths } = makeCodexMachine('mig-dryrun-coinstall', {
       extraShims: {
         claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
@@ -825,5 +825,63 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
       expect(fs.existsSync(path.join(codexSkills, n))).toBe(false);
     }
     assertTargetsUntouched(records);
+
+    // Printed Apply command from preview MUST preserve co-installed harnesses, and gskills migrate codex
+    // MUST succeed even when a co-installed harness CLI (claude) is temporarily off PATH.
+    const co2 = makeCodexMachine('mig-printed-apply', {
+      extraShims: {
+        claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
+      },
+      extraEnv: { FAKE_CLAUDE_VERSION: '2.1.332' },
+    });
+    const names2 = standaloneSkillNames().slice(4, 7);
+    seedLegacyPackSymlinks(co2.root, path.join(co2.paths.codex, 'skills'), names2, { variant: 'different' });
+    expect(install(REPO, ['--standalone', '--yes', '--harness', 'claude-code,codex'], co2.env).status).toBe(0);
+
+    const textPrev = gskills(['migrate', 'codex', '--preview', '--standalone'], co2.env);
+    expect(textPrev.status, textPrev.out).toBe(0);
+    const applyLine = textPrev.stdout.split('\n').find((l) => l.includes('Apply command:'));
+    expect(applyLine).toBeTruthy();
+    const applyArgv = applyLine.split('Apply command:')[1].trim().split(/\s+/).slice(1);
+    const ranPrinted = install(REPO, applyArgv, co2.env);
+    expect(ranPrinted.status, ranPrinted.out).toBe(0);
+    expect(Object.keys(readJson(co2.paths.state).harnesses).sort()).toEqual(['claude-code', 'codex']);
+    for (const n of names2) {
+      expect(readJson(co2.paths.state).skills[n]).toBeTruthy();
+      expect(fs.existsSync(path.join(co2.paths.codex, 'skills', n))).toBe(false);
+    }
+
+    // Partial rollback guard: if journal rollback throws during mid-migration failure,
+    // keep the active install journal and state intact (side='partial') and still restore Codex symlinks.
+    const prb = makeCodexMachine('mig-partial-rb');
+    const names3 = standaloneSkillNames().slice(0, 3);
+    const prbLinks = seedLegacyPackSymlinks(prb.root, path.join(prb.paths.codex, 'skills'), names3, { variant: 'different' }).records;
+    const prbPrev = install(REPO, ['--harness', 'codex', '--migrate-codex', 'preview', '--standalone', '--json'], prb.env);
+    expect(prbPrev.status, prbPrev.out).toBe(0);
+    const prbToken = parseLastJson(prbPrev.stdout).codex_migration.plan_token;
+    const prbRc = await installApi(
+      ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', prbToken, '--standalone', '--yes', '--json'],
+      {
+        srcDir: REPO,
+        env: prb.env,
+        log: () => {},
+        migrateHooks: {
+          afterInstall: () => { throw new Error('injected post-install boom'); },
+          beforeRollback: () => { throw new Error('injected journal rollback failure'); },
+        },
+      },
+    );
+    expect(prbRc).toBe(1);
+    const migDirs = fs.readdirSync(path.join(prb.paths.gskills, 'migrations'));
+    expect(migDirs).toHaveLength(1);
+    const migManifest = readJson(path.join(prb.paths.gskills, 'migrations', migDirs[0], 'manifest.json'));
+    expect(migManifest.status).toBe('rollback_incomplete');
+    expect(migManifest.rollback_error).toContain('injected journal rollback failure');
+    expect(fs.existsSync(prb.paths.journal)).toBe(true);
+    expect(fs.existsSync(prb.paths.state)).toBe(true);
+    for (const r of prbLinks) {
+      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
+    }
   });
 });
