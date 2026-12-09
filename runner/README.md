@@ -42,6 +42,9 @@ Try the co-located eval scaffold and keyless planted-bug check on a real skill s
 ./runner/bin/gskills-eval cache purge                # clear cached public control-arm receipts
 ```
 
+`check-keys` also accepts `--policy <path>` (default `runner/policy.json`), `--judge-model <id>`, and `--no-judge` for
+judge-free runs; it fails closed with `E_JUDGE_POLICY` when no active cross-family judge can score the selected subjects.
+
 ### Live behavioral runs (Layers 2–3)
 
 You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude models, `OPENROUTER_API_KEY` for Gemini 4 Carbon, Gemini 4 Neon,
