@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +8,22 @@ const FONT = "Helvetica";
 const MONO = "Courier New";
 const EMU_PER_PX = 9525;
 const MAX_IMAGE_EMU = Math.round(6.1 * 914400);
+const MAX_IMAGE_HEIGHT_EMU = Math.round(8.5 * 914400);
+
+function confineImagePath(raw, baseDir) {
+  const decoded = safeDecode(raw);
+  if (isAbsolute(decoded)) return { error: "image path must stay inside the input folder (absolute paths are not allowed): " + raw };
+  const root = existsSync(baseDir) ? realpathSync(baseDir) : resolve(baseDir);
+  const candidate = resolve(root, decoded);
+  const rel = relative(root, candidate);
+  if (rel.startsWith("..") || isAbsolute(rel)) return { error: "image path escapes the input folder: " + raw };
+  if (!existsSync(candidate)) return { missing: true };
+  const real = realpathSync(candidate);
+  const realRel = relative(root, real);
+  if (realRel.startsWith("..") || isAbsolute(realRel)) return { error: "image symlink escapes the input folder: " + raw };
+  if (!statSync(real).isFile()) return { error: "image path is not a file: " + raw };
+  return { path: real };
+}
 
 export const esc = (s) => String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -55,7 +71,28 @@ export function parseInline(text, fmt = {}) {
 
 const isTableRow = (l) => l.trim() !== "" && /(?<!\\)\|/.test(l);
 const isTableSep = (l) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(l);
-const cells = (l) => l.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+const cells = (l) => {
+  const s = l.trim().replace(/^\||\|$/g, "");
+  const out = [];
+  let cur = "", tickLen = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && !tickLen && i + 1 < s.length && s[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (ch === "`") {
+      let n = 1;
+      while (i + n < s.length && s[i + n] === "`") n++;
+      if (tickLen === 0) tickLen = n;
+      else if (tickLen === n) tickLen = 0;
+      cur += s.slice(i, i + n);
+      i += n - 1;
+      continue;
+    }
+    if (ch === "|" && tickLen === 0) { out.push(cur.trim()); cur = ""; continue; }
+    cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+};
 
 export function parseBlocks(md) {
   const lines = String(md).replace(/\r\n/g, "\n").split("\n");
@@ -73,8 +110,8 @@ export function parseBlocks(md) {
       blocks.push({ type: "code", lines: body });
       continue;
     }
-    if (!line.trim()) { flush(); continue; }
-    const h = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (!line.trim()) { flush(); const prev = blocks[blocks.length - 1]; if (prev && (prev.type === "list" || prev.type === "quote")) prev.closed = true; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
     if (h) { flush(); blocks.push({ type: "h", level: Math.min(h[1].length, 4), text: h[2] }); continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); blocks.push({ type: "hr" }); continue; }
     if (isTableRow(line) && i + 1 < lines.length && isTableSep(lines[i + 1]) && lines[i + 1].includes("|")) {
@@ -90,12 +127,13 @@ export function parseBlocks(md) {
       flush();
       const ordered = /\d/.test(li[2]);
       const prev = blocks[blocks.length - 1];
-      const item = { level: Math.min(Math.floor(li[1].replace(/\t/g, "    ").length / 2), 8), text: li[3] };
-      if (prev && prev.type === "list" && prev.ordered === ordered && !prev.closed) prev.items.push(item);
+      const level = Math.min(Math.floor(li[1].replace(/\t/g, "    ").length / 2), 8);
+      const item = { level, ordered, text: li[3] };
+      if (prev && prev.type === "list" && !prev.closed && (prev.ordered === ordered || level > 0)) prev.items.push(item);
       else blocks.push({ type: "list", ordered, items: [item] });
       continue;
     }
-    if (/^\s*>/.test(line)) { flush(); const prev = blocks[blocks.length - 1]; const t = line.replace(/^\s*>\s?/, ""); if (prev && prev.type === "quote") prev.text += " " + t; else blocks.push({ type: "quote", text: t }); continue; }
+    if (/^\s*>/.test(line)) { flush(); const prev = blocks[blocks.length - 1]; const t = line.replace(/^\s*>\s?/, ""); if (prev && prev.type === "quote" && !prev.closed) prev.text += " " + t; else blocks.push({ type: "quote", text: t }); continue; }
     const prev = blocks[blocks.length - 1];
     if (!para.length && prev && prev.type === "list" && /^\s{2,}\S/.test(line)) { prev.items[prev.items.length - 1].text += " " + line.trim(); continue; }
     para.push(line.trim());
@@ -105,14 +143,27 @@ export function parseBlocks(md) {
 }
 
 export function imageSize(buf) {
-  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) return { type: "png", width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) {
+    const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
+    return width > 0 && height > 0 ? { type: "png", width, height } : null;
+  }
   if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-    for (let i = 2; i + 9 < buf.length;) {
+    for (let i = 2; i < buf.length;) {
       if (buf[i] !== 0xff) { i++; continue; }
-      const marker = buf[i + 1];
-      const len = buf.readUInt16BE(i + 2);
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { type: "jpeg", width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
-      i += 2 + len;
+      while (i < buf.length && buf[i] === 0xff) i++;
+      if (i >= buf.length) break;
+      const marker = buf[i++];
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) continue;
+      if (i + 2 > buf.length) break;
+      const len = buf.readUInt16BE(i);
+      if (len < 2) break;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        if (i + 7 > buf.length) break;
+        const height = buf.readUInt16BE(i + 3), width = buf.readUInt16BE(i + 5);
+        return width > 0 && height > 0 ? { type: "jpeg", width, height } : null;
+      }
+      if (i + len > buf.length) break;
+      i += len;
     }
   }
   return null;
@@ -136,10 +187,13 @@ export function buildDocx(markdown, { baseDir = ".", title } = {}) {
     if (r.link) return run + '<w:r><w:t xml:space="preserve"> (' + esc(r.link) + ")</w:t></w:r>";
     return run;
   };
+  const stripUrlQuery = (u) => String(u).split(/[?#]/)[0];
   const imageXml = (r) => {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(r.image)) { warnings.push("remote image not embedded: " + r.image); return '<w:r><w:t xml:space="preserve">[image: ' + esc(r.alt || r.image) + " (" + esc(r.image) + ")]</w:t></w:r>"; }
-    const path = isAbsolute(r.image) ? r.image : resolve(baseDir, safeDecode(r.image));
-    const buf = existsSync(path) ? readFileSync(path) : null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(r.image)) { const cleanUrl = stripUrlQuery(r.image); warnings.push("remote image not embedded: " + cleanUrl); return '<w:r><w:t xml:space="preserve">[image: ' + esc(r.alt || cleanUrl) + "]</w:t></w:r>"; }
+    const loc = confineImagePath(r.image, baseDir);
+    if (loc.error) { warnings.push(loc.error); return '<w:r><w:t xml:space="preserve">[image: ' + esc(r.alt || r.image) + "]</w:t></w:r>"; }
+    if (loc.path && statSync(loc.path).size > 20 * 1024 * 1024) { warnings.push("image over 20 MB not embedded: " + r.image); return '<w:r><w:t xml:space="preserve">[image: ' + esc(r.alt || r.image) + "]</w:t></w:r>"; }
+    const buf = loc.path ? readFileSync(loc.path) : null;
     const size = buf && imageSize(buf);
     if (!size) { warnings.push(buf ? "unsupported image type (use PNG or JPEG): " + r.image : "image not found: " + r.image); return '<w:r><w:t xml:space="preserve">[image: ' + esc(r.alt || r.image) + "]</w:t></w:r>"; }
     const n = media.length + 1;
@@ -147,7 +201,8 @@ export function buildDocx(markdown, { baseDir = ".", title } = {}) {
     media.push({ name, data: buf });
     const rid = relId("image", "media/" + name);
     let cx = size.width * EMU_PER_PX, cy = size.height * EMU_PER_PX;
-    if (cx > MAX_IMAGE_EMU) { cy = Math.round(cy * MAX_IMAGE_EMU / cx); cx = MAX_IMAGE_EMU; }
+    const scale = Math.min(1, MAX_IMAGE_EMU / cx, MAX_IMAGE_HEIGHT_EMU / cy);
+    if (scale < 1) { cx = Math.max(1, Math.round(cx * scale)); cy = Math.max(1, Math.round(cy * scale)); }
     return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(r.alt || "") + '"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="' + n + '" name="' + name + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
   };
   const para = (text, pPr = "") => "<w:p>" + (pPr ? "<w:pPr>" + pPr + "</w:pPr>" : "") + parseInline(text).map(runXml).join("") + "</w:p>";
@@ -160,9 +215,18 @@ export function buildDocx(markdown, { baseDir = ".", title } = {}) {
     else if (b.type === "hr") body.push('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr></w:pPr></w:p>');
     else if (b.type === "code") body.push(...(b.lines.length ? b.lines : [""]).map((l) => '<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr><w:r><w:t xml:space="preserve">' + esc(l) + "</w:t></w:r></w:p>"));
     else if (b.type === "list") {
-      const numId = nums.length + 1;
+      const mainId = nums.length + 1;
       nums.push(b.ordered ? 2 : 1);
-      for (const it of b.items) body.push(para(it.text, '<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="' + it.level + '"/><w:numId w:val="' + numId + '"/></w:numPr>'));
+      let altId = null;
+      for (const it of b.items) {
+        const isOrd = it.ordered ?? b.ordered;
+        let id = mainId;
+        if (isOrd !== b.ordered) {
+          if (altId === null) { altId = nums.length + 1; nums.push(isOrd ? 2 : 1); }
+          id = altId;
+        }
+        body.push(para(it.text, '<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="' + it.level + '"/><w:numId w:val="' + id + '"/></w:numPr>'));
+      }
     } else if (b.type === "table") {
       const width = Math.max(...b.rows.map((r) => r.length));
       const border = (s) => "<w:" + s + ' w:val="single" w:sz="4" w:space="0" w:color="000000"/>';
@@ -235,42 +299,93 @@ export function zip(entries) {
   return Buffer.concat([...locals, ...central, end]);
 }
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  "accesstoken", "refreshtoken", "idtoken", "authtoken", "sessiontoken", "bearertoken", "apitoken",
+  "token", "secret", "clientsecret", "apikey", "sig", "signature", "password", "passwd", "pwd",
+  "xamzsignature", "xamzcredential", "xamzsecuritytoken",
+  "xgoogsignature", "xgoogcredential", "xgoogsecuritytoken",
+]);
+
+function carriesQuerySecret(tail) {
+  const idx = tail.search(/[?#]/);
+  if (idx < 0) return false;
+  for (const part of tail.slice(idx + 1).split(/[&?#]/)) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    let rawKey = part.slice(0, eq).trim();
+    try { rawKey = decodeURIComponent(rawKey); } catch {}
+    const key = rawKey.trim().toLowerCase().replace(/[_-]/g, "");
+    const val = part.slice(eq + 1).trim();
+    if (val && SENSITIVE_QUERY_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
 export function hasLoginUrl(text) {
   const s = String(text).replace(/\bmailto:\S+/gi, "");
-  for (const m of s.matchAll(/(?:\b([a-z][a-z0-9+.-]*):)?\/\/([^\s/?#()<>"'\]]+)/gi)) {
+  for (const m of s.matchAll(/(?:\b([a-z][a-z0-9+.-]*):)?\/\/([^\s/?#()<>"'\]]+)([^\s()<>"'\]]*)/gi)) {
     const at = m[2].lastIndexOf("@");
-    if (at <= 0) continue;
-    let user = m[2].slice(0, at);
-    try { user = decodeURIComponent(user); } catch {}
-    if (!/^(ssh|git|git\+ssh|sftp)$/i.test(m[1] || "") || !/^[\w.-]+$/.test(user)) return true;
+    if (at > 0) {
+      let user = m[2].slice(0, at);
+      try { user = decodeURIComponent(user); } catch {}
+      if (!/^(ssh|git|git\+ssh|sftp)$/i.test(m[1] || "") || !/^[\w.-]+$/.test(user)) return true;
+    }
+    if (m[3] && carriesQuerySecret(m[3])) return true;
   }
   return false;
 }
 
 const safeDecode = (p) => { try { return decodeURI(p); } catch { return p; } };
 
-export function makeDoc(input, output, { title } = {}) {
+export function makeDoc(input, output, { title, overwrite = false } = {}) {
   if (!existsSync(input)) return { ok: false, error: "input file not found: " + input };
   if (extname(output).toLowerCase() !== ".docx") return { ok: false, error: "the output file name must end in .docx" };
-  const source = readFileSync(input, "utf8");
+  const srcPath = resolve(input);
+  if (!statSync(srcPath).isFile()) return { ok: false, error: "input is not a regular file: " + input };
+  const out = resolve(output);
+  if (srcPath === out) return { ok: false, error: "input and output paths must be different" };
+  if (existsSync(out) && !overwrite) return { ok: false, error: "output file already exists: " + out + " (pass --overwrite to replace it)" };
+  const source = readFileSync(srcPath, "utf8");
   if (hasLoginUrl(source)) return { ok: false, error: "a link or image address in the file carries a login (a name or password before the @); remove it before making a document someone else will open" };
   const note = frontmatterNote(source);
   if (note) console.error(input + ": " + note);
-  const r = buildDocx(source, { baseDir: dirname(resolve(input)), title });
-  const out = resolve(output);
+  const r = buildDocx(source, { baseDir: dirname(srcPath), title });
   mkdirSync(dirname(out), { recursive: true });
-  const tmp = out + ".tmp-" + process.pid;
-  try { writeFileSync(tmp, r.zip); renameSync(tmp, out); } finally { rmSync(tmp, { force: true }); }
+  const tmp = out + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+  try {
+    writeFileSync(tmp, r.zip, { flag: "wx" });
+    if (overwrite) {
+      renameSync(tmp, out);
+    } else {
+      try { linkSync(tmp, out); unlinkSync(tmp); } catch (e) {
+        if (e.code === "EEXIST") return { ok: false, error: "output file already exists: " + out + " (pass --overwrite to replace it)" };
+        if (e.code === "EXDEV" || e.code === "EPERM" || e.code === "ENOSYS") {
+          try { writeFileSync(out, r.zip, { flag: "wx" }); } catch (we) {
+            if (we.code === "EEXIST") return { ok: false, error: "output file already exists: " + out + " (pass --overwrite to replace it)" };
+            throw we;
+          }
+          unlinkSync(tmp);
+        } else throw e;
+      }
+    }
+  } finally { rmSync(tmp, { force: true }); }
   return { ok: true, path: out, bytes: r.zip.length, title: r.title, images: r.images, warnings: r.warnings, ...(note ? { note } : {}) };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const i = args.indexOf("--title");
-  const title = i >= 0 ? args.splice(i, 2)[1] : undefined;
-  if (args.length !== 2) { console.error("usage: make-doc.mjs <input.md> <output.docx> [--title <document title>]"); process.exit(2); }
+  let title;
+  let overwrite = false;
+  const pos = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--title") { title = args[++i]; if (title === undefined) { console.error("missing value for --title"); process.exit(2); } }
+    else if (args[i] === "--overwrite") overwrite = true;
+    else if (args[i].startsWith("--")) { console.error("unknown flag: " + args[i]); process.exit(2); }
+    else pos.push(args[i]);
+  }
+  if (pos.length !== 2) { console.error("usage: make-doc.mjs <input.md> <output.docx> [--title <document title>] [--overwrite]"); process.exit(2); }
   try {
-    const r = makeDoc(args[0], args[1], { title });
+    const r = makeDoc(pos[0], pos[1], { title, overwrite });
     console.log(JSON.stringify(r, null, 2));
     process.exit(r.ok ? (r.warnings?.length ? 3 : 0) : 1);
   } catch (e) { console.error(e.message); process.exit(1); }

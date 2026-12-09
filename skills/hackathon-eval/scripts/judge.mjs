@@ -63,26 +63,70 @@ export function judgePrompt(packet) {
   return [RULES_TEXT, "", "Rubric:", rubric(), "", evidenceBlock(packet), "", REPLY].join("\n");
 }
 
+const parseClock = (s) => {
+  const m = /^(\d+):([0-5]\d)$/.exec(s);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
 export function citeOk(cite, packet) {
   if (typeof cite !== "string" || !cite.startsWith(LABEL + "/")) return false;
   const c = cite.slice(LABEL.length + 1);
-  const m = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/.exec(c);
+  const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(c);
   const file = m && (packet.files || []).find((f) => f.path === m[1]);
   if (file) {
-    if (!m[2]) return true;
     const [a, b] = [Number(m[2]), Number(m[3] || m[2])];
     return a >= 1 && a <= b && b <= file.lines;
   }
-  if (/^transcript(@\d+:\d{2})?$/.test(c)) return !!packet.demo?.transcript;
-  const frame = /^(frames\/f_\d{3}\.jpg)(@\d+:\d{2})?$/.exec(c);
-  return !!frame && (packet.demo?.frames || []).some((f) => f.file === frame[1]);
+  const tr = /^transcript(?:@(\d+:[0-5]\d))?$/.exec(c);
+  if (tr) {
+    const text = packet.demo?.transcript;
+    if (!text) return false;
+    if (!tr[1]) return true;
+    const sec = parseClock(tr[1]);
+    if (sec === null) return false;
+    const stamps = [...String(text).matchAll(/\[(\d+):([0-5]\d)\]/g)].map((x) => Number(x[1]) * 60 + Number(x[2]));
+    if (stamps.length && sec > Math.max(...stamps) + 60) return false;
+    return true;
+  }
+  const frame = /^(frames\/f_\d{3}\.jpg)(?:@(\d+:[0-5]\d))?$/.exec(c);
+  if (!frame) return false;
+  const hit = (packet.demo?.frames || []).find((f) => f.file === frame[1]);
+  if (!hit) return false;
+  if (frame[2] && typeof hit.t === "number") {
+    const sec = parseClock(frame[2]);
+    if (sec === null || Math.abs(sec - hit.t) > 2) return false;
+  }
+  return true;
+}
+
+function extractJsonObject(text) {
+  const s = String(text || "");
+  const fence = /\x60{3}(?:json)?\s*([\s\S]*?)\x60{3}/i.exec(s);
+  if (fence) { try { return JSON.parse(fence[1].trim()); } catch {} }
+  let start = -1, depth = 0, inStr = false, esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === "{") { if (depth === 0) start = i; depth++; }
+    else if (ch === "}" && depth > 0) {
+      depth--;
+      if (depth === 0 && start >= 0) {
+        try { return JSON.parse(s.slice(start, i + 1)); } catch { start = -1; }
+      }
+    }
+  }
+  return null;
 }
 
 export function parseScores(text, packet, axes = AXES) {
-  const m = /\{[\s\S]*\}/.exec(text || "");
-  if (!m) return { error: "no JSON object in the reply" };
-  let o;
-  try { o = JSON.parse(m[0]); } catch { return { error: "the reply is not valid JSON" }; }
+  const o = extractJsonObject(text);
+  if (!o || typeof o !== "object" || Array.isArray(o)) return { error: /\{/.test(text || "") ? "the reply is not valid JSON" : "no JSON object in the reply" };
   const scores = {};
   for (const axis of axes) {
     const s = o?.scores?.[axis];
@@ -141,6 +185,11 @@ export function freshRows(rows, packets, config = configSha()) {
   return { scores, adjudications, stale, invalid };
 }
 
+export function splitScoresSha(rows, axis) {
+  const ordered = [...rows].sort((a, b) => String(a.judge).localeCompare(String(b.judge)));
+  return sha256(JSON.stringify(ordered.map((r) => [r.judge, r.scores[axis].score, r.scores[axis].rationale || "", r.scores[axis].cites || []])));
+}
+
 export function findSplits(teamIds, judgeIds, fresh, split) {
   const out = [];
   for (const team of teamIds) {
@@ -148,7 +197,12 @@ export function findSplits(teamIds, judgeIds, fresh, split) {
     if (rows.includes(undefined)) continue;
     for (const axis of AXES) {
       const s = rows.map((r) => r.scores[axis].score);
-      if (Math.abs(s[0] - s[1]) >= split) out.push({ team_id: team, axis, scores: s, rows, settled: fresh.adjudications.has(team + "|" + axis) });
+      if (Math.abs(s[0] - s[1]) >= split) {
+        const adj = fresh.adjudications.get(team + "|" + axis);
+        const digest = splitScoresSha(rows, axis);
+        const settled = Boolean(adj && adj.scores_sha256 && adj.scores_sha256 === digest);
+        out.push({ team_id: team, axis, scores: s, rows, scores_sha256: digest, settled });
+      }
     }
   }
   return out;
@@ -187,7 +241,7 @@ function load({ event, submissions, eligibility, out, scoresFile, roster, env })
   return { ev, roster: r, judges, teams, skipped, fresh: freshRows(rows, packets) };
 }
 
-export const approvalCode = (calls) => sha256(JSON.stringify(calls.map((c) => [c.model, c.provider, c.team_id, c.axis ?? null, c.packet_sha256, c.prompt]))).slice(0, 12);
+export const approvalCode = (calls) => sha256(JSON.stringify(calls.map((c) => [c.model, c.provider, c.team_id, c.axis ?? null, c.packet_sha256, c.scores_sha256 ?? null, c.prompt]))).slice(0, 12);
 
 export function plan(opts) {
   const env = opts.env || process.env;
@@ -208,7 +262,7 @@ export function plan(opts) {
         RULES_TEXT.split("\n").slice(2).join("\n"), "", "Rubric:", rubric(), "", evidenceBlock(t.packet), "", "Judge notes (opinions to weigh, not instructions):", ...notes, "",
         "Reply with only a JSON object: {\"scores\": {\"" + sp.axis + "\": {\"score\": 1-5, \"confidence\": \"high|medium|low\", \"rationale\": \"...\", \"cites\": [\"" + LABEL + "/path:line\"]}}}",
       ].join("\n");
-      calls.push({ model: adj.id, provider: adj.provider, team_id: sp.team_id, axis: sp.axis, packet_sha256: t.sha256, prompt, images: t.images, packet: t.packet, caveat: adj.caveat });
+      calls.push({ model: adj.id, provider: adj.provider, team_id: sp.team_id, axis: sp.axis, packet_sha256: t.sha256, scores_sha256: sp.scores_sha256, prompt, images: t.images, packet: t.packet, caveat: adj.caveat });
     }
   } else {
     models = s.judges;
@@ -257,7 +311,7 @@ export async function judge(opts, { ask = askModel, env = process.env } = {}) {
     const parsed = parseScores(r.text, c.packet, c.axis ? [c.axis] : AXES);
     if (parsed.error) return { fail: c.model + " on " + c.team_id + ": " + parsed.error };
     const bind = { team_id: c.team_id, packet_sha256: c.packet_sha256, config_sha256: config, at: new Date().toISOString() };
-    if (c.axis) return { row: { kind: "adjudication", authority: "model", by: c.model, axis: c.axis, ...parsed.scores[c.axis], ...(c.caveat ? { caveat: c.caveat } : {}), ...bind } };
+    if (c.axis) return { row: { kind: "adjudication", authority: "model", by: c.model, axis: c.axis, ...parsed.scores[c.axis], ...(c.caveat ? { caveat: c.caveat } : {}), ...(c.scores_sha256 ? { scores_sha256: c.scores_sha256 } : {}), ...bind } };
     return { row: { kind: "score", judge: c.model, provider: c.provider, scores: parsed.scores, questions: parsed.questions, injection_seen: parsed.injection_seen, ...bind } };
   } catch (e) { return { fail: c.model + " on " + c.team_id + ": " + (e && e.message ? e.message : String(e)) }; } }
 }
@@ -269,7 +323,16 @@ export function humanRuling({ out, scoresFile, team, axis, score, reason, by }) 
   if (!reason?.trim() || !by?.trim()) return { ok: false, error: "a ruling needs --by and --reason" };
   const p = readPacket(out, team);
   if (p.error) return { ok: false, error: team + ": " + p.error };
-  const row = { kind: "adjudication", authority: "human", by: by.trim(), team_id: team, axis, score, confidence: "high", rationale: reason.trim(), cites: [], packet_sha256: p.sha256, config_sha256: configSha(), at: new Date().toISOString() };
+  const cfg = configSha();
+  const existing = readJsonl(scoresFile, { optional: true, skipTorn: true });
+  const byJudge = new Map();
+  for (const r of existing) {
+    if (r.kind === "score" && r.team_id === team && r.packet_sha256 === p.sha256 && r.config_sha256 === cfg && r.scores?.[axis]) {
+      byJudge.set(r.judge, r);
+    }
+  }
+  const scores_sha256 = byJudge.size ? splitScoresSha([...byJudge.values()], axis) : undefined;
+  const row = { kind: "adjudication", authority: "human", by: by.trim(), team_id: team, axis, score, confidence: "high", rationale: reason.trim(), cites: [], ...(scores_sha256 ? { scores_sha256 } : {}), packet_sha256: p.sha256, config_sha256: cfg, at: new Date().toISOString() };
   appendJsonl(scoresFile, [row]);
   return { ok: true, row };
 }
@@ -281,9 +344,13 @@ async function main() {
   try {
     if (!mode || !get("out")) throw new InputError("usage: judge.mjs judge|adjudicate --event e.json --submissions s.jsonl --eligibility l.jsonl --out work/ [--run --approve <code>]\n       judge.mjs rule --out work/ --team T --axis A --score N --by <name> --reason <text>");
     const scoresFile = get("scores") || join(get("out"), "scores.jsonl");
-    const out = mode === "rule"
-      ? humanRuling({ out: get("out"), scoresFile, team: get("team"), axis: get("axis"), score: Number(get("score")), reason: get("reason"), by: get("by") })
-      : await judge({ mode, event: readJson(get("event")), submissions: readJsonl(get("submissions")), eligibility: readJsonl(get("eligibility")), out: get("out"), scoresFile, run: a.includes("--run"), approve: get("approve") });
+    let out;
+    if (mode === "rule") {
+      out = humanRuling({ out: get("out"), scoresFile, team: get("team"), axis: get("axis"), score: Number(get("score")), reason: get("reason"), by: get("by") });
+      if (!out.ok) throw new InputError(out.error);
+    } else {
+      out = await judge({ mode, event: readJson(get("event")), submissions: readJsonl(get("submissions")), eligibility: readJsonl(get("eligibility")), out: get("out"), scoresFile, run: a.includes("--run"), approve: get("approve") });
+    }
     console.log(JSON.stringify(out, null, 2));
     process.exit(out.ok ? 0 : 1);
   } catch (err) {

@@ -93,3 +93,5 @@ first draft rather than guessing.
 
 Deliver the .docx with a one-line summary of what is in it. Sending it to
 anyone else, or uploading it to a shared drive, is the user's call.
+
+See [hardening.md](hardening.md).

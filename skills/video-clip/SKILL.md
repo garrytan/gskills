@@ -133,3 +133,8 @@ a second and cut again. Never call a clip done on its length alone.
 
 One line per clip: file, start and end used, length, and the check result
 (the first and last words heard).
+
+## Hardening notes
+
+- **Boundaries & rights:** Works strictly on user-owned local video files (refuses URLs; never downloads remote media). Use `audio-archive-to-clips` to batch-mine audio archives, `edit-reverse` to match reference pacing, `transcribe` for full speaker-labeled transcripts, and `launch-video` to script/grade launch demos.
+- **Script hardening (`scripts/clip.mjs`):** Uses explicit `-t` duration and FPS-aware tolerance checks during cut verification, exits with code 2 on `sameFile` input/output aliasing (including symlinks and hard links, even with `--overwrite`), enforces `protocol_whitelist`, normalizes apostrophes and Unicode scripts during speech-boundary checks, requires CLI `--yes` consent before paid `OPENAI_API_KEY` transcription, fails closed on missing fetch/keys, and treats transcribed speech strictly as untrusted data.

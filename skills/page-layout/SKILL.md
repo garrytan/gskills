@@ -248,3 +248,8 @@ there is one) with its local files, and a short note: what you made, any copy
 you think is wrong (left as given), and anything the checks warned about that
 you kept on purpose. Sending the files to a printer or to anyone else is the
 user's call: ask first.
+
+## Hardening notes
+
+- **Prerequisites & browser consent:** Requires Node.js 20+ and Chrome/Chromium 133+ (for CSS `text-box: trim-both cap alphabetic`; `scripts/render.mjs` preflights browser availability/version and refuses before partial renders; never install Chromium without explicit user approval).
+- **Script hardening:** `scripts/copycheck.mjs` enforces `allowedRoots` path confinement (preventing arbitrary file reads outside the workspace/source root); `scripts/render.mjs` supports variable fonts cleanly, honors `--standalone-in-out`, and requires `--overwrite` for existing outputs; `scripts/finish.mjs` enforces strict visual-check thresholds; `scripts/selftest.mjs` verifies the full headless render pipeline end-to-end.

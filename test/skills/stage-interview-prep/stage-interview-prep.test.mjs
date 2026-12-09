@@ -80,4 +80,64 @@ describe("stage-interview-prep", () => {
   test("a media file is not a source", () => {
     for (const ext of [".mp3", ".m4a", ".m3u8?seg=1"]) expect(check(swap("https://example.org/podcast/12", "https://example.org/podcast/12" + ext)).problems.some((p) => p.includes("media file"))).toBe(true);
   });
+
+  test("allows year ranges, business terms (hotel brand/home market/bank partner), KEEP OFF exclusions, - none, DECISIONS and --quick mode", () => {
+    const realistic = [
+      "GUEST: Avery Example",
+      "PUBLIC ROLE: CEO 2019-2024 of a new hotel brand https://example.com/about",
+      "EVENT: 2026-05-10 45m fireside, unapproved questions",
+      "NOW:",
+      "- Expanding their home market and bank partner program https://example.com/news",
+      "FACTS:",
+      "- none",
+      "APPEARANCES:",
+      "- 2026-04-01 Summit talk https://example.com/talk",
+      "WORN:",
+      "- none",
+      "FRESH:",
+      "- Announced new pricing model https://example.com/pricing",
+      "PATTERNS:",
+      "- Prefers concrete examples https://example.com/interview",
+      "QUESTIONS:",
+      "1. Why shift pricing now? (source: https://example.com/pricing)",
+      "KEEP OFF:",
+      "- her health and the 2029 allegations (organizer request)",
+      "DECISIONS:",
+      "- Pivot to unit economics if they deflect on pricing",
+    ].join("\n");
+    expect(check(realistic)).toEqual({ ok: true, problems: [] });
+    const quick = [
+      "GUEST: Avery Example",
+      "PUBLIC ROLE: Founder https://example.com/about",
+      "EVENT: 2026-05-10 fireside",
+      "FRESH:",
+      "- Launched v2 https://example.com/v2",
+      "QUESTIONS:",
+      "1. What broke in v1? (source: https://example.com/v2)",
+      "KEEP OFF:",
+      "- none",
+    ].join("\n");
+    expect(check(quick, { quick: true })).toEqual({ ok: true, problems: [] });
+  });
+
+  test("allows public-work domain terms (health startup, medical device, family of robots, accustomed, Oppo, v100.200.300) and blocks email inside KEEP OFF", () => {
+    const pub = [
+      "GUEST: Avery Example",
+      "PUBLIC ROLE: Founder of a health startup building a medical device https://example.com/about",
+      "EVENT: 2026-05-10 fireside",
+      "FRESH:",
+      "- Shipped their family of surgical robots (v100.200.300) and accustomed Oppo partners to open gotcha benchmarks https://example.com/v2",
+      "QUESTIONS:",
+      "1. How did their medical imaging model perform? (source: https://example.com/v2)",
+      "KEEP OFF: none",
+    ].join("\n");
+    expect(check(pub, { quick: true })).toEqual({ ok: true, problems: [] });
+    const badKeepOff = pub.replace("KEEP OFF: none", "KEEP OFF:\n- private email avery@example.com");
+    expect(check(badKeepOff, { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("KEEP OFF: none", "KEEP OFF:\n- mobile +14155550199"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("KEEP OFF: none", "KEEP OFF:\n- office 415.555.0199"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- Lives in Austin with two dogs\n-"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- Lives on a ranch outside town\n-"), { quick: true }).ok).toBe(false);
+    expect(check(pub.replace("FRESH:\n-", "FRESH:\n- she lives in a quiet suburb\n-"), { quick: true }).ok).toBe(false);
+  });
 });

@@ -105,3 +105,5 @@ as made with AI, in the caption or on the video.
    least a second; there's a silent beat before the twist; no extra limbs,
    duplicated people or garbled text; the last expression matches the mood
    line.
+
+See [hardening.md](hardening.md).

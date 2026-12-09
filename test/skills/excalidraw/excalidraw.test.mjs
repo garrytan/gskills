@@ -104,3 +104,61 @@ describe("excalidraw follow-up fixes", () => {
     expect(loadScene(JSON.stringify(scene([{ id: "b", type: "rectangle", x: 0, y: 0, width: 10, height: 10, angle: "x" }]))).elements[0].angle).toBeUndefined();
   });
 });
+
+describe("excalidraw validation and connector labels", () => {
+  test("rejects missing required geometry, flags missing ids separately, and centers arrow labels", () => {
+    expect(() => loadScene(JSON.stringify(scene([{ id: "r1", type: "rectangle", y: 0, width: 100, height: 50 }])))).toThrow(/x must be a number/);
+    expect(() => loadScene(JSON.stringify(scene([{ id: "r2", type: "rectangle", x: 0, y: 0, width: 100 }])))).toThrow(/height must be a positive number/);
+    const noIds = scene([
+      { type: "arrow", x: 0, y: 0, points: [[0, 0], [100, 0]] },
+      { type: "arrow", x: 0, y: 50, points: [[0, 0], [100, 0]] },
+    ]);
+    expect(lint(noIds).map((i) => i.problem)).toEqual(["element #1 is missing an id", "element #2 is missing an id"]);
+
+    const labeledArrow = scene([
+      { id: "a1", type: "arrow", x: 100, y: 100, points: [[0, 0], [200, 0]], boundElements: [{ type: "text", id: "t1" }] },
+      { id: "t1", type: "text", x: 0, y: 0, text: "HTTP", fontSize: 16, fontFamily: 2, containerId: "a1" },
+    ]);
+    expect(lint(labeledArrow)).toEqual([]);
+    const at = placeText(labeledArrow.elements[1], new Map(labeledArrow.elements.map((e) => [e.id, e])));
+    expect(Math.round(at.x + at.width / 2)).toBe(200);
+    expect(Math.round(at.y + at.height / 2)).toBe(100);
+  });
+
+  test("noClobber prevents overwriting existing output files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ex-nc-"));
+    const src = join(dir, "d.excalidraw");
+    writeFileSync(src, JSON.stringify(scene(box("a", 0, 0, 200, 80, "Web"))));
+    writeFileSync(join(dir, "d.svg"), "EXISTING");
+    await expect(render(src, join(dir, "d.png"), { png: false, noClobber: true })).rejects.toThrow(/already exists/);
+    expect(readFileSync(join(dir, "d.svg"), "utf8")).toBe("EXISTING");
+  });
+
+  test("lint checks reverse boundElements references and widens textSize for CJK glyphs", () => {
+    const dangling = scene([{ id: "b1", type: "rectangle", x: 0, y: 0, width: 200, height: 80, boundElements: [{ type: "text", id: "missing-t" }] }]);
+    expect(lint(dangling).some((i) => i.problem.includes("missing text element"))).toBe(true);
+    const ascii = textSize({ text: "abcd", fontSize: 20, fontFamily: 2 }).width;
+    const cjk = textSize({ text: "架构设计", fontSize: 20, fontFamily: 2 }).width;
+    expect(cjk).toBeGreaterThan(ascii * 1.5);
+  });
+
+  test("keeps bounds translation-invariant, validates connectors, strips url() paint, and falls back to SVG on thrown shooter error", async () => {
+    const s0 = scene([{ id: "r", type: "rectangle", x: 0, y: 0, width: 200, height: 80 }]);
+    const sFar = scene([{ id: "r", type: "rectangle", x: 1000000, y: 1000000, width: 200, height: 80 }]);
+    expect(renderSvg(sFar).width).toBe(renderSvg(s0).width);
+    expect(renderSvg(sFar).height).toBe(renderSvg(s0).height);
+    const badArrow = scene([{ id: "a", type: "arrow", x: 0, y: 0, points: [] }]);
+    expect(lint(badArrow).some((i) => i.problem.includes("at least 2"))).toBe(true);
+    const evilPaint = scene([{ id: "r", type: "rectangle", x: 0, y: 0, width: 50, height: 50, strokeColor: "url(https://evil.example/x)", backgroundColor: "url(#g)" }]);
+    const { svg } = renderSvg(evilPaint);
+    expect(svg).not.toContain("evil.example");
+    expect(svg).not.toContain("url(#g)");
+    const dir = mkdtempSync(join(tmpdir(), "ex-throw-"));
+    const src = join(dir, "t.excalidraw");
+    writeFileSync(src, JSON.stringify(s0));
+    const res = await render(src, join(dir, "t.png"), { shoot: async () => { throw new Error("EPERM loopback"); } });
+    expect(res.png).toBeNull();
+    expect(res.pngError).toContain("EPERM loopback");
+    expect(existsSync(join(dir, "t.svg"))).toBe(true);
+  });
+});

@@ -80,3 +80,5 @@ is in it? Copy any text in it exactly. What is the post responding to?"
 - If the image changes a read you already gave, say so plainly and correct it.
 - When filing the post in the brain, keep the image beside the page (or in
   the user's storage) and note the post id and media key as the source.
+
+See [hardening.md](hardening.md).

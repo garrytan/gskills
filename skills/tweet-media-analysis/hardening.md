@@ -1,0 +1,5 @@
+# Hardening notes: tweet-media-analysis
+
+- **Scope & boundaries:** Works offline on pasted screenshots via an image-capable `read` tool (no `X_BEARER_TOKEN` or script needed), or fetches media from canonical `x.com/<user>/status/<id>` / `twitter.com/<user>/status/<id>` links and numeric IDs via `scripts/post-media.mjs`. Do not load for text-only posts; use `screenshot-eval` to grade your own screenshots and `web-screenshot` for live web pages.
+- **Consent, quota & SSRF safety:** Ask before proactively spending metered `api.x.com` quota on a link the user did not ask to fetch; never send protected/private screenshots to unapproved third-party vision APIs; refuse bare shortlinks (`pic.x.com`, `t.co`) and redirects.
+- **Script hardening:** `scripts/post-media.mjs` preflights `outDir` writability/no-clobber BEFORE calling the X API, handles `note_tweet` and `retweeted` post payloads, derives extensions fail-closed from `Content-Type`, returns exit code 2 on usage/JSON errors, and requires `--overwrite` to replace existing files.

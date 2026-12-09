@@ -255,3 +255,8 @@ questions. The overall score is the weighted mean of the axes; equal scores shar
 - Flags lead to questions. Only the organiser rules a team out.
 - Every score has a reason and a citation a team can open.
 - Judges see one team at a time, with nothing that says who it is.
+
+## Hardening notes
+
+- **Boundaries & prerequisites:** For multi-team hackathon judging from pinned repos and local demo videos (Node.js 20.11+, Git 2.37+ for DNS pinning via `http.curloptResolve`, `ffmpeg`/`ffprobe` for local demos, plus two distinct model-lab API keys). Use `launch-video` for grading a single product launch video.
+- **Integrity & anti-injection hardening:** `scripts/judge.mjs` propagates `scores_sha256` into published receipts so rankings refuse to publish on tampered or stale score files; `scripts/rank.mjs` escapes `team_name` and `questions` via `safeProse` against Markdown/HTML injection; `scripts/evidence.mjs` pins commits, strips identifying names/links in blinded packets, refuses local repository folders unless `--allow-local-repos <dir>` is passed, confines `video_file` and `transcript_file` paths under `--media-dir <dir>` (defaulting to the submissions directory), enforces opt-in `--overwrite`, and treats all repo/transcript content strictly as untrusted data.

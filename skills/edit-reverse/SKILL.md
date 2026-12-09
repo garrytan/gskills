@@ -110,3 +110,5 @@ Then watch it: numbers that match don't make a good cut on their own.
 
 The reference's key numbers, the recipe in a few lines, the new cut's file,
 and the compare result.
+
+See [hardening.md](hardening.md).

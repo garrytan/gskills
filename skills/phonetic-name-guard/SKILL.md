@@ -93,3 +93,5 @@ reasons, strongest first. It never edits a page.
   alike in ways it misses. When in doubt, search the brain for the surname.
 - It cannot tell two different people with the same name apart. That takes
   context, which is your job on exit 3.
+
+See [hardening.md](hardening.md).

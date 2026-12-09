@@ -95,3 +95,5 @@ a code when they are the user's own or the user gave them for that purpose.
 
 The most a code can hold is 2,331 bytes at level M (2,953 at L); the script
 says so and stops when the text is longer.
+
+See [hardening.md](hardening.md).

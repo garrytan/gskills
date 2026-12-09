@@ -73,3 +73,5 @@ Fix each clash by moving one of the talks, then run it again until it passes.
 
 Give the user the grid with each room's audience as its label, the
 unconfirmed talks marked, and the missing topics listed under it.
+
+See [hardening.md](hardening.md).

@@ -6,25 +6,45 @@
 // where <id> comes from the page's full path, so two pages with the same name never share an output folder.
 // Pages are elements with class "page" sized in CSS; --pages SELECTOR marks other elements as pages instead.
 // Exit code 1 when any error is found (with --strict, warnings too).
-import { readFileSync, writeFileSync, mkdirSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, lstatSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname, basename, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { inlineIncludes, launch, ownScratch, readBeside } from './cdp.mjs';
+import { findChrome, inlineIncludes, launch, ownScratch, readBeside } from './cdp.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
-const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const input = args.find(a => a.endsWith('.html'));
-if (!input) { console.error('usage: node render.mjs page.html [--out DIR] [--scale 2] [--pages SELECTOR] [--strict] [--no-sandbox]'); process.exit(2); }
+const VALUE_FLAGS = new Set(['--out', '--scale', '--pages']);
+const BOOL_FLAGS = new Set(['--strict', '--standalone-in-out', '--no-sandbox', '--overwrite']);
+const opts = {};
+const pos = [];
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (VALUE_FLAGS.has(a)) {
+    if (i + 1 >= args.length || args[i + 1].startsWith('--')) { console.error('render.mjs: missing value for ' + a); process.exit(2); }
+    opts[a] = args[++i];
+  } else if (BOOL_FLAGS.has(a)) {
+    opts[a] = true;
+  } else if (a.startsWith('--')) {
+    console.error('render.mjs: unknown option: ' + a); process.exit(2);
+  } else {
+    pos.push(a);
+  }
+}
+const input = pos.length === 1 && pos[0].endsWith('.html') ? pos[0] : null;
+if (!input) { console.error('usage: node render.mjs page.html [--out DIR] [--scale 2] [--pages SELECTOR] [--strict] [--standalone-in-out] [--overwrite] [--no-sandbox]'); process.exit(2); }
 const src = resolve(input);
+if (!existsSync(src)) { console.error('render.mjs: input file not found: ' + src); process.exit(2); }
+const scale = Number(opts['--scale'] ?? '2');
+if (!Number.isFinite(scale) || scale <= 0 || scale > 8) { console.error('render.mjs: --scale must be a positive number up to 8'); process.exit(2); }
+const pagesSel = opts['--pages'] || '';
+const strict = !!opts['--strict'];
+const standaloneInOut = !!opts['--standalone-in-out'];
+const overwrite = !!opts['--overwrite'];
 const stem = basename(src, '.html');
 let out;
-try { out = resolve(opt('--out', '') || ownScratch(stem + '-' + createHash('sha256').update(src).digest('hex').slice(0, 8))); } catch (e) { console.error('render.mjs: ' + e.message); process.exit(2); }
-const pagesSel = opt('--pages', '');
-const scale = Number(opt('--scale', '2'));
-const strict = args.includes('--strict');
+try { out = resolve(opts['--out'] || ownScratch(stem + '-' + createHash('sha256').update(src).digest('hex').slice(0, 8))); } catch (e) { console.error('render.mjs: ' + e.message); process.exit(2); }
 mkdirSync(out, { recursive: true });
 
 function decodePng(buf) {
@@ -52,7 +72,33 @@ function decodePng(buf) {
   return { w, h, bpp, px };
 }
 
-const b = await launch({ noSandbox: args.includes('--no-sandbox'), deadline: 120000 });
+const manifestPath = join(out, '.page-layout-outputs.json');
+const ownedOutputs = new Set();
+try {
+  const m = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (m && m.generator === 'page-layout render.mjs' && Array.isArray(m.files)) for (const f of m.files) ownedOutputs.add(f);
+} catch {}
+const writeOwned = (filePath, data) => {
+  const name = basename(filePath);
+  if (!overwrite && existsSync(filePath) && !ownedOutputs.has(name)) {
+    throw new Error('refusing to overwrite unrelated file ' + filePath + ' (pass --overwrite or use a fresh --out folder)');
+  }
+  writeFileSync(filePath, data);
+  ownedOutputs.add(name);
+};
+if (!overwrite) {
+  const planned = [stem + '.pdf', stem + '-report.json', stem + '-contact.png', stem + '-p1.png'];
+  for (const name of planned) {
+    const target = join(out, name);
+    if (existsSync(target) && !ownedOutputs.has(name)) {
+      console.error('render.mjs: refusing to overwrite unrelated file ' + target + ' (pass --overwrite or use a fresh --out folder)');
+      process.exit(1);
+    }
+  }
+}
+let b;
+try { b = await launch({ noSandbox: !!opts['--no-sandbox'], deadline: 120000, allowedRoots: [dirname(src), resolve(here, '..', 'assets'), out, '/usr/share/fonts', '/usr/local/share/fonts', '/Library/Fonts', '/System/Library/Fonts'] }); } catch (e) { console.error('render.mjs: ' + e.message); process.exit(2); }
+if (b.chromeMajor && b.chromeMajor < 133) console.error('warn  Chrome ' + b.chromeMajor + ' detected; Chrome 133+ is required for CSS text-box (.sit/.hang) alignment');
 const report = { file: src, pages: [], issues: [] };
 const shoot = async d => Buffer.from((await b.page('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: d.x, y: d.y, width: d.w, height: d.h, scale: 1 } }, 600000)).data, 'base64');
 const pageBoxes = () => b.evaluate('[...document.querySelectorAll(".page")].map(p => { const r = p.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; })');
@@ -74,7 +120,10 @@ try {
     const beside = join(dirname(src), stem + '.standalone.html'), inOut = join(out, stem + '.standalone.html');
     const ours = f => { try { return !lstatSync(f).isSymbolicLink() && readFileSync(f, 'utf8').includes('<meta name="generator" content="page-layout render.mjs">'); } catch (e) { return e.code === 'ENOENT'; } };
     const put = f => { if (!ours(f)) return false; try { writeFileSync(f, html); return true; } catch { return false; } };
-    if (put(beside)) report.standalone = beside;
+    if (standaloneInOut) {
+      if (put(inOut)) report.standalone = inOut;
+      else report.standaloneMoved = 'kept';
+    } else if (put(beside)) report.standalone = beside;
     else { report.standaloneMoved = ours(beside) ? 'read-only' : 'kept'; if (inOut !== beside && put(inOut)) report.standalone = inOut; }
   }
   const dims = await pageBoxes();
@@ -121,7 +170,7 @@ try {
   const dims2 = await pageBoxes();
   for (let i = 0; i < dims2.length; i++) {
     const file = join(out, stem + '-p' + (i + 1) + '.png');
-    writeFileSync(file, await shoot(dims2[i]));
+    writeOwned(file, await shoot(dims2[i]));
     report.pages.push({ ...(checks.stats.pages[i] || { page: i + 1 }), png: basename(file) });
   }
   // Grid overlay: columns tinted, field edges and baselines drawn, blocks the grid report flags boxed in red.
@@ -135,7 +184,7 @@ try {
     svg += '</svg>';
     await b.evaluate('(() => { const d = document.createElement("div"); d.id = "__grid"; d.style.cssText = "position:absolute;z-index:2147483647;pointer-events:none;left:' + d.x + 'px;top:' + d.y + 'px;width:' + d.w + 'px;height:' + d.h + 'px"; d.innerHTML = ' + JSON.stringify(svg) + '; document.body.appendChild(d); })()');
     const file = join(out, stem + '-grid-p' + o.page + '.png');
-    writeFileSync(file, await shoot(d));
+    writeOwned(file, await shoot(d));
     report.pages[o.page - 1].gridPng = basename(file);
     await b.evaluate('document.getElementById("__grid").remove()');
   }
@@ -170,7 +219,7 @@ try {
   const pdf = await b.page('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, generateTaggedPDF: true }, 600000);
   const pdfBuf = Buffer.from(pdf.data, 'base64'), pdfText = pdfBuf.toString('latin1');
   const pdfFile = join(out, stem + '.pdf');
-  writeFileSync(pdfFile, pdfBuf);
+  writeOwned(pdfFile, pdfBuf);
   const pdfPages = (pdfText.match(/\/Type\s*\/Page[^s]/g) || []).length;
   report.pdf = basename(pdfFile); report.pdfPages = pdfPages;
   report.pdfFonts = [...new Set([...pdfText.matchAll(/\/BaseFont\s*\/([A-Za-z0-9+#_.-]+)/g)].map(m => m[1].replace(/^[A-Z]{6}\+/, '')))].sort();
@@ -192,18 +241,24 @@ try {
   // Contact sheet: every page small, side by side.
   const tiles = report.pages.map(p => '<figure><img src="' + pathToFileURL(join(out, p.png)).href + '"><figcaption>p' + p.page + '</figcaption></figure>').join('');
   const sheet = '<!doctype html><html><head><style>body{margin:0;padding:24px;width:max-content;background:#888;font:14px sans-serif;color:#fff}.row{display:flex;gap:16px;align-items:flex-end}figure{margin:0}img{height:640px;display:block;box-shadow:0 0 0 1px #0003}</style></head><body><div class="row">' + tiles + '</div></body></html>';
-  const sheetFile = join(out, stem + '-contact.html');
-  writeFileSync(sheetFile, sheet);
-  await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
-  await b.page('Emulation.setDeviceMetricsOverride', { width: 3000, height: 1200, deviceScaleFactor: 1, mobile: false });
-  await b.goto(pathToFileURL(sheetFile).href);
-  const box = await b.evaluate('({ x: 0, y: 0, w: Math.ceil(document.body.getBoundingClientRect().width), h: Math.ceil(document.body.getBoundingClientRect().height) })');
-  writeFileSync(join(out, stem + '-contact.png'), await shoot(box));
+  const sheetFile = join(out, '.' + stem + '-contact.' + process.pid + '.html');
+  try {
+    writeFileSync(sheetFile, sheet);
+    await b.page('Emulation.setEmulatedMedia', { media: 'screen' });
+    await b.page('Emulation.setDeviceMetricsOverride', { width: 3000, height: 1200, deviceScaleFactor: 1, mobile: false });
+    await b.goto(pathToFileURL(sheetFile).href);
+    const box = await b.evaluate('({ x: 0, y: 0, w: Math.ceil(document.body.getBoundingClientRect().width), h: Math.ceil(document.body.getBoundingClientRect().height) })');
+    writeOwned(join(out, stem + '-contact.png'), await shoot(box));
+  } finally {
+    rmSync(sheetFile, { force: true });
+  }
   report.contact = stem + '-contact.png';
   report.families = checks.stats.families;
+  report.browser = findChrome();
 } finally { await b.close(); }
 
-writeFileSync(join(out, stem + '-report.json'), JSON.stringify(report, null, 2));
+writeOwned(join(out, stem + '-report.json'), JSON.stringify(report, null, 2));
+writeFileSync(manifestPath, JSON.stringify({ generator: 'page-layout render.mjs', files: [...ownedOutputs].sort() }, null, 2) + '\n');
 const errors = report.issues.filter(i => i.sev === 'error'), warns = report.issues.filter(i => i.sev === 'warn');
 console.log('PDF   ' + join(out, report.pdf) + ' (' + report.pdfPages + ' pages; fonts ' + report.pdfFonts.join(', ') + ')');
 for (const p of report.pages) console.log('PNG   ' + join(out, p.png) + '  ' + p.widthIn + ' x ' + p.heightIn + ' in' + (p.gridPng ? '  (grid: ' + p.gridPng + ')' : ''));

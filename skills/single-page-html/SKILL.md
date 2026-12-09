@@ -77,3 +77,5 @@ their system's package) rather than switching tools silently.
   page in their notes, link it from that page.
 - For a printable copy of the same document, use the brain-pdf skill on the
   same Markdown.
+
+See [hardening.md](hardening.md).

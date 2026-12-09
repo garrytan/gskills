@@ -111,3 +111,8 @@ includes no tldraw code. tldraw is a separate product under its own licence;
 the free desktop app and tldraw.com open these files. The format was checked
 against tldraw's published schema, version 5.6; if a future tldraw version
 refuses a file, it will usually say which field is wrong.
+
+## Hardening notes
+
+- **Boundaries:** Use specifically when the user asks for a `.tldr` tldraw diagram file (clean-room JSON writer with zero external SDK code); use `excalidraw` for general editable architecture diagrams or flowcharts unless `.tldr` is requested.
+- **Script hardening (`scripts/tldraw.mjs`):** Computes multi-line label heights so text does not overflow shape bounds, validates strictly positive finite coordinates/dimensions and binding IDs, requires `--overwrite` before replacing existing `.tldr` files, refuses input-equals-output aliasing, and exits with code 2 on invalid CLI flags.

@@ -94,3 +94,5 @@ dwarfs the text.
 Hand over the one file with its size. If the content is worth keeping, the
 Markdown or brain page stays the source of truth and the HTML is a rendering.
 Publishing it on the web or sending it to anyone is the user's call.
+
+See [hardening.md](hardening.md).

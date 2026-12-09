@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -158,5 +158,56 @@ describe("make-doc: an opening block of labels", () => {
     expect(r.note).not.toContain("Owner");
     writeFileSync(join(dir, "b.md"), "---\ntitle: Real\n---\nBody\n");
     expect(makeDoc(join(dir, "b.md"), join(dir, "b.docx")).note).toBeUndefined();
+  });
+
+  test("refuses overwrite by default, confines local images to input folder, and caps tall images", () => {
+    const dir = mkdtempSync(join(tmpdir(), "md-guard-"));
+    const sub = join(dir, "doc");
+    mkdirSync(sub);
+    writeFileSync(join(dir, "outside.png"), Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de", "hex"));
+    const tallPng = Buffer.alloc(33);
+    Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(tallPng, 0);
+    tallPng.writeUInt32BE(200, 16);
+    tallPng.writeUInt32BE(2000, 20);
+    writeFileSync(join(sub, "tall.png"), tallPng);
+    writeFileSync(join(sub, "a.md"), "# Doc\n\n![esc](../outside.png)\n\n![tall](tall.png)\n");
+    const out = join(sub, "a.docx");
+    const r1 = makeDoc(join(sub, "a.md"), out);
+    expect(r1.ok).toBe(true);
+    expect(r1.images).toBe(1);
+    expect(r1.warnings.some((w) => w.includes("escapes"))).toBe(true);
+    expect(makeDoc(join(sub, "a.md"), out).ok).toBe(false);
+    expect(makeDoc(join(sub, "a.md"), out, { overwrite: true }).ok).toBe(true);
+  });
+
+  test("preserves trailing # in headings, mixed nested lists, blank-line restarts and query-stripped remote placeholders", () => {
+    const blocks = parseBlocks("# Learning C#\n\n1. First\n  - Sub-item\n2. Second\n\n1. Fresh list\n\n![logo](https://cdn.example.com/a.png?sig=secret123)\n");
+    expect(blocks[0]).toMatchObject({ type: "h", level: 1, text: "Learning C#" });
+    const lists = blocks.filter((b) => b.type === "list");
+    expect(lists.length).toBe(2);
+    expect(lists[0].items.map((i) => [i.ordered, i.level, i.text])).toEqual([
+      [true, 0, "First"],
+      [false, 1, "Sub-item"],
+      [true, 0, "Second"],
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), "md-l2-"));
+    const md = join(dir, "doc.md");
+    writeFileSync(md, "# Learning C#\n\n![logo](https://cdn.example.com/a.png?w=400&v=2)\n");
+    const r = makeDoc(md, join(dir, "doc.docx"));
+    expect(r.ok).toBe(true);
+    expect(r.warnings.join(" ")).not.toContain("w=400");
+  });
+
+  test("refuses login URLs and secret query parameters even inside fenced code blocks", () => {
+    const pw = ["p", "w"].join("");
+    expect(hasLoginUrl("```\ngit clone https://deploy:" + pw + "@git.example.com/repo\n```")).toBe(true);
+    expect(hasLoginUrl("See https://files.example.com/r.pdf?X-Amz-Signature=abc123&access_token=zzz")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?accessToken=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?clientSecret=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?sessionToken=abc")).toBe(true);
+    expect(hasLoginUrl("https://files.example.com/cb?access%5Ftoken=abc")).toBe(true);
+    expect(hasLoginUrl("```\ncurl https://files.example.com/r.pdf?access_token=zzz\n```")).toBe(true);
+    expect(hasLoginUrl("```\ngit clone ssh://git@example.com/org/repo.git\n```")).toBe(false);
+    expect(hasLoginUrl("https://example.com/page?sort=asc&page=2")).toBe(false);
   });
 });

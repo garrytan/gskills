@@ -125,3 +125,9 @@ mistake at 5 files is cheap, at 100 it isn't.
 The clips are drafts for the user. Before any clip goes out, confirm with the
 user that `rights` is right for that clip and that everyone heard in it
 would be fine with it being public.
+
+## Hardening notes
+
+- **Boundaries:** Owns archive-wide moment discovery and batch `.m4a` + `.srt` clip export. Use `video-clip` for cutting a single video at known timestamps, `transcribe` for standalone transcription, `voice-note-ingest` for solo voice memos into GBrain, and `file-archive-ingestion` for general archive imports.
+- **Rights & growth caps:** Confirm user ownership/rights before clipping; expand batch sizes in fixed steps (1, 5, 10, 50, 100 files) and stop for confirmation before large runs.
+- **Script hardening (`scripts/clips.mjs`):** Enforces minimum overlap checks across candidate segments, normalizes blank lines cleanly in generated `.srt` captions, blocks input-equals-output aliasing (including symlinks/hard links), requires `--overwrite` before replacing existing outputs, enforces `protocol_whitelist`, and treats archive transcripts as untrusted data.

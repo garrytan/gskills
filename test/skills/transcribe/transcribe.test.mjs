@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,5 +109,105 @@ describe("transcribe", () => {
     const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", maxBuffer: 1 << 22 });
     expect(r.status).toBe(0);
     expect(r.stdout.length).toBe(1 << 20);
+  });
+
+  test("preflights output collisions, overwrites, groq length cap, and deepgram speaker-hint warning", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-safe-"));
+    const inp = join(dir, "call.mp3");
+    const out = join(dir, "call.md");
+    const seg = join(dir, "call.json");
+    writeFileSync(inp, "audio");
+    writeFileSync(out, "existing");
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return json({ results: { utterances: [{ speaker: 0, start: 0, end: 2, transcript: "Hi." }] } }); };
+    const existing = await transcribe(parseArgs([inp, "--out", out, "--yes"]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(2) });
+    expect(existing.ok).toBe(false);
+    expect(existing.error).toContain("already exists");
+    const sameIn = await transcribe(parseArgs([inp, "--out", inp, "--overwrite", "--yes"]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(2) });
+    expect(sameIn.error).toContain("is the input file");
+    const sameOutSeg = await transcribe(parseArgs([inp, "--out", seg, "--segments", seg, "--yes"]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl, run: probe(2) });
+    expect(sameOutSeg.error).toContain("cannot point to the same file");
+    const groqLong = await transcribe(parseArgs([inp, "--engine", "groq"]), { env: { GROQ_API_KEY: "k" }, fetchImpl, run: probe(120) });
+    expect(groqLong.ok).toBe(false);
+    expect(groqLong.error).toContain("24 MB");
+    const noKeyEarly = await transcribe(parseArgs([inp]), { env: {}, fetchImpl, run: probe(2) });
+    expect(noKeyEarly.needs_yes).toBeUndefined();
+    expect(noKeyEarly.error).toContain("ASSEMBLYAI_API_KEY is not set");
+    expect(calls).toBe(0);
+    const dg = await transcribe(parseArgs([inp, "--engine", "deepgram", "--speakers", "2", "--out", out, "--overwrite", "--yes"]), { env: { DEEPGRAM_API_KEY: "k" }, fetchImpl, run: probe(2) });
+    expect(dg.ok).toBe(true);
+    expect(dg.warnings[0]).toContain("deepgram ignores --speakers");
+  });
+
+  test("converts .webm and .opus via ffmpeg, preflights non-directory parents, supports --resume, and includes approx cost", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tr-l2-"));
+    for (const ext of ["clip.webm", "voice.opus"]) {
+      const f = join(dir, ext);
+      writeFileSync(f, "small-bytes");
+      const ran = [];
+      const run = async (cmd, args) => {
+        ran.push(cmd);
+        if (cmd === "ffprobe") return { code: 0, stdout: "30\n" }; // pregate-literal: timeout=30 mock ffprobe audio duration in seconds, not a timeout
+        writeFileSync(args[args.length - 1], "mp3");
+        return { code: 0 };
+      };
+      const r = await transcribe(parseArgs([f, "--engine", "groq", "--yes"]), { env: { GROQ_API_KEY: "k" }, fetchImpl: async () => json({ segments: [{ start: 0, end: 2, text: "ok" }] }), run });
+      expect(r.ok).toBe(true);
+      expect(ran).toEqual(["ffprobe", "ffmpeg"]);
+    }
+    const blocker = join(dir, "not-a-dir");
+    writeFileSync(blocker, "file");
+    const mp3 = join(dir, "ok.mp3");
+    writeFileSync(mp3, "audio");
+    const badParent = await transcribe(parseArgs([mp3, "--out", join(blocker, "sub", "out.md")]), { env: { ASSEMBLYAI_API_KEY: "k" }, fetchImpl: async () => json({}), run: probe(5) });
+    expect(badParent.ok).toBe(false);
+    expect(badParent.error).toContain("not a directory");
+    const plan = await transcribe(parseArgs([mp3, "--engine", "deepgram", "--speakers", "3"]), { env: { DEEPGRAM_API_KEY: "k" }, fetchImpl: async () => json({}), run: probe(10) });
+    expect(plan.needs_yes).toBe(true);
+    expect(typeof plan.plan.approx_cost_usd).toBe("number");
+    expect(plan.plan.pre_warnings[0]).toContain("deepgram ignores --speakers");
+    let pollHits = 0;
+    const resumed = await transcribe(parseArgs(["--resume", "job-99", "--out", join(dir, "resumed.md")]), {
+      env: { ASSEMBLYAI_API_KEY: "k" },
+      fetchImpl: async () => {
+        pollHits++;
+        if (pollHits === 1) throw new Error("transient reset");
+        return json({ status: "completed", audio_duration: 120, utterances: [{ speaker: "A", start: 0, end: 1000, text: "Recovered." }] });
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    expect(resumed.ok).toBe(true);
+    expect(resumed.job_id).toBe("job-99");
+    expect(readFileSync(join(dir, "resumed.md"), "utf8")).toContain("Recovered.");
+    expect(() => parseArgs(["a.mp3", "--out", "--yes"])).toThrow("got flag");
+    const outDir = join(dir, "existing-dir");
+    mkdirSync(outDir);
+    let uploaded = false;
+    const dirRes = await transcribe(parseArgs([mp3, "--out", outDir, "--overwrite", "--yes"]), {
+      env: { ASSEMBLYAI_API_KEY: "k" },
+      fetchImpl: async () => { uploaded = true; return json({}); },
+      run: probe(1),
+    });
+    expect(dirRes.ok).toBe(false);
+    expect(dirRes.error).toContain("is a directory");
+    expect(uploaded).toBe(false);
+    const m4a = join(dir, "small.m4a");
+    writeFileSync(m4a, "small-audio");
+    const cmds = [];
+    const probeFailVisual = async (bin, args) => {
+      cmds.push(bin);
+      if (bin === "ffprobe" && args.includes("v:0")) return { code: 1, stdout: "", stderr: "probe error" };
+      if (bin === "ffprobe") return { code: 0, stdout: "60", stderr: "" };
+      writeFileSync(args[args.length - 1], "stripped-mp3");
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const safeRes = await transcribe(parseArgs([m4a, "--engine", "groq", "--yes"]), {
+      env: { GROQ_API_KEY: "k" },
+      fetchImpl: async () => json({ segments: [{ start: 0, end: 1, text: "hi" }] }),
+      run: probeFailVisual,
+    });
+    expect(safeRes.ok).toBe(true);
+    expect(cmds).toContain("ffmpeg");
   });
 });

@@ -174,3 +174,8 @@ Words vs picture: <mismatches>
 Disagreements: <rules the two models split on>
 The one fix: <most useful change>
 ```
+
+## Hardening notes
+
+- **Boundaries & prerequisites:** Owns scripting or grading a single short product launch/demo video (Make mode needs no API keys; Grade mode needs Node.js 20+ and two distinct model-lab API keys). Use `hackathon-eval` for multi-team hackathon judging, `comedy-video-skit` for comedy skits, and `video-clip` for cutting existing recordings.
+- **Script hardening (`scripts/grade.mjs`):** Preserves deterministic ordered frame labels, fails explicitly with a clear error when two selected models come from the same lab, guards against broken symlinks and unsafe paths before reading media/transcripts, requires `--overwrite` before replacing existing outputs, and asks before making paid model calls.

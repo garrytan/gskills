@@ -136,3 +136,8 @@ it, unless this skill says otherwise.
 Use the strongest long-context model you have for the reading. Weaker models
 paraphrase quotes and present them as exact, which the quote check will catch
 but costs a rerun.
+
+## Hardening notes
+
+- **Boundaries & consent:** Enriches saved podcast/video/talk transcripts into durable GBrain pages with verbatim timestamped quotes. Use `article-enrichment` / `blog-ingest` for written articles, `voice-note-ingest` for personal voice memos, and answer directly for quick chat-only quote pulls without saving. Ask before overwriting existing brain pages or running paid external lookups.
+- **Script hardening (`scripts/check-page.mjs`):** Handles multi-cue transcript timestamps accurately, rejects empty or unattributed quotes, validates `--` speaker attribution syntax cleanly, refuses unsafe/non-local paths, and exits non-zero on validation failures.
