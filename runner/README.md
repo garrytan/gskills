@@ -42,6 +42,9 @@ Try the co-located eval scaffold and keyless planted-bug check on a real skill s
 ./runner/bin/gskills-eval cache purge                # clear cached public control-arm receipts
 ```
 
+`check-keys` also accepts `--policy <path>` (default `runner/policy.json`), `--judge-model <id>`, and `--no-judge` for
+judge-free runs; it fails closed with `E_JUDGE_POLICY` when no active cross-family judge can score the selected subjects.
+
 ### Live behavioral runs (Layers 2–3)
 
 You need Docker, Bun 1.4.4, `ANTHROPIC_API_KEY` for Claude models, `OPENROUTER_API_KEY` for Gemini 4 Carbon, Gemini 4 Neon,
@@ -77,7 +80,7 @@ every role, even under `--smoke`):
 | **Tier 1 low-cost primary** | `particle-ai/particle-1` | `$0.07 / $0.50 / $0.03` | OpenRouter low-cost primary |
 | **Tier 2 heavyweights (`<= 38` escalated)** | `claude-fable-5-2` | `$8.00 / $40.00 / $0.20` | Full subject role (no `smoke_only`), escalated on safety/flagship/usage×uncertainty |
 | **Tier 2 heavyweights (`<= 38` escalated)** | `gpt-6.2-astra` | `$8.00 / $40.00 / $0.40` | Direct OpenAI API |
-| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.2-astra` | See above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra judges Anthropic/Google/Particle |
+| **Production judges (non-Google)** | `claude-opus-5-5`, `gpt-6.2-astra` (mixed-family fallback: `x-ai/grok-4.7`) | See above | Strictly cross-family: Opus 5.5 judges Google/OpenAI/Particle; Astra judges Anthropic/Google/Particle; single calls mixing both Anthropic and OpenAI subjects (`--tier 2` / `--tier all`) explicitly fall back to `x-ai/grok-4.7` (or split calls by provider family) |
 | **Calibration judges (4-family panel)** | `x-ai/grok-4.7`, `meta/muse-spark-1.3`, `deepseek/deepseek-v4-pro` | `$2.00/$6.00`, `$1.25/$4.25`, `$1.30/$2.60` | `x-ai/grok-4.7` and `meta/muse-spark-1.3` preferred ahead of `deepseek/deepseek-v4-pro`; zero self-family votes |
 | **User simulator** | `gpt-6-luna` | `$0.10 / $0.50 / $0.01` | Scripted/interactive user turns |
 
@@ -254,7 +257,7 @@ reservation. Plan budgets for both.
 | `E_ARM_MISMATCH` | A built arm that should hold `--skill` did not install it (for example missing optional set), or an absent arm still contains it. |
 | `E_OUTPUT_CAP` | A session hit its `--max-output-tokens` or `--session-output-cap` budget (`cap_stop`, never early-stopped as a scored fail). |
 | `E_STAGE_OPEN` | Another stage already holds an open reservation on the same ledger item. |
-| `E_CONTROL_CACHE_UNSAFE` | `cache purge` refused a cache path that is not a directory or holds entries that are not control-cache receipts. |
+| `E_CONTROL_CACHE_UNSAFE` | Control-cache write or `cache purge` refused a cache path that is not a directory, lacks a valid `.gskills-control-cache.json` root format marker (and is not an empty dir or verified legacy cache), or holds non-receipt entries. |
 | `E_CUSTODY_PATH` / `E_CUSTODY_LEDGER` / `E_CUSTODY_TASK_ID` / `E_CUSTODY_MIRROR` / `E_CUSTODY_DOCKER` / `E_CUSTODY_CLEANUP` | Custody boundary, ledger, task-id, mirror, daemon lock, or Docker cleanup violations. |
 | `E_SENDS_OVER` / `E_OVER_BUDGET` / `E_EGRESS_OPEN` | Custody send-cap, spend-cap, or network egress stops. |
 | `E_OUT_USED` / `E_NOT_RESUMABLE` / `E_RUN_CHANGED` / `E_BUSY` / `E_STALE_TAKEOVER` | Out-folder, resume integrity, or state-lock stops. |
