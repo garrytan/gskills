@@ -2053,13 +2053,35 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
       try {
         const mod = await import(pathToFileURL(inRepoMineLint).href);
         if (typeof mod.lintSkillFolder === 'function') {
-          const r = mod.lintSkillFolder(dir, { trustedBases: options.trustedBases ?? [] });
+          let resolvedState = options.state ?? null;
+          let installedSkillsDir = options.installedSkillsDir ?? resolvedState?.skills_dir ?? null;
+          if (!resolvedState || !installedSkillsDir) {
+            try {
+              const utilPath = path.join(libs.baseLibDir, 'install', 'util.mjs');
+              const uSt = fs.lstatSync(utilPath, { throwIfNoEntry: false });
+              if (uSt && !uSt.isSymbolicLink() && uSt.isFile()) {
+                const uMod = await import(pathToFileURL(utilPath).href);
+                if (typeof uMod.gskillsPaths === 'function' && typeof uMod.readJson === 'function') {
+                  const p = uMod.gskillsPaths(options.env ?? process.env);
+                  if (!resolvedState) resolvedState = uMod.readJson(p.state, null);
+                  if (!installedSkillsDir) {
+                    const candidate = resolvedState?.skills_dir ?? p.skills;
+                    if (candidate && fs.existsSync(candidate)) installedSkillsDir = candidate;
+                  }
+                }
+              }
+            } catch {}
+          }
+          const r = mod.lintSkillFolder(dir, {
+            trustedBases: options.trustedBases ?? [],
+            ...(resolvedState ? { state: resolvedState } : {}),
+          });
           let findings = Array.isArray(r.findings) ? [...r.findings] : [];
           let replacedComposeErrors = false;
           // When scaffolding into a temp stage root (.aw-stage-*), re-check composes/dangling
-          // against the real destination siblingSkillsDir using canonical lib/compose-check.mjs.
+          // against the real destination siblingSkillsDir and installed state.skills_dir.
           if (
-            options.siblingSkillsDir &&
+            (options.siblingSkillsDir || installedSkillsDir) &&
             findings.some((f) => f.check === 'compose-check' && f.rule === 'composes/dangling')
           ) {
             const ccPath = path.join(libs.baseLibDir, 'compose-check.mjs');
@@ -2070,9 +2092,7 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
               const cc = await import(pathToFileURL(ccPath).href);
               const skillName = path.basename(dir);
               const skillMdText = walk.bytes.get('SKILL.md')?.toString('utf8') ?? '';
-              const extDirs = [options.siblingSkillsDir];
-              if (options.state?.skills_dir) extDirs.push(options.state.skills_dir);
-              if (options.installedSkillsDir) extDirs.push(options.installedSkillsDir);
+              const extDirs = [options.siblingSkillsDir, installedSkillsDir].filter(Boolean);
               const ext = cc.loadSkillsFromDirs(extDirs.filter(Boolean)).filter((s) => s.slug !== skillName);
               const compRes = cc.validateComposeGraph(
                 [{ slug: skillName, path: 'SKILL.md', text: skillMdText }],
@@ -2996,6 +3016,9 @@ export async function scaffoldSkill(specPath, options = {}) {
       allowPendingScripts: true,
       previousFiles: previous?.bytes,
       siblingSkillsDir: outParent,
+      ...(options.installedSkillsDir ? { installedSkillsDir: options.installedSkillsDir } : {}),
+      ...(options.state ? { state: options.state } : {}),
+      ...(options.env ? { env: options.env } : {}),
       trustedBases: [outParent, ...(options.trustedBases ?? [])],
     });
     if (!preCheck.ok) {

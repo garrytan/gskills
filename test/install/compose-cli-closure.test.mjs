@@ -1072,5 +1072,32 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     );
     expect(ocDefRes.ok).toBe(false);
     expect(ocDefRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth')).toBe(true);
+
+    // Mixed claude-code + openclaw host WITHOUT explicit skills.resolver config does NOT false-fail valid depth-2 chains
+    const mixedDefRes = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { 'claude-code': { mode: 'plugin' }, openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(mixedDefRes.ok, JSON.stringify(mixedDefRes.warnings)).toBe(true);
+
+    // resolveSetClosure unions kept on-disk composes AND new release composes so neither copy drops a required child
+    const unionDir = testDir('union-kept-release');
+    const relParent = path.join(unionDir, 'rel-parent');
+    const keptParent = path.join(unionDir, 'kept-parent');
+    const childKept = path.join(unionDir, 'child-kept');
+    const childRel = path.join(unionDir, 'child-rel');
+    for (const d of [relParent, keptParent, childKept, childRel]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(relParent, 'SKILL.md'), '---\nname: u-parent\ndescription: Release parent.\ncomposes:\n  - child-rel\n---\nBody.\n');
+    fs.writeFileSync(path.join(keptParent, 'SKILL.md'), '---\nname: u-parent\ndescription: Kept parent.\ncomposes:\n  - child-kept\n---\nBody.\n');
+    fs.writeFileSync(path.join(childKept, 'SKILL.md'), '---\nname: child-kept\ndescription: Kept child.\n---\nBody.\n');
+    fs.writeFileSync(path.join(childRel, 'SKILL.md'), '---\nname: child-rel\ndescription: Release child.\n---\nBody.\n');
+    const uCatalog = [
+      { name: 'u-parent', dir: relParent },
+      { name: 'child-kept', dir: childKept },
+      { name: 'child-rel', dir: childRel },
+    ];
+    const uClosure = resolveSetClosure(uCatalog, [uCatalog[0]], { kept: [{ name: 'u-parent', dir: keptParent }] });
+    expect(uClosure.skills.map((s) => s.name).sort()).toEqual(['child-kept', 'child-rel', 'u-parent']);
   });
 });

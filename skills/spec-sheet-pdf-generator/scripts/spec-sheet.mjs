@@ -551,7 +551,7 @@ export function lintSpec(spec) {
         err('SS_FEATURE_INVALID', fp, 'Feature entry must be a plain object.', 'Provide { id, kind, x, y, ... } for every feature.');
         continue;
       }
-      const kind = typeof feat.kind === 'string' ? feat.kind.trim().toLowerCase() : '';
+      const kind = typeof feat.kind === 'string' ? feat.kind : '';
       if (!VALID_FEATURE_KINDS.has(kind)) {
         err('SS_FEATURE_INVALID', fp + '.kind', 'Feature "' + String(feat.id || i) + '" specifies unsupported kind "' + String(feat.kind) + '".', 'Use kind "bore", "slot", or "boss".');
       }

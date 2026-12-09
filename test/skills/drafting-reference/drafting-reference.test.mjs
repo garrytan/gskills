@@ -553,13 +553,16 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
       placement: 'feature:F1',
     });
 
-    // 7. Feature validation catches invalid kind and out-of-bounds geometry, and renders boss cleanly
+    // 7. Feature validation catches invalid/mixed-case kind and out-of-bounds geometry, and renders boss cleanly
     const badFeat = sampleSpec();
     badFeat.features.push({ id: 'F9', kind: 'chamfer', x: 10, y: 10, diameter: 4 });
     badFeat.features.push({ id: 'F10', kind: 'bore', x: 500, y: 10, diameter: 6 });
     const badFeatLint = lintSpec(badFeat);
     expect(badFeatLint.errors.some((e) => e.code === 'SS_FEATURE_INVALID')).toBe(true);
     expect(badFeatLint.errors.some((e) => e.code === 'SS_FEATURE_BOUNDS')).toBe(true);
+    const mixedCaseFeat = sampleSpec();
+    mixedCaseFeat.features[0].kind = 'Bore';
+    expect(lintSpec(mixedCaseFeat).errors.some((e) => e.code === 'SS_FEATURE_INVALID')).toBe(true);
 
     const bossSpec = sampleSpec();
     bossSpec.features.push({ id: 'F4', kind: 'boss', label: 'CENTER BOSS', x: 85, y: 30, diameter: 14 });

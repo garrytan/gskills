@@ -2228,7 +2228,16 @@ describe('automate-workflow CLI & validator', () => {
       fs.writeFileSync(transSpecPath, JSON.stringify(transSpec, null, 2));
       const transScaf = await scaffoldSkill(transSpecPath, { out: brokenRoot });
       expect(transScaf.ok).toBe(false);
-      expect(transScaf.errors.some((e) => e.code === 'AW_MINE_LINT_FAILED' || e.rule === 'composes/dangling' || /nonexistent-leaf/i.test(e.message || ''))).toBe(true);
+      expect(transScaf.errors.some((e) => /nonexistent-leaf/i.test(e.message || '') && /mid-dep/i.test(e.message || ''))).toBe(true);
+
+      // Pass-2 regression: scaffold-skill resolves composed targets from installed state.skills_dir even when --out is a separate directory
+      const fakeHome = path.join(tmp, 'fake-home');
+      const fakeInstalledSkills = path.join(fakeHome, '.gskills', 'skills');
+      fs.cpSync(path.join(REPO, 'skills', 'open-drafting-standard'), path.join(fakeInstalledSkills, 'open-drafting-standard'), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, '.gskills', 'state.json'), JSON.stringify({ skills_dir: fakeInstalledSkills }, null, 2));
+      const sepOut = path.join(tmp, 'separate-out');
+      const sepScaf = await scaffoldSkill(specPath, { out: sepOut, env: { ...process.env, HOME: fakeHome, GSKILLS_HOME: path.join(fakeHome, '.gskills') } });
+      expect(sepScaf.ok, JSON.stringify(sepScaf.errors)).toBe(true);
 
       // Pass-2 regression: validateSkill detects composes: mode/sections/target drift against automation-spec.json
       const driftDir = path.join(tmp, 'drift-out', 'composed-spec-runner');
