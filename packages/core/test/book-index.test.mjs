@@ -22,10 +22,13 @@ function mkTmp(t, label) {
   return dir;
 }
 
-function writeSkill(dir, name, { description, triggers = [] }) {
+function writeSkill(dir, name, { description, triggers = [], composes = [] }) {
   const folder = join(dir, name);
   mkdirSync(folder, { recursive: true });
   const trigYaml = triggers.length ? 'triggers:\n' + triggers.map(tr => '  - ' + JSON.stringify(tr)).join('\n') + '\n' : '';
+  const compYaml = composes.length
+    ? 'composes:\n' + composes.map(c => '  - skill: ' + c.skill + '\n    mode: ' + (c.required ? 'required' : 'optional')).join('\n') + '\n'
+    : '';
   writeFileSync(
     join(folder, 'SKILL.md'),
     [
@@ -34,6 +37,7 @@ function writeSkill(dir, name, { description, triggers = [] }) {
       'version: 1.0.0',
       'description: ' + JSON.stringify(description),
       trigYaml.trimEnd(),
+      compYaml.trimEnd(),
       'mutating: false',
       'proactive: on-request',
       '---',
@@ -323,4 +327,228 @@ test('built lib/core/hook-lane.js imports cleanly on standalone Node with zero n
     { cwd: scratch, encoding: 'utf8', timeout: 5000 },
   );
   assert.equal(out.trim(), 'function function function');
+});
+
+test('book-selected skills expand required composed dependencies and emit incomplete warnings when missing', async (t) => {
+  // Case A: Installed required dependency expands alongside distilled book skill on Codex
+  const root = mkTmp(t, 'compose-ok');
+  const home = join(root, 'state');
+  const skillsDir = join(root, 'skills');
+  const booksRoot = join(root, 'books');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(skillsDir, { recursive: true });
+  mkdirSync(booksRoot, { recursive: true });
+
+  writeSkill(skillsDir, 'book-to-skills', {
+    description: 'Turn books into verified atoms and personal skills.',
+    triggers: ['turn this book into skills'],
+  });
+  writeSkill(skillsDir, 'ipc-2221-table', {
+    description: 'Standard electrical spacing table for board conductors.',
+    triggers: ['ipc 2221 table'],
+  });
+  writeSkill(skillsDir, 'hv-creepage-skill', {
+    description: 'Apply board spacing laws.',
+    triggers: ['hv spacing audit'],
+    composes: [{ skill: 'ipc-2221-table', required: true }],
+  });
+  writeSkill(skillsDir, 'hv-broken-skill', {
+    description: 'Apply specialized corona rules.',
+    triggers: ['corona audit'],
+    composes: [{ skill: 'missing-corona-dep', required: true }],
+  });
+
+  const host = testRuntime(home);
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['codex'] } },
+  }));
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ level: 2 }));
+  await buildSkillIndex({ catalog: userCatalogName('codex'), harness: 'codex', kind: 'dir', dirs: [skillsDir] }, { runtime: host });
+
+  writeBookIndex(home, booksRoot, [
+    {
+      shelf_slug: 'inbox/hv-book',
+      title: 'High Voltage Board Design Manual',
+      visibility: 'public',
+      atoms_verified: 9,
+      outcome: 'complete',
+      skill_slug: 'hv-creepage-skill',
+      concepts: ['dielectric-flashover', 'creepage-clearance'],
+    },
+    {
+      shelf_slug: 'inbox/corona-book',
+      title: 'Corona Inception Reference',
+      visibility: 'public',
+      atoms_verified: 7,
+      outcome: 'complete',
+      skill_slug: 'hv-broken-skill',
+      concepts: ['paschen-breakdown', 'corona-inception'],
+    },
+  ]);
+
+  let outOk = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { prompt: 'Compute dielectric flashover and creepage clearance at 800V.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { outOk = line; },
+    exit: () => {},
+  });
+  const blockOk = decodeLaneOutput('codex', outOk);
+  assert.ok(blockOk.includes('- id: "hv-creepage-skill"'), 'expected parent skill, got: ' + blockOk);
+  assert.ok(blockOk.includes('- id: "ipc-2221-table"') && blockOk.includes('required_by: "hv-creepage-skill"'), 'expected required composed child row, got: ' + blockOk);
+  assert.ok(blockOk.includes('Load required composed skills alongside their parent before acting.'), 'expected required compose load notice, got: ' + blockOk);
+
+  // Case B: Missing required dependency surfaces incomplete_required warning instead of bare runnable row
+  let outBroken = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { prompt: 'Analyze paschen breakdown and corona inception voltages.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { outBroken = line; },
+    exit: () => {},
+  });
+  const blockBroken = decodeLaneOutput('codex', outBroken);
+  assert.ok(blockBroken.includes('- id: "hv-broken-skill"'), 'expected parent skill, got: ' + blockBroken);
+  assert.ok(blockBroken.includes('incomplete_required: "missing-corona-dep"') && blockBroken.includes('reason: "compose_missing"'), 'expected incomplete_required warning, got: ' + blockBroken);
+  assert.ok(blockBroken.includes('Do not execute normative steps of an incomplete skill'), 'expected incomplete load notice, got: ' + blockBroken);
+});
+
+test('book surfacing respects remaining session token budget across standalone and splice branches', async (t) => {
+  const root = mkTmp(t, 'budget');
+  const home = join(root, 'state');
+  const skillsDir = join(root, 'skills');
+  const booksRoot = join(root, 'books');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(skillsDir, { recursive: true });
+  mkdirSync(booksRoot, { recursive: true });
+
+  writeSkill(skillsDir, 'book-to-skills', {
+    description: 'Turn books into verified atoms and personal skills.',
+    triggers: ['turn this book into skills'],
+  });
+  writeSkill(skillsDir, 'pcb-layout-helper', {
+    description: 'Check PCB routing rules and board fabrication tolerances.',
+    triggers: ['check pcb routing'],
+  });
+  writeSkill(skillsDir, 'thermal-book-skill', {
+    description: 'Apply thermal derating equations for semiconductors.',
+    triggers: ['thermal equations'],
+  });
+
+  const host = testRuntime(home);
+  // Budget 120: fits 1 block (~75-95 tokens), leaves <45 tokens remaining (budget_exhausted still false!)
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['codex'], session_token_budget: 120 } },
+  }));
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ level: 2 }));
+  await buildSkillIndex({ catalog: userCatalogName('codex'), harness: 'codex', kind: 'dir', dirs: [skillsDir] }, { runtime: host });
+
+  writeBookIndex(home, booksRoot, [
+    {
+      shelf_slug: 'inbox/thermal',
+      title: 'Semiconductor Thermal Management Handbook',
+      visibility: 'public',
+      atoms_verified: 8,
+      outcome: 'complete',
+      skill_slug: 'thermal-book-skill',
+      concepts: ['junction-temperature', 'heatsink-impedance'],
+    },
+    {
+      shelf_slug: 'inbox/cryo',
+      title: 'Cryogenic Valve Spec',
+      visibility: 'public',
+      atoms_verified: 7,
+      outcome: 'partial_verified',
+      skill_slug: null,
+      concepts: ['joule-thomson-expansion'],
+    },
+  ]);
+
+  const sessionId = 'sess-budget-cap';
+  // Turn 1: book match consumes ~80-95 tokens of the 120-token budget
+  let out1 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId, prompt: 'Compute junction temperature and heatsink impedance for a MOSFET.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { out1 = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', out1).includes('- id: "thermal-book-skill"'));
+
+  // Turn 2: different book concept (not deduped) must NOT overflow the small remaining allowance
+  let out2 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId, prompt: 'Explain joule thomson expansion cooling constraints.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { out2 = line; },
+    exit: () => {},
+  });
+  assert.equal(decodeLaneOutput('codex', out2), '', 'book surfacing must not exceed remaining session_token_budget');
+
+  // Branch B (splice): fresh session with tight budget 105 that fits pcb-layout-helper (~80 tok) but NOT pcb-layout-helper + spliced book row (~130 tok)
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['codex'], session_token_budget: 105 } },
+  }));
+  let outSplice = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: 'sess-splice-cap', prompt: 'Check pcb routing rules and joule thomson expansion.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { outSplice = line; },
+    exit: () => {},
+  });
+  const spliceBlock = decodeLaneOutput('codex', outSplice);
+  assert.ok(spliceBlock.includes('- id: "pcb-layout-helper"'), 'existing skill match should stay delivered');
+  assert.ok(!spliceBlock.includes('- id: "book-to-skills"'), 'splicing book row must not overflow session_token_budget');
+});
+
+test('book-only matches enforce cross-turn session deduplication and single 10-turn resuggestion', async (t) => {
+  const { home, host, booksRoot } = await setupHarnessEnv(t, 'codex', { withDistilledSkill: false });
+  writeBookIndex(home, booksRoot, [
+    {
+      shelf_slug: 'inbox/thermal',
+      title: 'Thermal Management Engineering Handbook',
+      visibility: 'public',
+      atoms_verified: 8,
+      outcome: 'partial_verified',
+      skill_slug: null,
+      concepts: ['thermal-derating', 'junction-temperature'],
+    },
+  ]);
+
+  const sessionId = 'sess-dedupe-book';
+  const sendTurn = async (prompt) => {
+    let raw = '';
+    await runSkillResolverLane('user-prompt', 'codex', {
+      runtime: host,
+      event: { sessionId, prompt },
+      env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+      write: async (line) => { raw = line; },
+      exit: () => {},
+    });
+    return decodeLaneOutput('codex', raw);
+  };
+
+  // Turn 1: surfaces book-to-skills
+  const t1 = await sendTurn('Calculate thermal derating and junction temperature limits.');
+  assert.ok(t1.includes('- id: "book-to-skills"'), 'turn 1 should surface book-to-skills');
+
+  // Turns 2-10: repeated matching prompts MUST be deduped (empty block)
+  for (let turn = 2; turn <= 10; turn++) {
+    const tk = await sendTurn('Re-check thermal derating and junction temperature margins on step ' + turn + '.');
+    assert.equal(tk, '', 'turn ' + turn + ' must be deduped');
+  }
+
+  // Turn 11 (turnNo - lastTurn === 10, !again): allowed ONCE as resuggestion
+  const t11 = await sendTurn('Revisit thermal derating and junction temperature limits.');
+  assert.ok(t11.includes('- id: "book-to-skills"'), 'turn 11 should allow one resuggestion after 10 turns');
+
+  // Turn 12+: again[id] === 1 blocks further resuggestions
+  for (let turn = 12; turn <= 22; turn++) {
+    const tk = await sendTurn('Again thermal derating and junction temperature on step ' + turn + '.');
+    assert.equal(tk, '', 'turn ' + turn + ' must stay deduped after one resuggestion');
+  }
 });

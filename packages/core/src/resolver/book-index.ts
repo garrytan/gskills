@@ -16,20 +16,38 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import type { HostRuntimeData } from '../host.js';
 import {
   BLOCK_TOKEN_CAP,
   estimateTokens,
   loadLine,
   renderBlock,
+  renderBlockGroups,
   suggestionLine,
   type BlockLine,
   type Harness,
 } from './block.js';
+import { readReceipt } from './catalog-files.js';
+import {
+  composeFixFor,
+  expandComposedSkills,
+  type ComposeCatalogView,
+  type ComposeDiagnostic,
+  type ComposeTurnReport,
+} from './compose.js';
+import {
+  COMPOSE_MAX_CHILDREN_DEFAULT,
+  COMPOSE_MAX_DEPTH_DEFAULT,
+  COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT,
+  DEFAULT_SESSION_TOKEN_BUDGET,
+  readResolverSettings,
+  type ComposeSettings,
+} from './config.js';
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import type { Suggestion, TurnOutput } from './resolve.js';
-import type { TurnDelta } from './session.js';
+import { RESUGGEST_AFTER_TURNS, type Suggestion, type TurnOutput } from './resolve.js';
+import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
 const BOOK_INDEX_FILE_CAP_BYTES = 2 * 1024 * 1024;
@@ -104,6 +122,9 @@ export interface CatalogSkillInfo {
   readonly namesOnly: boolean;
   readonly aud?: 1;
   readonly dep?: 1;
+  readonly hasComposes?: boolean;
+  readonly catalogIndex?: number;
+  readonly docIndex?: number;
 }
 
 export interface BookSurfacingMatch {
@@ -582,18 +603,36 @@ export function matchBookIndex(
   return best;
 }
 
+const DEFAULT_COMPOSE_SETTINGS: ComposeSettings = {
+  maxDepth: COMPOSE_MAX_DEPTH_DEFAULT,
+  maxChildren: COMPOSE_MAX_CHILDREN_DEFAULT,
+  skillTokenBudget: COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT,
+  disabled: false,
+  explicitlyDisabled: false,
+  invalid: null,
+};
+
+interface OpenedBookCatalogs {
+  readonly views: ComposeCatalogView[];
+  readonly readers: IndexReader[];
+  readonly found: Map<string, CatalogSkillInfo>;
+}
+
 /**
- * Look up only the candidate skill ids referenced by the book index across the
- * turn's built catalogs via O(log N) binary metadata lookup (<0.2 ms).
+ * Open the turn's built catalogs once (closing all handles in caller's finally)
+ * to look up candidate book-target skills via O(log N) binary metadata lookup
+ * and retain ComposeCatalogView handles for required/optional composition expansion.
  */
-function lookupCatalogSkills(
+function openCatalogsAndLookupSkills(
   stateRoot: string,
   catalogs: readonly string[],
   candidateBareSlugs: ReadonlySet<string>,
   audience: 'owner' | 'others',
-): Map<string, CatalogSkillInfo> {
+): OpenedBookCatalogs {
   const found = new Map<string, CatalogSkillInfo>();
-  if (candidateBareSlugs.size === 0 || catalogs.length === 0) return found;
+  const views: ComposeCatalogView[] = [];
+  const readers: IndexReader[] = [];
+  if (candidateBareSlugs.size === 0 || catalogs.length === 0) return { views, readers, found };
 
   const idsToProbe = new Set<string>();
   for (const slug of candidateBareSlugs) {
@@ -607,7 +646,15 @@ function lookupCatalogSkills(
     let reader: IndexReader | null = null;
     try {
       reader = IndexReader.openMeta(idxPath);
-      const namesOnly = catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-');
+      readers.push(reader);
+      const receipt = readReceipt(stateRoot, catalog);
+      const viewIndex = receipt ? views.length : -1;
+      if (receipt) {
+        views.push({ name: catalog, receipt, ix: reader });
+      }
+      const namesOnly =
+        receipt?.catalog.hints === 'names_only' ||
+        (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
       for (const probeId of idsToProbe) {
         if (found.has(probeId)) continue;
         const doc = reader.docOfId(probeId);
@@ -623,39 +670,82 @@ function lookupCatalogSkills(
           catalog,
           namesOnly,
           ...(m.aud ? { aud: m.aud } : {}),
+          ...(m.cmp?.length ? { hasComposes: true } : {}),
+          ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
         });
       }
     } catch {
-      // ignore unreadable or incompatible catalog
-    } finally {
-      try { reader?.close(); } catch { /* ignore */ }
+      if (reader) {
+        try { reader.close(); } catch { /* ignore */ }
+      }
     }
   }
-  return found;
+  return { views, readers, found };
+}
+
+function mergeComposeReports(base: ComposeTurnReport | undefined, extra: ComposeTurnReport): ComposeTurnReport {
+  if (!base) return extra;
+  return {
+    ...(base.disabled ? { disabled: base.disabled } : {}),
+    ...(base.config_invalid ? { config_invalid: base.config_invalid } : {}),
+    groups: [...base.groups, ...extra.groups],
+    diagnostics: [...base.diagnostics, ...extra.diagnostics],
+    block_tokens: base.block_tokens + extra.block_tokens,
+    evicted_primaries: [...base.evicted_primaries, ...extra.evicted_primaries],
+    ...(base.body_tokens_estimated !== undefined || extra.body_tokens_estimated !== undefined
+      ? { body_tokens_estimated: (base.body_tokens_estimated ?? 0) + (extra.body_tokens_estimated ?? 0) }
+      : {}),
+    ...(base.error ? { error: base.error } : extra.error ? { error: extra.error } : {}),
+  };
 }
 
 /**
  * Augment a hook-worker turn result with a deterministic book-index `BlockLine`
- * when an eligible public book matches the prompt. Never alters BM25F scoring,
- * never bypasses session token budgets, and never emits raw file paths.
+ * when an eligible public book matches the prompt. Enforces session cross-turn
+ * dedupe/resuggestion, remaining session token budget, and required/optional
+ * composition expansion identically to resolveSkills.
  */
 export function applyBookIndexSurfacing(
   out: TurnOutput,
   pending: { key: string; delta: TurnDelta } | null,
   params: {
     stateRoot: string;
+    runtime?: HostRuntimeData;
+    env?: NodeJS.ProcessEnv;
     prompt: string;
     harness: Harness;
     catalogs: readonly string[];
     pathRouted?: boolean;
     readRoot?: string;
     loadHint?: string;
+    sessionTokenBudget?: number;
+    exclude?: readonly string[];
+    hidden?: readonly string[];
+    preloaded?: readonly string[];
     bookSurfacing: BookSurfacingContext;
   },
 ): { output: TurnOutput; pending: { key: string; delta: TurnDelta } | null } {
   const { bookSurfacing } = params;
   if (!bookSurfacing.enabled || bookSurfacing.audience !== 'owner') return { output: out, pending };
   if (out.error || out.shadow || out.budget_exhausted || out.no_skill_reason === 'ack') return { output: out, pending };
+
+  let sessionTokenBudget = params.sessionTokenBudget ?? DEFAULT_SESSION_TOKEN_BUDGET;
+  let composeSettings: ComposeSettings = DEFAULT_COMPOSE_SETTINGS;
+  if (params.runtime?.paths?.configFile) {
+    try {
+      const settings = readResolverSettings(params.runtime.paths.configFile, params.env, undefined, params.harness);
+      if (params.sessionTokenBudget === undefined) sessionTokenBudget = settings.sessionTokenBudget;
+      composeSettings = settings.compose;
+    } catch {
+      // keep safe defaults if config is unreadable in direct unit calls
+    }
+  }
+
+  const sessionState = pending && !pending.delta.reset ? loadSession(params.stateRoot, pending.key) : freshState();
+  const turnNo = sessionState.turn + 1;
+  const remaining = Math.max(0, sessionTokenBudget - sessionState.spent);
+  const effectiveCap = Math.min(BLOCK_TOKEN_CAP, remaining);
+  if (sessionTokenBudget === 0 || effectiveCap <= 0) return { output: out, pending };
 
   const index = readMergedBookIndex(params.stateRoot, { activeStoreId: bookSurfacing.activeStoreId });
   if (index.books.length === 0) return { output: out, pending };
@@ -665,104 +755,334 @@ export function applyBookIndexSurfacing(
     if (isEligiblePublicBook(b) && b.skill_slug) candidateSlugs.add(b.skill_slug);
   }
 
-  const availableSkills = lookupCatalogSkills(
+  const opened = openCatalogsAndLookupSkills(
     params.stateRoot,
     params.catalogs,
     candidateSlugs,
     bookSurfacing.audience,
   );
-  if (availableSkills.size === 0) return { output: out, pending };
+  try {
+    if (opened.found.size === 0) return { output: out, pending };
 
-  const match = matchBookIndex(params.prompt, index, {
-    defaultStoreId: bookSurfacing.defaultStoreId,
-    disabledSkills: bookSurfacing.disabledSkills,
-    availableSkills,
-  });
-  if (!match) return { output: out, pending };
+    const match = matchBookIndex(params.prompt, index, {
+      defaultStoreId: bookSurfacing.defaultStoreId,
+      disabledSkills: bookSurfacing.disabledSkills,
+      availableSkills: opened.found,
+    });
+    if (!match) return { output: out, pending };
 
-  // Avoid duplicate rows if the resolver already suggested or deduped this skill
-  const targetBare = stripSkillPrefix(match.line.id);
-  if (
-    out.suggestions.some(s => s.id === match.line.id || stripSkillPrefix(s.id) === targetBare) ||
-    out.deduped.some(id => id === match.line.id || stripSkillPrefix(id) === targetBare)
-  ) {
-    return { output: out, pending };
-  }
+    // Avoid duplicate rows if the resolver already suggested or deduped this skill
+    const targetBare = stripSkillPrefix(match.line.id);
+    if (
+      out.suggestions.some(s => s.id === match.line.id || stripSkillPrefix(s.id) === targetBare) ||
+      out.deduped.some(id => id === match.line.id || stripSkillPrefix(id) === targetBare)
+    ) {
+      return { output: out, pending };
+    }
 
-  const renderOpts = {
-    harness: params.harness,
-    loadHint: params.loadHint,
-    readRoot: params.readRoot,
-    pathRouted: params.pathRouted,
-    cap: BLOCK_TOKEN_CAP,
-  };
-
-  let nextBlock = '';
-  let nextTokens = 0;
-
-  if (!out.block || out.suggestions.length === 0) {
-    const rendered = renderBlock([match.line], renderOpts);
-    if (rendered.kept === 0 || !rendered.block) return { output: out, pending };
-    nextBlock = rendered.block;
-    nextTokens = rendered.tokens;
-  } else {
-    // Splice cleanly before the closing load line so existing suggestions/composes stay intact
-    const renderedRow = suggestionLine(
-      match.line,
-      params.harness,
-      undefined,
-      params.pathRouted ? { includePath: true } : undefined,
-    );
-    const blockLines = out.block.split('\n');
-    const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
-    if (closeIdx < 2) return { output: out, pending };
-    const existingLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
-    const combined = [
-      ...blockLines.slice(0, closeIdx - 1),
-      renderedRow,
-      existingLoad,
-      '</relevant_skills>',
-    ].join('\n');
-    const tokens = estimateTokens(combined);
-    if (tokens > BLOCK_TOKEN_CAP) return { output: out, pending };
-    nextBlock = combined;
-    nextTokens = tokens;
-  }
-
-  const bookSuggestion: Suggestion = {
-    id: match.line.id,
-    name: match.line.name,
-    score: match.score,
-    summary: match.line.summary,
-    reason: `book-index: ${cleanTextForBlock(match.book.title, 64)}`,
-    match_strength: 'body',
-    ...(match.line.path ? { path: match.line.path } : {}),
-    catalog: match.targetSkill.catalog,
-  };
-
-  const addedTokens = Math.max(0, nextTokens - out.block_tokens);
-  const nextPending = pending
-    ? {
-        key: pending.key,
-        delta: {
-          ...pending.delta,
-          tokens: pending.delta.tokens + addedTokens,
-          suggested: pending.delta.suggested.includes(bookSuggestion.id)
-            ? pending.delta.suggested
-            : [...pending.delta.suggested, bookSuggestion.id],
-        },
+    // Apply session last/again cross-turn deduplication even when resolveSkills returned early no_match
+    let lastTurn = sessionState.last[match.line.id];
+    let lastKey = lastTurn !== undefined ? match.line.id : undefined;
+    if (lastTurn === undefined) {
+      for (const [k, v] of Object.entries(sessionState.last)) {
+        if (stripSkillPrefix(k) === targetBare) {
+          lastTurn = v;
+          lastKey = k;
+          break;
+        }
       }
-    : null;
+    }
+    let isResuggested = false;
+    if (lastTurn !== undefined) {
+      const alreadyResuggested = Boolean(
+        sessionState.again[match.line.id] || (lastKey && sessionState.again[lastKey]),
+      );
+      const canResuggest =
+        out.suggestions.length === 0 &&
+        turnNo - lastTurn >= RESUGGEST_AFTER_TURNS &&
+        !alreadyResuggested;
+      if (!canResuggest) {
+        const nextDeduped = out.deduped.includes(match.line.id)
+          ? out.deduped
+          : [...out.deduped, match.line.id];
+        return {
+          output: { ...out, deduped: nextDeduped },
+          pending,
+        };
+      }
+      isResuggested = true;
+    }
 
-  const nextOutput: TurnOutput = {
-    ...out,
-    no_skill: false,
-    no_skill_reason: null,
-    block_reason: null,
-    suggestions: [...out.suggestions, bookSuggestion],
-    block: nextBlock,
-    block_tokens: nextTokens,
-  };
+    const renderOpts = {
+      harness: params.harness,
+      loadHint: params.loadHint,
+      readRoot: params.readRoot,
+      pathRouted: params.pathRouted,
+      cap: effectiveCap,
+    };
 
-  return { output: nextOutput, pending: nextPending };
+    const canExpandCompose =
+      !composeSettings.disabled &&
+      match.targetSkill.hasComposes === true &&
+      match.targetSkill.catalogIndex !== undefined &&
+      match.targetSkill.docIndex !== undefined;
+
+    let nextBlock = '';
+    let nextTokens = 0;
+    const addedSuggestions: Suggestion[] = [];
+    const addedDepIds: string[] = [];
+    let addedComposeReport: ComposeTurnReport | undefined;
+
+    const bookPrimarySuggestion = (namesOnly: boolean, extraComposedFor?: string[]): Suggestion => ({
+      id: match.line.id,
+      name: match.line.name,
+      score: match.score,
+      summary: namesOnly ? '' : match.line.summary,
+      reason: `book-index: ${cleanTextForBlock(match.book.title, 64)}`,
+      match_strength: 'body',
+      ...(match.line.path ? { path: match.line.path } : {}),
+      catalog: match.targetSkill.catalog,
+      ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),
+    });
+
+    if (canExpandCompose) {
+      const exp = expandComposedSkills({
+        loaded: opened.views,
+        picked: [{
+          c: match.targetSkill.catalogIndex!,
+          doc: match.targetSkill.docIndex!,
+          id: match.line.id,
+          explicit: false,
+        }],
+        config: composeSettings,
+        harness: params.harness,
+        others: false,
+        excluded: new Set(params.exclude ?? []),
+        hidden: new Set([...(params.hidden ?? []), ...bookSurfacing.disabledSkills]),
+        preloaded: new Set(params.preloaded ?? []),
+        namesOnly: false,
+        depLast: sessionState.dep_last,
+        check: () => {},
+      });
+      if (exp.timedOut || exp.groups.length === 0) {
+        return { output: out, pending };
+      }
+
+      const group = exp.groups[0]!;
+      const primaryWithBookSummary: BlockLine = {
+        ...group.primary,
+        summary: group.primary.namesOnly ? '' : match.line.summary,
+      };
+      const bookGroup = { ...group, primary: primaryWithBookSummary };
+      const groupReports = exp.groupReports.map(gr => ({
+        ...gr,
+        required_children: [...gr.required_children],
+        optional_children: [...gr.optional_children],
+      }));
+      const renderDiagnostics: ComposeDiagnostic[] = [];
+      let keptLines: BlockLine[] = [];
+      let droppedOptionalIds: string[] = [];
+      let evictedPrimaries: string[] = [];
+
+      if (!out.block || out.suggestions.length === 0) {
+        const rg = renderBlockGroups([bookGroup], renderOpts);
+        if (rg.keptGroups === 0 || !rg.block || rg.tokens > effectiveCap) {
+          return { output: out, pending };
+        }
+        nextBlock = rg.block;
+        nextTokens = rg.tokens;
+        keptLines = rg.keptLines;
+        droppedOptionalIds = rg.droppedOptionalIds;
+        evictedPrimaries = rg.evictedPrimaries;
+        for (const deferredId of rg.blockCapDeferredPrimaries) {
+          const rep = groupReports.find(gr => gr.primary === deferredId);
+          const fix = composeFixFor('compose_block_cap_exceeded');
+          if (rep) {
+            rep.status = 'deferred';
+            rep.required_children = [];
+            rep.optional_children = [];
+            rep.reason = 'compose_block_cap_exceeded';
+            rep.fix = fix;
+          }
+          renderDiagnostics.push({ code: 'compose_block_cap_exceeded', parent: deferredId, fix });
+        }
+      } else {
+        if (out.block_tokens >= effectiveCap) return { output: out, pending };
+        const blockLines = out.block.split('\n');
+        const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
+        if (closeIdx < 2) return { output: out, pending };
+        const existingIds = new Set(out.suggestions.map(s => s.id));
+        const newReq = bookGroup.requiredChildren.filter(c => !existingIds.has(c.id));
+        const newOpt = bookGroup.optionalChildren.filter(c => !existingIds.has(c.id));
+        const lineOpts = params.pathRouted ? { includePath: true } : undefined;
+        const baseLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
+
+        const modes = newOpt.length > 0 ? [true, false] : [false];
+        let fitted: { block: string; tokens: number; lines: BlockLine[]; droppedOpt: string[] } | null = null;
+        for (const includeOpt of modes) {
+          const candidateLines = [bookGroup.primary, ...newReq, ...(includeOpt ? newOpt : [])];
+          const hasRequiredChild = bookGroup.requiredChildren.length > 0;
+          const hasIncomplete = Boolean(bookGroup.primary.incompleteRequired);
+          const loadParts = [baseLoad];
+          if (hasRequiredChild && !baseLoad.includes('Load required composed skills alongside their parent before acting.')) {
+            loadParts.push('Load required composed skills alongside their parent before acting.');
+          }
+          if (hasIncomplete && !baseLoad.includes('Do not execute normative steps of an incomplete skill until its required dependency is loaded or installed.')) {
+            loadParts.push('Do not execute normative steps of an incomplete skill until its required dependency is loaded or installed.');
+          }
+          const renderedRows = candidateLines.map(l => suggestionLine(l, params.harness, undefined, lineOpts));
+          const combined = [
+            ...blockLines.slice(0, closeIdx - 1),
+            ...renderedRows,
+            loadParts.join(' '),
+            '</relevant_skills>',
+          ].join('\n');
+          const tokens = estimateTokens(combined);
+          if (tokens <= effectiveCap) {
+            fitted = {
+              block: combined,
+              tokens,
+              lines: candidateLines,
+              droppedOpt: includeOpt ? [] : newOpt.map(c => c.id),
+            };
+            break;
+          }
+        }
+        if (!fitted) return { output: out, pending };
+        nextBlock = fitted.block;
+        nextTokens = fitted.tokens;
+        keptLines = fitted.lines;
+        droppedOptionalIds = fitted.droppedOpt;
+      }
+
+      if (droppedOptionalIds.length > 0) {
+        const droppedSet = new Set(droppedOptionalIds);
+        for (const rep of groupReports) {
+          const removed = rep.optional_children.filter(id => droppedSet.has(id));
+          if (removed.length > 0) {
+            rep.optional_children = rep.optional_children.filter(id => !droppedSet.has(id));
+            if (rep.status === 'runnable') rep.status = 'optional_omitted';
+            for (const id of removed) {
+              renderDiagnostics.push({ code: 'compose_optional_dropped', parent: rep.primary, child: id, detail: 'block_cap' });
+            }
+          }
+        }
+      }
+
+      const primaryRecordKey = `${match.targetSkill.catalogIndex}:${match.targetSkill.docIndex}`;
+      for (const line of keptLines) {
+        if (line.recordKey === primaryRecordKey || line.id === match.line.id) {
+          addedSuggestions.push(bookPrimarySuggestion(line.namesOnly, line.composedBy));
+        } else {
+          const cm = exp.childMetaById.get(line.id);
+          if (!cm) continue;
+          addedDepIds.push(line.id);
+          const parents = line.composedBy ?? cm.composedFor;
+          const mode = line.composeMode ?? cm.mode;
+          addedSuggestions.push({
+            id: cm.meta.id,
+            name: cm.meta.name,
+            score: 0,
+            summary: line.namesOnly ? '' : cm.meta.summary,
+            reason: `composed (${mode}) by ${parents.join(', ')}`,
+            match_strength: 'composed',
+            ...(cm.meta.path ? { path: cm.meta.path } : {}),
+            catalog: cm.catalog,
+            composed_for: parents,
+            compose_mode: mode,
+            ...(!line.namesOnly && line.sections?.length ? { sections: line.sections } : {}),
+            ...(!line.namesOnly && line.role ? { role: line.role } : {}),
+          });
+        }
+      }
+
+      const depLinesText = keptLines
+        .filter(l => !(l.recordKey === primaryRecordKey || l.id === match.line.id))
+        .map(l => suggestionLine(l, params.harness, undefined, params.pathRouted ? { includePath: true } : undefined))
+        .join('\n');
+      const composeBlockTokens = depLinesText ? Math.min(nextTokens, estimateTokens(depLinesText)) : 0;
+      addedComposeReport = {
+        groups: groupReports,
+        diagnostics: [...exp.diagnostics, ...renderDiagnostics],
+        block_tokens: composeBlockTokens,
+        evicted_primaries: evictedPrimaries,
+        body_tokens_estimated: exp.bodyTokensEstimated,
+        ...(exp.error ? { error: exp.error } : {}),
+      };
+    } else {
+      if (!out.block || out.suggestions.length === 0) {
+        const rendered = renderBlock([match.line], renderOpts);
+        if (rendered.kept === 0 || !rendered.block || rendered.tokens > effectiveCap) {
+          return { output: out, pending };
+        }
+        nextBlock = rendered.block;
+        nextTokens = rendered.tokens;
+      } else {
+        if (out.block_tokens >= effectiveCap) return { output: out, pending };
+        const renderedRow = suggestionLine(
+          match.line,
+          params.harness,
+          undefined,
+          params.pathRouted ? { includePath: true } : undefined,
+        );
+        const blockLines = out.block.split('\n');
+        const closeIdx = blockLines.lastIndexOf('</relevant_skills>');
+        if (closeIdx < 2) return { output: out, pending };
+        const existingLoad = blockLines[closeIdx - 1] ?? loadLine(params.harness, params.loadHint, { pathRouted: params.pathRouted });
+        const combined = [
+          ...blockLines.slice(0, closeIdx - 1),
+          renderedRow,
+          existingLoad,
+          '</relevant_skills>',
+        ].join('\n');
+        const tokens = estimateTokens(combined);
+        if (tokens > effectiveCap) return { output: out, pending };
+        nextBlock = combined;
+        nextTokens = tokens;
+      }
+      addedSuggestions.push(bookPrimarySuggestion(match.line.namesOnly));
+    }
+
+    const addedTokens = Math.max(0, nextTokens - out.block_tokens);
+    const nextDepSuggested = addedDepIds.length
+      ? [...new Set([...(pending?.delta.dep_suggested ?? []), ...addedDepIds])]
+      : pending?.delta.dep_suggested;
+    const nextResuggested = isResuggested && pending
+      ? (pending.delta.resuggested.includes(match.line.id)
+          ? pending.delta.resuggested
+          : [...pending.delta.resuggested, match.line.id])
+      : pending?.delta.resuggested ?? [];
+    const nextPending = pending
+      ? {
+          key: pending.key,
+          delta: {
+            ...pending.delta,
+            tokens: pending.delta.tokens + addedTokens,
+            suggested: pending.delta.suggested.includes(match.line.id)
+              ? pending.delta.suggested
+              : [...pending.delta.suggested, match.line.id],
+            resuggested: nextResuggested,
+            ...(nextDepSuggested?.length ? { dep_suggested: nextDepSuggested } : {}),
+          },
+        }
+      : null;
+
+    const mergedCompose = addedComposeReport ? mergeComposeReports(out.compose, addedComposeReport) : out.compose;
+    const nextOutput: TurnOutput = {
+      ...out,
+      no_skill: false,
+      no_skill_reason: null,
+      block_reason: null,
+      suggestions: [...out.suggestions, ...addedSuggestions],
+      block: nextBlock,
+      block_tokens: nextTokens,
+      ...(mergedCompose ? { compose: mergedCompose } : {}),
+    };
+
+    return { output: nextOutput, pending: nextPending };
+  } finally {
+    for (const r of opened.readers) {
+      try { r.close(); } catch { /* ignore */ }
+    }
+  }
 }

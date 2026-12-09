@@ -760,4 +760,33 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(fullOk.authorized).toBe(true);
     expect(fullOk.can_execute).toBe(true);
   });
+
+  test('markDone uses MAX_BOOK_SOURCE_BYTES (256 MiB), matching claimBook/ingestBook on >100 MiB books', () => {
+    const { booksRoot, env } = makeWorkspace('mark-done-large');
+    const bigBook = path.join(booksRoot, 'inbox', 'large-atlas.md');
+    // 105 MiB sparse file (> 100 MiB old cap, <= 256 MiB MAX_BOOK_SOURCE_BYTES)
+    const fd = fs.openSync(bigBook, 'w');
+    try {
+      fs.ftruncateSync(fd, 105 * 1024 * 1024);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const claimed = claimBook({ root: booksRoot, env });
+    expect(claimed.claimed).toBe(true);
+    expect(claimed.lease.source_sha256).toMatch(/^[0-9a-f]{64}$/);
+    const doneRes = markDone({
+      root: booksRoot,
+      leaseId: claimed.lease.lease_id,
+      env,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: claimed.lease.slug,
+        original_source_sha256: claimed.lease.source_sha256,
+        atoms_verified: 5,
+        rejection_rate: 0,
+        visibility: 'public',
+      },
+    });
+    expect(doneRes.done).toBe(true);
+  });
 });

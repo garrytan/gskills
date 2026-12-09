@@ -40,16 +40,23 @@ export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWor
       let output = r.output;
       let pending = r.pending ?? null;
       if (opts.bookIndexSurfacing !== false && message.bookSurfacing?.enabled) {
-        const turnInput = message.input as { message?: unknown; harness?: unknown } | null;
+        const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown } | null;
         const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
         const harness = (typeof turnInput?.harness === 'string' ? turnInput.harness : 'claude-code') as Harness;
         const pathRouted = harness === 'hermes' && message.runtime.hermesPathRouted === true;
+        const exclude = Array.isArray(turnInput?.exclude)
+          ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
+          : undefined;
         const augmented = applyBookIndexSurfacing(output, pending, {
           stateRoot: message.runtime.paths.stateRoot,
+          runtime: message.runtime,
           prompt,
           harness,
           catalogs: message.catalogs,
           pathRouted,
+          exclude,
+          hidden: message.runtime.hiddenSkills,
+          preloaded: message.preloaded,
           bookSurfacing: message.bookSurfacing,
         });
         output = augmented.output;
