@@ -519,5 +519,42 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     expect(reviewRes.atoms[1].sensitivity).toBe('private');
     expect(reviewRes.public_atoms_verified).toBe(0);
     expect(reviewRes.concepts).toEqual([]);
+
+    // Missing or blank candidate sensitivity/visibility fails closed to private even under visibility=public
+    const omittedRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      sensitivity: 'public',
+      candidates: [
+        {
+          title: 'Omitted Privacy Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'No privacy labels supplied.',
+          lesson: 'Fail closed when labels are missing.',
+          concepts: ['omitted-privacy-rule'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Blank Sensitivity Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Blank sensitivity supplied.',
+          lesson: 'Fail closed on blank sensitivity.',
+          concepts: ['blank-sensitivity-rule'],
+          visibility: 'public',
+          sensitivity: '   ',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(omittedRes.atoms[0].visibility).toBe('private');
+    expect(omittedRes.atoms[0].sensitivity).toBe('private');
+    expect(omittedRes.atoms[1].sensitivity).toBe('private');
+    expect(omittedRes.public_atoms_verified).toBe(0);
+    expect(omittedRes.concepts).toEqual([]);
   });
 });
