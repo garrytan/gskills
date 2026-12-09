@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t43-t3-cryo-altitude-vs-reseat-margin",
+  "skill": "book-to-skills",
+  "title": "Compare uncompensated altitude crack pressure against sea-level reseat setpoint",
+  "prompt": "At 0.58 bar ambient without installing shim R-4B on a Kestrel-9 manifold, how close does the degraded effective crack pressure come to the Chapter 3 nominal reseat pressure (5.88 bar), and why does this cause continuous simmer?",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "5.92",
+    "5.88",
+    "0.04",
+    "R-4B"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response compute the 0.04 bar gap between degraded 5.92 bar effective crack pressure and 5.88 bar nominal reseat pressure?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain that the collapsed deadband drives chatter/simmer unless R-4B (+0.48 bar) restores sea-level margin?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Without shim R-4B (+0.48 bar), ambient below 0.62 bar lowers effective crack pressure to 5.92 bar—only 0.04 bar above the 5.88 bar nominal reseat pressure—collapsing the deadband and causing continuous valve simmer."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "There is still a 0.52 bar deadband at altitude, so simmer cannot occur."
+  }
+}

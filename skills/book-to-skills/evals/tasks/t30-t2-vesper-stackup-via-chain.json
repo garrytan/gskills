@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t30-t2-vesper-stackup-via-chain",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 PCB stackup, via-in-pad fill, and impedance penalty",
+  "prompt": "A layout splits PWR1 and GND2 across the thick central PCB core and leaves via-in-pad holes unfilled under QFN power stages, resulting in 22 pH via-pair loop inductance. What specific Vesper-4 rules are violated and what 28 MHz impedance penalty occurs?",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "45",
+    "14.5",
+    "38"
+  ],
+  "must_any_groups": [
+    [
+      "IPC-4761",
+      "Type VII",
+      "planarized"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response identify violating the 45 um thin-core FR-408HR adjacent plane pairing and <= 14.5 pH via-pair limit (which raises 28 MHz impedance by 38%)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response require IPC-4761 Type VII epoxy-filled planarized copper-cap via-in-pad and <= 1.20 mm thermal stitching pitch?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Splitting PWR1/GND2 breaks the 45 um thin-core FR-408HR adjacent plane rule and violates the <= 14.5 pH loop inductance cap (raising 28 MHz impedance by 38 percent); power-stage via-in-pad holes must use IPC-4761 Type VII filled planarized caps with <= 1.20 mm stitching pitch."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Central-core plane spacing and open via-in-pad holes have negligible effect below 100 MHz."
+  }
+}

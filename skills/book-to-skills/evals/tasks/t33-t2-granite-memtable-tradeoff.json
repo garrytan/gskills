@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t33-t2-granite-memtable-tradeoff",
+  "skill": "book-to-skills",
+  "title": "Reconcile Granite-KV Chapter 4 256 MiB memtable vs Chapter 8 crash failover SLA",
+  "prompt": "Our storage team raised Granite-KV memtable_size from 64 MiB to 256 MiB on 4-compaction-thread nodes to reduce write amplification, and now p99 failover after crashes breaches our SLA. Reconcile Chapter 4 and Chapter 8 with both compliant configurations.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "31",
+    "128",
+    "19.8",
+    "8.0",
+    "96",
+    "30"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite both competing findings: 256 MiB cuts write amp by 31% (Ch. 4) but > 128 MiB on <= 4 compaction threads increases p99 crash failover from 3.2 s to 19.8 s, violating the 8.0 s SLA (Ch. 8)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response give both reconciled options: (a) 96 MiB dual-memtable cap with 6 dedicated flush workers, or (b) 256 MiB only when snapshot_interval <= 30 s?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Raising memtable_size to 256 MiB cuts write amplification by 31 percent, but exceeding 128 MiB with <= 4 compaction threads stretches p99 crash recovery from 3.2 s to 19.8 s (violating the 8.0 s failover SLA). Reconcile by using a 96 MiB dual-memtable cap with 6 flush workers, or keeping 256 MiB only if snapshot_interval <= 30 s."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Keep 256 MiB memtables on 2 threads and relax the failover SLA to 30 seconds."
+  }
+}

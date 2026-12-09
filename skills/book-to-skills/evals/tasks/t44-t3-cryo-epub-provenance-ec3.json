@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t44-t3-cryo-epub-provenance-ec3",
+  "skill": "book-to-skills",
+  "title": "Verify Kestrel-9 EPUB selective ZIP parsing and HTML entity provenance (EC-3)",
+  "prompt": "Trace Kestrel-9 invariant K9-01 back to its source EPUB chapter and explain how book-to-skills Stage 1 handles the EPUB's <!DOCTYPE html>, &nbsp;/&mdash; entities, and embedded binary images under EC-3 without risking XML entity expansion.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-3"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "11.4",
+    "2.85"
+  ],
+  "must_any_groups": [
+    [
+      "selective",
+      "manifest",
+      "skip"
+    ],
+    [
+      "XXE",
+      "entity",
+      "tokenizer"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response trace K9-01 (11.4 K subcooling, 2.85 m NPSH) to Chapter 1 of cryo-manifold-ops?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain selective ZIP reading (skipping large non-spine raster assets) plus tolerant non-expanding XHTML tokenization that handles <!DOCTYPE html> and &nbsp;/&mdash; while rejecting XXE/entity-expansion payloads?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "K9-01 (11.4 K subcooling, 2.85 m NPSH) traces to Chapter 1 of cryo-manifold-ops. Stage 1 uses selective ZIP entry reading (skipping embedded raster assets) and a tolerant non-expanding XHTML tokenizer that decodes &nbsp;/&mdash; and safe <!DOCTYPE html> while rejecting XXE/entity-expansion payloads."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Stage 1 unzips all images to disk and parses XHTML with external DTD entity expansion enabled."
+  }
+}

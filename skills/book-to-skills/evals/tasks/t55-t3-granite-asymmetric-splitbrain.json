@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t55-t3-granite-asymmetric-splitbrain",
+  "skill": "book-to-skills",
+  "title": "Resolve Granite-KV Chapter 3 pre-vote vs Section 11.4 asymmetric split-brain proof",
+  "prompt": "Chapter 3 says setting Raft pre-vote timeout to 1.5 * T_election (1800 ms) prevents disruptive elections on partitions, yet our cluster experienced stale linearizable reads during an asymmetric NIC drop. Trace to Section 11.4: state the exact one-way packet-loss threshold, resulting split-brain overlap window, and required check_quorum abort bound.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "18",
+    "310",
+    "0.65",
+    "780"
+  ],
+  "must_any_groups": [
+    [
+      "check_quorum"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Section 11.4: under asymmetric one-way packet loss > 18% on the follower->leader ACK path, a 310 ms split-brain read-lease overlap occurs despite 1.5 * T_election pre-vote?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response prescribe check_quorum aborting stale leader leases at 0.65 * T_election (780 ms)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Section 11.4 proves that under asymmetric one-way packet loss exceeding 18 percent on the follower-to-leader ACK path, followers still receive AppendEntries while ACKs drop, producing a 310 ms split-brain read-lease overlap even with 1.5 * T_election (1800 ms) pre-vote; enable check_quorum to abort stale leader leases at 0.65 * T_election (780 ms)."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Increasing pre-vote timeout to 3 * T_election eliminates asymmetric split-brain lease overlap."
+  }
+}

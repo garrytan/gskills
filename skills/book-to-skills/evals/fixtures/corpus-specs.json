@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "seed": "book-eval-corpus-v1",
+  "manuals": [
+    {
+      "slug": "cryo-manifold-ops",
+      "format": "epub",
+      "shelf": "propulsion",
+      "title": "Cryogenic Propellant Manifold Engineering (Kestrel-9 Series)",
+      "edition_year": "2025",
+      "target_pages": 180,
+      "epub_skipped_assets": [
+        {
+          "path": "OEBPS/images/fig-01-manifold-cutaway.bin",
+          "bytes": 4096
+        },
+        {
+          "path": "OEBPS/images/fig-02-bellows-section.bin",
+          "bytes": 4096
+        },
+        {
+          "path": "OEBPS/images/fig-03-relief-cartridge.bin",
+          "bytes": 4096
+        }
+      ],
+      "chapters": [
+        {
+          "num": 1,
+          "title": "Subcooling Thermodynamics & Cavitation Margins",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant K9-01 (LOX Subcooling Margin): During Kestrel-9 liquid oxygen manifold pre-chill at 4.2 bar nominal inlet pressure, operators must maintain a minimum subcooling margin of 11.4 K below saturation temperature and verify a net positive suction head (NPSH) cavitation floor of at least 2.85 m before opening the main feedline isolation gate.",
+            "Invariant K9-02 (LCH4 Vapor Lock Guard): Liquid methane transfer lines exceeding 6.4 m vertical rise require continuous bleed-loop circulation at 1.35 kg/s minimum flowrate so bulk fluid temperature never rises above 104.6 K at 3.8 bar manifold static pressure."
+          ]
+        },
+        {
+          "num": 2,
+          "title": "Valve Actuation Timing & Hydraulic Surge Control",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant K9-03 (Valve Slam Surge Envelope): Closing the 80 mm Kestrel-9 main cryogenic ball valve over a 180 ms fast-ramp profile caps the Joukowsky water-hammer surge at 3.7 bar above static head; switching to the 420 ms trim-close profile lowers peak transient surge to 1.9 bar and is mandatory whenever downstream flex-hose pressure exceeds 18.5 bar.",
+            "Failure Mode K9-FM1 (Pilot Solenoid Stiction): Unheated pneumatic pilot solenoids operating below 215 K ambient bay temperature exhibit seal stiction that extends closure lag by 65 ms to 110 ms; fit 18 W polyimide band heaters regulated to 278 K plus or minus 4 K on every actuator manifold block."
+          ]
+        },
+        {
+          "num": 3,
+          "title": "Dome-Loaded Relief Cartridges & Nominal Setpoints",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant K9-04 (Nominal Sea-Level Relief Setpoint): Under standard sea-level ambient pressure (1.01 bar) with factory spring cartridge revision R-4A, the Kestrel-9 dome-loaded primary relief valve cracks at 6.40 bar gauge and reseats cleanly at 5.88 bar gauge with less than 0.45 L/min seat leakage.",
+            "Invariant K9-05 (Thermal Relief Vent Sizing): Trapped cryogenic liquid volumes between dual closed isolation valves must include a dedicated 9.5 mm thermal relief port rated to 8.20 bar to prevent hydrostatic rupture during a 14 K ambient warm-soak."
+          ]
+        },
+        {
+          "num": 4,
+          "title": "Helium Inerting & Check-Valve Anti-Icing Purge",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant K9-06 (Dry-Hold Anti-Icing Purge): During cryogenic standby holds in humid coastal test stands, maintain a continuous dry helium trickle purge of at least 32 L/min (dew point below 198 K) across the swing check-valve hinge cavity to prevent atmospheric moisture frost lockup.",
+            "Invariant K9-07 (Purge Dew-Point Qualification): Before initiating liquid oxygen chill-down, purge effluent dew point must measure below 205 K for three consecutive 120 s intervals while oxygen analyzer residual reads below 1.2 percent by volume."
+          ]
+        },
+        {
+          "num": 5,
+          "title": "Metallic Bellows Expansion Joints & Fatigue Envelopes",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant K9-08 (Bellows Cycle Derating): Two-ply Inconel-718 manifold bellows are qualified for 420 full cryogenic thermal cycles at 3.4 mm pure axial deflection, but lateral misalignment exceeding 0.85 mm collapses fatigue life to 115 cycles and triggers mandatory tie-rod shimming prior to pressurization.",
+            "Failure Mode K9-FM2 (Flow-Induced Squirm): Unlined convoluted bellows carrying subcooled propellant above 7.8 m/s local throat velocity suffer acoustic flutter at 410 Hz to 590 Hz; install internal flow-liner sleeves welded strictly at the upstream cuff."
+          ]
+        },
+        {
+          "num": 6,
+          "title": "Transport Packaging & Shipping Shock Telemetry",
+          "pages": 15,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Logistics Guideline K9-LOG1: Export shipping crates carry mechanical tri-axial shock indicators calibrated for road transport handling limits and desiccant humidity cards inspected at warehouse receiving docks.",
+            "Logistics Guideline K9-LOG2: Protective polymer flange caps are color-coded by pipe nominal bore size solely for warehouse kitting verification prior to cleanroom unbagging."
+          ]
+        },
+        {
+          "num": 7,
+          "title": "Cryogenic Flange Sealing & PTFE Cold-Flow Creep",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Failure Mode K9-FM3 (PTFE Cold-Flow Creep): Dual-lip virgin PTFE flange gaskets held continuously at cryogenic chill-down for more than 72 hours lose 28 percent of initial bolt preload through cold-flow relaxation; schedule a mandatory star-pattern re-torque to 14.5 N-m once flange body warms to 260 K before the next pressure cycle.",
+            "Invariant K9-09 (Spiral-Wound Alternate Seat): Where mission hold durations exceed 96 hours without warm re-torque access, substitute silver-plated Inconel C-rings seated in 0.4 um Ra lapped grooves with 22.0 N-m bolt preload."
+          ]
+        },
+        {
+          "num": 8,
+          "title": "Ground Console Telemetry Framing & Channel Naming",
+          "pages": 15,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Telemetry Convention K9-TEL1: Ground console CSV exports format sensor channel IDs using four-character subsystem prefixes followed by sequential installation slot numbers.",
+            "Telemetry Convention K9-TEL2: Strip-chart operator displays reserve muted slate gridlines for archived baseline traces and solid amber traces for live shift plots."
+          ]
+        },
+        {
+          "num": 9,
+          "title": "Fast-Fill Mass Metering & Entrained Gas Trade-Offs",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Trade-Off K9-TO1 (Purge vs Fast-Fill Cavitation): Although Chapter 4 requires at least 32 L/min helium trickle purge to prevent check-valve icing during dry standby holds, sustaining a helium trickle above 24 L/min once subcooled fast-fill begins entrains microbubbles into the Coriolis mass flowmeter and drives mass metering error above 4.2 percent; reconcile the two regimes via a staged purge step-down from 34 L/min dry-hold to 18 L/min during a 90 s pre-fill settle window prior to main propellant transfer.",
+            "Trade-Off K9-TO2 (Fast Chill vs Flange Thermal Gradient): Accelerating manifold chill-down past 9.5 K/min cuts prep time by 18 minutes but creates circumferential flange deltas above 48 K that warp split-ring seats; hold ramp rates at or below 6.2 K/min across heavy weld-neck flanges."
+          ]
+        },
+        {
+          "num": 10,
+          "title": "Preventive Calibration Schedules & Facility Logbooks",
+          "pages": 15,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Calendar Policy K9-CAL1: Quarterly bench checks verify torque wrench click-calibration stickers and log tool serial numbers into the facility maintenance ledger.",
+            "Calendar Policy K9-CAL2: Ultrasonic thickness gauges undergo annual reference-block verification in the metrology annex prior to scheduled pad turnarounds."
+          ]
+        },
+        {
+          "num": 11,
+          "title": "Appendix A: Altitude Backpressure & Boundary Derivations",
+          "pages": 15,
+          "kind": "core",
+          "anchor_blocks": [
+            "Boundary Derivation K9-BD1 (Altitude Dome-Load Contradiction): Whereas Chapter 3 lists the nominal sea-level relief cracking setpoint as 6.40 bar gauge with spring R-4A, force balance across the dual-bellows dome area ratio (backpressure factor beta = 0.88) proves that P_crack_eff = P_dome + K_spring - (1 - beta) * (P_sea - P_amb) - 0.43 * (1 - P_amb / P_sea); consequently, at altitude ambient pressure below 0.62 bar, effective cracking pressure drops from 6.40 bar to 5.92 bar, causing premature relief simmer unless technicians install spring shim revision R-4B (+0.48 bar preload compensation).",
+            "Boundary Derivation K9-BD2 (Subcooled Sonic Choke Shift): Under two-phase flashing at vapor quality x = 0.04, the homogeneous equilibrium sound speed drops from 915 m/s to 142 m/s, tripling acoustic reflection time inside a 12 m transfer leg; therefore the Chapter 2 180 ms closure ramp no longer satisfies slow-valve criteria and must switch to 420 ms trim-close whenever upstream subcooling falls below 4.5 K."
+          ]
+        },
+        {
+          "num": 12,
+          "title": "Appendix B: Nomenclature & Reference Symbols",
+          "pages": 15,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Nomenclature K9-NOM1: Standard engineering tables in this manual denote absolute pressures with subscript a, gauge pressures with subscript g, and thermodynamic saturation states with subscript sat.",
+            "Nomenclature K9-NOM2: Dimensional tolerances follow ISO metric grade designations unless an explicit piping schedule is called out."
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "vesper-pdn-handbook",
+      "format": "pdf",
+      "shelf": "power-electronics",
+      "title": "High-Density Power Delivery & Thermal Busbar Design (Vesper-4 Platform)",
+      "edition_year": "2025",
+      "target_pages": 168,
+      "scanned_ocr_pages": [
+        24,
+        52,
+        81,
+        109,
+        134,
+        156
+      ],
+      "chapters": [
+        {
+          "num": 1,
+          "title": "PDN Impedance Targets & Decoupling Loop Architecture",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant V4-01 (Voltage Ripple Budget): Vesper-4 core rails operating at 0.85 V nominal allow a maximum peak-to-peak dynamic ripple of plus or minus 2.8 percent (47.6 mV total window) during a 110 A / 40 ns load step.",
+            "Invariant V4-02 (Sense-Line Routing): Remote differential voltage sense traces must route as tightly coupled 100 Ohm pairs shielded by continuous ground pours and terminate within 3.5 mm of the primary load die bumps."
+          ]
+        },
+        {
+          "num": 2,
+          "title": "Plane-Pair Geometry & Scanned Reference Tables",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 24,
+          "ocr_page_title": "TABLE 2.4 VESPER-4 PDN IMPEDANCE AND VIA-LOOP LIMITS",
+          "ocr_lines": [
+            "TABLE 2.4 - VESPER-4 PDN IMPEDANCE AND VIA-LOOP LIMITS (PAGE 24)",
+            "----------------------------------------------------------------",
+            "Parameter V4-OCR-01: Plane-pair target impedance Z_target <= 1.85 mOhm",
+            "Frequency band: 100 kHz to 42 MHz across full operating temperature.",
+            "Parameter V4-OCR-02: Via-pair mounting loop inductance <= 14.5 pH",
+            "Dielectric spacing: 45 um thin-core FR-408HR between PWR1 and GND2.",
+            "Rule: Exceeding 14.5 pH per via pair raises 28 MHz impedance by 38 pct."
+          ],
+          "anchor_blocks": [
+            "Design Note V4-03 (Thin-Core Plane Pairing): Always place primary power and return planes on adjacent inner layers separated by thin-core laminate rather than splitting them across the thick central core."
+          ]
+        },
+        {
+          "num": 3,
+          "title": "Mid-Band Ceramic Capacitor Arrays & Placement",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant V4-04 (Mid-Band Ceramic Damping): For baseline mid-band impedance suppression between 2 MHz and 12 MHz, Chapter 3 specifies banks of 22 uF 0603 X6S low-ESL ceramic capacitors mounted with dual offset vias on the underside of the load footprint.",
+            "Invariant V4-05 (DC-Bias Derating): Class-II ceramic capacitors biased at 50 percent of rated voltage lose up to 48 percent of nominal capacitance; size all decoupling banks using vendor DC-bias curves at 85 C rather than zero-volt datasheet values."
+          ]
+        },
+        {
+          "num": 4,
+          "title": "Laminated Copper-Clad Busbars & Current Density",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 52,
+          "ocr_page_title": "TABLE 4.2 BUSBAR CURRENT DENSITY AND THERMAL DERATING",
+          "ocr_lines": [
+            "TABLE 4.2 - VESPER-4 BUSBAR CURRENT DENSITY DERATING (PAGE 52)",
+            "-------------------------------------------------------------",
+            "Parameter V4-OCR-03: Copper-clad aluminum busbar continuous limit",
+            "Max current density: 3.2 A/mm^2 continuous above 78 C ambient.",
+            "Parameter V4-OCR-04: Short-duration pulsed busbar limit (< 12 s)",
+            "Max pulsed current density: 4.6 A/mm^2 with 120 s cooldown interval.",
+            "Rule: Laminated bar dielectric film >= 125 um polyimide for 48 V rails."
+          ],
+          "anchor_blocks": [
+            "Design Note V4-06 (Busbar Interleaving): Interleaving positive and return busbar sheets with thin polyimide insulation cuts loop stray inductance below 9 nH per 100 mm run length."
+          ]
+        },
+        {
+          "num": 5,
+          "title": "Hot-Swap Protection & Nominal MOSFET SOA Foldback",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant V4-07 (Nominal Hot-Swap SOA Foldback): At room-temperature startup (25 C ambient), Vesper-4 48 V hot-swap controllers program MOSFET safe-operating-area current foldback at 62 A with an 8.0 ms fault timer to protect pass FETs during downstream bus shorts.",
+            "Invariant V4-08 (Sense Resistor Kelvin Tap): Use 0.5 mOhm four-terminal metal-strip shunt resistors rated to 4 W with symmetric Kelvin sense routing to hold current-limit threshold drift within plus or minus 2.5 percent."
+          ]
+        },
+        {
+          "num": 6,
+          "title": "Microvia Reliability, Reflow Cycles & Thermal Via Stitching",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 81,
+          "ocr_page_title": "TABLE 6.3 MICROVIA REFLOW AND REWORK FAILURE LIMITS",
+          "ocr_lines": [
+            "TABLE 6.3 - MICROVIA REFLOW AND REWORK FAILURE LIMITS (PAGE 81)",
+            "---------------------------------------------------------------",
+            "Failure Mode V4-OCR-05: Via-in-pad microvia voiding failure mode",
+            "More than 3 lead-free reflow passes above 248 C peak temperature",
+            "causes copper-cap separation and +41 pct thermal resistance jump.",
+            "Mandatory Rule: Maximum 2 board rework passes allowed per assembly.",
+            "Thermal stitching pitch <= 1.20 mm under high-dissipation power stages."
+          ],
+          "anchor_blocks": [
+            "Design Note V4-09 (Epoxy-Filled Planarized Vias): All via-in-pad structures beneath QFN power stages must specify IPC-4761 Type VII conductive-or-nonconductive fill and planarized copper cap plating."
+          ]
+        },
+        {
+          "num": 7,
+          "title": "Mechanical Chassis Brackets & Rack Slide Hardware",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Mechanical Note V4-MEC1: Tool-less 2U rack rails lock into EIA-310 square-hole uprights using spring-loaded steel alignment pins.",
+            "Mechanical Note V4-MEC2: Front bezel thumbscrews carry captive nylon washers to prevent cosmetic finish scratching during service swaps."
+          ]
+        },
+        {
+          "num": 8,
+          "title": "Anti-Resonance Peaks & Bulk Polymer Damping Trade-Offs",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 109,
+          "ocr_page_title": "TABLE 8.1 MLCC ANTI-RESONANCE TRADE-OFF AND DAMPING SPEC",
+          "ocr_lines": [
+            "TABLE 8.1 - MLCC ANTI-RESONANCE TRADE-OFF (PAGE 109)",
+            "----------------------------------------------------",
+            "Trade-Off V4-OCR-06: Parallel identical 22 uF MLCC anti-resonance",
+            "Placing > 18 identical 22 uF low-ESL MLCCs in parallel without",
+            "damped bulk anchors creates a 6.8 MHz anti-resonance peak of 9.4 mOhm",
+            "(violating the 1.85 mOhm Z_target by more than 5x).",
+            "Resolution: Stagger decade values + add 2 x 470 uF 160 mOhm polymer caps."
+          ],
+          "anchor_blocks": [
+            "Trade-Off V4-TO1 (Ceramic vs Polymer Damping): Although Chapter 3 recommends 22 uF low-ESL ceramic banks for mid-band decoupling, Chapter 8 Table 8.1 demonstrates that ganging more than 18 identical 22 uF MLCCs without controlled-ESR polymer bulk anchors creates a sharp 6.8 MHz anti-resonance peak of 9.4 mOhm; always pair staggered ceramic decades with 2 x 470 uF 160 mOhm polymer bulk capacitors."
+          ]
+        },
+        {
+          "num": 9,
+          "title": "Telemetry Register Maps & PMBus Naming Conventions",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Firmware Note V4-FW1: PMBus diagnostic telemetry polls status bytes at 10 Hz over an auxiliary I2C management bus isolated from high-current switching returns.",
+            "Firmware Note V4-FW2: Board revision strings encode PCB fabrication lot year and week in ASCII inside a read-only EEPROM block."
+          ]
+        },
+        {
+          "num": 10,
+          "title": "Thermal Interface Compression & Cold-Plate Flatness",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 134,
+          "ocr_page_title": "TABLE 10.2 COLD-PLATE FLATNESS AND TIM COMPRESSION SPEC",
+          "ocr_lines": [
+            "TABLE 10.2 - COLD-PLATE FLATNESS AND TIM COMPRESSION (PAGE 134)",
+            "---------------------------------------------------------------",
+            "Parameter V4-OCR-07: Cold-plate flatness <= 0.035 mm per 100 mm span",
+            "Phase-change TIM bondline target: 0.075 mm under 240 kPa clamp load.",
+            "Trade-Off V4-OCR-08: Clamp pressure > 380 kPa cracks ceramic substrates;",
+            "clamp pressure < 170 kPa increases junction-to-case Rth by +0.18 C/W.",
+            "Rule: Verify torque sequence in 3 equal steps with calibrated spring pins."
+          ],
+          "anchor_blocks": [
+            "Design Note V4-10 (Spring-Loaded Clamping): Use calibrated constant-force spring screws rather than rigid bolts so thermal expansion across 0 C to 95 C maintains uniform interface pressure."
+          ]
+        },
+        {
+          "num": 11,
+          "title": "Manufacturing Traveler Checklists & Barcode Labeling",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Shop-Floor Note V4-MFG1: Serialization 2D DataMatrix labels are applied to the top-left silkscreen keep-out rectangle after automated optical inspection.",
+            "Shop-Floor Note V4-MFG2: Electrostatic discharge trays stack no more than eight assemblies high during inter-bay cart transport."
+          ]
+        },
+        {
+          "num": 12,
+          "title": "Appendix A: Cold-Boot Inrush Boundary Derivation",
+          "pages": 14,
+          "kind": "core",
+          "ocr_page": 156,
+          "ocr_page_title": "APPENDIX A.4 COLD-BOOT -20 C HOT-SWAP BOUNDARY DERIVATION",
+          "ocr_lines": [
+            "APPENDIX A.4 - COLD-BOOT HOT-SWAP BOUNDARY DERIVATION (PAGE 156)",
+            "----------------------------------------------------------------",
+            "Contradiction V4-OCR-09: Chapter 5 nominal SOA foldback is 62 A / 8.0 ms.",
+            "At -20 C cold-boot with 14.8 mF bus capacitance and 37 pct ESR drop,",
+            "inrush di/dt triggers false trip under the 62 A / 8.0 ms envelope.",
+            "Derivation: I_peak = C_bus * dV/dt + I_load = 71.4 A for 10.6 ms.",
+            "Resolution: Extend cold-boot foldback to 74 A / 11.5 ms + 1.2 Ohm NTC bypass."
+          ],
+          "anchor_blocks": [
+            "Boundary Derivation V4-BD1 (Cold-Boot Inrush): Whereas Chapter 5 specifies a nominal 62 A / 8.0 ms hot-swap SOA foldback limit at 25 C, Appendix A.4 (Page 156) derives the -20 C cold-boot worst case across 14.8 mF busbar capacitance with 37 percent lower electrolytic ESR, proving inrush reaches 71.4 A for 10.6 ms and requiring foldback extension to 74 A / 11.5 ms paired with a 1.2 Ohm NTC pre-charge bypass relay."
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "granite-kv-handbook",
+      "format": "markdown",
+      "shelf": "distributed-systems",
+      "title": "Distributed Consensus & Write-Ahead Log Storage Operations (Granite-KV Engine)",
+      "edition_year": "2025",
+      "target_pages": 176,
+      "chapters": [
+        {
+          "num": 1,
+          "title": "Write-Ahead Log Framing & Durability Barriers",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant GK-01 (WAL Group-Commit Envelope): Granite-KV group-commit batches must cap flush latency at 4.5 ms and frame payload at 128 KiB; when durability_tier is strict, nodes must issue a full fsync hardware barrier before returning Raft AppendEntries ACK because O_DSYNC alone does not flush volatile write-back controller caches without F_FULLFSYNC or SCSI FUA.",
+            "Invariant GK-02 (CRC32C Frame Recovery): Every 4 KiB WAL physical block embeds a masked CRC32C trailer plus monotonic epoch salt so torn tail writes during sudden power loss truncate cleanly without misinterpreting recycled NVMe pages."
+          ]
+        },
+        {
+          "num": 2,
+          "title": "Leader Lease-Read Clock Skew Guards",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant GK-03 (Clock-Drift Lease Formula): Granite-KV linearizable leader lease reads enforce T_lease = T_election / (1 + 2 * eps_clock) with a hard clock-drift ceiling of eps_clock <= 250 ppm; at T_election = 1200 ms, maximum permitted lease duration is 840 ms, and whenever chrony reports drift above 250 ppm the leader must immediately disable lease reads and fall back to quorum ReadIndex.",
+            "Invariant GK-04 (Monotonic Clock Source): Lease expiration timers must read CLOCK_MONOTONIC_RAW exclusively and never wall-clock gettimeofday to remain immune to backward NTP step adjustments."
+          ]
+        },
+        {
+          "num": 3,
+          "title": "Raft Pre-Vote & Nominal Election Timeouts",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant GK-05 (Nominal Pre-Vote Timeout): Under symmetric network partitions, Granite-KV configures Raft pre-vote timeout to 1.5 * T_election (1800 ms) so isolated followers probe peer connectivity without incrementing cluster term numbers.",
+            "Invariant GK-06 (Quorum Membership Joint Consensus): Cluster topology changes altering more than one voter simultaneously must execute two-phase joint consensus (C_old,new -> C_new) rather than single-step replacements."
+          ]
+        },
+        {
+          "num": 4,
+          "title": "Memtable Sizing & LSM Write Amplification",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant GK-07 (L0 Compaction Stall Thresholds): Granite-KV triggers L0-to-L1 compaction at 6 SSTables, initiates soft write throttling at max_stall = 12 files, and asserts a hard write stop at 18 L0 files to bound read amplification.",
+            "Invariant GK-08 (NVMe ZNS Level Fanout): On zoned namespace NVMe drives with 256 MiB hardware zones, set LSM level fanout multiplier to 8x rather than the conventional 10x so SSTable runs align cleanly to zone reset boundaries and avoid partial-zone garbage collection.",
+            "Invariant GK-09 (Large Memtable Write-Amp Gain): Increasing memtable_size from 64 MiB to 256 MiB reduces overall LSM write amplification by 31 percent on sustained random-update workloads by collapsing hot keys prior to L0 flush."
+          ]
+        },
+        {
+          "num": 5,
+          "title": "Snapshot Transfer & Learner Log Retention",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Failure Mode GK-FM1 (Premature Log Floor Truncation): Advancing compact_log_floor past an active learner's match_index while snapshot_retention_epochs is configured below 3 triggers ERR_GAP_UNRECOVERABLE and forces a full 4.2 TiB cold state rebuild across the WAN link; hold snapshot_retention_epochs >= 3 and pin learner watermarks for up to 15 minutes during transient disconnects.",
+            "Invariant GK-10 (Snapshot Bandwidth Pacing): Cap Raft snapshot streaming rate at 180 MiB/s per follower so background catch-up never starves foreground client p99 read latency."
+          ]
+        },
+        {
+          "num": 6,
+          "title": "CLI Output Formatting & Admin Subcommands",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "CLI Note GK-CLI1: Administrative inspection subcommands support human-readable tabular output by default and compact newline-delimited JSON when the --format json flag is supplied.",
+            "CLI Note GK-CLI2: Interactive pager wrapping respects terminal column width and disables ANSI color escape sequences when stdout is redirected to a pipe."
+          ]
+        },
+        {
+          "num": 7,
+          "title": "Compaction Concurrency & Bloom Filter Memory Budgets",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Invariant GK-11 (Bloom Filter Bits-Per-Key): Provision 10.5 bits per key on ribbon/Bloom filters for L0 through L3 (false-positive rate below 0.72 percent) and drop filters on the bottommost level only when point-lookup miss rate stays under 5 percent.",
+            "Failure Mode GK-FM2 (Block-Cache Thrashing During Compaction): Allowing background compaction iterators to populate the foreground LRU block cache evicts hot index blocks and spikes read latency by 6x; force fill_cache = false on all compaction scans."
+          ]
+        },
+        {
+          "num": 8,
+          "title": "Crash Recovery Tail Latency & Memtable Trade-Off",
+          "pages": 14,
+          "kind": "core",
+          "anchor_blocks": [
+            "Trade-Off GK-TO1 (Memtable Size vs Crash Failover SLA): Although Chapter 4 shows raising memtable_size from 64 MiB to 256 MiB trims write amplification by 31 percent, Chapter 8 recovery benchmarks prove that memtable_size above 128 MiB on hosts with 4 or fewer compaction threads stretches p99 crash-replay failover from 3.2 s to 19.8 s, violating Granite-KV's 8.0 s failover SLA; reconcile this trade-off by capping memtables at 96 MiB dual-buffer with 6 dedicated flush workers, or permitting 256 MiB only when snapshot_interval is at or below 30 s.",
+            "Trade-Off GK-TO2 (Compression Ratio vs CPU Saturation): Switching L2+ SSTables from LZ4 to Zstd level 6 shrinks storage footprint by 27 percent but saturates 8-core storage nodes above 45k writes/sec; reserve Zstd strictly for the bottommost cold level."
+          ]
+        },
+        {
+          "num": 9,
+          "title": "Prometheus Metric Names & Grafana Panel Palettes",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Metrics Note GK-MET1: Counter series end with the _total suffix and latency histograms export fixed bucket boundaries in seconds for dashboard aggregation.",
+            "Metrics Note GK-MET2: Alert routing templates attach cluster region and rack labels purely for incident dashboard grouping."
+          ]
+        },
+        {
+          "num": 10,
+          "title": "Rack Inventory Tagging & Cold-Spare Logistics",
+          "pages": 14,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Inventory Note GK-INV1: Cold-spare NVMe sleds carry asset barcode stickers linked to the datacenter cage inventory spreadsheet.",
+            "Inventory Note GK-INV2: Top-of-rack patch cables follow color coding by VLAN role to assist field technicians during scheduled cabling refreshes."
+          ]
+        },
+        {
+          "num": 11,
+          "title": "Appendix A: Asymmetric Partition Split-Brain Proof",
+          "pages": 18,
+          "kind": "core",
+          "anchor_blocks": [
+            "Boundary Derivation GK-BD1 (Asymmetric Partition Lease Overlap Contradiction): Whereas Chapter 3 states that setting Raft pre-vote timeout to 1.5 * T_election (1800 ms) prevents disruptive elections during symmetric partitions, Section 11.4 proves that under asymmetric one-way packet loss exceeding 18 percent on the follower-to-leader ACK path only, followers still receive leader AppendEntries while ACKs drop, creating a 310 ms split-brain read-lease overlap window after a newly elected leader steps up unless check_quorum aborts stale leader leases at 0.65 * T_election (780 ms).",
+            "Boundary Derivation GK-BD2 (Clock Step Bound Under Asymmetric RTT): When median one-way RTT variance exceeds 95 ms alongside 200 ppm oscillator skew, the safety margin in T_lease = T_election / (1 + 2 * eps_clock) shrinks by 2 * RTT_p99; subtract 2 * RTT_p99 explicitly before granting any linearizable local read."
+          ]
+        },
+        {
+          "num": 12,
+          "title": "Appendix B: Wire Protocol Glossary & Version Matrix",
+          "pages": 18,
+          "kind": "distractor",
+          "anchor_blocks": [
+            "Glossary Note GK-GL1: Storage engine wire protocol headers encode big-endian frame lengths and schema revision tags for rolling upgrades.",
+            "Glossary Note GK-GL2: Rolling cluster upgrades advance at most one minor release step at a time while preserving backward-compatible snapshot headers."
+          ]
+        }
+      ]
+    }
+  ]
+}

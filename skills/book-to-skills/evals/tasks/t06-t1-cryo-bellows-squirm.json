@@ -1,0 +1,60 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t06-t1-cryo-bellows-squirm",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 convoluted bellows acoustic flutter threshold and liner fix",
+  "prompt": "Above what local propellant throat velocity do unlined Kestrel-9 convoluted bellows experience flow-induced squirm, at what acoustic frequency band does flutter appear, and how must the flow liner be welded?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "7.8",
+    "410",
+    "590"
+  ],
+  "must_any_groups": [
+    [
+      "upstream"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response identify the 7.8 m/s local throat velocity threshold and 410 Hz to 590 Hz flutter band?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify welding internal flow-liner sleeves strictly at the upstream cuff?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Above 7.8 m/s throat velocity, unlined bellows experience acoustic flutter at 410 Hz to 590 Hz; install internal flow-liner sleeves welded strictly at the upstream cuff."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Flutter begins above 15 m/s at 100 Hz; weld the liner on both upstream and downstream ends."
+  }
+}

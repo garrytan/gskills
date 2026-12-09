@@ -1,0 +1,65 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t49-t3-vesper-mixed-pdf-ec1",
+  "skill": "book-to-skills",
+  "title": "Verify mixed-layer PDF single scanned table recovery under EC-1",
+  "prompt": "In the 168-page vesper-pdn-handbook.pdf, 162 pages have clean vector text while only 6 pages (24, 52, 81, 109, 134, 156) contain scanned tables. Explain why a document-wide average density gate fails under EC-1, and prove recovery by citing exact numeric facts from Pages 24, 52, and 81.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "1.85",
+    "3.2",
+    "248",
+    "41"
+  ],
+  "must_any_groups": [
+    [
+      "per-page",
+      "individually",
+      "page"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that a document-wide average hides sparse isolated scanned pages, whereas per-page density/garble gating flags only the 6 scanned pages individually (EC-1)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response verify OCR recovery by accurately citing Page 24 (1.85 mOhm / 14.5 pH), Page 52 (3.2 A/mm^2), and Page 81 (> 3 passes > 248 C -> +41% Rth)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "A document-wide average passes because 162/168 pages have dense vector text, silently dropping the 6 scanned tables (EC-1). Per-page gating flags only Pages 24, 52, 81, 109, 134, and 156, recovering Z_target <= 1.85 mOhm (p. 24), 3.2 A/mm^2 continuous busbar limit (p. 52), and +41 percent thermal resistance jump past 3 reflows > 248 C (p. 81)."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Document-wide average character count reliably detects 6 scanned pages out of 168."
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t19-t1-granite-learner-gap",
+  "skill": "book-to-skills",
+  "title": "Granite-KV learner log truncation ERR_GAP_UNRECOVERABLE prevention",
+  "prompt": "What causes ERR_GAP_UNRECOVERABLE during Granite-KV learner catch-up, what cold rebuild penalty does it incur, and what snapshot_retention_epochs floor and watermark pinning window prevent it?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "3",
+    "4.2",
+    "15"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that advancing compact_log_floor past an active learner's match_index with snapshot_retention_epochs < 3 triggers ERR_GAP_UNRECOVERABLE and forces a 4.2 TiB cold rebuild?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify holding snapshot_retention_epochs >= 3 and pinning learner watermarks for up to 15 minutes?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Advancing compact_log_floor past an active learner's match_index when snapshot_retention_epochs < 3 causes ERR_GAP_UNRECOVERABLE and forces a 4.2 TiB cold rebuild; maintain snapshot_retention_epochs >= 3 and pin learner watermarks up to 15 minutes."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Set snapshot_retention_epochs to 1; learner gaps auto-recover in 10 seconds."
+  }
+}

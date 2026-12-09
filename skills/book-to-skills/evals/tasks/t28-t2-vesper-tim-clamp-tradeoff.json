@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t28-t2-vesper-tim-clamp-tradeoff",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 TIM clamp pressure envelope trade-off (OCR Page 134)",
+  "prompt": "Our mechanical team proposes raising Vesper-4 cold-plate clamping load from 240 kPa to 410 kPa to thin the TIM bondline, while manufacturing prefers 140 kPa to simplify torqueing. Explain the failure mode on both extremes and specify the clamping procedure.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "380",
+    "170",
+    "0.18",
+    "240"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response warn that > 380 kPa cracks ceramic substrates while < 170 kPa increases junction-to-case Rth by +0.18 C/W?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response target 240 kPa clamp load tightened in 3 equal steps with calibrated constant-force spring pins?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Exceeding 380 kPa cracks ceramic substrates, while dropping below 170 kPa increases Rth by +0.18 C/W. Hold clamp load at 240 kPa using calibrated constant-force spring screws torqued in 3 equal steps."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Clamp at 410 kPa with rigid bolts to minimize thermal resistance."
+  }
+}

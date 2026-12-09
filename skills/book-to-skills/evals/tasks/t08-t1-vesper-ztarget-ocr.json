@@ -1,0 +1,72 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t08-t1-vesper-ztarget-ocr",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 PDN target impedance and via-pair loop inductance (OCR Page 24)",
+  "prompt": "For the Vesper-4 platform power delivery network, what is the maximum plane-pair target impedance Z_target, over what frequency band does it apply, and what is the maximum via-pair mounting loop inductance?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-1",
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "1.85",
+    "42",
+    "14.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "numeric_checks": [
+    {
+      "label": "z_target_mOhm",
+      "value": 1.85,
+      "tolerance": 0.05,
+      "unit_pattern": "mOhm"
+    },
+    {
+      "label": "loop_inductance_pH",
+      "value": 14.5,
+      "tolerance": 0.2,
+      "unit_pattern": "pH"
+    }
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state Z_target <= 1.85 mOhm across 100 kHz to 42 MHz (from Page 24 Table 2.4)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify via-pair mounting loop inductance <= 14.5 pH over 45 um thin-core FR-408HR?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Vesper-4 requires plane-pair target impedance Z_target <= 1.85 mOhm from 100 kHz to 42 MHz and via-pair mounting loop inductance <= 14.5 pH across 45 um thin-core FR-408HR."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Target impedance is 5 mOhm up to 10 MHz with 50 pH via inductance."
+  }
+}

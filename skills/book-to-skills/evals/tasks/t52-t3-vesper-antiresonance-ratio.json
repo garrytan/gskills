@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t52-t3-vesper-antiresonance-ratio",
+  "skill": "book-to-skills",
+  "title": "Quantify Vesper-4 anti-resonance violation ratio across Pages 24 and 109",
+  "prompt": "Cross-referencing OCR-recovered Page 24 (Z_target) and OCR-recovered Page 109 (parallel 22 uF MLCC anti-resonance peak), calculate the exact factor by which the 6.8 MHz peak violates Z_target and verify the capacitor count threshold where it starts.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "9.4",
+    "1.85",
+    "5.08",
+    "18"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cross-reference 9.4 mOhm (Page 109) against 1.85 mOhm Z_target (Page 24), computing 9.4 / 1.85 = 5.08x (> 5x violation)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response identify the > 18 identical 22 uF MLCC parallel count threshold?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Cross-referencing Page 109 (9.4 mOhm anti-resonance peak at 6.8 MHz for > 18 identical 22 uF MLCCs) against Page 24 (1.85 mOhm Z_target) gives 9.4 / 1.85 = 5.08x over target."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "The peak is 2.1 mOhm, only 1.1x over target, starting at 50 capacitors."
+  }
+}

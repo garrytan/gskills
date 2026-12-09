@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t12-t1-vesper-dcbias",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 Class-II ceramic DC-bias derating rule",
+  "prompt": "When sizing Vesper-4 Class-II ceramic decoupling banks biased at 50 percent of rated voltage, up to what percentage of nominal capacitance is lost and at what temperature must vendor DC-bias curves be evaluated?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "48",
+    "85"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state up to 48% capacitance loss at 50% rated voltage?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify sizing decoupling banks from vendor DC-bias curves at 85 C?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Class-II ceramics biased at 50 percent rated voltage lose up to 48 percent of nominal capacitance; size banks using vendor DC-bias curves at 85 C rather than zero-volt ratings."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Class-II ceramics lose 10 percent at half voltage; evaluate at 25 C."
+  }
+}

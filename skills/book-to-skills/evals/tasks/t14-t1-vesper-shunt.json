@@ -1,0 +1,61 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t14-t1-vesper-shunt",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 hot-swap sense shunt specification and drift tolerance",
+  "prompt": "What shunt resistance, power rating, terminal style, and current-limit drift tolerance does Vesper-4 specify for its 48 V hot-swap controller?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "0.5",
+    "4",
+    "2.5"
+  ],
+  "must_any_groups": [
+    [
+      "kelvin",
+      "four-terminal"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response specify a 0.5 mOhm, 4 W four-terminal Kelvin metal-strip shunt resistor?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state the +/- 2.5% current-limit threshold drift tolerance?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Use a 0.5 mOhm, 4 W four-terminal metal-strip shunt with symmetric Kelvin sense routing to hold current-limit threshold drift within +/- 2.5 percent."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Use a standard 5 mOhm 1 W two-terminal resistor with +/- 10 percent tolerance."
+  }
+}

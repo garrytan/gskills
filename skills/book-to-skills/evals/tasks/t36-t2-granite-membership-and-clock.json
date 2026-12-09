@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t36-t2-granite-membership-and-clock",
+  "skill": "book-to-skills",
+  "title": "Granite-KV safe multi-voter replacement and monotonic lease clock",
+  "prompt": "When replacing two Raft voters simultaneously during a Granite-KV cluster maintenance window where NTP may step wall clocks backward, what consensus transition protocol and OS clock source are mandatory?",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "CLOCK_MONOTONIC_RAW"
+  ],
+  "must_any_groups": [
+    [
+      "joint consensus",
+      "C_old,new"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response mandate two-phase joint consensus (C_old,new -> C_new) whenever altering more than one voter simultaneously?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response mandate CLOCK_MONOTONIC_RAW (never wall-clock gettimeofday) for lease expiration timers?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Changing more than one voter simultaneously requires two-phase joint consensus (C_old,new -> C_new), and all lease expiration timers must read CLOCK_MONOTONIC_RAW rather than wall-clock gettimeofday to stay immune to backward NTP steps."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Swap both voters in one step and use wall-clock gettimeofday for lease timers."
+  }
+}

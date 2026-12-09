@@ -1,0 +1,60 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t34-t2-granite-compression-tradeoff",
+  "skill": "book-to-skills",
+  "title": "Granite-KV LZ4 vs Zstd level 6 CPU saturation trade-off",
+  "prompt": "We switched all Granite-KV L2+ SSTables from LZ4 to Zstd level 6 to save disk space on 8-core nodes sustaining 55k writes/sec, and CPU pinned at 100%. State the handbook trade-off metrics and compliant placement rule.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "27",
+    "45"
+  ],
+  "must_any_groups": [
+    [
+      "bottommost",
+      "cold"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Zstd level 6 saving 27% storage while saturating 8-core nodes above 45k writes/sec?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify reserving Zstd strictly for the bottommost cold level (keeping LZ4 on active upper levels)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Zstd level 6 shrinks storage by 27 percent but saturates 8-core storage nodes above 45k writes/sec; keep LZ4 on upper levels and reserve Zstd strictly for the bottommost cold level."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Enable Zstd level 9 across L0 through L4 to maximize compression ratio."
+  }
+}

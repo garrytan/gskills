@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t05-t1-cryo-bellows-fatigue",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 Inconel-718 bellows lateral misalignment cycle derating",
+  "prompt": "An inspection of a Kestrel-9 two-ply Inconel-718 expansion bellows shows 3.4 mm axial deflection plus 0.95 mm lateral misalignment. How does this affect qualified cycle life compared to pure axial deflection, and what corrective step is required?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "420",
+    "115",
+    "0.85"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state nominal pure-axial qualification of 420 cycles at 3.4 mm deflection?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state that lateral misalignment > 0.85 mm collapses fatigue life to 115 cycles and requires tie-rod shimming prior to pressurization?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Pure axial qualification at 3.4 mm is 420 cycles, but lateral offset above 0.85 mm collapses fatigue life to 115 cycles and requires mandatory tie-rod shimming before pressurization."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Inconel bellows tolerate 1000 cycles even with 2 mm lateral misalignment."
+  }
+}

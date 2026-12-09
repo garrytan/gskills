@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t29-t2-vesper-busbar-interleave-and-thermal",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 48 V busbar stray inductance and pulsed thermal duty",
+  "prompt": "Combine Vesper-4's laminated busbar interleaving rule and scanned Table 4.2 current-density limits to specify a 48 V busbar carrying 360 A continuous at 80 C ambient with 500 A 8-second surges.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "9",
+    "3.2",
+    "4.6",
+    "125"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response apply 3.2 A/mm^2 continuous (requiring >= 112.5 mm^2) and 4.6 A/mm^2 pulsed < 12 s (with 120 s cooldown)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response include interleaved +/- sheets with >= 125 um polyimide dielectric keeping stray inductance < 9 nH per 100 mm?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "At 80 C ambient (> 78 C), size cross-section to >= 112.5 mm^2 (360 A / 3.2 A/mm^2 continuous; 500 A / 112.5 = 4.44 <= 4.6 A/mm^2 pulsed < 12 s with 120 s cooldown), interleaving +/- bars with >= 125 um polyimide to keep stray inductance < 9 nH per 100 mm."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "A 50 mm^2 single un-interleaved bar with 50 um insulation is adequate."
+  }
+}
