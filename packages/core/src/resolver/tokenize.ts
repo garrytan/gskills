@@ -19,8 +19,8 @@ import { CJK_SLUG_CHARS } from '../util/cjk.js';
 
 export const TOKENIZER_ID = 'gbrain-skill-lex-v2';
 
-const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
-const HAS_CJK = new RegExp(`[${CJK_SLUG_CHARS}]`);
+export const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
+export const HAS_CJK = new RegExp(`[${CJK_SLUG_CHARS}]`);
 const CJK_SEGMENTS = new RegExp(`[${CJK_SLUG_CHARS}]+|[^${CJK_SLUG_CHARS}]+`, 'g');
 const ASCII_ALNUM = /^[A-Za-z0-9]+$/;
 const PLURAL_ALLCAPS = /^[A-Z]{2,}s$/;

@@ -1,0 +1,179 @@
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ALL_HARNESS_BINS, filteredPath, install, jsonError, makeEnv, makeSource, REPO, run, shimBin, tempDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
+
+function convertBinToV3(catDir, { ownerPrefix = 'gskills' } = {}) {
+  const raw = fs.readFileSync(path.join(catDir, 'index.bin'));
+  const hLen = raw.readUInt32LE(8);
+  const hdr = JSON.parse(raw.subarray(44, 44 + hLen).toString('utf8'));
+  const oldBase = (44 + hLen + 7) & ~7;
+  const v3End = hdr.sections.ngramOff[0];
+  const body = raw.subarray(oldBase, v3End);
+  hdr.ranker.version = 3;
+  hdr.ranker.params.w.body = 0.35;
+  delete hdr.n_ngram_postings;
+  for (const k of ['ngramOff', 'ngramDoc', 'ngramTf', 'ngramNorm']) delete hdr.sections[k];
+  const shift = (base) => {
+    const out = { ...hdr, sections: {} };
+    for (const [k, [off, len]] of Object.entries(hdr.sections)) out.sections[k] = [off - oldBase + base, len];
+    return out;
+  };
+  let hBytes = Buffer.from(JSON.stringify(shift(oldBase)));
+  let newBase = (44 + hBytes.length + 7) & ~7;
+  for (let i = 0; i < 4; i++) {
+    hBytes = Buffer.from(JSON.stringify(shift(newBase)));
+    const nextBase = (44 + hBytes.length + 7) & ~7;
+    if (nextBase === newBase) break;
+    newBase = nextBase;
+  }
+  const v3Bin = Buffer.alloc(newBase + body.length);
+  raw.copy(v3Bin, 0, 0, 8);
+  v3Bin.writeUInt32LE(hBytes.length, 8);
+  createHash('sha256').update(hBytes).digest().copy(v3Bin, 12);
+  hBytes.copy(v3Bin, 44);
+  body.copy(v3Bin, newBase);
+  fs.writeFileSync(path.join(catDir, 'index.bin'), v3Bin);
+
+  const rec = JSON.parse(fs.readFileSync(path.join(catDir, 'receipt.json'), 'utf8'));
+  rec.ranker.version = 3;
+  rec.ranker.params.w.body = 0.35;
+  rec.index.size = v3Bin.length;
+  rec.index.index_hash = createHash('sha256').update(v3Bin).digest('hex');
+  if (Array.isArray(rec.build?.rebuild_argv) && rec.build.rebuild_argv.length > 0) {
+    rec.build.rebuild_argv[0] = ownerPrefix;
+  }
+  fs.writeFileSync(path.join(catDir, 'receipt.json'), JSON.stringify(rec, null, 2));
+}
+
+function patchRankerVersion(catDir, badVersion) {
+  const binPath = path.join(catDir, 'index.bin');
+  const raw = fs.readFileSync(binPath);
+  const hLen = raw.readUInt32LE(8);
+  const hdr = JSON.parse(raw.subarray(44, 44 + hLen).toString('utf8'));
+  const oldBase = (44 + hLen + 7) & ~7;
+  const body = raw.subarray(oldBase);
+  hdr.ranker.version = badVersion;
+  const shift = (base) => {
+    const out = structuredClone(hdr);
+    for (const [k, [off, len]] of Object.entries(out.sections)) out.sections[k] = [off - oldBase + base, len];
+    return out;
+  };
+  let hBytes = Buffer.from(JSON.stringify(shift(oldBase)));
+  let newBase = (44 + hBytes.length + 7) & ~7;
+  for (let i = 0; i < 4; i++) {
+    hBytes = Buffer.from(JSON.stringify(shift(newBase)));
+    const nextBase = (44 + hBytes.length + 7) & ~7;
+    if (nextBase === newBase) break;
+    newBase = nextBase;
+  }
+  const out = Buffer.alloc(newBase + body.length);
+  raw.copy(out, 0, 0, 8);
+  out.writeUInt32LE(hBytes.length, 8);
+  createHash('sha256').update(hBytes).digest().copy(out, 12);
+  hBytes.copy(out, 44);
+  body.copy(out, newBase);
+  fs.writeFileSync(binPath, out);
+  const rec = JSON.parse(fs.readFileSync(path.join(catDir, 'receipt.json'), 'utf8'));
+  rec.ranker.version = badVersion;
+  rec.index.size = out.length;
+  rec.index.index_hash = createHash('sha256').update(out).digest('hex');
+  fs.writeFileSync(path.join(catDir, 'receipt.json'), JSON.stringify(rec, null, 2));
+}
+
+describe('router v4 CLI diagnostics and doctor integration', () => {
+  let root;
+  let src;
+  beforeAll(() => {
+    root = tempDir('router-v4-cli');
+    src = makeSource(root, 'skills-v1');
+    const slugs = fs.readdirSync(path.join(src, 'skills')).filter((n) => fs.existsSync(path.join(src, 'skills', n, 'SKILL.md')));
+    const modes = Object.fromEntries(slugs.map((s) => [s, { brain_mode: 'none' }]));
+    fs.writeFileSync(path.join(src, 'brain-modes.json'), JSON.stringify({ skills: modes }, null, 2) + '\n');
+  });
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  test('skills resolve maps incompatible and corrupt indexes distinctly without leaking prompt text, and doctor surfaces standalone v3 catalogs', () => {
+    const binDir = shimBin(root, { codex: 'echo "codex-cli 0.117.0"' });
+    const env = makeEnv(path.join(root, 'standalone'), { PATH: binDir + ':' + filteredPath(process.env.PATH || '', ALL_HARNESS_BINS) });
+    const inst = install(src, ['--harness', 'codex', '--yes', '--json'], env);
+    expect(inst.status).toBe(0);
+
+    const cli = path.join(env.HOME, '.gskills', 'app', 'lib', 'install', 'cli.mjs');
+    const catDir = path.join(env.HOME, '.gskills', 'skill-index', 'codex-user');
+    expect(fs.existsSync(path.join(catDir, 'index.bin'))).toBe(true);
+
+    const origBin = fs.readFileSync(path.join(catDir, 'index.bin'));
+    const origRec = fs.readFileSync(path.join(catDir, 'receipt.json'));
+
+    // 1. Convert standalone catalog to v3: skills resolve works cleanly via dual-read AND doctor reports stale_ranker
+    convertBinToV3(catDir, { ownerPrefix: 'gskills' });
+    const resV3 = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', 'qr code', '--json'], env);
+    expect(resV3.status).toBe(0);
+
+    const docV3 = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docV3.status).toBe(0);
+    const docJson = JSON.parse(docV3.stdout);
+    expect(Array.isArray(docJson.doctor.resolver_indexes)).toBe(true);
+    const entry = docJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user');
+    expect(entry).toBeDefined();
+    expect(entry.status).toBe('stale_ranker');
+    expect(entry.owner).toBe('gskills');
+    expect(entry.found_version).toBe(3);
+    expect(entry.current_version).toBe(4);
+    expect(entry.fix).toContain('gskills skills index build');
+    expect(entry.fix).not.toContain('gskills rollback');
+
+    // 2. Patch catalog to unsupported ranker v2 -> GSKILLS_INDEX_INCOMPATIBLE, zero prompt leak!
+    const secretPrompt = 'CONFIDENTIAL_PROMPT_MARKER_987654';
+    patchRankerVersion(catDir, 2);
+    const rInc = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', secretPrompt, '--json'], env);
+    expect(rInc.status).toBe(1);
+    const eInc = jsonError(rInc);
+    expect(eInc.code).toBe('GSKILLS_INDEX_INCOMPATIBLE');
+    expect(eInc.side_effects).toBe('none');
+    expect(eInc.context.catalog).toBe('codex-user');
+    expect(eInc.context.found_version).toBe(2);
+    expect(eInc.context.supported_versions).toEqual([3, 4]);
+    expect(eInc.context.docs).toBe('docs/skill-resolver.md#index-compatibility');
+    expect(rInc.stderr).not.toContain(secretPrompt);
+    expect(eInc.fix).not.toContain('gskills rollback');
+
+    // 3. Restore v4 receipt & corrupt index.bin bytes -> GSKILLS_INDEX_CORRUPT, zero prompt leak!
+    const binPath = path.join(catDir, 'index.bin');
+    const recPath = path.join(catDir, 'receipt.json');
+    fs.writeFileSync(recPath, origRec);
+    const corruptBytes = Buffer.from(origBin);
+    corruptBytes[0] = 0x00;
+    fs.writeFileSync(binPath, corruptBytes);
+    const rCor = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', secretPrompt, '--json'], env);
+    expect(rCor.status).toBe(1);
+    const eCor = jsonError(rCor);
+    expect(eCor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(eCor.side_effects).toBe('none');
+    expect(eCor.context.catalog).toBe('codex-user');
+    expect(eCor.context.reason).toBe('corrupt');
+    expect(eCor.context.docs).toBe('docs/skill-resolver.md#index-compatibility');
+    expect(rCor.stderr).not.toContain(secretPrompt);
+
+    // 4. Linked GBrain-owned corrupt index never advises deleting from gskills or running gskills skills index build
+    const statePath = path.join(env.HOME, '.gskills', 'state.json');
+    const st = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    st.install_profile = 'gbrain';
+    st.resolver_state_root = path.join(env.HOME, '.gskills');
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2));
+    const rec = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+    rec.build.rebuild_argv = ['gbrain', 'skills', 'index', 'build', '--catalog', 'codex-user'];
+    fs.writeFileSync(recPath, JSON.stringify(rec, null, 2));
+    const rLinkedCor = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', secretPrompt, '--json'], env);
+    expect(rLinkedCor.status).toBe(1);
+    const eLinkedCor = jsonError(rLinkedCor);
+    expect(eLinkedCor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(eLinkedCor.fix).toContain('gbrain skills index build');
+    expect(eLinkedCor.fix).not.toContain('gskills skills index build');
+    expect(rLinkedCor.stderr).not.toContain(secretPrompt);
+  });
+});

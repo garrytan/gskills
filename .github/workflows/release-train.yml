@@ -39,7 +39,9 @@ jobs:
       runtime_changed: ${{ steps.plan.outputs.runtime_changed }}
       promote_stable_due: ${{ steps.plan.outputs.promote_stable_due }}
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
-      manifest_cache_key: ${{ steps.manifest.outputs.manifest_cache_key }}
+      manifest_cache_key: ${{ steps.core-tarball.outputs.release_cache_key }}
+      core_tarball_name: ${{ steps.core-tarball.outputs.tarball_name }}
+      core_tarball_sha256: ${{ steps.core-tarball.outputs.tarball_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -299,15 +301,34 @@ jobs:
             --out "$OUT_DIR"
           SHA="$(sha256sum "$OUT_DIR/gskills-manifest.json" | awk '{print $1}')"
           echo "manifest_sha256=$SHA" >> "$GITHUB_OUTPUT"
-          echo "manifest_cache_key=release-train-manifest-${{ github.run_id }}-${{ github.run_attempt }}-$SHA" >> "$GITHUB_OUTPUT"
           echo "Verified candidate ${{ steps.plan.outputs.next_tag }} manifest sha256=$SHA"
 
-      - name: Save verified manifest for publish jobs
+      - name: Pack and verify @gskills/core release tarball
+        if: steps.plan.outputs.needs_release == 'true'
+        id: core-tarball
+        run: |
+          npm ci --ignore-scripts
+          node packages/core/scripts/build.mjs --check
+          node packages/core/scripts/package-smoke.mjs
+          OUT_DIR="$RUNNER_TEMP/release-out"
+          mkdir -p "$OUT_DIR"
+          CORE_VER="$(node -p "require('./packages/core/package.json').version")"
+          TGZ_NAME="gskills-core-${CORE_VER}.tgz"
+          npm pack --workspace packages/core --pack-destination "$OUT_DIR"
+          [ -f "$OUT_DIR/$TGZ_NAME" ] || { echo "::error::Expected $TGZ_NAME missing"; exit 1; }
+          TGZ_SHA="$(sha256sum "$OUT_DIR/$TGZ_NAME" | awk '{print $1}')"
+          printf '%s  %s\n' "$TGZ_SHA" "$TGZ_NAME" > "$OUT_DIR/${TGZ_NAME}.sha256"
+          echo "tarball_name=$TGZ_NAME" >> "$GITHUB_OUTPUT"
+          echo "tarball_sha256=$TGZ_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_cache_key=release-train-out-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.manifest.outputs.manifest_sha256 }}-$TGZ_SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified $TGZ_NAME sha256=$TGZ_SHA"
+
+      - name: Save verified release artifacts for publish jobs
         if: steps.plan.outputs.needs_release == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
-          key: ${{ steps.manifest.outputs.manifest_cache_key }}
+          path: ${{ runner.temp }}/release-out
+          key: ${{ steps.core-tarball.outputs.release_cache_key }}
 
   publish-payload-release:
     name: publish payload-only release
@@ -330,11 +351,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Restore verified manifest
+      - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          path: ${{ runner.temp }}/release-out
           key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified payload release and manifest blob
         env:
@@ -381,6 +402,24 @@ jobs:
             fi
           fi
 
+      - name: Publish @gskills/core tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TGZ_NAME: ${{ needs.plan-and-verify.outputs.core_tarball_name }}
+          EXPECTED_TGZ_SHA: ${{ needs.plan-and-verify.outputs.core_tarball_sha256 }}
+        run: |
+          TGZ="$RUNNER_TEMP/release-out/$TGZ_NAME"
+          SUM="$RUNNER_TEMP/release-out/${TGZ_NAME}.sha256"
+          [ -f "$TGZ" ] && [ -f "$SUM" ] || { echo "::error::Verified @gskills/core tarball or checksum missing"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$TGZ" | awk '{print $1}')"
+          [ "$ACTUAL_SHA" = "$EXPECTED_TGZ_SHA" ] || { echo "::error::Tarball digest mismatch ($ACTUAL_SHA != $EXPECTED_TGZ_SHA)"; exit 1; }
+          if gh release view "$NEXT_TAG" >/dev/null 2>&1; then
+            gh release upload "$NEXT_TAG" "$TGZ" "$SUM" --clobber
+          else
+            gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
+          fi
+
   publish-runtime-release:
     name: publish runtime-changing release (approval gated)
     needs: plan-and-verify
@@ -403,11 +442,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-      - name: Restore verified manifest
+      - name: Restore verified release artifacts
         id: restore-manifest
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/release-out/gskills-manifest.json
+          path: ${{ runner.temp }}/release-out
           key: ${{ needs.plan-and-verify.outputs.manifest_cache_key }}
       - name: Tag verified runtime release and manifest blob
         env:
@@ -452,4 +491,22 @@ jobs:
               git tag -f -a stable "$HEAD_SHA" -m "Stable release $NEXT_TAG"
               git push origin refs/tags/stable
             fi
+          fi
+
+      - name: Publish @gskills/core tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_TAG: ${{ needs.plan-and-verify.outputs.next_tag }}
+          TGZ_NAME: ${{ needs.plan-and-verify.outputs.core_tarball_name }}
+          EXPECTED_TGZ_SHA: ${{ needs.plan-and-verify.outputs.core_tarball_sha256 }}
+        run: |
+          TGZ="$RUNNER_TEMP/release-out/$TGZ_NAME"
+          SUM="$RUNNER_TEMP/release-out/${TGZ_NAME}.sha256"
+          [ -f "$TGZ" ] && [ -f "$SUM" ] || { echo "::error::Verified @gskills/core tarball or checksum missing"; exit 1; }
+          ACTUAL_SHA="$(sha256sum "$TGZ" | awk '{print $1}')"
+          [ "$ACTUAL_SHA" = "$EXPECTED_TGZ_SHA" ] || { echo "::error::Tarball digest mismatch ($ACTUAL_SHA != $EXPECTED_TGZ_SHA)"; exit 1; }
+          if gh release view "$NEXT_TAG" >/dev/null 2>&1; then
+            gh release upload "$NEXT_TAG" "$TGZ" "$SUM" --clobber
+          else
+            gh release create "$NEXT_TAG" "$TGZ" "$SUM" --title "$NEXT_TAG" --generate-notes
           fi

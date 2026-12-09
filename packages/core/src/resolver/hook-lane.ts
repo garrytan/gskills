@@ -20,8 +20,8 @@ import type { TurnOutput } from './resolve.js';
 import type { LaneWorkerPins, LaneWorkerTurn } from './hook-worker.js';
 import { laneWorkerFailed, laneWorkerReady, takeLaneWorker } from './lane-worker.js';
 import { releaseLease } from './lock.js';
-import { isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
-import { RANKER_ID, RANKER_VERSION } from './index-format.js';
+import { extractRebuildSubcommand, isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
+import { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { readBookSurfacingGate } from './book-index.js';
 
@@ -82,7 +82,8 @@ export function decodeLaneOutput(harness: LaneHarness, line: string): string {
     return '';
   }
 }
-const SPAWN_INTERVAL_MS = 60_000;
+export const REBUILD_RETRY_COOLDOWN_MS = 60_000;
+const SPAWN_INTERVAL_MS = REBUILD_RETRY_COOLDOWN_MS;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
 const COMMIT_RESERVE_MS = 10;
 /** Time kept back from the deadline after the session GC pass, for the exit. */
@@ -165,10 +166,10 @@ const LANE_IO: Record<LaneHarness, HarnessIo> = {
   },
 };
 
-/** Start a detached gbrain command (a catalog build, or observed capture under observe-<harness>) at most once a minute per key (stamp under logs/). */
-async function scheduleBuild(home: string, catalog: string, args: string[], spawnFn: (argv: string[]) => void): Promise<boolean> {
+/** Start a detached catalog build command at most once per REBUILD_RETRY_COOLDOWN_MS per key (stamp under logs/), allowing bounded retries after an interrupted or skipped rebuild. */
+async function scheduleBuild(home: string, catalog: string, args: string[], spawnFn: (argv: string[]) => void, cooldownMs = SPAWN_INTERVAL_MS): Promise<boolean> {
   const stamp = join(logsDir(home), `spawn-${assertCatalogName(catalog)}.stamp`);
-  try { if (Date.now() - (await stat(stamp)).mtimeMs < SPAWN_INTERVAL_MS) return false; } catch { /* none */ }
+  try { if (Date.now() - (await stat(stamp)).mtimeMs < cooldownMs) return false; } catch { /* none */ }
   try {
     await mkdir(logsDir(home), { recursive: true, mode: 0o700 });
     await writeFile(stamp, '', { mode: 0o600 });
@@ -286,7 +287,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     if (!SESSION_START_SOURCES.includes(hookEvent.source as string)) return { outcome: reset ? 'reset' : 'off' };
     await io.adapters?.onSessionStartRefresh?.(harness, home);
     const sessionCatalogs = harness === 'claude-code' ? [userCatalogName(harness), CLAUDE_PLUGINS_CATALOG] : [userCatalogName(harness)];
-    if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true });
+    const retryCooldownMs = env.GBRAIN_TEST_REBUILD_COOLDOWN_MS !== undefined && Number.isFinite(Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) ? Math.max(0, Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) : SPAWN_INTERVAL_MS;
+    if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true, cooldownMs: retryCooldownMs });
     const pins = (settings.section.pins as Record<string, unknown> | null | undefined)?.[userCatalogName(harness)];
     let pinned = '';
     if (Array.isArray(pins) && pins.length > 0) {
@@ -345,7 +347,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
-  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  const retryCooldownMs = env.GBRAIN_TEST_REBUILD_COOLDOWN_MS !== undefined && Number.isFinite(Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) ? Math.max(0, Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) : SPAWN_INTERVAL_MS;
+  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true, cooldownMs: retryCooldownMs } : { cooldownMs: retryCooldownMs });
   const routerLog: LaneRouterLog | undefined = out.router ? { by: out.router.answered_by, ...(out.router.fallback ? { code: out.router.fallback.code } : {}), ms: out.router.ms } : undefined;
   const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
   if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
@@ -421,15 +424,15 @@ async function projectCatalog(harness: 'claude-code' | 'codex', root: string, ho
   } catch { return null; }
 }
 
-/** Rebuild each catalog the turn marked stale (stale.stamp), or incompatible after an upgrade, from its receipt's recorded command; healthy sibling catalogs stay untouched. */
+/** Rebuild each host-authorized catalog the turn marked stale (stale.stamp), upgradeable (< RANKER_VERSION), or incompatible, from its receipt's recorded command; linked/sibling catalogs stay untouched. */
 async function scheduleStaleRebuilds(
   runtime: HostRuntimeData,
   home: string,
   catalogs: string[],
   spawnFn: (argv: string[]) => void,
-  opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean } = {},
+  opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean; cooldownMs?: number } = {},
 ): Promise<void> {
-  interface Candidate { name: string; argv: string[]; stale: boolean; incompatible: boolean }
+  interface Candidate { name: string; argv: string[]; stale: boolean; incompatible: boolean; upgradeable: boolean }
   const candidates: Candidate[] = [];
   let sawIncompatible = false;
   for (const name of catalogs) {
@@ -437,31 +440,25 @@ async function scheduleStaleRebuilds(
       const stale = await stat(catalogFile(home, name, 'stale.stamp')).then(() => true, () => false);
       if (!opts.checkIncompatibleReceipt && !stale) continue;
       const receipt = await readJsonFile(catalogFile(home, name, 'receipt.json'), RECEIPT_CAP_BYTES);
-      const incompatible = !isValidReceiptShape(receipt)
+      const validShape = isValidReceiptShape(receipt);
+      const incompatible = !validShape
         || receipt.schema_version !== 1
         || receipt.ranker.id !== RANKER_ID
-        || receipt.ranker.version !== RANKER_VERSION
+        || !(SUPPORTED_READ_RANKER_VERSIONS as readonly number[]).includes(receipt.ranker.version)
         || receipt.ranker.tokenizer !== TOKENIZER_ID;
+      const upgradeable = validShape && !incompatible && receipt.ranker.version < RANKER_VERSION;
       if (incompatible) sawIncompatible = true;
-      const buildObj = receipt && typeof receipt === 'object' && !Array.isArray(receipt)
-        ? (receipt as { build?: unknown }).build
-        : undefined;
-      const argv = buildObj && typeof buildObj === 'object' && !Array.isArray(buildObj)
-        ? (buildObj as { rebuild_argv?: unknown }).rebuild_argv
-        : undefined;
-      if (!Array.isArray(argv) || argv.some(a => typeof a !== 'string')) continue;
-      const prefix = runtime.rebuildCommandPrefix.length && runtime.rebuildCommandPrefix.every((part, i) => argv[i] === part)
-        ? runtime.rebuildCommandPrefix : runtime.allowedRebuildPrefixes.includes(argv[0]) ? [argv[0]] : [];
-      if (!prefix.length || argv.slice(prefix.length, prefix.length + 3).join(' ') !== 'skills index build') continue;
-      candidates.push({ name, argv: (argv as string[]).slice(prefix.length), stale, incompatible });
+      const subArgv = extractRebuildSubcommand(receipt, runtime);
+      if (!subArgv) continue;
+      candidates.push({ name, argv: subArgv, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;
     }
   }
   const toRun = opts.fallbackAllIfNoneIncompatible && !sawIncompatible
     ? candidates
-    : candidates.filter(c => c.stale || c.incompatible);
+    : candidates.filter(c => c.stale || c.incompatible || c.upgradeable);
   for (const c of toRun) {
-    try { await scheduleBuild(home, c.name, c.argv, spawnFn); } catch { /* best effort */ }
+    try { await scheduleBuild(home, c.name, c.argv, spawnFn, opts.cooldownMs); } catch { /* best effort */ }
   }
 }

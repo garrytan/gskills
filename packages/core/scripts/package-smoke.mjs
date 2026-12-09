@@ -81,6 +81,8 @@ assert.equal(typeof resolverPinnedBlock.parsePins, 'function');
 assert.equal(typeof resolverSources.readDirSources, 'function');
 assert.equal(typeof resolverBuild.buildSkillIndex, 'function');
 assert.equal(typeof resolverIndexFormat.IndexReader, 'function');
+assert.equal(resolverIndexFormat.RANKER_VERSION, 4);
+assert.deepEqual([...resolverIndexFormat.SUPPORTED_READ_RANKER_VERSIONS], [3, 4]);
 assert.equal(typeof resolverTokenize.splitWords, 'function');
 assert.equal(typeof resolverFsutil.writeFileDurable, 'function');
 assert.equal(typeof __setPickerTransportForTests, 'function');
@@ -179,11 +181,59 @@ assert.equal(unavailableCli.readiness, 'backend_unavailable');
 ${packedChecks}
 if (!compiled) {
   const receipt = await buildSkillIndexOffThread({ catalog: 'books', fromJson: JSON.stringify(skills), fromJsonStdin: true }, {runtime});
-  assert.equal(receipt.ranker.version, 3);
+  assert.equal(receipt.ranker.version, 4);
+  assert.equal(receipt.ranker.params.w.body, 0.2);
+  // Dual-read v3 smoke fixture derived from the built v4 index (strips additive v4 n-gram sections)
+  const { createHash } = await import('node:crypto');
+  const { mkdirSync, readFileSync, writeFileSync } = await import('node:fs');
+  const v4Dir = join(runtime.paths.stateRoot, 'skill-index', 'books');
+  const v3Dir = join(runtime.paths.stateRoot, 'skill-index', 'books-v3');
+  mkdirSync(v3Dir, { recursive: true });
+  const raw = readFileSync(join(v4Dir, 'index.bin'));
+  const hLen = raw.readUInt32LE(8);
+  const hdr = JSON.parse(raw.subarray(44, 44 + hLen).toString('utf8'));
+  const oldBase = (44 + hLen + 7) & ~7;
+  const v3End = hdr.sections.ngramOff[0];
+  const body = raw.subarray(oldBase, v3End);
+  hdr.ranker.version = 3;
+  hdr.ranker.params.w.body = 0.35;
+  delete hdr.n_ngram_postings;
+  for (const k of ['ngramOff', 'ngramDoc', 'ngramTf', 'ngramNorm']) delete hdr.sections[k];
+  const shift = (base) => {
+    const out = { ...hdr, sections: {} };
+    for (const [k, [off, len]] of Object.entries(hdr.sections)) out.sections[k] = [off - oldBase + base, len];
+    return out;
+  };
+  let hBytes = Buffer.from(JSON.stringify(shift(oldBase)));
+  let newBase = (44 + hBytes.length + 7) & ~7;
+  for (let i = 0; i < 4; i++) {
+    hBytes = Buffer.from(JSON.stringify(shift(newBase)));
+    const nextBase = (44 + hBytes.length + 7) & ~7;
+    if (nextBase === newBase) break;
+    newBase = nextBase;
+  }
+  const v3Bin = Buffer.alloc(newBase + body.length);
+  raw.copy(v3Bin, 0, 0, 8);
+  v3Bin.writeUInt32LE(hBytes.length, 8);
+  createHash('sha256').update(hBytes).digest().copy(v3Bin, 12);
+  hBytes.copy(v3Bin, 44);
+  body.copy(v3Bin, newBase);
+  writeFileSync(join(v3Dir, 'index.bin'), v3Bin);
+  const v3Rec = JSON.parse(readFileSync(join(v4Dir, 'receipt.json'), 'utf8'));
+  v3Rec.catalog.name = 'books-v3';
+  v3Rec.ranker.version = 3;
+  v3Rec.ranker.params.w.body = 0.35;
+  v3Rec.index.size = v3Bin.length;
+  v3Rec.index.index_hash = createHash('sha256').update(v3Bin).digest('hex');
+  writeFileSync(join(v3Dir, 'receipt.json'), JSON.stringify(v3Rec));
 }
 const input = { message: '/catalog books' };
 const result = await resolveSkills(input, { runtime, catalogs: ['books'], offline: true });
 assert.equal(result.output.suggestions[0].id, 'catalog');
+assert.equal(result.output.ranker.version, 4);
+const v3Result = await resolveSkills(input, { runtime, catalogs: ['books-v3'], offline: true });
+assert.equal(v3Result.output.suggestions[0].id, 'catalog');
+assert.equal(v3Result.output.ranker.version, 3);
 const worker = startLaneWorker(compiled ? join(dirname(Bun.main), 'worker.mjs') : new URL('./worker.mjs', import.meta.url));
 assert.ok(worker);
 try {

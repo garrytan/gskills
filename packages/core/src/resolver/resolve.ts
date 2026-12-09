@@ -60,16 +60,17 @@ import type { HostAdapters, HostRuntimeData } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import type { BuildReceipt } from './build.js';
-import { bundledContentHash, bundledStaleness, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
+import { bundledContentHash, bundledStaleness, canHostRebuild, hostVersionStale, pickerVersionMatches, dirFingerprintSlice, listCatalogs, readReceipt } from './catalog-files.js';
 import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget } from './config.js';
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
 import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX } from './limits.js';
 import { TOKENIZER_ID } from './tokenize.js';
-import { EXACT_NAME_PREFIX, IndexReader, RANKER_ID, RANKER_VERSION } from './index-format.js';
+import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
+import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
-import { extractSelectorCandidates, isAcknowledgement, maxIdf, mentionsSkillNormalized, rankIndex, reasonText, type Ranked, type RankResult } from './rank.js';
+import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
 import { commitSession, freshState, loadSession, sessionKey, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
@@ -273,15 +274,30 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
   const cli = formatCliPrefix(prefix);
   let receipt = readReceipt(home, name);
   if (!receipt) {
-    if (existsSync(catalogFile(home, name, 'index.bin'))) throw new ResolverError('skill_index_incompatible', `The catalog "${name}" has an index but no readable receipt.`, { suggestion: `Rebuild it with ${cli}skills index build.` }, { catalog: name });
+    if (existsSync(catalogFile(home, name, 'index.bin'))) {
+      throw corruptIndexError('index exists without a readable receipt (version unknown)', { catalog: name, prefix });
+    }
     throw new ResolverError('skill_index_missing', `The catalog "${name}" has not been built.`, { suggestion: `Build it: ${cli}skills index build --catalog ${name} --dir <skills dir> (or --bundled, or --from-json <file>).` }, { catalog: name });
   }
   const fix = receipt.build?.rebuild_argv ?? undefined;
-  if (receipt.schema_version !== 1 || receipt.ranker?.id !== RANKER_ID || receipt.ranker?.version !== RANKER_VERSION) {
-    throw new ResolverError('skill_index_incompatible', `The catalog "${name}" was built by an incompatible gbrain (receipt schema ${receipt.schema_version}, ranker ${receipt.ranker?.id} v${receipt.ranker?.version}).`,
-      fix ? { suggestion: 'Rebuild it with the command it was built with.', argv: fix } : { suggestion: `The adapter that owns this catalog rebuilds it by passing a new snapshot to ${cli}skills index build --from-json -.` }, { catalog: name });
+  if (
+    receipt.schema_version !== 1
+    || receipt.ranker?.id !== RANKER_ID
+    || !(SUPPORTED_READ_RANKER_VERSIONS as readonly number[]).includes(receipt.ranker?.version)
+  ) {
+    const why = receipt.schema_version !== 1
+      ? `receipt.schema_version=${String(receipt.schema_version)} (expected 1)`
+      : receipt.ranker?.id !== RANKER_ID
+        ? `ranker.id="${String(receipt.ranker?.id)}" (expected "${RANKER_ID}")`
+        : `ranker.version=${String(receipt.ranker?.version)}`;
+    throw incompatibleIndexError(why, {
+      catalog: name,
+      foundVersion: typeof receipt.ranker?.version === 'number' ? receipt.ranker.version : 'unknown',
+      fixArgv: fix,
+      prefix,
+    });
   }
-  const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix);
+  const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix, undefined, name);
   let publishing = false;
   try {
     const size = statSync(catalogFile(home, name, 'index.bin')).size;
@@ -302,6 +318,7 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
 async function turnStaleness(home: string, c: OpenedCatalog, now: number, autoRebuild: boolean, opts: ResolveOptions, want: () => string | null): Promise<string | null> {
   const { name, receipt } = c;
   let stale: string | null = c.publishing ? 'publishing' : null;
+  if (!stale && receipt.ranker.version < RANKER_VERSION && canHostRebuild(receipt, opts.runtime)) stale = 'ranker_changed';
   if (!stale && receipt.ranker.tokenizer!==TOKENIZER_ID) stale='tokenizer_changed';
   if (!stale && !pickerVersionMatches(home,name,receipt)) stale='picker_prompt_changed';
   if (!stale && hostVersionStale(receipt, opts.runtime)) stale='gbrain_version_changed';
@@ -322,13 +339,19 @@ async function turnStaleness(home: string, c: OpenedCatalog, now: number, autoRe
     }
   }
   if (!stale && vectorsOutdated(receipt, now, want)) stale = 'vectors_changed';
-  if (stale) stampStale(home, c, stale, autoRebuild);
+  if (stale) stampStale(home, c, stale, autoRebuild, opts.runtime);
   return stale;
 }
 
-/** Leave stale.stamp (once) on a catalog gbrain can rebuild, so the lane schedules its rebuild. */
-function stampStale(home: string, c: OpenedCatalog, reason: string, autoRebuild: boolean): void {
-  if (!autoRebuild || !c.receipt.build?.rebuild_argv) return;
+/** Leave stale.stamp (once) on a catalog this host is authorized to rebuild, so the lane schedules its rebuild. */
+function stampStale(
+  home: string,
+  c: OpenedCatalog,
+  reason: string,
+  autoRebuild: boolean,
+  runtime: Pick<HostRuntimeData, 'rebuildCommandPrefix' | 'allowedRebuildPrefixes'>,
+): void {
+  if (!autoRebuild || !canHostRebuild(c.receipt, runtime)) return;
   const stamp = catalogFile(home, c.name, 'stale.stamp');
   if (!existsSync(stamp)) { try { writeFileAtomic(stamp, `${JSON.stringify({ reason })}\n`); } catch { /* best effort */ } }
 }
@@ -380,12 +403,11 @@ function selectPickerShortlist(
   let checked = 0;
   const lexical: ShortlistCand[] = [];
   loaded.forEach((l, c) => {
-    const scale = maxIdf(l.ix.n);
     for (const r of ranks[c]!.ranked) {
       if ((++checked & 255) === 0) check();
       const m = l.ix.meta(r.doc);
       if (m.dep || (others && m.aud) || excluded.has(m.id) || isShadowed(m.id, c)) continue;
-      lexical.push({ c, doc: r.doc, score: scale > 0 ? r.score / scale : r.score, name: m.name, id: m.id });
+      lexical.push({ c, doc: r.doc, score: r.ratio, name: m.name, id: m.id });
     }
   });
   lexical.sort(cmpShortlist);
@@ -505,9 +527,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const turnNo = state.turn + 1;
     const spentFrac = budget === 0 ? 1 : state.spent / budget;
     const kEff = spentFrac < 0.5 ? input.top_k : spentFrac < 0.8 ? Math.min(input.top_k, 3) : 1;
+    const activeRankerVersion = loaded.length > 0 ? Math.max(...loaded.map(l => l.receipt.ranker.version)) : RANKER_VERSION;
     const base: TurnOutput = {
       ...emptyOutput(input, opts.runtime.hostVersion, {}), catalog, catalog_hash: catalogHash, index_hash: indexHash,
-      ranker: { id: RANKER_ID, version: RANKER_VERSION, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,
+      ranker: { id: RANKER_ID, version: activeRankerVersion, variant, k: kEff }, meta, budget_exhausted: budget === 0 || state.spent >= budget,
     };
     let cacheReceipt: SessionState['picker_cache'];
     const finish = (out: TurnOutput, delta: { tokens: number; suggested: string[]; resuggested: string[]; dep_suggested?: string[]; skipCommit?: boolean }, explain?: Explain): ResolveResult => {
@@ -527,7 +550,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     const others = opts.audience === 'others';
     const unrecorded = others ? loaded.filter(l => l.receipt.catalog.audiences !== 1) : [];
     if (unrecorded.length) {
-      for (const l of unrecorded) stampStale(home, l, 'audiences_missing', settings.autoRebuild);
+      for (const l of unrecorded) stampStale(home, l, 'audiences_missing', settings.autoRebuild, opts.runtime);
       base.meta.index_stale = true;
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
@@ -552,9 +575,25 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       check();
     }
 
-    const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check); check(); return r; });
+    const corpus: CorpusStats = {
+      totalN: total,
+      dfOf(term: string): number {
+        let df = 0;
+        for (const l of loaded) {
+          const ti = l.ix.termIndex(term);
+          if (ti >= 0) df += l.ix.df(ti);
+        }
+        return df;
+      },
+    };
+    const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
+    const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some(r =>
+      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : x.ratio >= input.top_gate)),
+    );
     let ranks = rankText(input.message);
-    if (ranks.every(r => r.idfSum === 0) && input.previous_user_message?.trim()) ranks = rankText(input.previous_user_message);
+    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
+      ranks = rankText(input.previous_user_message);
+    }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
     const cos: (Float64Array | null)[] = loaded.map(() => null);
@@ -568,7 +607,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       loaded.forEach((l, c) => {
         const v = vecs[c];
         if (!v) return;
-        if (v.dims !== q.vector.length) { stampStale(home, l, 'vectors_changed', settings.autoRebuild); base.meta.index_stale = true; return; }
+        if (v.dims !== q.vector.length) { stampStale(home, l, 'vectors_changed', settings.autoRebuild, opts.runtime); base.meta.index_stale = true; return; }
         const a = new Float64Array(l.ix.n).fill(-1);
         for (let d = 0; d < l.ix.n; d++) { const row = v.rows.get(metaOf(c, d).id); if (row) a[d] = cosine(row, q.vector); }
         cos[c] = a;
@@ -578,23 +617,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       check();
     };
     const floorFor = (base.vectors?.model ? vectorFloor(base.vectors.model) : null) ?? Infinity;
-    const fused = (c: number, floor: number): Ranked[] => {
-      const a = cos[c];
-      const words = ranks[c]!.ranked;
-      if (!a) return words;
-      const ix = loaded[c]!.ix;
-      const name = (d: number) => ix.meta(d).name;
-      const id = (d: number) => ix.meta(d).id;
-      const tie = (x: number, y: number) => (name(x) < name(y) ? -1 : name(x) > name(y) ? 1 : id(x) < id(y) ? -1 : id(x) > id(y) ? 1 : 0);
-      const close: number[] = [];
-      for (let d = 0; d < ix.n; d++) if (a[d]! >= floor) close.push(d);
-      close.sort((x, y) => a[y]! - a[x]! || tie(x, y));
-      const score = new Map<number, number>();
-      const wordAt = new Map<number, Ranked>();
-      words.forEach((r, i) => { score.set(r.doc, 1 / (RRF_K + i)); wordAt.set(r.doc, r); });
-      close.forEach((d, i) => score.set(d, (score.get(d) ?? 0) + 1 / (RRF_K + i)));
-      return [...score.keys()].sort((x, y) => score.get(y)! - score.get(x)! || tie(x, y)).map(d => wordAt.get(d) ?? { doc: d, score: 0, norm: 0 });
-    };
 
     const hiddenAll = [...(opts.hidden ?? []), ...(opts.runtime.hiddenSkills ?? [])];
     const excluded = new Set([...input.exclude, ...hiddenAll, ...(opts.preloaded ?? [])]);
@@ -630,7 +652,6 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       base.vectors!.fallback = { code: 'not_needed' };
     }
     await awaitVectors();
-    const order = loaded.map((_, c) => fused(c, floorFor));
     const nearHit = cos.some(a => a?.some(x => x >= floorFor));
     const normMsg = input.message.normalize('NFKC').toLowerCase();
     const selectorCands = extractSelectorCandidates(normMsg);
@@ -641,13 +662,20 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       for (const tok of selectorCands) {
         const ti = l.ix.termIndex(`${EXACT_NAME_PREFIX}${tok}`);
         if (ti < 0) continue;
-        for (const d of l.ix.postings(ti).docs) if (!hitDocs.has(d)) { hitDocs.add(d); docs.push(d); }
+        for (const d of l.ix._postingsView(ti).docs) if (!hitDocs.has(d)) { hitDocs.add(d); docs.push(d); }
       }
       return docs;
     });
-    if (!pick && ranks.every(r => r.idfSum === 0) && !nearHit && exactDocs.every(d => d.length === 0)) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
+    if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0)) {
+      return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    }
 
-    interface Cand { c: number; doc: number; score: number; id: string; explicit: boolean; picked?: boolean }
+    interface Cand { c: number; doc: number; score: number; ratio: number; id: string; explicit: boolean; picked?: boolean }
+    const cmpMetaTie = (a: { c: number; name: string; id: string }, b: { c: number; name: string; id: string }): number =>
+      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      || (a.c - b.c);
     const near = (x: { c: number; doc: number }) => (cos[x.c] ? cos[x.c]![x.doc]! >= floorFor : false);
     const strengthOf = (x: Cand): MatchStrength => {
       if (x.explicit) return 'named';
@@ -669,30 +697,81 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         if (!ranks[c]!.nameHits.has(r.doc)) continue;
         if ((++checked & 63) === 0) check();
         const m = metaOf(c, r.doc);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: r.doc, score: r.score, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, explicit: true });
       }
       for (const d of exactDocs[c]!) {
         if (window.length >= kEff) break;
         if ((++checked & 63) === 0) check();
         const m = metaOf(c, d);
-        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: d, score: 0, id: m.id, explicit: true });
+        if (!seen.has(m.id) && !isShadowed(m.id, c) && mentionsSkillNormalized(normMsg, m.id, m.name)) admit({ c, doc: d, score: 0, ratio: 0, id: m.id, explicit: true });
       }
     });
-    if (!pick && ranks.every(r => r.idfSum === 0) && !nearHit && window.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    if (!pick && noLexOrNgram && !nearHit && window.length === 0) {
+      return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
+    }
     for (const id of pick?.ids ?? []) {
       const at = offered.get(id)!;
-      if (!seen.has(id)) admit({ ...at, score: ranks[at.c]!.ranked.find(r => r.doc === at.doc)?.score ?? 0, id, explicit: false, picked: true });
+      if (!seen.has(id)) {
+        const hit = ranks[at.c]!.ranked.find(r => r.doc === at.doc);
+        admit({ ...at, score: hit?.score ?? 0, ratio: hit?.ratio ?? 0, id, explicit: false, picked: true });
+      }
     }
     if (pick && window.length === 0 && pick.ids.length === 0) return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
-    const longest = pick ? 0 : Math.max(...order.map(r => r.length));
-    for (let i = 0; i < longest && window.length < kEff; i++) {
+    const hasVectors = cos.some(Boolean);
+    if (!pick && window.length < kEff) {
+      let mergeChecked = 0;
+      interface LexEntry { c: number; doc: number; score: number; ratio: number; id: string; name: string }
+      const lexEntries: LexEntry[] = [];
       loaded.forEach((_, c) => {
-        const r = order[c]![i];
-        if (!r) return;
-        const m = metaOf(c, r.doc);
-        if (!seen.has(m.id) && !isShadowed(m.id, c)) admit({ c, doc: r.doc, score: r.score, id: m.id, explicit: false });
+        for (const r of ranks[c]!.ranked) {
+          if ((++mergeChecked & 255) === 0) check();
+          const m = metaOf(c, r.doc);
+          if (isShadowed(m.id, c)) continue;
+          lexEntries.push({ c, doc: r.doc, score: r.score, ratio: r.ratio, id: m.id, name: m.name });
+        }
       });
+      if (loaded.length > 1 || loaded[0]?.ix.hasNgrams) {
+        lexEntries.sort((a, b) => b.ratio - a.ratio || cmpMetaTie(a, b));
+      }
       check();
+      if (!hasVectors) {
+        for (const item of lexEntries) {
+          if (window.length >= kEff) break;
+          if (!seen.has(item.id)) admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false });
+        }
+      } else {
+        interface VecEntry { c: number; doc: number; cosVal: number; id: string; name: string }
+        const vecEntries: VecEntry[] = [];
+        loaded.forEach((l, c) => {
+          const a = cos[c];
+          if (!a) return;
+          for (let d = 0; d < l.ix.n; d++) {
+            if ((++mergeChecked & 255) === 0) check();
+            if (a[d]! < floorFor) continue;
+            const m = metaOf(c, d);
+            if (isShadowed(m.id, c)) continue;
+            vecEntries.push({ c, doc: d, cosVal: a[d]!, id: m.id, name: m.name });
+          }
+        });
+        vecEntries.sort((a, b) => b.cosVal - a.cosVal || cmpMetaTie(a, b));
+        check();
+        const rrfMap = new Map<string, { c: number; doc: number; score: number; ratio: number; id: string; name: string; rrf: number }>();
+        lexEntries.forEach((item, i) => {
+          rrfMap.set(`${item.c}:${item.doc}`, { ...item, rrf: 1 / (RRF_K + i) });
+        });
+        vecEntries.forEach((item, i) => {
+          const k = `${item.c}:${item.doc}`;
+          const add = 1 / (RRF_K + i);
+          const prev = rrfMap.get(k);
+          if (prev) prev.rrf += add;
+          else rrfMap.set(k, { c: item.c, doc: item.doc, score: 0, ratio: 0, id: item.id, name: item.name, rrf: add });
+        });
+        const merged = [...rrfMap.values()].sort((a, b) => b.rrf - a.rrf || cmpMetaTie(a, b));
+        for (const item of merged) {
+          if (window.length >= kEff) break;
+          if (!seen.has(item.id)) admit({ c: item.c, doc: item.doc, score: item.score, ratio: item.ratio, id: item.id, explicit: false });
+        }
+      }
     }
     const strong = (x: Cand) => x.explicit || x.picked === true || ranks[x.c]!.matchedFields(x.doc).strong;
     const picked: Cand[] = [];
@@ -711,15 +790,33 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.push(x);
       });
     }
-    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : x.score / maxIdf(loaded[x.c]!.ix.n) >= input.top_gate!);
+    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : x.ratio >= input.top_gate!);
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
+    const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;
+    if (!gated && !pick && !hasVectors && picked.some(isEligibleProject)) {
+      const boostKey = (x: Cand) => x.ratio + (isEligibleProject(x) ? 0.25 : 0);
+      picked.sort((a, b) => {
+        if (a.explicit !== b.explicit) return a.explicit ? -1 : 1;
+        if (a.explicit && b.explicit) return 0;
+        const d = boostKey(b) - boostKey(a);
+        if (d !== 0) return d;
+        const ma = metaOf(a.c, a.doc);
+        const mb = metaOf(b.c, b.doc);
+        return cmpMetaTie({ c: a.c, name: ma.name, id: ma.id }, { c: b.c, name: mb.name, id: mb.id });
+      });
+    }
     const remaining = Math.max(0, budget - state.spent);
     const buildPrimarySuggestion = (x: Cand, namesOnly: boolean, extraComposedFor?: string[]): Suggestion => {
       const m = metaOf(x.c, x.doc);
       const fields = ranks[x.c]!.matchedFields(x.doc).fields;
       const match_strength = strengthOf(x);
-      const words = near(x) ? [reasonText(fields), `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}`].filter(Boolean).join('; ') : reasonText(fields);
+      const ngramSim = ranks[x.c]!.ngramSimOf(x.doc);
+      const words = [
+        reasonText(fields),
+        ngramSim > NGRAM_FLOOR ? `ngram: ${ngramSim.toFixed(2)}` : '',
+        near(x) ? `meaning: cosine ${cos[x.c]![x.doc]!.toFixed(3)}` : '',
+      ].filter(Boolean).join('; ');
       return {
         id: m.id,
         name: m.name,
@@ -739,7 +836,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const l = loaded[x.c]!;
         if (hasDiskComposesOnLegacyIndex(l, x.doc)) {
           l.stale = l.stale ?? 'composes_missing';
-          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline);
+          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline, opts.runtime);
           base.meta.index_stale = true;
           const cmd = catalogRebuildCommand(l.receipt, opts.runtime.rebuildCommandPrefix);
           legacyDiagnostics.push({
@@ -787,7 +884,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           if (seenLegacy.has(lk)) continue;
           seenLegacy.add(lk);
           l.stale = l.stale ?? 'composes_missing';
-          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline);
+          stampStale(home, l, 'composes_missing', settings.autoRebuild && !opts.offline, opts.runtime);
           base.meta.index_stale = true;
           const cmd = catalogRebuildCommand(l.receipt, opts.runtime.rebuildCommandPrefix);
           legacyDiagnostics.push({

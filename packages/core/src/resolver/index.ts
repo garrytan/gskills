@@ -6,7 +6,8 @@ export { buildSkillIndexOffThread, startBuildWorker, type WorkerBuildJob } from 
 export { readDeclaredJobs, type DeclaredJob } from './declared-jobs.js';
 export * from '../host.js';
 export type { SourceRead } from './sources.js';
-export { ResolverError, type ResolverErrorCode } from './errors.js';
+export { ResolverError, type ResolverContext, type ResolverContextValue, type ResolverErrorCode } from './errors.js';
+export { RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS, INDEX_COMPATIBILITY_DOCS } from './index-format.js';
 export { HARNESSES, BLOCK_TOKEN_CAP, HERMES_PATH_LOAD_LINE, LOAD_LINES, loadLine, renderBlockGroups, type BlockGroup, type BlockLine, type ComposeGroupStatus } from './block.js';
 export { parseComposes, SKILL_COMPOSES_MAX, SKILL_COMPOSES_SECTIONS_MAX, SKILL_COMPOSES_SECTION_CHARS_MAX, SKILL_COMPOSES_ROLE_CHARS_MAX, COMPOSE_SKILL_ID_RE, type ComposeMode, type SkillCompose, type ParseComposesResult } from './frontmatter.js';
 export { composeSettings, COMPOSE_MAX_DEPTH_DEFAULT, COMPOSE_MAX_DEPTH_OPENCLAW_DEFAULT, COMPOSE_MAX_DEPTH_MAX, COMPOSE_MAX_CHILDREN_DEFAULT, COMPOSE_MAX_CHILDREN_OPENCLAW_DEFAULT, COMPOSE_MAX_CHILDREN_MIN, COMPOSE_MAX_CHILDREN_MAX, COMPOSE_SKILL_TOKEN_BUDGET_DEFAULT, COMPOSE_SKILL_TOKEN_BUDGET_MIN, COMPOSE_SKILL_TOKEN_BUDGET_MAX, UNKNOWN_SKILL_TOKENS_CONSERVATIVE, type ComposeSettings } from './config.js';

@@ -15,6 +15,7 @@
  * best skill scores below it over maxIdf.
  */
 import { FIELDS, type IndexReader } from './index-format.js';
+import { emitNgramBuckets, NGRAM_BETA, NGRAM_BUCKETS, NGRAM_FLOOR, ngramBucketIdf } from './ngram.js';
 import { queryTerms } from './tokenize.js';
 
 /** Per-field b multipliers for core fields (name, description, body) and child reference docs (description, body). */
@@ -38,7 +39,19 @@ const QUERY_FOCUS_POW1 = 1.0;
 const QUERY_FOCUS_BASE2 = 4;
 const QUERY_FOCUS_POW2 = 1.2;
 
-export interface Ranked { doc: number; score: number; norm: number }
+export interface CorpusStats {
+  totalN: number;
+  dfOf(term: string): number;
+}
+
+export interface Ranked {
+  doc: number;
+  score: number;
+  norm: number;
+  ratio: number;
+  bm25: number;
+  ngramSim: number;
+}
 export interface RankResult {
   ranked: Ranked[];
   /** Summed idf of the query terms found in the index (0 = no_match). */
@@ -46,6 +59,8 @@ export interface RankResult {
   /** Docs with a name-field match, the candidates for an explicit mention. */
   nameHits: Set<number>;
   matchedFields(doc: number): { fields: Record<string, string[]>; strong: boolean };
+  /** Materialized n-gram cosine similarity for doc (0 on v3 or non-matching doc). */
+  ngramSimOf(doc: number): number;
 }
 
 const ACKS = new Set([
@@ -230,6 +245,7 @@ interface ActiveQueryTerm {
   direct: boolean;
   ti: number;
   idf: number;
+  localIdf: number;
   parents?: number[];
 }
 
@@ -258,7 +274,7 @@ interface QueryHitIndex {
   docRefs: Map<number, Array<{ c: number; entries: RefHitEntry[] }>>;
 }
 
-function collectQueryHits(ix: IndexReader, message: string, check: () => void): QueryHitIndex {
+function collectQueryHits(ix: IndexReader, message: string, check: () => void, corpus?: CorpusStats): QueryHitIndex {
   const p = ix.header.ranker.params;
   const wCore = [p.w.name, p.w.description, p.w.body] as const;
   const bCore = [p.b * CORE_B_SCALE[0], p.b * CORE_B_SCALE[1], p.b * CORE_B_SCALE[2]] as const;
@@ -266,6 +282,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void): 
   let nDirect = 0;
   for (const q of qAll) if (q.direct) nDirect++;
 
+  const totalN = corpus ? corpus.totalN : ix.n;
   const qIx: ActiveQueryTerm[] = [];
   const expandedSources: Array<readonly string[] | undefined> = [];
   const termToQi = new Map<string, number>();
@@ -273,11 +290,13 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void): 
   for (const q of qAll) {
     const ti = ix.termIndex(q.term);
     if (ti < 0) continue;
-    const df = ix.df(ti);
-    const idf = Math.log(1 + (ix.n - df + 0.5) / (df + 0.5));
+    const localDf = ix.df(ti);
+    const localIdf = Math.log(1 + (ix.n - localDf + 0.5) / (localDf + 0.5));
+    const globalDf = corpus ? corpus.dfOf(q.term) : localDf;
+    const idf = Math.log(1 + (totalN - globalDf + 0.5) / (globalDf + 0.5));
     idfSum += q.weight * idf;
     termToQi.set(q.term, qIx.length);
-    qIx.push({ term: q.term, weight: q.weight, direct: q.direct, ti, idf });
+    qIx.push({ term: q.term, weight: q.weight, direct: q.direct, ti, idf, localIdf });
     expandedSources.push(q.expandedFrom);
   }
 
@@ -312,7 +331,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void): 
 
   for (let qi = 0; qi < nq; qi++) {
     const q = qIx[qi]!;
-    const { docs, tfs } = ix.postings(q.ti);
+    const { docs, tfs } = ix._postingsView(q.ti);
     for (let k = 0; k < docs.length; k++) {
       if ((k & 4095) === 4095) check();
       const doc = docs[k]!;
@@ -337,7 +356,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void): 
       }
     }
 
-    const pIds = ix.phrasePostings(q.ti);
+    const pIds = ix._phrasePostingsView(q.ti);
     for (let k = 0; k < pIds.length; k++) {
       if ((k & 4095) === 4095) check();
       const u = pIds[k]!;
@@ -346,7 +365,7 @@ function collectQueryHits(ix: IndexReader, message: string, check: () => void): 
       arr.push(qi);
     }
 
-    const { refs, tfs: rtfs } = ix.refPostings(q.ti);
+    const { refs, tfs: rtfs } = ix._refPostingsView(q.ti);
     for (let k = 0; k < refs.length; k++) {
       if ((k & 4095) === 4095) check();
       const c = refs[k]!;
@@ -498,7 +517,7 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
       let directHits = 0;
       for (const qi of qis) {
         const q = qIx[qi]!;
-        hitIdf += q.weight * q.idf;
+        hitIdf += q.weight * q.localIdf;
         if (q.direct) directHits++;
       }
       let psi = 1;
@@ -590,23 +609,140 @@ function createSparseScorer(ix: IndexReader, qIx: readonly ActiveQueryTerm[], ex
   };
 }
 
+// Module-level synchronous scratch buffers for v4 n-gram scoring:
+// qTf/qGen/qTouched are permanently sized to NGRAM_BUCKETS (4096, independent of ix.n);
+// docDot/docGen/docTouched grow monotonically to >= ix.n.
+// All results are materialized into a per-turn Map before rankIndex() returns.
+const ngramQTf = new Uint16Array(NGRAM_BUCKETS);
+const ngramQGen = new Uint32Array(NGRAM_BUCKETS);
+const ngramQTouched = new Uint32Array(NGRAM_BUCKETS);
+let ngramCurQGen = 0;
+
+let ngramDocDot = new Float64Array(0);
+let ngramDocGen = new Uint32Array(0);
+let ngramDocTouched = new Uint32Array(0);
+let ngramCurDocGen = 0;
+
+function ensureNgramDocScratch(n: number): void {
+  if (ngramDocDot.length >= n) return;
+  let cap = Math.max(64, ngramDocDot.length);
+  while (cap < n) cap *= 2;
+  ngramDocDot = new Float64Array(cap);
+  ngramDocGen = new Uint32Array(cap);
+  ngramDocTouched = new Uint32Array(cap);
+  ngramCurDocGen = 0;
+}
+
+interface NgramScoreResult {
+  sims: Float32Array;
+  boostedDocs: number[];
+}
+
+function scoreNgrams(ix: IndexReader, message: string, check: () => void): NgramScoreResult | null {
+  if (!ix.hasNgrams || ix.n === 0) return null;
+  if (ngramCurQGen >= 0xfffffffe) { ngramQGen.fill(0); ngramCurQGen = 1; } else ngramCurQGen++;
+  const qg = ngramCurQGen;
+  let qCount = 0;
+  emitNgramBuckets(message, (b) => {
+    if (ngramQGen[b] !== qg) {
+      ngramQGen[b] = qg;
+      ngramQTf[b] = 1;
+      ngramQTouched[qCount++] = b;
+    } else if (ngramQTf[b]! < 0xffff) {
+      ngramQTf[b] = ngramQTf[b]! + 1;
+    }
+  });
+  if (qCount === 0) return null;
+
+  ensureNgramDocScratch(ix.n);
+  if (ngramCurDocGen >= 0xfffffffe) { ngramDocGen.fill(0); ngramCurDocGen = 1; } else ngramCurDocGen++;
+  const dg = ngramCurDocGen;
+  let dCount = 0;
+  let steps = 0;
+  let qSumSq = 0;
+  const bIdf = ix._ngramBucketIdf;
+  const docMem = ix._ngramDocMem;
+  const tfMem = ix._ngramTfMem;
+  const off = ix._ngramOff;
+  for (let i = 0; i < qCount; i++) {
+    const b = ngramQTouched[i]!;
+    const a = off[b]!;
+    const end = off[b + 1]!;
+    const bdf = end - a;
+    const idf = bIdf[b]!;
+    const qw = ngramQTf[b]! * idf;
+    qSumSq += qw * qw;
+    if (bdf <= 0) continue;
+    const wq = qw * idf;
+    if (docMem !== null && tfMem !== null) {
+      ix._validateNgramBucketMem(b, a, end);
+      for (let k = a; k < end; k++) {
+        if ((++steps & 4095) === 0) check();
+        const d = docMem[k]!;
+        const prod = wq * tfMem[k]!;
+        if (ngramDocGen[d] !== dg) {
+          ngramDocGen[d] = dg;
+          ngramDocDot[d] = prod;
+          ngramDocTouched[dCount++] = d;
+        } else {
+          ngramDocDot[d] = ngramDocDot[d]! + prod;
+        }
+      }
+    } else {
+      const { docs, tfs } = ix._ngramPostingsView(b);
+      for (let k = 0; k < docs.length; k++) {
+        if ((++steps & 4095) === 0) check();
+        const d = docs[k]!;
+        const prod = wq * tfs[k]!;
+        if (ngramDocGen[d] !== dg) {
+          ngramDocGen[d] = dg;
+          ngramDocDot[d] = prod;
+          ngramDocTouched[dCount++] = d;
+        } else {
+          ngramDocDot[d] = ngramDocDot[d]! + prod;
+        }
+      }
+    }
+  }
+  const qNorm = Math.sqrt(qSumSq);
+  if (qNorm <= 0 || dCount === 0) return null;
+  const sims = new Float32Array(ix.n);
+  const boostedDocs: number[] = [];
+  const dNorms = ix.ngramNorm;
+  for (let i = 0; i < dCount; i++) {
+    const d = ngramDocTouched[i]!;
+    const sim = ngramDocDot[d]! / (qNorm * dNorms[d]!);
+    if (sim > 0) {
+      sims[d] = sim;
+      if (sim > NGRAM_FLOOR) boostedDocs.push(d);
+    }
+  }
+  return { sims, boostedDocs };
+}
+
 /** Rank every skill in one index against a message. `check` is called between posting batches (the deadline). */
-export function rankIndex(ix: IndexReader, message: string, check: () => void = () => {}): RankResult {
+export function rankIndex(ix: IndexReader, message: string, check: () => void = () => {}, corpus?: CorpusStats): RankResult {
   const p = ix.header.ranker.params;
   const bCore = [p.b * CORE_B_SCALE[0], p.b * CORE_B_SCALE[1], p.b * CORE_B_SCALE[2]] as const;
-  const hits = collectQueryHits(ix, message, check);
+  const totalN = corpus ? corpus.totalN : ix.n;
+  const denom = totalN > 0 ? maxIdf(totalN) : 0;
+  const hits = collectQueryHits(ix, message, check, corpus);
   const { qIx, expChildren, nDirect, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs } = hits;
-  if (qIx.length === 0 || idfSum <= 0) {
+  const ngramRes = ix.hasNgrams ? scoreNgrams(ix, message, check) : null;
+  if ((qIx.length === 0 || idfSum <= 0) && (!ngramRes || ngramRes.boostedDocs.length === 0)) {
     return {
       ranked: [], idfSum: 0, nameHits,
       matchedFields: () => ({ fields: {}, strong: false }),
+      ngramSimOf: () => 0,
     };
   }
 
-  const scorer = createSparseScorer(ix, qIx, expChildren, nDirect);
   const ranked: Ranked[] = [];
   const winByDoc = new Map<number, WinSpec>();
+  const scoredDocs = new Set<number>();
   let steps = 0;
+  if (qIx.length > 0 && idfSum > 0) {
+  const scorer = createSparseScorer(ix, qIx, expChildren, nDirect);
 
   for (const d of touchedDocs) {
     if ((++steps & 255) === 0) check();
@@ -742,13 +878,34 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
     }
 
     if (bestScore > 0 && win) {
-      ranked.push({ doc: d, score: bestScore, norm: bestScore / idfSum });
+      const sim = ngramRes ? ngramRes.sims[d]! : 0;
+      const ngramBonus = sim > NGRAM_FLOOR ? NGRAM_BETA * (sim - NGRAM_FLOOR) : 0;
+      const bm25Ratio = denom > 0 ? bestScore / denom : 0;
+      const ratio = bm25Ratio + ngramBonus;
+      const fusedScore = denom > 0 ? ratio * denom : bestScore;
+      const norm = idfSum > 0 ? fusedScore / idfSum : ratio;
+      ranked.push({ doc: d, score: fusedScore, norm, ratio, bm25: bestScore, ngramSim: sim });
       winByDoc.set(d, win);
+      scoredDocs.add(d);
+    }
+  }
+  }
+
+  if (ngramRes && ngramRes.boostedDocs.length > 0) {
+    for (let i = 0; i < ngramRes.boostedDocs.length; i++) {
+      const d = ngramRes.boostedDocs[i]!;
+      if (scoredDocs.has(d)) continue;
+      const sim = ngramRes.sims[d]!;
+      const ngramBonus = NGRAM_BETA * (sim - NGRAM_FLOOR);
+      const ratio = ngramBonus;
+      const fusedScore = denom > 0 ? ratio * denom : ratio;
+      const norm = idfSum > 0 ? fusedScore / idfSum : ratio;
+      ranked.push({ doc: d, score: fusedScore, norm, ratio, bm25: 0, ngramSim: sim });
     }
   }
 
   const tie = byName(ix);
-  ranked.sort((a, b) => b.norm - a.norm || tie(a, b));
+  ranked.sort(ix.hasNgrams ? (a, b) => b.ratio - a.ratio || tie(a, b) : (a, b) => b.norm - a.norm || tie(a, b));
   const fieldCache = new Map<number, { fields: Record<string, string[]>; strong: boolean }>();
   return {
     ranked, idfSum, nameHits,
@@ -759,6 +916,9 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
         fieldCache.set(doc, res);
       }
       return res;
+    },
+    ngramSimOf(doc: number) {
+      return ngramRes && doc >= 0 && doc < ngramRes.sims.length ? ngramRes.sims[doc]! : 0;
     },
   };
 }
