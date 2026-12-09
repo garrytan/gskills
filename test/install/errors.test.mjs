@@ -72,11 +72,28 @@ describe('the error contract', () => {
     expect(e.context.floor).toBe(floor);
   });
 
-  test('no harness on PATH is GSKILLS_HARNESS_NOT_FOUND', () => {
+  test('no harness on PATH is GSKILLS_HARNESS_NOT_FOUND with multi-harness fixes and proper grammar', () => {
     const env = makeEnv(root, { PATH: '/usr/bin:/bin' });
     const e = jsonError(install(src, ['--json'], env));
     expect(e.code).toBe('GSKILLS_HARNESS_NOT_FOUND');
     expect(e.fix).toContain('npm install -g');
+    expect(e.fix).toContain('Grok Build');
+    expect(e.fix).toContain('Muse Code');
+
+    const explicit4 = jsonError(install(src, ['--harness', 'claude-code,codex,grok,muse', '--json'], env));
+    expect(explicit4.code).toBe('GSKILLS_HARNESS_NOT_FOUND');
+    expect(explicit4.message).toBe('Asked for claude-code, codex, grok, and muse, which are not installed or not on PATH.');
+    expect(explicit4.fix).toContain('Claude Code:');
+    expect(explicit4.fix).toContain('Grok Build:');
+    expect(explicit4.fix).toContain('Muse Code:');
+
+    const explicit1 = jsonError(install(src, ['--harness', 'grok', '--json'], env));
+    expect(explicit1.code).toBe('GSKILLS_HARNESS_NOT_FOUND');
+    expect(explicit1.message).toBe('Asked for grok, which is not installed or not on PATH.');
+
+    const help = install(src, ['--help'], env);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('narrows a fresh');
   });
 
   test('an unnamed failure writes a trace file and says the outcome is unknown', () => {

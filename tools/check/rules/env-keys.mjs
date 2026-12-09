@@ -63,7 +63,7 @@ export function keysBySkill(ctx) {
   const result = {};
   for (const dir of skillDirs(ctx.files)) {
     const own = ctx.files.filter((f) => f.startsWith("skills/" + dir + "/"));
-    const { seen } = closure(ctx, own);
+    const { seen } = closure(ctx, own, { followDocs: false });
     const reads = [];
     for (const rel of [...seen].sort()) { const t = ctx.text(rel); if (t != null) for (const r of envReads(rel, t)) reads.push({ ...r, path: rel }); }
     result[dir] = reads;

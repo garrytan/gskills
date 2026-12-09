@@ -47,7 +47,7 @@ import {
 import { readHeadRegular } from './fsutil.js';
 import { IndexReader } from './index-format.js';
 import { catalogFile, CLAUDE_PLUGINS_CATALOG } from './paths.js';
-import { RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
+import { MATCH_STRENGTHS, RESUGGEST_AFTER_TURNS, type MatchStrength, type Suggestion, type TurnOutput } from './resolve.js';
 import { freshState, loadSession, type TurnDelta } from './session.js';
 import { lexTerms } from './tokenize.js';
 
@@ -926,12 +926,20 @@ export function applyBookIndexSurfacing(
   try {
     if (opened.found.size === 0) return { output: out, pending };
 
-    // Mirror resolveSkills 50% pacing and min_match_strength:
-    // - past 50% session spend with no skill suggestions, only strong title/slug matches qualify;
-    // - when caller specifies min_match_strength stricter than 'body', only strong title/slug matches qualify.
-    const strictStrength = Boolean(params.minMatchStrength && params.minMatchStrength !== 'body');
+    // Compare the emitted book-index match_strength ('body') against any configured
+    // min_match_strength floor: never emit a 'body' suggestion when the floor requires stronger.
+    const emittedStrength: MatchStrength = 'body';
+    if (params.minMatchStrength) {
+      const floor = MATCH_STRENGTHS.indexOf(params.minMatchStrength);
+      if (floor >= 0 && MATCH_STRENGTHS.indexOf(emittedStrength) > floor) {
+        return { output: out, pending };
+      }
+    }
+
+    // Mirror resolveSkills 50% pacing:
+    // past 50% session spend with no skill suggestions, only strong title/slug matches qualify.
     const requireStrong =
-      strictStrength || (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0);
+      sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
     const match = matchBookIndex(params.prompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: bookSurfacing.disabledSkills,
@@ -1009,7 +1017,7 @@ export function applyBookIndexSurfacing(
       score: match.score,
       summary: namesOnly ? '' : match.line.summary,
       reason: `book-index: ${cleanTextForBlock(match.book.title, 64)}`,
-      match_strength: 'body',
+      match_strength: emittedStrength,
       ...(match.line.path ? { path: match.line.path } : {}),
       catalog: match.targetSkill.catalog,
       ...(extraComposedFor?.length ? { composed_for: extraComposedFor } : {}),

@@ -3,7 +3,7 @@ setDefaultTimeout(60_000);
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
-import { parseGrokConfig } from '../../lib/install/grok.mjs';
+import { parseGrokConfig, pruneGrokPluginConfig } from '../../lib/install/grok.mjs';
 import { buildPluginBundle, installedPackageDigest } from '../../lib/install/plugin-bundle.mjs';
 import { pluginInputs, refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import {
@@ -951,5 +951,109 @@ describe('Grok Build plugin-host lifecycle', () => {
     const reg = readJson(paths.grokPluginRegistry);
     const allPlugins = Object.values(reg.repos ?? {}).flatMap((r) => Object.keys(r.plugins ?? {}));
     expect(allPlugins).not.toContain('gsk');
+    // P4: uninstall prunes dangling enabled = ["gsk"] from pre-existing ~/.grok/config.toml without deleting the user's pre-existing file
+    expect(fs.existsSync(paths.grokConfig)).toBe(true);
+    expect(fs.readFileSync(paths.grokConfig, 'utf8')).not.toContain('gsk');
+  });
+
+  test('pruneGrokPluginConfig removes only gsk while preserving other plugins, sections, and comments', () => {
+    const root = testDir('grok-prune-config');
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.grok, { recursive: true });
+    fs.writeFileSync(
+      paths.grokConfig,
+      [
+        '# User Grok settings',
+        '[skills]',
+        'paths = ["/custom/skills"]',
+        '',
+        '[plugins]',
+        '# Keep my other plugins',
+        'enabled = ["other-plugin", "gsk"]',
+        'disabled = ["gsk"]',
+        '',
+      ].join('\n'),
+    );
+    const res = pruneGrokPluginConfig(paths, 'gsk');
+    expect(res).toEqual({ changed: true, removed: false });
+    const after = fs.readFileSync(paths.grokConfig, 'utf8');
+    expect(after).toContain('# User Grok settings');
+    expect(after).toContain('paths = ["/custom/skills"]');
+    expect(after).toContain('# Keep my other plugins');
+    expect(after).toContain('enabled = ["other-plugin"]');
+    expect(after).not.toContain('"gsk"');
+    const parsed = parseGrokConfig(after);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.pluginsEnabled).toEqual(['other-plugin']);
+    expect(parsed.pluginsDisabled).toEqual([]);
+
+    // Multiline """ string containing apostrophe and fake [plugins]/enabled = ["gsk"] is preserved verbatim + CRLF preserved
+    fs.writeFileSync(
+      paths.grokConfig,
+      [
+        '[notes]',
+        'example = """',
+        "don't touch this example",
+        '[plugins]',
+        'enabled = ["gsk"]',
+        '"""',
+        '',
+        '[plugins]',
+        'enabled = ["gsk"]',
+        '',
+      ].join('\r\n'),
+    );
+    const multiRes = pruneGrokPluginConfig(paths, 'gsk');
+    expect(multiRes).toEqual({ changed: true, removed: false });
+    const afterMulti = fs.readFileSync(paths.grokConfig, 'utf8');
+    expect(afterMulti).toContain('\r\n');
+    expect(afterMulti).toContain(["don't touch this example", '[plugins]', 'enabled = ["gsk"]', '"""'].join('\r\n'));
+    const parsedMulti = parseGrokConfig(afterMulti);
+    expect(parsedMulti.ok).toBe(true);
+    expect(parsedMulti.pluginsEnabled).toEqual([]);
+
+    // Pre-existing user config containing only [plugins] enabled = ["gsk"] with removeIfEmpty: false is preserved empty instead of deleted
+    fs.writeFileSync(paths.grokConfig, '[plugins]\nenabled = ["gsk"]\n');
+    const keepEmptyRes = pruneGrokPluginConfig(paths, 'gsk', { removeIfEmpty: false });
+    expect(keepEmptyRes).toEqual({ changed: true, removed: false });
+    expect(fs.existsSync(paths.grokConfig)).toBe(true);
+    expect(fs.readFileSync(paths.grokConfig, 'utf8')).toBe('');
+
+    // Fresh HOME Grok install -> uninstall removes the gskills-created empty ~/.grok/config.toml completely
+    const freshRoot = testDir('grok-fresh-prune');
+    const freshSrc = makeStandaloneSource(freshRoot, 'skills-v1');
+    const freshBin = makeGrokShim(freshRoot);
+    const freshEnv = grokEnv(freshRoot, freshBin);
+    const freshPaths = gskillsPaths(freshEnv);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(false);
+    expect(install(freshSrc, ['--harness', 'grok', '--yes'], freshEnv).status).toBe(0);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(true);
+    expect(gskills(['uninstall', '--yes'], freshEnv).status).toBe(0);
+    expect(fs.existsSync(freshPaths.grokConfig)).toBe(false);
+
+    // Grok-only install with pre-existing empty ~/.grok/config.toml creates no created_host_files map ->
+    // full uninstall, selective --harness grok uninstall, and narrowing reinstall must all preserve the pre-existing file!
+    for (const mode of ['full', 'selective', 'narrow']) {
+      const preRoot = testDir('grok-preempty-' + mode);
+      const preSrc = makeStandaloneSource(preRoot, 'skills-v1');
+      const preBin = mode === 'narrow' ? makeClaudeAndGrokShim(preRoot) : makeGrokShim(preRoot);
+      const preEnv = grokEnv(preRoot, preBin);
+      const prePaths = gskillsPaths(preEnv);
+      fs.mkdirSync(path.dirname(prePaths.grokConfig), { recursive: true });
+      fs.writeFileSync(prePaths.grokConfig, '');
+      expect(install(preSrc, ['--harness', 'grok', '--yes'], preEnv).status).toBe(0);
+      expect(readJson(prePaths.state).created_host_files).toBeUndefined();
+      if (mode === 'full') {
+        expect(gskills(['uninstall', '--yes'], preEnv).status).toBe(0);
+      } else if (mode === 'selective') {
+        expect(gskills(['uninstall', '--harness', 'grok', '--yes'], preEnv).status).toBe(0);
+      } else {
+        fs.mkdirSync(prePaths.claude, { recursive: true });
+        expect(install(preSrc, ['--harness', 'claude-code', '--yes'], preEnv).status).toBe(0);
+      }
+      expect(fs.existsSync(prePaths.grokConfig)).toBe(true);
+      expect(fs.readFileSync(prePaths.grokConfig, 'utf8')).not.toContain('gsk');
+    }
   });
 });

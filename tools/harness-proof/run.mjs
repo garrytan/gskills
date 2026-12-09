@@ -2483,6 +2483,21 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
   }
 }
 
+export function formatRunSummary(res) {
+  const lines = [
+    `Output directory: ${res.outDir}`,
+    `Receipt:          ${res.receiptPath}`,
+    `Matrix:           ${res.matrixPath}`,
+  ];
+  if (res.htmlPath) lines.push(`HTML proof card:  ${res.htmlPath}`);
+  if (res.rawDir) lines.push(`Raw diagnostics:  ${res.rawDir}`);
+  for (const r of res.receipt?.rows ?? []) {
+    const trials = r.trials_total ? ` (${r.trials_passed}/${r.trials_total})` : '';
+    lines.push(`  [${r.status.toUpperCase()}] ${r.harness} (${r.cli_version}) — ${r.backend} / ${r.artifact_verdict}${trials}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let opts;
   try {
@@ -2495,14 +2510,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     if (opts.json) {
       process.stdout.write(JSON.stringify(res, null, 2) + '\n');
     } else {
-      process.stdout.write(`Output directory: ${res.outDir}\n`);
-      process.stdout.write(`Receipt:          ${res.receiptPath}\n`);
-      process.stdout.write(`Matrix:           ${res.matrixPath}\n`);
-      if (res.htmlPath) process.stdout.write(`HTML proof card:  ${res.htmlPath}\n`);
-      for (const r of res.receipt.rows) {
-        const trials = r.trials_total ? ` (${r.trials_passed}/${r.trials_total})` : '';
-        process.stdout.write(`  [${r.status.toUpperCase()}] ${r.harness} (${r.cli_version}) — ${r.backend} / ${r.artifact_verdict}${trials}\n`);
-      }
+      process.stdout.write(formatRunSummary(res));
     }
     process.exit(res.exitCode);
   } catch (err) {

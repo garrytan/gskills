@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -373,20 +374,165 @@ export function writeProofOutputs(outDir, receipt, {
     }
 
     // Only publish into outDir after every trace and output passed assertRedacted cleanly
-    fs.mkdirSync(outDir, { recursive: true });
     const outTracesDir = path.join(outDir, 'traces');
-    fs.rmSync(outTracesDir, { recursive: true, force: true });
-    if (stagedTraces.length > 0) {
-      fs.mkdirSync(outTracesDir, { recursive: true });
-      for (const t of stagedTraces) {
-        fs.copyFileSync(t.staged, t.target);
+    const receiptPath = path.join(outDir, 'receipt.json');
+    const matrixPath = path.join(outDir, 'matrix.md');
+
+    const isNullableStr = (v) => v === null || typeof v === 'string';
+    const isHarnessProofReceipt = (prev) => Boolean(
+      prev &&
+      typeof prev === 'object' &&
+      !Array.isArray(prev) &&
+      typeof prev.schema_version === 'number' &&
+      Number.isInteger(prev.schema_version) &&
+      prev.schema_version >= 1 &&
+      Object.hasOwn(prev, 'date') && isNullableStr(prev.date) &&
+      Object.hasOwn(prev, 'commit') && isNullableStr(prev.commit) &&
+      Object.hasOwn(prev, 'tier') && isNullableStr(prev.tier) &&
+      Object.hasOwn(prev, 'scenario') && isNullableStr(prev.scenario) &&
+      Object.hasOwn(prev, 'host') && isNullableStr(prev.host) &&
+      prev.spend && typeof prev.spend === 'object' && typeof prev.spend.actual_usd === 'number' &&
+      Array.isArray(prev.rows),
+    );
+
+    const outDirSt = fs.lstatSync(outDir, { throwIfNoEntry: false });
+    if (outDirSt && (outDirSt.isSymbolicLink() || !outDirSt.isDirectory())) {
+      throw new HarnessProofError('HP_USAGE', `Refusing to publish harness-proof outputs into non-directory or symlink ${outDir}.`, {
+        stage: 'render',
+        expected: 'A plain directory path for --out',
+        observed: outDir,
+        fix: 'Pass a fresh non-symlink --out directory.',
+      });
+    }
+    const tracesSt = fs.lstatSync(outTracesDir, { throwIfNoEntry: false });
+    const receiptSt = fs.lstatSync(receiptPath, { throwIfNoEntry: false });
+    const matrixSt = fs.lstatSync(matrixPath, { throwIfNoEntry: false });
+    if (tracesSt?.isSymbolicLink() || receiptSt?.isSymbolicLink() || matrixSt?.isSymbolicLink()) {
+      throw new HarnessProofError('HP_USAGE', `Refusing to overwrite symlinked output path inside ${outDir}.`, {
+        stage: 'render',
+        expected: 'Plain files and directories inside --out',
+        observed: outDir,
+        fix: 'Remove symlinks inside --out or pass a fresh --out directory.',
+      });
+    }
+    if (tracesSt || receiptSt || matrixSt) {
+      let validMarker = false;
+      if (receiptSt && receiptSt.isFile()) {
+        try {
+          validMarker = isHarnessProofReceipt(JSON.parse(fs.readFileSync(receiptPath, 'utf8')));
+        } catch {}
+      }
+      if (!validMarker) {
+        throw new HarnessProofError(
+          'HP_USAGE',
+          `Refusing to overwrite existing outputs in ${outDir} because no valid harness-proof receipt.json marker was found there.`,
+          {
+            stage: 'render',
+            expected: 'An empty --out directory or an existing harness-proof output directory containing receipt.json',
+            observed: outDir,
+            fix: 'Pass a fresh --out directory or remove the unrelated existing files manually.',
+          },
+        );
       }
     }
-    fs.writeFileSync(path.join(outDir, 'receipt.json'), receiptJson, 'utf8');
-    fs.writeFileSync(path.join(outDir, 'matrix.md'), matrixMd, 'utf8');
+    if (htmlPath && htmlOut != null) {
+      const htmlSt = fs.lstatSync(htmlPath, { throwIfNoEntry: false });
+      if (htmlSt) {
+        const ownedHtml = !htmlSt.isSymbolicLink() && htmlSt.isFile() && fs.readFileSync(htmlPath, 'utf8').includes('<title>gskills Harness Proof Card</title>');
+        if (!ownedHtml) {
+          throw new HarnessProofError('HP_USAGE', `Refusing to overwrite existing non-harness-proof HTML file at ${htmlPath}.`, {
+            stage: 'render',
+            expected: 'A new path or an existing gskills Harness Proof Card HTML file',
+            observed: htmlPath,
+            fix: 'Pass a fresh --html path or remove the existing file manually.',
+          });
+        }
+      }
+    }
+
+    const stageUtf8WithMode = (targetPath, content) => {
+      const tmpPath = `${targetPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+      try {
+        const existingSt = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+        const mode = existingSt && existingSt.isFile() ? (existingSt.mode & 0o777) : undefined;
+        fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: mode !== undefined ? mode : 0o666 });
+        if (mode !== undefined) fs.chmodSync(tmpPath, mode);
+        return tmpPath;
+      } catch (err) {
+        try { fs.rmSync(tmpPath, { force: true }); } catch {}
+        throw err;
+      }
+    };
+
+    fs.mkdirSync(outDir, { recursive: true });
     if (htmlPath && htmlOut != null) {
       fs.mkdirSync(path.dirname(path.resolve(htmlPath)), { recursive: true });
-      fs.writeFileSync(htmlPath, htmlOut, 'utf8');
+    }
+
+    const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    const tracesTmpDir = stagedTraces.length > 0 ? path.join(outDir, `.traces.tmp-${suffix}`) : null;
+    const tracesBakDir = path.join(outDir, `.traces.bak-${suffix}`);
+    let matrixTmp = null;
+    let receiptTmp = null;
+    let htmlTmp = null;
+    let movedOldTraces = false;
+    let publishedNewTraces = false;
+    try {
+      if (tracesTmpDir) {
+        const existingTracesSt = fs.lstatSync(outTracesDir, { throwIfNoEntry: false });
+        const tracesDirMode = existingTracesSt && existingTracesSt.isDirectory() ? (existingTracesSt.mode & 0o777) : undefined;
+        fs.mkdirSync(tracesTmpDir, tracesDirMode !== undefined ? { recursive: true, mode: tracesDirMode } : { recursive: true });
+        if (tracesDirMode !== undefined) fs.chmodSync(tracesTmpDir, tracesDirMode);
+        for (const t of stagedTraces) {
+          const destInTmp = path.join(tracesTmpDir, t.name);
+          fs.mkdirSync(path.dirname(destInTmp), { recursive: true });
+          const existingTraceSt = fs.lstatSync(t.target, { throwIfNoEntry: false });
+          const traceMode = existingTraceSt && existingTraceSt.isFile() ? (existingTraceSt.mode & 0o777) : undefined;
+          const data = fs.readFileSync(t.staged);
+          fs.writeFileSync(destInTmp, data, { mode: traceMode !== undefined ? traceMode : 0o666 });
+          if (traceMode !== undefined) fs.chmodSync(destInTmp, traceMode);
+        }
+      }
+      matrixTmp = stageUtf8WithMode(matrixPath, matrixMd);
+      receiptTmp = stageUtf8WithMode(receiptPath, receiptJson);
+      if (htmlPath && htmlOut != null) {
+        htmlTmp = stageUtf8WithMode(htmlPath, htmlOut);
+      }
+
+      if (fs.lstatSync(outTracesDir, { throwIfNoEntry: false })) {
+        fs.renameSync(outTracesDir, tracesBakDir);
+        movedOldTraces = true;
+      }
+      if (tracesTmpDir) {
+        fs.renameSync(tracesTmpDir, outTracesDir);
+        publishedNewTraces = true;
+      }
+      fs.renameSync(matrixTmp, matrixPath);
+      matrixTmp = null;
+      if (htmlTmp) {
+        fs.renameSync(htmlTmp, htmlPath);
+        htmlTmp = null;
+      }
+      fs.renameSync(receiptTmp, receiptPath);
+      receiptTmp = null;
+
+      if (movedOldTraces) {
+        try { fs.rmSync(tracesBakDir, { recursive: true, force: true }); } catch {}
+      }
+    } catch (err) {
+      if (movedOldTraces) {
+        try {
+          if (publishedNewTraces) fs.rmSync(outTracesDir, { recursive: true, force: true });
+          if (!fs.lstatSync(outTracesDir, { throwIfNoEntry: false })) {
+            fs.renameSync(tracesBakDir, outTracesDir);
+          }
+        } catch {}
+      }
+      if (tracesTmpDir) try { fs.rmSync(tracesTmpDir, { recursive: true, force: true }); } catch {}
+      if (matrixTmp) try { fs.rmSync(matrixTmp, { force: true }); } catch {}
+      if (receiptTmp) try { fs.rmSync(receiptTmp, { force: true }); } catch {}
+      if (htmlTmp) try { fs.rmSync(htmlTmp, { force: true }); } catch {}
+      throw err;
     }
     return {
       receiptPath: path.join(outDir, 'receipt.json'),
