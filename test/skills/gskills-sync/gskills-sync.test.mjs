@@ -79,16 +79,26 @@ describe('gskills-sync skill', () => {
       expect(md, token).toContain(token);
     }
 
-    // Step 2: honest npx skills fallback, git -C safety, and Bun bootstrap check
+    // Step 2: honest npx skills fallback, git -C safety, credential hygiene, and Bun bootstrap check
     expect(md).toContain('npx skills check');
     expect(md).toContain('npx skills update');
     expect(md).toMatch(/overwrites[\s\S]*3-way merge[\s\S]*safety-diff/i);
     expect(md).toContain('git -C "$dir" status --porcelain');
-    expect(md).toContain('git -C "$dir" pull --ff-only');
+    expect(md).toContain('git -C "$dir" merge --ff-only --no-overwrite-ignore \'@{u}\'');
+    expect(md).not.toMatch(/^git -C "\$dir" remote get-url origin$/m);
     expect(md).toMatch(/Never run bare `git pull` in the caller's working directory/i);
     expect(md).toContain('command -v bun');
 
-    // Accurate dispatch sandbox caveats (no overstated confinement)
+    // Pass 1 cross-family hardening assertions
+    expect(md).toContain('bun --no-env-file --config=/dev/null');
+    expect(md).toContain('sync --help');
+    expect(md).toContain('gskills sync --check; check_rc=$?');
+    expect(md).toContain('gskills sync apply <sync_id> --skill <name>');
+    expect(md).toContain('gskills sync config --mode deterministic');
+    expect(md).toContain('gskills sync schedule install --backend openclaw');
+    expect(md).toContain('gskills rollback --dry-run');
+    expect(md).toContain('commit_pinned: false');
+    expect(md).toContain('dispatch_cmd');
     expect(md).toContain('command -v bwrap');
     expect(md).toContain('command -v sandbox-exec');
     expect(md).toContain('/bin/sh -c');
