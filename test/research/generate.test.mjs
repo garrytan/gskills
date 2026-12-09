@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ResearchError } from '../../tools/research/errors.mjs';
 import { generateResearch, inferLicenseClassFromUrl } from '../../tools/research/generate.mjs';
+import { redactUrlForError } from '../../tools/research/hygiene.mjs';
 import { pinnedNodeRequest } from '../../tools/research/http.mjs';
 import { validateResearchDoc } from '../../tools/research/schema.mjs';
 
@@ -14,9 +15,20 @@ const GENERATE_CLI = path.join(REPO_ROOT, 'tools/research/generate.mjs');
 const FIXED_DATE = '2026-12-07';
 const tempDirs = [];
 
-function makeRepo(skillSlug = 'qr-code', skillContent = null) {
+function installRealManifest(root) {
+  const installDir = path.join(root, 'lib', 'install');
+  fs.mkdirSync(installDir, { recursive: true });
+  for (const name of ['manifest.mjs', 'util.mjs', 'errors.mjs']) {
+    fs.copyFileSync(path.join(REPO_ROOT, 'lib', 'install', name), path.join(installDir, name));
+  }
+}
+
+function makeRepo(skillSlug = 'qr-code', skillContent = null, { withManifest = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-gen-test-'));
   tempDirs.push(root);
+  if (withManifest) {
+    installRealManifest(root);
+  }
   const skillDir = path.join(root, 'skills', skillSlug);
   fs.mkdirSync(skillDir, { recursive: true });
   fs.writeFileSync(
@@ -907,5 +919,425 @@ describe('tools/research/generate.mjs', () => {
     expect(dupRes.status).toBe(1);
     expect(dupRes.stderr).toContain('GSKILLS_RESEARCH_EXISTS');
     expect(dupRes.stderr).toContain('fix:');
+  });
+
+  test('blocks encoded private URLs and credential fragments pre-dispatch and enforces behavioral manifest + cross-host redirect parity', async () => {
+    const { root, stateDir } = makeRepo('browser-use');
+    const encodedEmail = ['alice', 'corp-real.io'].join('%40');
+
+    // 1. Encoded private email and credential fragment in --query fail before any Exa call (0 calls).
+    let exaCalls = 0;
+    const countingFetch = async () => {
+      exaCalls++;
+      return new Response('{}', { status: 200 });
+    };
+    for (const badQuery of [
+      `check https://docs.python.org/3/search.html?q=${encodedEmail}`,
+      'check https://docs.python.org/3/library/os.html#access_token=secret123',
+    ]) {
+      let err = null;
+      try {
+        await generateResearch(
+          { skill: 'browser-use', tier: 'full', query: badQuery, root, stateDir, now: FIXED_DATE },
+          { env: { EXA_API_KEY: 'unused' }, fetchImpl: countingFetch },
+        );
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ResearchError);
+      expect(err.code).toBe('GSKILLS_RESEARCH_SECRET_REFUSED');
+    }
+    expect(exaCalls).toBe(0);
+
+    // 2. Encoded private email and credential fragment in --url fail before HTTP verification or persistence.
+    for (const badUrl of [
+      `https://docs.python.org/3/search.html?q=${encodedEmail}`,
+      'https://docs.python.org/3/library/os.html#api_key=secret123',
+    ]) {
+      let err = null;
+      try {
+        await generateResearch(
+          {
+            skill: 'browser-use',
+            tier: 'pointer',
+            linksOnly: true,
+            urls: [badUrl],
+            root,
+            stateDir,
+            now: FIXED_DATE,
+          },
+          { env: {}, fetchImpl: countingFetch },
+        );
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ResearchError);
+      expect(err.code).toBe('GSKILLS_RESEARCH_URL_INVALID');
+    }
+    expect(exaCalls).toBe(0);
+
+    // 3. Cross-host redirect parity for curated --url sources: unlisted target rejected unless --allow-host matches.
+    const { fetchImpl: curatedRedirectFetch } = makeMockFetch({
+      'https://docs.browser-use.com/legacy': () =>
+        new Response(null, { status: 302, headers: { location: 'https://docs.partner-vendor.dev/guide' } }),
+      'https://docs.partner-vendor.dev/guide': () => new Response('ok', { status: 200 }),
+      'https://docs.custom-vendor.dev/v1': () =>
+        new Response(null, { status: 302, headers: { location: 'https://docs.custom-vendor.dev/v2' } }),
+      'https://docs.custom-vendor.dev/v2': () => new Response('ok', { status: 200 }),
+      'https://github.com/org/repo': () =>
+        new Response(null, { status: 302, headers: { location: 'https://mirror.partner-vendor.dev/repo' } }),
+      'https://mirror.partner-vendor.dev/repo': () => new Response('ok', { status: 200 }),
+    });
+
+    let curatedUnlistedErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'pointer',
+          linksOnly: true,
+          urls: ['https://docs.browser-use.com/legacy'],
+          licenseClass: 'official_docs',
+          root,
+          stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: curatedRedirectFetch },
+      );
+    } catch (e) {
+      curatedUnlistedErr = e;
+    }
+    expect(curatedUnlistedErr).toBeInstanceOf(ResearchError);
+    expect(curatedUnlistedErr.code).toBe('GSKILLS_RESEARCH_URL_UNVERIFIED');
+
+    // Passing --allow-host docs.partner-vendor.dev allows the exact same curated cross-host redirect.
+    const allowedCrossHost = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'pointer',
+        linksOnly: true,
+        urls: ['https://docs.browser-use.com/legacy'],
+        licenseClass: 'official_docs',
+        allowHosts: ['docs.partner-vendor.dev'],
+        root,
+        stateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: curatedRedirectFetch },
+    );
+    expect(allowedCrossHost.ok).toBe(true);
+
+    // Curated same-host redirect and permissive cross-host redirect pass cleanly without --allow-host.
+    const sameHostOk = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'pointer',
+        linksOnly: true,
+        force: true,
+        urls: ['https://docs.custom-vendor.dev/v1'],
+        licenseClass: 'official_docs',
+        root,
+        stateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: curatedRedirectFetch },
+    );
+    expect(sameHostOk.ok).toBe(true);
+
+    const permissiveOk = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'pointer',
+        linksOnly: true,
+        force: true,
+        urls: ['https://github.com/org/repo'],
+        licenseClass: 'permissive',
+        spdx: 'MIT',
+        root,
+        stateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: curatedRedirectFetch },
+    );
+    expect(permissiveOk.ok).toBe(true);
+
+    // 4. Behavioral manifest check: missing manifest, decoy comment leaking evals/, or dropping RESEARCH.md all fail closed.
+    const curatedPath = path.join(root, 'curated-full.json');
+    fs.writeFileSync(
+      curatedPath,
+      JSON.stringify({
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Standards',
+            checked_at: FIXED_DATE,
+            license_class: 'official_docs',
+          },
+        ],
+        stateOfTheArt: ['Canonical QR standards baseline.'],
+        edgeCases: [{ title: 'Oversized payload', summary: 'Reject oversized binary QR inputs.' }],
+        guardrails: ['Validate input size before encoding.'],
+      }),
+    );
+    const { fetchImpl: okFetch } = makeMockFetch({
+      'https://www.qrcode.com/en/about/standards.html': () => new Response('ok', { status: 200 }),
+    });
+
+    // Missing lib/install/manifest.mjs fails closed (never silent pass).
+    const noManifestRepo = makeRepo('browser-use', null, { withManifest: false });
+    let missingManifestErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          root: noManifestRepo.root,
+          stateDir: noManifestRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      missingManifestErr = e;
+    }
+    expect(missingManifestErr).toBeInstanceOf(ResearchError);
+    expect(missingManifestErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+
+    // Decoy comment mentioning evals/ whose buildManifest still includes evals/ in distribution_digest fails closed!
+    const leakyRepo = makeRepo('browser-use', null, { withManifest: false });
+    fs.mkdirSync(path.join(leakyRepo.root, 'lib', 'install'), { recursive: true });
+    fs.writeFileSync(
+      path.join(leakyRepo.root, 'lib', 'install', 'manifest.mjs'),
+      [
+        '// decoy comment mentioning "evals" and evals/ without actually excluding them',
+        'export function buildManifest(src) {',
+        '  const files = src.list();',
+        '  const all = files.map((f) => f + ":" + src.read(f).toString("utf8")).join("|");',
+        '  return { payload_digest: all, skills: [{ name: "probe-skill", distribution_digest: all, evaluated_digest: all }] };',
+        '}',
+      ].join('\n') + '\n',
+    );
+    let leakyErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          root: leakyRepo.root,
+          stateDir: leakyRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      leakyErr = e;
+    }
+    expect(leakyErr).toBeInstanceOf(ResearchError);
+    expect(leakyErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+
+    // Broken manifest that accidentally excludes RESEARCH.md from distribution also fails closed!
+    const dropsResearchRepo = makeRepo('browser-use', null, { withManifest: false });
+    fs.mkdirSync(path.join(dropsResearchRepo.root, 'lib', 'install'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dropsResearchRepo.root, 'lib', 'install', 'manifest.mjs'),
+      [
+        'export function buildManifest(src) {',
+        '  const files = src.list();',
+        '  const dist = files.filter((f) => !f.includes("/evals/") && !f.endsWith("/RESEARCH.md")).map((f) => f + ":" + src.read(f).toString("utf8")).join("|");',
+        '  const evald = files.map((f) => f + ":" + src.read(f).toString("utf8")).join("|");',
+        '  return { payload_digest: dist, skills: [{ name: "probe-skill", distribution_digest: dist, evaluated_digest: evald }] };',
+        '}',
+      ].join('\n') + '\n',
+    );
+    let dropsResearchErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          root: dropsResearchRepo.root,
+          stateDir: dropsResearchRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      dropsResearchErr = e;
+    }
+    expect(dropsResearchErr).toBeInstanceOf(ResearchError);
+    expect(dropsResearchErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+
+    // Real lib/install/manifest.mjs passes the behavioral check and writes stubs cleanly.
+    const realManifestOk = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'full',
+        sourcesFile: curatedPath,
+        withStubs: true,
+        force: true,
+        root,
+        stateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: okFetch },
+    );
+    expect(realManifestOk.ok).toBe(true);
+    expect(fs.existsSync(path.join(root, 'skills/browser-use/evals/tasks/t01-ec-1.json'))).toBe(true);
+  });
+
+  test('never executes untrusted --root manifest code, verifies trusted manifest behavior via DI, and redacts/rejects 9-layer nested percent-encoding', async () => {
+    const { root, stateDir } = makeRepo('browser-use');
+    const curatedPath = path.join(root, 'curated.json');
+    fs.writeFileSync(
+      curatedPath,
+      JSON.stringify({
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Standards',
+            checked_at: FIXED_DATE,
+            license_class: 'official_docs',
+          },
+        ],
+      }),
+    );
+    const { fetchImpl: okFetch } = makeMockFetch({
+      'https://www.qrcode.com/en/about/standards.html': () => new Response(null, { status: 200 }),
+    });
+
+    // 1. Untrusted manifest.mjs in --root is NEVER executed (hash mismatch fails closed before any import/spawn).
+    const hostProbeRepo = makeRepo('browser-use', null, { withManifest: false });
+    const writeSentinel = path.join(hostProbeRepo.root, 'should-not-exist.txt');
+    fs.mkdirSync(path.join(hostProbeRepo.root, 'lib', 'install'), { recursive: true });
+    fs.writeFileSync(
+      path.join(hostProbeRepo.root, 'lib', 'install', 'manifest.mjs'),
+      'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(writeSentinel) + ', "EXECUTED"); export function buildManifest() { return {}; }\n',
+    );
+    let untrustedErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          root: hostProbeRepo.root,
+          stateDir: hostProbeRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      untrustedErr = e;
+    }
+    expect(untrustedErr).toBeInstanceOf(ResearchError);
+    expect(untrustedErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+    expect(fs.existsSync(writeSentinel)).toBe(false);
+
+    // 2. Behavioral probe via in-process DI catches a leaky buildManifest and a RESEARCH-dropping buildManifest.
+    for (const brokenImpl of [
+      (src) => {
+        const all = src.list().map((f) => f + ':' + src.read(f).toString('utf8')).join('|');
+        return { payload_digest: all, skills: [{ name: 'probe-skill', distribution_digest: all, evaluated_digest: all }] };
+      },
+      (src) => {
+        const files = src.list();
+        const dist = files.filter((f) => !f.includes('/evals/') && !f.endsWith('/RESEARCH.md')).map((f) => f + ':' + src.read(f).toString('utf8')).join('|');
+        const evald = files.map((f) => f + ':' + src.read(f).toString('utf8')).join('|');
+        return { payload_digest: dist, skills: [{ name: 'probe-skill', distribution_digest: dist, evaluated_digest: evald }] };
+      },
+    ]) {
+      let diErr = null;
+      try {
+        await generateResearch(
+          { skill: 'browser-use', tier: 'full', sourcesFile: curatedPath, withStubs: true, force: true, root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+          { env: {}, fetchImpl: okFetch, buildManifestImpl: brokenImpl },
+        );
+      } catch (e) {
+        diErr = e;
+      }
+      expect(diErr).toBeInstanceOf(ResearchError);
+      expect(diErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+    }
+
+    // 3. Editing --root/lib/install/util.mjs between two in-process generateResearch() calls fails closed immediately.
+    const liveEditRepo = makeRepo('browser-use');
+    const firstPass = await generateResearch(
+      { skill: 'browser-use', tier: 'full', sourcesFile: curatedPath, withStubs: true, root: liveEditRepo.root, stateDir: liveEditRepo.stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+      { env: {}, fetchImpl: okFetch },
+    );
+    expect(firstPass.ok).toBe(true);
+    const utilPath = path.join(liveEditRepo.root, 'lib', 'install', 'util.mjs');
+    const origUtil = fs.readFileSync(utilPath, 'utf8');
+    fs.writeFileSync(utilPath, origUtil + '\n// modified\n');
+    let utilBrokenErr = null;
+    try {
+      await generateResearch(
+        { skill: 'browser-use', tier: 'full', sourcesFile: curatedPath, withStubs: true, force: true, root: liveEditRepo.root, stateDir: liveEditRepo.stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      utilBrokenErr = e;
+    }
+    expect(utilBrokenErr).toBeInstanceOf(ResearchError);
+    expect(utilBrokenErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+
+    // 4. Genuine 8/9-layer nested percent-encoding boundary + over-encoded pathname redaction.
+    let nested8 = '%41';
+    for (let i = 0; i < 7; i++) nested8 = encodeURIComponent(nested8);
+    const nested9 = encodeURIComponent(nested8);
+    const url8 = 'https://docs.python.org/3/page/' + nested8;
+    const url9 = 'https://docs.python.org/3/page/' + nested9;
+    const { fetchImpl: boundaryFetch } = makeMockFetch({ [url8]: () => new Response(null, { status: 200 }) });
+    const ok8 = await generateResearch(
+      { skill: 'browser-use', tier: 'pointer', linksOnly: true, force: true, urls: [url8], root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+      { env: {}, fetchImpl: boundaryFetch },
+    );
+    expect(ok8.ok).toBe(true);
+
+    expect(redactUrlForError(url9)).toBe('https://docs.python.org/[redacted]');
+    let err9 = null;
+    try {
+      await generateResearch(
+        { skill: 'browser-use', tier: 'pointer', linksOnly: true, force: true, urls: [url9], root, stateDir, now: FIXED_DATE, retryDelayMs: 0 },
+        { env: {}, fetchImpl: boundaryFetch },
+      );
+    } catch (e) {
+      err9 = e;
+    }
+    expect(err9).toBeInstanceOf(ResearchError);
+    expect(err9.code).toBe('GSKILLS_RESEARCH_URL_INVALID');
+    expect(err9.message).toContain('more than 8 nested percent-encoding layers');
+    expect(err9.message).not.toContain(nested9);
+    expect(err9.message).toContain('https://docs.python.org/[redacted]');
+
+    // 5. Triple-encoded email (%252540) is caught pre-dispatch in both --query and --url.
+    const tripleEncodedEmail = ['alice', 'corp-real.io'].join('%252540');
+    let queryTripleErr = null;
+    try {
+      await generateResearch(
+        { skill: 'browser-use', tier: 'full', force: true, query: 'check https://docs.python.org/3/search.html?q=' + tripleEncodedEmail, root, stateDir, now: FIXED_DATE },
+        { env: { EXA_API_KEY: 'unused' }, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      queryTripleErr = e;
+    }
+    expect(queryTripleErr).toBeInstanceOf(ResearchError);
+    expect(queryTripleErr.code).toBe('GSKILLS_RESEARCH_SECRET_REFUSED');
   });
 });

@@ -443,4 +443,68 @@ describe('tools/research/check-freshness.mjs', () => {
     expect(nanErr).toBeInstanceOf(ResearchError);
     expect(nanErr.code).toBe('GSKILLS_RESEARCH_USAGE');
   });
+
+  test('supports --allow-host parity for cross-host redirects and flags credential fragments / encoded private URLs as invalid', async () => {
+    const redirRoot = makeTree();
+    writeDoc(
+      redirRoot,
+      'partner-doc',
+      makePointer('partner-doc', { date: '2026-12-01', cadence: 90, url: 'https://docs.browser-use.com/legacy' }),
+    );
+    const redirectFetch = async (u) => {
+      if (String(u) === 'https://docs.browser-use.com/legacy') {
+        return new Response(null, { status: 302, headers: { location: 'https://docs.partner-vendor.dev/guide' } });
+      }
+      return new Response('ok', { status: 200 });
+    };
+
+    // Without --allow-host, cross-host redirect to unlisted host is dead_link.
+    const denied = await checkFreshness(
+      { root: redirRoot, strict: true, now: '2026-12-07', retries: 0, retryDelayMs: 0 },
+      { fetchImpl: redirectFetch, lookupImpl: null },
+    );
+    expect(denied.ok).toBe(false);
+    expect(denied.counts.dead_link).toBe(1);
+
+    // With --allow-host docs.partner-vendor.dev, exact parity with generate.mjs marks it fresh!
+    const allowed = await checkFreshness(
+      {
+        root: redirRoot,
+        strict: true,
+        allowHosts: ['docs.partner-vendor.dev'],
+        now: '2026-12-07',
+        retries: 0,
+        retryDelayMs: 0,
+      },
+      { fetchImpl: redirectFetch, lookupImpl: null },
+    );
+    expect(allowed.ok).toBe(true);
+    expect(allowed.counts.fresh).toBe(1);
+
+    // CLI parses repeatable --allow-host cleanly in offline mode.
+    const cliAllow = spawnSync(
+      process.execPath,
+      [FRESHNESS_CLI, '--root', redirRoot, '--offline', '--allow-host', 'docs.partner-vendor.dev', '--now', '2026-12-07', '--json'],
+      { encoding: 'utf8' },
+    );
+    expect(cliAllow.status).toBe(0);
+    expect(JSON.parse(cliAllow.stdout).counts.fresh).toBe(1);
+
+    // Docs with credential-bearing fragment or percent-encoded private email are flagged invalid!
+    const badHygieneRoot = makeTree();
+    const encodedEmail = ['alice', 'corp-real.io'].join('%40');
+    writeDoc(
+      badHygieneRoot,
+      'frag-leak',
+      makePointer('frag-leak', { date: '2026-12-01', cadence: 90, url: 'https://docs.python.org/3/guide#access_token=abc123' }),
+    );
+    writeDoc(
+      badHygieneRoot,
+      'encoded-leak',
+      makePointer('encoded-leak', { date: '2026-12-01', cadence: 90, url: `https://docs.python.org/3/search.html?q=${encodedEmail}` }),
+    );
+    const badHygiene = await checkFreshness({ root: badHygieneRoot, offline: true, now: '2026-12-07' });
+    expect(badHygiene.ok).toBe(false);
+    expect(badHygiene.counts.invalid).toBe(2);
+  });
 });

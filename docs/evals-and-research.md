@@ -124,7 +124,7 @@ Key flags:
 | `--tier <full\|pointer>` | Output format (`pointer` by default with `--links-only`, else `full`) |
 | `--links-only` | Zero-LLM baseline mode: makes zero Exa or model API calls |
 | `--offline` | Allowed only with `--links-only` / `--tier pointer`; skips live HTTP probes and writes `checked_at: "unverified"` unless pre-verified in `--sources-file` |
-| `--allow-host <host>` | Repeatable exact trusted official-docs hostname for Exa and `--links-only` discovery (unlisted hosts are dropped rather than auto-approved) |
+| `--allow-host <host>` | Repeatable exact trusted official-docs hostname for Exa, `--links-only` discovery, and cross-host redirect provenance checks (unlisted hosts are dropped or rejected rather than auto-approved) |
 | `--url "<title>\|<url>"` | Repeatable curated source URL (`--url <url>` also works) |
 | `--license-class <class>` | Positive allowlist class for `--url` entries (default `official_docs`) |
 | `--spdx <id>` | Optional permissive SPDX identifier for `--url` entries |
@@ -133,7 +133,7 @@ Key flags:
 | `--cadence <90\|180>` | Refresh interval in days (default `90` for full, `180` for pointer) |
 | `--scope <text>` | Override one-line `research_scope` |
 | `--query <text>` | Override Exa search query (full mode only) |
-| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs; refuses until `lib/install/manifest.mjs` excludes `evals/` unless `--allow-pre-manifest-stubs` is passed) |
+| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs; fails closed unless `--root`'s `lib/install/{manifest,util,errors}.mjs` match this tool's trusted installer modules and pass a live `buildManifest` behavioral check excluding `evals/` while keeping `RESEARCH.md` distributed, or `--allow-pre-manifest-stubs` is passed) |
 | `--allow-pre-manifest-stubs` | Local preview override allowing `--with-stubs` before the installer manifest excludes `evals/` |
 | `--dry-run` | Compute planned paths, line counts, byte sizes, and digests without writing |
 | `--force` | Allow replacing an existing `RESEARCH.md` |
@@ -174,6 +174,7 @@ Key flags:
 | `--skill <slug>` | Audit a single skill |
 | `--strict` | Fail-closed CI mode: exits `3` (`E_RESEARCH_AUDIT_INCOMPLETE`) if any required source remains `unverified_network`, exits `1` on `expired`, `dead_link`, or `invalid` |
 | `--offline` | Schema and age checks only; skips HTTP probes and marks each source `skipped_offline` |
+| `--allow-host <host>` | Repeatable exact trusted official-docs hostname for cross-host redirect provenance checks (parity with `generate.mjs`) |
 | `--now <YYYY-MM-DD>` | Deterministic UTC date override |
 | `--timeout-ms <ms>` | Per-URL timeout (default `8000`) |
 | `--retries <0..5>` | Bounded retry count for network and 5xx errors (default `2`) |
@@ -224,7 +225,7 @@ Co-located evals pair deterministic `$0` CI coverage across the catalog with a c
 | **Layer 1 (`$0` deterministic CI)** | All 129/129 skills (45 deterministic/compact skills stay Layer 1 only) | Offline `bun test test/skills`, `gskills-eval check` + `evals/precheck.mjs` (`static` & stdin `grade` with planted-bug `selftest`), `routing-eval.jsonl`, repo checks | `$0` per run, network off, strict allowlist env, fail-fast before any LLM judge call |
 | **Layer 2 (Tier 1 workhorses + low-cost primary)** | 84 behavioral skills | `claude-opus-5-5` (`$4/$20`), `google/gemini-4-carbon` (`$4/$20`, Vertex-pinned), capped `google/gemini-4-neon` (`$3/$15`, 28,672 output tokens/call; 80,000/session, Vertex-pinned), `particle-ai/particle-1` (`$0.07/$0.50`) | Full-`k` default for unbiased paired means with opt-in `--early-stop` `pass^3` screening (skip trials 2–3 only on verified `fail`, never `incomplete:*`, `budget_exhausted`, or `ambiguous_send`) + durable public control-arm cache replay (unconditionally disabled in `--custody`) |
 | **Layer 3 (Tier 2 heavyweights)** | `<= 38` escalated hard/flagship skills | `claude-fable-5-2` (`$8/$40`), `gpt-6.2-astra` (`$8/$40`) | Deterministic triggers ranked by safety probe flag, flagship status, and usage × uncertainty; overflow recorded as `not_measured:escalation_cap` |
-| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `gpt-6.2-astra` (judging Anthropic, Google, and Particle) | Absolute per-arm binary checks with verbatim evidence; 4-family calibration panels seat `x-ai/grok-4.7` and `meta/muse-spark-1.3` ahead of `deepseek/deepseek-v4-pro` with zero self-family votes |
+| **Cross-family production judges** | All behavioral arms (strictly non-Google) | `claude-opus-5-5` (judging Google, OpenAI, and Particle) + `gpt-6.2-astra` (judging Anthropic, Google, and Particle); mixed Anthropic+OpenAI single calls (`--tier 2` / `--tier all`) explicitly fall back to `x-ai/grok-4.7` | Absolute per-arm binary checks with verbatim evidence; 4-family calibration panels seat `x-ai/grok-4.7` and `meta/muse-spark-1.3` ahead of `deepseek/deepseek-v4-pro` with zero self-family votes |
 
 ### Co-located eval stop codes
 

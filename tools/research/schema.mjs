@@ -61,10 +61,13 @@ function unquoteYamlScalar(raw) {
 
 function parseFlowObject(raw) {
   const inner = raw.trim();
-  if (!inner.startsWith('{') || !inner.endsWith('}')) return null;
+  if (!inner.startsWith('{') || !inner.endsWith('}')) {
+    return { error: 'malformed inline source object in sources' };
+  }
   const body = inner.slice(1, -1).trim();
-  if (!body) return {};
+  if (!body) return { value: {} };
   const obj = {};
+  const seen = new Set();
   let i = 0;
   const len = body.length;
   while (i < len) {
@@ -73,9 +76,10 @@ function parseFlowObject(raw) {
     const keyStart = i;
     while (i < len && /[A-Za-z0-9_-]/.test(body[i])) i++;
     const key = body.slice(keyStart, i).trim();
-    if (!key) return null;
+    if (!key) return { error: 'malformed inline source object in sources' };
+    if (seen.has(key)) return { error: `duplicate key "${key}" in source entry` };
     while (i < len && body[i] === ' ') i++;
-    if (body[i] !== ':') return null;
+    if (body[i] !== ':') return { error: 'malformed inline source object in sources' };
     i++;
     while (i < len && body[i] === ' ') i++;
     let rawVal = '';
@@ -103,10 +107,13 @@ function parseFlowObject(raw) {
       rawVal = body.slice(start, i).trim();
     }
     const parsed = unquoteYamlScalar(rawVal);
-    if (typeof parsed === 'object' && parsed?.bad) return null;
-    obj[key] = parsed;
+    if (typeof parsed === 'object' && parsed?.bad) {
+      return { error: 'malformed inline source object in sources' };
+    }
+    seen.add(key);
+    Object.defineProperty(obj, key, { value: parsed, enumerable: true, writable: true, configurable: true });
   }
-  return obj;
+  return { value: obj };
 }
 
 export function parseResearchFrontmatter(text) {
@@ -168,17 +175,19 @@ export function parseResearchFrontmatter(text) {
         i++;
         if (tail.startsWith('{')) {
           const flow = parseFlowObject(tail);
-          if (!flow) return { error: 'malformed inline source object in sources', line: i };
-          items.push(flow);
+          if (flow.error) return { error: flow.error, line: i };
+          items.push(flow.value);
           continue;
         }
         const entry = {};
+        const seenKeys = new Set();
         if (tail) {
           const kv = /^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/.exec(tail);
           if (!kv) return { error: 'source item must be a key: value mapping', line: i };
           const val = unquoteYamlScalar(kv[2]);
           if (typeof val === 'object' && val?.bad) return { error: 'broken quoting in source entry', line: i };
-          entry[kv[1]] = val;
+          seenKeys.add(kv[1]);
+          Object.defineProperty(entry, kv[1], { value: val, enumerable: true, writable: true, configurable: true });
         }
         while (i < end) {
           const sub = lines[i];
@@ -186,9 +195,13 @@ export function parseResearchFrontmatter(text) {
           if (/^[A-Za-z_]/.test(sub) || /^\s+-\s/.test(sub)) break;
           const skv = /^\s+([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/.exec(sub);
           if (!skv) return { error: 'invalid property inside source entry', line: i + 1 };
+          if (seenKeys.has(skv[1])) {
+            return { error: `duplicate key "${skv[1]}" in source entry`, line: i + 1 };
+          }
           const sval = unquoteYamlScalar(skv[2]);
           if (typeof sval === 'object' && sval?.bad) return { error: 'broken quoting in source property', line: i + 1 };
-          entry[skv[1]] = sval;
+          seenKeys.add(skv[1]);
+          Object.defineProperty(entry, skv[1], { value: sval, enumerable: true, writable: true, configurable: true });
           i++;
         }
         items.push(entry);

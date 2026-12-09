@@ -324,26 +324,36 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     'process.stdin.on("data", (c) => chunks.push(c));',
     'process.stdin.on("end", () => {',
     '  const stdinBuf = Buffer.concat(chunks);',
-    '  let stdout = "", stderr = "", outB = 0, errB = 0, timedOut = false, done = false;',
+    '  const outChunks = [], errChunks = [];',
+    '  let outB = 0, errB = 0, timedOut = false, done = false;',
     '  const child = spawn(nodeBin, childArgs, { env: process.env, stdio: ["pipe", "pipe", "pipe"], detached: true });',
     '  const killGroup = () => { if (!child.pid) return; try { process.kill(-child.pid, "SIGKILL"); } catch { try { process.kill(child.pid, "SIGKILL"); } catch {} } };',
-    '  const emit = (payload) => { if (done) return; done = true; clearTimeout(timer); killGroup(); process.stdout.write(JSON.stringify(payload)); process.exit(0); };',
-    '  const timer = setTimeout(() => { timedOut = true; killGroup(); emit({ timedOut: true, code: null, signal: "SIGKILL", stdout, stderr }); }, deadlineMs);',
-    '  child.stdout.on("data", (c) => { if (outB < maxBytes) { const t = c.subarray(0, maxBytes - outB); outB += t.length; stdout += t.toString("utf8"); } });',
-    '  child.stderr.on("data", (c) => { if (errB < maxBytes) { const t = c.subarray(0, maxBytes - errB); errB += t.length; stderr += t.toString("utf8"); } });',
-    '  child.on("error", (err) => emit({ error: err.message, timedOut, code: null, signal: null, stdout, stderr }));',
-    '  child.on("close", (code, signal) => emit({ timedOut, code, signal, stdout, stderr }));',
+    '  process.stdout.on("error", () => process.exit(0));',
+    '  const emit = (payload) => {',
+    '    if (done) return;',
+    '    done = true;',
+    '    clearTimeout(timer);',
+    '    killGroup();',
+    '    const body = JSON.stringify({ ...payload, stdoutB64: Buffer.concat(outChunks).toString("base64"), stderrB64: Buffer.concat(errChunks).toString("base64") });',
+    '    process.stdout.write(body, () => process.exit(0));',
+    '  };',
+    '  const timer = setTimeout(() => { timedOut = true; killGroup(); emit({ timedOut: true, code: null, signal: "SIGKILL" }); }, deadlineMs);',
+    '  child.stdout.on("data", (c) => { if (outB < maxBytes) { const t = c.subarray(0, maxBytes - outB); outB += t.length; outChunks.push(t); } });',
+    '  child.stderr.on("data", (c) => { if (errB < maxBytes) { const t = c.subarray(0, maxBytes - errB); errB += t.length; errChunks.push(t); } });',
+    '  child.on("error", (err) => emit({ error: err.message, timedOut, code: null, signal: null }));',
+    '  child.on("close", (code, signal) => emit({ timedOut, code, signal }));',
     '  child.stdin.on("error", () => {});',
     '  try { child.stdin.end(stdinBuf); } catch {}',
     '});',
   ].join("\n");
   const nodeBin = options.nodeBin ?? "node";
+  // Base64-encoding two 1 MiB streams caps the JSON envelope at ~2.68 MiB regardless of quotes/escapes.
   const r = spawnSync(nodeBin, ["-e", watchdog, nodeBin, String(deadlineMs), String(MAX_CAPTURE_BYTES), ...args], {
     env: precheckEnv(options.parentEnv),
     input,
     encoding: "utf8",
     timeout: deadlineMs + 5_000,
-    maxBuffer: MAX_CAPTURE_BYTES * 3,
+    maxBuffer: MAX_CAPTURE_BYTES * 4,
     killSignal: "SIGKILL",
   });
 
@@ -362,7 +372,7 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     });
   }
 
-  let envelope: { error?: string; timedOut?: boolean; code?: number | null; signal?: string | null; stdout?: string; stderr?: string };
+  let envelope: { error?: string; timedOut?: boolean; code?: number | null; signal?: string | null; stdoutB64?: string; stderrB64?: string; stdout?: string; stderr?: string };
   try {
     envelope = JSON.parse(String(r.stdout ?? ""));
   } catch {
@@ -376,14 +386,21 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     });
   }
 
+  const decodedStdout = typeof envelope.stdoutB64 === "string"
+    ? Buffer.from(envelope.stdoutB64, "base64").toString("utf8")
+    : (envelope.stdout ?? "");
+  const decodedStderr = typeof envelope.stderrB64 === "string"
+    ? Buffer.from(envelope.stderrB64, "base64").toString("utf8")
+    : (envelope.stderr ?? "");
+
   if (envelope.error) {
     return synthesizePrecheckError(ctx, {
       reason: "failed to launch precheck.mjs: " + envelope.error,
       timedOut: Boolean(envelope.timedOut),
       observedExit: envelope.code ?? null,
       observedSignal: envelope.signal ?? null,
-      stdout: envelope.stdout ?? "",
-      stderr: envelope.stderr ?? "",
+      stdout: decodedStdout,
+      stderr: decodedStderr,
     });
   }
 
@@ -391,8 +408,8 @@ export function runPrecheckSync(options: RunPrecheckOptions): PrecheckRunResult 
     timedOut: Boolean(envelope.timedOut),
     code: envelope.code ?? null,
     signal: envelope.signal ?? null,
-    stdout: envelope.stdout ?? "",
-    stderr: envelope.stderr ?? "",
+    stdout: decodedStdout,
+    stderr: decodedStderr,
   });
 }
 

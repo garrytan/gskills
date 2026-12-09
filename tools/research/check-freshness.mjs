@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXITS, ResearchError, formatError } from './errors.mjs';
 import { verifyUrlsBatch } from './http.mjs';
-import { inferLicenseClassFromUrl, validateSourceLicense, validateSourceUrl } from './hygiene.mjs';
+import { checkRedirectProvenance } from './hygiene.mjs';
 import { TIERS, VALID_CADENCE_DAYS, diffIsoDays, isValidIsoDate, validateResearchDoc } from './schema.mjs';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -30,6 +30,7 @@ Options:
   --strict                 Fail closed on unverified_network (E_RESEARCH_AUDIT_INCOMPLETE),
                            expired, dead_link, or invalid docs (used in scheduled CI)
   --offline                Check schema and age only; skip HTTP probes
+  --allow-host <domain>    Additional trusted official-docs domain for cross-host redirect checks (repeatable)
   --now <YYYY-MM-DD>       Override current UTC date for deterministic checks
   --timeout-ms <ms>        Per-URL HTTP timeout in ms (default: 8000)
   --retries <0..5>         Bounded retry count for network/5xx errors (default: 2)
@@ -44,6 +45,7 @@ export function parseArgs(argv) {
     skill: null,
     strict: false,
     offline: false,
+    allowHosts: [],
     now: null,
     timeoutMs: 8000,
     retries: 2,
@@ -65,6 +67,7 @@ export function parseArgs(argv) {
     else if (a === '--skill') opts.skill = next(a);
     else if (a === '--strict') opts.strict = true;
     else if (a === '--offline') opts.offline = true;
+    else if (a === '--allow-host') opts.allowHosts.push(next(a).toLowerCase().trim());
     else if (a === '--now') opts.now = next(a);
     else if (a === '--timeout-ms') opts.timeoutMs = parseBoundedInt('--timeout-ms', next(a), 1, 60000);
     else if (a === '--retries') opts.retries = parseBoundedInt('--retries', next(a), 0, 5);
@@ -193,6 +196,9 @@ export async function checkFreshness(
   const root = path.resolve(options.root || process.cwd());
   const strict = Boolean(options.strict);
   const offline = Boolean(options.offline);
+  const allowHosts = Array.isArray(options.allowHosts)
+    ? options.allowHosts.map((h) => String(h || '').toLowerCase().trim()).filter(Boolean)
+    : [];
   const nowDate = options.now || clock().toISOString().slice(0, 10);
   if (!isValidIsoDate(nowDate)) {
     throw new ResearchError(
@@ -321,22 +327,12 @@ export async function checkFreshness(
       const probe = probeMap.get(trimmedUrl);
       let redirectProvenanceError = null;
       if (probe?.state === 'ok' && probe.final_url && probe.final_url !== trimmedUrl) {
-        const finalCheck = validateSourceUrl(probe.final_url);
-        if (!finalCheck.ok) {
-          redirectProvenanceError = `redirect target invalid: ${finalCheck.reason}`;
-        } else {
-          try {
-            const origHost = new URL(trimmedUrl).hostname.toLowerCase();
-            const finalHost = new URL(probe.final_url).hostname.toLowerCase();
-            if (origHost !== finalHost && s.license_class !== 'permissive') {
-              const inferred = inferLicenseClassFromUrl(probe.final_url);
-              if (!validateSourceLicense({ license_class: inferred }).ok) {
-                redirectProvenanceError = `cross-host redirect landed on unlisted host (${finalHost})`;
-              }
-            }
-          } catch {
-            redirectProvenanceError = 'redirect target URL could not be parsed';
-          }
+        const redir = checkRedirectProvenance(trimmedUrl, probe.final_url, {
+          licenseClass: s.license_class,
+          allowHosts,
+        });
+        if (!redir.ok) {
+          redirectProvenanceError = redir.reason;
         }
       }
       const state = redirectProvenanceError

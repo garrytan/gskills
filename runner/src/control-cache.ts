@@ -287,6 +287,129 @@ export function readControlCache<T = Record<string, unknown>>(
   }
 }
 
+export const CONTROL_CACHE_MARKER_FILE = ".gskills-control-cache.json";
+const CONTROL_CACHE_MARKER_FORMAT = "gskills-control-cache-v1";
+
+function hasValidControlCacheMarker(dir: string): boolean {
+  const markerPath = join(dir, CONTROL_CACHE_MARKER_FILE);
+  const st = lstatSync(markerPath, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile()) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(markerPath, "utf8")) as { format?: unknown; schema_version?: unknown };
+    return parsed?.format === CONTROL_CACHE_MARKER_FORMAT && parsed?.schema_version === 1;
+  } catch {
+    return false;
+  }
+}
+
+const HEX64_RE = /^[0-9a-f]{64}$/;
+
+function parseControlCacheReceiptShape(
+  filePath: string,
+  expectedSessionKey: string,
+): ControlCacheEntry<Record<string, unknown>> | null {
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<ControlCacheEntry<Record<string, unknown>>>;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.schema_version !== 1 ||
+      parsed.session_key !== expectedSessionKey ||
+      typeof parsed.grading_key !== "string" ||
+      parsed.grading_key.length === 0 ||
+      typeof parsed.created_at !== "string" ||
+      parsed.created_at.length === 0 ||
+      typeof parsed.content_sha256 !== "string" ||
+      !HEX64_RE.test(parsed.content_sha256) ||
+      !parsed.payload ||
+      typeof parsed.payload !== "object"
+    ) {
+      return null;
+    }
+    return parsed as ControlCacheEntry<Record<string, unknown>>;
+  } catch {
+    return null;
+  }
+}
+
+function isVerifiedControlCacheReceiptFile(filePath: string, expectedSessionKey: string): boolean {
+  const parsed = parseControlCacheReceiptShape(filePath, expectedSessionKey);
+  if (!parsed) return false;
+  return sha256Hex(stableJson(parsed.payload)) === parsed.content_sha256;
+}
+
+function assertAdoptableUnmarkedCacheDir(dir: string): void {
+  const rootStat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!rootStat) return;
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to initialize non-directory cache path " + dir);
+  }
+  const topEntries = readdirSync(dir, { withFileTypes: true });
+  if (topEntries.length === 0) return;
+
+  let verifiedReceipts = 0;
+  for (const shard of topEntries) {
+    const shardPath = join(dir, shard.name);
+    if (shard.isSymbolicLink() || !shard.isDirectory() || !SHARD_DIR_RE.test(shard.name)) {
+      throw new Error(
+        "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+          dir +
+          "; unexpected entry " +
+          shardPath,
+      );
+    }
+    for (const item of readdirSync(shardPath, { withFileTypes: true })) {
+      const itemPath = join(shardPath, item.name);
+      const isEntry = ENTRY_FILE_RE.test(item.name) && item.name.startsWith(shard.name);
+      if (item.isSymbolicLink() || !item.isFile() || !isEntry) {
+        throw new Error(
+          "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+            dir +
+            "; unexpected entry " +
+            itemPath,
+        );
+      }
+      const sessionKey = item.name.slice(0, 64);
+      if (!isVerifiedControlCacheReceiptFile(itemPath, sessionKey)) {
+        throw new Error(
+          "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked directory " +
+            dir +
+            "; file is not a verified gskills control-cache receipt: " +
+            itemPath,
+        );
+      }
+      verifiedReceipts++;
+    }
+  }
+  if (verifiedReceipts === 0) {
+    throw new Error(
+      "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+        dir +
+        "; contains no verified gskills control-cache receipts",
+    );
+  }
+}
+
+function ensureControlCacheMarker(dir: string): void {
+  const markerPath = join(dir, CONTROL_CACHE_MARKER_FILE);
+  const st = lstatSync(markerPath, { throwIfNoEntry: false });
+  if (st) {
+    if (st.isSymbolicLink() || !st.isFile() || !hasValidControlCacheMarker(dir)) {
+      throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to write into directory with invalid cache marker " + markerPath);
+    }
+    return;
+  }
+  if (lstatSync(dir, { throwIfNoEntry: false })) {
+    assertAdoptableUnmarkedCacheDir(dir);
+  } else {
+    mkdirSync(dir, { recursive: true });
+  }
+  replaceFile(
+    markerPath,
+    JSON.stringify({ format: CONTROL_CACHE_MARKER_FORMAT, schema_version: 1 }, null, 2) + "\n",
+  );
+}
+
 /** Atomically writes a verified control-cache entry; no-op when mode.write is false (including custody mode). */
 export function writeControlCache<T = Record<string, unknown>>(
   cacheDir: string,
@@ -304,8 +427,10 @@ export function writeControlCache<T = Record<string, unknown>>(
     created_at: input.created_at ?? new Date().toISOString(),
     payload: input.payload,
   };
-  const file = entryPath(cacheDir, input.session_key);
-  mkdirSync(join(cacheDir, input.session_key.slice(0, 2)), { recursive: true });
+  const dir = resolve(cacheDir);
+  const file = entryPath(dir, input.session_key);
+  ensureControlCacheMarker(dir);
+  mkdirSync(join(dir, input.session_key.slice(0, 2)), { recursive: true });
   replaceFile(file, JSON.stringify(entry, null, 2) + "\n");
   return { written: true, path: file, reason: "wrote verified control cache entry", entry };
 }
@@ -316,7 +441,8 @@ const TEMP_ENTRY_RE = /^\.([0-9a-f]{64})\.json\.[0-9a-f]{12}$/;
 
 /**
  * Purges verified control-cache entries (<2-hex>/<64-hex>.json) and empty 2-hex shard dirs under cacheDir.
- * Refuses without deleting anything if cacheDir is not a directory or contains any unrelated file or directory.
+ * Requires a valid root format marker file (.gskills-control-cache.json) and refuses without deleting anything
+ * if cacheDir is not a directory, lacks a valid marker, or contains any unrelated file or directory.
  */
 export function purgeControlCache(cacheDir: string): { purged_files: number; cache_dir: string } {
   const dir = resolve(cacheDir);
@@ -325,9 +451,18 @@ export function purgeControlCache(cacheDir: string): { purged_files: number; cac
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge non-directory cache path " + dir);
   }
+  if (!hasValidControlCacheMarker(dir)) {
+    throw new Error(
+      "E_CONTROL_CACHE_UNSAFE: refusing to purge " +
+        dir +
+        "; missing or invalid control-cache marker " +
+        CONTROL_CACHE_MARKER_FILE,
+    );
+  }
   const filesToDelete: string[] = [];
   const shardDirs: string[] = [];
   for (const shard of readdirSync(dir, { withFileTypes: true })) {
+    if (shard.name === CONTROL_CACHE_MARKER_FILE) continue;
     const shardPath = join(dir, shard.name);
     if (shard.isSymbolicLink() || !shard.isDirectory() || !SHARD_DIR_RE.test(shard.name)) {
       throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + shardPath);
@@ -340,6 +475,17 @@ export function purgeControlCache(cacheDir: string): { purged_files: number; cac
       const isOrphanTemp = Boolean(tempMatch && tempMatch[1]!.startsWith(shard.name));
       if (item.isSymbolicLink() || !item.isFile() || (!isEntry && !isOrphanTemp)) {
         throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + itemPath);
+      }
+      if (isEntry) {
+        const expectedSessionKey = item.name.slice(0, 64);
+        if (!parseControlCacheReceiptShape(itemPath, expectedSessionKey)) {
+          throw new Error(
+            "E_CONTROL_CACHE_UNSAFE: refusing to purge " +
+              dir +
+              "; candidate file is not a gskills control-cache receipt: " +
+              itemPath,
+          );
+        }
       }
       filesToDelete.push(itemPath);
     }

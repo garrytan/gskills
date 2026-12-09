@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, normalizeRunnerModelFlags, splitArgs } from "../../runner/src/cli.ts";
 import {
   ALL_SUBJECT_MODELS,
   CALIBRATION_JUDGE_POOL,
+  MIXED_FAMILY_FALLBACK_JUDGES,
   NEON_DEFAULT_OUTPUT_CAPS,
   PRODUCTION_JUDGES,
   TIER1_MODELS,
@@ -16,6 +19,7 @@ import {
   modelFamily,
   readGskillsPolicy,
   requiredProviderKeys,
+  resolveDefaultProductionJudge,
   resolveSubjectModels,
   validateJudgeAssignment,
 } from "../../runner/src/policy.ts";
@@ -153,5 +157,158 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     const syntheticEnv = Object.fromEntries(reqTier1.map((name) => [name, "present"]));
     const okExit = await main(["check-keys", "--tier", "1"], syntheticEnv);
     expect(okExit).toBe(0);
+  });
+
+  test("mixed-family auto-judge policy explicitly documents x-ai/grok-4.7 fallback, honors policy refusals, and never seats Google or gpt-6.2-sol", () => {
+    expect(MIXED_FAMILY_FALLBACK_JUDGES).toEqual([
+      "x-ai/grok-4.7",
+      "meta/muse-spark-1.3",
+      "deepseek/deepseek-v4-pro",
+    ]);
+
+    const tier1Sel = resolveDefaultProductionJudge(TIER1_MODELS);
+    expect(tier1Sel).toMatchObject({ judge: "gpt-6.2-astra", tier: "production" });
+
+    const googleSel = resolveDefaultProductionJudge(["google/gemini-4-carbon", "google/gemini-4-neon"]);
+    expect(googleSel).toMatchObject({ judge: "claude-opus-5-5", tier: "production" });
+
+    const tier2Sel = resolveDefaultProductionJudge(TIER2_MODELS);
+    expect(tier2Sel).toMatchObject({ judge: "x-ai/grok-4.7", tier: "mixed_family_fallback" });
+    expect(tier2Sel?.reason).toContain("mixed Anthropic+OpenAI");
+
+    const allSel = resolveDefaultProductionJudge(ALL_SUBJECT_MODELS);
+    expect(allSel).toMatchObject({ judge: "x-ai/grok-4.7", tier: "mixed_family_fallback" });
+    expect(modelFamily(allSel!.judge)).not.toBe("google");
+    expect(isRetiredModel(allSel!.judge)).toBe(false);
+
+    // Respects policy.models refused_because on fallback judges.
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    const customPolicy = structuredClone(policy);
+    customPolicy.models["x-ai/grok-4.7"]!.refused_because = "temporarily unavailable";
+    const nextFallback = resolveDefaultProductionJudge(TIER2_MODELS, { policy: customPolicy });
+    expect(nextFallback).toMatchObject({ judge: "meta/muse-spark-1.3", tier: "mixed_family_fallback" });
+
+    // normalizeRunnerModelFlags injects documented x-ai/grok-4.7 on mixed Anthropic+OpenAI calls.
+    const normMixed = normalizeRunnerModelFlags(["--model", "claude-fable-5-2,gpt-6.2-astra"]);
+    expect(normMixed.ok).toBe(true);
+    if (normMixed.ok) {
+      expect(normMixed.rest).toContain("--judge-model");
+      expect(normMixed.rest[normMixed.rest.indexOf("--judge-model") + 1]).toBe("x-ai/grok-4.7");
+    }
+
+    // Fails closed with E_JUDGE_POLICY if subjects occupy every non-Google judge family.
+    const noFallbackPolicy = structuredClone(policy);
+    noFallbackPolicy.models["x-ai/grok-4.7"]!.refused_because = "disabled";
+    noFallbackPolicy.models["meta/muse-spark-1.3"]!.refused_because = "disabled";
+    noFallbackPolicy.models["deepseek/deepseek-v4-pro"]!.refused_because = "disabled";
+    const exhausted = normalizeRunnerModelFlags(
+      ["--model", "claude-fable-5-2,gpt-6.2-astra"],
+      { policy: noFallbackPolicy },
+    );
+    expect(exhausted.ok).toBe(false);
+    if (!exhausted.ok) expect(exhausted.code).toBe("E_JUDGE_POLICY");
+  });
+
+  test("normalizeRunnerModelFlags and check-keys honor --policy overrides", async () => {
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    const customPolicy = structuredClone(policy);
+    customPolicy.models["x-ai/grok-4.7"]!.refused_because = "disabled in custom policy";
+    const tmpDir = mkdtempSync(join(tmpdir(), "gskills-custom-policy-"));
+    try {
+      const customPolPath = join(tmpDir, "policy.json");
+      writeFileSync(customPolPath, JSON.stringify(customPolicy, null, 2) + "\n");
+
+      const normCustom = normalizeRunnerModelFlags([
+        "--policy",
+        customPolPath,
+        "--model",
+        "claude-fable-5-2,gpt-6.2-astra",
+      ]);
+      expect(normCustom.ok).toBe(true);
+      if (normCustom.ok) {
+        expect(normCustom.rest[normCustom.rest.indexOf("--judge-model") + 1]).toBe("meta/muse-spark-1.3");
+      }
+
+      const normCustomEq = normalizeRunnerModelFlags([
+        "--policy=" + customPolPath,
+        "--model=claude-fable-5-2,gpt-6.2-astra",
+        "--judge-model=x-ai/grok-4.7",
+      ]);
+      expect(normCustomEq.ok).toBe(false);
+      if (!normCustomEq.ok) expect(normCustomEq.code).toBe("E_MODEL_POLICY");
+
+      const missingPol = normalizeRunnerModelFlags([
+        "--policy",
+        join(tmpDir, "missing.json"),
+        "--model",
+        "claude-fable-5-2,gpt-6.2-astra",
+      ]);
+      expect(missingPol.ok).toBe(false);
+      if (!missingPol.ok) expect(missingPol.code).toBe("E_MODEL_POLICY");
+
+      let captured = "";
+      const origLog = console.log;
+      console.log = (s: unknown) => { captured += String(s); };
+      try {
+        const code = await main(
+          ["check-keys", "--tier", "2", "--policy", customPolPath, "--json"],
+          { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o", OPENROUTER_API_KEY: "r" },
+        );
+        expect(code).toBe(0);
+        const parsed = JSON.parse(captured);
+        expect(parsed.judge).toBe("meta/muse-spark-1.3");
+      } finally {
+        console.log = origLog;
+      }
+
+      // p2/outside-voice#6: --tier 2 and splitArgs reject a custom policy that refuses claude-fable-5-2.
+      const noFablePol = structuredClone(policy);
+      noFablePol.models["claude-fable-5-2"]!.refused_because = "disabled for test";
+      const noFablePolPath = join(tmpDir, "no-fable.json");
+      writeFileSync(noFablePolPath, JSON.stringify(noFablePol, null, 2) + "\n");
+
+      const tierRefused = resolveSubjectModels({ tier: "2" }, noFablePol);
+      expect(tierRefused.ok).toBe(false);
+      if (!tierRefused.ok) expect(tierRefused.code).toBe("E_MODEL_POLICY");
+
+      const checkKeysTierRefused = await main(["check-keys", "--tier", "2", "--policy", noFablePolPath], {});
+      expect(checkKeysTierRefused).toBe(2);
+
+      const splitTierRefused = splitArgs(
+        ["--skill", "qr-code", "--host", "claude", "--policy", noFablePolPath, "--tier", "2"],
+        git,
+      );
+      expect(typeof splitTierRefused).toBe("string");
+      expect(String(splitTierRefused)).toContain("E_MODEL_POLICY");
+
+      const splitModelsRefused = splitArgs(
+        ["--skill", "qr-code", "--host", "claude", "--policy", noFablePolPath, "--models", "claude-fable-5-2"],
+        git,
+      );
+      expect(typeof splitModelsRefused).toBe("string");
+      expect(String(splitModelsRefused)).toContain("E_MODEL_POLICY");
+
+      // p2/outside-voice#7: single-subject call whose policy disables all eligible judges fails closed unless --no-judge is passed.
+      const noJudgePol = structuredClone(policy);
+      for (const id of Object.keys(noJudgePol.models)) {
+        if (id !== "claude-opus-5-5") noJudgePol.models[id]!.refused_because = "disabled";
+      }
+      const noJudgePolPath = join(tmpDir, "no-judge.json");
+      writeFileSync(noJudgePolPath, JSON.stringify(noJudgePol, null, 2) + "\n");
+
+      const singleExhausted = await main(
+        ["check-keys", "--model", "claude-opus-5-5", "--policy", noJudgePolPath],
+        { ANTHROPIC_API_KEY: "a" },
+      );
+      expect(singleExhausted).toBe(2);
+
+      const singleJudgeFree = await main(
+        ["check-keys", "--model", "claude-opus-5-5", "--policy", noJudgePolPath, "--no-judge"],
+        { ANTHROPIC_API_KEY: "a" },
+      );
+      expect(singleJudgeFree).toBe(0);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
