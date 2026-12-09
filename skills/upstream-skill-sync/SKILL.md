@@ -114,3 +114,8 @@ still waiting.
 ## Hardening notes
 
 - **Digest translation and offline policy checks:** `scripts/merge.mjs` translates `--toward` digests cleanly across custom and upstream trees, verifies relative link containment (rejecting traversal such as `../../etc/passwd`), ignores macOS junk files like `.DS_Store`, and runs offline content-policy checks before reporting a merge clean.
+
+## Relation to `gskills sync` and installed `merge-core.mjs`
+
+- **End-to-end updates and scheduling:** Use the `gskills-sync` skill (or run `gskills sync` directly) for full release updates, origin management, recurring OS scheduling, and Stage-2 conflict triage (`gskills sync --context`, `gskills sync submit`, `gskills sync apply`). Non-overlapping edits auto-merge deterministically in Stage 1; use this skill when you want guided interactive resolution of a kept skill or overlapping clash.
+- **Shared merge engine:** Installed gskills homes also ship the always-installed deterministic 3-way merge core at `${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/merge-core.mjs`, which powers Stage-1 auto-merges, conflict staging (`sync/work/<sync_id>/`), and `gskills sync submit` validation alongside this skill's standalone `scripts/merge.mjs`.
