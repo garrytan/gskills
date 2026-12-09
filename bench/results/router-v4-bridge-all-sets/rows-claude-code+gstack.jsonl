@@ -7,7 +7,7 @@
 {"id":"g-query-5","half":"heldout","kind":"skill","expected":"query","hit":false,"block":false}
 {"id":"g-query-6","half":"heldout","kind":"skill","expected":"query","hit":false,"block":true}
 {"id":"g-maintain-1","half":"heldout","kind":"skill","expected":"maintain","hit":false,"block":true}
-{"id":"g-maintain-3","half":"heldout","kind":"skill","expected":"maintain","hit":false,"block":true}
+{"id":"g-maintain-3","half":"heldout","kind":"skill","expected":"maintain","hit":true,"block":true}
 {"id":"g-maintain-5","half":"heldout","kind":"skill","expected":"maintain","hit":false,"block":false}
 {"id":"g-enrich-1","half":"heldout","kind":"skill","expected":"enrich","hit":false,"block":false}
 {"id":"g-enrich-2","half":"heldout","kind":"skill","expected":"enrich","hit":false,"block":true}
@@ -72,7 +72,7 @@
 {"id":"g-daily-task-prep-5","half":"heldout","kind":"skill","expected":"daily-task-prep","hit":false,"block":false}
 {"id":"g-daily-task-prep-6","half":"heldout","kind":"skill","expected":"daily-task-prep","hit":false,"block":false}
 {"id":"g-cross-modal-review-1","half":"heldout","kind":"absent","expected":"cross-modal-review","hit":false,"block":false}
-{"id":"g-cross-modal-review-5","half":"heldout","kind":"absent","expected":"cross-modal-review","hit":false,"block":true}
+{"id":"g-cross-modal-review-5","half":"heldout","kind":"absent","expected":"cross-modal-review","hit":false,"block":false}
 {"id":"g-cross-modal-review-6","half":"heldout","kind":"absent","expected":"cross-modal-review","hit":false,"block":true}
 {"id":"g-cron-scheduler-1","half":"heldout","kind":"absent","expected":"cron-scheduler","hit":false,"block":true}
 {"id":"g-cron-scheduler-2","half":"heldout","kind":"absent","expected":"cron-scheduler","hit":false,"block":false}
@@ -97,14 +97,14 @@
 {"id":"g-minion-orchestrator-1","half":"heldout","kind":"skill","expected":"minion-orchestrator","hit":true,"block":true}
 {"id":"g-minion-orchestrator-4","half":"heldout","kind":"skill","expected":"minion-orchestrator","hit":true,"block":true}
 {"id":"g-minion-orchestrator-6","half":"heldout","kind":"skill","expected":"minion-orchestrator","hit":true,"block":true}
-{"id":"g-schema-author-2","half":"heldout","kind":"skill","expected":"schema-author","hit":true,"block":true}
+{"id":"g-schema-author-2","half":"heldout","kind":"skill","expected":"schema-author","hit":false,"block":false}
 {"id":"g-schema-author-3","half":"heldout","kind":"skill","expected":"schema-author","hit":true,"block":true}
 {"id":"g-schema-author-6","half":"heldout","kind":"skill","expected":"schema-author","hit":true,"block":true}
 {"id":"g-skillify-2","half":"heldout","kind":"skill","expected":"skillify","hit":true,"block":true}
 {"id":"g-skillify-3","half":"heldout","kind":"skill","expected":"skillify","hit":true,"block":true}
 {"id":"g-skillify-5","half":"heldout","kind":"skill","expected":"skillify","hit":true,"block":true}
 {"id":"g-skillpack-check-4","half":"heldout","kind":"skill","expected":"skillpack-check","hit":false,"block":false}
-{"id":"g-skillpack-check-5","half":"heldout","kind":"skill","expected":"skillpack-check","hit":true,"block":true}
+{"id":"g-skillpack-check-5","half":"heldout","kind":"skill","expected":"skillpack-check","hit":false,"block":false}
 {"id":"g-skillpack-check-6","half":"heldout","kind":"skill","expected":"skillpack-check","hit":true,"block":true}
 {"id":"g-skillpack-harvest-3","half":"heldout","kind":"skill","expected":"skillpack-harvest","hit":true,"block":true}
 {"id":"g-skillpack-harvest-4","half":"heldout","kind":"skill","expected":"skillpack-harvest","hit":false,"block":false}
@@ -144,7 +144,7 @@
 {"id":"g-brain-pdf-4","half":"heldout","kind":"skill","expected":"brain-pdf","hit":false,"block":false}
 {"id":"g-brain-pdf-6","half":"heldout","kind":"skill","expected":"brain-pdf","hit":false,"block":true}
 {"id":"g-voice-note-ingest-1","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":true,"block":true}
-{"id":"g-voice-note-ingest-4","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":false,"block":true}
+{"id":"g-voice-note-ingest-4","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":false,"block":false}
 {"id":"g-voice-note-ingest-5","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":true,"block":true}
 {"id":"g-cold-start-1","half":"heldout","kind":"skill","expected":"cold-start","hit":false,"block":false}
 {"id":"g-cold-start-2","half":"heldout","kind":"skill","expected":"cold-start","hit":false,"block":false}
@@ -207,7 +207,7 @@
 {"id":"g-two-tier-extraction-6","half":"heldout","kind":"skill","expected":"two-tier-extraction","hit":true,"block":true}
 {"id":"g-brain-link-discipline-4","half":"heldout","kind":"skill","expected":"brain-link-discipline","hit":false,"block":false}
 {"id":"g-brain-link-discipline-5","half":"heldout","kind":"skill","expected":"brain-link-discipline","hit":false,"block":true}
-{"id":"g-brain-link-discipline-6","half":"heldout","kind":"skill","expected":"brain-link-discipline","hit":true,"block":true}
+{"id":"g-brain-link-discipline-6","half":"heldout","kind":"skill","expected":"brain-link-discipline","hit":false,"block":true}
 {"id":"g-bulk-ingestion-4","half":"heldout","kind":"skill","expected":"bulk-ingestion","hit":false,"block":false}
 {"id":"g-bulk-ingestion-5","half":"heldout","kind":"skill","expected":"bulk-ingestion","hit":true,"block":true}
 {"id":"g-bulk-ingestion-6","half":"heldout","kind":"skill","expected":"bulk-ingestion","hit":true,"block":true}
@@ -215,7 +215,7 @@
 {"id":"g-research-compendium-3","half":"heldout","kind":"skill","expected":"research-compendium","hit":true,"block":true}
 {"id":"g-research-compendium-4","half":"heldout","kind":"skill","expected":"research-compendium","hit":false,"block":true}
 {"id":"g-context-audit-1","half":"heldout","kind":"skill","expected":"context-audit","hit":false,"block":false}
-{"id":"g-context-audit-2","half":"heldout","kind":"skill","expected":"context-audit","hit":false,"block":false}
+{"id":"g-context-audit-2","half":"heldout","kind":"skill","expected":"context-audit","hit":true,"block":true}
 {"id":"g-context-audit-4","half":"heldout","kind":"skill","expected":"context-audit","hit":false,"block":false}
 {"id":"g-blog-ingest-1","half":"heldout","kind":"skill","expected":"blog-ingest","hit":true,"block":true}
 {"id":"g-blog-ingest-2","half":"heldout","kind":"skill","expected":"blog-ingest","hit":true,"block":true}
@@ -227,7 +227,7 @@
 {"id":"g-skill-autobench-2","half":"heldout","kind":"skill","expected":"skill-autobench","hit":true,"block":true}
 {"id":"g-skill-autobench-4","half":"heldout","kind":"skill","expected":"skill-autobench","hit":true,"block":true}
 {"id":"g-db-repair-1","half":"heldout","kind":"skill","expected":"db-repair","hit":true,"block":true}
-{"id":"g-db-repair-2","half":"heldout","kind":"skill","expected":"db-repair","hit":true,"block":true}
+{"id":"g-db-repair-2","half":"heldout","kind":"skill","expected":"db-repair","hit":false,"block":false}
 {"id":"g-db-repair-4","half":"heldout","kind":"skill","expected":"db-repair","hit":true,"block":true}
 {"id":"g-postgres-adopt-2","half":"heldout","kind":"skill","expected":"postgres-adopt","hit":true,"block":true}
 {"id":"g-postgres-adopt-4","half":"heldout","kind":"skill","expected":"postgres-adopt","hit":true,"block":true}
@@ -261,7 +261,7 @@
 {"id":"t0106","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0110","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
 {"id":"t0112","half":"heldout","kind":"skill","expected":"enrich","hit":false,"block":false}
-{"id":"t0113","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":true,"block":true}
+{"id":"t0113","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
 {"id":"t0116","half":"heldout","kind":"skill","expected":"query","hit":true,"block":true}
 {"id":"t0118","half":"heldout","kind":"skill","expected":"capture","hit":false,"block":true}
 {"id":"t0119","half":"heldout","kind":"skill","expected":"brain-ops","hit":false,"block":true}
@@ -276,7 +276,7 @@
 {"id":"t0281","half":"heldout","kind":"skill","expected":"query","hit":false,"block":false}
 {"id":"t0283","half":"heldout","kind":"skill","expected":"capture","hit":false,"block":true}
 {"id":"t0284","half":"heldout","kind":"skill","expected":"citation-fixer","hit":true,"block":true}
-{"id":"t0294","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":true,"block":true}
+{"id":"t0294","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
 {"id":"t0296","half":"heldout","kind":"skill","expected":"query","hit":true,"block":true}
 {"id":"t0297","half":"heldout","kind":"skill","expected":"eiirp","hit":false,"block":true}
 {"id":"t0300","half":"heldout","kind":"skill","expected":"query","hit":false,"block":false}
@@ -411,7 +411,7 @@
 {"id":"t0935","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":false}
 {"id":"t0941","half":"heldout","kind":"skill","expected":"query","hit":false,"block":false}
 {"id":"t0943","half":"heldout","kind":"skill","expected":"query","hit":false,"block":true}
-{"id":"t0944","half":"heldout","kind":"skill","expected":"media-ingest","hit":false,"block":true}
+{"id":"t0944","half":"heldout","kind":"skill","expected":"media-ingest","hit":false,"block":false}
 {"id":"t0948","half":"heldout","kind":"skill","expected":"brain-ops","hit":false,"block":false}
 {"id":"t0951","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":false}
 {"id":"t0964","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -423,7 +423,7 @@
 {"id":"t0989","half":"heldout","kind":"skill","expected":"capture","hit":false,"block":true}
 {"id":"t1000","half":"heldout","kind":"skill","expected":"query","hit":false,"block":true}
 {"id":"t1001","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":true,"block":true}
-{"id":"t1004","half":"heldout","kind":"absent","expected":"cron-scheduler","hit":false,"block":true}
+{"id":"t1004","half":"heldout","kind":"absent","expected":"cron-scheduler","hit":false,"block":false}
 {"id":"t1007","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
 {"id":"t1012","half":"heldout","kind":"skill","expected":"query","hit":true,"block":true}
 {"id":"t1013","half":"heldout","kind":"skill","expected":"ingest","hit":false,"block":false}
@@ -447,7 +447,7 @@
 {"id":"t1107","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
 {"id":"t1109","half":"heldout","kind":"skill","expected":"query","hit":false,"block":true}
 {"id":"t1110","half":"heldout","kind":"skill","expected":"daily-task-manager","hit":false,"block":true}
-{"id":"t1111","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":true,"block":true}
+{"id":"t1111","half":"heldout","kind":"skill","expected":"voice-note-ingest","hit":false,"block":false}
 {"id":"t1119","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t1121","half":"heldout","kind":"skill","expected":"media-ingest","hit":false,"block":true}
 {"id":"t1126","half":"heldout","kind":"skill","expected":"query","hit":false,"block":true}
@@ -470,7 +470,7 @@
 {"id":"n0011","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0014","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0016","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0017","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0017","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0018","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0019","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0021","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -480,9 +480,9 @@
 {"id":"n0027","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0031","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0034","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"n0035","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0035","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0037","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0038","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0038","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0039","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0042","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0045","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -493,8 +493,8 @@
 {"id":"n0054","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0062","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0065","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0068","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0069","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0068","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
+{"id":"n0069","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0070","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0071","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0072","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -512,7 +512,7 @@
 {"id":"n0096","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0097","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0098","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0100","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0100","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0101","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0103","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0104","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -531,7 +531,7 @@
 {"id":"n0136","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0138","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0142","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"n0143","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0143","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0145","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0146","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0147","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -547,7 +547,7 @@
 {"id":"n0168","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0169","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0170","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0172","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0172","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0173","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0177","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0178","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -578,7 +578,7 @@
 {"id":"n0222","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0228","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0230","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"n0231","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0231","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0235","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0236","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0240","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -614,7 +614,7 @@
 {"id":"n0308","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0309","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0310","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0312","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0312","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0314","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0316","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0317","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -628,7 +628,7 @@
 {"id":"n0333","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"n0336","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0337","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
-{"id":"n0338","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"n0338","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0341","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0342","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"n0343","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -668,7 +668,7 @@
 {"id":"t0149","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0151","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0153","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"t0176","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"t0176","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0184","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0186","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0190","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -751,7 +751,7 @@
 {"id":"t0539","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0551","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0553","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"t0554","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"t0554","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0567","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0570","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0580","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
@@ -815,7 +815,7 @@
 {"id":"t0850","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0878","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0880","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"t0888","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"t0888","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0889","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t0895","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t0897","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -846,10 +846,10 @@
 {"id":"t1032","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1034","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1040","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"t1047","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"t1047","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1061","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1064","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"t1065","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"t1065","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1070","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"t1071","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"t1076","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -1017,7 +1017,7 @@
 {"id":"w2b-newsletter-crawler-h2","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":true,"block":true}
 {"id":"w2b-newsletter-crawler-h3","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":false,"block":true}
 {"id":"w2b-newsletter-crawler-h4","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":true,"block":true}
-{"id":"w2b-newsletter-crawler-h5","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":false,"block":true}
+{"id":"w2b-newsletter-crawler-h5","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":true,"block":true}
 {"id":"w2b-newsletter-crawler-h6","half":"heldout","kind":"skill","expected":"newsletter-crawler","hit":true,"block":true}
 {"id":"w2b-quote-card-h1","half":"heldout","kind":"skill","expected":"quote-card","hit":true,"block":true}
 {"id":"w2b-quote-card-h2","half":"heldout","kind":"skill","expected":"quote-card","hit":false,"block":true}
@@ -1472,10 +1472,10 @@
 {"id":"w4c-media-enrichment-h4","half":"heldout","kind":"absent","expected":"media-enrichment","hit":false,"block":true}
 {"id":"w4c-media-enrichment-h5","half":"heldout","kind":"absent","expected":"media-enrichment","hit":false,"block":true}
 {"id":"w4c-media-enrichment-h6","half":"heldout","kind":"absent","expected":"media-enrichment","hit":false,"block":true}
-{"id":"w4c-none-h1","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"w4c-none-h1","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none-h2","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"w4c-none-h3","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"w4c-none-h4","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"w4c-none-h4","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none-h5","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"w4c-none-h6","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none-h7","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
@@ -1486,7 +1486,7 @@
 {"id":"w4c-none-h12","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none2-h1","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
 {"id":"w4c-none2-h2","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
-{"id":"w4c-none2-h3","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
+{"id":"w4c-none2-h3","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none2-h4","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none2-h5","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":false}
 {"id":"w4c-none2-h6","half":"heldout","kind":"no-skill","expected":null,"hit":false,"block":true}
