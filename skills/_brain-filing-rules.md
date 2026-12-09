@@ -41,7 +41,6 @@ Format-prefixed paths under `media/<format>/<slug>` are the sanctioned
 exception:
 
 - `media/books/<slug>-personalized.md` (book-mirror output)
-- `media/books/<shelf>/<slug>` (`type: media`, `subtype: book-digest` — `book-to-skills` digest; extracted book atoms file under `atoms/<date>/<stem>-<hash>` with `type: atom`, `dream_generated: true`, and `add_link({ from, to, link_source: "atom-provenance" })`)
 - `media/articles/<slug>-personalized.md` (long-form article personalization)
 
 If you find yourself wanting `media/<format>/` for raw ingest, that is still
