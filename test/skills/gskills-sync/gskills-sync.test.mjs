@@ -103,6 +103,19 @@ describe('gskills-sync skill', () => {
     expect(md).toContain('command -v sandbox-exec');
     expect(md).toContain('/bin/sh -c');
     expect(md).toMatch(/unsandboxed/i);
+
+    // Pass 2 cross-family hardening assertions (Astra + Opus)
+    expect(md).toContain('Gate mutations on user intent before choosing a path');
+    expect(md).toContain('pin_state');
+    expect(md).toContain('has_dispatch_cmd:Boolean(c.dispatch_cmd)');
+    expect(md).toContain('--no-schedule');
+    expect(md).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    expect(md).not.toContain('gskills rollback [--force]');
+    expect(md).toContain('GSKILLS_SYNC_MAX_BUDGET_USD');
+    expect(md).toContain("git -C \"$dir\" fetch --quiet && git -C \"$dir\" merge --ff-only --no-overwrite-ignore '@{u}'");
+    expect(md).toContain('No immutable sync evidence found');
+    expect(md).toContain('skipped_backoff');
+    expect(md).toContain('EXIT_ERROR');
   });
 
   test('upstream-skill-sync keeps frontmatter and first 4,096 body bytes byte-identical while appending cross-link', () => {
