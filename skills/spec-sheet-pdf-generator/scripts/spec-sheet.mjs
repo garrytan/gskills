@@ -4,6 +4,7 @@
 // Zero third-party dependencies; runs on Node.js 20.11+ or Bun 1.4+.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,21 +28,41 @@ export const VALID_PROJECTIONS = Object.freeze(new Set(['THIRD-ANGLE-ANSI', 'FIR
 export const VALID_UNITS = Object.freeze(new Set(['mm', 'in']));
 export const VALID_TOLERANCE_CLASSES = Object.freeze(new Set(['f', 'm', 'c']));
 const PLANAR_NON_SIZE_CONTROLS = new Set(['flatness', 'surface_profile', 'straightness_surface', 'perpendicularity_plane']);
+const VALID_FEATURE_KINDS = new Set(['bore', 'slot', 'boss']);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SYSTEM_ROOT_SYMLINKS = new Set(['/tmp', '/var', '/etc']);
 
 const USAGE = [
   'Usage:',
-  '  node spec-sheet.mjs init <out-spec.json>',
+  '  node spec-sheet.mjs init <out-spec.json> [--force] [--json]',
   '  node spec-sheet.mjs lint <spec.json> [--json]',
   '  node spec-sheet.mjs build <spec.json> --out <dir> [--force-draft] [--json]',
   '',
   'Options:',
   '  --out <dir>       Output directory for SVG, PDF, and lint JSON artifacts',
+  '  --force           Allow init to overwrite an existing spec file',
   '  --force-draft     Allow building watermarked draft artifacts despite lint errors',
   '  --json            Emit structured JSON output',
   '  --help, -h        Show this usage text',
 ].join('\n');
+
+function isAllowedOsSystemSymlink(cur) {
+  if (SYSTEM_ROOT_SYMLINKS.has(cur)) {
+    try {
+      if (fs.realpathSync(cur) === '/private' + cur) return true;
+    } catch {}
+  }
+  try {
+    const tmpAbs = path.resolve(os.tmpdir());
+    if (tmpAbs === cur || tmpAbs.startsWith(cur + path.sep)) {
+      const tmpReal = fs.realpathSync(tmpAbs);
+      const curReal = fs.realpathSync(cur);
+      if (tmpReal === curReal || tmpReal.startsWith(curReal + path.sep)) return true;
+    }
+  } catch {}
+  return false;
+}
 
 function hasSymlinkComponent(targetPath) {
   const resolved = path.resolve(targetPath);
@@ -53,7 +74,7 @@ function hasSymlinkComponent(targetPath) {
     cur = path.join(cur, part);
     const st = fs.lstatSync(cur, { throwIfNoEntry: false });
     if (!st) return null;
-    if (st.isSymbolicLink()) return cur;
+    if (st.isSymbolicLink() && !isAllowedOsSystemSymlink(cur)) return cur;
   }
   return null;
 }
@@ -100,8 +121,74 @@ function readRegularJsonFile(filePath) {
 function writeAtomic(filePath, content) {
   const dir = path.dirname(filePath);
   const tmp = path.join(dir, '.' + path.basename(filePath) + '.' + crypto.randomBytes(6).toString('hex') + '.tmp');
-  fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, filePath);
+  try {
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o644);
+    try {
+      fs.writeFileSync(fd, content);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+
+function writeAtomicBundle(entries) {
+  // Stage all artifacts to unique temp files with fsync, capture rollback snapshots
+  // for any pre-existing targets, and roll back cleanly if any commit rename fails.
+  const staged = [];
+  const token = crypto.randomBytes(6).toString('hex');
+  try {
+    for (const { filePath, content } of entries) {
+      const existing = fs.lstatSync(filePath, { throwIfNoEntry: false });
+      if (existing?.isSymbolicLink()) {
+        throw new Error('Refusing symlinked output path: ' + filePath);
+      }
+      const dir = path.dirname(filePath);
+      const tmp = path.join(dir, '.' + path.basename(filePath) + '.' + token + '.tmp');
+      const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o644);
+      try {
+        fs.writeFileSync(fd, content);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      let backup = null;
+      if (existing?.isFile()) {
+        backup = path.join(dir, '.' + path.basename(filePath) + '.' + token + '.bak');
+        fs.copyFileSync(filePath, backup);
+      }
+      staged.push({ tmp, backup, filePath, renamed: false });
+    }
+    for (const item of staged) {
+      fs.renameSync(item.tmp, item.filePath);
+      item.renamed = true;
+    }
+    for (const item of staged) {
+      if (item.backup) {
+        try { fs.unlinkSync(item.backup); } catch {}
+      }
+    }
+  } catch (err) {
+    for (const item of staged) {
+      if (item.renamed) {
+        if (item.backup) {
+          try { fs.renameSync(item.backup, item.filePath); } catch {}
+        } else {
+          try { fs.unlinkSync(item.filePath); } catch {}
+        }
+      } else {
+        try { fs.unlinkSync(item.tmp); } catch {}
+        if (item.backup) {
+          try { fs.unlinkSync(item.backup); } catch {}
+        }
+      }
+    }
+    throw err;
+  }
 }
 
 export function parseScaleRatio(scaleStr) {
@@ -453,13 +540,49 @@ export function lintSpec(spec) {
     }
   }
 
-  // 5. Critical features & surface roughness (§5)
+  // 5. Features geometry, bounds, critical tolerances & surface roughness (§5)
+  const envW = Number(env.width);
+  const envH = Number(env.height);
   if (Array.isArray(spec.features)) {
     for (let i = 0; i < spec.features.length; i++) {
       const feat = spec.features[i];
       const fp = '$.features[' + i + ']';
-      if (feat?.critical) {
-        if (typeof feat.tol_plus !== 'number' || typeof feat.tol_minus !== 'number' || feat.tol_plus < 0 || feat.tol_minus < 0 || (feat.tol_plus === 0 && feat.tol_minus === 0)) {
+      if (!feat || typeof feat !== 'object' || Array.isArray(feat)) {
+        err('SS_FEATURE_INVALID', fp, 'Feature entry must be a plain object.', 'Provide { id, kind, x, y, ... } for every feature.');
+        continue;
+      }
+      const kind = typeof feat.kind === 'string' ? feat.kind.trim().toLowerCase() : '';
+      if (!VALID_FEATURE_KINDS.has(kind)) {
+        err('SS_FEATURE_INVALID', fp + '.kind', 'Feature "' + String(feat.id || i) + '" specifies unsupported kind "' + String(feat.kind) + '".', 'Use kind "bore", "slot", or "boss".');
+      }
+      const fxVal = feat.x;
+      const fyVal = feat.y;
+      if (typeof fxVal !== 'number' || !Number.isFinite(fxVal) || typeof fyVal !== 'number' || !Number.isFinite(fyVal)) {
+        err('SS_FEATURE_INVALID', fp, 'Feature "' + String(feat.id || i) + '" requires finite numeric x and y coordinates.', 'Provide numeric x and y inside the part envelope.');
+      } else if (Number.isFinite(envW) && envW > 0 && Number.isFinite(envH) && envH > 0) {
+        let halfW = 0;
+        let halfH = 0;
+        if (kind === 'bore' || kind === 'boss') {
+          if (typeof feat.diameter !== 'number' || !Number.isFinite(feat.diameter) || feat.diameter <= 0) {
+            err('SS_FEATURE_INVALID', fp + '.diameter', 'Feature "' + String(feat.id || i) + '" (' + kind + ') requires positive finite diameter.', 'Set diameter > 0.');
+          } else {
+            halfW = feat.diameter / 2;
+            halfH = feat.diameter / 2;
+          }
+        } else if (kind === 'slot') {
+          if (typeof feat.width !== 'number' || !Number.isFinite(feat.width) || feat.width <= 0 || typeof feat.height !== 'number' || !Number.isFinite(feat.height) || feat.height <= 0) {
+            err('SS_FEATURE_INVALID', fp, 'Slot feature "' + String(feat.id || i) + '" requires positive finite width and height.', 'Set width > 0 and height > 0.');
+          } else {
+            halfW = feat.width / 2;
+            halfH = feat.height / 2;
+          }
+        }
+        if (fxVal - halfW < -1e-6 || fxVal + halfW > envW + 1e-6 || fyVal - halfH < -1e-6 || fyVal + halfH > envH + 1e-6) {
+          err('SS_FEATURE_BOUNDS', fp, 'Feature "' + String(feat.id || i) + '" extends outside the part envelope (' + envW + ' x ' + envH + ').', 'Keep feature center and geometry within [0..envelope.width] x [0..envelope.height].');
+        }
+      }
+      if (feat.critical) {
+        if (typeof feat.tol_plus !== 'number' || typeof feat.tol_minus !== 'number' || !Number.isFinite(feat.tol_plus) || !Number.isFinite(feat.tol_minus) || feat.tol_plus < 0 || feat.tol_minus < 0 || (feat.tol_plus === 0 && feat.tol_minus === 0)) {
           err('SS_CRITICAL_TOLERANCE', fp, 'Critical feature "' + String(feat.id || i) + '" requires explicit feature tolerance.', 'Provide explicit tol_plus / tol_minus on critical features.');
         }
         if (typeof feat.ra_um !== 'number' || !Number.isFinite(feat.ra_um) || feat.ra_um <= 0) {
@@ -475,7 +598,7 @@ export function lintSpec(spec) {
     for (let i = 0; i < spec.dimensions.length; i++) {
       const d = spec.dimensions[i];
       const dp = '$.dimensions[' + i + ']';
-      if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) {
+      if (!d || typeof d !== 'object' || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) {
         err('SS_DIM_INVALID', dp, 'Dimension nominal must be a positive number.', 'Set nominal > 0.');
         continue;
       }
@@ -495,7 +618,7 @@ export function lintSpec(spec) {
       if (d.label_offset_mm !== undefined && Number(d.label_offset_mm) < 10) {
         warn('SS_DIM_SPACING', dp + '.label_offset_mm', 'Dimension offset (' + d.label_offset_mm + ' mm) is below the 10 mm minimum outline clearance.', 'Increase label_offset_mm to >= 10 mm per open-drafting-standard §6.');
       }
-      const key = String(d.view || 'front') + ':' + String(d.axis || 'x');
+      const key = normalizeViewName(d.view) + ':' + String(d.axis || 'x').trim().toLowerCase();
       if (!groups.has(key)) groups.set(key, { overall: [], segments: [] });
       if (d.span === 'overall' && !d.reference) groups.get(key).overall.push(d);
       if (d.span === 'segment' && !d.reference) groups.get(key).segments.push(d);
@@ -608,9 +731,20 @@ function escapeXml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function formatDecimalPlain(n) {
+  if (!Number.isFinite(n)) return '0';
+  if (Object.is(n, -0) || n === 0) return '0';
+  if (Number.isInteger(n)) return String(n);
+  const clean = Number(n.toPrecision(12));
+  const raw = String(clean);
+  if (!/[eE]/.test(raw)) return raw;
+  const fixed = clean.toFixed(12).replace(/\.?0+$/, '');
+  return fixed === '-0' ? '0' : fixed;
+}
+
 function formatMetric(val, units) {
   const n = Number(val);
-  const s = Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, '');
+  const s = formatDecimalPlain(n);
   if (units === 'in' && n > 0 && n < 1 && s.startsWith('0.')) return s.slice(1);
   return s;
 }
@@ -618,7 +752,12 @@ function formatMetric(val, units) {
 function formatTolValue(val, units, minDecimals = 0) {
   const n = Number(val);
   if (!Number.isFinite(n)) return '0';
-  let s = minDecimals > 0 ? n.toFixed(minDecimals) : (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, ''));
+  let s = formatDecimalPlain(n);
+  if (minDecimals > 0) {
+    const dot = s.indexOf('.');
+    const existingDec = dot < 0 ? 0 : s.length - dot - 1;
+    if (existingDec < minDecimals) s = n.toFixed(minDecimals);
+  }
   if (units === 'in' && n > 0 && n < 1 && s.startsWith('0.')) s = s.slice(1);
   return s;
 }
@@ -628,10 +767,9 @@ function formatTolerancePair(tolPlus, tolMinus, units) {
   const p = Number(tolPlus ?? tolMinus ?? 0);
   const m = Number(tolMinus ?? tolPlus ?? 0);
   const dec = (x) => {
-    if (Number.isInteger(x)) return 0;
-    const trimmed = x.toFixed(3).replace(/0+$/, '');
-    const dot = trimmed.indexOf('.');
-    return dot < 0 ? 0 : trimmed.length - dot - 1;
+    const plain = formatDecimalPlain(x);
+    const dot = plain.indexOf('.');
+    return dot < 0 ? 0 : plain.length - dot - 1;
   };
   const places = Math.max(dec(p), dec(m));
   return '+' + formatTolValue(p, units, places) + '/-' + formatTolValue(m, units, places);
@@ -644,7 +782,9 @@ function normalizeViewName(view) {
 }
 
 function formatFeatureNominal(feat, units) {
+  if (!feat || typeof feat !== 'object') return 'FEATURE';
   if (feat.kind === 'bore' && feat.diameter > 0) return 'DIA ' + formatMetric(feat.diameter, units);
+  if (feat.kind === 'boss' && feat.diameter > 0) return 'BOSS DIA ' + formatMetric(feat.diameter, units);
   if (feat.kind === 'slot' && feat.width > 0 && feat.height > 0) return formatMetric(feat.width, units) + 'x' + formatMetric(feat.height, units);
   return feat.kind ? String(feat.kind).toUpperCase() : 'FEATURE';
 }
@@ -685,9 +825,10 @@ function resolveDatumFeature(datum, features) {
   let kind = null;
   if (/\b(bore|hole|axis)\b/.test(desc)) kind = 'bore';
   else if (/\bslot\b/.test(desc)) kind = 'slot';
+  else if (/\bboss\b/.test(desc)) kind = 'boss';
   if (!kind) return { feature: null, ambiguous: false, missing: false, candidates: [] };
 
-  const candidates = list.filter((f) => f && f.kind === kind && (kind === 'bore' ? f.diameter > 0 : (f.width > 0 && f.height > 0)));
+  const candidates = list.filter((f) => f && f.kind === kind && ((kind === 'bore' || kind === 'boss') ? f.diameter > 0 : (f.width > 0 && f.height > 0)));
   if (candidates.length === 0) return { feature: null, ambiguous: false, missing: true, candidates: [] };
   if (candidates.length === 1) return { feature: candidates[0], ambiguous: false, missing: false, candidates };
 
@@ -739,7 +880,7 @@ export function resolveDatumPlacements(spec, layout) {
       const fy = viewName === 'front'
         ? v.y + v.h - (Number(matchedFeature.y) || 0) * unitFactor * scaleRatio
         : v.y + v.h / 2;
-      const r = matchedFeature.kind === 'bore'
+      const r = (matchedFeature.kind === 'bore' || matchedFeature.kind === 'boss')
         ? ((Number(matchedFeature.diameter) || 0) * unitFactor * scaleRatio) / 2
         : ((Number(matchedFeature.height) || 0) * unitFactor * scaleRatio) / 2;
       placed.push({
@@ -751,6 +892,20 @@ export function resolveDatumPlacements(spec, layout) {
         boxX: fx,
         boxY: v.y - 12.5,
         kind: 'feature-top',
+      });
+      continue;
+    }
+    if (matchedFeature && viewName === 'side') {
+      const fy = v.y + v.h - (Number(matchedFeature.y) || 0) * unitFactor * scaleRatio;
+      placed.push({
+        label,
+        view: viewName,
+        placement: 'feature:' + (matchedFeature.id || matchedFeature.kind),
+        anchorX: v.x + v.w,
+        anchorY: Math.max(v.y, Math.min(v.y + v.h, fy)),
+        boxX: v.x + v.w + 6.5,
+        boxY: Math.max(v.y, Math.min(v.y + v.h, fy)),
+        kind: 'feature-right',
       });
       continue;
     }
@@ -803,6 +958,14 @@ function renderDatumSymbolSvg(p) {
     out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy - 2.2).toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy + 2.2).toFixed(2) + '" fill="#111827" />');
     out.push('      <rect class="tb" x="' + (dx - 9.9).toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
     out.push('      <text x="' + (dx - 6.7).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
+  } else if (p.kind === 'feature-right') {
+    const dx = p.anchorX;
+    const dy = p.anchorY;
+    const bx = p.boxX;
+    out.push('      <line class="dim" x1="' + dx.toFixed(2) + '" y1="' + dy.toFixed(2) + '" x2="' + bx.toFixed(2) + '" y2="' + dy.toFixed(2) + '" />');
+    out.push('      <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx + 3.2).toFixed(2) + ',' + (dy - 2.0).toFixed(2) + ' ' + (dx + 3.2).toFixed(2) + ',' + (dy + 2.0).toFixed(2) + '" fill="#111827" />');
+    out.push('      <rect class="tb" x="' + bx.toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('      <text x="' + (bx + 3.2).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">' + escapeXml(p.label) + '</text>');
   } else if (p.kind === 'edge-right') {
     const dx = p.anchorX;
     const dy = p.anchorY;
@@ -882,10 +1045,11 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const f = views.front;
   out.push('  <g id="view-front">');
   out.push('    <rect class="obj" x="' + f.x.toFixed(2) + '" y="' + f.y.toFixed(2) + '" width="' + f.w.toFixed(2) + '" height="' + f.h.toFixed(2) + '" />');
-  for (const feat of spec.features ?? []) {
+  const safeFeatures = (Array.isArray(spec.features) ? spec.features : []).filter((ft) => ft && typeof ft === 'object');
+  for (const feat of safeFeatures) {
     const fx = f.x + (Number(feat.x) || 0) * unitFactor * scaleRatio;
     const fy = f.y + f.h - (Number(feat.y) || 0) * unitFactor * scaleRatio;
-    if (feat.kind === 'bore' && feat.diameter > 0) {
+    if ((feat.kind === 'bore' || feat.kind === 'boss') && feat.diameter > 0) {
       const r = (feat.diameter * unitFactor * scaleRatio) / 2;
       out.push('    <circle class="obj" cx="' + fx.toFixed(2) + '" cy="' + fy.toFixed(2) + '" r="' + r.toFixed(2) + '" />');
       out.push('    <line class="center" x1="' + (fx - r - 3).toFixed(2) + '" y1="' + fy.toFixed(2) + '" x2="' + (fx + r + 3).toFixed(2) + '" y2="' + fy.toFixed(2) + '" />');
@@ -910,12 +1074,13 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const t = views.top;
   out.push('  <g id="view-top">');
   out.push('    <rect class="obj" x="' + t.x.toFixed(2) + '" y="' + t.y.toFixed(2) + '" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" />');
-  for (const feat of spec.features ?? []) {
-    if (feat.kind === 'bore' && feat.diameter > 0) {
+  for (const feat of safeFeatures) {
+    if ((feat.kind === 'bore' || feat.kind === 'boss') && feat.diameter > 0) {
       const fx = t.x + (Number(feat.x) || 0) * unitFactor * scaleRatio;
       const r = (feat.diameter * unitFactor * scaleRatio) / 2;
-      out.push('    <line class="hidden" x1="' + (fx - r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx - r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
-      out.push('    <line class="hidden" x1="' + (fx + r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx + r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
+      const cls = feat.kind === 'boss' ? 'obj' : 'hidden';
+      out.push('    <line class="' + cls + '" x1="' + (fx - r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx - r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
+      out.push('    <line class="' + cls + '" x1="' + (fx + r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx + r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
       out.push('    <line class="center" x1="' + fx.toFixed(2) + '" y1="' + (t.y - 2).toFixed(2) + '" x2="' + fx.toFixed(2) + '" y2="' + (t.y + t.h + 2).toFixed(2) + '" />');
     }
   }
@@ -929,6 +1094,16 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   const r = views.side;
   out.push('  <g id="view-side">');
   out.push('    <rect class="obj" x="' + r.x.toFixed(2) + '" y="' + r.y.toFixed(2) + '" width="' + r.w.toFixed(2) + '" height="' + r.h.toFixed(2) + '" />');
+  for (const feat of safeFeatures) {
+    if ((feat.kind === 'bore' || feat.kind === 'boss') && feat.diameter > 0) {
+      const fy = r.y + r.h - (Number(feat.y) || 0) * unitFactor * scaleRatio;
+      const rad = (feat.diameter * unitFactor * scaleRatio) / 2;
+      const cls = feat.kind === 'boss' ? 'obj' : 'hidden';
+      out.push('    <line class="' + cls + '" x1="' + r.x.toFixed(2) + '" y1="' + (fy - rad).toFixed(2) + '" x2="' + (r.x + r.w).toFixed(2) + '" y2="' + (fy - rad).toFixed(2) + '" />');
+      out.push('    <line class="' + cls + '" x1="' + r.x.toFixed(2) + '" y1="' + (fy + rad).toFixed(2) + '" x2="' + (r.x + r.w).toFixed(2) + '" y2="' + (fy + rad).toFixed(2) + '" />');
+      out.push('    <line class="center" x1="' + (r.x - 2).toFixed(2) + '" y1="' + fy.toFixed(2) + '" x2="' + (r.x + r.w + 2).toFixed(2) + '" y2="' + fy.toFixed(2) + '" />');
+    }
+  }
   for (const dp of datumPlacements.filter((d) => d.view === 'side')) {
     out.push(...renderDatumSymbolSvg(dp));
   }
@@ -986,13 +1161,14 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   // Feature Control Frame summary table (upper-right area)
   const fcfX = drawable.x + drawable.w - 140;
   let fcfY = drawable.y + 10;
-  if (Array.isArray(spec.fcf) && spec.fcf.length > 0) {
+  const safeFcf = (Array.isArray(spec.fcf) ? spec.fcf : []).filter((fc) => fc && typeof fc === 'object');
+  if (safeFcf.length > 0) {
     out.push('  <g id="gdt-frames">');
     out.push('    <text x="' + fcfX.toFixed(2) + '" y="' + fcfY.toFixed(2) + '" font-size="3.4" font-weight="bold">GD&amp;T FEATURE CONTROL FRAMES</text>');
     fcfY += 4;
-    for (const fc of spec.fcf) {
+    for (const fc of safeFcf) {
       const cells = [
-        fc.symbol || fc.control.toUpperCase().slice(0, 4),
+        fc.symbol || String(fc.control || 'CTRL').toUpperCase().slice(0, 4),
         (fc.diameter_zone ? 'DIA ' : '') + formatMetric(fc.tolerance, units) + (fc.modifier ? ' (' + fc.modifier + ')' : ''),
         ...(Array.isArray(fc.datums) ? fc.datums : []),
       ];
@@ -1010,16 +1186,30 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   }
 
   // Feature specifications & critical tolerances/surface finishes table (§5)
-  const specFeatures = Array.isArray(spec.features) ? spec.features : [];
-  if (specFeatures.length > 0) {
-    let fsY = fcfY + 8;
+  let nextRightY = fcfY + 8;
+  if (safeFeatures.length > 0) {
     out.push('  <g id="feature-specs">');
-    out.push('    <text x="' + fcfX.toFixed(2) + '" y="' + fsY.toFixed(2) + '" font-size="3.4" font-weight="bold">FEATURE TOLERANCES &amp; SURFACE FINISH</text>');
-    fsY += 5;
-    for (const feat of specFeatures) {
+    out.push('    <text x="' + fcfX.toFixed(2) + '" y="' + nextRightY.toFixed(2) + '" font-size="3.4" font-weight="bold">FEATURE TOLERANCES &amp; SURFACE FINISH</text>');
+    nextRightY += 5;
+    for (const feat of safeFeatures) {
       const line = formatFeatureSummaryLine(feat, units);
-      out.push('    <text data-feature-id="' + escapeXml(feat.id || '') + '" x="' + fcfX.toFixed(2) + '" y="' + fsY.toFixed(2) + '" font-size="2.6"' + (feat.critical ? ' font-weight="bold"' : '') + '>' + escapeXml(line) + '</text>');
-      fsY += 5.2;
+      out.push('    <text data-feature-id="' + escapeXml(feat.id || '') + '" x="' + fcfX.toFixed(2) + '" y="' + nextRightY.toFixed(2) + '" font-size="2.6"' + (feat.critical ? ' font-weight="bold"' : '') + '>' + escapeXml(line) + '</text>');
+      nextRightY += 5.2;
+    }
+    out.push('  </g>');
+  }
+
+  // General Notes rendered on SVG so no engineering requirement is omitted
+  const safeNotes = (Array.isArray(spec.notes) ? spec.notes : []).filter((n) => n !== null && n !== undefined);
+  if (safeNotes.length > 0) {
+    let notesY = Math.max(drawable.y + drawable.h - titleBlock.h + 5, f.y + f.h + maxFrontBottomOffset + 18);
+    const notesX = drawable.x + 6;
+    out.push('  <g id="general-notes">');
+    out.push('    <text x="' + notesX.toFixed(2) + '" y="' + notesY.toFixed(2) + '" font-size="3.2" font-weight="bold">GENERAL NOTES</text>');
+    notesY += 4.5;
+    for (let ni = 0; ni < safeNotes.length; ni++) {
+      out.push('    <text data-note-index="' + ni + '" x="' + notesX.toFixed(2) + '" y="' + notesY.toFixed(2) + '" font-size="2.5">' + escapeXml((ni + 1) + '. ' + String(safeNotes[ni])) + '</text>');
+      notesY += 4.2;
     }
     out.push('  </g>');
   }
@@ -1038,17 +1228,29 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 18).toFixed(2) + '" font-size="2.6">MATERIAL: ' + escapeXml(p.material) + '</text>');
   out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 23.5).toFixed(2) + '" font-size="2.6">FINISH: ' + escapeXml(p.finish) + '</text>');
   out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 18).toFixed(2) + '" font-size="2.6">UNITS: ' + escapeXml(units) + ' | SCALE: ' + escapeXml(s.scale) + '</text>');
-  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 23.5).toFixed(2) + '" font-size="2.6">TOL CLASS: ' + escapeXml(s.tolerance_class) + ' | SHEET ' + p.sheet_index + ' OF ' + p.sheet_count + '</text>');
+  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 23.5).toFixed(2) + '" font-size="2.6">TOL CLASS: ' + escapeXml(s.tolerance_class) + ' | SHEET ' + escapeXml(p.sheet_index) + ' OF ' + escapeXml(p.sheet_count) + '</text>');
   out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 32).toFixed(2) + '" font-size="2.6">PROJECTION: ' + escapeXml(projection) + '</text>');
   out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 39).toFixed(2) + '" font-size="2.6">AUTHOR: ' + escapeXml(p.author) + ' | CHECKER: ' + escapeXml(p.checker) + ' | ' + escapeXml(p.date) + '</text>');
 
-  // Standard Projection Symbol (truncated cone + concentric circles) inside lower-right cell
+  // Standard ISO 128 / ASME Y14.5 Projection Symbol (truncated cone + concentric circles):
+  // Third-Angle (ANSI): concentric circles on LEFT, cone on RIGHT with small end facing LEFT (toward circles).
+  // First-Angle (ISO): cone on LEFT with large end on LEFT and small end facing RIGHT, concentric circles on RIGHT.
   const symY = tb.y + 36;
-  const coneX = projection === 'THIRD-ANGLE-ANSI' ? tb.x + 124 : tb.x + 148;
-  const circX = projection === 'THIRD-ANGLE-ANSI' ? tb.x + 150 : tb.x + 128;
-  out.push('    <polygon class="obj" points="' + coneX + ',' + (symY - 2.5) + ' ' + (coneX + 12) + ',' + (symY - 5) + ' ' + (coneX + 12) + ',' + (symY + 5) + ' ' + coneX + ',' + (symY + 2.5) + '" />');
-  out.push('    <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="5" />');
-  out.push('    <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="2.5" />');
+  out.push('    <g id="projection-symbol" data-projection="' + escapeXml(projection) + '">');
+  if (projection === 'THIRD-ANGLE-ANSI') {
+    const circX = tb.x + 128;
+    const coneX = tb.x + 140;
+    out.push('      <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="5" />');
+    out.push('      <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="2.5" />');
+    out.push('      <polygon class="obj" points="' + coneX + ',' + (symY - 2.5) + ' ' + (coneX + 12) + ',' + (symY - 5) + ' ' + (coneX + 12) + ',' + (symY + 5) + ' ' + coneX + ',' + (symY + 2.5) + '" />');
+  } else {
+    const coneX = tb.x + 124;
+    const circX = tb.x + 150;
+    out.push('      <polygon class="obj" points="' + coneX + ',' + (symY - 5) + ' ' + (coneX + 12) + ',' + (symY - 2.5) + ' ' + (coneX + 12) + ',' + (symY + 2.5) + ' ' + coneX + ',' + (symY + 5) + '" />');
+    out.push('      <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="5" />');
+    out.push('      <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="2.5" />');
+  }
+  out.push('    </g>');
   out.push('  </g>');
 
   if (draftWatermark) {
@@ -1059,46 +1261,99 @@ export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
   return out.join('\n') + '\n';
 }
 
+const PDF_ENGINEERING_ASCII_MAP = Object.freeze({
+  'Ø': 'DIA ',
+  'ø': 'DIA ',
+  '⌀': 'DIA ',
+  '∅': 'DIA ',
+  '±': '+/-',
+  '°': ' deg',
+  'µ': 'u',
+  'μ': 'u',
+  '⌖': 'POS',
+  '⊥': 'PERP',
+  '∥': 'PAR',
+  '⌒': 'PROF',
+  '⏥': 'FLAT',
+  '○': 'CIRC',
+  '◎': 'CONC',
+  '↗': 'RUNOUT',
+  '×': 'x',
+  '–': '-',
+  '—': '-',
+  '§': 'S',
+  '≤': '<=',
+  '≥': '>=',
+});
+
+function transliterateEngineeringAscii(str) {
+  let out = '';
+  for (const ch of String(str ?? '')) {
+    if (Object.prototype.hasOwnProperty.call(PDF_ENGINEERING_ASCII_MAP, ch)) {
+      out += PDF_ENGINEERING_ASCII_MAP[ch];
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function escapePdfString(str) {
-  return String(str ?? '')
-    .replace(/[^\x20-\x7E]/g, ' ')
+  return transliterateEngineeringAscii(str)
+    .replace(/[^\x20-\x7E]/g, '?')
     .replace(/\\/g, '\\\\')
     .replace(/\(/g, '\\(')
     .replace(/\)/g, '\\)');
 }
 
+function wrapTextLines(str, maxChars) {
+  const s = transliterateEngineeringAscii(str).replace(/\s+/g, ' ').trim();
+  if (!s) return [''];
+  if (s.length <= maxChars) return [s];
+  const out = [];
+  let rem = s;
+  while (rem.length > maxChars) {
+    let cut = rem.lastIndexOf(' ', maxChars);
+    if (cut < Math.floor(maxChars * 0.4)) cut = maxChars;
+    out.push(rem.slice(0, cut).trim());
+    rem = rem.slice(cut).trim();
+  }
+  if (rem) out.push(rem);
+  return out;
+}
+
 export function renderPdf(spec, layout, lintResult, { draftWatermark = false } = {}) {
-  // Pure-JS PDF 1.4 generator on A4 Landscape (842 x 595 pt), zero dependencies.
+  // Pure-JS multi-page PDF 1.4 generator on A4 Landscape (842 x 595 pt), zero dependencies.
   const pageW = 842;
   const pageH = 595;
-  const cmds = [];
+  const pages = [[]];
   const p = spec.part ?? {};
   const s = spec.sheet ?? {};
   const env = spec.envelope ?? { width: 0, height: 0, depth: 0 };
 
-  const txt = (x, y, size, font, str) => {
-    cmds.push('BT /' + font + ' ' + size + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + escapePdfString(str) + ') Tj ET');
+  const txtOn = (pageIdx, x, y, size, font, str) => {
+    pages[pageIdx].push('BT /' + font + ' ' + size + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + escapePdfString(str) + ') Tj ET');
   };
-  const rect = (x, y, w, h, lw = 0.8) => {
-    cmds.push(lw.toFixed(2) + ' w ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + w.toFixed(1) + ' ' + h.toFixed(1) + ' re S');
+  const rectOn = (pageIdx, x, y, w, h, lw = 0.8) => {
+    pages[pageIdx].push(lw.toFixed(2) + ' w ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + w.toFixed(1) + ' ' + h.toFixed(1) + ' re S');
+  };
+  const drawFrame = (pageIdx, subtitle) => {
+    rectOn(pageIdx, 28, 28, pageW - 56, pageH - 56, 1.4);
+    rectOn(pageIdx, 32, 32, pageW - 64, pageH - 64, 0.5);
+    txtOn(pageIdx, 44, pageH - 54, 15, 'F2', 'ENGINEERING SPECIFICATION SHEET - ' + p.part_number + ' (' + p.revision + ')');
+    txtOn(pageIdx, 44, pageH - 72, 10, 'F1', subtitle);
+    pages[pageIdx].push('0.6 w 32 ' + (pageH - 82) + ' m ' + (pageW - 32) + ' ' + (pageH - 82) + ' l S');
   };
 
-  // Outer drawing border
-  rect(28, 28, pageW - 56, pageH - 56, 1.4);
-  rect(32, 32, pageW - 64, pageH - 64, 0.5);
+  drawFrame(0, p.title + '  |  MATERIAL: ' + p.material + '  |  FINISH: ' + p.finish);
 
-  // Header band
-  txt(44, pageH - 54, 15, 'F2', 'ENGINEERING SPECIFICATION SHEET - ' + p.part_number + ' (' + p.revision + ')');
-  txt(44, pageH - 72, 10, 'F1', p.title + '  |  MATERIAL: ' + p.material + '  |  FINISH: ' + p.finish);
-  cmds.push('0.6 w 32 ' + (pageH - 82) + ' m ' + (pageW - 32) + ' ' + (pageH - 82) + ' l S');
-
-  // Vector orthographic schematic preview (left half)
+  // Vector orthographic schematic preview (left half of Page 1; explicitly marked fitted preview)
   const boxX = 44;
   const boxY = 170;
   const boxW = 390;
   const boxH = 330;
-  rect(boxX, boxY, boxW, boxH, 0.6);
-  txt(boxX + 8, boxY + boxH - 16, 9, 'F2', 'ORTHOGRAPHIC SCHEMATIC (' + s.projection + ', SCALE ' + s.scale + ', ' + s.units + ')');
+  rectOn(0, boxX, boxY, boxW, boxH, 0.6);
+  txtOn(0, boxX + 8, boxY + boxH - 16, 8, 'F2', 'ORTHOGRAPHIC SCHEMATIC PREVIEW - FITTED (NOT TO SCALE; SVG SCALE ' + s.scale + ', ' + s.units + ')');
 
   const fmt = layout.format;
   const fitScale = Math.min((boxW - 24) / fmt.width, (boxH - 36) / fmt.height);
@@ -1110,80 +1365,162 @@ export function renderPdf(spec, layout, lintResult, { draftWatermark = false } =
     const vy = toPdfY(v.y, v.h);
     const vw = v.w * fitScale;
     const vh = v.h * fitScale;
-    rect(vx, vy, vw, vh, 1.0);
-    txt(vx + 2, vy - 9, 7, 'F2', label);
+    rectOn(0, vx, vy, vw, vh, 1.0);
+    txtOn(0, vx + 2, vy - 9, 7, 'F2', label);
   }
 
-  // Right column: Specifications, GD&T, Dimensions, Critical Features
-  const rx = 452;
-  let ry = pageH - 100;
-  txt(rx, ry, 9.5, 'F2', '1. ENVELOPE & DRAFTING PARAMETERS');
-  ry -= 13;
-  txt(rx, ry, 8, 'F3', 'Envelope (' + s.units + '): ' + env.width + ' W x ' + env.height + ' H x ' + env.depth + ' D');
-  ry -= 11.5;
-  txt(rx, ry, 8, 'F3', 'Sheet: ' + s.size + '  |  Tol Class: ' + s.tolerance_class + '  |  Font Floor: ' + s.font_height_mm + ' mm');
-  ry -= 11.5;
-  txt(rx, ry, 8, 'F3', ('Datums: ' + (spec.datums ?? []).map((d) => d.label + '=' + d.feature).join('; ')).slice(0, 74));
-
-  ry -= 18;
-  txt(rx, ry, 9.5, 'F2', '2. GD&T FEATURE CONTROL FRAMES');
-  ry -= 13;
-  for (const fc of (spec.fcf ?? []).slice(0, 6)) {
-    const line = '[' + (fc.symbol || fc.control) + ' | ' + (fc.diameter_zone ? 'DIA ' : '') + fc.tolerance + (fc.modifier ? ' ' + fc.modifier : '') + (fc.datums?.length ? ' | ' + fc.datums.join(' | ') : '') + '] ' + (fc.applies_to || '');
-    txt(rx, ry, 8, 'F3', line.slice(0, 74));
-    ry -= 11;
-  }
-
-  ry -= 10;
-  txt(rx, ry, 9.5, 'F2', '3. KEY DIMENSIONS & TOLERANCES');
-  ry -= 13;
-  for (const d of (spec.dimensions ?? []).slice(0, 7)) {
-    const tol = d.reference ? '(REF)' : (d.tol_plus !== undefined ? formatTolerancePair(d.tol_plus, d.tol_minus, s.units) : 'GEN-' + s.tolerance_class);
-    txt(rx, ry, 8, 'F3', ((d.id || 'D') + ' [' + d.view + '/' + d.axis + ']: ' + d.nominal + ' ' + s.units + ' ' + tol).slice(0, 74));
-    ry -= 11;
-  }
-
-  ry -= 10;
-  txt(rx, ry, 9.5, 'F2', '4. FEATURE TOLERANCES & SURFACE FINISH');
-  ry -= 13;
-  for (const feat of (spec.features ?? []).slice(0, 6)) {
-    if (ry < 142) break;
-    txt(rx, ry, 8, 'F3', formatFeatureSummaryLine(feat, s.units).slice(0, 74));
-    ry -= 11;
-  }
-
-  // Lower-right Title Block + Lint Status
+  // Lower-right Title Block + Lint Status on Page 1
   const tbX = 452;
   const tbY = 40;
   const tbW = pageW - 452 - 36;
   const tbH = 92;
-  rect(tbX, tbY, tbW, tbH, 1.0);
-  txt(tbX + 8, tbY + 74, 10, 'F2', p.part_number + '  ' + p.revision + '  -  ' + p.title);
-  txt(tbX + 8, tbY + 58, 8.5, 'F1', 'AUTHOR: ' + p.author + '   CHECKER: ' + p.checker + '   DATE: ' + p.date);
-  txt(tbX + 8, tbY + 44, 8.5, 'F1', 'PROJECTION: ' + s.projection + '   SCALE: ' + s.scale + '   SHEET ' + p.sheet_index + ' OF ' + p.sheet_count);
-  txt(tbX + 8, tbY + 28, 8.5, 'F2', 'COMPLIANCE LINT: ' + (lintResult.ok ? 'PASS (0 ERRORS)' : 'DRAFT (' + lintResult.errors.length + ' ERRORS)') + (draftWatermark ? ' [WATERMARKED DRAFT]' : ''));
-  txt(tbX + 8, tbY + 12, 8, 'F1', 'COMPOSED STANDARD: open-drafting-standard (sections S1, S2, S4, S5, S6)');
+  rectOn(0, tbX, tbY, tbW, tbH, 1.0);
+  txtOn(0, tbX + 8, tbY + 74, 10, 'F2', p.part_number + '  ' + p.revision + '  -  ' + p.title);
+  txtOn(0, tbX + 8, tbY + 58, 8.5, 'F1', 'AUTHOR: ' + p.author + '   CHECKER: ' + p.checker + '   DATE: ' + p.date);
+  txtOn(0, tbX + 8, tbY + 44, 8.5, 'F1', 'PROJECTION: ' + s.projection + '   SCALE: ' + s.scale + '   SHEET ' + p.sheet_index + ' OF ' + p.sheet_count);
+  txtOn(0, tbX + 8, tbY + 28, 8.5, 'F2', 'COMPLIANCE LINT: ' + (lintResult.ok ? 'PASS (0 ERRORS)' : 'DRAFT (' + lintResult.errors.length + ' ERRORS)') + (draftWatermark ? ' [WATERMARKED DRAFT]' : ''));
+  txtOn(0, tbX + 8, tbY + 12, 8, 'F1', 'COMPOSED STANDARD: open-drafting-standard (sections S1, S2, S4, S5, S6)');
 
-  // Notes (bottom left)
-  txt(44, 146, 9.5, 'F2', 'GENERAL NOTES');
-  let ny = 132;
-  for (const n of (spec.notes ?? []).slice(0, 5)) {
-    txt(44, ny, 8, 'F1', '- ' + String(n).slice(0, 88));
-    ny -= 12;
+  // Continuation page writer (never drops any requirement when Page 1 space fills)
+  let contPageIdx = 0;
+  let contY = 0;
+  const ensureContSpace = (neededPt) => {
+    if (contPageIdx === 0 || contY - neededPt < 48) {
+      contPageIdx = pages.length;
+      pages.push([]);
+      drawFrame(contPageIdx, p.title + '  |  CONTINUATION SCHEDULE (PAGE ' + (contPageIdx + 1) + ')');
+      contY = pageH - 102;
+    }
+  };
+  const writeContSection = (heading, lines, font = 'F3') => {
+    if (lines.length === 0) return;
+    ensureContSpace(28);
+    txtOn(contPageIdx, 44, contY, 9.5, 'F2', heading);
+    contY -= 14;
+    for (const line of lines) {
+      for (const wrapped of wrapTextLines(line, 118)) {
+        ensureContSpace(13);
+        txtOn(contPageIdx, 48, contY, 8, font, wrapped);
+        contY -= 11.5;
+      }
+    }
+    contY -= 8;
+  };
+
+  // Right column on Page 1 with automatic overflow collection (zero silent drops)
+  const rx = 452;
+  let ry = pageH - 100;
+  const floorY = 144;
+  const overflowSections = [];
+  const writeRightColumnSection = (heading, entries, font = 'F3') => {
+    const overflow = [];
+    if (ry - 24 < floorY) {
+      overflow.push(...entries);
+    } else {
+      txtOn(0, rx, ry, 9.5, 'F2', heading);
+      ry -= 13;
+      let spilling = false;
+      for (const entry of entries) {
+        if (spilling) {
+          overflow.push(entry);
+          continue;
+        }
+        const wrapped = wrapTextLines(entry, 72);
+        if (ry - wrapped.length * 11 < floorY) {
+          spilling = true;
+          overflow.push(entry);
+          continue;
+        }
+        for (const wl of wrapped) {
+          txtOn(0, rx, ry, 8, font, wl);
+          ry -= 11;
+        }
+      }
+      ry -= 8;
+    }
+    if (overflow.length > 0) overflowSections.push({ heading: heading + ' (CONTINUED)', entries: overflow, font });
+  };
+
+  const safeDatums = (Array.isArray(spec.datums) ? spec.datums : []).filter((d) => d && typeof d === 'object');
+  const safeFcf = (Array.isArray(spec.fcf) ? spec.fcf : []).filter((fc) => fc && typeof fc === 'object');
+  const safeDims = (Array.isArray(spec.dimensions) ? spec.dimensions : []).filter((d) => d && typeof d === 'object');
+  const safeFeatures = (Array.isArray(spec.features) ? spec.features : []).filter((ft) => ft && typeof ft === 'object');
+  const safeNotes = (Array.isArray(spec.notes) ? spec.notes : []).filter((n) => n !== null && n !== undefined);
+
+  writeRightColumnSection('1. ENVELOPE & DRAFTING PARAMETERS', [
+    'Envelope (' + s.units + '): ' + formatMetric(env.width, s.units) + ' W x ' + formatMetric(env.height, s.units) + ' H x ' + formatMetric(env.depth, s.units) + ' D',
+    'Sheet: ' + s.size + ' | Tol Class: ' + s.tolerance_class + ' | Font Floor: ' + formatMetric(s.font_height_mm, 'mm') + ' mm',
+    'Datums: ' + safeDatums.map((d) => String(d.label || '?') + '=' + String(d.feature || '')).join('; '),
+  ]);
+
+  writeRightColumnSection(
+    '2. GD&T FEATURE CONTROL FRAMES',
+    safeFcf.map((fc) => '[' + (fc.symbol || fc.control) + ' | ' + (fc.diameter_zone ? 'DIA ' : '') + formatMetric(fc.tolerance, s.units) + (fc.modifier ? ' ' + fc.modifier : '') + (Array.isArray(fc.datums) && fc.datums.length ? ' | ' + fc.datums.join(' | ') : '') + '] ' + (fc.applies_to || '')),
+  );
+
+  writeRightColumnSection(
+    '3. KEY DIMENSIONS & TOLERANCES',
+    safeDims.map((d) => {
+      const tol = d.reference ? '(REF)' : (d.tol_plus !== undefined ? formatTolerancePair(d.tol_plus, d.tol_minus, s.units) : 'GEN-' + s.tolerance_class);
+      return (d.id || 'D') + ' [' + normalizeViewName(d.view) + '/' + String(d.axis || 'x').trim().toLowerCase() + ']: ' + formatMetric(d.nominal, s.units) + ' ' + s.units + ' ' + tol;
+    }),
+  );
+
+  writeRightColumnSection(
+    '4. FEATURE TOLERANCES & SURFACE FINISH',
+    safeFeatures.map((feat) => formatFeatureSummaryLine(feat, s.units)),
+  );
+
+  // Notes (bottom left of Page 1, overflowing cleanly to continuation page)
+  txtOn(0, 44, 152, 9.5, 'F2', 'GENERAL NOTES');
+  let ny = 139;
+  const overflowNotes = [];
+  let spillingNotes = false;
+  for (let ni = 0; ni < safeNotes.length; ni++) {
+    const noteLine = (ni + 1) + '. ' + String(safeNotes[ni]);
+    if (spillingNotes) {
+      overflowNotes.push(noteLine);
+      continue;
+    }
+    const wrapped = wrapTextLines(noteLine, 84);
+    if (ny - wrapped.length * 10.5 < 38) {
+      spillingNotes = true;
+      overflowNotes.push(noteLine);
+      continue;
+    }
+    for (const wl of wrapped) {
+      txtOn(0, 44, ny, 8, 'F1', wl);
+      ny -= 10.5;
+    }
+  }
+  if (overflowNotes.length > 0) {
+    overflowSections.push({ heading: 'GENERAL NOTES (CONTINUED)', entries: overflowNotes, font: 'F1' });
   }
 
-  const stream = cmds.join('\n') + '\n';
-  const streamBytes = Buffer.byteLength(stream, 'utf8');
+  for (const sec of overflowSections) {
+    writeContSection(sec.heading, sec.entries, sec.font);
+  }
 
-  const objects = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW + ' ' + pageH + '] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
-    '7 0 obj\n<< /Length ' + streamBytes + ' >>\nstream\n' + stream + 'endstream\nendobj\n',
-  ];
+  // Assemble valid multi-page PDF 1.4 objects
+  // Obj 1: Catalog, Obj 2: Pages, Obj 3-5: Fonts (F1, F2, F3), then pairs of (Page, ContentStream)
+  const objects = [];
+  const pageObjNums = [];
+  for (let pi = 0; pi < pages.length; pi++) {
+    pageObjNums.push(6 + pi * 2);
+  }
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objects.push('2 0 obj\n<< /Type /Pages /Kids [' + pageObjNums.map((n) => n + ' 0 R').join(' ') + '] /Count ' + pages.length + ' >>\nendobj\n');
+  objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+  objects.push('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+  objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n');
+  for (let pi = 0; pi < pages.length; pi++) {
+    const pNum = 6 + pi * 2;
+    const cNum = pNum + 1;
+    const stream = pages[pi].join('\n') + '\n';
+    const streamBytes = Buffer.byteLength(stream, 'utf8');
+    objects.push(pNum + ' 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW + ' ' + pageH + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ' + cNum + ' 0 R >>\nendobj\n');
+    objects.push(cNum + ' 0 obj\n<< /Length ' + streamBytes + ' >>\nstream\n' + stream + 'endstream\nendobj\n');
+  }
 
   const chunks = ['%PDF-1.4\n'];
   const offsets = [0];
@@ -1235,15 +1572,17 @@ export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
     view: d.view,
     placement: d.placement,
   }));
-  const featuresSummary = (Array.isArray(spec.features) ? spec.features : []).map((feat) => ({
-    id: feat.id ?? null,
-    label: feat.label ?? null,
-    kind: feat.kind ?? null,
-    critical: Boolean(feat.critical),
-    nominal: formatFeatureNominal(feat, units),
-    tolerance: formatTolerancePair(feat.tol_plus, feat.tol_minus, units) || null,
-    ra_um: typeof feat.ra_um === 'number' ? feat.ra_um : null,
-  }));
+  const featuresSummary = (Array.isArray(spec.features) ? spec.features : [])
+    .filter((feat) => feat && typeof feat === 'object')
+    .map((feat) => ({
+      id: feat.id ?? null,
+      label: feat.label ?? null,
+      kind: feat.kind ?? null,
+      critical: Boolean(feat.critical),
+      nominal: formatFeatureNominal(feat, units),
+      tolerance: formatTolerancePair(feat.tol_plus, feat.tol_minus, units) || null,
+      ra_um: typeof feat.ra_um === 'number' ? feat.ra_um : null,
+    }));
   const lintReport = {
     schema_version: 1,
     part_number: spec.part?.part_number ?? null,
@@ -1255,14 +1594,24 @@ export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
     warnings: lint.warnings,
     features_summary: featuresSummary,
     datums_rendered: datumsRendered,
-    dimensions_rendered: Array.isArray(spec.dimensions) ? spec.dimensions.length : 0,
+    dimensions_rendered: Array.isArray(spec.dimensions) ? spec.dimensions.filter((d) => d && typeof d === 'object').length : 0,
     layout: lint.layout,
     next_step: 'Open ' + slug + '.svg (or rasterized PNG) in a vision reader and inspect all 5 visual review criteria before delivery.',
   };
 
-  writeAtomic(svgPath, svg);
-  writeAtomic(pdfPath, pdf);
-  writeAtomic(lintPath, JSON.stringify(lintReport, null, 2) + '\n');
+  try {
+    writeAtomicBundle([
+      { filePath: svgPath, content: svg },
+      { filePath: pdfPath, content: pdf },
+      { filePath: lintPath, content: JSON.stringify(lintReport, null, 2) + '\n' },
+    ]);
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'SS_IO_ERROR',
+      error: 'Failed to publish spec-sheet artifacts: ' + (err?.message || String(err)),
+    };
+  }
 
   return {
     ok: true,
@@ -1276,76 +1625,107 @@ export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
 export function runCli(argv = process.argv.slice(2)) {
   const json = argv.includes('--json');
   const forceDraft = argv.includes('--force-draft');
-  if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) {
-    return { status: 0, stdout: USAGE + '\n', stderr: '' };
-  }
-  const cmd = argv[0];
-  let outDir = null;
-  const positional = [];
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--json' || a === '--force-draft') continue;
-    if (a === '--out') {
-      const next = argv[++i];
-      if (!next || next.startsWith('-')) {
-        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: '--out requires a directory path.' }) + '\n' : '', stderr: json ? '' : '--out requires a directory path.\n' };
+  const forceOverwrite = argv.includes('--force');
+  try {
+    if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) {
+      return { status: 0, stdout: USAGE + '\n', stderr: '' };
+    }
+    const cmd = argv[0];
+    let outDir = null;
+    const positional = [];
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json' || a === '--force-draft' || a === '--force') continue;
+      if (a === '--out') {
+        const next = argv[++i];
+        if (!next || next.startsWith('-')) {
+          return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: '--out requires a directory path.' }) + '\n' : '', stderr: json ? '' : '--out requires a directory path.\n' };
+        }
+        outDir = next;
+        continue;
       }
-      outDir = next;
-      continue;
+      if (a.startsWith('-')) {
+        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown flag: ' + a }) + '\n' : '', stderr: json ? '' : 'Unknown flag: ' + a + '\n' + USAGE + '\n' };
+      }
+      positional.push(a);
     }
-    if (a.startsWith('-')) {
-      return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown flag: ' + a }) + '\n' : '', stderr: json ? '' : 'Unknown flag: ' + a + '\n' + USAGE + '\n' };
-    }
-    positional.push(a);
-  }
 
-  if (cmd === 'init') {
-    if (positional.length !== 1) {
-      return { status: 2, stdout: '', stderr: 'init requires exactly one <out-spec.json> path.\n' };
+    if (cmd === 'init') {
+      if (positional.length !== 1) {
+        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'init requires exactly one <out-spec.json> path.' }) + '\n' : '', stderr: json ? '' : 'init requires exactly one <out-spec.json> path.\n' };
+      }
+      const target = path.resolve(positional[0]);
+      const sym = hasSymlinkComponent(target);
+      if (sym) {
+        const payload = { ok: false, code: 'SS_PATH_UNSAFE', error: 'Refusing symlinked path: ' + sym };
+        return { status: 1, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : '', stderr: json ? '' : payload.error + '\n' };
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const content = JSON.stringify(sampleSpec(), null, 2) + '\n';
+      if (forceOverwrite) {
+        writeAtomic(target, content);
+      } else {
+        try {
+          fs.writeFileSync(target, content, { flag: 'wx' });
+        } catch (err) {
+          if (err?.code === 'EEXIST') {
+            const payload = { ok: false, code: 'SS_FILE_EXISTS', error: 'Refusing to overwrite existing spec file: ' + target + ' (pass --force to overwrite).' };
+            return { status: 1, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : '', stderr: json ? '' : payload.error + '\n' };
+          }
+          throw err;
+        }
+      }
+      const payload = { ok: true, command: 'init', path: target };
+      return { status: 0, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : 'Wrote sample spec to ' + target + '\n', stderr: '' };
     }
-    const target = path.resolve(positional[0]);
-    const sym = hasSymlinkComponent(target);
-    if (sym) return { status: 1, stdout: '', stderr: 'Refusing symlinked path: ' + sym + '\n' };
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    writeAtomic(target, JSON.stringify(sampleSpec(), null, 2) + '\n');
-    const payload = { ok: true, command: 'init', path: target };
-    return { status: 0, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : 'Wrote sample spec to ' + target + '\n', stderr: '' };
-  }
 
-  if (cmd === 'lint') {
-    if (positional.length !== 1) {
-      return { status: 2, stdout: '', stderr: 'lint requires exactly one <spec.json> path.\n' };
+    if (cmd === 'lint') {
+      if (positional.length !== 1) {
+        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'lint requires exactly one <spec.json> path.' }) + '\n' : '', stderr: json ? '' : 'lint requires exactly one <spec.json> path.\n' };
+      }
+      const loaded = readRegularJsonFile(positional[0]);
+      if (!loaded.ok) {
+        return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
+      }
+      const res = lintSpec(loaded.data);
+      const out = { ok: res.ok, command: 'lint', error_count: res.errors.length, warning_count: res.warnings.length, errors: res.errors, warnings: res.warnings };
+      if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
+      const lines = [(res.ok ? 'PASS' : 'FAIL') + ': ' + res.errors.length + ' error(s), ' + res.warnings.length + ' warning(s)'];
+      for (const f of [...res.errors, ...res.warnings]) lines.push('  [' + f.severity + '] ' + f.code + ' (' + f.field + '): ' + f.message + ' | fix: ' + f.fix);
+      return { status: res.ok ? 0 : 1, stdout: lines.join('\n') + '\n', stderr: '' };
     }
-    const loaded = readRegularJsonFile(positional[0]);
-    if (!loaded.ok) {
-      return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
-    }
-    const res = lintSpec(loaded.data);
-    const out = { ok: res.ok, command: 'lint', error_count: res.errors.length, warning_count: res.warnings.length, errors: res.errors, warnings: res.warnings };
-    if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
-    const lines = [(res.ok ? 'PASS' : 'FAIL') + ': ' + res.errors.length + ' error(s), ' + res.warnings.length + ' warning(s)'];
-    for (const f of [...res.errors, ...res.warnings]) lines.push('  [' + f.severity + '] ' + f.code + ' (' + f.field + '): ' + f.message + ' | fix: ' + f.fix);
-    return { status: res.ok ? 0 : 1, stdout: lines.join('\n') + '\n', stderr: '' };
-  }
 
-  if (cmd === 'build') {
-    if (positional.length !== 1 || !outDir) {
-      return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'build requires <spec.json> and --out <dir>.' }) + '\n' : '', stderr: json ? '' : 'build requires <spec.json> and --out <dir>.\n' };
+    if (cmd === 'build') {
+      if (positional.length !== 1 || !outDir) {
+        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'build requires <spec.json> and --out <dir>.' }) + '\n' : '', stderr: json ? '' : 'build requires <spec.json> and --out <dir>.\n' };
+      }
+      const loaded = readRegularJsonFile(positional[0]);
+      if (!loaded.ok) {
+        return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
+      }
+      const res = buildSpecSheet(loaded.data, outDir, { forceDraft });
+      if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(res, null, 2) + '\n', stderr: '' };
+      if (!res.ok) return { status: 1, stdout: '', stderr: res.error + '\n' };
+      return { status: 0, stdout: 'Built ' + res.artifacts.svg + ', ' + res.artifacts.pdf + ', and ' + res.artifacts.lint + '\n', stderr: '' };
     }
-    const loaded = readRegularJsonFile(positional[0]);
-    if (!loaded.ok) {
-      return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
-    }
-    const res = buildSpecSheet(loaded.data, outDir, { forceDraft });
-    if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(res, null, 2) + '\n', stderr: '' };
-    if (!res.ok) return { status: 1, stdout: '', stderr: res.error + '\n' };
-    return { status: 0, stdout: 'Built ' + res.artifacts.svg + ', ' + res.artifacts.pdf + ', and ' + res.artifacts.lint + '\n', stderr: '' };
-  }
 
-  return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown subcommand: ' + cmd }) + '\n' : '', stderr: json ? '' : 'Unknown subcommand: ' + cmd + '\n' + USAGE + '\n' };
+    return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown subcommand: ' + cmd }) + '\n' : '', stderr: json ? '' : 'Unknown subcommand: ' + cmd + '\n' + USAGE + '\n' };
+  } catch (err) {
+    const payload = { ok: false, code: 'SS_UNEXPECTED', error: err?.message || String(err) };
+    return { status: 1, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : '', stderr: json ? '' : payload.error + '\n' };
+  }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_FILE) {
+function isMainScript() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SCRIPT_FILE);
+  } catch {
+    return path.resolve(process.argv[1]) === SCRIPT_FILE;
+  }
+}
+
+if (isMainScript()) {
   const res = runCli(process.argv.slice(2));
   if (res.stdout) process.stdout.write(res.stdout);
   if (res.stderr) process.stderr.write(res.stderr);

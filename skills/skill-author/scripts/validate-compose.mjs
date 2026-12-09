@@ -13,9 +13,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SCRIPT_FILE = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(SCRIPT_FILE);
 const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const QUALIFIED_SLUG_RE = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const OPEN_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+const SYSTEM_ROOT_SYMLINKS = new Set(['/tmp', '/var', '/etc']);
+const TRANSITIVE_REQUIRED_CODES = new Set([
+  'composes/dangling',
+  'composes/deprecated',
+  'composes/section-missing',
+  'composes/audience-closure',
+  'composes/trust-boundary',
+  'composes/schema',
+  'composes/duplicate',
+]);
 
 const USAGE = [
   'Usage:',
@@ -31,6 +42,23 @@ const USAGE = [
   '  --help, -h              Show this usage text',
 ].join('\n');
 
+function isAllowedOsSystemSymlink(cur) {
+  if (SYSTEM_ROOT_SYMLINKS.has(cur)) {
+    try {
+      if (fs.realpathSync(cur) === '/private' + cur) return true;
+    } catch {}
+  }
+  try {
+    const tmpAbs = path.resolve(os.tmpdir());
+    if (tmpAbs === cur || tmpAbs.startsWith(cur + path.sep)) {
+      const tmpReal = fs.realpathSync(tmpAbs);
+      const curReal = fs.realpathSync(cur);
+      if (tmpReal === curReal || tmpReal.startsWith(curReal + path.sep)) return true;
+    }
+  } catch {}
+  return false;
+}
+
 function hasSymlinkComponent(targetPath) {
   const resolved = path.resolve(targetPath);
   const root = path.parse(resolved).root;
@@ -41,7 +69,7 @@ function hasSymlinkComponent(targetPath) {
     cur = path.join(cur, part);
     const st = fs.lstatSync(cur, { throwIfNoEntry: false });
     if (!st) return null;
-    if (st.isSymbolicLink()) return cur;
+    if (st.isSymbolicLink() && !isAllowedOsSystemSymlink(cur)) return cur;
   }
   return null;
 }
@@ -264,12 +292,14 @@ function parsePortableYamlList(text) {
   let inComposes = false;
   let curObj = null;
   let inSections = false;
+  let sectionsKeyIndent = -1;
 
   for (const line of fmLines) {
     const topKey = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
     if (topKey) {
       if (curObj) { entries.push(curObj); curObj = null; }
       inSections = false;
+      sectionsKeyIndent = -1;
       const [, k, v] = topKey;
       const valClean = stripYamlInlineComment(v);
       if (k === 'name') name = unquoteYamlScalar(valClean);
@@ -294,40 +324,45 @@ function parsePortableYamlList(text) {
     }
     if (!inComposes) continue;
     if (/^\s*$/.test(line) || /^\s*#/.test(line)) continue;
-    const itemSkill = /^\s+-\s+skill:\s*(.+)$/.exec(line);
+    const itemSkill = /^(\s*)-\s+skill:\s*(.+)$/.exec(line);
     if (itemSkill) {
       if (curObj) entries.push(curObj);
       inSections = false;
-      curObj = { skill: unquoteYamlScalar(stripYamlInlineComment(itemSkill[1])), mode: 'required', sections: [] };
+      sectionsKeyIndent = -1;
+      curObj = { skill: unquoteYamlScalar(stripYamlInlineComment(itemSkill[2])), mode: 'required', sections: [] };
       continue;
     }
-    const bareItem = /^\s+-\s+([^:\s][^\n]*)$/.exec(line);
+    const bareItem = /^(\s*)-\s+([^:\s][^\n]*)$/.exec(line);
     if (bareItem) {
-      const val = unquoteYamlScalar(stripYamlInlineComment(bareItem[1]));
-      if (inSections && curObj) {
+      const indent = bareItem[1].length;
+      const val = unquoteYamlScalar(stripYamlInlineComment(bareItem[2]));
+      if (inSections && curObj && indent >= sectionsKeyIndent) {
         curObj.sections.push(val);
       } else {
         if (curObj) { entries.push(curObj); curObj = null; }
         inSections = false;
+        sectionsKeyIndent = -1;
         entries.push({ skill: val, mode: 'required', sections: [] });
       }
       continue;
     }
     if (curObj) {
-      const subKey = /^\s+(mode|role|sections):\s*(.*)$/.exec(line);
+      const subKey = /^(\s+)(mode|role|sections):\s*(.*)$/.exec(line);
       if (subKey) {
-        const [, sk, sv] = subKey;
+        const [, indentStr, sk, sv] = subKey;
         const svClean = stripYamlInlineComment(sv);
-        if (sk === 'mode') { curObj.mode = unquoteYamlScalar(svClean); inSections = false; }
-        else if (sk === 'role') { curObj.role = unquoteYamlScalar(svClean); inSections = false; }
+        if (sk === 'mode') { curObj.mode = unquoteYamlScalar(svClean); inSections = false; sectionsKeyIndent = -1; }
+        else if (sk === 'role') { curObj.role = unquoteYamlScalar(svClean); inSections = false; sectionsKeyIndent = -1; }
         else if (sk === 'sections') {
           if (svClean.length > 0) {
             const sec = parseInlineFlowSections(svClean);
             if (!sec.ok) schemaErrors.push('sections: ' + sec.error);
             else curObj.sections.push(...sec.items);
             inSections = false;
+            sectionsKeyIndent = -1;
           } else {
             inSections = true;
+            sectionsKeyIndent = indentStr.length;
           }
         }
       }
@@ -429,6 +464,51 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
       }
     }
   }
+  // Multi-hop cycle detection (3-color DFS) across all loaded nodes reachable from targets.
+  const reportedCycles = new Set();
+  for (const rec of targetRecords) {
+    const state = new Map(); // 1 = visiting, 2 = done
+    const stack = [];
+    const dfs = (slug) => {
+      state.set(slug, 1);
+      stack.push(slug);
+      const node = bySlug.get(slug);
+      if (node && !node.meta.error) {
+        for (const e of node.meta.entries) {
+          const bare = e.skill.startsWith('gsk:') ? e.skill.slice(4) : e.skill;
+          if (bare === slug) continue; // direct self-loop already reported above
+          const target = bySlug.get(e.skill) ?? bySlug.get(bare);
+          if (!target) continue;
+          const nextSlug = target.slug;
+          const st = state.get(nextSlug) ?? 0;
+          if (st === 1) {
+            const idx = stack.indexOf(nextSlug);
+            const chain = [...stack.slice(idx), nextSlug].join(' -> ');
+            const key = rec.slug + '\0' + chain;
+            if (!reportedCycles.has(key)) {
+              reportedCycles.add(key);
+              findings.push({
+                code: 'composes/cycle',
+                severity: 'error',
+                path: rec.path,
+                line: 1,
+                skill: rec.slug,
+                child: nextSlug,
+                message: 'dependency cycle detected: ' + chain,
+                fix: 'break the composes: cycle (' + chain + ') so skills form an acyclic DAG',
+              });
+            }
+          } else if (st === 0) {
+            dfs(nextSlug);
+          }
+        }
+      }
+      stack.pop();
+      state.set(slug, 2);
+    };
+    dfs(rec.slug);
+  }
+
   const errors = findings.filter((f) => f.severity === 'error');
   const warnings = findings.filter((f) => f.severity !== 'error');
   return {
@@ -440,13 +520,29 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
   };
 }
 
-function collectSkillsFromDirPortable(rootDir) {
+function collectSkillsFromDirPortable(rootDir, budget = { totalBytes: 0, maxTotalBytes: MAX_TOTAL_BYTES, truncated: false, skippedCount: 0 }) {
   const out = [];
+  const cap = budget.maxTotalBytes ?? MAX_TOTAL_BYTES;
+  const loadOne = (slug, mdPath) => {
+    const remaining = cap - budget.totalBytes;
+    if (remaining <= 0) {
+      budget.truncated = true;
+      budget.skippedCount = (budget.skippedCount ?? 0) + 1;
+      return;
+    }
+    const r = readRegularFileBounded(mdPath, Math.min(MAX_FILE_BYTES, remaining));
+    if (r.ok) {
+      budget.totalBytes += Buffer.byteLength(r.text, 'utf8');
+      out.push({ slug, path: mdPath, text: r.text });
+    } else if (remaining < MAX_FILE_BYTES && /exceeds|exceeded/i.test(r.error || '')) {
+      budget.truncated = true;
+      budget.skippedCount = (budget.skippedCount ?? 0) + 1;
+    }
+  };
   const directMd = path.join(rootDir, 'SKILL.md');
   const directSt = fs.lstatSync(directMd, { throwIfNoEntry: false });
   if (directSt?.isFile() && !directSt.isSymbolicLink()) {
-    const r = readRegularFileBounded(directMd);
-    if (r.ok) out.push({ slug: path.basename(rootDir), path: directMd, text: r.text });
+    loadOne(path.basename(rootDir), directMd);
     return out;
   }
   const entries = fs.readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -458,8 +554,7 @@ function collectSkillsFromDirPortable(rootDir) {
     const md = path.join(sub, 'SKILL.md');
     const mst = fs.lstatSync(md, { throwIfNoEntry: false });
     if (!mst?.isFile() || mst.isSymbolicLink()) continue;
-    const r = readRegularFileBounded(md);
-    if (r.ok) out.push({ slug: ent.name, path: md, text: r.text });
+    loadOne(ent.name, md);
   }
   return out;
 }
@@ -558,6 +653,45 @@ export async function validateComposePath(targetPath, options = {}) {
       brainModes,
     });
 
+    const allFindings = [...res.findings];
+    // Mirror canonical mine-lint's second pass: attribute reachable required-edge errors
+    // on transitive descendants outside primarySlugs (e.g. parent -> child -> missing).
+    const reqDescSet = new Set();
+    for (const slug of primarySlugs) {
+      for (const d of res.graphs[slug]?.descendants ?? []) {
+        if (d.effectiveMode === 'required' && !primarySlugs.has(d.slug)) {
+          reqDescSet.add(d.slug);
+        }
+      }
+    }
+    if (reqDescSet.size > 0) {
+      const transRes = engine.validateComposeGraph(primaryRecords, {
+        externalTargets,
+        targetSlugs: [...reqDescSet],
+        aliasMode,
+        sets,
+        brainModes,
+        checkDuplication: false,
+      });
+      const seenTrans = new Set();
+      for (const tf of transRes.findings) {
+        if (tf.severity !== 'error' || !TRANSITIVE_REQUIRED_CODES.has(tf.code)) continue;
+        if (tf.mode === 'optional') continue;
+        const tKey = [tf.code, tf.skill, tf.child ?? '', tf.section ?? ''].join('\0');
+        if (seenTrans.has(tKey)) continue;
+        seenTrans.add(tKey);
+        allFindings.push({
+          ...tf,
+          via: tf.skill,
+          message: 'Transitive required dependency "' + tf.skill + '": ' + tf.message,
+        });
+      }
+    }
+
+    const errors = allFindings.filter((f) => f.severity === 'error');
+    const warnings = allFindings.filter((f) => f.severity !== 'error');
+    const ok = errors.length === 0;
+
     const authoringNotes = [];
     for (const slug of primarySlugs) {
       const node = res.skills.get(slug);
@@ -590,22 +724,23 @@ export async function validateComposePath(targetPath, options = {}) {
     }
 
     return {
-      ok: res.ok,
-      code: res.ok ? 'OK' : 'SA_COMPOSE_FAILED',
+      ok,
+      code: ok ? 'OK' : 'SA_COMPOSE_FAILED',
       canonical_engine: 'in-repo',
       checked_skills: [...primarySlugs].sort(),
-      error_count: res.errors.length,
-      warning_count: res.warnings.length,
-      errors: res.errors,
-      warnings: res.warnings,
-      findings: res.findings,
+      error_count: errors.length,
+      warning_count: warnings.length,
+      errors,
+      warnings,
+      findings: allFindings,
       graphs: graphsSummary,
       authoring_notes: authoringNotes,
     };
   }
 
   // Honest portable fallback when run outside a gskills install.
-  const primaryRecords = collectSkillsFromDirPortable(absTarget);
+  const scanBudget = { totalBytes: 0, maxTotalBytes: options.maxTotalBytes ?? MAX_TOTAL_BYTES, truncated: false, skippedCount: 0 };
+  const primaryRecords = collectSkillsFromDirPortable(absTarget, scanBudget);
   if (primaryRecords.length === 0) {
     return {
       ok: false,
@@ -616,10 +751,23 @@ export async function validateComposePath(targetPath, options = {}) {
       findings: [],
     };
   }
-  const externalRecords = rootDirs.flatMap((d) => collectSkillsFromDirPortable(d));
+  const externalRecords = rootDirs.flatMap((d) => collectSkillsFromDirPortable(d, scanBudget));
   const seen = new Set(primaryRecords.map((r) => r.slug));
   const allRecords = [...primaryRecords, ...externalRecords.filter((r) => !seen.has(r.slug))];
   const portRes = runPortableValidation(primaryRecords, allRecords, { aliasMode });
+  if (scanBudget.truncated) {
+    const truncFinding = {
+      code: 'SA_SCAN_TRUNCATED',
+      severity: 'error',
+      path: absTarget,
+      line: 1,
+      message: 'Portable directory scan hit the ' + scanBudget.maxTotalBytes + '-byte aggregate cap (' + scanBudget.skippedCount + ' skill file(s) skipped); validation is incomplete.',
+      fix: 'Point validate-compose.mjs at a narrower skill directory or run inside a gskills install.',
+    };
+    portRes.findings.push(truncFinding);
+    portRes.errors.push(truncFinding);
+    portRes.ok = false;
+  }
   return {
     ok: portRes.ok,
     code: portRes.ok ? 'OK' : 'SA_COMPOSE_FAILED',
@@ -718,7 +866,16 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_FILE) {
+function isMainScript() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SCRIPT_FILE);
+  } catch {
+    return path.resolve(process.argv[1]) === SCRIPT_FILE;
+  }
+}
+
+if (isMainScript()) {
   const res = await runCli(process.argv.slice(2));
   if (res.stdout) process.stdout.write(res.stdout);
   if (res.stderr) process.stderr.write(res.stderr);

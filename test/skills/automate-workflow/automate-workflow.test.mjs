@@ -2211,6 +2211,33 @@ describe('automate-workflow CLI & validator', () => {
         expect(badRes.ok).toBe(false);
         expect(badRes.errors.some((e) => e.code === 'AW_INVALID_COMPOSES')).toBe(true);
       }
+
+      // Pass-2 regression: staged scaffold-skill catches broken transitive required chain (parent -> mid -> missing)
+      const brokenRoot = path.join(tmp, 'broken-chain');
+      fs.mkdirSync(path.join(brokenRoot, 'mid-dep'), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, 'mid-dep', 'SKILL.md'),
+        '---\nname: mid-dep\ndescription: Intermediate skill with missing required dep.\ncomposes:\n  - nonexistent-leaf\n---\n# mid-dep\n\n## Composed Skills\n\n- nonexistent-leaf\n',
+      );
+      const transSpec = {
+        ...spec,
+        name: 'transitive-broken-runner',
+        composes: [{ skill: 'mid-dep', mode: 'required' }],
+      };
+      const transSpecPath = path.join(tmp, 'trans-spec.json');
+      fs.writeFileSync(transSpecPath, JSON.stringify(transSpec, null, 2));
+      const transScaf = await scaffoldSkill(transSpecPath, { out: brokenRoot });
+      expect(transScaf.ok).toBe(false);
+      expect(transScaf.errors.some((e) => e.code === 'AW_MINE_LINT_FAILED' || e.rule === 'composes/dangling' || /nonexistent-leaf/i.test(e.message || ''))).toBe(true);
+
+      // Pass-2 regression: validateSkill detects composes: mode/sections/target drift against automation-spec.json
+      const driftDir = path.join(tmp, 'drift-out', 'composed-spec-runner');
+      fs.cpSync(scaf.skill_dir, driftDir, { recursive: true });
+      const driftedMd = fs.readFileSync(path.join(driftDir, 'SKILL.md'), 'utf8').replace('mode: required', 'mode: optional');
+      fs.writeFileSync(path.join(driftDir, 'SKILL.md'), driftedMd);
+      const driftRes = await validateSkill(driftDir, { noCanonical: true });
+      expect(driftRes.ok).toBe(false);
+      expect(driftRes.errors.some((e) => e.code === 'AW_SKILL_SPEC_DRIFT' && /composes/i.test(e.message))).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

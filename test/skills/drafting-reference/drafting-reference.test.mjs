@@ -450,4 +450,149 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     };
     expect(extractDimY(movedSvg) - extractDimY(svg)).toBeCloseTo(8, 2);
   });
+
+  test('Pass-2 review regressions: precision preservation, ISO/ANSI projection symbol orientation, escaped sheet counts, multi-page PDF without drops, Unicode PDF transliteration, side-view feature datum, feature bounds/boss/null safety, normalized closed chains, NOT TO SCALE preview, init --force guard, and symlink CLI entry', () => {
+    const root = testDir('spec-sheet-pass2-regressions');
+
+    // 1. Sub-0.01 tolerances and 3-decimal nominals are never rounded away
+    const precSpec = sampleSpec();
+    precSpec.fcf[0].tolerance = 0.004;
+    precSpec.features[0].diameter = 24.125;
+    precSpec.features[0].tol_plus = 0.005;
+    precSpec.features[0].tol_minus = 0.002;
+    const precOut = buildSpecSheet(precSpec, path.join(root, 'prec'));
+    expect(precOut.ok).toBe(true);
+    const precSvg = fs.readFileSync(precOut.artifacts.svg, 'utf8');
+    const precPdf = fs.readFileSync(precOut.artifacts.pdf, 'utf8');
+    expect(precSvg).toContain('>0.004<');
+    expect(precSvg).toContain('DIA 24.125');
+    expect(precSvg).toContain('+0.005/-0.002');
+    expect(precPdf).toContain('0.004');
+    expect(precPdf).toContain('DIA 24.125');
+
+    // 2. ISO/ANSI projection symbol geometry: THIRD-ANGLE circles left + small cone end facing left; FIRST-ANGLE cone left (big end left, small end right) + circles right
+    const thirdSym = /<g id="projection-symbol" data-projection="THIRD-ANGLE-ANSI">([\s\S]*?)<\/g>/.exec(precSvg)?.[1] ?? '';
+    const thirdCircX = Number(/<circle[^>]*cx="([0-9.]+)"/.exec(thirdSym)?.[1]);
+    const thirdPts = /<polygon[^>]*points="([^"]+)"/.exec(thirdSym)?.[1].trim().split(/\s+/).map((pt) => pt.split(',').map(Number));
+    expect(thirdCircX).toBeLessThan(thirdPts[0][0]);
+    expect(Math.abs(thirdPts[3][1] - thirdPts[0][1])).toBeLessThan(Math.abs(thirdPts[2][1] - thirdPts[1][1]));
+
+    const firstSpec = sampleSpec();
+    firstSpec.sheet.projection = 'FIRST-ANGLE-ISO';
+    const firstSvg = renderSvg(firstSpec, computeLayout(firstSpec));
+    const firstSym = /<g id="projection-symbol" data-projection="FIRST-ANGLE-ISO">([\s\S]*?)<\/g>/.exec(firstSvg)?.[1] ?? '';
+    const firstCircX = Number(/<circle[^>]*cx="([0-9.]+)"/.exec(firstSym)?.[1]);
+    const firstPts = /<polygon[^>]*points="([^"]+)"/.exec(firstSym)?.[1].trim().split(/\s+/).map((pt) => pt.split(',').map(Number));
+    expect(firstPts[1][0]).toBeLessThan(firstCircX);
+    expect(Math.abs(firstPts[3][1] - firstPts[0][1])).toBeGreaterThan(Math.abs(firstPts[2][1] - firstPts[1][1]));
+
+    // 3. Escaped sheet_index/sheet_count under --force-draft + null-safe list entries without crash
+    const xssSpec = sampleSpec();
+    xssSpec.part.sheet_index = '<script>alert(1)</script>';
+    xssSpec.part.sheet_count = '1" onload="x';
+    xssSpec.features.push(null);
+    xssSpec.dimensions.push(null);
+    xssSpec.datums.push(null);
+    xssSpec.fcf.push(null);
+    const xssRes = buildSpecSheet(xssSpec, path.join(root, 'xss'), { forceDraft: true });
+    expect(xssRes.ok).toBe(true);
+    expect(xssRes.code).toBe('OK_DRAFT');
+    const xssSvg = fs.readFileSync(xssRes.artifacts.svg, 'utf8');
+    expect(xssSvg).not.toContain('<script>');
+    expect(xssSvg).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+
+    // 4 & 5 & 9. Multi-page PDF with zero silent drops + SVG general notes + Unicode ASCII transliteration + honest NOT TO SCALE schematic header
+    const denseSpec = sampleSpec();
+    denseSpec.notes = [
+      'NOTE-1: Break all sharp edges 0.25 ±0.05 mm.',
+      'NOTE-2: Main bore Ø24 ±0.02 at 90° Ra 0.8µm ⌖0.05.',
+      'NOTE-3: Anodize clear.',
+      'NOTE-4: Deburr slots.',
+      'NOTE-5: Inspect critical bores.',
+      'NOTE-6: SIXTH-NOTE-MUST-SURVIVE-PAGINATION.',
+      'NOTE-7: SEVENTH-NOTE-MUST-SURVIVE-PAGINATION.',
+      'NOTE-8: EIGHTH-NOTE.',
+      'NOTE-9: NINTH-NOTE.',
+      'NOTE-10: TENTH-NOTE.',
+      'NOTE-11: ELEVENTH-NOTE.',
+      'NOTE-12: TWELFTH-NOTE-ON-PAGE-2.',
+    ];
+    for (let k = 0; k < 14; k++) {
+      denseSpec.fcf.push({
+        control: 'flatness',
+        symbol: 'FLAT',
+        tolerance: 0.015,
+        diameter_zone: false,
+        datums: [],
+        applies_to: 'EXTRA-FCF-' + (k + 1),
+      });
+    }
+    const denseOut = buildSpecSheet(denseSpec, path.join(root, 'dense'));
+    expect(denseOut.ok).toBe(true);
+    const densePdf = fs.readFileSync(denseOut.artifacts.pdf, 'utf8');
+    const denseSvg = fs.readFileSync(denseOut.artifacts.svg, 'utf8');
+    expect(densePdf).toContain('/Count 2');
+    expect(densePdf).toContain('NOT TO SCALE');
+    expect(densePdf).toContain('SIXTH-NOTE-MUST-SURVIVE-PAGINATION');
+    expect(densePdf).toContain('SEVENTH-NOTE-MUST-SURVIVE-PAGINATION');
+    expect(densePdf).toContain('EXTRA-FCF-14');
+    expect(densePdf).toContain('TWELFTH-NOTE-ON-PAGE-2');
+    expect(densePdf).toContain('DIA 24 +/-0.02 at 90 deg Ra 0.8um POS0.05');
+    expect(denseSvg).toContain('id="general-notes"');
+    expect(denseSvg).toContain('SEVENTH-NOTE-MUST-SURVIVE-PAGINATION');
+
+    // 6. Side-view datum with feature_id binds to feature:F1 (never falls back to edge:left)
+    const sideDatumSpec = sampleSpec();
+    sideDatumSpec.datums[1] = { label: 'B', feature: 'Main bore axis', feature_id: 'F1', view: 'side' };
+    const sideOut = buildSpecSheet(sideDatumSpec, path.join(root, 'side-datum'));
+    expect(sideOut.ok).toBe(true);
+    const sideReport = JSON.parse(fs.readFileSync(sideOut.artifacts.lint, 'utf8'));
+    expect(sideReport.datums_rendered.find((d) => d.label === 'B')).toEqual({
+      label: 'B',
+      view: 'side',
+      placement: 'feature:F1',
+    });
+
+    // 7. Feature validation catches invalid kind and out-of-bounds geometry, and renders boss cleanly
+    const badFeat = sampleSpec();
+    badFeat.features.push({ id: 'F9', kind: 'chamfer', x: 10, y: 10, diameter: 4 });
+    badFeat.features.push({ id: 'F10', kind: 'bore', x: 500, y: 10, diameter: 6 });
+    const badFeatLint = lintSpec(badFeat);
+    expect(badFeatLint.errors.some((e) => e.code === 'SS_FEATURE_INVALID')).toBe(true);
+    expect(badFeatLint.errors.some((e) => e.code === 'SS_FEATURE_BOUNDS')).toBe(true);
+
+    const bossSpec = sampleSpec();
+    bossSpec.features.push({ id: 'F4', kind: 'boss', label: 'CENTER BOSS', x: 85, y: 30, diameter: 14 });
+    const bossOut = buildSpecSheet(bossSpec, path.join(root, 'boss'));
+    expect(bossOut.ok).toBe(true);
+    expect(fs.readFileSync(bossOut.artifacts.svg, 'utf8')).toContain('BOSS DIA 14');
+
+    // 8. Closed-chain detection normalizes view aliases ("right" vs "side") and axis casing ("Z" vs "z")
+    const aliasChain = sampleSpec();
+    aliasChain.dimensions = [
+      { id: 'D1', axis: 'Z', view: 'side', nominal: 40, span: 'overall', reference: false, label_offset_mm: 12 },
+      { id: 'D2', axis: 'z', view: 'right', nominal: 15, span: 'segment', reference: false, label_offset_mm: 12 },
+      { id: 'D3', axis: 'z', view: 'SIDE', nominal: 25, span: 'segment', reference: false, label_offset_mm: 12 },
+    ];
+    expect(lintSpec(aliasChain).errors.some((e) => e.code === 'SS_CHAIN_OVERCONSTRAINED')).toBe(true);
+
+    // 10. init refuses overwriting an existing spec unless --force is passed
+    const initTarget = path.join(root, 'my-spec.json');
+    expect(runCli(['init', initTarget, '--json']).status).toBe(0);
+    fs.writeFileSync(initTarget, '{"sentinel":true}\n');
+    const secondInit = runCli(['init', initTarget, '--json']);
+    expect(secondInit.status).toBe(1);
+    expect(JSON.parse(secondInit.stdout).code).toBe('SS_FILE_EXISTS');
+    expect(JSON.parse(fs.readFileSync(initTarget, 'utf8')).sentinel).toBe(true);
+    const forcedInit = runCli(['init', initTarget, '--force', '--json']);
+    expect(forcedInit.status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(initTarget, 'utf8')).schema_version).toBe(1);
+
+    // 12. Invoking spec-sheet.mjs through a symlinked skill path runs the CLI instead of exiting silently
+    const symCli = path.join(root, 'spec-sheet-link.mjs');
+    fs.symlinkSync(SPEC_SCRIPT, symCli);
+    const symRun = spawnSync(process.execPath, [symCli, '--help'], { encoding: 'utf8', cwd: REPO });
+    expect(symRun.status).toBe(0);
+    expect(symRun.stdout).toContain('Usage:');
+  });
 });

@@ -2070,22 +2070,64 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
               const cc = await import(pathToFileURL(ccPath).href);
               const skillName = path.basename(dir);
               const skillMdText = walk.bytes.get('SKILL.md')?.toString('utf8') ?? '';
-              const ext = cc.loadSkillsFromDirs([options.siblingSkillsDir]).filter((s) => s.slug !== skillName);
+              const extDirs = [options.siblingSkillsDir];
+              if (options.state?.skills_dir) extDirs.push(options.state.skills_dir);
+              if (options.installedSkillsDir) extDirs.push(options.installedSkillsDir);
+              const ext = cc.loadSkillsFromDirs(extDirs.filter(Boolean)).filter((s) => s.slug !== skillName);
               const compRes = cc.validateComposeGraph(
                 [{ slug: skillName, path: 'SKILL.md', text: skillMdText }],
                 { externalTargets: ext, targetSlugs: [skillName], aliasMode: 'warn' },
               );
+              const recomposed = compRes.findings.map((cf) => ({
+                check: 'compose-check',
+                rule: cf.code,
+                severity: cf.severity,
+                file: 'SKILL.md',
+                line: cf.line,
+                ...(cf.child ? { child: cf.child } : {}),
+                message: cf.message,
+              }));
+              // Mirror mine-lint's second pass over transitive required descendants so broken
+              // transitive required chains (parent -> child -> missing/deprecated) never pass.
+              const reqDescSlugs = (compRes.graphs[skillName]?.descendants ?? [])
+                .filter((d) => d.effectiveMode === 'required')
+                .map((d) => d.slug);
+              if (reqDescSlugs.length > 0) {
+                const transRes = cc.validateComposeGraph(
+                  [{ slug: skillName, path: 'SKILL.md', text: skillMdText }],
+                  { externalTargets: ext, targetSlugs: reqDescSlugs, aliasMode: 'warn', checkDuplication: false },
+                );
+                const TRANSITIVE_CODES = new Set([
+                  'composes/dangling',
+                  'composes/deprecated',
+                  'composes/section-missing',
+                  'composes/audience-closure',
+                  'composes/trust-boundary',
+                  'composes/schema',
+                  'composes/duplicate',
+                ]);
+                const seenTrans = new Set();
+                for (const tf of transRes.findings) {
+                  if (tf.severity !== 'error' || !TRANSITIVE_CODES.has(tf.code)) continue;
+                  if (tf.mode === 'optional') continue;
+                  const tKey = [tf.code, tf.skill, tf.child ?? '', tf.section ?? ''].join('\0');
+                  if (seenTrans.has(tKey)) continue;
+                  seenTrans.add(tKey);
+                  recomposed.push({
+                    check: 'compose-check',
+                    rule: tf.code,
+                    severity: tf.severity,
+                    file: 'SKILL.md',
+                    line: tf.line,
+                    via: tf.skill,
+                    ...(tf.child ? { child: tf.child } : {}),
+                    message: 'Transitive required dependency "' + tf.skill + '": ' + tf.message,
+                  });
+                }
+              }
               findings = [
                 ...findings.filter((f) => f.check !== 'compose-check'),
-                ...compRes.findings.map((cf) => ({
-                  check: 'compose-check',
-                  rule: cf.code,
-                  severity: cf.severity,
-                  file: 'SKILL.md',
-                  line: cf.line,
-                  ...(cf.child ? { child: cf.child } : {}),
-                  message: cf.message,
-                })),
+                ...recomposed,
               ];
               if (hadComposeError && !hadNonComposeError) replacedComposeErrors = true;
             }
@@ -2539,8 +2581,112 @@ export async function validateSkill(skillDir, options = {}) {
       const fm = libs?.loadCheck?.readFrontmatter ? libs.loadCheck.readFrontmatter(skillText) : parsePortableFrontmatter(skillText);
       const fmName = fm.data?.name;
       if (fmName !== activeSpec.name) err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Frontmatter name (' + String(fmName) + ') does not match spec.name (' + String(activeSpec.name) + ').', 'Update SKILL.md frontmatter name to match the spec.');
-      if (Array.isArray(activeSpec.composes) && activeSpec.composes.length > 0 && !Object.prototype.hasOwnProperty.call(fm.data ?? {}, 'composes')) {
+      const normalizeComposesList = (items) => (Array.isArray(items) ? items : [])
+        .map((c) => {
+          if (typeof c === 'string') return { skill: c.trim(), mode: 'required', sections: [] };
+          if (c && typeof c === 'object' && typeof c.skill === 'string') {
+            return {
+              skill: c.skill.trim(),
+              mode: typeof c.mode === 'string' && c.mode.trim() ? c.mode.trim() : 'required',
+              sections: Array.isArray(c.sections) ? c.sections.map((s) => String(s).trim()).filter(Boolean) : [],
+            };
+          }
+          return null;
+        })
+        .filter(Boolean);
+      let fmComposes = null;
+      if (libs?.baseLibDir) {
+        try {
+          const ccPath = path.join(libs.baseLibDir, 'compose-check.mjs');
+          const ccSt = fs.lstatSync(ccPath, { throwIfNoEntry: false });
+          if (ccSt && !ccSt.isSymbolicLink() && ccSt.isFile()) {
+            const cc = await import(pathToFileURL(ccPath).href);
+            const meta = cc.parseSkillComposeMeta(skillText, { filePath: 'SKILL.md', slug: activeSpec.name });
+            fmComposes = meta.hasComposes ? normalizeComposesList(meta.composes) : [];
+          }
+        } catch {}
+      }
+      if (fmComposes === null) {
+        // Portable indentation-aware fallback parser for SKILL.md composes:
+        const parseComposesPortable = (text) => {
+          const lines = text.replace(/^\ufeff/, '').replace(/\r\n/g, '\n').split('\n');
+          if (lines[0] !== '---') return [];
+          const end = lines.indexOf('---', 1);
+          if (end < 0) return [];
+          const out = [];
+          let inComp = false;
+          let cur = null;
+          let inSec = false;
+          let secIndent = -1;
+          const cleanScalar = (s) => String(s ?? '').replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '');
+          for (let li = 1; li < end; li++) {
+            const l = lines[li];
+            const tk = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(l);
+            if (tk) {
+              if (cur) { out.push(cur); cur = null; }
+              inSec = false; secIndent = -1;
+              if (tk[1] === 'composes') {
+                const v = cleanScalar(tk[2]);
+                if (v.startsWith('[') && v.endsWith(']')) {
+                  const inner = v.slice(1, -1).trim();
+                  if (inner) for (const part of inner.split(',')) { const p = cleanScalar(part); if (p) out.push({ skill: p, mode: 'required', sections: [] }); }
+                  inComp = false;
+                } else {
+                  inComp = v === '';
+                }
+              } else { inComp = false; }
+              continue;
+            }
+            if (!inComp || !l.trim() || /^\s*#/.test(l)) continue;
+            const sk = /^(\s*)-\s+skill:\s*(.+)$/.exec(l);
+            if (sk) {
+              if (cur) out.push(cur);
+              inSec = false; secIndent = -1;
+              cur = { skill: cleanScalar(sk[2]), mode: 'required', sections: [] };
+              continue;
+            }
+            const bi = /^(\s*)-\s+([^:\s][^\n]*)$/.exec(l);
+            if (bi) {
+              const ind = bi[1].length;
+              const val = cleanScalar(bi[2]);
+              if (inSec && cur && ind >= secIndent) cur.sections.push(val);
+              else {
+                if (cur) { out.push(cur); cur = null; }
+                inSec = false; secIndent = -1;
+                out.push({ skill: val, mode: 'required', sections: [] });
+              }
+              continue;
+            }
+            if (cur) {
+              const sub = /^(\s+)(mode|sections):\s*(.*)$/.exec(l);
+              if (sub) {
+                if (sub[2] === 'mode') { cur.mode = cleanScalar(sub[3]) || 'required'; inSec = false; secIndent = -1; }
+                else if (sub[2] === 'sections') {
+                  const sv = cleanScalar(sub[3]);
+                  if (sv.startsWith('[') && sv.endsWith(']')) {
+                    const inner = sv.slice(1, -1).trim();
+                    if (inner) for (const part of inner.split(',')) { const p = cleanScalar(part); if (p) cur.sections.push(p); }
+                    inSec = false; secIndent = -1;
+                  } else { inSec = true; secIndent = sub[1].length; }
+                }
+              }
+            }
+          }
+          if (cur) out.push(cur);
+          return normalizeComposesList(out);
+        };
+        fmComposes = parseComposesPortable(skillText);
+      }
+      const specComposes = normalizeComposesList(activeSpec.composes);
+      if (specComposes.length > 0 && !Object.prototype.hasOwnProperty.call(fm.data ?? {}, 'composes')) {
         err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Spec declares composes entries, but SKILL.md frontmatter omits composes:.', 'Re-scaffold SKILL.md or add the matching composes: block to frontmatter.');
+      } else if (JSON.stringify(fmComposes) !== JSON.stringify(specComposes)) {
+        err(
+          'AW_SKILL_SPEC_DRIFT',
+          'SKILL.md',
+          'SKILL.md frontmatter composes: (' + JSON.stringify(fmComposes) + ') does not match automation-spec.json composes (' + JSON.stringify(specComposes) + ').',
+          'Synchronize SKILL.md composes: targets, modes, and sections with automation-spec.json.',
+        );
       }
       const fmAudience = fm.data?.audience;
       if (activeSpec.data_sensitivity === 'private_owner' && fmAudience !== 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "private_owner" so SKILL.md frontmatter must set audience: owner.', 'Add "audience: owner" to SKILL.md frontmatter.');

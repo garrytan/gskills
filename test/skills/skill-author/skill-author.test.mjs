@@ -234,4 +234,54 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
       }
     }
   });
+
+  test('Pass-2 review regressions: canonical transitive required-edge check, portable zero-indent/sections boundary, portable multi-hop cycle, portable byte cap, and symlinked CLI invocation', async () => {
+    const tmp = testDir('skill-author-pass2-regressions');
+
+    // 1. Canonical single-skill check catches broken transitive required chain (parent -> mid -> missing)
+    const transRoot = path.join(tmp, 'trans');
+    fs.mkdirSync(path.join(transRoot, 'parent-s'), { recursive: true });
+    fs.mkdirSync(path.join(transRoot, 'mid-s'), { recursive: true });
+    fs.writeFileSync(path.join(transRoot, 'parent-s', 'SKILL.md'), '---\nname: parent-s\ndescription: Parent skill.\ncomposes:\n  - mid-s\n---\n# Parent\n\n## Composed Skills\n\n- mid-s\n');
+    fs.writeFileSync(path.join(transRoot, 'mid-s', 'SKILL.md'), '---\nname: mid-s\ndescription: Mid skill.\ncomposes:\n  - vanished-leaf\n---\n# Mid\n\n## Composed Skills\n\n- vanished-leaf\n');
+    const transRes = await validateComposePath(path.join(transRoot, 'parent-s'), { skillsRoot: transRoot });
+    expect(transRes.ok).toBe(false);
+    expect(transRes.errors.some((e) => e.code === 'composes/dangling' && e.via === 'mid-s')).toBe(true);
+
+    // 2. Portable YAML parser handles zero-indented items and does not swallow sibling - item into sections:
+    const portRoot = path.join(tmp, 'portable');
+    fs.mkdirSync(path.join(portRoot, 'base-a'), { recursive: true });
+    fs.mkdirSync(path.join(portRoot, 'base-b'), { recursive: true });
+    fs.mkdirSync(path.join(portRoot, 'zero-parent'), { recursive: true });
+    fs.writeFileSync(path.join(portRoot, 'base-a', 'SKILL.md'), '---\nname: base-a\ndescription: Base A.\n---\n# Base A\n\n## §1 Rules\n\nRule A.\n');
+    fs.writeFileSync(path.join(portRoot, 'base-b', 'SKILL.md'), '---\nname: base-b\ndescription: Base B.\n---\n# Base B\n\nRule B.\n');
+    fs.writeFileSync(
+      path.join(portRoot, 'zero-parent', 'SKILL.md'),
+      '---\nname: zero-parent\ndescription: Parent with zero-indent list and sibling after sections.\ncomposes:\n- skill: base-a\n  sections:\n  - §1\n- base-b\n---\n# Zero Parent\n',
+    );
+    const portOk = await validateComposePath(path.join(portRoot, 'zero-parent'), { skillsRoot: portRoot, noCanonical: true });
+    expect(portOk.ok, JSON.stringify(portOk.errors)).toBe(true);
+
+    // 3. Portable fallback detects multi-hop cycles (loop-a -> loop-b -> loop-a)
+    const cycRoot = path.join(tmp, 'cycle-port');
+    fs.mkdirSync(path.join(cycRoot, 'loop-a'), { recursive: true });
+    fs.mkdirSync(path.join(cycRoot, 'loop-b'), { recursive: true });
+    fs.writeFileSync(path.join(cycRoot, 'loop-a', 'SKILL.md'), '---\nname: loop-a\ndescription: Loop A.\ncomposes:\n  - loop-b\n---\n# A\n');
+    fs.writeFileSync(path.join(cycRoot, 'loop-b', 'SKILL.md'), '---\nname: loop-b\ndescription: Loop B.\ncomposes:\n  - loop-a\n---\n# B\n');
+    const cycPort = await validateComposePath(path.join(cycRoot, 'loop-a'), { skillsRoot: cycRoot, noCanonical: true });
+    expect(cycPort.ok).toBe(false);
+    expect(cycPort.errors.some((e) => e.code === 'composes/cycle')).toBe(true);
+
+    // 4. Portable scan enforces aggregate byte cap and reports SA_SCAN_TRUNCATED explicitly
+    const capRes = await validateComposePath(portRoot, { noCanonical: true, maxTotalBytes: 220 });
+    expect(capRes.ok).toBe(false);
+    expect(capRes.errors.some((e) => e.code === 'SA_SCAN_TRUNCATED')).toBe(true);
+
+    // 5. Symlinked CLI invocation executes cleanly instead of silently exiting 0
+    const symCli = path.join(tmp, 'validate-compose-link.mjs');
+    fs.symlinkSync(SCRIPT, symCli);
+    const symRun = spawnSync(process.execPath, [symCli, '--help'], { encoding: 'utf8', cwd: REPO });
+    expect(symRun.status).toBe(0);
+    expect(symRun.stdout).toContain('Usage:');
+  });
 });

@@ -1034,5 +1034,43 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
     expect(optBudOut.status).toBe('optional_omitted');
     expect(optBudOut.within_budget).toBe(true);
     expect(optBudOut.diagnostics.some((d) => d.code === 'compose_optional_dropped')).toBe(true);
+
+    // Pass-2 regression: real install upgrade wires kept on-disk edits into resolveSetClosure (main.mjs:1480)
+    // so a locally edited parent that adds a new required composes: child pulls that child in on upgrade.
+    const keptUpRoot = testDir('cli-kept-upgrade-closure');
+    const keptUpEnv = makeHarnessEnv(keptUpRoot, 'codex');
+    const { src: keptUpSrc } = makeComposableCheckout(keptUpRoot);
+    // Initial install of base-pack only (does not include opt-extra)
+    expect(install(keptUpSrc, ['--harness', 'codex', '--set', 'base-pack', '--yes'], keptUpEnv).status).toBe(0);
+    const keptUpPaths = gskillsPaths(keptUpEnv);
+    expect(fs.existsSync(path.join(keptUpPaths.skills, 'comp-bonus', 'SKILL.md'))).toBe(false);
+    // User locally edits comp-base on disk to require comp-bonus (a skill present in catalog but unselected)
+    const editedLeaf = path.join(keptUpPaths.skills, 'comp-base', 'SKILL.md');
+    fs.writeFileSync(
+      editedLeaf,
+      '---\nname: comp-base\ndescription: Locally edited base drafting rules.\ncomposes:\n  - comp-bonus\n---\n# comp-base\n\n## Composed Skills\n\n- comp-bonus\n',
+    );
+    // Re-running install with --keep-mine detects the kept on-disk edit and pulls required child comp-bonus!
+    const keptUp = install(keptUpSrc, ['--harness', 'codex', '--set', 'base-pack', '--keep-mine', '--yes'], keptUpEnv);
+    expect(keptUp.status, keptUp.out).toBe(0);
+    expect(fs.existsSync(path.join(keptUpPaths.skills, 'comp-bonus', 'SKILL.md'))).toBe(true);
+
+    // Pass-2 regression: checkInstalledComposeClosure enforces OpenClaw harness defaults consistently even without skills.resolver in config.json
+    const ocDefRoot = testDir('oc-default-limits-no-section');
+    const ocDefEnv = makeHarnessEnv(ocDefRoot, 'codex');
+    const ocDefPaths = gskillsPaths(ocDefEnv);
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-a'), { recursive: true });
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-b'), { recursive: true });
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-c'), { recursive: true });
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-a', 'SKILL.md'), '---\nname: oc-a\ndescription: Depth 2 parent.\ncomposes:\n  - oc-b\n---\n# A\n');
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-b', 'SKILL.md'), '---\nname: oc-b\ndescription: Depth 1 mid.\ncomposes:\n  - oc-c\n---\n# B\n');
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-c', 'SKILL.md'), '---\nname: oc-c\ndescription: Leaf.\n---\n# C\n');
+    const ocDefRes = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(ocDefRes.ok).toBe(false);
+    expect(ocDefRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth')).toBe(true);
   });
 });
