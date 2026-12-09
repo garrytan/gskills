@@ -132,6 +132,7 @@ export interface BookSurfacingMatch {
   readonly targetSkill: CatalogSkillInfo;
   readonly matchedConcepts: readonly string[];
   readonly score: number;
+  readonly strongMatch: boolean;
   readonly line: BlockLine;
 }
 
@@ -510,11 +511,14 @@ export function matchBookIndex(
       }
     }
 
+    let strongMatch = false;
+
     // 2. Title match
     const titleNorm = normalizePhrase(book.title);
     const titleWords = distinctiveTokens(book.title);
     if (titleNorm && titleWords.length >= 2 && promptNorm.includes(` ${titleNorm} `)) {
       score += 8;
+      strongMatch = true;
     } else {
       const titleHits = titleWords.filter(t => promptTokenSet.has(t));
       if (titleHits.length >= 2) {
@@ -528,6 +532,7 @@ export function matchBookIndex(
       const slugWords = distinctiveTokens(book.skill_slug);
       if (slugNorm && slugWords.length >= 2 && promptNorm.includes(` ${slugNorm} `)) {
         score += 8;
+        strongMatch = true;
       } else {
         const slugHits = slugWords.filter(t => promptTokenSet.has(t));
         if (slugHits.length >= 2) score += 4;
@@ -578,6 +583,7 @@ export function matchBookIndex(
       targetSkill,
       matchedConcepts: matchedConcepts.slice(0, 5),
       score,
+      strongMatch,
       line,
     };
 
@@ -744,9 +750,6 @@ export function applyBookIndexSurfacing(
   const sessionState = pending && !pending.delta.reset ? loadSession(params.stateRoot, pending.key) : freshState();
   const turnNo = sessionState.turn + 1;
   const spentFrac = sessionTokenBudget === 0 ? 1 : sessionState.spent / sessionTokenBudget;
-  if (out.block_reason === 'paced' || (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0)) {
-    return { output: out, pending };
-  }
   const remaining = Math.max(0, sessionTokenBudget - sessionState.spent);
   const effectiveCap = Math.min(BLOCK_TOKEN_CAP, remaining);
   if (sessionTokenBudget === 0 || effectiveCap <= 0) return { output: out, pending };
@@ -774,6 +777,12 @@ export function applyBookIndexSurfacing(
       availableSkills: opened.found,
     });
     if (!match) return { output: out, pending };
+
+    // Mirror resolveSkills 50% pacing: suppress non-strong (concept/token-only) matches
+    // past half the session budget while still allowing strong full-title / distilled-slug matches.
+    if (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0 && !match.strongMatch) {
+      return { output: out, pending };
+    }
 
     // Avoid duplicate rows if the resolver already suggested or deduped this skill
     const targetBare = stripSkillPrefix(match.line.id);

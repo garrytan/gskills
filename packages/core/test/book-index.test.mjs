@@ -504,10 +504,10 @@ test('book surfacing respects remaining session token budget across standalone a
   assert.ok(spliceBlock.includes('- id: "pcb-layout-helper"'), 'existing skill match should stay delivered');
   assert.ok(!spliceBlock.includes('- id: "book-to-skills"'), 'splicing book row must not overflow session_token_budget');
 
-  // Case C (pacing): budget 200, Turn 1 spends ~100 tokens (>= 50% spentFrac) with ~100 remaining that WOULD fit a row;
-  // Turn 2 body-only book match must be paced like resolveSkills
+  // Case C (pacing): budget 360; two initial turns spend ~200+ tokens (> 55% spentFrac) leaving ~150+ tokens (fits a row);
+  // Turn 3 non-strong concept match is paced, while Turn 4 strong full-title phrase match still surfaces
   writeFileSync(host.paths.configFile, JSON.stringify({
-    skills: { resolver: { enabled: true, harnesses: ['codex'], session_token_budget: 180 } },
+    skills: { resolver: { enabled: true, harnesses: ['codex'], session_token_budget: 360 } },
   }));
   const paceSess = 'sess-pace-gate';
   let p1 = '';
@@ -519,6 +519,15 @@ test('book surfacing respects remaining session token budget across standalone a
     exit: () => {},
   });
   assert.ok(decodeLaneOutput('codex', p1).includes('- id: "thermal-book-skill"'));
+  let p1b = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess, prompt: 'Check pcb routing rules for board fabrication.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { p1b = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', p1b).includes('- id: "pcb-layout-helper"'));
   let p2 = '';
   await runSkillResolverLane('user-prompt', 'codex', {
     runtime: host,
@@ -527,7 +536,17 @@ test('book surfacing respects remaining session token budget across standalone a
     write: async (line) => { p2 = line; },
     exit: () => {},
   });
-  assert.equal(decodeLaneOutput('codex', p2), '', 'book surfacing must respect 50% session pacing gate on standalone no_match turns');
+  assert.equal(decodeLaneOutput('codex', p2), '', 'book surfacing must pace non-strong concept matches past 50% session spend');
+
+  let p3 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess, prompt: 'Check the Cryogenic Valve Spec for relief margins.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { p3 = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', p3).includes('- id: "book-to-skills"'), 'strong book title match should bypass 50% pacing when remaining budget fits');
 });
 
 test('book-only matches enforce cross-turn session deduplication and single 10-turn resuggestion', async (t) => {
