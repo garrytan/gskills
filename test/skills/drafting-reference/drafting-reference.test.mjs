@@ -470,12 +470,14 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     expect(precPdf).toContain('0.004');
     expect(precPdf).toContain('DIA 24.125');
 
-    // 2. ISO/ANSI projection symbol geometry: THIRD-ANGLE circles left + small cone end facing left; FIRST-ANGLE cone left (big end left, small end right) + circles right
+    // 2. ISO 128 / ASME Y14.3 projection symbol matching open-drafting-standard §2:
+    // THIRD-ANGLE: truncated cone on LEFT (big end left, small end right facing circles), concentric circles on RIGHT.
+    // FIRST-ANGLE: concentric circles on LEFT, truncated cone on RIGHT (big end left facing circles, small end right).
     const thirdSym = /<g id="projection-symbol" data-projection="THIRD-ANGLE-ANSI">([\s\S]*?)<\/g>/.exec(precSvg)?.[1] ?? '';
     const thirdCircX = Number(/<circle[^>]*cx="([0-9.]+)"/.exec(thirdSym)?.[1]);
     const thirdPts = /<polygon[^>]*points="([^"]+)"/.exec(thirdSym)?.[1].trim().split(/\s+/).map((pt) => pt.split(',').map(Number));
-    expect(thirdCircX).toBeLessThan(thirdPts[0][0]);
-    expect(Math.abs(thirdPts[3][1] - thirdPts[0][1])).toBeLessThan(Math.abs(thirdPts[2][1] - thirdPts[1][1]));
+    expect(thirdPts[1][0]).toBeLessThan(thirdCircX);
+    expect(Math.abs(thirdPts[3][1] - thirdPts[0][1])).toBeGreaterThan(Math.abs(thirdPts[2][1] - thirdPts[1][1]));
 
     const firstSpec = sampleSpec();
     firstSpec.sheet.projection = 'FIRST-ANGLE-ISO';
@@ -483,7 +485,7 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     const firstSym = /<g id="projection-symbol" data-projection="FIRST-ANGLE-ISO">([\s\S]*?)<\/g>/.exec(firstSvg)?.[1] ?? '';
     const firstCircX = Number(/<circle[^>]*cx="([0-9.]+)"/.exec(firstSym)?.[1]);
     const firstPts = /<polygon[^>]*points="([^"]+)"/.exec(firstSym)?.[1].trim().split(/\s+/).map((pt) => pt.split(',').map(Number));
-    expect(firstPts[1][0]).toBeLessThan(firstCircX);
+    expect(firstCircX).toBeLessThan(firstPts[0][0]);
     expect(Math.abs(firstPts[3][1] - firstPts[0][1])).toBeGreaterThan(Math.abs(firstPts[2][1] - firstPts[1][1]));
 
     // 3. Escaped sheet_index/sheet_count under --force-draft + null-safe list entries without crash
@@ -597,5 +599,64 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     const symRun = spawnSync(process.execPath, [symCli, '--help'], { encoding: 'utf8', cwd: REPO });
     expect(symRun.status).toBe(0);
     expect(symRun.stdout).toContain('Usage:');
+
+    // 13. Round-2 regressions: tolerance validation & SVG/PDF parity, non-array fcf.datums, PDF feature coords & vector geometry, U+2212 + SS_UNSUPPORTED_TEXT, sourcePath collision, and 0o600 mode preservation
+    const badTol = sampleSpec();
+    badTol.dimensions[0].tol_plus = -0.1;
+    badTol.dimensions[1].tol_plus = undefined;
+    badTol.features[1].tol_plus = -0.05;
+    const badTolLint = lintSpec(badTol);
+    expect(badTolLint.errors.filter((e) => e.code === 'SS_DIM_INVALID').length).toBeGreaterThanOrEqual(2);
+    expect(badTolLint.errors.some((e) => e.code === 'SS_FEATURE_INVALID')).toBe(true);
+
+    const badFcfDatums = sampleSpec();
+    badFcfDatums.fcf[0].datums = 'A';
+    expect(lintSpec(badFcfDatums).errors.some((e) => e.code === 'SS_FCF_INVALID' && e.field.endsWith('.datums'))).toBe(true);
+
+    // PDF feature schedule includes (x, y) coordinates and PDF schematic renders vector feature geometry (Bezier circles)
+    expect(precPdf).toContain('@ \\(42, 30\\) mm');
+    expect(precPdf).toContain(' c S');
+
+    // U+2212 minus passes lint and transliterates cleanly; unmapped non-ASCII fails with SS_UNSUPPORTED_TEXT
+    const minusSpec = sampleSpec();
+    minusSpec.notes.push('Thermal range −20°C to +85°C.');
+    const minusOut = buildSpecSheet(minusSpec, path.join(root, 'minus'));
+    expect(minusOut.ok, JSON.stringify(minusOut.lint?.errors)).toBe(true);
+    expect(fs.readFileSync(minusOut.artifacts.pdf, 'utf8')).toContain('-20 degC to +85 degC.');
+
+    const unsupportedSpec = sampleSpec();
+    unsupportedSpec.notes.push('Inspect housing 検査完了.');
+    const unsupLint = lintSpec(unsupportedSpec);
+    expect(unsupLint.ok).toBe(false);
+    expect(unsupLint.errors.some((e) => e.code === 'SS_UNSUPPORTED_TEXT')).toBe(true);
+
+    // sourcePath collision guard refuses overwriting input file with generated artifact
+    const collDir = path.join(root, 'collision');
+    fs.mkdirSync(collDir, { recursive: true });
+    const collSpecPath = path.join(collDir, 'pn-4020-a.lint.json');
+    fs.writeFileSync(collSpecPath, JSON.stringify(sampleSpec(), null, 2));
+    const collRun = runCli(['build', collSpecPath, '--out', collDir, '--json']);
+    expect(collRun.status).toBe(1);
+    expect(JSON.parse(collRun.stdout).code).toBe('SS_PATH_COLLISION');
+    expect(JSON.parse(fs.readFileSync(collSpecPath, 'utf8')).part.part_number).toBe('PN-4020-A');
+
+    // writeAtomicBundle preserves restrictive existing file mode (0o600) on rebuild
+    const modeDir = path.join(root, 'mode-keep');
+    const firstBuild = buildSpecSheet(sampleSpec(), modeDir);
+    expect(firstBuild.ok).toBe(true);
+    fs.chmodSync(firstBuild.artifacts.pdf, 0o600);
+    const secondBuild = buildSpecSheet(sampleSpec(), modeDir);
+    expect(secondBuild.ok).toBe(true);
+    expect(fs.statSync(secondBuild.artifacts.pdf).mode & 0o777).toBe(0o600);
+    expect(fs.existsSync(path.join(modeDir, '.pn-4020-a.build.lock'))).toBe(false);
+
+    // Exclusive per-slug publish lock prevents concurrent builders from publishing mixed revisions
+    const lockFile = path.join(modeDir, '.pn-4020-a.build.lock');
+    fs.writeFileSync(lockFile, '{"pid":999999}\n');
+    const lockedBuild = buildSpecSheet(sampleSpec(), modeDir);
+    expect(lockedBuild.ok).toBe(false);
+    expect(lockedBuild.code).toBe('SS_IO_ERROR');
+    expect(lockedBuild.error).toMatch(/lock/i);
+    fs.unlinkSync(lockFile);
   });
 });

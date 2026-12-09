@@ -132,22 +132,42 @@ function writeInternalErrorTrace(err) {
   return null;
 }
 
+function isVerifiedGskillsRoot(appRoot) {
+  // Only trust a canonical lib/compose-check.mjs inside a real gskills repo or
+  // installed application root (never an arbitrary sibling lib/ in a shared skills dir).
+  if (hasSymlinkComponent(appRoot)) return false;
+  const pkgPath = path.join(appRoot, 'package.json');
+  const pkgSt = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+  if (pkgSt?.isFile() && !pkgSt.isSymbolicLink()) {
+    const pkgRead = readRegularFileBounded(pkgPath, 128 * 1024);
+    if (pkgRead.ok) {
+      try {
+        const parsed = JSON.parse(pkgRead.text);
+        if (parsed?.name === 'gskills' || parsed?.name === '@garrytan/gskills') return true;
+      } catch {}
+    }
+  }
+  const setsPath = path.join(appRoot, 'sets.json');
+  const mainPath = path.join(appRoot, 'lib', 'install', 'main.mjs');
+  const setsSt = fs.lstatSync(setsPath, { throwIfNoEntry: false });
+  const mainSt = fs.lstatSync(mainPath, { throwIfNoEntry: false });
+  return Boolean(setsSt?.isFile() && !setsSt.isSymbolicLink() && mainSt?.isFile() && !mainSt.isSymbolicLink());
+}
+
 async function loadCanonicalEngine(forceUnavailable = false) {
   if (forceUnavailable) return null;
-  const candidates = [
-    path.resolve(SCRIPT_DIR, '..', '..', '..', 'lib', 'compose-check.mjs'),
-    path.resolve(SCRIPT_DIR, '..', '..', 'lib', 'compose-check.mjs'),
-  ];
-  for (const candidate of candidates) {
-    const st = fs.lstatSync(candidate, { throwIfNoEntry: false });
-    if (!st || st.isSymbolicLink() || !st.isFile()) continue;
-    try {
-      const mod = await import(pathToFileURL(candidate).href);
-      if (typeof mod.validateComposeGraph === 'function' && typeof mod.loadSkillsFromDirs === 'function') {
-        return mod;
-      }
-    } catch {}
-  }
+  const appRoot = path.resolve(SCRIPT_DIR, '..', '..', '..');
+  if (!isVerifiedGskillsRoot(appRoot)) return null;
+  const candidate = path.join(appRoot, 'lib', 'compose-check.mjs');
+  if (hasSymlinkComponent(candidate)) return null;
+  const st = fs.lstatSync(candidate, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile()) return null;
+  try {
+    const mod = await import(pathToFileURL(candidate).href);
+    if (typeof mod.validateComposeGraph === 'function' && typeof mod.loadSkillsFromDirs === 'function') {
+      return mod;
+    }
+  } catch {}
   return null;
 }
 
@@ -520,28 +540,39 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
   };
 }
 
-function collectSkillsFromDirPortable(rootDir, budget = { totalBytes: 0, maxTotalBytes: MAX_TOTAL_BYTES, truncated: false, skippedCount: 0 }) {
+function collectSkillsFromDirPortable(rootDir, budget = { totalBytes: 0, maxTotalBytes: MAX_TOTAL_BYTES, truncated: false, skippedCount: 0, skippedFiles: [] }) {
   const out = [];
   const cap = budget.maxTotalBytes ?? MAX_TOTAL_BYTES;
+  if (!Array.isArray(budget.skippedFiles)) budget.skippedFiles = [];
+  const recordSkip = (mdPath, reason, isCap = false) => {
+    if (isCap) budget.truncated = true;
+    budget.skippedCount = (budget.skippedCount ?? 0) + 1;
+    budget.skippedFiles.push({ path: mdPath, reason });
+  };
   const loadOne = (slug, mdPath) => {
+    const mst = fs.lstatSync(mdPath, { throwIfNoEntry: false });
+    if (!mst) return;
+    if (mst.isSymbolicLink() || !mst.isFile()) {
+      recordSkip(mdPath, mst.isSymbolicLink() ? 'symlinked SKILL.md refused' : 'non-regular SKILL.md refused', false);
+      return;
+    }
     const remaining = cap - budget.totalBytes;
     if (remaining <= 0) {
-      budget.truncated = true;
-      budget.skippedCount = (budget.skippedCount ?? 0) + 1;
+      recordSkip(mdPath, 'aggregate scan byte cap exceeded', true);
       return;
     }
     const r = readRegularFileBounded(mdPath, Math.min(MAX_FILE_BYTES, remaining));
     if (r.ok) {
       budget.totalBytes += Buffer.byteLength(r.text, 'utf8');
       out.push({ slug, path: mdPath, text: r.text });
-    } else if (remaining < MAX_FILE_BYTES && /exceeds|exceeded/i.test(r.error || '')) {
-      budget.truncated = true;
-      budget.skippedCount = (budget.skippedCount ?? 0) + 1;
+    } else {
+      const hitAggregateCap = remaining < MAX_FILE_BYTES && /exceeds|exceeded/i.test(r.error || '');
+      recordSkip(mdPath, r.error || 'unreadable SKILL.md', hitAggregateCap);
     }
   };
   const directMd = path.join(rootDir, 'SKILL.md');
   const directSt = fs.lstatSync(directMd, { throwIfNoEntry: false });
-  if (directSt?.isFile() && !directSt.isSymbolicLink()) {
+  if (directSt) {
     loadOne(path.basename(rootDir), directMd);
     return out;
   }
@@ -552,8 +583,6 @@ function collectSkillsFromDirPortable(rootDir, budget = { totalBytes: 0, maxTota
     const st = fs.lstatSync(sub, { throwIfNoEntry: false });
     if (!st?.isDirectory() || st.isSymbolicLink()) continue;
     const md = path.join(sub, 'SKILL.md');
-    const mst = fs.lstatSync(md, { throwIfNoEntry: false });
-    if (!mst?.isFile() || mst.isSymbolicLink()) continue;
     loadOne(ent.name, md);
   }
   return out;
@@ -630,20 +659,36 @@ export async function validateComposePath(targetPath, options = {}) {
   const aliasMode = options.strictAlias ? 'error' : 'warn';
 
   if (engine) {
-    const primaryRecords = engine.loadSkillsFromDirs([absTarget], { rootDir: options.skillsRoot ? path.resolve(options.skillsRoot) : path.dirname(absTarget) });
+    const primarySkipped = [];
+    const primaryRecords = engine.loadSkillsFromDirs([absTarget], {
+      rootDir: options.skillsRoot ? path.resolve(options.skillsRoot) : path.dirname(absTarget),
+      skipped: primarySkipped,
+      ...(options.maxTotalBytes !== undefined ? { maxBytes: options.maxTotalBytes } : {}),
+    });
     if (primaryRecords.length === 0) {
+      const errors = primarySkipped.length > 0
+        ? primarySkipped.map((sk) => ({
+            code: 'SA_SCAN_INCOMPLETE',
+            severity: 'error',
+            path: sk.path,
+            line: 1,
+            message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
+            fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB and within the 32 MiB scan cap.',
+          }))
+        : [{ code: 'SA_NO_SKILLS', severity: 'error', path: absTarget, message: 'No readable SKILL.md found under ' + absTarget, fix: 'Point at a skill folder containing SKILL.md or a directory of skill folders.' }];
       return {
         ok: false,
-        code: 'SA_NO_SKILLS',
+        code: primarySkipped.length > 0 ? 'SA_SCAN_INCOMPLETE' : 'SA_NO_SKILLS',
         canonical_engine: 'in-repo',
-        errors: [{ code: 'SA_NO_SKILLS', severity: 'error', path: absTarget, message: 'No readable SKILL.md found under ' + absTarget, fix: 'Point at a skill folder containing SKILL.md or a directory of skill folders.' }],
+        errors,
         warnings: [],
-        findings: [],
+        findings: errors,
       };
     }
     const primarySlugs = new Set(primaryRecords.map((r) => r.slug));
+    const externalSkipped = [];
     const externalTargets = rootDirs.length
-      ? engine.loadSkillsFromDirs(rootDirs, { rootDir: rootDirs[0] }).filter((r) => !primarySlugs.has(r.slug))
+      ? engine.loadSkillsFromDirs(rootDirs, { rootDir: rootDirs[0], skipped: externalSkipped }).filter((r) => !primarySlugs.has(r.slug))
       : [];
     const res = engine.validateComposeGraph(primaryRecords, {
       externalTargets,
@@ -654,6 +699,16 @@ export async function validateComposePath(targetPath, options = {}) {
     });
 
     const allFindings = [...res.findings];
+    for (const sk of primarySkipped) {
+      allFindings.push({
+        code: 'SA_SCAN_INCOMPLETE',
+        severity: 'error',
+        path: sk.path,
+        line: 1,
+        message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
+        fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB and within the 32 MiB scan cap.',
+      });
+    }
     // Mirror canonical mine-lint's second pass: attribute reachable required-edge errors
     // on transitive descendants outside primarySlugs (e.g. parent -> child -> missing).
     const reqDescSet = new Set();
@@ -739,16 +794,27 @@ export async function validateComposePath(targetPath, options = {}) {
   }
 
   // Honest portable fallback when run outside a gskills install.
-  const scanBudget = { totalBytes: 0, maxTotalBytes: options.maxTotalBytes ?? MAX_TOTAL_BYTES, truncated: false, skippedCount: 0 };
+  const scanBudget = { totalBytes: 0, maxTotalBytes: options.maxTotalBytes ?? MAX_TOTAL_BYTES, truncated: false, skippedCount: 0, skippedFiles: [] };
   const primaryRecords = collectSkillsFromDirPortable(absTarget, scanBudget);
+  const primarySkippedPortable = [...scanBudget.skippedFiles];
   if (primaryRecords.length === 0) {
+    const errors = primarySkippedPortable.length > 0
+      ? primarySkippedPortable.map((sk) => ({
+          code: scanBudget.truncated ? 'SA_SCAN_TRUNCATED' : 'SA_SCAN_INCOMPLETE',
+          severity: 'error',
+          path: sk.path,
+          line: 1,
+          message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
+          fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB and within the aggregate byte cap.',
+        }))
+      : [{ code: 'SA_NO_SKILLS', severity: 'error', path: absTarget, message: 'No readable SKILL.md found under ' + absTarget, fix: 'Point at a skill folder containing SKILL.md or a directory of skill folders.' }];
     return {
       ok: false,
-      code: 'SA_NO_SKILLS',
+      code: primarySkippedPortable.length > 0 ? (scanBudget.truncated ? 'SA_SCAN_TRUNCATED' : 'SA_SCAN_INCOMPLETE') : 'SA_NO_SKILLS',
       canonical_engine: 'unavailable',
-      errors: [{ code: 'SA_NO_SKILLS', severity: 'error', path: absTarget, message: 'No readable SKILL.md found under ' + absTarget, fix: 'Point at a skill folder containing SKILL.md or a directory of skill folders.' }],
+      errors,
       warnings: [],
-      findings: [],
+      findings: errors,
     };
   }
   const externalRecords = rootDirs.flatMap((d) => collectSkillsFromDirPortable(d, scanBudget));
@@ -766,6 +832,20 @@ export async function validateComposePath(targetPath, options = {}) {
     };
     portRes.findings.push(truncFinding);
     portRes.errors.push(truncFinding);
+    portRes.ok = false;
+  } else if (primarySkippedPortable.length > 0) {
+    for (const sk of primarySkippedPortable) {
+      const skFinding = {
+        code: 'SA_SCAN_INCOMPLETE',
+        severity: 'error',
+        path: sk.path,
+        line: 1,
+        message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
+        fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB.',
+      };
+      portRes.findings.push(skFinding);
+      portRes.errors.push(skFinding);
+    }
     portRes.ok = false;
   }
   return {

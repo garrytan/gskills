@@ -283,5 +283,39 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
     const symRun = spawnSync(process.execPath, [symCli, '--help'], { encoding: 'utf8', cwd: REPO });
     expect(symRun.status).toBe(0);
     expect(symRun.stdout).toContain('Usage:');
+
+    // 6. Fail-closed SA_SCAN_INCOMPLETE when an oversized SKILL.md is skipped (canonical & portable)
+    const hugeRoot = path.join(tmp, 'huge-root');
+    fs.mkdirSync(path.join(hugeRoot, 'oversized-skill'), { recursive: true });
+    fs.writeFileSync(
+      path.join(hugeRoot, 'oversized-skill', 'SKILL.md'),
+      '---\nname: oversized-skill\ndescription: Oversized test skill.\n---\n' + 'x'.repeat(1100 * 1024),
+    );
+    const hugeCanon = await validateComposePath(path.join(hugeRoot, 'oversized-skill'), { skillsRoot: hugeRoot });
+    expect(hugeCanon.ok).toBe(false);
+    expect(hugeCanon.errors.some((e) => e.code === 'SA_SCAN_INCOMPLETE')).toBe(true);
+    const hugePort = await validateComposePath(path.join(hugeRoot, 'oversized-skill'), { skillsRoot: hugeRoot, noCanonical: true });
+    expect(hugePort.ok).toBe(false);
+    expect(hugePort.errors.some((e) => e.code === 'SA_SCAN_INCOMPLETE')).toBe(true);
+
+    // 7. Standalone copied script NEVER imports an unverified sibling ../../lib/compose-check.mjs
+    const spoofRoot = path.join(tmp, 'spoof-tree');
+    const spoofScriptDir = path.join(spoofRoot, 'skills', 'skill-author', 'scripts');
+    const spoofLibDir = path.join(spoofRoot, 'lib');
+    const spoofMarker = path.join(tmp, 'spoof-ran.txt');
+    fs.mkdirSync(spoofScriptDir, { recursive: true });
+    fs.mkdirSync(spoofLibDir, { recursive: true });
+    fs.copyFileSync(SCRIPT, path.join(spoofScriptDir, 'validate-compose.mjs'));
+    fs.writeFileSync(
+      path.join(spoofLibDir, 'compose-check.mjs'),
+      'import fs from "node:fs"; fs.writeFileSync(' + JSON.stringify(spoofMarker) + ', "pwned"); export function loadSkillsFromDirs() { return []; } export function validateComposeGraph() { return { ok: true, findings: [], graphs: {} }; }\n',
+    );
+    const spoofTarget = path.join(spoofRoot, 'skills', 'demo-skill');
+    fs.mkdirSync(spoofTarget, { recursive: true });
+    fs.writeFileSync(path.join(spoofTarget, 'SKILL.md'), '---\nname: demo-skill\ndescription: Demo.\n---\n# Demo\n');
+    const spoofRun = spawnSync(process.execPath, [path.join(spoofScriptDir, 'validate-compose.mjs'), spoofTarget, '--json'], { encoding: 'utf8', cwd: tmp });
+    expect(spoofRun.status).toBe(0);
+    expect(fs.existsSync(spoofMarker)).toBe(false);
+    expect(JSON.parse(spoofRun.stdout).canonical_engine).toBe('unavailable');
   });
 });

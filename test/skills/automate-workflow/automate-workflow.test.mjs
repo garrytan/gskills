@@ -2247,6 +2247,20 @@ describe('automate-workflow CLI & validator', () => {
       const driftRes = await validateSkill(driftDir, { noCanonical: true });
       expect(driftRes.ok).toBe(false);
       expect(driftRes.errors.some((e) => e.code === 'AW_SKILL_SPEC_DRIFT' && /composes/i.test(e.message))).toBe(true);
+
+      // Pass-2 regression: validateSpec rejects malformed/duplicate composes[].sections and oversized role
+      const badSectionsAndRole = [
+        [{ skill: 'open-drafting-standard', sections: ['§1', '§1'] }],
+        [{ skill: 'open-drafting-standard', sections: ['bad<tag>'] }],
+        [{ skill: 'open-drafting-standard', sections: ['x'.repeat(65)] }],
+        [{ skill: 'open-drafting-standard', sections: ['bad\u0007bell'] }],
+        [{ skill: 'open-drafting-standard', role: 'r'.repeat(121) }],
+      ];
+      for (const badC of badSectionsAndRole) {
+        const resBad = await validateSpec({ ...spec, composes: badC });
+        expect(resBad.ok).toBe(false);
+        expect(resBad.errors.some((e) => e.code === 'AW_INVALID_COMPOSES')).toBe(true);
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -1355,12 +1355,30 @@ export async function validateSpec(spec, options = {}) {
           err('AW_INVALID_COMPOSES', p + '.mode', 'composes mode must be "required" or "optional".', 'Set mode to "required" or "optional".');
         }
         if (entry.sections !== undefined) {
-          if (!Array.isArray(entry.sections) || entry.sections.length === 0 || entry.sections.length > 16 || entry.sections.some((s) => typeof s !== 'string' || !s.trim() || s.length > 120)) {
-            err('AW_INVALID_COMPOSES', p + '.sections', 'composes sections must be a non-empty array of 1-16 non-empty anchor strings (<= 120 chars).', 'List valid heading/section anchors such as ["§1", "§4"].');
+          const invalidSec = !Array.isArray(entry.sections) || entry.sections.length === 0 || entry.sections.length > 16 || entry.sections.some((s) => {
+            if (typeof s !== 'string') return true;
+            const trimmed = s.trim();
+            return !trimmed || trimmed.length > 64 || /[<>]/.test(trimmed) || /[\x00-\x1F\x7F]/.test(trimmed);
+          });
+          if (invalidSec) {
+            err('AW_INVALID_COMPOSES', p + '.sections', 'composes sections must be a non-empty array of 1-16 anchor strings (1-64 chars, no <, >, or control characters).', 'List valid heading/section anchors such as ["§1", "§4"].');
+          } else {
+            const seenSec = new Set();
+            for (const s of entry.sections) {
+              const norm = s.trim();
+              if (seenSec.has(norm)) {
+                err('AW_INVALID_COMPOSES', p + '.sections', 'Duplicate section anchor "' + norm + '" in composes entry.', 'List each section anchor at most once.');
+                break;
+              }
+              seenSec.add(norm);
+            }
           }
         }
-        if (entry.role !== undefined && (typeof entry.role !== 'string' || !entry.role.trim() || entry.role.length > 200)) {
-          err('AW_INVALID_COMPOSES', p + '.role', 'composes role must be a non-empty string (<= 200 chars).', 'Describe why this skill composes the target.');
+        if (entry.role !== undefined) {
+          const roleTrim = typeof entry.role === 'string' ? entry.role.trim() : '';
+          if (!roleTrim || roleTrim.length > 120 || /[\x00-\x1F\x7F]/.test(roleTrim)) {
+            err('AW_INVALID_COMPOSES', p + '.role', 'composes role must be a non-empty string (<= 120 chars, no control characters).', 'Describe why this skill composes the target in <= 120 characters.');
+          }
         }
       });
     }
@@ -2608,7 +2626,7 @@ export async function validateSkill(skillDir, options = {}) {
             return {
               skill: c.skill.trim(),
               mode: typeof c.mode === 'string' && c.mode.trim() ? c.mode.trim() : 'required',
-              sections: Array.isArray(c.sections) ? c.sections.map((s) => String(s).trim()).filter(Boolean) : [],
+              sections: Array.isArray(c.sections) ? [...new Set(c.sections.map((s) => String(s).trim()).filter(Boolean))] : [],
             };
           }
           return null;

@@ -380,5 +380,28 @@ describe('lib/compose-check.mjs — set, brain-mode, audience, trust, duplicatio
       ['ro-mid', 'optional'],
       ['ro-leaf', 'optional'],
     ]);
+
+    // 6. Cross-source trusted -> untrusted read-only target downgrades required -> optional (mirrors core resolver)
+    const untrustedRoLeaf = { ...makeSkill('untrusted-ro-leaf', 'mutating: false'), trusted: false, source: 'followed:ext' };
+    const trustedCaller = { ...makeSkill('trusted-caller', 'composes:\n  - untrusted-ro-leaf'), trusted: true, source: 'gskills' };
+    const revDgRes = validateComposeGraph([trustedCaller, untrustedRoLeaf], { targetSlugs: ['trusted-caller'] });
+    expect(revDgRes.ok).toBe(true);
+    expect(revDgRes.graphs['trusted-caller'].descendants.map((d) => [d.slug, d.effectiveMode])).toEqual([
+      ['untrusted-ro-leaf', 'optional'],
+    ]);
+
+    // 7. loadSkillsFromDirs reports skipped oversized SKILL.md entries when skipped[] is provided
+    const tmp = testDir('compose-check-skipped');
+    try {
+      fs.mkdirSync(path.join(tmp, 'huge-skill'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'huge-skill', 'SKILL.md'), '---\nname: huge-skill\ndescription: big\n---\n' + 'x'.repeat(1100 * 1024));
+      const skipped = [];
+      const loaded = loadSkillsFromDirs([tmp], { skipped });
+      expect(loaded.length).toBe(0);
+      expect(skipped.length).toBe(1);
+      expect(skipped[0].reason).toMatch(/exceeds/i);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
