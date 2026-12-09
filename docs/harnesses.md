@@ -107,6 +107,15 @@ On Codex, gskills wires `UserPromptSubmit` into `~/.codex/hooks.json`. In a fres
 
 Interactive Codex users should run `/hooks` once after installing or upgrading gskills and approve the gskills hook entry before starting a session.
 
+### Codex binary detection and status reporting
+
+`install.mjs`, `gskills status`, and `gskills doctor` report Codex shell CLI and Codex app-bundled binaries separately (for example `codex` on `PATH` vs. `/Applications/Codex.app/Contents/Resources/codex`, or `GSKILLS_CODEX_APP_BIN`) so an older shell CLI cannot be confused with a newer app-bundled binary or vice versa. Status and doctor output also keep four facets distinct rather than collapsing them into one line:
+
+1. **Skills installed and indexed** (installed count, skipped count, and local/linked catalog count).
+2. **Hooks wired** (whether gskills' entries are present in `~/.codex/hooks.json`).
+3. **Hooks approved** (read-only verification of Codex's `trusted_hash` in `~/.codex/config.toml`; gskills never auto-approves hooks or rewrites unrelated MCP sections).
+4. **Guard enforcement** (`enforced`, `partially_enforced`, `reminder_only`, or `off`).
+
 ### Claude Code + Grok Build co-install deduplication
 
 Grok Build reads Claude Code's plugin registry and hooks by default (`compat.claude.* = true`). Adding `~/.gskills/skills` via `[skills] paths` on a machine that already runs Claude Code loads duplicate copies of every skill with collisions. Because gskills installs Grok Build using a native `gsk` plugin bundle instead, co-installing `--harness claude-code,grok` deduplicates cleanly: verified live at `d5365a3127c7` via `grok inspect --json` as **65 skills, 0 collisions**, with Grok transparently reporting the 3 inherited Claude Code hooks (`vendor: "claude"`, `compatibilityStatus: "enabled"`).
