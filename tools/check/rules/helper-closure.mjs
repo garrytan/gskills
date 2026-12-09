@@ -71,7 +71,7 @@ export function references(rel, text) {
   return refs;
 }
 
-export function closure(ctx, entries) {
+export function closure(ctx, entries, { followDocs = true } = {}) {
   const seen = new Set(), missing = [], edges = new Map();
   const queue = [...entries];
   while (queue.length) {
@@ -95,7 +95,13 @@ export function closure(ctx, entries) {
         found = exists(ctx.root, c, tryExt);
         if (found) break;
       }
-      if (found) { if (statSync(join(ctx.root, found)).isFile()) { targets.push(found); queue.push(found); } }
+      if (found) {
+        if (statSync(join(ctx.root, found)).isFile()) {
+          if (!followDocs && /\.md$/i.test(found)) continue;
+          targets.push(found);
+          queue.push(found);
+        }
+      }
       else missing.push({ from: rel, line: ref.line, path: p, escapes });
     }
     edges.set(rel, targets);

@@ -373,8 +373,31 @@ export function writeProofOutputs(outDir, receipt, {
     }
 
     // Only publish into outDir after every trace and output passed assertRedacted cleanly
-    fs.mkdirSync(outDir, { recursive: true });
     const outTracesDir = path.join(outDir, 'traces');
+    if (fs.existsSync(outTracesDir)) {
+      const markerPath = path.join(outDir, 'receipt.json');
+      let validMarker = false;
+      try {
+        const st = fs.lstatSync(markerPath);
+        if (!st.isSymbolicLink() && st.isFile()) {
+          const prev = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+          validMarker = Boolean(prev && typeof prev === 'object' && prev.schema_version === 1 && Array.isArray(prev.rows));
+        }
+      } catch {}
+      if (!validMarker) {
+        throw new HarnessProofError(
+          'HP_USAGE',
+          `Refusing to clear existing traces/ directory in ${outDir} because no valid harness-proof receipt.json marker was found there.`,
+          {
+            stage: 'render',
+            expected: 'An empty --out directory or an existing harness-proof output directory containing receipt.json',
+            observed: outDir,
+            fix: 'Pass a fresh --out directory or remove the unrelated traces/ directory manually.',
+          },
+        );
+      }
+    }
+    fs.mkdirSync(outDir, { recursive: true });
     fs.rmSync(outTracesDir, { recursive: true, force: true });
     if (stagedTraces.length > 0) {
       fs.mkdirSync(outTracesDir, { recursive: true });

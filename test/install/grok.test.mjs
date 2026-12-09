@@ -3,7 +3,7 @@ setDefaultTimeout(60_000);
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson } from '../../lib/install/util.mjs';
-import { parseGrokConfig } from '../../lib/install/grok.mjs';
+import { parseGrokConfig, pruneGrokPluginConfig } from '../../lib/install/grok.mjs';
 import { buildPluginBundle, installedPackageDigest } from '../../lib/install/plugin-bundle.mjs';
 import { pluginInputs, refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
 import {
@@ -951,5 +951,40 @@ describe('Grok Build plugin-host lifecycle', () => {
     const reg = readJson(paths.grokPluginRegistry);
     const allPlugins = Object.values(reg.repos ?? {}).flatMap((r) => Object.keys(r.plugins ?? {}));
     expect(allPlugins).not.toContain('gsk');
+    // P4: fresh HOME uninstall prunes dangling enabled = ["gsk"] from ~/.grok/config.toml (removing empty config)
+    expect(fs.existsSync(paths.grokConfig)).toBe(false);
+  });
+
+  test('pruneGrokPluginConfig removes only gsk while preserving other plugins, sections, and comments', () => {
+    const root = testDir('grok-prune-config');
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.grok, { recursive: true });
+    fs.writeFileSync(
+      paths.grokConfig,
+      [
+        '# User Grok settings',
+        '[skills]',
+        'paths = ["/custom/skills"]',
+        '',
+        '[plugins]',
+        '# Keep my other plugins',
+        'enabled = ["other-plugin", "gsk"]',
+        'disabled = ["gsk"]',
+        '',
+      ].join('\n'),
+    );
+    const res = pruneGrokPluginConfig(paths, 'gsk');
+    expect(res).toEqual({ changed: true, removed: false });
+    const after = fs.readFileSync(paths.grokConfig, 'utf8');
+    expect(after).toContain('# User Grok settings');
+    expect(after).toContain('paths = ["/custom/skills"]');
+    expect(after).toContain('# Keep my other plugins');
+    expect(after).toContain('enabled = ["other-plugin"]');
+    expect(after).not.toContain('"gsk"');
+    const parsed = parseGrokConfig(after);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.pluginsEnabled).toEqual(['other-plugin']);
+    expect(parsed.pluginsDisabled).toEqual([]);
   });
 });

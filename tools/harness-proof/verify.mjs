@@ -490,22 +490,50 @@ export function verifyAutomateWorkflow(workDir, repoRoot, { skillDir = null, spe
     return { ok: false, verdict: 'missing_spec', reason: 'Expected ./workflow.spec.json (or bundled automation-spec.json) not found' };
   }
 
-  const automateScript = path.join(repoRoot, 'skills', 'automate-workflow', 'scripts', 'automate.mjs');
-  const args = [automateScript, 'validate-skill', resolvedSkillDir, '--spec', resolvedSpec, '--json'];
-  const cleanEnv = {
-    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-    LANG: 'C.UTF-8',
-    LC_ALL: 'C.UTF-8',
-    HOME: workDir,
-    TMPDIR: os.tmpdir(),
+  const automateScript = path.resolve(repoRoot, 'skills', 'automate-workflow', 'scripts', 'automate.mjs');
+  const args = [automateScript, 'validate-skill', path.resolve(resolvedSkillDir), '--spec', path.resolve(resolvedSpec), '--json'];
+  const absWorkRoot = path.resolve(rootAnchor);
+  const absTmpRoot = path.resolve(os.tmpdir());
+  const resolveTrustedNode = () => {
+    if (!process.versions?.bun) return process.execPath;
+    const isInside = (cand, dir) => {
+      const rel = path.relative(dir, cand);
+      return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+    };
+    const pathDirs = (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(path.delimiter);
+    for (const dir of pathDirs) {
+      if (!dir || !path.isAbsolute(dir)) continue;
+      const absDir = path.resolve(dir);
+      if (isInside(absDir, absWorkRoot) || isInside(absDir, absTmpRoot)) continue;
+      const cand = path.join(absDir, 'node');
+      try {
+        fs.accessSync(cand, fs.constants.X_OK);
+        if (fs.statSync(cand).isFile()) return cand;
+      } catch {}
+    }
+    return process.execPath;
   };
-  const res = spawnSync(process.execPath, args, {
-    cwd: workDir,
-    env: cleanEnv,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 30_000,
-  });
+  const safeCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-verify-cwd-'));
+  let res;
+  try {
+    fs.chmodSync(safeCwd, 0o700);
+    const cleanEnv = {
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      LANG: 'C.UTF-8',
+      LC_ALL: 'C.UTF-8',
+      HOME: safeCwd,
+      TMPDIR: os.tmpdir(),
+    };
+    res = spawnSync(resolveTrustedNode(), args, {
+      cwd: safeCwd,
+      env: cleanEnv,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 30_000,
+    });
+  } finally {
+    try { fs.rmSync(safeCwd, { recursive: true, force: true }); } catch {}
+  }
   let parsed = null;
   try { parsed = JSON.parse(res.stdout || ''); } catch {}
   const ok = res.status === 0 && parsed?.ok === true && (!Array.isArray(parsed.errors) || parsed.errors.length === 0);

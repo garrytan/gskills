@@ -782,6 +782,35 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
   });
   assert.equal(strengthFiltered.output.suggestions.length, 0, 'min_match_strength=triggers must filter concept-only book match');
 
+  // Even a strong exact title match emits match_strength='body', so floors stricter than 'body' must suppress it
+  for (const strictFloor of ['description', 'triggers', 'name', 'named']) {
+    const strongBlocked = applyBookIndexSurfacing(emptyOut, null, {
+      stateRoot: home,
+      runtime: host,
+      prompt: 'Check the Acoustic Resonance Manual formulas.',
+      harness: 'codex',
+      catalogs: [userCatalogName('codex')],
+      minMatchStrength: strictFloor,
+      bookSurfacing: gate,
+    });
+    assert.equal(
+      strongBlocked.output.suggestions.length,
+      0,
+      'min_match_strength=' + strictFloor + ' must not emit match_strength=body even on exact title match',
+    );
+  }
+  const bodyAllowed = applyBookIndexSurfacing(emptyOut, null, {
+    stateRoot: home,
+    runtime: host,
+    prompt: 'Check the Acoustic Resonance Manual formulas.',
+    harness: 'codex',
+    catalogs: [userCatalogName('codex')],
+    minMatchStrength: 'body',
+    bookSurfacing: gate,
+  });
+  assert.equal(bodyAllowed.output.suggestions.length, 1);
+  assert.equal(bodyAllowed.output.suggestions[0].match_strength, 'body');
+
   // p2/red-team#2 & Capy: worker honors full MATCH_STRENGTHS including 'description' end-to-end via config.json
   writeFileSync(
     host.paths.configFile,
@@ -870,8 +899,8 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
   const budgetRoot = mkTmp(t, 'store-budget');
   const giantStoreDir = join(budgetRoot, 'books', 'state', '0000-giant-store');
   mkdirSync(giantStoreDir, { recursive: true });
-  const padConcept = 'x'.repeat(200);
-  const giantBooks = Array.from({ length: 1200 }, (_, i) => ({
+  const padConcept = 'x'.repeat(600);
+  const giantBooks = Array.from({ length: 1100 }, (_, i) => ({
     store_id: '0000-giant-store',
     shelf_slug: 'inbox/pad-' + i,
     title: 'Pad Book ' + i,
@@ -881,6 +910,9 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
     concepts: [padConcept, 'pad-' + i],
   }));
   const giantPayload = JSON.stringify({ schema_version: 1, store_id: '0000-giant-store', books: giantBooks });
+  const singleBytes = Buffer.byteLength(giantPayload, 'utf8');
+  assert.ok(singleBytes < 2 * 1024 * 1024, 'each decoy store must stay below the 2 MiB per-file cap');
+  assert.ok(singleBytes * 3 > 2 * 1024 * 1024, 'all 3 decoy stores combined must exceed the 2 MiB total cap');
   // Write 3 early-sorting stores totaling >2 MiB (each <2 MiB individually)
   for (const name of ['0000-giant-a', '0000-giant-b', '0000-giant-c']) {
     const d = join(budgetRoot, 'books', 'state', name);
@@ -897,6 +929,9 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
       books: [{ store_id: 'zzzz-target-store', shelf_slug: 'inbox/target', title: 'Target Optics', visibility: 'public', sensitivity: 'public', atoms_verified: 5, concepts: ['fresnel-diffraction'] }],
     }),
   );
+  // Without activeStoreId early filtering, the 3 decoys exhaust the 2 MiB cap before zzzz-target-store
+  const unfilteredIdx = readMergedBookIndex(budgetRoot);
+  assert.equal(unfilteredIdx.books.some((b) => b.shelf_slug === 'inbox/target'), false);
   const filteredIdx = readMergedBookIndex(budgetRoot, { activeStoreId: 'zzzz-target-store' });
   assert.equal(filteredIdx.books.length, 1);
   assert.equal(filteredIdx.books[0].shelf_slug, 'inbox/target');

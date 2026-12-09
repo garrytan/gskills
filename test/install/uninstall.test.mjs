@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { removeHooks } from '../../lib/install/codex.mjs';
-import { configSnapshot, git, gskills, install, jsonError, makeLinkedEnv as makeEnv, makeSource, readJson, run, snapshot, testDir } from './helpers.mjs';
+import { ALL_HARNESS_BINS, bun, configSnapshot, filteredPath, git, gskills, install, jsonError, makeEnv as makeStandaloneEnv, makeLinkedEnv as makeEnv, makeSource, readJson, REPO, run, shimBin, snapshot, testDir } from './helpers.mjs';
 
 setDefaultTimeout(600_000);
 
@@ -124,4 +124,75 @@ test('uninstall saves first, then leaves the history of your own skills and thei
   const recs = JSON.parse(git(repo, 'cat-file', 'blob', 'refs/gskills/records:records.json')).skills;
   expect(recs['fixture-plain-helper']).toMatchObject({ uninstalled: true });
   expect(recs['fixture-plain-helper'].copies).toBeUndefined();
+});
+
+test('fresh standalone uninstall removes empty skeleton settings/hooks files created by gskills but preserves pre-existing or user-edited files', () => {
+  const claudeStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+  const museStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'muse.mjs');
+  const makeShimEnv = (root) => {
+    const bin = shimBin(path.join(root, 'bin'), {
+      claude: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(claudeStandin) + ' "$@"',
+      codex: 'echo "codex-cli 0.174.0"',
+      muse: 'exec ' + JSON.stringify(bun()) + ' ' + JSON.stringify(museStandin) + ' "$@"',
+    });
+    const basePath = filteredPath(process.env.PATH || '', ALL_HARNESS_BINS);
+    return makeStandaloneEnv(root, { PATH: bin + ':' + basePath });
+  };
+  const rootFresh = testDir('un-fresh-skeleton');
+  const envFresh = makeShimEnv(rootFresh);
+  const srcFresh = makeSource(rootFresh, 'skills-v1');
+  const bm = {};
+  for (const ent of fs.readdirSync(path.join(srcFresh, 'skills'), { withFileTypes: true })) {
+    if (ent.isDirectory()) bm[ent.name] = { brain_mode: 'none' };
+  }
+  fs.writeFileSync(path.join(srcFresh, 'brain-modes.json'), JSON.stringify({ skills: bm }, null, 2) + '\n');
+  const claudeSettings = path.join(envFresh.HOME, '.claude', 'settings.json');
+  const codexHooks = path.join(envFresh.HOME, '.codex', 'hooks.json');
+  const museSettings = path.join(envFresh.XDG_CONFIG_HOME || path.join(envFresh.HOME, '.config'), 'muse', 'settings.json');
+  expect(fs.existsSync(claudeSettings)).toBe(false);
+  expect(fs.existsSync(codexHooks)).toBe(false);
+  expect(fs.existsSync(museSettings)).toBe(false);
+  const insFresh = install(srcFresh, ['--yes', '--harness', 'claude-code,codex,muse'], envFresh);
+  expect(insFresh.status, insFresh.out).toBe(0);
+  // Simulate Muse CLI creating an empty settings.json skeleton during install
+  fs.mkdirSync(path.dirname(museSettings), { recursive: true });
+  fs.writeFileSync(museSettings, '{}\n');
+  expect(fs.existsSync(claudeSettings)).toBe(true);
+  expect(fs.existsSync(codexHooks)).toBe(true);
+  const unFresh = gskills(['uninstall', '--yes'], envFresh);
+  expect(unFresh.status, unFresh.out).toBe(0);
+  expect(fs.existsSync(claudeSettings)).toBe(false);
+  expect(fs.existsSync(codexHooks)).toBe(false);
+  expect(fs.existsSync(museSettings)).toBe(false);
+
+  // Pre-existing empty settings.json is preserved; newly created hooks.json is removed
+  const rootKeep = testDir('un-keep-skeleton');
+  const envKeep = makeShimEnv(rootKeep);
+  const srcKeep = makeSource(rootKeep, 'skills-v1');
+  fs.writeFileSync(path.join(srcKeep, 'brain-modes.json'), JSON.stringify({ skills: bm }, null, 2) + '\n');
+  const preSettings = path.join(envKeep.HOME, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(preSettings), { recursive: true });
+  fs.writeFileSync(preSettings, '{}\n');
+  const insKeep = install(srcKeep, ['--yes', '--harness', 'claude-code,codex'], envKeep);
+  expect(insKeep.status, insKeep.out).toBe(0);
+  const unKeep = gskills(['uninstall', '--yes'], envKeep);
+  expect(unKeep.status, unKeep.out).toBe(0);
+  expect(fs.existsSync(preSettings)).toBe(true);
+  expect(fs.existsSync(path.join(envKeep.HOME, '.codex', 'hooks.json'))).toBe(false);
+
+  // Fresh install where user later adds a real setting preserves settings.json on uninstall
+  const rootUser = testDir('un-user-edit-skeleton');
+  const envUser = makeShimEnv(rootUser);
+  const srcUser = makeSource(rootUser, 'skills-v1');
+  fs.writeFileSync(path.join(srcUser, 'brain-modes.json'), JSON.stringify({ skills: bm }, null, 2) + '\n');
+  const userSettings = path.join(envUser.HOME, '.claude', 'settings.json');
+  const insUser = install(srcUser, ['--yes', '--harness', 'claude-code'], envUser);
+  expect(insUser.status, insUser.out).toBe(0);
+  const doc = readJson(userSettings);
+  doc.theme = 'dark';
+  fs.writeFileSync(userSettings, JSON.stringify(doc, null, 2) + '\n');
+  const unUser = gskills(['uninstall', '--yes'], envUser);
+  expect(unUser.status, unUser.out).toBe(0);
+  expect(fs.existsSync(userSettings)).toBe(true);
+  expect(readJson(userSettings).theme).toBe('dark');
 });

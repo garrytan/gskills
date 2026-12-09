@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
-import { reindexStandaloneCatalogs } from '../../lib/install/resolver.mjs';
+import { reindexStandaloneCatalogs, tryNonBlockingLock } from '../../lib/install/resolver.mjs';
 import { gskills, install, jsonError, makeEnv, readJson, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
 
 setDefaultTimeout(90_000);
@@ -97,17 +97,44 @@ describe('mine add --local-only, automatic standalone reindex, skills off/on, do
     expect(badAdd.status).not.toBe(0);
     expect(fs.existsSync(path.join(paths.skills, 'bad-lint-skill'))).toBe(false);
 
-    // Lock contention on reindexStandaloneCatalogs returns structured GSKILLS_LOCKED skip without throwing
+    // Lock contention on reindexStandaloneCatalogs returns structured GSKILLS_LOCKED skip without throwing,
+    // including for two-line takeLock handoff locks (pid + token) and fresh empty in-flight locks.
     const lockFile = path.join(paths.gskills, 'install.lock');
-    fs.writeFileSync(lockFile, String(process.pid) + '\n');
+    const handoffLockBody = String(process.pid) + '\nhandoff-token-abc123\n';
+    fs.writeFileSync(lockFile, handoffLockBody);
     try {
       const skippedReindex = await reindexStandaloneCatalogs(paths, env);
       expect(skippedReindex.length).toBeGreaterThanOrEqual(1);
       expect(skippedReindex[0]).toMatchObject({ ok: false, status: 'skipped', code: 'GSKILLS_LOCKED' });
       expect(skippedReindex[0].fix).toContain('skills index build');
+      expect(fs.existsSync(lockFile)).toBe(true);
+      expect(fs.readFileSync(lockFile, 'utf8')).toBe(handoffLockBody);
     } finally {
       fs.rmSync(lockFile, { force: true });
     }
+
+    // Fresh empty lock file (in-flight writer) is treated as live and never reaped
+    fs.writeFileSync(lockFile, '');
+    try {
+      expect(tryNonBlockingLock(paths)).toBeNull();
+      expect(fs.existsSync(lockFile)).toBe(true);
+    } finally {
+      fs.rmSync(lockFile, { force: true });
+    }
+
+    // Dead PID lock is reaped safely, and release never unlinks a lock replaced by another owner
+    fs.writeFileSync(lockFile, '999999999\nstale-token\n');
+    const release = tryNonBlockingLock(paths);
+    expect(typeof release).toBe('function');
+    const acquiredBody = fs.readFileSync(lockFile, 'utf8');
+    expect(acquiredBody.split('\n')[0]).toBe(String(process.pid));
+    fs.rmSync(lockFile, { force: true });
+    const replacementBody = String(process.pid) + '\nother-owner-token\n';
+    fs.writeFileSync(lockFile, replacementBody);
+    release();
+    expect(fs.existsSync(lockFile)).toBe(true);
+    expect(fs.readFileSync(lockFile, 'utf8')).toBe(replacementBody);
+    fs.rmSync(lockFile, { force: true });
 
     // Reindex failure after successful mine add --local-only preserves local save and exits with code 3 (WARNINGS)
     const blockedState = path.join(root, 'not-a-dir');

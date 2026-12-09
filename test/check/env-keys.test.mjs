@@ -102,3 +102,15 @@ test("a shell assignment that reads its own name from the environment counts as 
   }, "env-keys");
   expect(f.map((x) => x.message)).toEqual(["shell-skill reads DEMO_API_KEY but its SKILL.md env list does not name it"]);
 });
+
+test("markdown doc paths in helpers or skill scripts are not walked into unrelated code for env-keys", () => {
+  const f = run({
+    "skills/offline-tool/SKILL.md": skill("offline-tool"),
+    "skills/offline-tool/scripts/run.mjs": "import { errLink } from \"../../../lib/skill-cli.mjs\";\nconsole.log(errLink());\n",
+    "lib/skill-cli.mjs": "export const errLink = () => \"lib/install/ERRORS.md#demo\";\n",
+    "lib/install/ERRORS.md": "See docs/following.md for details.\n",
+    "docs/following.md": "Safety diff runs lib/gate/providers.mjs.\n",
+    "lib/gate/providers.mjs": "export const k = [process.env.OPENROUTER_API_KEY, process.env.GEMINI_API_KEY];\n",
+  }, "env-keys");
+  expect(f).toEqual([]);
+});

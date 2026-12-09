@@ -976,6 +976,29 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(migDoc.plans[0].write_plan.links.every((l) => l.params.link_source === 'atom-provenance')).toBe(true);
 
     // p2/specialist-batched#2 & #3: visibility=public + sensitivity=private routes to library-private (disk & migrate), never public library
+    const { booksRoot: sensRoot, env: sensEnv } = makeWorkspace('sens-private');
+    const sensPaths = storePaths(sensRoot, sensEnv);
+    fs.mkdirSync(sensPaths.stateDir, { recursive: true });
+    fs.mkdirSync(path.join(sensPaths.digestsDir, 'inbox'), { recursive: true });
+    fs.mkdirSync(path.join(sensPaths.atomsDir, 'inbox', 'sensitive-only'), { recursive: true });
+    const sensDigest = path.join(sensPaths.digestsDir, 'inbox', 'sensitive-only.md');
+    const sensAtom = path.join(sensPaths.atomsDir, 'inbox', 'sensitive-only', 'atom-1.json');
+    fs.writeFileSync(
+      sensDigest,
+      '---\ntitle: "Sensitive Public Title"\ntype: media\nsubtype: book-digest\nvisibility: "private"\nsensitivity: "private"\ndream_generated: true\nextract_atoms: false\n---\n\n# Sensitive Public Title\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      sensAtom,
+      JSON.stringify({
+        slug: 'books/inbox/sensitive-only/atom-1',
+        title: 'Private Atom',
+        lesson: 'Keep private atoms out of public library.',
+        visibility: 'private',
+        sensitivity: 'private',
+      }),
+      'utf8',
+    );
     const sensOnlyLedger = {
       schema_version: 1,
       books: {
@@ -984,14 +1007,13 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
           title: 'Sensitive Public Title',
           visibility: 'public',
           sensitivity: 'private',
-          atoms_verified: 5,
+          atoms_verified: 1,
           outcome: 'partial_verified',
+          digest_path: sensDigest,
+          atom_paths: [sensAtom],
         },
       },
     };
-    const { booksRoot: sensRoot, env: sensEnv } = makeWorkspace('sens-private');
-    const sensPaths = storePaths(sensRoot, sensEnv);
-    fs.mkdirSync(sensPaths.stateDir, { recursive: true });
     fs.writeFileSync(sensPaths.doneFile, JSON.stringify(sensOnlyLedger, null, 2));
     syncLibraryFiles(sensPaths, sensOnlyLedger, [], sensEnv);
     expect(fs.readFileSync(sensPaths.libraryFile, 'utf8')).not.toContain('Sensitive Public Title');
@@ -1163,5 +1185,108 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(mgRes.books_migrated).toBe(0);
     expect(mgRes.skipped_count).toBe(3);
     expect(mgRes.skipped.map((s) => s.reason).sort()).toEqual(['GSKILLS_BOOKS_INVALID_DIGEST', 'missing_atoms', 'missing_digest']);
+    // Skipped books must be excluded from library_payloads so unbacked digest links are never emitted
+    expect(mgRes.library_payloads.public.params.content).not.toContain('No Digest');
+    expect(mgRes.library_payloads.public.params.content).not.toContain('Missing Atom Book');
+    expect(mgRes.library_payloads.public.params.content).not.toContain('Bad Digest');
+    expect(mgRes.library_payloads.private).toBeUndefined();
+
+    // Migration --out refuses managed paths inside booksRoot / stateRoot and requires --force to overwrite existing files
+    expect(() =>
+      migrateStoreToGbrain({ root: mgRoot, outPath: path.join(mgRoot, 'migration.json'), env: mgEnv }),
+    ).toThrow(/managed books root/);
+    expect(() =>
+      migrateStoreToGbrain({ root: mgRoot, outPath: path.join(mgSp.stateDir, 'migration.json'), env: mgEnv }),
+    ).toThrow(/managed books root/);
+    const extOut = path.join(path.dirname(mgRoot), 'migration-out.json');
+    const firstWrite = migrateStoreToGbrain({ root: mgRoot, outPath: extOut, env: mgEnv });
+    expect(firstWrite.out_path).toBe(extOut);
+    expect(fs.existsSync(extOut)).toBe(true);
+    expect(() =>
+      migrateStoreToGbrain({ root: mgRoot, outPath: extOut, env: mgEnv }),
+    ).toThrow(/already exists/);
+    const forcedWrite = migrateStoreToGbrain({ root: mgRoot, outPath: extOut, force: true, env: mgEnv });
+    expect(forcedWrite.out_path).toBe(extOut);
+  });
+
+  test('markDone binds normalized_sha256 against Stage-1 manifest and refuses symlinked atomsDir/digestsDir outside bookRoot', () => {
+    const { booksRoot, env } = makeWorkspace('norm-and-containment');
+    const sp = storePaths(booksRoot, env);
+    const srcFile = path.join(booksRoot, 'inbox', 'bound-book.md');
+    fs.mkdirSync(path.dirname(srcFile), { recursive: true });
+    fs.writeFileSync(srcFile, '# Bound Book\n\nThermal conduction laws and Fourier heat transfer.\n', 'utf8');
+    const srcSha = createHash('sha256').update(fs.readFileSync(srcFile)).digest('hex');
+    const goodNormSha = 'b'.repeat(64);
+    const badNormSha = 'c'.repeat(64);
+    const manifestDir = path.join(sp.chunksDir, 'inbox', 'bound-book');
+    fs.mkdirSync(manifestDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(manifestDir, 'manifest.json'),
+      JSON.stringify({
+        schema_version: 1,
+        shelf_slug: 'inbox/bound-book',
+        original_source_sha256: srcSha,
+        normalized_sha256: goodNormSha,
+      }),
+    );
+
+    const claim = claimBook({ root: booksRoot, env });
+    expect(claim.claimed).toBe(true);
+    const baseReceipt = {
+      mode: 'book',
+      book_id: srcSha,
+      original_source_sha256: srcSha,
+      normalized_sha256: badNormSha,
+      shelf_slug: 'inbox/bound-book',
+      title: 'Bound Book',
+      visibility: 'public',
+      sensitivity: 'public',
+      atoms_verified: 1,
+      rejection_rate: 0,
+      atoms: [
+        {
+          slug: 'books/inbox/bound-book/fourier-law',
+          title: 'Fourier Law',
+          lesson: 'Heat flux is proportional to negative temperature gradient.',
+          visibility: 'public',
+          sensitivity: 'public',
+          normalized_sha256: goodNormSha,
+          concepts: ['heat-flux'],
+        },
+      ],
+    };
+
+    // 1. Receipt normalized_sha256 mismatch is rejected
+    expect(() =>
+      markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: baseReceipt, env }),
+    ).toThrow(/normalized_sha256 does not match Stage-1 manifest/);
+
+    // 2. Atom normalized_sha256 mismatch is rejected
+    const badAtomReceipt = {
+      ...baseReceipt,
+      normalized_sha256: goodNormSha,
+      atoms: [{ ...baseReceipt.atoms[0], normalized_sha256: badNormSha }],
+    };
+    expect(() =>
+      markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: badAtomReceipt, env }),
+    ).toThrow(/atom normalized_sha256 does not match Stage-1 manifest/);
+
+    // 3. Symlinked atoms/ escaping bookRoot is refused with GSKILLS_BOOKS_PATH_ESCAPED
+    const outsideDir = path.join(path.dirname(booksRoot), 'outside-atoms');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.symlinkSync(outsideDir, sp.atomsDir);
+    const goodReceipt = { ...baseReceipt, normalized_sha256: goodNormSha };
+    try {
+      expect(() =>
+        markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: goodReceipt, env }),
+      ).toThrow(/escapes configured books root/);
+    } finally {
+      fs.rmSync(sp.atomsDir, { force: true });
+    }
+
+    // 4. With valid containment and matching normalized_sha256, filing succeeds and records normalized_sha256
+    const okRes = markDone({ root: booksRoot, leaseId: claim.lease.lease_id, verifyReceipt: goodReceipt, env });
+    expect(okRes.entry.normalized_sha256).toBe(goodNormSha);
+    expect(fs.readFileSync(okRes.entry.digest_path, 'utf8')).toContain('normalized_sha256: ' + JSON.stringify(goodNormSha));
   });
 });

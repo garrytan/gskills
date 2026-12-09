@@ -667,9 +667,13 @@ describe('Stage-1 deterministic merge, Layer-2 deferral, conflict workdir, submi
     expect(legSched.body.status).toBe('pinned_update_available');
     expect(readJson(paths.receipt).source.commit).toBe(v1.commit);
 
-    // 2. Explicit --expect-commit pin on sync is preserved in receipt and respected on --scheduled!
+    // 2. Explicit --expect-commit pin on sync clears prior track_channel_explicit and is respected on --scheduled!
+    const optInCfg = gskillsJson(['sync', 'config', '--channel', 'stable'], env);
+    expect(optInCfg.status, optInCfg.out).toBe(0);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(true);
     const pinnedSync = gskillsJson(['sync', '--expect-commit', v2.commit], env);
     expect(pinnedSync.status, pinnedSync.out).toBe(0);
+    expect(readSyncState(paths, env).config.track_channel_explicit).toBe(false);
     expect(readJson(paths.receipt).source).toMatchObject({ commit: v2.commit, commit_pinned: true, expect_commit: v2.commit });
     const v3 = publishRelease(root, 'v1.2.0', 'skills-v2', { origin: v1.origin, stable: true });
     const schedAfterPin = gskillsJson(['sync', '--scheduled'], env);

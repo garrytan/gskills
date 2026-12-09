@@ -34,6 +34,10 @@ test("copyLib() standalone output imports book pipeline and security helpers wit
 
   expect(fs.existsSync(path.join(copiedLib, "install"))).toBe(false);
 
+  const { seen: lcSeen, missing: lcMissing } = closure(ctx, ["lib/load-check.mjs"]);
+  expect(lcMissing).toEqual([]);
+  expect([...lcSeen].some((f) => f.startsWith("lib/install/") || f.startsWith("lib/follow/"))).toBe(false);
+
   const entrypoints = [
     "books/paths.mjs",
     "books/slug.mjs",
@@ -44,16 +48,36 @@ test("copyLib() standalone output imports book pipeline and security helpers wit
     "books/queue.mjs",
     "books/queue-precheck.mjs",
     "compose-check.mjs",
+    "content-policy.mjs",
+    "core/resolver.js",
+    "fetch-page.mjs",
     "load-check.mjs",
+    "skill-cli.mjs",
     "skill-threat-rules.mjs",
     "privacy-check.mjs",
     "ooxml-zip.mjs",
   ];
 
+  const loaded = {};
   for (const rel of entrypoints) {
     const target = path.join(copiedLib, rel);
     expect(fs.existsSync(target), "missing copied helper: " + rel).toBe(true);
     const mod = await import(pathToFileURL(target).href + "?closure=" + Date.now());
     expect(Object.keys(mod).length).toBeGreaterThan(0);
+    loaded[rel] = mod;
   }
+
+  // Exercise load-check and skill-threat-rules at runtime from the relocated copyLib() tree
+  const sampleSkill = path.join(tmp, "sample-skill");
+  fs.mkdirSync(sampleSkill, { recursive: true });
+  fs.writeFileSync(
+    path.join(sampleSkill, "SKILL.md"),
+    "---\nname: sample-skill\ndescription: Relocated copyLib verification skill.\nmutating: false\n---\n\n# sample-skill\n",
+  );
+  const rawSkill = fs.readFileSync(path.join(sampleSkill, "SKILL.md"), "utf8");
+  const fm = loaded["load-check.mjs"].readFrontmatter(rawSkill);
+  expect(fm.problems).toEqual([]);
+  expect(fm.data.name).toBe("sample-skill");
+  const threatReport = loaded["skill-threat-rules.mjs"].scanSkillDir(sampleSkill);
+  expect(threatReport.findings).toEqual([]);
 });
