@@ -512,13 +512,13 @@ export function encodeIndex(records: readonly SkillRecord[], variant: Variant): 
     const bdf = docs.length;
     if (bdf === 0) continue;
     const idf = ngramBucketIdf(bdf, n);
+    const idfSq = idf * idf;
     for (let j = 0; j < bdf; j++, kn++) {
       const d = docs[j]!;
       const tf = tfs[j]!;
       ngramDoc[kn] = d;
       ngramTf[kn] = tf;
-      const w = tf * idf;
-      ngramNormSq[d] = ngramNormSq[d]! + w * w;
+      ngramNormSq[d] = ngramNormSq[d]! + tf * idfSq;
     }
   }
   for (let doc = 0; doc < n; doc++) {

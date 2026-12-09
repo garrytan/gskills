@@ -585,6 +585,11 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         }
         return df;
       },
+      ngramDfOf(bucket: number): number {
+        let df = 0;
+        for (const l of loaded) df += l.ix.ngramDf(bucket);
+        return df;
+      },
     };
     const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
     const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some(r =>

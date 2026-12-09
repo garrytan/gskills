@@ -42,6 +42,7 @@ const QUERY_FOCUS_POW2 = 1.2;
 export interface CorpusStats {
   totalN: number;
   dfOf(term: string): number;
+  ngramDfOf?(bucket: number): number;
 }
 
 export interface Ranked {
@@ -638,7 +639,7 @@ interface NgramScoreResult {
   boostedDocs: number[];
 }
 
-function scoreNgrams(ix: IndexReader, message: string, check: () => void): NgramScoreResult | null {
+function scoreNgrams(ix: IndexReader, message: string, check: () => void, corpus?: CorpusStats): NgramScoreResult | null {
   if (!ix.hasNgrams || ix.n === 0) return null;
   if (ngramCurQGen >= 0xfffffffe) { ngramQGen.fill(0); ngramCurQGen = 1; } else ngramCurQGen++;
   const qg = ngramCurQGen;
@@ -670,16 +671,22 @@ function scoreNgrams(ix: IndexReader, message: string, check: () => void): Ngram
     const end = off[b + 1]!;
     const bdf = end - a;
     const idf = bIdf[b]!;
-    const qw = ngramQTf[b]! * idf;
-    qSumSq += qw * qw;
+    const idfSq = idf * idf;
+    const qtf = ngramQTf[b]!;
+    qSumSq += qtf * idfSq;
     if (bdf <= 0) continue;
-    const wq = qw * idf;
+    let atten = 1;
+    if (corpus?.ngramDfOf && corpus.totalN > ix.n && idf > 0) {
+      const gIdf = ngramBucketIdf(corpus.ngramDfOf(b), corpus.totalN);
+      if (gIdf < idf) atten = gIdf / idf;
+    }
+    const wq = Math.sqrt(qtf) * idfSq * atten;
     if (docMem !== null && tfMem !== null) {
       ix._validateNgramBucketMem(b, a, end);
       for (let k = a; k < end; k++) {
         if ((++steps & 4095) === 0) check();
         const d = docMem[k]!;
-        const prod = wq * tfMem[k]!;
+        const prod = wq * Math.sqrt(tfMem[k]!);
         if (ngramDocGen[d] !== dg) {
           ngramDocGen[d] = dg;
           ngramDocDot[d] = prod;
@@ -693,7 +700,7 @@ function scoreNgrams(ix: IndexReader, message: string, check: () => void): Ngram
       for (let k = 0; k < docs.length; k++) {
         if ((++steps & 4095) === 0) check();
         const d = docs[k]!;
-        const prod = wq * tfs[k]!;
+        const prod = wq * Math.sqrt(tfs[k]!);
         if (ngramDocGen[d] !== dg) {
           ngramDocGen[d] = dg;
           ngramDocDot[d] = prod;
@@ -728,7 +735,7 @@ export function rankIndex(ix: IndexReader, message: string, check: () => void = 
   const denom = totalN > 0 ? maxIdf(totalN) : 0;
   const hits = collectQueryHits(ix, message, check, corpus);
   const { qIx, expChildren, nDirect, idfSum, nameHits, touchedDocs, docCore, docPhrases, docRefs } = hits;
-  const ngramRes = ix.hasNgrams ? scoreNgrams(ix, message, check) : null;
+  const ngramRes = ix.hasNgrams ? scoreNgrams(ix, message, check, corpus) : null;
   if ((qIx.length === 0 || idfSum <= 0) && (!ngramRes || ngramRes.boostedDocs.length === 0)) {
     return {
       ranked: [], idfSum: 0, nameHits,
