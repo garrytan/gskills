@@ -126,15 +126,16 @@ function writeAtomic(filePath, content) {
   if (existing && !existing.isFile()) {
     throw new Error('Refusing non-regular output path: ' + filePath);
   }
-  const targetMode = existing?.isFile() ? (existing.mode & 0o777) : 0o644;
+  const existingMode = existing?.isFile() ? (existing.mode & 0o777) : null;
   const dir = path.dirname(filePath);
   const tmp = path.join(dir, '.' + path.basename(filePath) + '.' + crypto.randomBytes(6).toString('hex') + '.tmp');
   try {
-    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    // For existing targets stage at 0o600 and restore existing mode; for brand-new targets let openSync apply process umask.
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, existingMode !== null ? 0o600 : 0o644);
     try {
       fs.writeFileSync(fd, content);
       fs.fsyncSync(fd);
-      fs.fchmodSync(fd, targetMode);
+      if (existingMode !== null) fs.fchmodSync(fd, existingMode);
     } finally {
       fs.closeSync(fd);
     }
@@ -184,17 +185,18 @@ function writeStagedBundle(entries, lockPath) {
       if (existing && !existing.isFile()) {
         throw new Error('Refusing non-regular output path: ' + filePath);
       }
-      const targetMode = existing?.isFile() ? (existing.mode & 0o777) : 0o644;
+      const existingMode = existing?.isFile() ? (existing.mode & 0o777) : null;
       const dir = path.dirname(filePath);
       const tmp = path.join(dir, '.' + path.basename(filePath) + '.' + token + '.tmp');
-      const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+      // Stage existing targets at 0o600 and restore their mode on commit; let new targets inherit process umask via openSync(0o644).
+      const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, existingMode !== null ? 0o600 : 0o644);
       try {
         fs.writeFileSync(fd, content);
         fs.fsyncSync(fd);
       } finally {
         fs.closeSync(fd);
       }
-      const item = { tmp, backup: null, filePath, targetMode, renamed: false };
+      const item = { tmp, backup: null, filePath, existingMode, renamed: false };
       staged.push(item);
       if (existing?.isFile()) {
         const backup = path.join(dir, '.' + path.basename(filePath) + '.' + token + '.bak');
@@ -209,7 +211,7 @@ function writeStagedBundle(entries, lockPath) {
       }
     }
     for (const item of staged) {
-      fs.chmodSync(item.tmp, item.targetMode);
+      if (item.existingMode !== null) fs.chmodSync(item.tmp, item.existingMode);
       fs.renameSync(item.tmp, item.filePath);
       item.renamed = true;
     }
@@ -222,7 +224,9 @@ function writeStagedBundle(entries, lockPath) {
     for (const item of staged) {
       if (item.renamed) {
         if (item.backup) {
-          try { fs.chmodSync(item.backup, item.targetMode); } catch {}
+          if (item.existingMode !== null) {
+            try { fs.chmodSync(item.backup, item.existingMode); } catch {}
+          }
           try { fs.renameSync(item.backup, item.filePath); } catch {}
         } else {
           try { fs.unlinkSync(item.filePath); } catch {}
@@ -1445,7 +1449,6 @@ function findUnsupportedPdfChars(str) {
     if (Object.prototype.hasOwnProperty.call(PDF_ENGINEERING_ASCII_MAP, ch)) continue;
     const code = ch.codePointAt(0);
     if (code >= 0x20 && code <= 0x7e) continue;
-    if (ch === '\n' || ch === '\r' || ch === '\t') continue;
     bad.add(ch);
   }
   return [...bad];
@@ -1465,6 +1468,7 @@ function transliterateEngineeringAscii(str) {
 
 function escapePdfString(str) {
   return transliterateEngineeringAscii(str)
+    .replace(/[\r\n\t]+/g, ' ')
     .replace(/[^\x20-\x7E]/g, '?')
     .replace(/\\/g, '\\\\')
     .replace(/\(/g, '\\(')

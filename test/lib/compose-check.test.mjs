@@ -400,6 +400,20 @@ describe('lib/compose-check.mjs — set, brain-mode, audience, trust, duplicatio
       expect(loaded.length).toBe(0);
       expect(skipped.length).toBe(1);
       expect(skipped[0].reason).toMatch(/exceeds/i);
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        const lockedDir = path.join(tmp, 'locked-skill');
+        fs.mkdirSync(lockedDir, { recursive: true });
+        fs.writeFileSync(path.join(lockedDir, 'SKILL.md'), '---\nname: locked-skill\ndescription: locked\n---\n# Locked\n');
+        fs.chmodSync(lockedDir, 0o600);
+        try {
+          const skip2 = [];
+          const loaded2 = loadSkillsFromDirs([tmp], { skipped: skip2 });
+          expect(loaded2.length).toBe(0);
+          expect(skip2.some((s) => s.path.includes('locked-skill') && /EACCES/i.test(s.reason))).toBe(true);
+        } finally {
+          fs.chmodSync(lockedDir, 0o755);
+        }
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

@@ -630,6 +630,14 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     expect(unsupLint.ok).toBe(false);
     expect(unsupLint.errors.some((e) => e.code === 'SS_UNSUPPORTED_TEXT')).toBe(true);
 
+    // Newline/tab control chars in title-block fields fail SS_UNSUPPORTED_TEXT instead of silently rendering '?' in PDF
+    const ctrlSpec = sampleSpec();
+    ctrlSpec.part.part_number = 'PN-1\nB';
+    expect(lintSpec(ctrlSpec).errors.some((e) => e.code === 'SS_UNSUPPORTED_TEXT' && e.field === '$.part.part_number')).toBe(true);
+    const ctrlDraft = buildSpecSheet(ctrlSpec, path.join(root, 'ctrl-draft'), { forceDraft: true });
+    expect(ctrlDraft.ok).toBe(true);
+    expect(fs.readFileSync(ctrlDraft.artifacts.pdf, 'utf8')).not.toContain('PN-1?B');
+
     // sourcePath collision guard refuses overwriting input file with generated artifact
     const collDir = path.join(root, 'collision');
     fs.mkdirSync(collDir, { recursive: true });

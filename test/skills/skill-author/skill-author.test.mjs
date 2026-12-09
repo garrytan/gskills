@@ -297,6 +297,13 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
     const hugePort = await validateComposePath(path.join(hugeRoot, 'oversized-skill'), { skillsRoot: hugeRoot, noCanonical: true });
     expect(hugePort.ok).toBe(false);
     expect(hugePort.errors.some((e) => e.code === 'SA_SCAN_INCOMPLETE')).toBe(true);
+    // Skipped external sibling emits SA_SCAN_INCOMPLETE warning in both canonical and portable modes
+    fs.mkdirSync(path.join(hugeRoot, 'caller-skill'), { recursive: true });
+    fs.writeFileSync(path.join(hugeRoot, 'caller-skill', 'SKILL.md'), '---\nname: caller-skill\ndescription: Caller.\ncomposes:\n  - oversized-skill\n---\n# Caller\n\n## Composed Skills\n\n- oversized-skill\n');
+    const extCanon = await validateComposePath(path.join(hugeRoot, 'caller-skill'), { skillsRoot: hugeRoot });
+    expect(extCanon.warnings.some((w) => w.code === 'SA_SCAN_INCOMPLETE' && w.path.includes('oversized-skill'))).toBe(true);
+    const extPort = await validateComposePath(path.join(hugeRoot, 'caller-skill'), { skillsRoot: hugeRoot, noCanonical: true });
+    expect(extPort.warnings.some((w) => w.code === 'SA_SCAN_INCOMPLETE' && w.path.includes('oversized-skill'))).toBe(true);
 
     // 7. Standalone copied script NEVER imports an unverified sibling ../../lib/compose-check.mjs
     const spoofRoot = path.join(tmp, 'spoof-tree');

@@ -699,7 +699,9 @@ export async function validateComposePath(targetPath, options = {}) {
     });
 
     const allFindings = [...res.findings];
+    const seenSkipped = new Set();
     for (const sk of primarySkipped) {
+      seenSkipped.add(sk.path);
       allFindings.push({
         code: 'SA_SCAN_INCOMPLETE',
         severity: 'error',
@@ -707,6 +709,18 @@ export async function validateComposePath(targetPath, options = {}) {
         line: 1,
         message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
         fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB and within the 32 MiB scan cap.',
+      });
+    }
+    for (const sk of externalSkipped) {
+      if (seenSkipped.has(sk.path)) continue;
+      seenSkipped.add(sk.path);
+      allFindings.push({
+        code: 'SA_SCAN_INCOMPLETE',
+        severity: 'warning',
+        path: sk.path,
+        line: 1,
+        message: 'Sibling skill file was skipped (' + sk.reason + '); composed references to it cannot be verified.',
+        fix: 'Ensure sibling SKILL.md files under --skills-root are readable regular files within size caps.',
       });
     }
     // Mirror canonical mine-lint's second pass: attribute reachable required-edge errors
@@ -817,7 +831,9 @@ export async function validateComposePath(targetPath, options = {}) {
       findings: errors,
     };
   }
+  const primarySkipCount = scanBudget.skippedFiles.length;
   const externalRecords = rootDirs.flatMap((d) => collectSkillsFromDirPortable(d, scanBudget));
+  const externalSkippedPortable = scanBudget.skippedFiles.slice(primarySkipCount);
   const seen = new Set(primaryRecords.map((r) => r.slug));
   const allRecords = [...primaryRecords, ...externalRecords.filter((r) => !seen.has(r.slug))];
   const portRes = runPortableValidation(primaryRecords, allRecords, { aliasMode });
@@ -833,20 +849,38 @@ export async function validateComposePath(targetPath, options = {}) {
     portRes.findings.push(truncFinding);
     portRes.errors.push(truncFinding);
     portRes.ok = false;
-  } else if (primarySkippedPortable.length > 0) {
-    for (const sk of primarySkippedPortable) {
-      const skFinding = {
+  } else {
+    const seenSkipped = new Set();
+    if (primarySkippedPortable.length > 0) {
+      for (const sk of primarySkippedPortable) {
+        seenSkipped.add(sk.path);
+        const skFinding = {
+          code: 'SA_SCAN_INCOMPLETE',
+          severity: 'error',
+          path: sk.path,
+          line: 1,
+          message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
+          fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB.',
+        };
+        portRes.findings.push(skFinding);
+        portRes.errors.push(skFinding);
+      }
+      portRes.ok = false;
+    }
+    for (const sk of externalSkippedPortable) {
+      if (seenSkipped.has(sk.path)) continue;
+      seenSkipped.add(sk.path);
+      const skWarn = {
         code: 'SA_SCAN_INCOMPLETE',
-        severity: 'error',
+        severity: 'warning',
         path: sk.path,
         line: 1,
-        message: 'Target skill file was skipped (' + sk.reason + '); validation is incomplete.',
-        fix: 'Ensure every SKILL.md is a readable regular file under 1 MiB.',
+        message: 'Sibling skill file was skipped (' + sk.reason + '); composed references to it cannot be verified.',
+        fix: 'Ensure sibling SKILL.md files under --skills-root are readable regular files within size caps.',
       };
-      portRes.findings.push(skFinding);
-      portRes.errors.push(skFinding);
+      portRes.findings.push(skWarn);
+      portRes.warnings.push(skWarn);
     }
-    portRes.ok = false;
   }
   return {
     ok: portRes.ok,
