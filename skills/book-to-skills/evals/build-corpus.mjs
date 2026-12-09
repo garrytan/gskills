@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deterministic clean-room multi-book synthetic corpus generator (zero network, zero undeclared env).
-// Materializes 3 full-scale (168-180 page equivalent) engineering manuals from fixtures/corpus-specs.json:
+// Materializes 3 full-scale (168-180 page equivalent) engineering manuals from spec-data/corpus-specs.json:
 //   1. cryo-manifold-ops.epub     (W3C EPUB 3.3 ZIP with <!DOCTYPE html>, &nbsp;, &mdash;, skipped raster entries)
 //   2. vesper-pdn-handbook.pdf    (168-page mixed-layer PDF with 6 rasterized header-only OCR pages)
 //   3. granite-kv-handbook.md     (CommonMark multi-chapter engineering handbook)
