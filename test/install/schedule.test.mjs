@@ -354,6 +354,14 @@ describe('OS scheduler backends (launchd, systemd-with-linger, account-locked cr
     expect(nodeWithBunProbe.status, nodeWithBunProbe.out).toBe(0);
     expect(nodeWithBunProbe.stdout).toContain(fakeBunPath);
     expect(nodeWithBunProbe.stdout).toContain('--no-env-file --config=/dev/null');
+
+    // Versioned Bun executable (basename != 'bun') still keeps --no-env-file --config=/dev/null
+    // because resolveLauncherRuntime checks process.versions.bun for the active process.
+    const verBunPath = path.join(root, 'bun-1.4-custom');
+    fs.symlinkSync(bun(), verBunPath);
+    const verBunProbe = run(verBunPath, ['-e', probeCode], { ...noBunEnv, PATH: emptyBinDir });
+    expect(verBunProbe.status, verBunProbe.out).toBe(0);
+    expect(verBunProbe.stdout).toContain('--no-env-file --config=/dev/null');
   });
 });
 
