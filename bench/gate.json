@@ -1,9 +1,9 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/router-v4-bridge",
-    "all_sets": "bench/results/router-v4-bridge-all-sets",
-    "amendment": "Amendment 88, 2026-12-09"
+    "default": "bench/results/router-v4-bridge-2",
+    "all_sets": "bench/results/router-v4-bridge-2-all-sets",
+    "amendment": "Amendment 89, 2026-12-09"
   },
   "renames": {},
   "segments": [],

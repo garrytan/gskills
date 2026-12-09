@@ -239,4 +239,5 @@ openclaw('openclaw-1');
 for (const prev of ['pub-7', 'before-recopy']) reset(prev, 'recopy-781');
 reset('recopy-781', 'checkpoint-794', { heading: 'Amendment 22', filterCurrentRows: false });
 reset('books-pr2-4', 'router-v4-bridge', { heading: 'Amendment 88', filterCurrentRows: false });
+reset('books-pr2-4', 'router-v4-bridge-2', { heading: 'Amendment 89', filterCurrentRows: false });
 process.exit(bad ? 1 : 0);
