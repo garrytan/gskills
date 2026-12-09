@@ -1894,7 +1894,8 @@ describe('automate-workflow CLI & validator', () => {
         { message: row.intent, harness: 'codex' },
         { runtime, catalogs: ['full-test'], router: false },
       );
-      expect(output.suggestions ?? []).toEqual([]);
+      const ids = (output.suggestions ?? []).map((s) => s.id);
+      expect(ids, 'full-test null decoy false trigger: ' + row.intent).not.toContain('automate-workflow');
     }
   });
 

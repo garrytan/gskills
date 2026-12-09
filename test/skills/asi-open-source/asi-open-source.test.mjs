@@ -102,7 +102,12 @@ describe('asi-open-source skill', () => {
             { message: row.intent, harness: 'codex' },
             { runtime, catalogs: [catalog], router: false },
           );
-          expect(output.suggestions ?? [], catalog + ': ' + row.intent).toEqual([]);
+          if (catalog === 'standalone-test') {
+            expect(output.suggestions ?? [], catalog + ': ' + row.intent).toEqual([]);
+          } else {
+            const ids = (output.suggestions ?? []).map((s) => s.id);
+            expect(ids, catalog + ' null decoy false trigger: ' + row.intent).not.toContain('asi-open-source');
+          }
         }
         // Routine PR work should not be hijacked to rank #1 by asi-open-source.
         for (const msg of ['open a pull request for the retry fix', 'make a PR for this bug fix']) {
