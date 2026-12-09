@@ -1,13 +1,13 @@
 # Resolver bench: router-v4-bridge
 
-@gskills/core@1.1.0+r4 (103c1818190b), top_k 5, top_gate 0.6, engine core.
+@gskills/core@1.1.0+r4 (59bd644cb75f), top_k 5, top_gate 0.6, engine core.
 
 | Setup | Skills present (GBrain, gskills) | Rows left out (skill absent) | Right skill in block (held-out) | 95% CI | Block on no-skill rows | 95% CI | Paired change vs previous run (wave gate) | Release bars |
 |---|---|---|---|---|---|---|---|---|
-| claude-code | 50, 55 | 475 | 341/633 (53.8%) | 49.9% to 57.8% | 132/456 (29.0%) | 24.9% to 33.3% | no previous run | fail: right skill in block on 341/633 held-out skill rows, under 70%; block on 132/456 held-out no-skill rows; 95% upper bound above 20% |
-| claude-code+gstack | 50, 55 | 475 | 337/633 (53.2%) | 49.3% to 57.1% | 154/456 (33.8%) | 29.5% to 38.3% | no previous run | fail: right skill in block on 337/633 held-out skill rows, under 70%; block on 154/456 held-out no-skill rows; 95% upper bound above 20% |
-| codex | 50, 55 | 475 | 341/633 (53.8%) | 49.9% to 57.8% | 132/456 (29.0%) | 24.9% to 33.3% | no previous run | fail: right skill in block on 341/633 held-out skill rows, under 70%; block on 132/456 held-out no-skill rows; 95% upper bound above 20% |
-| codex+gstack | 50, 55 | 475 | 333/633 (52.6%) | 48.7% to 56.5% | 147/456 (32.3%) | 28.1% to 36.7% | no previous run | fail: right skill in block on 333/633 held-out skill rows, under 70%; block on 147/456 held-out no-skill rows; 95% upper bound above 20% |
+| claude-code | 50, 55 | 475 | 346/633 (54.6%) | 50.7% to 58.5% | 151/456 (33.2%) | 28.9% to 37.6% | no previous run | fail: right skill in block on 346/633 held-out skill rows, under 70%; block on 151/456 held-out no-skill rows; 95% upper bound above 20% |
+| claude-code+gstack | 50, 55 | 475 | 341/633 (53.8%) | 49.9% to 57.8% | 173/456 (38.0%) | 33.6% to 42.5% | no previous run | fail: right skill in block on 341/633 held-out skill rows, under 70%; block on 173/456 held-out no-skill rows; 95% upper bound above 20% |
+| codex | 50, 55 | 475 | 346/633 (54.6%) | 50.7% to 58.5% | 151/456 (33.2%) | 28.9% to 37.6% | no previous run | fail: right skill in block on 346/633 held-out skill rows, under 70%; block on 151/456 held-out no-skill rows; 95% upper bound above 20% |
+| codex+gstack | 50, 55 | 475 | 337/633 (53.2%) | 49.3% to 57.1% | 174/456 (38.2%) | 33.8% to 42.7% | no previous run | fail: right skill in block on 337/633 held-out skill rows, under 70%; block on 174/456 held-out no-skill rows; 95% upper bound above 20% |
 
 Counted: yes (first counted run, no previous run). Previous run: none.
 Setups left out: none.

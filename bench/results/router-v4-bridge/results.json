@@ -3,7 +3,7 @@
     "label": "router-v4-bridge",
     "engine_kind": "core",
     "engine_version": "@gskills/core@1.1.0+r4",
-    "engine_sha256": "103c1818190be105ae41be23d9bec182f1788bc8675ee0f3386341a1ac3c3bbd",
+    "engine_sha256": "59bd644cb75f011715a8e655d3186773c5726a9e9dd0ce0e4e80d243918ac31f",
     "gbrain_version": null,
     "gbrain_cli_version": null,
     "engine": "core",
@@ -18,9 +18,9 @@
     "not_counted_reason": null,
     "first": true,
     "prereg": {
-      "sha256": "c07c7ce9ec608fa1ff30df9df5dae5a9fb8637a119e0f0c183ab748e6328e08e",
-      "committed_in": "ad0b52070966c2f5450867cb3716a46d8081d03a",
-      "head": "ad0b52070966c2f5450867cb3716a46d8081d03a",
+      "sha256": "c8f31dd086755e3133dd18a8d6d8306e707fdf398054e01d92a1bc96b5688177",
+      "committed_in": "829970c89e6f04afbce310b0b5464ffa63a1b6af",
+      "head": "829970c89e6f04afbce310b0b5464ffa63a1b6af",
       "bench_clean": true
     },
     "rows": {
@@ -490,7 +490,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "8609055f6e1d1d53d49ff2e6917a662176c380d4f3769f44001af72d44c00285",
+      "catalog_hash": "3d6cd435e18cd77252e324cd7f7363f4ba806eed22dc437074aa2b2f758d64f4",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -501,50 +501,50 @@
       "duplicates": [],
       "heldout": {
         "skill": {
-          "k": 341,
+          "k": 346,
           "n": 633,
-          "p": 0.5387045813586098,
-          "lo": 0.4997537987812851,
-          "hi": 0.577188428081172
+          "p": 0.5466034755134281,
+          "lo": 0.5076572561294839,
+          "hi": 0.5849874660110257
         },
         "noSkill": {
-          "k": 132,
+          "k": 151,
           "n": 456,
-          "p": 0.2894736842105263,
-          "lo": 0.2497437544259688,
-          "hi": 0.3327210357380113
+          "p": 0.33114035087719296,
+          "lo": 0.2895130920486544,
+          "hi": 0.37558887506203786
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 257,
+              "k": 261,
               "n": 363,
-              "p": 0.7079889807162535,
-              "lo": 0.6592312421154607,
-              "hi": 0.7523907170966422
+              "p": 0.71900826446281,
+              "lo": 0.6706614649394093,
+              "hi": 0.7627682801912156
             },
             "noSkill": {
-              "k": 63,
+              "k": 76,
               "n": 184,
-              "p": 0.3423913043478261,
-              "lo": 0.27768053580598123,
-              "hi": 0.41354843800983415
+              "p": 0.41304347826086957,
+              "lo": 0.34438627396702637,
+              "hi": 0.4852572977934234
             }
           },
           "task-list": {
             "skill": {
-              "k": 84,
+              "k": 85,
               "n": 270,
-              "p": 0.3111111111111111,
-              "lo": 0.2588652744815697,
-              "hi": 0.3686564293566079
+              "p": 0.3148148148148148,
+              "lo": 0.26234276185601607,
+              "hi": 0.3724824379853345
             },
             "noSkill": {
-              "k": 69,
+              "k": 75,
               "n": 272,
-              "p": 0.2536764705882353,
-              "lo": 0.20564457764662103,
-              "hi": 0.3085691283970947
+              "p": 0.2757352941176471,
+              "lo": 0.22602935256761975,
+              "hi": 0.3316876036811364
             }
           }
         },
@@ -553,50 +553,50 @@
       },
       "dev": {
         "skill": {
-          "k": 292,
+          "k": 296,
           "n": 555,
-          "p": 0.5261261261261261,
-          "lo": 0.4845480759798364,
-          "hi": 0.5673449959142887
+          "p": 0.5333333333333333,
+          "lo": 0.4917410895831041,
+          "hi": 0.5744673124887107
         },
         "noSkill": {
-          "k": 114,
+          "k": 124,
           "n": 421,
-          "p": 0.27078384798099764,
-          "lo": 0.23055102691029933,
-          "hi": 0.31516185964332594
+          "p": 0.29453681710213775,
+          "lo": 0.2530095795923614,
+          "hi": 0.33977969177435957
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 251,
+              "k": 253,
               "n": 332,
-              "p": 0.7560240963855421,
-              "lo": 0.7070696276115044,
-              "hi": 0.799121599037386
+              "p": 0.7620481927710844,
+              "lo": 0.7134097956464677,
+              "hi": 0.8046918128059263
             },
             "noSkill": {
-              "k": 54,
+              "k": 61,
               "n": 177,
-              "p": 0.3050847457627119,
-              "lo": 0.2419894074724861,
-              "hi": 0.37646091664033754
+              "p": 0.3446327683615819,
+              "lo": 0.2785885783266379,
+              "hi": 0.41727762205314906
             }
           },
           "task-list": {
             "skill": {
-              "k": 41,
+              "k": 43,
               "n": 223,
-              "p": 0.18385650224215247,
-              "lo": 0.1385175685541816,
-              "hi": 0.23990293388381032
+              "p": 0.19282511210762332,
+              "lo": 0.14642451934262296,
+              "hi": 0.2496294440191139
             },
             "noSkill": {
-              "k": 60,
+              "k": 63,
               "n": 244,
-              "p": 0.2459016393442623,
-              "lo": 0.19608437167625364,
-              "hi": 0.3035957843798391
+              "p": 0.2581967213114754,
+              "lo": 0.20733035256263005,
+              "hi": 0.31655882820042597
             }
           }
         },
@@ -610,8 +610,8 @@
         "noSkillOk": false,
         "powered": true,
         "reasons": [
-          "right skill in block on 341/633 held-out skill rows, under 70%",
-          "block on 132/456 held-out no-skill rows; 95% upper bound above 20%"
+          "right skill in block on 346/633 held-out skill rows, under 70%",
+          "block on 151/456 held-out no-skill rows; 95% upper bound above 20%"
         ]
       },
       "wave_gate": null,
@@ -655,15 +655,9 @@
             "pass": false
           },
           {
-            "skill": "company-brainify",
-            "heldout": 3,
-            "hits": 1,
-            "pass": false
-          },
-          {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 11,
+            "hits": 12,
             "pass": false
           },
           {
@@ -827,8 +821,8 @@
           {
             "skill": "company-brainify",
             "heldout": 3,
-            "hits": 1,
-            "pass": false
+            "hits": 2,
+            "pass": true
           },
           {
             "skill": "content-atom-extractor",
@@ -845,13 +839,13 @@
           {
             "skill": "conversation-archive",
             "heldout": 3,
-            "hits": 2,
+            "hits": 3,
             "pass": true
           },
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 11,
+            "hits": 12,
             "pass": false
           },
           {
@@ -941,7 +935,7 @@
           {
             "skill": "newsletter-crawler",
             "heldout": 6,
-            "hits": 5,
+            "hits": 4,
             "pass": true
           },
           {
@@ -1088,7 +1082,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 3,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -1111,14 +1105,14 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 6
+              "inBlock": 6,
+              "inSession": 8
             },
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 4
+              "inBlock": 3,
+              "inSession": 3
             },
             {
               "turn": 16,
@@ -1142,7 +1136,7 @@
               "turn": 19,
               "skillRows": 10,
               "inBlock": 2,
-              "inSession": 3
+              "inSession": 4
             },
             {
               "turn": 20,
@@ -1165,14 +1159,14 @@
             {
               "turn": 23,
               "skillRows": 10,
-              "inBlock": 2,
-              "inSession": 3
+              "inBlock": 1,
+              "inSession": 2
             },
             {
               "turn": 24,
               "skillRows": 13,
-              "inBlock": 1,
-              "inSession": 4
+              "inBlock": 0,
+              "inSession": 3
             },
             {
               "turn": 25,
@@ -1189,8 +1183,8 @@
             {
               "turn": 27,
               "skillRows": 14,
-              "inBlock": 1,
-              "inSession": 5
+              "inBlock": 0,
+              "inSession": 4
             },
             {
               "turn": 28,
@@ -1208,52 +1202,52 @@
               "turn": 30,
               "skillRows": 12,
               "inBlock": 1,
-              "inSession": 6
+              "inSession": 5
             }
           ],
           "exhaustedAt": [
-            28,
+            21,
             null,
-            null,
+            24,
             29,
             25,
             19,
             null,
-            20,
+            19,
             20,
             null,
-            27,
+            19,
             23,
             29,
             25,
-            28,
+            19,
             27,
-            28,
+            26,
             20,
             21,
             20
           ],
-          "medianExhaustedAt": 27,
+          "medianExhaustedAt": 23,
           "spentTokens": [
-            1966,
+            1924,
             1870,
-            1919,
-            1938,
-            1947,
-            2000,
-            1734,
+            1921,
             1985,
-            1949,
-            1761,
-            1940,
+            1990,
+            2000,
+            1844,
+            1936,
+            1948,
+            1803,
+            1981,
             2000,
             1935,
             2039,
-            1987,
+            1939,
             1922,
-            1991,
+            1988,
             1932,
-            1925,
+            1970,
             1928
           ]
         },
@@ -1320,7 +1314,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 2,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -1343,8 +1337,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -1368,12 +1362,12 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 6,
-              "inSession": 9
+              "inSession": 10
             },
             {
               "turn": 19,
               "skillRows": 10,
-              "inBlock": 5,
+              "inBlock": 4,
               "inSession": 7
             },
             {
@@ -1427,7 +1421,7 @@
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 4,
+              "inBlock": 3,
               "inSession": 8
             },
             {
@@ -1467,25 +1461,25 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            2411,
+            2691,
             2457,
-            2505,
-            2760,
-            2802,
-            3351,
-            2158,
-            3096,
-            2824,
-            2679,
-            2892,
-            3000,
+            2739,
+            2942,
+            2979,
+            3305,
+            2287,
+            3143,
+            3003,
+            2721,
+            3257,
+            2951,
             2561,
             2844,
-            2771,
-            3140,
-            2883,
-            3090,
-            3322,
+            3183,
+            3088,
+            3018,
+            3133,
+            3273,
             3383
           ]
         },
@@ -1552,7 +1546,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 2,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -1575,8 +1569,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -1600,12 +1594,12 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 6,
-              "inSession": 9
+              "inSession": 10
             },
             {
               "turn": 19,
               "skillRows": 10,
-              "inBlock": 5,
+              "inBlock": 4,
               "inSession": 8
             },
             {
@@ -1654,12 +1648,12 @@
               "turn": 27,
               "skillRows": 14,
               "inBlock": 4,
-              "inSession": 7
+              "inSession": 8
             },
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 4,
+              "inBlock": 3,
               "inSession": 8
             },
             {
@@ -1699,26 +1693,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            2542,
+            2910,
             2457,
-            2875,
-            2893,
-            3205,
-            3883,
-            2386,
-            3478,
-            3222,
-            2894,
-            3237,
-            3222,
+            3146,
+            3213,
+            3394,
+            3838,
+            2563,
+            3526,
+            3357,
+            2936,
+            3511,
+            3173,
             2779,
             3290,
-            2992,
-            3512,
-            3115,
-            3354,
-            3797,
-            3650
+            3497,
+            3460,
+            3251,
+            3356,
+            3755,
+            3834
           ]
         }
       ],
@@ -1756,7 +1750,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "8d24a2c2fbe0bdb11ee4ac169288de6df903d924bfdfcc0364285e2e29531d3e",
+      "catalog_hash": "357630295870ed6b40f3f95a587c65a3f4360163e113209a29e3cee4ec4637b8",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -1767,50 +1761,50 @@
       "duplicates": [],
       "heldout": {
         "skill": {
-          "k": 337,
+          "k": 341,
           "n": 633,
-          "p": 0.5323854660347551,
-          "lo": 0.4934380332755033,
-          "hi": 0.5709421973645119
+          "p": 0.5387045813586098,
+          "lo": 0.4997537987812851,
+          "hi": 0.577188428081172
         },
         "noSkill": {
-          "k": 154,
+          "k": 173,
           "n": 456,
-          "p": 0.33771929824561403,
-          "lo": 0.29582791987378426,
-          "hi": 0.38232202254428366
+          "p": 0.3793859649122807,
+          "lo": 0.3360319283313252,
+          "hi": 0.42475519103345505
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 257,
+              "k": 258,
               "n": 363,
-              "p": 0.7079889807162535,
-              "lo": 0.6592312421154607,
-              "hi": 0.7523907170966422
+              "p": 0.7107438016528925,
+              "lo": 0.6620856992442965,
+              "hi": 0.7549882064474367
             },
             "noSkill": {
-              "k": 73,
+              "k": 84,
               "n": 184,
-              "p": 0.3967391304347826,
-              "lo": 0.3288577731211672,
-              "hi": 0.468843968344367
+              "p": 0.45652173913043476,
+              "lo": 0.38617350009861706,
+              "hi": 0.5286482857816078
             }
           },
           "task-list": {
             "skill": {
-              "k": 80,
+              "k": 83,
               "n": 270,
-              "p": 0.2962962962962963,
-              "lo": 0.24499594940564717,
-              "hi": 0.3533117704198384
+              "p": 0.3074074074074074,
+              "lo": 0.2553918093785106,
+              "hi": 0.364826398456494
             },
             "noSkill": {
-              "k": 81,
+              "k": 89,
               "n": 272,
-              "p": 0.2977941176470588,
-              "lo": 0.2465721249397796,
-              "hi": 0.3546480815140169
+              "p": 0.3272058823529412,
+              "lo": 0.2741905844038489,
+              "hi": 0.3850339556566681
             }
           }
         },
@@ -1819,50 +1813,50 @@
       },
       "dev": {
         "skill": {
-          "k": 278,
+          "k": 287,
           "n": 555,
-          "p": 0.5009009009009009,
-          "lo": 0.4594400740166517,
-          "hi": 0.5423493422555594
+          "p": 0.5171171171171172,
+          "lo": 0.4755688857769647,
+          "hi": 0.5584300233950483
         },
         "noSkill": {
-          "k": 123,
+          "k": 134,
           "n": 421,
-          "p": 0.2921615201900237,
-          "lo": 0.2507572560621345,
-          "hi": 0.3373243768232769
+          "p": 0.3182897862232779,
+          "lo": 0.2756082635818483,
+          "hi": 0.3642573925979685
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 243,
+              "k": 251,
               "n": 332,
-              "p": 0.7319277108433735,
-              "lo": 0.6818265279205988,
-              "hi": 0.7767231715142784
+              "p": 0.7560240963855421,
+              "lo": 0.7070696276115044,
+              "hi": 0.799121599037386
             },
             "noSkill": {
-              "k": 56,
+              "k": 65,
               "n": 177,
-              "p": 0.3163841807909605,
-              "lo": 0.25239073450446875,
-              "hi": 0.3881784113989159
+              "p": 0.3672316384180791,
+              "lo": 0.2997380292314486,
+              "hi": 0.4403658147294603
             }
           },
           "task-list": {
             "skill": {
-              "k": 35,
+              "k": 36,
               "n": 223,
-              "p": 0.15695067264573992,
-              "lo": 0.11506854079968343,
-              "hi": 0.21045157886707377
+              "p": 0.16143497757847533,
+              "lo": 0.11894637597074853,
+              "hi": 0.2153904741578811
             },
             "noSkill": {
-              "k": 67,
+              "k": 69,
               "n": 244,
-              "p": 0.27459016393442626,
-              "lo": 0.2224099748204019,
-              "hi": 0.3337579055519385
+              "p": 0.2827868852459016,
+              "lo": 0.22998465147516262,
+              "hi": 0.34232257870181987
             }
           }
         },
@@ -1876,8 +1870,8 @@
         "noSkillOk": false,
         "powered": true,
         "reasons": [
-          "right skill in block on 337/633 held-out skill rows, under 70%",
-          "block on 154/456 held-out no-skill rows; 95% upper bound above 20%"
+          "right skill in block on 341/633 held-out skill rows, under 70%",
+          "block on 173/456 held-out no-skill rows; 95% upper bound above 20%"
         ]
       },
       "wave_gate": null,
@@ -1935,7 +1929,7 @@
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 6,
+            "hits": 8,
             "pass": false
           },
           {
@@ -2123,7 +2117,7 @@
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 6,
+            "hits": 8,
             "pass": false
           },
           {
@@ -2213,7 +2207,7 @@
           {
             "skill": "newsletter-crawler",
             "heldout": 6,
-            "hits": 5,
+            "hits": 4,
             "pass": true
           },
           {
@@ -2273,7 +2267,7 @@
           {
             "skill": "voice-note-ingest",
             "heldout": 6,
-            "hits": 4,
+            "hits": 5,
             "pass": true
           },
           {
@@ -2329,8 +2323,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 6,
-              "inSession": 6
+              "inBlock": 7,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -2347,14 +2341,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 2,
-              "inSession": 4
+              "inBlock": 3,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 4,
-              "inSession": 5
+              "inSession": 6
             },
             {
               "turn": 10,
@@ -2383,14 +2377,14 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 6
+              "inBlock": 4,
+              "inSession": 7
             },
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 4
+              "inBlock": 5,
+              "inSession": 5
             },
             {
               "turn": 16,
@@ -2408,7 +2402,7 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 3,
-              "inSession": 5
+              "inSession": 7
             },
             {
               "turn": 19,
@@ -2425,7 +2419,7 @@
             {
               "turn": 21,
               "skillRows": 12,
-              "inBlock": 2,
+              "inBlock": 1,
               "inSession": 5
             },
             {
@@ -2437,20 +2431,20 @@
             {
               "turn": 23,
               "skillRows": 10,
-              "inBlock": 1,
+              "inBlock": 0,
               "inSession": 3
             },
             {
               "turn": 24,
               "skillRows": 13,
-              "inBlock": 1,
-              "inSession": 4
+              "inBlock": 0,
+              "inSession": 3
             },
             {
               "turn": 25,
               "skillRows": 10,
-              "inBlock": 2,
-              "inSession": 4
+              "inBlock": 0,
+              "inSession": 2
             },
             {
               "turn": 26,
@@ -2462,70 +2456,70 @@
               "turn": 27,
               "skillRows": 14,
               "inBlock": 0,
-              "inSession": 2
+              "inSession": 1
             },
             {
               "turn": 28,
               "skillRows": 11,
               "inBlock": 1,
-              "inSession": 5
+              "inSession": 6
             },
             {
               "turn": 29,
               "skillRows": 13,
-              "inBlock": 1,
-              "inSession": 4
+              "inBlock": 0,
+              "inSession": 3
             },
             {
               "turn": 30,
               "skillRows": 12,
               "inBlock": 0,
-              "inSession": 5
+              "inSession": 4
             }
           ],
           "exhaustedAt": [
-            20,
-            30,
-            null,
-            29,
-            24,
             18,
-            null,
+            30,
+            24,
+            25,
+            21,
+            18,
+            25,
             22,
             25,
-            26,
-            27,
+            29,
+            18,
             23,
             18,
             20,
             18,
             27,
-            30,
+            28,
             21,
-            20,
+            21,
             20
           ],
-          "medianExhaustedAt": 23,
+          "medianExhaustedAt": 21,
           "spentTokens": [
-            1916,
-            1930,
-            1862,
-            1945,
-            1946,
-            1966,
-            1941,
-            1929,
-            1982,
-            1919,
+            1917,
+            1926,
             1938,
+            1958,
+            1944,
+            1966,
+            1939,
+            1926,
+            1981,
+            1965,
+            1974,
             1988,
             1966,
-            2075,
+            2028,
             1965,
-            1992,
-            1936,
+            1993,
+            1940,
             1925,
-            1949,
+            1993,
             1928
           ]
         },
@@ -2561,8 +2555,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 6,
-              "inSession": 6
+              "inBlock": 7,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -2579,14 +2573,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 2,
-              "inSession": 4
+              "inBlock": 3,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 5,
-              "inSession": 6
+              "inSession": 7
             },
             {
               "turn": 10,
@@ -2597,8 +2591,8 @@
             {
               "turn": 11,
               "skillRows": 13,
-              "inBlock": 4,
-              "inSession": 6
+              "inBlock": 5,
+              "inSession": 7
             },
             {
               "turn": 12,
@@ -2615,8 +2609,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 8
+              "inBlock": 4,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -2639,8 +2633,8 @@
             {
               "turn": 18,
               "skillRows": 13,
-              "inBlock": 5,
-              "inSession": 8
+              "inBlock": 3,
+              "inSession": 9
             },
             {
               "turn": 19,
@@ -2669,8 +2663,8 @@
             {
               "turn": 23,
               "skillRows": 10,
-              "inBlock": 5,
-              "inSession": 7
+              "inBlock": 4,
+              "inSession": 6
             },
             {
               "turn": 24,
@@ -2700,13 +2694,13 @@
               "turn": 28,
               "skillRows": 11,
               "inBlock": 3,
-              "inSession": 6
+              "inSession": 7
             },
             {
               "turn": 29,
               "skillRows": 13,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 10
             },
             {
               "turn": 30,
@@ -2739,26 +2733,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            2811,
+            3003,
             2773,
-            2524,
-            2845,
-            3216,
-            3535,
-            2556,
-            3251,
-            3020,
-            3089,
-            3009,
+            2610,
             3203,
-            2726,
+            3390,
+            3488,
+            2552,
+            3248,
+            3188,
+            2996,
+            3326,
+            3203,
+            2725,
             3235,
-            3334,
-            2934,
-            2609,
-            3131,
-            3352,
-            3503
+            3342,
+            2936,
+            2886,
+            3177,
+            3440,
+            3471
           ]
         },
         {
@@ -2793,8 +2787,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 6,
-              "inSession": 6
+              "inBlock": 7,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -2811,14 +2805,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 2,
-              "inSession": 4
+              "inBlock": 3,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 5,
-              "inSession": 6
+              "inSession": 7
             },
             {
               "turn": 10,
@@ -2829,8 +2823,8 @@
             {
               "turn": 11,
               "skillRows": 13,
-              "inBlock": 4,
-              "inSession": 6
+              "inBlock": 5,
+              "inSession": 7
             },
             {
               "turn": 12,
@@ -2847,8 +2841,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 8
+              "inBlock": 4,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -2872,7 +2866,7 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 5,
-              "inSession": 8
+              "inSession": 11
             },
             {
               "turn": 19,
@@ -2926,19 +2920,19 @@
               "turn": 27,
               "skillRows": 14,
               "inBlock": 6,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 28,
               "skillRows": 11,
               "inBlock": 3,
-              "inSession": 7
+              "inSession": 8
             },
             {
               "turn": 29,
               "skillRows": 13,
               "inBlock": 4,
-              "inSession": 10
+              "inSession": 11
             },
             {
               "turn": 30,
@@ -2971,26 +2965,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            3258,
-            3135,
-            2939,
-            3067,
-            4009,
-            4141,
-            3076,
-            3894,
-            3330,
-            3666,
-            3489,
+            3539,
+            3181,
+            3111,
+            3421,
+            4059,
+            4278,
+            3211,
+            3891,
+            3545,
+            3708,
+            3758,
             3496,
             3478,
             4024,
-            3779,
-            3386,
-            2884,
-            3407,
-            4064,
-            4041
+            3964,
+            3431,
+            3245,
+            3453,
+            4195,
+            4088
           ]
         }
       ],
@@ -3027,7 +3021,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "2cc61a639ce0de2fb77be760ce44da5b2e3c446e05cfe7ee892b835ecf8c070b",
+      "catalog_hash": "69ec07cbdf79b8a1eceaadbb5cb5662d2cda43d4d65489797e2ae5f7a33536b4",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -3038,50 +3032,50 @@
       "duplicates": [],
       "heldout": {
         "skill": {
-          "k": 341,
+          "k": 346,
           "n": 633,
-          "p": 0.5387045813586098,
-          "lo": 0.4997537987812851,
-          "hi": 0.577188428081172
+          "p": 0.5466034755134281,
+          "lo": 0.5076572561294839,
+          "hi": 0.5849874660110257
         },
         "noSkill": {
-          "k": 132,
+          "k": 151,
           "n": 456,
-          "p": 0.2894736842105263,
-          "lo": 0.2497437544259688,
-          "hi": 0.3327210357380113
+          "p": 0.33114035087719296,
+          "lo": 0.2895130920486544,
+          "hi": 0.37558887506203786
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 257,
+              "k": 261,
               "n": 363,
-              "p": 0.7079889807162535,
-              "lo": 0.6592312421154607,
-              "hi": 0.7523907170966422
+              "p": 0.71900826446281,
+              "lo": 0.6706614649394093,
+              "hi": 0.7627682801912156
             },
             "noSkill": {
-              "k": 63,
+              "k": 76,
               "n": 184,
-              "p": 0.3423913043478261,
-              "lo": 0.27768053580598123,
-              "hi": 0.41354843800983415
+              "p": 0.41304347826086957,
+              "lo": 0.34438627396702637,
+              "hi": 0.4852572977934234
             }
           },
           "task-list": {
             "skill": {
-              "k": 84,
+              "k": 85,
               "n": 270,
-              "p": 0.3111111111111111,
-              "lo": 0.2588652744815697,
-              "hi": 0.3686564293566079
+              "p": 0.3148148148148148,
+              "lo": 0.26234276185601607,
+              "hi": 0.3724824379853345
             },
             "noSkill": {
-              "k": 69,
+              "k": 75,
               "n": 272,
-              "p": 0.2536764705882353,
-              "lo": 0.20564457764662103,
-              "hi": 0.3085691283970947
+              "p": 0.2757352941176471,
+              "lo": 0.22602935256761975,
+              "hi": 0.3316876036811364
             }
           }
         },
@@ -3090,50 +3084,50 @@
       },
       "dev": {
         "skill": {
-          "k": 292,
+          "k": 296,
           "n": 555,
-          "p": 0.5261261261261261,
-          "lo": 0.4845480759798364,
-          "hi": 0.5673449959142887
+          "p": 0.5333333333333333,
+          "lo": 0.4917410895831041,
+          "hi": 0.5744673124887107
         },
         "noSkill": {
-          "k": 114,
+          "k": 124,
           "n": 421,
-          "p": 0.27078384798099764,
-          "lo": 0.23055102691029933,
-          "hi": 0.31516185964332594
+          "p": 0.29453681710213775,
+          "lo": 0.2530095795923614,
+          "hi": 0.33977969177435957
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 251,
+              "k": 253,
               "n": 332,
-              "p": 0.7560240963855421,
-              "lo": 0.7070696276115044,
-              "hi": 0.799121599037386
+              "p": 0.7620481927710844,
+              "lo": 0.7134097956464677,
+              "hi": 0.8046918128059263
             },
             "noSkill": {
-              "k": 54,
+              "k": 61,
               "n": 177,
-              "p": 0.3050847457627119,
-              "lo": 0.2419894074724861,
-              "hi": 0.37646091664033754
+              "p": 0.3446327683615819,
+              "lo": 0.2785885783266379,
+              "hi": 0.41727762205314906
             }
           },
           "task-list": {
             "skill": {
-              "k": 41,
+              "k": 43,
               "n": 223,
-              "p": 0.18385650224215247,
-              "lo": 0.1385175685541816,
-              "hi": 0.23990293388381032
+              "p": 0.19282511210762332,
+              "lo": 0.14642451934262296,
+              "hi": 0.2496294440191139
             },
             "noSkill": {
-              "k": 60,
+              "k": 63,
               "n": 244,
-              "p": 0.2459016393442623,
-              "lo": 0.19608437167625364,
-              "hi": 0.3035957843798391
+              "p": 0.2581967213114754,
+              "lo": 0.20733035256263005,
+              "hi": 0.31655882820042597
             }
           }
         },
@@ -3147,8 +3141,8 @@
         "noSkillOk": false,
         "powered": true,
         "reasons": [
-          "right skill in block on 341/633 held-out skill rows, under 70%",
-          "block on 132/456 held-out no-skill rows; 95% upper bound above 20%"
+          "right skill in block on 346/633 held-out skill rows, under 70%",
+          "block on 151/456 held-out no-skill rows; 95% upper bound above 20%"
         ]
       },
       "wave_gate": null,
@@ -3192,15 +3186,9 @@
             "pass": false
           },
           {
-            "skill": "company-brainify",
-            "heldout": 3,
-            "hits": 1,
-            "pass": false
-          },
-          {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 11,
+            "hits": 12,
             "pass": false
           },
           {
@@ -3364,8 +3352,8 @@
           {
             "skill": "company-brainify",
             "heldout": 3,
-            "hits": 1,
-            "pass": false
+            "hits": 2,
+            "pass": true
           },
           {
             "skill": "content-atom-extractor",
@@ -3382,13 +3370,13 @@
           {
             "skill": "conversation-archive",
             "heldout": 3,
-            "hits": 2,
+            "hits": 3,
             "pass": true
           },
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 11,
+            "hits": 12,
             "pass": false
           },
           {
@@ -3478,7 +3466,7 @@
           {
             "skill": "newsletter-crawler",
             "heldout": 6,
-            "hits": 5,
+            "hits": 4,
             "pass": true
           },
           {
@@ -3625,7 +3613,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 3,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -3654,8 +3642,8 @@
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 3
+              "inBlock": 1,
+              "inSession": 1
             },
             {
               "turn": 16,
@@ -3679,7 +3667,7 @@
               "turn": 19,
               "skillRows": 10,
               "inBlock": 2,
-              "inSession": 2
+              "inSession": 3
             },
             {
               "turn": 20,
@@ -3714,8 +3702,8 @@
             {
               "turn": 25,
               "skillRows": 10,
-              "inBlock": 1,
-              "inSession": 3
+              "inBlock": 0,
+              "inSession": 2
             },
             {
               "turn": 26,
@@ -3726,8 +3714,8 @@
             {
               "turn": 27,
               "skillRows": 14,
-              "inBlock": 1,
-              "inSession": 4
+              "inBlock": 0,
+              "inSession": 3
             },
             {
               "turn": 28,
@@ -3738,59 +3726,59 @@
             {
               "turn": 29,
               "skillRows": 13,
-              "inBlock": 0,
-              "inSession": 2
+              "inBlock": 1,
+              "inSession": 3
             },
             {
               "turn": 30,
               "skillRows": 12,
               "inBlock": 0,
-              "inSession": 5
+              "inSession": 4
             }
           ],
           "exhaustedAt": [
-            15,
+            16,
             28,
             19,
             19,
-            16,
+            14,
             17,
-            29,
+            24,
             18,
             16,
-            null,
-            19,
+            30,
+            14,
             18,
             18,
             17,
+            13,
+            16,
+            21,
+            16,
             15,
-            16,
-            22,
-            16,
-            17,
             16
           ],
           "medianExhaustedAt": 17,
           "spentTokens": [
-            1999,
-            1913,
+            1945,
+            1906,
             1923,
-            1940,
-            1992,
+            1991,
+            1991,
             1976,
-            1954,
+            1962,
             1946,
             1943,
-            1961,
+            1919,
             1967,
             1915,
             1960,
             2008,
-            1991,
+            1939,
             1933,
             1963,
             1940,
-            1977,
+            1928,
             1948
           ]
         },
@@ -3857,7 +3845,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 2,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -3880,8 +3868,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -3904,13 +3892,13 @@
             {
               "turn": 18,
               "skillRows": 13,
-              "inBlock": 5,
+              "inBlock": 4,
               "inSession": 8
             },
             {
               "turn": 19,
               "skillRows": 10,
-              "inBlock": 5,
+              "inBlock": 4,
               "inSession": 7
             },
             {
@@ -3922,8 +3910,8 @@
             {
               "turn": 21,
               "skillRows": 12,
-              "inBlock": 4,
-              "inSession": 7
+              "inBlock": 5,
+              "inSession": 8
             },
             {
               "turn": 22,
@@ -3934,8 +3922,8 @@
             {
               "turn": 23,
               "skillRows": 10,
-              "inBlock": 4,
-              "inSession": 6
+              "inBlock": 3,
+              "inSession": 5
             },
             {
               "turn": 24,
@@ -3964,7 +3952,7 @@
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 3,
+              "inBlock": 2,
               "inSession": 7
             },
             {
@@ -4004,25 +3992,25 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            3083,
+            3327,
             2787,
-            2959,
-            3378,
-            3381,
+            3249,
+            3478,
+            3423,
             3723,
-            2525,
-            3577,
-            3562,
-            2965,
-            3382,
-            3681,
+            2856,
+            3524,
+            3669,
+            3026,
+            3957,
+            3564,
             3204,
             3331,
-            3417,
+            3706,
             3463,
-            3506,
-            3666,
-            3857,
+            3544,
+            3731,
+            3787,
             3880
           ]
         },
@@ -4089,7 +4077,7 @@
               "turn": 10,
               "skillRows": 12,
               "inBlock": 2,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 11,
@@ -4112,8 +4100,8 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
@@ -4137,12 +4125,12 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 6,
-              "inSession": 9
+              "inSession": 10
             },
             {
               "turn": 19,
               "skillRows": 10,
-              "inBlock": 5,
+              "inBlock": 4,
               "inSession": 8
             },
             {
@@ -4191,12 +4179,12 @@
               "turn": 27,
               "skillRows": 14,
               "inBlock": 5,
-              "inSession": 7
+              "inSession": 8
             },
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 4,
+              "inBlock": 3,
               "inSession": 8
             },
             {
@@ -4236,26 +4224,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            3399,
+            3883,
             3290,
-            3820,
-            3867,
-            4257,
-            4795,
-            3210,
-            4561,
-            4184,
-            3887,
-            4236,
-            4238,
+            4165,
+            4282,
+            4365,
+            4730,
+            3440,
+            4565,
+            4355,
+            3948,
+            4500,
+            4167,
             3719,
             4075,
-            3978,
-            4519,
-            4161,
-            4315,
+            4453,
+            4515,
+            4269,
+            4380,
             4881,
-            4709
+            4883
           ]
         }
       ],
@@ -4272,7 +4260,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "321501bf4cb448f731e173a220b7f263afd5ee1ab2bfc0fb33b62d4ec16562e5",
+      "catalog_hash": "7b9b6c9b83d06a82aeca7de6c3db39501a328005776dc8b6eea8e184611c0978",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -4285,102 +4273,102 @@
       ],
       "heldout": {
         "skill": {
-          "k": 333,
+          "k": 337,
           "n": 633,
-          "p": 0.5260663507109005,
-          "lo": 0.487128471990016,
-          "hi": 0.564689762427557
+          "p": 0.5323854660347551,
+          "lo": 0.4934380332755033,
+          "hi": 0.5709421973645119
         },
         "noSkill": {
-          "k": 147,
+          "k": 174,
           "n": 456,
-          "p": 0.3223684210526316,
-          "lo": 0.28110795978976527,
-          "hi": 0.36659670691109286
+          "p": 0.3815789473684211,
+          "lo": 0.3381576733319972,
+          "hi": 0.42697877113524163
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 255,
+              "k": 257,
               "n": 363,
-              "p": 0.7024793388429752,
-              "lo": 0.653528422587321,
-              "hi": 0.7471896436655208
+              "p": 0.7079889807162535,
+              "lo": 0.6592312421154607,
+              "hi": 0.7523907170966422
             },
             "noSkill": {
-              "k": 71,
+              "k": 89,
               "n": 184,
-              "p": 0.3858695652173913,
-              "lo": 0.3185494599930223,
-              "hi": 0.45785772794256807
+              "p": 0.483695652173913,
+              "lo": 0.41256364438913473,
+              "hi": 0.5554945253159496
             }
           },
           "task-list": {
             "skill": {
-              "k": 78,
+              "k": 80,
               "n": 270,
-              "p": 0.28888888888888886,
-              "lo": 0.23808624999456135,
-              "hi": 0.34561447782457827
+              "p": 0.2962962962962963,
+              "lo": 0.24499594940564717,
+              "hi": 0.3533117704198384
             },
             "noSkill": {
-              "k": 76,
+              "k": 85,
               "n": 272,
-              "p": 0.27941176470588236,
-              "lo": 0.22944248513187215,
-              "hi": 0.33552501281772407
+              "p": 0.3125,
+              "lo": 0.26034985926894755,
+              "hi": 0.36987251398820925
             }
           }
         },
         "absent": 475,
-        "medianBlockTokens": 376
+        "medianBlockTokens": 377
       },
       "dev": {
         "skill": {
-          "k": 281,
+          "k": 288,
           "n": 555,
-          "p": 0.5063063063063064,
-          "lo": 0.4648115307340973,
-          "hi": 0.5477143831713812
+          "p": 0.518918918918919,
+          "lo": 0.47736365179450047,
+          "hi": 0.5602140899219349
         },
         "noSkill": {
-          "k": 117,
+          "k": 126,
           "n": 421,
-          "p": 0.27790973871733965,
-          "lo": 0.23727327236808765,
-          "hi": 0.32256252962946624
+          "p": 0.2992874109263658,
+          "lo": 0.25751841533732045,
+          "hi": 0.3446861329920198
         },
         "bySource": {
           "skill-text": {
             "skill": {
-              "k": 244,
+              "k": 250,
               "n": 332,
-              "p": 0.7349397590361446,
-              "lo": 0.6849719802745748,
-              "hi": 0.779532910062054
+              "p": 0.7530120481927711,
+              "lo": 0.7039040757110394,
+              "hi": 0.7963319600360995
             },
             "noSkill": {
-              "k": 55,
+              "k": 62,
               "n": 177,
-              "p": 0.3107344632768362,
-              "lo": 0.24718435893587853,
-              "hi": 0.3823253760722256
+              "p": 0.3502824858757062,
+              "lo": 0.2838603717228653,
+              "hi": 0.42306523955220204
             }
           },
           "task-list": {
             "skill": {
-              "k": 37,
+              "k": 38,
               "n": 223,
-              "p": 0.16591928251121077,
-              "lo": 0.12283685277024797,
-              "hi": 0.22031672782025413
+              "p": 0.17040358744394618,
+              "lo": 0.12673957236162342,
+              "hi": 0.2252307386907511
             },
             "noSkill": {
-              "k": 62,
+              "k": 64,
               "n": 244,
-              "p": 0.2540983606557377,
-              "lo": 0.20357546742146881,
-              "hi": 0.31224403843926607
+              "p": 0.26229508196721313,
+              "lo": 0.21109133484608456,
+              "hi": 0.3208675208192926
             }
           }
         },
@@ -4394,8 +4382,8 @@
         "noSkillOk": false,
         "powered": true,
         "reasons": [
-          "right skill in block on 333/633 held-out skill rows, under 70%",
-          "block on 147/456 held-out no-skill rows; 95% upper bound above 20%"
+          "right skill in block on 337/633 held-out skill rows, under 70%",
+          "block on 174/456 held-out no-skill rows; 95% upper bound above 20%"
         ]
       },
       "wave_gate": null,
@@ -4453,7 +4441,7 @@
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 5,
+            "hits": 6,
             "pass": false
           },
           {
@@ -4641,7 +4629,7 @@
           {
             "skill": "daily-task-manager",
             "heldout": 40,
-            "hits": 5,
+            "hits": 6,
             "pass": false
           },
           {
@@ -4731,7 +4719,7 @@
           {
             "skill": "newsletter-crawler",
             "heldout": 6,
-            "hits": 5,
+            "hits": 4,
             "pass": true
           },
           {
@@ -4791,7 +4779,7 @@
           {
             "skill": "voice-note-ingest",
             "heldout": 6,
-            "hits": 4,
+            "hits": 5,
             "pass": true
           },
           {
@@ -4847,8 +4835,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 5,
-              "inSession": 6
+              "inBlock": 6,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -4865,14 +4853,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 3,
-              "inSession": 4
+              "inBlock": 4,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 3,
-              "inSession": 5
+              "inSession": 6
             },
             {
               "turn": 10,
@@ -4889,31 +4877,31 @@
             {
               "turn": 12,
               "skillRows": 14,
-              "inBlock": 4,
-              "inSession": 7
+              "inBlock": 3,
+              "inSession": 6
             },
             {
               "turn": 13,
               "skillRows": 12,
-              "inBlock": 5,
-              "inSession": 5
+              "inBlock": 4,
+              "inSession": 4
             },
             {
               "turn": 14,
               "skillRows": 11,
               "inBlock": 4,
-              "inSession": 6
+              "inSession": 5
             },
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 2,
-              "inSession": 2
+              "inBlock": 1,
+              "inSession": 1
             },
             {
               "turn": 16,
               "skillRows": 11,
-              "inBlock": 3,
+              "inBlock": 2,
               "inSession": 3
             },
             {
@@ -4926,13 +4914,13 @@
               "turn": 18,
               "skillRows": 13,
               "inBlock": 0,
-              "inSession": 2
+              "inSession": 3
             },
             {
               "turn": 19,
               "skillRows": 10,
               "inBlock": 2,
-              "inSession": 3
+              "inSession": 2
             },
             {
               "turn": 20,
@@ -4956,7 +4944,7 @@
               "turn": 23,
               "skillRows": 10,
               "inBlock": 0,
-              "inSession": 1
+              "inSession": 0
             },
             {
               "turn": 24,
@@ -4974,7 +4962,7 @@
               "turn": 26,
               "skillRows": 11,
               "inBlock": 0,
-              "inSession": 2
+              "inSession": 3
             },
             {
               "turn": 27,
@@ -4986,7 +4974,7 @@
               "turn": 28,
               "skillRows": 11,
               "inBlock": 0,
-              "inSession": 3
+              "inSession": 5
             },
             {
               "turn": 29,
@@ -5004,47 +4992,47 @@
           "exhaustedAt": [
             15,
             25,
-            24,
-            19,
             21,
+            18,
+            19,
             16,
-            29,
+            24,
             18,
             16,
-            26,
             15,
+            12,
             18,
             18,
             17,
             13,
             23,
-            26,
+            19,
             16,
-            17,
+            15,
             12
           ],
-          "medianExhaustedAt": 18,
+          "medianExhaustedAt": 17,
           "spentTokens": [
-            1958,
+            1974,
             1987,
-            1938,
-            1996,
-            1951,
-            1907,
+            1946,
+            1943,
             1990,
-            1944,
-            1935,
-            1923,
-            1910,
+            1907,
+            1998,
+            1943,
+            1996,
+            1896,
+            1903,
             1995,
             1993,
             2055,
             1991,
             1949,
-            1922,
-            1935,
-            1974,
-            1976
+            1914,
+            1929,
+            1967,
+            1963
           ]
         },
         {
@@ -5079,8 +5067,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 5,
-              "inSession": 6
+              "inBlock": 6,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -5097,14 +5085,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 3,
-              "inSession": 4
+              "inBlock": 4,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 4,
-              "inSession": 6
+              "inSession": 7
             },
             {
               "turn": 10,
@@ -5133,14 +5121,14 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 4
+              "inBlock": 2,
+              "inSession": 3
             },
             {
               "turn": 16,
@@ -5151,20 +5139,20 @@
             {
               "turn": 17,
               "skillRows": 9,
-              "inBlock": 2,
-              "inSession": 5
+              "inBlock": 3,
+              "inSession": 4
             },
             {
               "turn": 18,
               "skillRows": 13,
               "inBlock": 5,
-              "inSession": 7
+              "inSession": 8
             },
             {
               "turn": 19,
               "skillRows": 10,
               "inBlock": 3,
-              "inSession": 6
+              "inSession": 5
             },
             {
               "turn": 20,
@@ -5175,7 +5163,7 @@
             {
               "turn": 21,
               "skillRows": 12,
-              "inBlock": 4,
+              "inBlock": 5,
               "inSession": 8
             },
             {
@@ -5199,14 +5187,14 @@
             {
               "turn": 25,
               "skillRows": 10,
-              "inBlock": 2,
+              "inBlock": 3,
               "inSession": 4
             },
             {
               "turn": 26,
               "skillRows": 11,
-              "inBlock": 3,
-              "inSession": 7
+              "inBlock": 2,
+              "inSession": 6
             },
             {
               "turn": 27,
@@ -5217,14 +5205,14 @@
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 2,
+              "inBlock": 1,
               "inSession": 6
             },
             {
               "turn": 29,
               "skillRows": 13,
               "inBlock": 4,
-              "inSession": 9
+              "inSession": 8
             },
             {
               "turn": 30,
@@ -5248,7 +5236,7 @@
             null,
             null,
             null,
-            null,
+            30,
             null,
             null,
             null,
@@ -5257,26 +5245,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            3608,
-            3106,
-            2776,
-            3398,
-            3339,
+            3838,
+            3176,
+            2966,
+            3395,
+            3477,
             3640,
-            2741,
-            3669,
-            3326,
-            3249,
-            3609,
-            3705,
-            2817,
+            3092,
+            3668,
+            3803,
+            3257,
+            3833,
+            3758,
+            2925,
             3573,
-            3781,
-            3380,
-            3453,
-            3735,
-            3681,
-            3930
+            3888,
+            3440,
+            3421,
+            3726,
+            3692,
+            3917
           ]
         },
         {
@@ -5311,8 +5299,8 @@
             {
               "turn": 5,
               "skillRows": 12,
-              "inBlock": 5,
-              "inSession": 6
+              "inBlock": 6,
+              "inSession": 7
             },
             {
               "turn": 6,
@@ -5329,14 +5317,14 @@
             {
               "turn": 8,
               "skillRows": 10,
-              "inBlock": 3,
-              "inSession": 4
+              "inBlock": 4,
+              "inSession": 5
             },
             {
               "turn": 9,
               "skillRows": 12,
               "inBlock": 4,
-              "inSession": 6
+              "inSession": 7
             },
             {
               "turn": 10,
@@ -5365,14 +5353,14 @@
             {
               "turn": 14,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 8
+              "inBlock": 5,
+              "inSession": 9
             },
             {
               "turn": 15,
               "skillRows": 11,
-              "inBlock": 4,
-              "inSession": 6
+              "inBlock": 3,
+              "inSession": 5
             },
             {
               "turn": 16,
@@ -5383,20 +5371,20 @@
             {
               "turn": 17,
               "skillRows": 9,
-              "inBlock": 3,
-              "inSession": 6
+              "inBlock": 4,
+              "inSession": 5
             },
             {
               "turn": 18,
               "skillRows": 13,
               "inBlock": 6,
-              "inSession": 8
+              "inSession": 9
             },
             {
               "turn": 19,
               "skillRows": 10,
               "inBlock": 4,
-              "inSession": 8
+              "inSession": 7
             },
             {
               "turn": 20,
@@ -5407,7 +5395,7 @@
             {
               "turn": 21,
               "skillRows": 12,
-              "inBlock": 4,
+              "inBlock": 5,
               "inSession": 8
             },
             {
@@ -5425,7 +5413,7 @@
             {
               "turn": 24,
               "skillRows": 13,
-              "inBlock": 4,
+              "inBlock": 5,
               "inSession": 9
             },
             {
@@ -5449,14 +5437,14 @@
             {
               "turn": 28,
               "skillRows": 11,
-              "inBlock": 3,
+              "inBlock": 2,
               "inSession": 7
             },
             {
               "turn": 29,
               "skillRows": 13,
               "inBlock": 5,
-              "inSession": 9
+              "inSession": 8
             },
             {
               "turn": 30,
@@ -5489,26 +5477,26 @@
           ],
           "medianExhaustedAt": null,
           "spentTokens": [
-            4195,
-            4072,
-            3987,
-            4563,
-            4750,
-            5057,
-            3861,
-            4631,
-            4337,
+            4382,
+            4077,
+            4034,
             4614,
-            4597,
-            4445,
-            3752,
-            5101,
-            4800,
+            4794,
+            5002,
+            4034,
+            4629,
+            4634,
+            4697,
+            4872,
+            4460,
+            4060,
+            5039,
+            5422,
             4678,
-            3997,
-            4502,
-            5014,
-            5403
+            4448,
+            4620,
+            4949,
+            5462
           ]
         }
       ],

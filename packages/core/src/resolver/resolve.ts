@@ -575,8 +575,10 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       check();
     }
 
+    const ngramTotalN = loaded.reduce((n, l) => n + (l.ix.hasNgrams ? l.ix.n : 0), 0);
     const corpus: CorpusStats = {
       totalN: total,
+      ngramTotalN,
       dfOf(term: string): number {
         let df = 0;
         for (const l of loaded) {
@@ -587,7 +589,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       },
       ngramDfOf(bucket: number): number {
         let df = 0;
-        for (const l of loaded) df += l.ix.ngramDf(bucket);
+        for (const l of loaded) if (l.ix.hasNgrams) df += l.ix.ngramDf(bucket);
         return df;
       },
     };

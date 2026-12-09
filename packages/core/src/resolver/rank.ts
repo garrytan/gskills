@@ -41,6 +41,7 @@ const QUERY_FOCUS_POW2 = 1.2;
 
 export interface CorpusStats {
   totalN: number;
+  ngramTotalN?: number;
   dfOf(term: string): number;
   ngramDfOf?(bucket: number): number;
 }
@@ -676,8 +677,9 @@ function scoreNgrams(ix: IndexReader, message: string, check: () => void, corpus
     qSumSq += qtf * idfSq;
     if (bdf <= 0) continue;
     let atten = 1;
-    if (corpus?.ngramDfOf && corpus.totalN > ix.n && idf > 0) {
-      const gIdf = ngramBucketIdf(corpus.ngramDfOf(b), corpus.totalN);
+    const ngramTotalN = corpus?.ngramTotalN ?? corpus?.totalN ?? ix.n;
+    if (corpus?.ngramDfOf && ngramTotalN > ix.n && idf > 0) {
+      const gIdf = ngramBucketIdf(corpus.ngramDfOf(b), ngramTotalN);
       if (gIdf < idf) atten = gIdf / idf;
     }
     const wq = Math.sqrt(qtf) * idfSq * atten;

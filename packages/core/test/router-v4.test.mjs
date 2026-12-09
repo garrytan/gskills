@@ -317,6 +317,23 @@ test('dual-read v3|v4 + linked-profile safety + standalone auto-upgrade + bounde
   }
   await runStandaloneTurn();
   assert.equal(spawned.length, 2, 'must retry interrupted v4 upgrade after 60s cooldown');
+
+  // Attempt 3 succeeds after aging cooldown, then Attempt 4 is capped (MAX_REBUILD_ATTEMPTS = 3) for the same generation!
+  for (const f of readdirSync(logsPath)) if (f.startsWith('spawn-')) utimesSync(join(logsPath, f), past, past);
+  await runStandaloneTurn();
+  assert.equal(spawned.length, 3, 'attempt 3 allowed after cooldown');
+
+  for (const f of readdirSync(logsPath)) if (f.startsWith('spawn-')) utimesSync(join(logsPath, f), past, past);
+  await runStandaloneTurn();
+  assert.equal(spawned.length, 3, 'attempt 4 must be blocked by per-generation MAX_REBUILD_ATTEMPTS=3 cap');
+
+  // Changing the receipt generation (new index_hash) resets the retry cap cleanly
+  const recPath = join(standaloneRoot, 'skill-index', 'codex-user', 'receipt.json');
+  const recMut = JSON.parse(readFileSync(recPath, 'utf8'));
+  recMut.index.index_hash = '0'.repeat(64);
+  writeFileSync(recPath, JSON.stringify(recMut, null, 2));
+  await runStandaloneTurn();
+  assert.equal(spawned.length, 4, 'new catalog generation must reset per-generation retry cap');
 });
 
 test('corpus-wide IDF & project-only turns: blocks common grazing words while letting rare project-only terms pass and keeping evalPhrase coverage in [0,1]', async (t) => {
@@ -863,4 +880,89 @@ test('vector RRF consistency across 1 vs N catalogs and post-gate M3b guards', a
   );
   assert.equal(pickerOut.output.router?.answered_by, 'picker');
   assert.equal(pickerOut.output.suggestions[0].id, 'user-deploy', 'M3b must not override picker ordering');
+});
+
+test('IndexReader.df validates 1 <= df <= n, mixed v3+v4 corpora size ngramTotalN over v4 only, and incompatibleIndexError shell-quotes space paths', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'rv4-hardening-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const host = makeHost(root);
+
+  // 1. Damaged termDf (0 or > n_skills) throws corruptIndexError directly AND in multi-catalog resolveSkills
+  const skillsA = [
+    { id: 'alpha', name: 'alpha', description: 'Generate invoice spreadsheet report', triggers: ['invoice report'], body: 'Alpha.' },
+    { id: 'beta', name: 'beta', description: 'Format markdown changelog notes', triggers: ['markdown notes'], body: 'Beta.' },
+  ];
+  await buildSkillIndex({ catalog: 'a', fromJson: writeSkillJson(root, 'a', skillsA), harness: 'codex' }, { runtime: host, env: {} });
+  const aBin = join(host.paths.stateRoot, 'skill-index', 'a', 'index.bin');
+  const origBytes = readFileSync(aBin);
+  for (const [label, badDf] of [['df-zero', 0], ['df-overflow', 99]]) {
+    const mut = Buffer.from(origBytes);
+    const hdr = JSON.parse(mut.subarray(44, 44 + mut.readUInt32LE(8)).toString('utf8'));
+    mut.writeUInt32LE(badDf, hdr.sections.termDf[0]);
+    const p = join(root, label + '.bin');
+    writeFileSync(p, mut);
+    assert.throws(
+      () => {
+        const ix = IndexReader.open(p, undefined, ['gskills'], 16 * 1024 * 1024, 'a');
+        try { ix.df(0); } finally { ix.close(); }
+      },
+      (e) => e instanceof ResolverError && e.code === 'skill_index_incompatible' && e.context?.reason === 'corrupt',
+      label,
+    );
+  }
+
+  // Corrupt termDf also caught via resolveSkills() multi-catalog corpus.dfOf
+  const mutA = Buffer.from(origBytes);
+  const hdrA = JSON.parse(mutA.subarray(44, 44 + mutA.readUInt32LE(8)).toString('utf8'));
+  for (let i = 0; i < hdrA.n_terms; i++) mutA.writeUInt32LE(hdrA.n_skills + 10, hdrA.sections.termDf[0] + i * 4);
+  writeFileSync(aBin, mutA);
+  await assert.rejects(
+    () => resolveSkills({ message: 'invoice report', harness: 'codex' }, { runtime: host, catalogs: ['a'], offline: true, env: {} }),
+    (e) => e instanceof ResolverError && e.code === 'skill_index_incompatible' && e.context?.reason === 'corrupt',
+  );
+  writeFileSync(aBin, origBytes);
+
+  // 2. Mixed v3 + v4 corpus: adding a large v3 catalog does not distort v4 ngramTotalN
+  const v3Skills = Array.from({ length: 40 }, (_, i) => ({
+    id: 'legacy-' + i,
+    name: 'legacy-' + i,
+    description: 'Unrelated legacy utility number ' + i,
+    triggers: ['legacy task ' + i],
+    body: 'Legacy body ' + i,
+  }));
+  await buildSkillIndex({ catalog: 'legacy-v3', fromJson: writeSkillJson(root, 'v3', v3Skills), harness: 'codex' }, { runtime: host, env: {} });
+  convertCatalogToV3(host.paths.stateRoot, 'legacy-v3');
+
+  const soloV4 = await resolveSkills(
+    { message: 'invoicing spreadsheets', harness: 'codex', top_gate: 0 },
+    { runtime: host, catalogs: ['a'], offline: true, env: {} },
+  );
+  const mixedV3V4 = await resolveSkills(
+    { message: 'invoicing spreadsheets', harness: 'codex', top_gate: 0 },
+    { runtime: host, catalogs: ['a', 'legacy-v3'], offline: true, env: {} },
+  );
+  assert.equal(soloV4.output.suggestions[0]?.id, 'alpha');
+  assert.equal(mixedV3V4.output.suggestions[0]?.id, 'alpha');
+  // Since legacy-v3 has no n-grams, ngramTotalN equals a.n (2) so v4 n-gram similarity is identical!
+  const ixA = IndexReader.open(aBin);
+  try {
+    const rSolo = rankIndex(ixA, 'invoicing spreadsheets', () => {}, { totalN: 2, ngramTotalN: 2, dfOf: () => 1, ngramDfOf: (b) => ixA.ngramDf(b) });
+    const rMixed = rankIndex(ixA, 'invoicing spreadsheets', () => {}, { totalN: 42, ngramTotalN: 2, dfOf: () => 1, ngramDfOf: (b) => ixA.ngramDf(b) });
+    assert.equal(rMixed.ngramSimOf(0), rSolo.ngramSimOf(0));
+  } finally {
+    ixA.close();
+  }
+
+  // 3. Space-containing --dir path in fixArgv is shell-quoted in incompatibleIndexError message
+  const badVerPath = join(root, 'bad-ver-space.bin');
+  writeFileSync(badVerPath, origBytes);
+  rewriteIndexHeader(badVerPath, (h) => { h.ranker.version = 2; });
+  assert.throws(
+    () => IndexReader.open(badVerPath, ['gskills', 'skills', 'index', 'build', '--catalog', 'a', '--dir', '/tmp/My Skills Folder'], ['gskills'], 16 * 1024 * 1024, 'a'),
+    (e) => {
+      assert.ok(e instanceof ResolverError);
+      assert.ok(e.message.includes("'/tmp/My Skills Folder'"), 'expected shell-quoted path in message: ' + e.message);
+      return true;
+    },
+  );
 });

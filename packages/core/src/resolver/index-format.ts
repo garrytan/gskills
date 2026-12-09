@@ -42,7 +42,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { formatCliPrefix, ResolverError, type ResolverContext } from './errors.js';
+import { formatCliPrefix, ResolverError, shellQuote, type ResolverContext } from './errors.js';
 import { buildDocNgramBuckets, NGRAM_BUCKETS, ngramBucketIdf, ngramSkillText } from './ngram.js';
 import { lexTerms, TOKENIZER_ID } from './tokenize.js';
 import type { SkillRecord } from './sources.js';
@@ -603,7 +603,7 @@ interface IndexErrOpts {
 
 function buildIndexFix(opts: IndexErrOpts, isCorrupt: boolean): { suggestion: string; argv?: string[] } {
   const cli = formatCliPrefix(opts.prefix);
-  const catFlag = opts.catalog ? ` --catalog ${opts.catalog}` : '';
+  const catFlag = opts.catalog ? ` --catalog ${shellQuote(opts.catalog)}` : '';
   if (opts.fixArgv) {
     return {
       suggestion: `Rebuild the index with the recorded build command (see ${INDEX_COMPATIBILITY_DOCS}).`,
@@ -621,8 +621,8 @@ export function incompatibleIndexError(why: string, opts: IndexErrOpts = {}): Re
   const catLabel = opts.catalog ? ` for catalog "${opts.catalog}"` : '';
   const supported = SUPPORTED_READ_RANKER_VERSIONS.join(', ');
   const cli = formatCliPrefix(opts.prefix);
-  const catFlag = opts.catalog ? ` --catalog ${opts.catalog}` : '';
-  const rebuildCmd = opts.fixArgv?.length ? opts.fixArgv.join(' ') : `${cli}skills index build${catFlag}`;
+  const catFlag = opts.catalog ? ` --catalog ${shellQuote(opts.catalog)}` : '';
+  const rebuildCmd = opts.fixArgv?.length ? opts.fixArgv.map(shellQuote).join(' ') : `${cli}skills index build${catFlag}`;
   const ctx: ResolverContext = {
     reason: 'unsupported_version',
     supported_versions: SUPPORTED_READ_RANKER_VERSIONS,
@@ -1128,7 +1128,9 @@ export class IndexReader {
 
   df(ti: number): number {
     if (this.metaOnly) throw corruptIndexError('metadata-only index reader', this.errOpts);
-    return this.termDf[ti]!;
+    const d = this.termDf[ti]!;
+    if (d < 1 || d > this.n) throw corruptIndexError(`damaged termDf=${d} (expected 1..${this.n}) at term index ${ti}`, this.errOpts);
+    return d;
   }
 
   /** Package-internal zero-copy read-only view of core-field postings; callers MUST NOT mutate returned arrays. */
@@ -1255,7 +1257,9 @@ export class IndexReader {
     const b = this.ngramOff[bucket + 1]!;
     const maxP = this.header.n_ngram_postings!;
     if (a > b || b > maxP) throw corruptIndexError(`damaged n-gram posting offset [${a}, ${b}] > ${maxP}`, this.errOpts);
-    return b - a;
+    const bdf = b - a;
+    if (bdf > this.n) throw corruptIndexError(`damaged n-gram bucket df ${bdf} > n_skills=${this.n} in bucket ${bucket}`, this.errOpts);
+    return bdf;
   }
 
   /** v4 n-gram postings for one bucket (empty on v3 indexes). Always returns detached arrays. */

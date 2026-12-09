@@ -1,8 +1,8 @@
 import {readJsonFile,readLaneSettings,scanRouterCarriers,LANE_PAYLOAD_CHARS_MAX} from '../util/carriers.js';
 export {readLaneSettings,skillResolverOwner,type LaneSettings,LANE_PAYLOAD_CHARS_MAX,LANE_PAYLOAD_CHARS_MIN,LANE_PAYLOAD_CHARS_DEFAULT} from '../util/carriers.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Worker } from 'node:worker_threads';
@@ -83,7 +83,9 @@ export function decodeLaneOutput(harness: LaneHarness, line: string): string {
   }
 }
 export const REBUILD_RETRY_COOLDOWN_MS = 60_000;
+export const MAX_REBUILD_ATTEMPTS = 3;
 const SPAWN_INTERVAL_MS = REBUILD_RETRY_COOLDOWN_MS;
+const SPAWN_LOCK_STALE_MS = 5_000;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
 const COMMIT_RESERVE_MS = 10;
 /** Time kept back from the deadline after the session GC pass, for the exit. */
@@ -166,16 +168,75 @@ const LANE_IO: Record<LaneHarness, HarnessIo> = {
   },
 };
 
-/** Start a detached catalog build command at most once per REBUILD_RETRY_COOLDOWN_MS per key (stamp under logs/), allowing bounded retries after an interrupted or skipped rebuild. */
-async function scheduleBuild(home: string, catalog: string, args: string[], spawnFn: (argv: string[]) => void, cooldownMs = SPAWN_INTERVAL_MS): Promise<boolean> {
-  const stamp = join(logsDir(home), `spawn-${assertCatalogName(catalog)}.stamp`);
-  try { if (Date.now() - (await stat(stamp)).mtimeMs < cooldownMs) return false; } catch { /* none */ }
+/** Start a detached catalog build command at most once per cooldown and at most MAX_REBUILD_ATTEMPTS times per broken/stale index generation (atomic lock + stamp under logs/). */
+async function scheduleBuild(
+  home: string,
+  catalog: string,
+  args: string[],
+  spawnFn: (argv: string[]) => void,
+  opts: { generation?: string; cooldownMs?: number; maxAttempts?: number } = {},
+): Promise<boolean> {
+  const safeName = assertCatalogName(catalog);
+  const dir = logsDir(home);
+  const stamp = join(dir, `spawn-${safeName}.stamp`);
+  const lock = join(dir, `spawn-${safeName}.lock`);
+  const cooldownMs = opts.cooldownMs ?? SPAWN_INTERVAL_MS;
+  const maxAttempts = opts.maxAttempts ?? MAX_REBUILD_ATTEMPTS;
+  const generation = opts.generation ?? '';
   try {
-    await mkdir(logsDir(home), { recursive: true, mode: 0o700 });
-    await writeFile(stamp, '', { mode: 0o600 });
-    spawnFn(args);
-    return true;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
   } catch { return false; }
+
+  let locked = false;
+  for (let pass = 0; pass < 2 && !locked; pass++) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      locked = true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | null)?.code !== 'EEXIST') return false;
+      try {
+        const st = await stat(lock);
+        if (Date.now() - st.mtimeMs < SPAWN_LOCK_STALE_MS) return false;
+        await unlink(lock).catch(() => {});
+      } catch {
+        // Lock disappeared between EEXIST and stat; retry once.
+      }
+    }
+  }
+  if (!locked) return false;
+
+  let shouldSpawn = false;
+  try {
+    let prevGen = '';
+    let prevAttempts = 0;
+    let stampMtime: number | null = null;
+    try {
+      const st = await stat(stamp);
+      stampMtime = st.mtimeMs;
+      const raw = (await readFile(stamp, 'utf8')).trim();
+      if (raw) {
+        const parsed = JSON.parse(raw) as { generation?: unknown; attempts?: unknown };
+        if (typeof parsed.generation === 'string') prevGen = parsed.generation;
+        if (typeof parsed.attempts === 'number' && Number.isInteger(parsed.attempts) && parsed.attempts >= 0) prevAttempts = parsed.attempts;
+      }
+    } catch { /* no stamp yet or unreadable legacy stamp */ }
+
+    const sameGen = prevGen === generation;
+    if (sameGen && prevAttempts >= maxAttempts) return false;
+    if (stampMtime !== null && (sameGen || prevGen === '') && Date.now() - stampMtime < cooldownMs) return false;
+
+    const nextAttempts = sameGen ? prevAttempts + 1 : 1;
+    const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+    await writeFile(tmp, JSON.stringify({ generation, attempts: nextAttempts }), { mode: 0o600 });
+    await rename(tmp, stamp);
+    shouldSpawn = true;
+  } catch {
+    return false;
+  } finally {
+    await unlink(lock).catch(() => {});
+  }
+  if (shouldSpawn) spawnFn(args);
+  return shouldSpawn;
 }
 
 export interface LaneIo {
@@ -287,8 +348,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     if (!SESSION_START_SOURCES.includes(hookEvent.source as string)) return { outcome: reset ? 'reset' : 'off' };
     await io.adapters?.onSessionStartRefresh?.(harness, home);
     const sessionCatalogs = harness === 'claude-code' ? [userCatalogName(harness), CLAUDE_PLUGINS_CATALOG] : [userCatalogName(harness)];
-    const retryCooldownMs = env.GBRAIN_TEST_REBUILD_COOLDOWN_MS !== undefined && Number.isFinite(Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) ? Math.max(0, Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) : SPAWN_INTERVAL_MS;
-    if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true, cooldownMs: retryCooldownMs });
+    if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true });
     const pins = (settings.section.pins as Record<string, unknown> | null | undefined)?.[userCatalogName(harness)];
     let pinned = '';
     if (Array.isArray(pins) && pins.length > 0) {
@@ -321,7 +381,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   ]);
   const catalogs = [...(userSkills !== null ? [userCatalogName(harness)] : []), ...(pluginsSkills !== null ? [CLAUDE_PLUGINS_CATALOG] : [])];
   if (project && project.skills !== null) catalogs.push(project.name);
-  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn);
+  else if (project && settings.autoRebuild && io.adapters?.spawn) await scheduleBuild(home, project.name, ['skills', 'index', 'build', '--catalog', project.name, ...project.dirs.flatMap(d => ['--dir', d]), '--scope', 'project', '--harness', harness], spawnFn, { generation: 'initial' });
   if (catalogs.length === 0) return { outcome: 'no_catalog' };
   const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
   if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
@@ -347,8 +407,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
-  const retryCooldownMs = env.GBRAIN_TEST_REBUILD_COOLDOWN_MS !== undefined && Number.isFinite(Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) ? Math.max(0, Number(env.GBRAIN_TEST_REBUILD_COOLDOWN_MS)) : SPAWN_INTERVAL_MS;
-  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true, cooldownMs: retryCooldownMs } : { cooldownMs: retryCooldownMs });
+  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
   const routerLog: LaneRouterLog | undefined = out.router ? { by: out.router.answered_by, ...(out.router.fallback ? { code: out.router.fallback.code } : {}), ms: out.router.ms } : undefined;
   const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
   if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
@@ -432,12 +491,13 @@ async function scheduleStaleRebuilds(
   spawnFn: (argv: string[]) => void,
   opts: { checkIncompatibleReceipt?: boolean; fallbackAllIfNoneIncompatible?: boolean; cooldownMs?: number } = {},
 ): Promise<void> {
-  interface Candidate { name: string; argv: string[]; stale: boolean; incompatible: boolean; upgradeable: boolean }
+  interface Candidate { name: string; argv: string[]; generation: string; stale: boolean; incompatible: boolean; upgradeable: boolean }
   const candidates: Candidate[] = [];
   let sawIncompatible = false;
   for (const name of catalogs) {
     try {
-      const stale = await stat(catalogFile(home, name, 'stale.stamp')).then(() => true, () => false);
+      const staleStat = await stat(catalogFile(home, name, 'stale.stamp')).catch(() => null);
+      const stale = staleStat !== null;
       if (!opts.checkIncompatibleReceipt && !stale) continue;
       const receipt = await readJsonFile(catalogFile(home, name, 'receipt.json'), RECEIPT_CAP_BYTES);
       const validShape = isValidReceiptShape(receipt);
@@ -450,7 +510,11 @@ async function scheduleStaleRebuilds(
       if (incompatible) sawIncompatible = true;
       const subArgv = extractRebuildSubcommand(receipt, runtime);
       if (!subArgv) continue;
-      candidates.push({ name, argv: subArgv, stale, incompatible, upgradeable });
+      const recVer = validShape ? String(receipt.ranker.version) : 'invalid';
+      const recHash = validShape && typeof receipt.index?.index_hash === 'string' ? receipt.index.index_hash : 'nohash';
+      const kind = incompatible ? 'incompat' : upgradeable ? 'upgrade' : stale ? 'stale' : 'fallback';
+      const generation = `${recVer}:${recHash}:${kind}`;
+      candidates.push({ name, argv: subArgv, generation, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;
     }
@@ -459,6 +523,6 @@ async function scheduleStaleRebuilds(
     ? candidates
     : candidates.filter(c => c.stale || c.incompatible || c.upgradeable);
   for (const c of toRun) {
-    try { await scheduleBuild(home, c.name, c.argv, spawnFn, opts.cooldownMs); } catch { /* best effort */ }
+    try { await scheduleBuild(home, c.name, c.argv, spawnFn, { generation: c.generation, cooldownMs: opts.cooldownMs }); } catch { /* best effort */ }
   }
 }

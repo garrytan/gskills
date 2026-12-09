@@ -127,9 +127,14 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(entry.fix).toContain('gskills skills index build');
     expect(entry.fix).not.toContain('gskills rollback');
 
-    // 2. Patch catalog to unsupported ranker v2 -> GSKILLS_INDEX_INCOMPATIBLE, zero prompt leak!
+    // 2. Patch catalog to unsupported ranker v2 with space-containing --dir ->
+    //    skills resolve fails with shell-quoted fix AND doctor exits nonzero with status=mismatch!
     const secretPrompt = 'CONFIDENTIAL_PROMPT_MARKER_987654';
     patchRankerVersion(catDir, 2);
+    const recWithSpace = JSON.parse(fs.readFileSync(path.join(catDir, 'receipt.json'), 'utf8'));
+    recWithSpace.build.rebuild_argv = ['gskills', 'skills', 'index', 'build', '--catalog', 'codex-user', '--dir', '/tmp/My Skills Dir'];
+    fs.writeFileSync(path.join(catDir, 'receipt.json'), JSON.stringify(recWithSpace, null, 2));
+
     const rInc = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', secretPrompt, '--json'], env);
     expect(rInc.status).toBe(1);
     const eInc = jsonError(rInc);
@@ -140,9 +145,19 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(eInc.context.supported_versions).toEqual([3, 4]);
     expect(eInc.context.docs).toBe('docs/skill-resolver.md#index-compatibility');
     expect(rInc.stderr).not.toContain(secretPrompt);
+    expect(eInc.fix).toContain("'/tmp/My Skills Dir'");
     expect(eInc.fix).not.toContain('gskills rollback');
 
-    // 3. Restore v4 receipt & corrupt index.bin bytes -> GSKILLS_INDEX_CORRUPT, zero prompt leak!
+    const docInc = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docInc.status).toBe(1);
+    const docIncJson = JSON.parse(docInc.stdout);
+    expect(docIncJson.doctor.status).toBe('mismatch');
+    expect(docIncJson.doctor.code).toBe('GSKILLS_INDEX_INCOMPATIBLE');
+    const incEntry = docIncJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user');
+    expect(incEntry.status).toBe('incompatible_ranker');
+    expect(incEntry.fix).toContain("'/tmp/My Skills Dir'");
+
+    // 3. Restore v4 receipt & corrupt index.bin bytes -> GSKILLS_INDEX_CORRUPT in BOTH skills resolve AND doctor!
     const binPath = path.join(catDir, 'index.bin');
     const recPath = path.join(catDir, 'receipt.json');
     fs.writeFileSync(recPath, origRec);
@@ -158,6 +173,13 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(eCor.context.reason).toBe('corrupt');
     expect(eCor.context.docs).toBe('docs/skill-resolver.md#index-compatibility');
     expect(rCor.stderr).not.toContain(secretPrompt);
+
+    const docCor = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docCor.status).toBe(1);
+    const docCorJson = JSON.parse(docCor.stdout);
+    expect(docCorJson.doctor.status).toBe('mismatch');
+    expect(docCorJson.doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(docCorJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user')?.status).toBe('corrupt');
 
     // 4. Linked GBrain-owned corrupt index never advises deleting from gskills or running gskills skills index build
     const statePath = path.join(env.HOME, '.gskills', 'state.json');
@@ -175,5 +197,32 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(eLinkedCor.fix).toContain('gbrain skills index build');
     expect(eLinkedCor.fix).not.toContain('gskills skills index build');
     expect(rLinkedCor.stderr).not.toContain(secretPrompt);
+
+    // 5. Hermes gbrain-fallback root: doctor inspects BOTH primary GBrain root AND local ~/.gskills root!
+    fs.writeFileSync(binPath, origBin);
+    fs.writeFileSync(recPath, origRec);
+    const gbrainStateRoot = path.join(env.HOME, '.gbrain');
+    fs.mkdirSync(path.join(gbrainStateRoot, 'skill-index'), { recursive: true });
+    st.install_profile = 'gbrain';
+    st.resolver_state_root = gbrainStateRoot;
+    st.harnesses.hermes = {
+      home: path.join(env.HOME, '.hermes'),
+      config_file: path.join(env.HOME, '.hermes', 'config.yaml'),
+      gbrain_coexistence: 'gbrain-fallback',
+      hooks_disabled: true,
+    };
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2));
+    const hermesCatDir = path.join(env.HOME, '.gskills', 'skill-index', 'hermes-user');
+    fs.mkdirSync(hermesCatDir, { recursive: true });
+    fs.writeFileSync(path.join(hermesCatDir, 'index.bin'), origBin);
+    fs.writeFileSync(path.join(hermesCatDir, 'receipt.json'), origRec);
+    patchRankerVersion(hermesCatDir, 2);
+
+    const docFallback = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docFallback.status).toBe(1);
+    const docFbJson = JSON.parse(docFallback.stdout);
+    const fbEntry = docFbJson.doctor.resolver_indexes?.find((x) => x.catalog === 'hermes-user');
+    expect(fbEntry).toBeDefined();
+    expect(fbEntry.status).toBe('incompatible_ranker');
   });
 });
