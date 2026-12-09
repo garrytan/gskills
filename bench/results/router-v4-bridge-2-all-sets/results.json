@@ -3,7 +3,7 @@
     "label": "router-v4-bridge-2-all-sets",
     "engine_kind": "core",
     "engine_version": "@gskills/core@1.1.0+r4",
-    "engine_sha256": "ba860e134b7d689669d51d811ccdd44f78ae385fe300d21c7d255922d722bc80",
+    "engine_sha256": "e6006dd9e42c914d18c3d712087622f55fcbe754ee1885903a59c96c31fafede",
     "gbrain_version": null,
     "gbrain_cli_version": null,
     "engine": "core",
@@ -20,7 +20,7 @@
     "prereg": {
       "sha256": "afbcdbace1629eaf0ddb8e1628cffc8581b73ba7640421c0827c597b377d84e2",
       "committed_in": "a84f18202c9d7779dba65fa270a249a9c996956b",
-      "head": "a84f18202c9d7779dba65fa270a249a9c996956b",
+      "head": "fbed57727c42a13ec85fdb47f4ade206848f55ad",
       "bench_clean": true
     },
     "rows": {
@@ -507,7 +507,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "2f7caaa38b192c2e9adb7f0000814d3628e4d35a10e8a8ad93b09ca6dc3603b7",
+      "catalog_hash": "dedd775a4e85870ae743f9840ad78c99e2e1fe214764dff1356e99bf53ee629f",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -1808,7 +1808,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "80ef5f8d3ac0c244f54535d4308ad2a1b7c4af08b41d8ef74aa0187920544496",
+      "catalog_hash": "21f42f990bf67416197ec9eb43acf9ccc20b1ed86242efd688f9dd7b52952e1f",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -3114,7 +3114,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "09e2b84ba8d794e55cdbcc0a8db6809665e8a286b0ee068b24b116488b019ec1",
+      "catalog_hash": "545dfb7c2f0533414e1e7f99b5ec65348b278d21250d6587c613720d35293141",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -4394,7 +4394,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "17157969ab2aa66487d8b65d6d05f646db1f22dccf7b0d619cf8620cedefc090",
+      "catalog_hash": "6e22b0ec8408285d125317fd8950e6eb20051a5a75f99112f98e138d7dda4ed9",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -5704,7 +5704,7 @@
           "claude-code-plugins",
           "claude-code-project-bench"
         ],
-        "catalog_hash": "d915cbd0743fea15989b185bac511d7d3705a91f9af091fbbb6833248d3edf66",
+        "catalog_hash": "5906b677820f5582cb67afd2cf715ca012ccb3a6c4ac53b27234cfa7abd872be",
         "present": {
           "gbrain": 50,
           "gskills": 134,
@@ -7540,7 +7540,7 @@
           "claude-code-plugins",
           "claude-code-project-bench"
         ],
-        "catalog_hash": "98b286c5ab5ee4eb72c17dd2761af7be858ccaf875ea91d402c69dba7cab3e4d",
+        "catalog_hash": "3b89f7f778f44a78c99f55f04f73d101263182818493800cce994f722d5d41e8",
         "present": {
           "gbrain": 50,
           "gskills": 134,
@@ -9393,7 +9393,7 @@
           "codex-user",
           "codex-project-bench"
         ],
-        "catalog_hash": "41babdc0a4ba7c16b8bc4b9e1849ad565ae31e3e35fe12400879c33014b8fd80",
+        "catalog_hash": "ccc3c2b5ee59fbf3e661a9a6ef1ebd33fd8323c3a54fa91470212417669cf8ea",
         "present": {
           "gbrain": 50,
           "gskills": 134,
@@ -11208,7 +11208,7 @@
           "codex-user",
           "codex-project-bench"
         ],
-        "catalog_hash": "a85017e47bbe979c8b37294e05c31580bfd5c89f0d58b7364a7fc1d29eed6d64",
+        "catalog_hash": "83c7d216835542f9e46eef04ae8bbbbc7a4c8ee9c8d8d4ca5d7b630c5fadc30d",
         "present": {
           "gbrain": 50,
           "gskills": 134,

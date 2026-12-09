@@ -1,6 +1,6 @@
 # Resolver bench: router-v4-bridge-2
 
-@gskills/core@1.1.0+r4 (ba860e134b7d), top_k 5, top_gate 0.6, engine core.
+@gskills/core@1.1.0+r4 (e6006dd9e42c), top_k 5, top_gate 0.6, engine core.
 
 | Setup | Skills present (GBrain, gskills) | Rows left out (skill absent) | Right skill in block (held-out) | 95% CI | Block on no-skill rows | 95% CI | Paired change vs previous run (wave gate) | Release bars |
 |---|---|---|---|---|---|---|---|---|

@@ -3,7 +3,7 @@
     "label": "router-v4-bridge-2",
     "engine_kind": "core",
     "engine_version": "@gskills/core@1.1.0+r4",
-    "engine_sha256": "ba860e134b7d689669d51d811ccdd44f78ae385fe300d21c7d255922d722bc80",
+    "engine_sha256": "e6006dd9e42c914d18c3d712087622f55fcbe754ee1885903a59c96c31fafede",
     "gbrain_version": null,
     "gbrain_cli_version": null,
     "engine": "core",
@@ -20,7 +20,7 @@
     "prereg": {
       "sha256": "afbcdbace1629eaf0ddb8e1628cffc8581b73ba7640421c0827c597b377d84e2",
       "committed_in": "a84f18202c9d7779dba65fa270a249a9c996956b",
-      "head": "a84f18202c9d7779dba65fa270a249a9c996956b",
+      "head": "fbed57727c42a13ec85fdb47f4ade206848f55ad",
       "bench_clean": true
     },
     "rows": {
@@ -490,7 +490,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "2aacf00a55085838695630755af009bf586b0ac1555e75cbe75230982117cb6d",
+      "catalog_hash": "cdcc9dd65c79526b7bf909203b2d27174e88aaa4c9387e92b1289d1841c75dcb",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -1791,7 +1791,7 @@
         "claude-code-plugins",
         "claude-code-project-bench"
       ],
-      "catalog_hash": "1e7477d9c4967bc1ea9d09e30e980100572ae324d04c1fd354ce73cc3a56c5fb",
+      "catalog_hash": "34145f71af5118ebf1ff33e2adac44c387cc6cc8420c30cd2e3c4ee14a5e50c6",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -3097,7 +3097,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "7cceb1c20c142470b766b9f9cf42945013891da93bf93f27882445503d057312",
+      "catalog_hash": "3d82865c040afdbc4abc13f23f3bef4785742f70e835374caca6f8149c0555a0",
       "present": {
         "gbrain": 50,
         "gskills": 55,
@@ -4377,7 +4377,7 @@
         "codex-user",
         "codex-project-bench"
       ],
-      "catalog_hash": "fb2b6897c6f7c9a1c652832f6ad3b62195bf449f01c09000b321e3b612c51302",
+      "catalog_hash": "d943a6b420c4cc8dd538fb6d0d02e75b90904911a456166fccb14507bde1818b",
       "present": {
         "gbrain": 50,
         "gskills": 55,
