@@ -151,14 +151,14 @@ jobs:
           HEAD_SHA: ${{ steps.plan.outputs.head_sha }}
           REPO: ${{ github.repository }}
         run: |
-          RUNS_JSON="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate)"
-          node --input-type=module -e '
-            const raw = process.argv[1];
-            const headSha = process.argv[2];
+          gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate | node --input-type=module -e '
+            import fs from "node:fs";
+            const raw = fs.readFileSync(0, "utf8");
+            const headSha = process.argv[1];
             const pages = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
             const allRuns = pages.flatMap((p) => Array.isArray(p.check_runs) ? p.check_runs : []);
             const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
-            const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name);
+            const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name) || /\(advisory\)/i.test(name);
             const latestByName = new Map();
             for (const r of allRuns) {
               if (!r?.name || own.has(r.name)) continue;
@@ -190,7 +190,7 @@ jobs:
               process.exit(1);
             }
             console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required prefixes: " + required.join(", ") + ").");
-          ' "$RUNS_JSON" "$HEAD_SHA"
+          ' "$HEAD_SHA"
 
       - name: Choose GBrain stable commit
         if: steps.plan.outputs.needs_release == 'true'
