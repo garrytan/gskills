@@ -749,5 +749,81 @@ describe('Codex install/upgrade symlink migration and setup status', () => {
     const remStatus = gskills(['status', '--json'], env);
     expect(parseLastJson(remStatus.stdout).harnesses.codex.guard_enforcement.mode).toBe('reminder_only');
     expect(gskills(['status'], env).stdout).toContain('codex guard: reminder-only');
+
+    // Corrupting or deleting skill-index/codex-user/index.bin while leaving receipt.json intact
+    // MUST report healthy=false, index_verified=false, and status='corrupt'/'missing' (never 'ok').
+    const indexBinPath = path.join(paths.gskills, 'skill-index', 'codex-user', 'index.bin');
+    const origIndexBytes = fs.readFileSync(indexBinPath);
+    fs.writeFileSync(indexBinPath, Buffer.from('corrupted-index-bytes'));
+    const corruptStatus = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.skills_index;
+    const corruptDoc = parseLastJson(gskills(['doctor', '--json'], env).stdout).doctor.codex.skills.index;
+    expect(corruptStatus.healthy).toBe(false);
+    expect(corruptStatus.index_verified).toBe(false);
+    expect(corruptStatus.status).toBe('corrupt');
+    expect(corruptDoc.healthy).toBe(false);
+    expect(corruptDoc.status).toBe('corrupt');
+
+    fs.rmSync(indexBinPath);
+    const missingStatus = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.skills_index;
+    const missingDoc = parseLastJson(gskills(['doctor', '--json'], env).stdout).doctor.codex.skills.index;
+    expect(missingStatus.healthy).toBe(false);
+    expect(missingStatus.index_verified).toBe(false);
+    expect(missingStatus.status).toBe('missing');
+    expect(missingDoc.healthy).toBe(false);
+    expect(missingDoc.status).toBe('missing');
+
+    // Restoring index.bin restores healthy=true, status='ok'.
+    fs.writeFileSync(indexBinPath, origIndexBytes);
+    const restoredStatus = parseLastJson(gskills(['status', '--json'], env).stdout).harnesses.codex.skills_index;
+    expect(restoredStatus.healthy).toBe(true);
+    expect(restoredStatus.index_verified).toBe(true);
+    expect(restoredStatus.status).toBe('ok');
+  });
+
+  test('10. regression guards: --migrate-codex apply --dry-run is rejected with zero mutations, and gskills migrate codex preserves co-installed harnesses', () => {
+    const { root, env, paths } = makeCodexMachine('mig-dryrun-coinstall', {
+      extraShims: {
+        claude: 'exec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs')) + ' "$@"',
+      },
+      extraEnv: { FAKE_CLAUDE_VERSION: '2.1.332' },
+    });
+    const names = standaloneSkillNames().slice(0, 4);
+    const codexSkills = path.join(paths.codex, 'skills');
+    const { records } = seedLegacyPackSymlinks(root, codexSkills, names, { variant: 'different' });
+
+    // Co-install both Claude Code and Codex standalone.
+    const coInst = install(REPO, ['--standalone', '--yes', '--harness', 'claude-code,codex'], env);
+    expect(coInst.status, coInst.out).toBe(0);
+    expect(Object.keys(readJson(paths.state).harnesses).sort()).toEqual(['claude-code', 'codex']);
+
+    // Preview via gskills migrate codex --preview.
+    const prev = gskills(['migrate', 'codex', '--preview', '--standalone', '--json'], env);
+    expect(prev.status, prev.out).toBe(0);
+    const token = parseLastJson(prev.stdout).codex_migration.plan_token;
+
+    // --migrate-codex apply --dry-run MUST be refused before touching any symlink!
+    const badDry = install(REPO, ['--harness', 'codex', '--migrate-codex', 'apply', '--migrate-confirm', token, '--dry-run', '--standalone', '--json'], env);
+    expect(badDry.status).toBe(2);
+    expect(jsonError(badDry).code).toBe('GSKILLS_USAGE');
+    const badCliDry = gskills(['migrate', 'codex', '--apply', '--confirm', token, '--dry-run', '--standalone', '--json'], env);
+    expect(badCliDry.status).toBe(2);
+    expect(jsonError(badCliDry).code).toBe('GSKILLS_USAGE');
+    for (const r of records) {
+      expect(fs.lstatSync(r.linkPath).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(r.linkPath)).toBe(r.targetDir);
+    }
+    expect(fs.existsSync(path.join(paths.gskills, 'migrations'))).toBe(false);
+
+    // Real gskills migrate codex --apply MUST preserve claude-code alongside codex!
+    const app = gskills(['migrate', 'codex', '--apply', '--confirm', token, '--standalone', '--yes', '--json'], env);
+    expect(app.status, app.out).toBe(0);
+    const postState = readJson(paths.state);
+    expect(Object.keys(postState.harnesses).sort()).toEqual(['claude-code', 'codex']);
+    expect(postState.pending_detach ?? {}).toEqual({});
+    for (const n of names) {
+      expect(postState.skills[n]).toBeTruthy();
+      expect(fs.existsSync(path.join(codexSkills, n))).toBe(false);
+    }
+    assertTargetsUntouched(records);
   });
 });
