@@ -952,5 +952,87 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
       expect(hlOut.ephemeral_view).toBe(true);
       expect(hlOut.catalog).toBe('ephemeral-local');
     }
+
+    // PR 3 polish fixes (#1, #6, #7, #8, #9):
+    // #1: resolveSetClosure respects kept user-edited copies adding a new required dependency from an unselected set
+    const keptRoot = testDir('polish-kept-closure');
+    const origDir = path.join(keptRoot, 'orig');
+    const keptDir = path.join(keptRoot, 'kept');
+    fs.mkdirSync(path.join(origDir, 'p'), { recursive: true });
+    fs.mkdirSync(path.join(origDir, 'dep'), { recursive: true });
+    fs.mkdirSync(path.join(keptDir, 'p'), { recursive: true });
+    fs.writeFileSync(path.join(origDir, 'p', 'SKILL.md'), '---\nname: p\ndescription: Release parent.\n---\nBody.\n');
+    fs.writeFileSync(path.join(origDir, 'dep', 'SKILL.md'), '---\nname: dep\ndescription: Unselected dep.\n---\nBody.\n');
+    fs.writeFileSync(path.join(keptDir, 'p', 'SKILL.md'), '---\nname: p\ndescription: Edited parent.\ncomposes:\n  - dep\n---\nBody.\n');
+    const keptCatalog = [
+      { name: 'p', dir: path.join(origDir, 'p') },
+      { name: 'dep', dir: path.join(origDir, 'dep') },
+    ];
+    const keptClosure = resolveSetClosure(keptCatalog, [keptCatalog[0]], {
+      kept: [{ name: 'p', dir: path.join(keptDir, 'p') }],
+      sets: { default: { description: 'd', skills: ['p'] }, extra: { description: 'e', skills: ['dep'] } },
+    });
+    expect(keptClosure.skills.map((s) => s.name)).toEqual(['dep', 'p']);
+    expect(keptClosure.added.map((a) => a.child)).toEqual(['dep']);
+
+    // #9: deferred optional advisories do not emit a stale warning when a later-processed skill requires the same target
+    const defRoot = testDir('polish-deferred-opt');
+    fs.mkdirSync(path.join(defRoot, 'aaa-opt'), { recursive: true });
+    fs.mkdirSync(path.join(defRoot, 'zzz-req'), { recursive: true });
+    fs.mkdirSync(path.join(defRoot, 'shared-leaf'), { recursive: true });
+    fs.writeFileSync(path.join(defRoot, 'aaa-opt', 'SKILL.md'), '---\nname: aaa-opt\ndescription: Optional parent.\ncomposes:\n  - skill: shared-leaf\n    mode: optional\n---\nBody.\n');
+    fs.writeFileSync(path.join(defRoot, 'zzz-req', 'SKILL.md'), '---\nname: zzz-req\ndescription: Required parent.\ncomposes:\n  - shared-leaf\n---\nBody.\n');
+    fs.writeFileSync(path.join(defRoot, 'shared-leaf', 'SKILL.md'), '---\nname: shared-leaf\ndescription: Shared leaf.\n---\nBody.\n');
+    const defCat = ['aaa-opt', 'zzz-req', 'shared-leaf'].map((name) => ({ name, dir: path.join(defRoot, name) }));
+    const defClosure = resolveSetClosure(defCat, [defCat[0], defCat[1]], {
+      sets: { default: { description: 'd', skills: ['aaa-opt', 'zzz-req'] }, leaf: { description: 'l', skills: ['shared-leaf'] } },
+    });
+    expect(defClosure.skills.map((s) => s.name)).toEqual(['aaa-opt', 'shared-leaf', 'zzz-req']);
+    expect(defClosure.warnings.filter((w) => w.code === 'GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED')).toEqual([]);
+
+    // #7 & #8: doctor honors custom config.json limits AND surfaces composes/duplicate
+    const docPolRoot = testDir('polish-doctor-limits-dup');
+    const docPolEnv = makeHarnessEnv(docPolRoot, 'codex');
+    const docPolPaths = gskillsPaths(docPolEnv);
+    fs.mkdirSync(path.join(docPolPaths.skills, 'dup-parent'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-a'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-b'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-c'), { recursive: true });
+    fs.writeFileSync(path.join(docPolPaths.skills, 'dup-parent', 'SKILL.md'), '---\nname: dup-parent\ndescription: Duplicate target.\ncomposes:\n  - deep-c\n  - gsk:deep-c\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-a', 'SKILL.md'), '---\nname: deep-a\ndescription: Depth 2 root.\ncomposes:\n  - deep-b\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-b', 'SKILL.md'), '---\nname: deep-b\ndescription: Mid.\ncomposes:\n  - deep-c\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-c', 'SKILL.md'), '---\nname: deep-c\ndescription: Leaf.\n---\nBody.\n');
+    fs.mkdirSync(docPolPaths.gskills, { recursive: true });
+    fs.writeFileSync(
+      path.join(docPolPaths.gskills, 'config.json'),
+      JSON.stringify({ skills: { resolver: { compose_max_depth: 1 } } }, null, 2),
+    );
+    const docPolRes = checkInstalledComposeClosure(
+      docPolPaths,
+      { install_profile: 'standalone', resolver_state_root: docPolPaths.gskills, harnesses: { codex: { catalog: 'codex-user' } } },
+      { env: docPolEnv },
+    );
+    expect(docPolRes.ok).toBe(false);
+    expect(docPolRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/duplicate' && w.skill === 'dup-parent')).toBe(true);
+    expect(docPolRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth' && w.skill === 'deep-a')).toBe(true);
+
+    // #6: skills resolve emits optional_omitted when only optional branches push closure past token budget
+    const optBudRoot = testDir('polish-opt-budget');
+    fs.mkdirSync(path.join(optBudRoot, 'opt-parent'), { recursive: true });
+    fs.mkdirSync(path.join(optBudRoot, 'huge-opt'), { recursive: true });
+    fs.writeFileSync(
+      path.join(optBudRoot, 'opt-parent', 'SKILL.md'),
+      '---\nname: opt-parent\ndescription: Small parent with huge optional dep.\ncomposes:\n  - skill: huge-opt\n    mode: optional\n---\nSmall body.\n',
+    );
+    fs.writeFileSync(
+      path.join(optBudRoot, 'huge-opt', 'SKILL.md'),
+      '---\nname: huge-opt\ndescription: Huge optional dep.\n---\n' + 'engineering rule wording '.repeat(1200) + '\n',
+    );
+    const optBudRun = run(bun(), [CLI, 'skills', 'resolve', 'opt-parent', '--dir', optBudRoot, '--json'], docPolEnv);
+    expect(optBudRun.status, optBudRun.out).toBe(0);
+    const optBudOut = JSON.parse(optBudRun.stdout.trim());
+    expect(optBudOut.status).toBe('optional_omitted');
+    expect(optBudOut.within_budget).toBe(true);
+    expect(optBudOut.diagnostics.some((d) => d.code === 'compose_optional_dropped')).toBe(true);
   });
 });

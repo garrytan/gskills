@@ -52,7 +52,8 @@ export function renderJobs({ files, text }) {
   if (!Array.isArray(source?.jobs)) throw new JobsError(SOURCE + " needs a jobs list");
   const sets = json(text("sets.json") ?? "")?.sets ?? {};
   const modes = json(text("brain-modes.json") ?? "")?.skills ?? null;
-  const standaloneCount = modes ? Object.values(modes).filter((m) => m?.brain_mode !== "required").length : null;
+  const optInSkills = new Set(Object.values(sets).filter((s) => s?.opt_in_only === true).flatMap((s) => s?.skills ?? []));
+  const standaloneCount = modes ? Object.entries(modes).filter(([name, m]) => m?.brain_mode !== "required" && !optInSkills.has(name)).length : null;
   const standalonePhrase = standaloneCount == null ? "all standalone skills" : "all " + standaloneCount + " standalone skills";
   const standaloneLabel = standaloneCount == null ? "standalone" : standaloneCount + "-skill standalone";
   const setOf = new Map();

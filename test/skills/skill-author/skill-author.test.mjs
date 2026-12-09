@@ -1,0 +1,206 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validateComposeDirs, validateComposeGraph } from '../../../lib/compose-check.mjs';
+import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
+import { testDir } from '../../install/helpers.mjs';
+import { runCli, validateComposePath } from '../../../skills/skill-author/scripts/validate-compose.mjs';
+
+setDefaultTimeout(30_000);
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const SKILL_DIR = path.join(REPO, 'skills', 'skill-author');
+const SCRIPT = path.join(SKILL_DIR, 'scripts', 'validate-compose.mjs');
+
+function runScript(args) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd: REPO });
+}
+
+describe('skills/skill-author — metadata, catalog registration, and CLI validator', () => {
+  test('is registered in agent-upkeep (never default) with brain_mode: none and passes compose-check cleanly', () => {
+    const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    expect(sets.default.skills).not.toContain('skill-author');
+    expect(sets['agent-upkeep'].skills).toContain('skill-author');
+    expect(modes['skill-author']).toEqual({ brain_mode: 'none' });
+
+    const res = validateComposeDirs([SKILL_DIR], { rootDir: REPO, sets, brainModes: modes, aliasMode: 'error' });
+    expect(res.ok).toBe(true);
+    expect(res.errors).toEqual([]);
+    expect(res.warnings).toEqual([]);
+  });
+
+  test('CLI handles --help, rejects missing args and unknown flags, and validates real repo drafting-reference pair cleanly', () => {
+    const help = runScript(['--help']);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('Usage:');
+
+    const missing = runScript([]);
+    expect(missing.status).toBe(2);
+
+    const unknown = runScript(['--bogus-flag']);
+    expect(unknown.status).toBe(2);
+
+    const repoPair = runScript([
+      path.join(REPO, 'skills', 'spec-sheet-pdf-generator'),
+      '--skills-root', path.join(REPO, 'skills'),
+      '--sets', path.join(REPO, 'sets.json'),
+      '--brain-modes', path.join(REPO, 'brain-modes.json'),
+      '--strict-alias',
+      '--json',
+    ]);
+    expect(repoPair.status, repoPair.stdout + repoPair.stderr).toBe(0);
+    const out = JSON.parse(repoPair.stdout);
+    expect(out.ok).toBe(true);
+    expect(out.canonical_engine).toBe('in-repo');
+    expect(out.error_count).toBe(0);
+    expect(out.warning_count).toBe(0);
+    expect(out.graphs['spec-sheet-pdf-generator'].descendants.map((d) => d.slug)).toEqual(['open-drafting-standard']);
+  });
+
+  test('catches cycles, missing section anchors, duplication, deprecated uses:, closure violations, and symlinked targets', async () => {
+    const root = testDir('skill-author-cases');
+    const writeSkill = (slug, fm, body) => {
+      const dir = path.join(root, slug);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + slug + '\ndescription: Synthetic skill ' + slug + ' for testing.\n' + fm + '---\n\n' + body);
+      return dir;
+    };
+
+    const leafRules = [
+      '# Shared Normative Law',
+      '',
+      '## Composability Contract',
+      'Owns all calibration limits.',
+      '',
+      '## §1 Tolerance Matrix',
+      '- Always verify every primary fixture surface against datum plane A before measuring secondary bores.',
+      '- Never allow nominal clearance margins below two millimeters on pressurized enclosure flanges.',
+      '- Always record calibration certificate dates in ISO format inside every release inspection sheet.',
+      '- Never ship assemblies whose torque verification logs omit operator stamp and lot identifier.',
+      '',
+    ].join('\n');
+    writeSkill('law-leaf', 'mutating: false\n', leafRules);
+
+    const dupParent = writeSkill(
+      'dup-parent',
+      'mutating: true\ncomposes:\n  - skill: law-leaf\n    mode: required\n    sections:\n      - "§1"\n',
+      '# Dup Parent\n\n## Composed Skills\n- law-leaf\n\n' + leafRules,
+    );
+    const dupRes = await validateComposePath(dupParent, { skillsRoot: root });
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.errors.some((e) => e.code === 'composes/duplication')).toBe(true);
+
+    const badSecParent = writeSkill(
+      'bad-sec-parent',
+      'mutating: true\ncomposes:\n  - skill: law-leaf\n    mode: required\n    sections:\n      - "§9"\n',
+      '# Bad Sec\n\n## Composed Skills\n- law-leaf\n',
+    );
+    const secRes = await validateComposePath(badSecParent, { skillsRoot: root });
+    expect(secRes.ok).toBe(false);
+    expect(secRes.errors.some((e) => e.code === 'composes/section-missing')).toBe(true);
+
+    writeSkill('cyc-a', 'mutating: false\ncomposes:\n  - cyc-b\n', '# A\n');
+    const cycB = writeSkill('cyc-b', 'mutating: false\ncomposes:\n  - cyc-a\n', '# B\n');
+    const cycRes = await validateComposePath(cycB, { skillsRoot: root });
+    expect(cycRes.ok).toBe(false);
+    expect(cycRes.errors.some((e) => e.code === 'composes/cycle')).toBe(true);
+
+    const usesParent = writeSkill('uses-parent', 'mutating: true\nuses:\n  - law-leaf\n', '# Uses Parent\n');
+    const warnUses = await validateComposePath(usesParent, { skillsRoot: root });
+    expect(warnUses.ok).toBe(true);
+    expect(warnUses.warnings.some((w) => w.code === 'composes/alias-uses')).toBe(true);
+    const errUses = await validateComposePath(usesParent, { skillsRoot: root, strictAlias: true });
+    expect(errUses.ok).toBe(false);
+    expect(errUses.errors.some((e) => e.code === 'composes/alias-uses')).toBe(true);
+
+    // Portable fallback (--no-canonical) reports unavailable honestly and catches dangling targets
+    const dangParent = writeSkill('dang-parent', 'mutating: true\ncomposes:\n  - nonexistent-skill\n', '# Dangling\n');
+    const portRes = await validateComposePath(dangParent, { skillsRoot: root, noCanonical: true });
+    expect(portRes.ok).toBe(false);
+    expect(portRes.canonical_engine).toBe('unavailable');
+    expect(portRes.errors.some((e) => e.code === 'composes/dangling')).toBe(true);
+
+    // Symlink target refusal
+    const symLink = path.join(root, 'sym-target');
+    fs.symlinkSync(path.join(root, 'law-leaf'), symLink);
+    const symRes = await validateComposePath(symLink);
+    expect(symRes.ok).toBe(false);
+    expect(symRes.code).toBe('SA_PATH_UNSAFE');
+
+    // runCli in-process JSON check
+    const cliOut = await runCli([path.join(root, 'law-leaf'), '--skills-root', root, '--json']);
+    expect(cliOut.status).toBe(0);
+    expect(JSON.parse(cliOut.stdout).ok).toBe(true);
+  });
+
+  test('routing-eval.jsonl hits >=80% positive activation without hijacking neighbors or triggering on nulls', async () => {
+    const root = testDir('skill-author-routing');
+    const fullDir = path.join(root, 'full');
+    const standaloneDir = path.join(root, 'standalone');
+    fs.mkdirSync(fullDir, { recursive: true });
+    fs.mkdirSync(standaloneDir, { recursive: true });
+
+    const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
+    for (const name of Object.keys(modes)) {
+      fs.cpSync(path.join(REPO, 'skills', name), path.join(fullDir, name), { recursive: true });
+      if (modes[name].brain_mode !== 'required') {
+        fs.cpSync(path.join(REPO, 'skills', name), path.join(standaloneDir, name), { recursive: true });
+      }
+    }
+
+    const stateRoot = path.join(root, 'state');
+    fs.mkdirSync(stateRoot, { recursive: true });
+    const runtime = {
+      hostId: 'gskills',
+      hostVersion: '1.0.0',
+      rebuildCommandPrefix: ['gskills'],
+      allowedRebuildPrefixes: ['gskills'],
+      paths: {
+        stateRoot,
+        configFile: path.join(stateRoot, 'config.json'),
+        claudeUserSettings: path.join(root, '.claude', 'settings.json'),
+        claudeManagedSettings: [],
+        claudeUserSkillsDir: path.join(root, '.claude', 'skills'),
+        codexHooksFile: path.join(root, '.codex', 'hooks.json'),
+        codexConfigFile: path.join(root, '.codex', 'config.toml'),
+        codexManagedHooks: [],
+      },
+    };
+
+    await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
+    await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(85);
+    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(132);
+
+    const rows = fs
+      .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim() && !l.trim().startsWith('//'))
+      .map((l) => JSON.parse(l));
+    const positives = rows.filter((r) => r.expected_skill === 'skill-author');
+    const neighbors = rows.filter((r) => r.expected_skill && r.expected_skill !== 'skill-author');
+    const nulls = rows.filter((r) => r.expected_skill === null);
+
+    for (const catalog of ['standalone-test', 'full-test']) {
+      let hits = 0;
+      for (const row of positives) {
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        if ((output.suggestions ?? []).map((s) => s.id).includes('skill-author')) hits++;
+      }
+      expect(hits / positives.length, catalog).toBeGreaterThanOrEqual(0.8);
+
+      for (const row of neighbors) {
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        expect(output.suggestions?.[0]?.id, catalog + ':' + row.intent).not.toBe('skill-author');
+      }
+
+      for (const row of nulls) {
+        const { output } = await resolveSkills({ message: row.intent, harness: 'codex' }, { runtime, catalogs: [catalog], router: false });
+        expect(output.suggestions ?? [], catalog + ':' + row.intent).toEqual([]);
+      }
+    }
+  });
+});

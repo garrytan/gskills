@@ -1,0 +1,9 @@
+// Routing eval fixtures for skills/spec-sheet-pdf-generator. Positive generator queries, standalone standard decoys, and null decoys.
+{"intent":"generate component spec sheet PDF and SVG blueprint from my part JSON file","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"create an engineering spec sheet PDF with multi-view orthographic drawings and parameter linting","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"render mechanical spec blueprint from JSON and run the rendered-page visual review","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"build a CAD-style spec sheet and SVG drawing for mounting bracket PN-4020-A","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"lint and generate a part specification blueprint package from bracket.spec.json","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"check engineering drawing tolerances and GD&T datum frame rules for an existing blueprint","expected_skill":"open-drafting-standard"}
+{"intent":"author a composable skill with composes frontmatter and section anchors","expected_skill":"skill-author"}
+{"intent":"what is the melting point of pure aluminum","expected_skill":null}

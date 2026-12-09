@@ -15,6 +15,7 @@ original MIT-licensed work.
 | `name` | Required | Required | Lowercase kebab-case slug, <= 64 chars (`AW_INVALID_NAME`). |
 | `description` | Required | Required | 20–1024 chars (`AW_INVALID_DESCRIPTION`). |
 | `triggers` | Required | Required | Non-empty unique array of natural-language phrases. |
+| `composes` | Optional | Optional | 1–8 unique composed skill targets: slug string or `{ skill, mode?: "required" \| "optional", sections?, role? }` (`AW_INVALID_COMPOSES`). |
 | `workflow_kind` | Optional (`"action"`) | Optional (`"action"`) | `"action"` or `"digest_or_alert"`. |
 | `risk_tier` | `"light"` | `"full"` | Auto-upgraded to `"full"` if `apps.length >= 2`, any external side effect, `payload_trust === "untrusted"`, or Stage >= 2. |
 | `data_sensitivity` | `"public"` \| `"private_owner"` | `"public"` \| `"private_owner"` | `"private_owner"` requires `audience: owner` in `SKILL.md`. |
@@ -224,7 +225,7 @@ original MIT-licensed work.
 | `AW_IO_ERROR` / `AW_UNEXPECTED` | 3 | Filesystem error or unexpected exception (sanitized trace written to TMPDIR with stderr fallback). |
 | `AW_PATH_UNSAFE` | 1 | Symlink, FIFO/special file, depth/entry/byte cap exceeded, or unreadable tree. |
 | `AW_TEMPLATE_INCOMPLETE` | 1 | `init` template still has `template_status: "incomplete_template"` or `TODO:` placeholders. |
-| `AW_SCHEMA_VERSION` / `AW_INVALID_*` | 1 | Missing or malformed schema v1 fields. |
+| `AW_SCHEMA_VERSION` / `AW_INVALID_*` | 1 | Missing or malformed schema v1 fields (including `AW_INVALID_COMPOSES` for invalid `composes` entries, self-references, or duplicates). |
 | `AW_GOAL_INCOMPLETE` | 1 | Missing `goal.outcome`, `goal.success_metric`, or `goal.process_reviewed_against_goal: true`. |
 | `AW_STEPS_INVALID` | 1 | Empty/malformed `process.steps`, duplicate step IDs, or invalid step `kind`/`side_effect`/`enforcement`. |
 | `AW_TRIGGER_INVALID` / `AW_SCHEDULE_INVALID` | 1 | Unsupported `trigger.kind`, unknown `trigger.harness`, bad `payload_trust`, or malformed `schedule_expr` / `interval_minutes`. |

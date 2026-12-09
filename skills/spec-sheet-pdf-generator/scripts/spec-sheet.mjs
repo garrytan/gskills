@@ -1,0 +1,977 @@
+#!/usr/bin/env node
+// Deterministic offline engineering spec-sheet parameter linter and SVG/PDF
+// blueprint generator for skills/spec-sheet-pdf-generator.
+// Zero third-party dependencies; runs on Node.js 20.11+ or Bun 1.4+.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT_FILE = fileURLToPath(import.meta.url);
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const OPEN_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+
+export const SHEET_FORMATS = Object.freeze({
+  A4: { width: 297, height: 210, margin: 10, leftMargin: 20, tbWidth: 170, tbHeight: 42 },
+  A3: { width: 420, height: 297, margin: 10, leftMargin: 20, tbWidth: 180, tbHeight: 46 },
+  A2: { width: 594, height: 420, margin: 10, leftMargin: 20, tbWidth: 180, tbHeight: 48 },
+  A1: { width: 841, height: 594, margin: 20, leftMargin: 20, tbWidth: 180, tbHeight: 50 },
+  'ANSI-A': { width: 279.4, height: 215.9, margin: 12.7, leftMargin: 12.7, tbWidth: 165, tbHeight: 42 },
+  'ANSI-B': { width: 431.8, height: 279.4, margin: 12.7, leftMargin: 12.7, tbWidth: 175, tbHeight: 46 },
+  'ANSI-C': { width: 558.8, height: 431.8, margin: 19.0, leftMargin: 19.0, tbWidth: 175, tbHeight: 48 },
+  'ANSI-D': { width: 863.6, height: 558.8, margin: 19.0, leftMargin: 19.0, tbWidth: 175, tbHeight: 50 },
+});
+
+export const PREFERRED_SCALES = Object.freeze(new Set(['1:1', '1:2', '1:5', '1:10', '1:20', '2:1', '5:1', '10:1']));
+export const VALID_PROJECTIONS = Object.freeze(new Set(['THIRD-ANGLE-ANSI', 'FIRST-ANGLE-ISO']));
+export const VALID_UNITS = Object.freeze(new Set(['mm', 'in']));
+export const VALID_TOLERANCE_CLASSES = Object.freeze(new Set(['f', 'm', 'c']));
+const PLANAR_NON_SIZE_CONTROLS = new Set(['flatness', 'surface_profile', 'straightness_surface', 'perpendicularity_plane']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const USAGE = [
+  'Usage:',
+  '  node spec-sheet.mjs init <out-spec.json>',
+  '  node spec-sheet.mjs lint <spec.json> [--json]',
+  '  node spec-sheet.mjs build <spec.json> --out <dir> [--force-draft] [--json]',
+  '',
+  'Options:',
+  '  --out <dir>       Output directory for SVG, PDF, and lint JSON artifacts',
+  '  --force-draft     Allow building watermarked draft artifacts despite lint errors',
+  '  --json            Emit structured JSON output',
+  '  --help, -h        Show this usage text',
+].join('\n');
+
+function hasSymlinkComponent(targetPath) {
+  const resolved = path.resolve(targetPath);
+  const root = path.parse(resolved).root;
+  const rel = path.relative(root, resolved);
+  if (!rel) return null;
+  let cur = root;
+  for (const part of rel.split(path.sep)) {
+    cur = path.join(cur, part);
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (!st) return null;
+    if (st.isSymbolicLink()) return cur;
+  }
+  return null;
+}
+
+function readRegularJsonFile(filePath) {
+  const abs = path.resolve(filePath);
+  const sym = hasSymlinkComponent(abs);
+  if (sym) return { ok: false, code: 'SS_PATH_UNSAFE', error: 'Refusing symlinked path: ' + sym };
+  let fd;
+  try {
+    fd = fs.openSync(abs, OPEN_NOFOLLOW);
+  } catch (err) {
+    return { ok: false, code: 'SS_IO_ERROR', error: 'Cannot open spec file: ' + abs + ' (' + (err?.code || 'error') + ')' };
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { ok: false, code: 'SS_PATH_UNSAFE', error: 'Spec path is not a regular file: ' + abs };
+    if (st.size > MAX_JSON_BYTES) return { ok: false, code: 'SS_SIZE_CAP', error: 'Spec file exceeds ' + MAX_JSON_BYTES + '-byte cap.' };
+    const buf = Buffer.allocUnsafe(Math.min(65536, Math.max(1, MAX_JSON_BYTES + 1)));
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > MAX_JSON_BYTES) return { ok: false, code: 'SS_SIZE_CAP', error: 'Spec file exceeded ' + MAX_JSON_BYTES + '-byte cap.' };
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    const text = Buffer.concat(chunks, total).toString('utf8');
+    try {
+      const data = JSON.parse(text);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return { ok: false, code: 'SS_INVALID_JSON', error: 'Component spec must be a JSON object.' };
+      }
+      return { ok: true, data };
+    } catch (e) {
+      return { ok: false, code: 'SS_INVALID_JSON', error: 'Invalid JSON in spec file: ' + e.message };
+    }
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+  }
+}
+
+function writeAtomic(filePath, content) {
+  const dir = path.dirname(filePath);
+  const tmp = path.join(dir, '.' + path.basename(filePath) + '.' + crypto.randomBytes(6).toString('hex') + '.tmp');
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, filePath);
+}
+
+export function parseScaleRatio(scaleStr) {
+  if (typeof scaleStr !== 'string') return null;
+  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(scaleStr.trim());
+  if (!m) return null;
+  const num = Number(m[1]);
+  const den = Number(m[2]);
+  if (!Number.isFinite(num) || !Number.isFinite(den) || num <= 0 || den <= 0) return null;
+  return num / den;
+}
+
+export function generalLinearToleranceMm(nominalMm, tolClass = 'm') {
+  const table = {
+    f: [0.05, 0.05, 0.10, 0.15, 0.20],
+    m: [0.10, 0.10, 0.15, 0.20, 0.30],
+    c: [0.20, 0.30, 0.50, 0.80, 1.20],
+  }[tolClass] ?? [0.10, 0.10, 0.15, 0.20, 0.30];
+  if (nominalMm <= 6) return table[0];
+  if (nominalMm <= 30) return table[1];
+  if (nominalMm <= 120) return table[2];
+  if (nominalMm <= 400) return table[3];
+  return table[4];
+}
+
+export function sampleSpec() {
+  return {
+    schema_version: 1,
+    part: {
+      part_number: 'PN-4020-A',
+      revision: 'REV-A',
+      title: 'ACTUATOR MOUNTING BRACKET',
+      material: '6061-T6 ALUMINUM',
+      finish: 'CLEAR ANODIZE TYPE II',
+      author: 'Example Engineering',
+      checker: 'QA Drafting Desk',
+      date: '2026-12-08',
+      sheet_index: 1,
+      sheet_count: 1,
+    },
+    sheet: {
+      size: 'A3',
+      units: 'mm',
+      scale: '1:1',
+      projection: 'THIRD-ANGLE-ANSI',
+      tolerance_class: 'm',
+      font_height_mm: 3.0,
+    },
+    envelope: {
+      width: 120,
+      height: 60,
+      depth: 40,
+    },
+    datums: [
+      { label: 'A', feature: 'Bottom mounting face', view: 'front' },
+      { label: 'B', feature: 'Primary bearing bore axis', view: 'front' },
+      { label: 'C', feature: 'Left locating edge', view: 'front' },
+    ],
+    features: [
+      {
+        id: 'F1',
+        kind: 'bore',
+        label: 'MAIN BEARING BORE',
+        x: 42,
+        y: 30,
+        diameter: 24,
+        tol_plus: 0.02,
+        tol_minus: 0.0,
+        critical: true,
+        ra_um: 0.8,
+      },
+      {
+        id: 'F2',
+        kind: 'bore',
+        label: 'MOUNTING HOLE LEFT',
+        x: 16,
+        y: 16,
+        diameter: 8.5,
+        tol_plus: 0.1,
+        tol_minus: 0.1,
+        critical: false,
+      },
+      {
+        id: 'F3',
+        kind: 'bore',
+        label: 'MOUNTING HOLE RIGHT',
+        x: 104,
+        y: 16,
+        diameter: 8.5,
+        tol_plus: 0.1,
+        tol_minus: 0.1,
+        critical: false,
+      },
+      {
+        id: 'F4',
+        kind: 'slot',
+        label: 'ALIGNMENT SLOT',
+        x: 84,
+        y: 38,
+        width: 18,
+        height: 8,
+        tol_plus: 0.05,
+        tol_minus: 0.05,
+        critical: true,
+        ra_um: 1.6,
+      },
+    ],
+    fcf: [
+      {
+        id: 'G1',
+        control: 'flatness',
+        symbol: 'FLAT',
+        tolerance: 0.05,
+        modifier: null,
+        datums: [],
+        applies_to: 'Datum A mounting face',
+        feature_kind: 'planar',
+      },
+      {
+        id: 'G2',
+        control: 'position',
+        symbol: 'POS',
+        tolerance: 0.15,
+        diameter_zone: true,
+        modifier: 'M',
+        datums: ['A', 'B', 'C'],
+        applies_to: 'F2, F3 mounting holes',
+        feature_kind: 'size',
+      },
+      {
+        id: 'G3',
+        control: 'perpendicularity',
+        symbol: 'PERP',
+        tolerance: 0.05,
+        diameter_zone: true,
+        modifier: 'M',
+        datums: ['A'],
+        applies_to: 'F1 bearing bore',
+        feature_kind: 'size',
+      },
+    ],
+    dimensions: [
+      { id: 'D1', axis: 'x', view: 'front', nominal: 120, tol_plus: 0.15, tol_minus: 0.15, span: 'overall', reference: false, label_offset_mm: 12 },
+      { id: 'D2', axis: 'x', view: 'front', nominal: 42, tol_plus: 0.1, tol_minus: 0.1, span: 'segment', reference: false, label_offset_mm: 20 },
+      { id: 'D3', axis: 'x', view: 'front', nominal: 78, span: 'segment', reference: true, label_offset_mm: 20 },
+      { id: 'D4', axis: 'y', view: 'front', nominal: 60, tol_plus: 0.15, tol_minus: 0.15, span: 'overall', reference: false, label_offset_mm: 12 },
+      { id: 'D5', axis: 'z', view: 'top', nominal: 40, tol_plus: 0.15, tol_minus: 0.15, span: 'overall', reference: false, label_offset_mm: 12 },
+    ],
+    notes: [
+      'BREAK ALL SHARP EDGES 0.5 MM MAX UNLESS OTHERWISE SPECIFIED.',
+      'REMOVE ALL BURRS AND MACHINING CHIPS PRIOR TO ANODIZING.',
+    ],
+  };
+}
+
+function rectsOverlap(a, b, pad = 0) {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+export function computeLayout(spec) {
+  const fmt = SHEET_FORMATS[spec?.sheet?.size] ?? SHEET_FORMATS.A3;
+  const ratio = parseScaleRatio(spec?.sheet?.scale) ?? 1;
+  const unitFactor = spec?.sheet?.units === 'in' ? 25.4 : 1;
+  const drawW = (Number(spec?.envelope?.width) || 0) * unitFactor * ratio;
+  const drawH = (Number(spec?.envelope?.height) || 0) * unitFactor * ratio;
+  const drawD = (Number(spec?.envelope?.depth) || 0) * unitFactor * ratio;
+
+  const drawable = {
+    x: fmt.leftMargin,
+    y: fmt.margin,
+    w: fmt.width - fmt.leftMargin - fmt.margin,
+    h: fmt.height - 2 * fmt.margin,
+  };
+  const titleBlock = {
+    x: drawable.x + drawable.w - fmt.tbWidth,
+    y: drawable.y + drawable.h - fmt.tbHeight,
+    w: fmt.tbWidth,
+    h: fmt.tbHeight,
+  };
+
+  const viewGap = 32;
+  const padLeft = 28;
+  const padTop = 26;
+  const isFirstAngle = spec?.sheet?.projection === 'FIRST-ANGLE-ISO';
+
+  let front;
+  let top;
+  let side;
+
+  if (!isFirstAngle) {
+    // THIRD-ANGLE-ANSI: Top sits ABOVE Front; Right-Side sits TO THE RIGHT of Front.
+    top = { x: drawable.x + padLeft, y: drawable.y + padTop, w: drawW, h: drawD };
+    front = { x: drawable.x + padLeft, y: top.y + top.h + viewGap, w: drawW, h: drawH };
+    side = { x: front.x + front.w + viewGap, y: front.y, w: drawD, h: drawH };
+  } else {
+    // FIRST-ANGLE-ISO: Right-Side sits TO THE LEFT of Front; Top sits BELOW Front.
+    side = { x: drawable.x + padLeft, y: drawable.y + padTop, w: drawD, h: drawH };
+    front = { x: side.x + side.w + viewGap, y: drawable.y + padTop, w: drawW, h: drawH };
+    top = { x: front.x, y: front.y + front.h + viewGap, w: drawW, h: drawD };
+  }
+
+  return {
+    format: fmt,
+    scaleRatio: ratio,
+    unitFactor,
+    drawable,
+    titleBlock,
+    views: { front, top, side },
+    projection: spec?.sheet?.projection ?? 'THIRD-ANGLE-ANSI',
+  };
+}
+
+export function lintSpec(spec) {
+  const errors = [];
+  const warnings = [];
+  const err = (code, field, message, fix) => errors.push({ code, severity: 'error', field, message, fix });
+  const warn = (code, field, message, fix) => warnings.push({ code, severity: 'warning', field, message, fix });
+
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    err('SS_SCHEMA', '$', 'Component spec must be a JSON object.', 'Run spec-sheet.mjs init <file> to create a valid spec.');
+    return { ok: false, errors, warnings, layout: null };
+  }
+  if (spec.schema_version !== 1) {
+    err('SS_SCHEMA_VERSION', '$.schema_version', 'schema_version must be 1.', 'Set schema_version: 1.');
+  }
+
+  // 1. Title-block completeness (§1)
+  const p = spec.part ?? {};
+  const requiredPartFields = ['part_number', 'revision', 'title', 'material', 'finish', 'author', 'checker', 'date'];
+  for (const f of requiredPartFields) {
+    if (typeof p[f] !== 'string' || !p[f].trim()) {
+      err('SS_TITLE_BLOCK', '$.part.' + f, 'Mandatory title-block field "' + f + '" is missing or empty.', 'Populate part.' + f + ' per open-drafting-standard §1.');
+    }
+  }
+  if (typeof p.date === 'string' && p.date.trim() && !ISO_DATE_RE.test(p.date.trim())) {
+    err('SS_TITLE_BLOCK', '$.part.date', 'Title-block date must use ISO-8601 YYYY-MM-DD format.', 'Set part.date to YYYY-MM-DD.');
+  }
+  if (!Number.isInteger(p.sheet_index) || !Number.isInteger(p.sheet_count) || p.sheet_index < 1 || p.sheet_count < p.sheet_index) {
+    err('SS_TITLE_BLOCK', '$.part.sheet_index', 'Invalid sheet pagination (sheet_index / sheet_count).', 'Set integers 1 <= sheet_index <= sheet_count.');
+  }
+
+  // 2. Sheet, scale, units, projection (§1, §2, §3)
+  const s = spec.sheet ?? {};
+  if (!SHEET_FORMATS[s.size]) {
+    err('SS_SHEET_SIZE', '$.sheet.size', 'Unsupported sheet size "' + String(s.size) + '".', 'Use one of: ' + Object.keys(SHEET_FORMATS).join(', ') + '.');
+  }
+  if (!VALID_UNITS.has(s.units)) {
+    err('SS_UNITS', '$.sheet.units', 'Primary units must be "mm" or "in".', 'Set sheet.units to "mm" or "in".');
+  }
+  if (typeof s.scale !== 'string' || !s.scale.trim()) {
+    err('SS_SCALE', '$.sheet.scale', 'Sheet scale is required.', 'Set sheet.scale to a preferred ratio such as "1:1" or "1:2".');
+  } else if (/^nts$/i.test(s.scale.trim())) {
+    err('SS_SCALE_NTS', '$.sheet.scale', 'Scale "NTS" (Not To Scale) is forbidden on machined drawings.', 'Set a numeric scale ratio (e.g. "1:1", "1:2").');
+  } else if (!parseScaleRatio(s.scale)) {
+    err('SS_SCALE', '$.sheet.scale', 'Invalid scale ratio "' + s.scale + '".', 'Use numeric ratio syntax like "1:1", "1:2", or "2:1".');
+  } else if (!PREFERRED_SCALES.has(s.scale.trim()) && (!s.scale_justification || typeof s.scale_justification !== 'string' || !s.scale_justification.trim())) {
+    err('SS_SCALE_NONPREFERRED', '$.sheet.scale', 'Non-preferred scale "' + s.scale + '" requires scale_justification.', 'Use a preferred scale (' + [...PREFERRED_SCALES].join(', ') + ') or add sheet.scale_justification.');
+  }
+  if (!VALID_PROJECTIONS.has(s.projection)) {
+    err('SS_PROJECTION', '$.sheet.projection', 'Projection must be "THIRD-ANGLE-ANSI" or "FIRST-ANGLE-ISO".', 'Set sheet.projection per open-drafting-standard §2.');
+  }
+  if (!VALID_TOLERANCE_CLASSES.has(s.tolerance_class)) {
+    err('SS_TOLERANCE_CLASS', '$.sheet.tolerance_class', 'General tolerance class must be "f", "m", or "c".', 'Set sheet.tolerance_class per open-drafting-standard §5.');
+  }
+  const fontH = Number(s.font_height_mm ?? 3.0);
+  if (!Number.isFinite(fontH) || fontH < 2.5) {
+    err('SS_FONT_HEIGHT', '$.sheet.font_height_mm', 'Text height (' + fontH + ' mm) is below the 2.5 mm legibility floor.', 'Set sheet.font_height_mm >= 2.5 per open-drafting-standard §1.');
+  }
+
+  // 3. Envelope geometry
+  const env = spec.envelope ?? {};
+  for (const dim of ['width', 'height', 'depth']) {
+    if (typeof env[dim] !== 'number' || !Number.isFinite(env[dim]) || env[dim] <= 0) {
+      err('SS_ENVELOPE', '$.envelope.' + dim, 'Envelope ' + dim + ' must be a positive finite number.', 'Set envelope.' + dim + ' > 0.');
+    }
+  }
+
+  // 4. Datums & GD&T Feature Control Frames (§4)
+  const declaredDatums = new Set();
+  if (Array.isArray(spec.datums)) {
+    for (let i = 0; i < spec.datums.length; i++) {
+      const d = spec.datums[i];
+      if (!d || typeof d.label !== 'string' || !/^[A-Z]$/.test(d.label.trim())) {
+        err('SS_DATUM_INVALID', '$.datums[' + i + ']', 'Datum label must be a single uppercase letter (A-Z).', 'Use uppercase letters such as A, B, C.');
+      } else {
+        declaredDatums.add(d.label.trim());
+      }
+    }
+  }
+  if (Array.isArray(spec.fcf)) {
+    for (let i = 0; i < spec.fcf.length; i++) {
+      const f = spec.fcf[i];
+      const fPath = '$.fcf[' + i + ']';
+      if (!f || typeof f !== 'object') {
+        err('SS_FCF_INVALID', fPath, 'Feature control frame entry must be an object.', 'Provide { control, tolerance, datums, applies_to }.');
+        continue;
+      }
+      if (typeof f.tolerance !== 'number' || !Number.isFinite(f.tolerance) || f.tolerance <= 0) {
+        err('SS_FCF_INVALID', fPath + '.tolerance', 'FCF tolerance zone must be a positive number.', 'Set a positive tolerance value.');
+      }
+      const mod = f.modifier ? String(f.modifier).trim().toUpperCase() : null;
+      const isPlanar = PLANAR_NON_SIZE_CONTROLS.has(f.control) || f.feature_kind === 'planar';
+      if ((mod === 'M' || mod === 'L') && isPlanar) {
+        err('SS_MODIFIER_INVALID', fPath + '.modifier', 'Material modifier "' + mod + '" cannot be applied to planar/non-size control "' + String(f.control) + '".', 'Remove modifier M/L on planar controls per open-drafting-standard §4.');
+      }
+      const refs = Array.isArray(f.datums) ? f.datums : [];
+      for (const r of refs) {
+        if (!declaredDatums.has(r)) {
+          err('SS_DATUM_MISSING', fPath + '.datums', 'Feature control frame references undeclared datum "' + String(r) + '".', 'Declare datum "' + String(r) + '" in datums[] per open-drafting-standard §4.');
+        }
+      }
+      if (refs.length >= 2 && (refs.includes('B') || refs.includes('C')) && refs[0] !== 'A' && declaredDatums.has('A')) {
+        err('SS_DATUM_ORDER', fPath + '.datums', 'Multi-datum frame [' + refs.join(', ') + '] must reference primary datum A first.', 'Order datums [A, B, C] per 3-2-1 hierarchy in open-drafting-standard §4.');
+      }
+    }
+  }
+
+  // 5. Critical features & surface roughness (§5)
+  if (Array.isArray(spec.features)) {
+    for (let i = 0; i < spec.features.length; i++) {
+      const feat = spec.features[i];
+      const fp = '$.features[' + i + ']';
+      if (feat?.critical) {
+        if (typeof feat.tol_plus !== 'number' || typeof feat.tol_minus !== 'number' || feat.tol_plus < 0 || feat.tol_minus < 0 || (feat.tol_plus === 0 && feat.tol_minus === 0)) {
+          err('SS_CRITICAL_TOLERANCE', fp, 'Critical feature "' + String(feat.id || i) + '" requires explicit feature tolerance.', 'Provide explicit tol_plus / tol_minus on critical features.');
+        }
+        if (typeof feat.ra_um !== 'number' || !Number.isFinite(feat.ra_um) || feat.ra_um <= 0) {
+          err('SS_CRITICAL_FINISH', fp + '.ra_um', 'Critical feature "' + String(feat.id || i) + '" requires an explicit surface finish (ra_um).', 'Specify ra_um (e.g. 0.8 or 1.6) per open-drafting-standard §5.');
+        }
+      }
+    }
+  }
+
+  // 6. Dimensions & closed-chain over-constraining detection (§5, §6)
+  if (Array.isArray(spec.dimensions)) {
+    const groups = new Map();
+    for (let i = 0; i < spec.dimensions.length; i++) {
+      const d = spec.dimensions[i];
+      const dp = '$.dimensions[' + i + ']';
+      if (!d || typeof d.nominal !== 'number' || !Number.isFinite(d.nominal) || d.nominal <= 0) {
+        err('SS_DIM_INVALID', dp, 'Dimension nominal must be a positive number.', 'Set nominal > 0.');
+        continue;
+      }
+      if (d.label_offset_mm !== undefined && Number(d.label_offset_mm) < 10) {
+        warn('SS_DIM_SPACING', dp + '.label_offset_mm', 'Dimension offset (' + d.label_offset_mm + ' mm) is below the 10 mm minimum outline clearance.', 'Increase label_offset_mm to >= 10 mm per open-drafting-standard §6.');
+      }
+      const key = String(d.view || 'front') + ':' + String(d.axis || 'x');
+      if (!groups.has(key)) groups.set(key, { overall: [], segments: [] });
+      if (d.span === 'overall' && !d.reference) groups.get(key).overall.push(d);
+      if (d.span === 'segment' && !d.reference) groups.get(key).segments.push(d);
+    }
+    for (const [key, g] of groups) {
+      if (g.overall.length > 0 && g.segments.length >= 2) {
+        const segSum = g.segments.reduce((acc, item) => acc + item.nominal, 0);
+        for (const ov of g.overall) {
+          if (Math.abs(segSum - ov.nominal) <= 1e-6) {
+            err(
+              'SS_CHAIN_OVERCONSTRAINED',
+              '$.dimensions',
+              'Closed dimension chain on ' + key + ' over-constrains overall nominal ' + ov.nominal + ' (segments sum to ' + segSum + ' without marking one reference: true).',
+              'Mark one non-critical segment with "reference": true (REF) or omit it per open-drafting-standard §5.',
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // 7. Layout clearance & title-block collision audit (§1, §6)
+  const layout = computeLayout(spec);
+  if (SHEET_FORMATS[s.size] && parseScaleRatio(s.scale) && env.width > 0 && env.height > 0 && env.depth > 0) {
+    const { drawable, titleBlock, views } = layout;
+    for (const [vName, rect] of Object.entries(views)) {
+      if (
+        rect.x < drawable.x + 8 ||
+        rect.y < drawable.y + 8 ||
+        rect.x + rect.w > drawable.x + drawable.w - 8 ||
+        rect.y + rect.h > drawable.y + drawable.h - 8
+      ) {
+        err(
+          'SS_LAYOUT_BOUNDS',
+          '$.sheet',
+          'Orthographic ' + vName + ' view overflows drawable sheet border at scale ' + s.scale + ' on ' + s.size + '.',
+          'Reduce sheet.scale (e.g. 1:2) or increase sheet.size (e.g. A3/A2).',
+        );
+      }
+      if (rectsOverlap(rect, titleBlock, 6)) {
+        err(
+          'SS_LAYOUT_COLLISION',
+          '$.sheet',
+          'Orthographic ' + vName + ' view collides with the lower-right title block.',
+          'Reduce sheet.scale or pick a larger sheet format so all views stay clear of the title block.',
+        );
+      }
+    }
+    const pairs = [['front', 'top'], ['front', 'side'], ['top', 'side']];
+    for (const [a, b] of pairs) {
+      if (rectsOverlap(views[a], views[b], 12)) {
+        err('SS_LAYOUT_COLLISION', '$.sheet', 'Orthographic views ' + a + ' and ' + b + ' overlap or lack dimension clearance.', 'Adjust sheet.scale or sheet.size.');
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    layout,
+  };
+}
+
+function escapeXml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMetric(val, units) {
+  const n = Number(val);
+  const s = Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, '');
+  if (units === 'in' && n > 0 && n < 1 && s.startsWith('0.')) return s.slice(1);
+  return s;
+}
+
+export function renderSvg(spec, layout, { draftWatermark = false } = {}) {
+  const { format: fmt, drawable, titleBlock, views, scaleRatio, unitFactor, projection } = layout;
+  const p = spec.part ?? {};
+  const s = spec.sheet ?? {};
+  const units = s.units ?? 'mm';
+  const env = spec.envelope ?? { width: 0, height: 0, depth: 0 };
+  const fontH = Math.max(2.5, Number(s.font_height_mm ?? 3.0));
+  const out = [];
+
+  out.push('<?xml version="1.0" encoding="UTF-8"?>');
+  out.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + fmt.width + ' ' + fmt.height + '" width="' + fmt.width + 'mm" height="' + fmt.height + 'mm" data-projection="' + escapeXml(projection) + '">');
+  out.push('  <style>');
+  out.push('    text { font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; fill: #111827; }');
+  out.push('    .border { fill: none; stroke: #111827; stroke-width: 0.70; }');
+  out.push('    .outer { fill: #ffffff; stroke: #374151; stroke-width: 0.35; }');
+  out.push('    .obj { fill: #f9fafb; stroke: #111827; stroke-width: 0.50; }');
+  out.push('    .hidden { fill: none; stroke: #4b5563; stroke-width: 0.25; stroke-dasharray: 3 1.5; }');
+  out.push('    .center { fill: none; stroke: #dc2626; stroke-width: 0.25; stroke-dasharray: 6 1.5 1.5 1.5; }');
+  out.push('    .dim { fill: none; stroke: #1d4ed8; stroke-width: 0.25; }');
+  out.push('    .tb { fill: #ffffff; stroke: #111827; stroke-width: 0.45; }');
+  out.push('    .tb-grid { stroke: #374151; stroke-width: 0.25; }');
+  out.push('  </style>');
+
+  // Sheet background & border frame (§1)
+  out.push('  <rect class="outer" x="0" y="0" width="' + fmt.width + '" height="' + fmt.height + '" />');
+  out.push('  <rect class="border" x="' + drawable.x + '" y="' + drawable.y + '" width="' + drawable.w + '" height="' + drawable.h + '" />');
+
+  // Zone ticks on border
+  const cols = 6;
+  const rows = 4;
+  for (let c = 1; c < cols; c++) {
+    const zx = drawable.x + (drawable.w * c) / cols;
+    out.push('  <line class="tb-grid" x1="' + zx.toFixed(2) + '" y1="' + drawable.y + '" x2="' + zx.toFixed(2) + '" y2="' + (drawable.y + 3) + '" />');
+    out.push('  <line class="tb-grid" x1="' + zx.toFixed(2) + '" y1="' + (drawable.y + drawable.h - 3) + '" x2="' + zx.toFixed(2) + '" y2="' + (drawable.y + drawable.h) + '" />');
+  }
+  for (let c = 0; c < cols; c++) {
+    const lx = drawable.x + (drawable.w * (c + 0.5)) / cols;
+    out.push('  <text x="' + lx.toFixed(2) + '" y="' + (drawable.y - 2) + '" font-size="2.8" text-anchor="middle">' + (c + 1) + '</text>');
+  }
+  const letters = ['D', 'C', 'B', 'A'];
+  for (let r = 0; r < rows; r++) {
+    const ly = drawable.y + (drawable.h * (r + 0.5)) / rows;
+    out.push('  <text x="' + (drawable.x - 4) + '" y="' + ly.toFixed(2) + '" font-size="2.8" text-anchor="middle">' + letters[r] + '</text>');
+  }
+
+  // Front view
+  const f = views.front;
+  out.push('  <g id="view-front">');
+  out.push('    <rect class="obj" x="' + f.x.toFixed(2) + '" y="' + f.y.toFixed(2) + '" width="' + f.w.toFixed(2) + '" height="' + f.h.toFixed(2) + '" />');
+  for (const feat of spec.features ?? []) {
+    const fx = f.x + (Number(feat.x) || 0) * unitFactor * scaleRatio;
+    const fy = f.y + f.h - (Number(feat.y) || 0) * unitFactor * scaleRatio;
+    if (feat.kind === 'bore' && feat.diameter > 0) {
+      const r = (feat.diameter * unitFactor * scaleRatio) / 2;
+      out.push('    <circle class="obj" cx="' + fx.toFixed(2) + '" cy="' + fy.toFixed(2) + '" r="' + r.toFixed(2) + '" />');
+      out.push('    <line class="center" x1="' + (fx - r - 3).toFixed(2) + '" y1="' + fy.toFixed(2) + '" x2="' + (fx + r + 3).toFixed(2) + '" y2="' + fy.toFixed(2) + '" />');
+      out.push('    <line class="center" x1="' + fx.toFixed(2) + '" y1="' + (fy - r - 3).toFixed(2) + '" x2="' + fx.toFixed(2) + '" y2="' + (fy + r + 3).toFixed(2) + '" />');
+    } else if (feat.kind === 'slot' && feat.width > 0 && feat.height > 0) {
+      const sw = feat.width * unitFactor * scaleRatio;
+      const sh = feat.height * unitFactor * scaleRatio;
+      out.push('    <rect class="obj" x="' + (fx - sw / 2).toFixed(2) + '" y="' + (fy - sh / 2).toFixed(2) + '" width="' + sw.toFixed(2) + '" height="' + sh.toFixed(2) + '" rx="' + (sh / 2).toFixed(2) + '" />');
+    }
+  }
+  out.push('    <text x="' + (f.x + f.w / 2).toFixed(2) + '" y="' + (f.y + f.h + 18).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">FRONT VIEW</text>');
+  // Datum markers A, B, C on Front view
+  if ((spec.datums ?? []).some((d) => d.label === 'A')) {
+    const dx = f.x + f.w * 0.22;
+    const dy = f.y + f.h;
+    out.push('    <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + ' ' + (dx + 2.2).toFixed(2) + ',' + (dy + 3.5).toFixed(2) + '" fill="#111827" />');
+    out.push('    <rect class="tb" x="' + (dx - 3.2).toFixed(2) + '" y="' + (dy + 3.5).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('    <text x="' + dx.toFixed(2) + '" y="' + (dy + 8.1).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">A</text>');
+  }
+  if ((spec.datums ?? []).some((d) => d.label === 'C')) {
+    const dx = f.x;
+    const dy = f.y + f.h * 0.5;
+    out.push('    <polygon points="' + dx.toFixed(2) + ',' + dy.toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy - 2.2).toFixed(2) + ' ' + (dx - 3.5).toFixed(2) + ',' + (dy + 2.2).toFixed(2) + '" fill="#111827" />');
+    out.push('    <rect class="tb" x="' + (dx - 9.9).toFixed(2) + '" y="' + (dy - 3.2).toFixed(2) + '" width="6.4" height="6.4" />');
+    out.push('    <text x="' + (dx - 6.7).toFixed(2) + '" y="' + (dy + 1.3).toFixed(2) + '" font-size="3.5" font-weight="bold" text-anchor="middle">C</text>');
+  }
+  // Overall X dimension below Front view with 1.5mm gap & 2mm overshoot (§6)
+  const dimY = f.y + f.h + 11;
+  out.push('    <line class="dim" x1="' + f.x.toFixed(2) + '" y1="' + (f.y + f.h + 1.5).toFixed(2) + '" x2="' + f.x.toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
+  out.push('    <line class="dim" x1="' + (f.x + f.w).toFixed(2) + '" y1="' + (f.y + f.h + 1.5).toFixed(2) + '" x2="' + (f.x + f.w).toFixed(2) + '" y2="' + (dimY + 2).toFixed(2) + '" />');
+  out.push('    <line class="dim" x1="' + f.x.toFixed(2) + '" y1="' + dimY.toFixed(2) + '" x2="' + (f.x + f.w).toFixed(2) + '" y2="' + dimY.toFixed(2) + '" />');
+  out.push('    <text x="' + (f.x + f.w / 2).toFixed(2) + '" y="' + (dimY - 1.2).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '" text-anchor="middle">' + escapeXml(formatMetric(env.width, units) + ' ' + units) + '</text>');
+  out.push('  </g>');
+
+  // Top view
+  const t = views.top;
+  out.push('  <g id="view-top">');
+  out.push('    <rect class="obj" x="' + t.x.toFixed(2) + '" y="' + t.y.toFixed(2) + '" width="' + t.w.toFixed(2) + '" height="' + t.h.toFixed(2) + '" />');
+  for (const feat of spec.features ?? []) {
+    if (feat.kind === 'bore' && feat.diameter > 0) {
+      const fx = t.x + (Number(feat.x) || 0) * unitFactor * scaleRatio;
+      const r = (feat.diameter * unitFactor * scaleRatio) / 2;
+      out.push('    <line class="hidden" x1="' + (fx - r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx - r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
+      out.push('    <line class="hidden" x1="' + (fx + r).toFixed(2) + '" y1="' + t.y.toFixed(2) + '" x2="' + (fx + r).toFixed(2) + '" y2="' + (t.y + t.h).toFixed(2) + '" />');
+      out.push('    <line class="center" x1="' + fx.toFixed(2) + '" y1="' + (t.y - 2).toFixed(2) + '" x2="' + fx.toFixed(2) + '" y2="' + (t.y + t.h + 2).toFixed(2) + '" />');
+    }
+  }
+  out.push('    <text x="' + (t.x + t.w / 2).toFixed(2) + '" y="' + (t.y - 5).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">TOP VIEW</text>');
+  out.push('  </g>');
+
+  // Right-side view
+  const r = views.side;
+  out.push('  <g id="view-side">');
+  out.push('    <rect class="obj" x="' + r.x.toFixed(2) + '" y="' + r.y.toFixed(2) + '" width="' + r.w.toFixed(2) + '" height="' + r.h.toFixed(2) + '" />');
+  const dimX = r.x + r.w + 10;
+  out.push('    <line class="dim" x1="' + (r.x + r.w + 1.5).toFixed(2) + '" y1="' + r.y.toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + r.y.toFixed(2) + '" />');
+  out.push('    <line class="dim" x1="' + (r.x + r.w + 1.5).toFixed(2) + '" y1="' + (r.y + r.h).toFixed(2) + '" x2="' + (dimX + 2).toFixed(2) + '" y2="' + (r.y + r.h).toFixed(2) + '" />');
+  out.push('    <line class="dim" x1="' + dimX.toFixed(2) + '" y1="' + r.y.toFixed(2) + '" x2="' + dimX.toFixed(2) + '" y2="' + (r.y + r.h).toFixed(2) + '" />');
+  out.push('    <text x="' + (dimX + 3).toFixed(2) + '" y="' + (r.y + r.h / 2 + 1).toFixed(2) + '" font-size="' + fontH.toFixed(1) + '">' + escapeXml(formatMetric(env.height, units)) + '</text>');
+  out.push('    <text x="' + (r.x + r.w / 2).toFixed(2) + '" y="' + (r.y + r.h + 18).toFixed(2) + '" font-size="3.6" font-weight="bold" text-anchor="middle">RIGHT VIEW</text>');
+  out.push('  </g>');
+
+  // Feature Control Frame summary table (upper-right area)
+  const fcfX = drawable.x + drawable.w - 140;
+  let fcfY = drawable.y + 10;
+  if (Array.isArray(spec.fcf) && spec.fcf.length > 0) {
+    out.push('  <g id="gdt-frames">');
+    out.push('    <text x="' + fcfX.toFixed(2) + '" y="' + fcfY.toFixed(2) + '" font-size="3.4" font-weight="bold">GD&amp;T FEATURE CONTROL FRAMES</text>');
+    fcfY += 4;
+    for (const fc of spec.fcf) {
+      const cells = [
+        fc.symbol || fc.control.toUpperCase().slice(0, 4),
+        (fc.diameter_zone ? 'DIA ' : '') + formatMetric(fc.tolerance, units) + (fc.modifier ? ' (' + fc.modifier + ')' : ''),
+        ...(Array.isArray(fc.datums) ? fc.datums : []),
+      ];
+      let cx = fcfX;
+      for (let ci = 0; ci < cells.length; ci++) {
+        const cw = ci === 0 ? 16 : ci === 1 ? 30 : 9;
+        out.push('    <rect class="tb" x="' + cx.toFixed(2) + '" y="' + fcfY.toFixed(2) + '" width="' + cw + '" height="7" />');
+        out.push('    <text x="' + (cx + cw / 2).toFixed(2) + '" y="' + (fcfY + 4.9).toFixed(2) + '" font-size="2.7" text-anchor="middle">' + escapeXml(cells[ci]) + '</text>');
+        cx += cw;
+      }
+      out.push('    <text x="' + (cx + 2.5).toFixed(2) + '" y="' + (fcfY + 4.9).toFixed(2) + '" font-size="2.6">' + escapeXml(fc.applies_to || '') + '</text>');
+      fcfY += 9;
+    }
+    out.push('  </g>');
+  }
+
+  // Lower-right Title Block (§1) + Projection Symbol (§2)
+  const tb = titleBlock;
+  out.push('  <g id="title-block">');
+  out.push('    <rect class="tb" x="' + tb.x.toFixed(2) + '" y="' + tb.y.toFixed(2) + '" width="' + tb.w.toFixed(2) + '" height="' + tb.h.toFixed(2) + '" />');
+  out.push('    <line class="tb-grid" x1="' + tb.x.toFixed(2) + '" y1="' + (tb.y + 13).toFixed(2) + '" x2="' + (tb.x + tb.w).toFixed(2) + '" y2="' + (tb.y + 13).toFixed(2) + '" />');
+  out.push('    <line class="tb-grid" x1="' + tb.x.toFixed(2) + '" y1="' + (tb.y + 26).toFixed(2) + '" x2="' + (tb.x + tb.w).toFixed(2) + '" y2="' + (tb.y + 26).toFixed(2) + '" />');
+  out.push('    <line class="tb-grid" x1="' + (tb.x + 112).toFixed(2) + '" y1="' + tb.y.toFixed(2) + '" x2="' + (tb.x + 112).toFixed(2) + '" y2="' + (tb.y + tb.h).toFixed(2) + '" />');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 5).toFixed(2) + '" font-size="2.6">TITLE</text>');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 10.5).toFixed(2) + '" font-size="4.0" font-weight="bold">' + escapeXml(p.title) + '</text>');
+  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 5).toFixed(2) + '" font-size="2.6">PART NO. / REV</text>');
+  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 11).toFixed(2) + '" font-size="5.0" font-weight="bold">' + escapeXml(p.part_number + ' ' + p.revision) + '</text>');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 18).toFixed(2) + '" font-size="2.6">MATERIAL: ' + escapeXml(p.material) + '</text>');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 23.5).toFixed(2) + '" font-size="2.6">FINISH: ' + escapeXml(p.finish) + '</text>');
+  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 18).toFixed(2) + '" font-size="2.6">UNITS: ' + escapeXml(units) + ' | SCALE: ' + escapeXml(s.scale) + '</text>');
+  out.push('    <text x="' + (tb.x + 115).toFixed(2) + '" y="' + (tb.y + 23.5).toFixed(2) + '" font-size="2.6">TOL CLASS: ' + escapeXml(s.tolerance_class) + ' | SHEET ' + p.sheet_index + ' OF ' + p.sheet_count + '</text>');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 32).toFixed(2) + '" font-size="2.6">PROJECTION: ' + escapeXml(projection) + '</text>');
+  out.push('    <text x="' + (tb.x + 3).toFixed(2) + '" y="' + (tb.y + 39).toFixed(2) + '" font-size="2.6">AUTHOR: ' + escapeXml(p.author) + ' | CHECKER: ' + escapeXml(p.checker) + ' | ' + escapeXml(p.date) + '</text>');
+
+  // Standard Projection Symbol (truncated cone + concentric circles) inside lower-right cell
+  const symY = tb.y + 36;
+  const coneX = projection === 'THIRD-ANGLE-ANSI' ? tb.x + 124 : tb.x + 148;
+  const circX = projection === 'THIRD-ANGLE-ANSI' ? tb.x + 150 : tb.x + 128;
+  out.push('    <polygon class="obj" points="' + coneX + ',' + (symY - 2.5) + ' ' + (coneX + 12) + ',' + (symY - 5) + ' ' + (coneX + 12) + ',' + (symY + 5) + ' ' + coneX + ',' + (symY + 2.5) + '" />');
+  out.push('    <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="5" />');
+  out.push('    <circle class="obj" cx="' + circX + '" cy="' + symY + '" r="2.5" />');
+  out.push('  </g>');
+
+  if (draftWatermark) {
+    out.push('  <text x="' + (fmt.width / 2) + '" y="' + (fmt.height / 2) + '" font-size="24" fill="#dc2626" opacity="0.28" font-weight="bold" text-anchor="middle" transform="rotate(-20 ' + (fmt.width / 2) + ' ' + (fmt.height / 2) + ')">DRAFT - LINT ERRORS</text>');
+  }
+
+  out.push('</svg>');
+  return out.join('\n') + '\n';
+}
+
+function escapePdfString(str) {
+  return String(str ?? '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+export function renderPdf(spec, layout, lintResult, { draftWatermark = false } = {}) {
+  // Pure-JS PDF 1.4 generator on A4 Landscape (842 x 595 pt), zero dependencies.
+  const pageW = 842;
+  const pageH = 595;
+  const cmds = [];
+  const p = spec.part ?? {};
+  const s = spec.sheet ?? {};
+  const env = spec.envelope ?? { width: 0, height: 0, depth: 0 };
+
+  const txt = (x, y, size, font, str) => {
+    cmds.push('BT /' + font + ' ' + size + ' Tf ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' Td (' + escapePdfString(str) + ') Tj ET');
+  };
+  const rect = (x, y, w, h, lw = 0.8) => {
+    cmds.push(lw.toFixed(2) + ' w ' + x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + w.toFixed(1) + ' ' + h.toFixed(1) + ' re S');
+  };
+
+  // Outer drawing border
+  rect(28, 28, pageW - 56, pageH - 56, 1.4);
+  rect(32, 32, pageW - 64, pageH - 64, 0.5);
+
+  // Header band
+  txt(44, pageH - 54, 15, 'F2', 'ENGINEERING SPECIFICATION SHEET - ' + p.part_number + ' (' + p.revision + ')');
+  txt(44, pageH - 72, 10, 'F1', p.title + '  |  MATERIAL: ' + p.material + '  |  FINISH: ' + p.finish);
+  cmds.push('0.6 w 32 ' + (pageH - 82) + ' m ' + (pageW - 32) + ' ' + (pageH - 82) + ' l S');
+
+  // Vector orthographic schematic preview (left half)
+  const boxX = 44;
+  const boxY = 170;
+  const boxW = 390;
+  const boxH = 330;
+  rect(boxX, boxY, boxW, boxH, 0.6);
+  txt(boxX + 8, boxY + boxH - 16, 9, 'F2', 'ORTHOGRAPHIC SCHEMATIC (' + s.projection + ', SCALE ' + s.scale + ', ' + s.units + ')');
+
+  const fmt = layout.format;
+  const fitScale = Math.min((boxW - 24) / fmt.width, (boxH - 36) / fmt.height);
+  const toPdfX = (mmX) => boxX + 12 + mmX * fitScale;
+  const toPdfY = (mmY, mmH = 0) => boxY + 12 + (fmt.height - mmY - mmH) * fitScale;
+
+  for (const [label, v] of [['FRONT', layout.views.front], ['TOP', layout.views.top], ['SIDE', layout.views.side]]) {
+    const vx = toPdfX(v.x);
+    const vy = toPdfY(v.y, v.h);
+    const vw = v.w * fitScale;
+    const vh = v.h * fitScale;
+    rect(vx, vy, vw, vh, 1.0);
+    txt(vx + 2, vy - 9, 7, 'F2', label);
+  }
+
+  // Right column: Specifications, GD&T, Dimensions
+  const rx = 452;
+  let ry = pageH - 102;
+  txt(rx, ry, 10, 'F2', '1. ENVELOPE & DRAFTING PARAMETERS');
+  ry -= 15;
+  txt(rx, ry, 8.5, 'F3', 'Envelope (' + s.units + '): ' + env.width + ' W x ' + env.height + ' H x ' + env.depth + ' D');
+  ry -= 13;
+  txt(rx, ry, 8.5, 'F3', 'Sheet: ' + s.size + '  |  Tol Class: ' + s.tolerance_class + '  |  Font Floor: ' + s.font_height_mm + ' mm');
+  ry -= 13;
+  txt(rx, ry, 8.5, 'F3', 'Datums: ' + (spec.datums ?? []).map((d) => d.label + '=' + d.feature).join('; '));
+
+  ry -= 22;
+  txt(rx, ry, 10, 'F2', '2. GD&T FEATURE CONTROL FRAMES');
+  ry -= 14;
+  for (const fc of (spec.fcf ?? []).slice(0, 8)) {
+    const line = '[' + (fc.symbol || fc.control) + ' | ' + (fc.diameter_zone ? 'DIA ' : '') + fc.tolerance + (fc.modifier ? ' ' + fc.modifier : '') + (fc.datums?.length ? ' | ' + fc.datums.join(' | ') : '') + '] ' + (fc.applies_to || '');
+    txt(rx, ry, 8, 'F3', line.slice(0, 74));
+    ry -= 12;
+  }
+
+  ry -= 10;
+  txt(rx, ry, 10, 'F2', '3. KEY DIMENSIONS & TOLERANCES');
+  ry -= 14;
+  for (const d of (spec.dimensions ?? []).slice(0, 10)) {
+    const tol = d.reference ? '(REF)' : (d.tol_plus !== undefined ? '+' + d.tol_plus + '/-' + (d.tol_minus ?? d.tol_plus) : 'GEN-' + s.tolerance_class);
+    txt(rx, ry, 8, 'F3', (d.id || 'D') + ' [' + d.view + '/' + d.axis + ']: ' + d.nominal + ' ' + s.units + ' ' + tol);
+    ry -= 12;
+  }
+
+  // Lower-right Title Block + Lint Status
+  const tbX = 452;
+  const tbY = 40;
+  const tbW = pageW - 452 - 36;
+  const tbH = 92;
+  rect(tbX, tbY, tbW, tbH, 1.0);
+  txt(tbX + 8, tbY + 74, 10, 'F2', p.part_number + '  ' + p.revision + '  -  ' + p.title);
+  txt(tbX + 8, tbY + 58, 8.5, 'F1', 'AUTHOR: ' + p.author + '   CHECKER: ' + p.checker + '   DATE: ' + p.date);
+  txt(tbX + 8, tbY + 44, 8.5, 'F1', 'PROJECTION: ' + s.projection + '   SCALE: ' + s.scale + '   SHEET ' + p.sheet_index + ' OF ' + p.sheet_count);
+  txt(tbX + 8, tbY + 28, 8.5, 'F2', 'COMPLIANCE LINT: ' + (lintResult.ok ? 'PASS (0 ERRORS)' : 'DRAFT (' + lintResult.errors.length + ' ERRORS)') + (draftWatermark ? ' [WATERMARKED DRAFT]' : ''));
+  txt(tbX + 8, tbY + 12, 8, 'F1', 'COMPOSED STANDARD: open-drafting-standard (sections S1, S2, S4, S5, S6)');
+
+  // Notes (bottom left)
+  txt(44, 146, 9.5, 'F2', 'GENERAL NOTES');
+  let ny = 132;
+  for (const n of (spec.notes ?? []).slice(0, 5)) {
+    txt(44, ny, 8, 'F1', '- ' + String(n).slice(0, 88));
+    ny -= 12;
+  }
+
+  const stream = cmds.join('\n') + '\n';
+  const streamBytes = Buffer.byteLength(stream, 'utf8');
+
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW + ' ' + pageH + '] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
+    '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
+    '7 0 obj\n<< /Length ' + streamBytes + ' >>\nstream\n' + stream + 'endstream\nendobj\n',
+  ];
+
+  const chunks = ['%PDF-1.4\n'];
+  const offsets = [0];
+  let bytePos = Buffer.byteLength(chunks[0], 'utf8');
+
+  for (const obj of objects) {
+    offsets.push(bytePos);
+    chunks.push(obj);
+    bytePos += Buffer.byteLength(obj, 'utf8');
+  }
+  const xrefPos = bytePos;
+  let xref = 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n';
+  for (let i = 1; i < offsets.length; i++) {
+    xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  const trailer = 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xrefPos + '\n%%EOF\n';
+  chunks.push(xref, trailer);
+  return Buffer.from(chunks.join(''), 'utf8');
+}
+
+export function buildSpecSheet(spec, outDir, { forceDraft = false } = {}) {
+  const absOut = path.resolve(outDir);
+  const sym = hasSymlinkComponent(absOut);
+  if (sym) {
+    return { ok: false, code: 'SS_PATH_UNSAFE', error: 'Refusing symlinked --out path: ' + sym };
+  }
+  const lint = lintSpec(spec);
+  if (!lint.ok && !forceDraft) {
+    return {
+      ok: false,
+      code: 'SS_LINT_FAILED',
+      error: 'Component spec failed deterministic lint (' + lint.errors.length + ' error(s)); fix errors before building or pass --force-draft.',
+      lint,
+    };
+  }
+  const rawPart = String(spec?.part?.part_number || 'spec-sheet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const slug = SAFE_SLUG_RE.test(rawPart) ? rawPart : 'spec-sheet';
+  fs.mkdirSync(absOut, { recursive: true });
+  const svgPath = path.join(absOut, slug + '.svg');
+  const pdfPath = path.join(absOut, slug + '.pdf');
+  const lintPath = path.join(absOut, slug + '.lint.json');
+
+  const draftWatermark = !lint.ok && forceDraft;
+  const svg = renderSvg(spec, lint.layout, { draftWatermark });
+  const pdf = renderPdf(spec, lint.layout, lint, { draftWatermark });
+  const lintReport = {
+    schema_version: 1,
+    part_number: spec.part?.part_number ?? null,
+    ok: lint.ok,
+    draft_watermark: draftWatermark,
+    error_count: lint.errors.length,
+    warning_count: lint.warnings.length,
+    errors: lint.errors,
+    warnings: lint.warnings,
+    layout: lint.layout,
+    next_step: 'Open ' + slug + '.svg (or rasterized PNG) in a vision reader and inspect all 5 visual review criteria before delivery.',
+  };
+
+  writeAtomic(svgPath, svg);
+  writeAtomic(pdfPath, pdf);
+  writeAtomic(lintPath, JSON.stringify(lintReport, null, 2) + '\n');
+
+  return {
+    ok: true,
+    code: draftWatermark ? 'OK_DRAFT' : 'OK',
+    slug,
+    artifacts: { svg: svgPath, pdf: pdfPath, lint: lintPath },
+    lint: { ok: lint.ok, error_count: lint.errors.length, warning_count: lint.warnings.length },
+  };
+}
+
+export function runCli(argv = process.argv.slice(2)) {
+  const json = argv.includes('--json');
+  const forceDraft = argv.includes('--force-draft');
+  if (argv.includes('--help') || argv.includes('-h') || argv.length === 0) {
+    return { status: 0, stdout: USAGE + '\n', stderr: '' };
+  }
+  const cmd = argv[0];
+  let outDir = null;
+  const positional = [];
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--json' || a === '--force-draft') continue;
+    if (a === '--out') {
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) {
+        return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: '--out requires a directory path.' }) + '\n' : '', stderr: json ? '' : '--out requires a directory path.\n' };
+      }
+      outDir = next;
+      continue;
+    }
+    if (a.startsWith('-')) {
+      return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown flag: ' + a }) + '\n' : '', stderr: json ? '' : 'Unknown flag: ' + a + '\n' + USAGE + '\n' };
+    }
+    positional.push(a);
+  }
+
+  if (cmd === 'init') {
+    if (positional.length !== 1) {
+      return { status: 2, stdout: '', stderr: 'init requires exactly one <out-spec.json> path.\n' };
+    }
+    const target = path.resolve(positional[0]);
+    const sym = hasSymlinkComponent(target);
+    if (sym) return { status: 1, stdout: '', stderr: 'Refusing symlinked path: ' + sym + '\n' };
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    writeAtomic(target, JSON.stringify(sampleSpec(), null, 2) + '\n');
+    const payload = { ok: true, command: 'init', path: target };
+    return { status: 0, stdout: json ? JSON.stringify(payload, null, 2) + '\n' : 'Wrote sample spec to ' + target + '\n', stderr: '' };
+  }
+
+  if (cmd === 'lint') {
+    if (positional.length !== 1) {
+      return { status: 2, stdout: '', stderr: 'lint requires exactly one <spec.json> path.\n' };
+    }
+    const loaded = readRegularJsonFile(positional[0]);
+    if (!loaded.ok) {
+      return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
+    }
+    const res = lintSpec(loaded.data);
+    const out = { ok: res.ok, command: 'lint', error_count: res.errors.length, warning_count: res.warnings.length, errors: res.errors, warnings: res.warnings };
+    if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(out, null, 2) + '\n', stderr: '' };
+    const lines = [(res.ok ? 'PASS' : 'FAIL') + ': ' + res.errors.length + ' error(s), ' + res.warnings.length + ' warning(s)'];
+    for (const f of [...res.errors, ...res.warnings]) lines.push('  [' + f.severity + '] ' + f.code + ' (' + f.field + '): ' + f.message + ' | fix: ' + f.fix);
+    return { status: res.ok ? 0 : 1, stdout: lines.join('\n') + '\n', stderr: '' };
+  }
+
+  if (cmd === 'build') {
+    if (positional.length !== 1 || !outDir) {
+      return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'build requires <spec.json> and --out <dir>.' }) + '\n' : '', stderr: json ? '' : 'build requires <spec.json> and --out <dir>.\n' };
+    }
+    const loaded = readRegularJsonFile(positional[0]);
+    if (!loaded.ok) {
+      return { status: 1, stdout: json ? JSON.stringify(loaded, null, 2) + '\n' : '', stderr: json ? '' : loaded.error + '\n' };
+    }
+    const res = buildSpecSheet(loaded.data, outDir, { forceDraft });
+    if (json) return { status: res.ok ? 0 : 1, stdout: JSON.stringify(res, null, 2) + '\n', stderr: '' };
+    if (!res.ok) return { status: 1, stdout: '', stderr: res.error + '\n' };
+    return { status: 0, stdout: 'Built ' + res.artifacts.svg + ', ' + res.artifacts.pdf + ', and ' + res.artifacts.lint + '\n', stderr: '' };
+  }
+
+  return { status: 2, stdout: json ? JSON.stringify({ ok: false, code: 'SS_USAGE', error: 'Unknown subcommand: ' + cmd }) + '\n' : '', stderr: json ? '' : 'Unknown subcommand: ' + cmd + '\n' + USAGE + '\n' };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_FILE) {
+  const res = runCli(process.argv.slice(2));
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
+  process.exit(res.status);
+}

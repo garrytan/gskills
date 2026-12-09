@@ -249,7 +249,7 @@ const PORTABLE_INERT_KEYS = new Set([
   'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable',
   'disallowed-tools', 'model', 'effort', 'paths',
   'license', 'compatibility', 'metadata',
-  'version', 'triggers', 'mutating', 'proactive', 'tools', 'env',
+  'version', 'triggers', 'composes', 'mutating', 'proactive', 'tools', 'env',
   'writes_pages', 'writes_to', 'audience', 'requires', 'brain_first',
   'prompt_version', 'filing_exempt', 'distinct_from', 'eval_contract',
   'author', 'authors', 'tags', 'category', 'type', 'homepage', 'repository',
@@ -1306,6 +1306,66 @@ export async function validateSpec(spec, options = {}) {
     }
   }
 
+  if (spec.composes !== undefined) {
+    const QUALIFIED_COMPOSE_RE = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
+    const ALLOWED_COMPOSE_KEYS = new Set(['skill', 'mode', 'sections', 'role']);
+    if (!Array.isArray(spec.composes) || spec.composes.length === 0 || spec.composes.length > 8) {
+      err('AW_INVALID_COMPOSES', '$.composes', 'composes must be a non-empty array of 1 to 8 composed skill targets.', 'Provide 1-8 skill slugs or { skill, mode?, sections?, role? } objects.');
+    } else {
+      const seenTargets = new Set();
+      spec.composes.forEach((entry, idx) => {
+        const p = '$.composes[' + idx + ']';
+        if (typeof entry === 'string') {
+          const slugVal = entry.trim();
+          if (!QUALIFIED_COMPOSE_RE.test(slugVal)) {
+            err('AW_INVALID_COMPOSES', p, 'Invalid composed skill slug "' + slugVal + '".', 'Use lowercase kebab-case (or namespace:slug).');
+            return;
+          }
+          const bare = slugVal.startsWith('gsk:') ? slugVal.slice(4) : slugVal;
+          if (bare === spec.name) {
+            err('AW_INVALID_COMPOSES', p, 'Skill cannot compose itself ("' + slugVal + '").', 'Remove self-reference from composes.');
+            return;
+          }
+          if (seenTargets.has(bare)) {
+            err('AW_INVALID_COMPOSES', p, 'Duplicate composed target "' + slugVal + '".', 'List each composed skill at most once.');
+            return;
+          }
+          seenTargets.add(bare);
+          return;
+        }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          err('AW_INVALID_COMPOSES', p, 'Each composes entry must be a skill slug string or object.', 'Use "<slug>" or { skill, mode?, sections?, role? }.');
+          return;
+        }
+        for (const k of Object.keys(entry)) {
+          if (!ALLOWED_COMPOSE_KEYS.has(k)) {
+            err('AW_INVALID_COMPOSES', p + '.' + k, 'Unknown key "' + k + '" in composes entry.', 'Allowed keys are skill, mode, sections, role.');
+          }
+        }
+        const slugVal = typeof entry.skill === 'string' ? entry.skill.trim() : '';
+        if (!slugVal || !QUALIFIED_COMPOSE_RE.test(slugVal)) {
+          err('AW_INVALID_COMPOSES', p + '.skill', 'composes entry requires a valid lowercase kebab-case skill slug.', 'Set skill to a valid slug.');
+        } else {
+          const bare = slugVal.startsWith('gsk:') ? slugVal.slice(4) : slugVal;
+          if (bare === spec.name) err('AW_INVALID_COMPOSES', p + '.skill', 'Skill cannot compose itself ("' + slugVal + '").', 'Remove self-reference from composes.');
+          else if (seenTargets.has(bare)) err('AW_INVALID_COMPOSES', p + '.skill', 'Duplicate composed target "' + slugVal + '".', 'List each composed skill at most once.');
+          else seenTargets.add(bare);
+        }
+        if (entry.mode !== undefined && entry.mode !== 'required' && entry.mode !== 'optional') {
+          err('AW_INVALID_COMPOSES', p + '.mode', 'composes mode must be "required" or "optional".', 'Set mode to "required" or "optional".');
+        }
+        if (entry.sections !== undefined) {
+          if (!Array.isArray(entry.sections) || entry.sections.length === 0 || entry.sections.length > 16 || entry.sections.some((s) => typeof s !== 'string' || !s.trim() || s.length > 120)) {
+            err('AW_INVALID_COMPOSES', p + '.sections', 'composes sections must be a non-empty array of 1-16 non-empty anchor strings (<= 120 chars).', 'List valid heading/section anchors such as ["§1", "§4"].');
+          }
+        }
+        if (entry.role !== undefined && (typeof entry.role !== 'string' || !entry.role.trim() || entry.role.length > 200)) {
+          err('AW_INVALID_COMPOSES', p + '.role', 'composes role must be a non-empty string (<= 200 chars).', 'Describe why this skill composes the target.');
+        }
+      });
+    }
+  }
+
   const waivedCodes = new Set();
   if (spec.waivers !== undefined) {
     if (!Array.isArray(spec.waivers)) {
@@ -1654,6 +1714,24 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, pr
   lines.push('  - read');
   if (mutating) lines.push('  - write');
   if (needsExec) lines.push('  - exec');
+  if (Array.isArray(spec.composes) && spec.composes.length > 0) {
+    lines.push('composes:');
+    for (const c of spec.composes) {
+      if (typeof c === 'string') {
+        lines.push('  - ' + c.trim());
+      } else if (c && typeof c === 'object') {
+        lines.push('  - skill: ' + c.skill.trim());
+        lines.push('    mode: ' + (c.mode ?? 'required'));
+        if (Array.isArray(c.sections) && c.sections.length > 0) {
+          lines.push('    sections:');
+          for (const sec of c.sections) lines.push('      - ' + yamlScalar(sec.trim()));
+        }
+        if (typeof c.role === 'string' && c.role.trim()) {
+          lines.push('    role: ' + yamlScalar(c.role.trim()));
+        }
+      }
+    }
+  }
   lines.push('mutating: ' + (mutating ? 'true' : 'false'));
   lines.push('proactive: on-request');
   if (spec.data_sensitivity === 'private_owner') lines.push('audience: owner');
@@ -1664,6 +1742,18 @@ function renderScaffoldSkillMd(spec, effectiveTier, hasPrecheck, libs = null, pr
   lines.push(spec.description.trim());
   lines.push('');
   lines.push('Read the bundled ' + b + 'automation-spec.json' + b + ' in this skill folder before running to confirm exact operating limits, rules, and verification criteria.');
+  if (Array.isArray(spec.composes) && spec.composes.length > 0) {
+    lines.push('');
+    lines.push('## Composed Skills');
+    lines.push('');
+    for (const c of spec.composes) {
+      const skillSlug = typeof c === 'string' ? c.trim() : c.skill.trim();
+      const mode = typeof c === 'string' ? 'required' : (c.mode ?? 'required');
+      const sections = typeof c !== 'string' && Array.isArray(c.sections) && c.sections.length ? ' (sections: ' + c.sections.join(', ') + ')' : '';
+      const role = typeof c !== 'string' && c.role ? ' — ' + c.role.trim() : '';
+      lines.push('- ' + b + skillSlug + b + ' (' + mode + ')' + sections + role);
+    }
+  }
   lines.push('');
   lines.push('## Where it stops');
   lines.push('');
@@ -1888,8 +1978,10 @@ function parsePortableFrontmatter(text) {
       data[currentKey].push(line.replace(/^\s+-\s+/, '').trim().replace(/^["']|["']$/g, ''));
       continue;
     }
-    if (/^\s+/.test(line) && currentKey && blockScalar) {
-      data[currentKey] = (data[currentKey] ? data[currentKey] + '\n' : '') + line.trim();
+    if (/^\s+/.test(line) && currentKey && (blockScalar || currentKey === 'composes')) {
+      if (blockScalar) {
+        data[currentKey] = (data[currentKey] ? data[currentKey] + '\n' : '') + line.trim();
+      }
       continue;
     }
     const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
@@ -1962,8 +2054,44 @@ async function runCanonicalLint(dir, walk, libs, options = {}) {
         const mod = await import(pathToFileURL(inRepoMineLint).href);
         if (typeof mod.lintSkillFolder === 'function') {
           const r = mod.lintSkillFolder(dir, { trustedBases: options.trustedBases ?? [] });
-          const findings = Array.isArray(r.findings) ? [...r.findings] : [];
-          const ok = r.errors === 0 && r.ok !== false;
+          let findings = Array.isArray(r.findings) ? [...r.findings] : [];
+          let replacedComposeErrors = false;
+          // When scaffolding into a temp stage root (.aw-stage-*), re-check composes/dangling
+          // against the real destination siblingSkillsDir using canonical lib/compose-check.mjs.
+          if (
+            options.siblingSkillsDir &&
+            findings.some((f) => f.check === 'compose-check' && f.rule === 'composes/dangling')
+          ) {
+            const ccPath = path.join(libs.baseLibDir, 'compose-check.mjs');
+            const ccSt = fs.lstatSync(ccPath, { throwIfNoEntry: false });
+            if (ccSt && !ccSt.isSymbolicLink() && ccSt.isFile()) {
+              const hadNonComposeError = findings.some((f) => f.severity === 'error' && f.check !== 'compose-check');
+              const hadComposeError = findings.some((f) => f.severity === 'error' && f.check === 'compose-check');
+              const cc = await import(pathToFileURL(ccPath).href);
+              const skillName = path.basename(dir);
+              const skillMdText = walk.bytes.get('SKILL.md')?.toString('utf8') ?? '';
+              const ext = cc.loadSkillsFromDirs([options.siblingSkillsDir]).filter((s) => s.slug !== skillName);
+              const compRes = cc.validateComposeGraph(
+                [{ slug: skillName, path: 'SKILL.md', text: skillMdText }],
+                { externalTargets: ext, targetSlugs: [skillName], aliasMode: 'warn' },
+              );
+              findings = [
+                ...findings.filter((f) => f.check !== 'compose-check'),
+                ...compRes.findings.map((cf) => ({
+                  check: 'compose-check',
+                  rule: cf.code,
+                  severity: cf.severity,
+                  file: 'SKILL.md',
+                  line: cf.line,
+                  ...(cf.child ? { child: cf.child } : {}),
+                  message: cf.message,
+                })),
+              ];
+              if (hadComposeError && !hadNonComposeError) replacedComposeErrors = true;
+            }
+          }
+          const noErrorFindings = findings.every((f) => f.severity !== 'error');
+          const ok = replacedComposeErrors ? noErrorFindings : (r.errors === 0 && r.ok !== false && noErrorFindings);
           if (!ok && !findings.some((f) => f.severity === 'error')) {
             findings.push({ severity: 'error', rule: 'AW_CANONICAL_LINT_FAILED', file: 'SKILL.md', line: 0, message: 'Canonical in-repo mine-lint reported a failing verdict without error findings.' });
           }
@@ -2411,6 +2539,9 @@ export async function validateSkill(skillDir, options = {}) {
       const fm = libs?.loadCheck?.readFrontmatter ? libs.loadCheck.readFrontmatter(skillText) : parsePortableFrontmatter(skillText);
       const fmName = fm.data?.name;
       if (fmName !== activeSpec.name) err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Frontmatter name (' + String(fmName) + ') does not match spec.name (' + String(activeSpec.name) + ').', 'Update SKILL.md frontmatter name to match the spec.');
+      if (Array.isArray(activeSpec.composes) && activeSpec.composes.length > 0 && !Object.prototype.hasOwnProperty.call(fm.data ?? {}, 'composes')) {
+        err('AW_SKILL_SPEC_DRIFT', 'SKILL.md', 'Spec declares composes entries, but SKILL.md frontmatter omits composes:.', 'Re-scaffold SKILL.md or add the matching composes: block to frontmatter.');
+      }
       const fmAudience = fm.data?.audience;
       if (activeSpec.data_sensitivity === 'private_owner' && fmAudience !== 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "private_owner" so SKILL.md frontmatter must set audience: owner.', 'Add "audience: owner" to SKILL.md frontmatter.');
       if (activeSpec.data_sensitivity === 'public' && fmAudience === 'owner') err('AW_AUDIENCE_MISMATCH', 'SKILL.md', 'data_sensitivity is "public" so SKILL.md frontmatter must omit audience: owner.', 'Remove "audience: owner" or set data_sensitivity: "private_owner".');
@@ -2718,6 +2849,7 @@ export async function scaffoldSkill(specPath, options = {}) {
       allowUnimplementedStub: true,
       allowPendingScripts: true,
       previousFiles: previous?.bytes,
+      siblingSkillsDir: outParent,
       trustedBases: [outParent, ...(options.trustedBases ?? [])],
     });
     if (!preCheck.ok) {

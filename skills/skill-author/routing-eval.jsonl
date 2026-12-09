@@ -1,0 +1,16 @@
+// Routing eval fixtures for skills/skill-author. Positive intents, neighbor decoys, and null decoys.
+{"intent":"author a composable skill that separates domain law from a generator workflow","expected_skill":"skill-author"}
+{"intent":"factor this bloated skill into a reusable leaf skill and a parent workflow skill with composes frontmatter","expected_skill":"skill-author"}
+{"intent":"split this skill into a base standard skill and a downstream generator skill without duplicating rules","expected_skill":"skill-author"}
+{"intent":"add composes frontmatter with section anchors to this skill and validate the dependency graph","expected_skill":"skill-author"}
+{"intent":"design a domain-law leaf skill with a Composability Contract and wire a parent skill to compose it","expected_skill":"skill-author"}
+{"intent":"write a reusable domain-law skill that works standalone and as a required composes dependency","expected_skill":"skill-author"}
+{"intent":"help me structure composes frontmatter and avoid rule duplication across two related skills","expected_skill":"skill-author"}
+{"intent":"should I factor this 500-token standard out into its own composable leaf skill or keep it inline","expected_skill":"skill-author"}
+{"intent":"automate this workflow for my weekly client intake process","expected_skill":"automate-workflow"}
+{"intent":"audit my existing SKILL.md files to see if any promised scripts are missing on disk","expected_skill":"skill-promise-audit"}
+{"intent":"should this be a cron job or just run when I ask, and audit my existing cron jobs for duplicates","expected_skill":"cronify"}
+{"intent":"check engineering drawing tolerances and audit the GD&T datum frame on this mechanical blueprint","expected_skill":"open-drafting-standard"}
+{"intent":"generate a component spec sheet PDF and multi-view SVG blueprint from this JSON payload","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"what is the boiling point of water at sea level","expected_skill":null}
+{"intent":"what is the capital city of Portugal","expected_skill":null}

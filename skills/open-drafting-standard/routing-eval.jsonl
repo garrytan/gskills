@@ -1,0 +1,12 @@
+// Routing eval fixtures for skills/open-drafting-standard. Positive standalone queries, parent generator decoys, and null decoys.
+{"intent":"check engineering drawing tolerances for a 45 mm machined bore under medium tolerance class","expected_skill":"open-drafting-standard"}
+{"intent":"audit this mechanical drawing against drafting standards and flag over-constrained dimension chains","expected_skill":"open-drafting-standard"}
+{"intent":"review GD&T datum frame and callouts to verify whether MMC modifier is valid on a flatness control","expected_skill":"open-drafting-standard"}
+{"intent":"verify drawing title block and projection convention for an ISO A3 first-angle sheet","expected_skill":"open-drafting-standard"}
+{"intent":"what are the mechanical drafting standard rules for extension line gaps and stacked dimension spacing","expected_skill":"open-drafting-standard"}
+{"intent":"check sheet layout and tolerance stackup conventions for an ANSI B title block","expected_skill":"open-drafting-standard"}
+{"intent":"generate a component spec sheet PDF and SVG blueprint from this JSON file","expected_skill":"spec-sheet-pdf-generator"}
+{"intent":"author a composable skill with composes frontmatter and section anchors","expected_skill":"skill-author"}
+{"intent":"automate this workflow for my weekly client intake process","expected_skill":"automate-workflow"}
+{"intent":"what time zone is Tokyo in","expected_skill":null}
+{"intent":"convert 72 degrees Fahrenheit to Celsius","expected_skill":null}
