@@ -224,5 +224,27 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     const fbEntry = docFbJson.doctor.resolver_indexes?.find((x) => x.catalog === 'hermes-user');
     expect(fbEntry).toBeDefined();
     expect(fbEntry.status).toBe('incompatible_ranker');
+    expect(fbEntry.active).toBe(true);
+
+    // 6. Orphaned/unconfigured catalog (e.g. leftover unused v2 catalog) stays advisory (active: false) and does NOT fail doctor!
+    fs.rmSync(hermesCatDir, { recursive: true, force: true });
+    delete st.harnesses.hermes;
+    st.install_profile = 'standalone';
+    delete st.resolver_state_root;
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2));
+    const orphanDir = path.join(env.HOME, '.gskills', 'skill-index', 'legacy-unused-catalog');
+    fs.mkdirSync(orphanDir, { recursive: true });
+    fs.writeFileSync(path.join(orphanDir, 'index.bin'), origBin);
+    fs.writeFileSync(path.join(orphanDir, 'receipt.json'), origRec);
+    patchRankerVersion(orphanDir, 2);
+
+    const docOrphan = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docOrphan.status).toBe(0);
+    const docOrphanJson = JSON.parse(docOrphan.stdout);
+    expect(docOrphanJson.doctor.status).toBe('ok');
+    const orphanEntry = docOrphanJson.doctor.resolver_indexes?.find((x) => x.catalog === 'legacy-unused-catalog');
+    expect(orphanEntry).toBeDefined();
+    expect(orphanEntry.active).toBe(false);
+    expect(orphanEntry.status).toBe('incompatible_ranker');
   });
 });

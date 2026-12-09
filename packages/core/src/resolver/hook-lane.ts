@@ -84,6 +84,7 @@ export function decodeLaneOutput(harness: LaneHarness, line: string): string {
 }
 export const REBUILD_RETRY_COOLDOWN_MS = 60_000;
 export const MAX_REBUILD_ATTEMPTS = 3;
+export const REBUILD_CAP_RESET_MS = 60 * 60 * 1000;
 const SPAWN_INTERVAL_MS = REBUILD_RETRY_COOLDOWN_MS;
 const SPAWN_LOCK_STALE_MS = 5_000;
 /** Time kept back from the worker's own deadline for delivery and the commit. */
@@ -221,9 +222,11 @@ async function scheduleBuild(
       }
     } catch { /* no stamp yet or unreadable legacy stamp */ }
 
-    const sameGen = prevGen === generation;
+    const ageMs = stampMtime !== null ? Date.now() - stampMtime : Infinity;
+    const capExpired = ageMs >= REBUILD_CAP_RESET_MS;
+    const sameGen = prevGen === generation && !capExpired;
     if (sameGen && prevAttempts >= maxAttempts) return false;
-    if (stampMtime !== null && (sameGen || prevGen === '') && Date.now() - stampMtime < cooldownMs) return false;
+    if (stampMtime !== null && (sameGen || prevGen === '') && ageMs < cooldownMs) return false;
 
     const nextAttempts = sameGen ? prevAttempts + 1 : 1;
     const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
