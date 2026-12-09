@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -349,22 +350,85 @@ function loadExistingDocSources(targetAbs, defaultCheckedAt, skill) {
   }));
 }
 
-function makeMemoryManifestSource(entries) {
-  const map = new Map(Object.entries(entries).map(([k, v]) => [k, Buffer.from(v, 'utf8')]));
-  const keys = [...map.keys()].sort();
-  return {
-    list: () => [...keys],
-    read: (rel) => {
-      const buf = map.get(rel);
-      if (!buf) throw new Error(`missing virtual manifest entry: ${rel}`);
-      return buf;
-    },
-    executable: () => false,
-  };
-}
+const MANIFEST_PROBE_SCRIPT = [
+  'import dns from "node:dns";',
+  'import dgram from "node:dgram";',
+  'import http from "node:http";',
+  'import http2 from "node:http2";',
+  'import https from "node:https";',
+  'import net from "node:net";',
+  'import tls from "node:tls";',
+  'const denyNet = (name) => () => {',
+  '  const err = new Error("network disabled in manifest probe: " + name);',
+  '  err.code = "ERR_MANIFEST_PROBE_NET_DISABLED";',
+  '  throw err;',
+  '};',
+  'net.Socket.prototype.connect = denyNet("net.Socket.connect");',
+  'net.connect = denyNet("net.connect");',
+  'net.createConnection = denyNet("net.createConnection");',
+  'tls.connect = denyNet("tls.connect");',
+  'if (tls.TLSSocket && tls.TLSSocket.prototype) tls.TLSSocket.prototype.connect = denyNet("tls.TLSSocket.connect");',
+  'dgram.createSocket = denyNet("dgram.createSocket");',
+  'if (dgram.Socket && dgram.Socket.prototype) { dgram.Socket.prototype.send = denyNet("dgram.send"); dgram.Socket.prototype.bind = denyNet("dgram.bind"); }',
+  'http.request = denyNet("http.request");',
+  'http.get = denyNet("http.get");',
+  'https.request = denyNet("https.request");',
+  'https.get = denyNet("https.get");',
+  'http2.connect = denyNet("http2.connect");',
+  'dns.lookup = denyNet("dns.lookup");',
+  'dns.resolve = denyNet("dns.resolve");',
+  'dns.resolve4 = denyNet("dns.resolve4");',
+  'dns.resolve6 = denyNet("dns.resolve6");',
+  'if (dns.promises) { dns.promises.lookup = denyNet("dns.promises.lookup"); dns.promises.resolve = denyNet("dns.promises.resolve"); }',
+  'for (const g of ["fetch", "WebSocket"]) {',
+  '  if (g in globalThis) {',
+  '    Object.defineProperty(globalThis, g, { value: denyNet(g), writable: false, configurable: false });',
+  '  }',
+  '}',
+  'let emitted = false; const emit = (obj) => { if (emitted) return; emitted = true; process.stdout.write(JSON.stringify(obj), () => process.exit(obj.ok ? 0 : 1)); };',
+  'const makeSource = (entries) => {',
+  '  const map = new Map(Object.entries(entries).map(([k, v]) => [k, Buffer.from(v, "utf8")]));',
+  '  const keys = [...map.keys()].sort();',
+  '  return {',
+  '    list: () => [...keys],',
+  '    read: (rel) => { const b = map.get(rel); if (!b) throw new Error("missing virtual manifest entry: " + rel); return b; },',
+  '    executable: () => false,',
+  '  };',
+  '};',
+  'try {',
+  '  const mod = await import(process.argv[1]);',
+  '  if (typeof mod?.buildManifest !== "function") { emit({ ok: false, detail: "buildManifest export is missing" }); process.exitCode = 1; } else {',
+  '  const probeSlug = "probe-skill";',
+  '  const baseFiles = {',
+  '    "gskills.json": JSON.stringify({ version: "1.0.0", requires: { gbrain: { version: "0.60.0" } } }),',
+  '    "sets.json": JSON.stringify({ sets: { default: { description: "Default", skills: [] } } }),',
+  '    ["skills/" + probeSlug + "/SKILL.md"]: ["---", "name: " + probeSlug, "version: 1.0.0", "---", "# Probe", ""].join(String.fromCharCode(10)),',
+  '    ["skills/" + probeSlug + "/RESEARCH.md"]: ["---", "skill: " + probeSlug, "---", "# Research v1", ""].join(String.fromCharCode(10)),',
+  '  };',
+  '  const withEvalFiles = { ...baseFiles, ["skills/" + probeSlug + "/evals/tasks/t01-ec-1.json"]: JSON.stringify({ id: "t01-ec-1" }) + String.fromCharCode(10) };',
+  '  const withEditedResearchFiles = { ...baseFiles, ["skills/" + probeSlug + "/RESEARCH.md"]: ["---", "skill: " + probeSlug, "---", "# Research v2", ""].join(String.fromCharCode(10)) };',
+  '  const mBase = mod.buildManifest(makeSource(baseFiles));',
+  '  const mWithEval = mod.buildManifest(makeSource(withEvalFiles));',
+  '  const mWithEvalInstall = mod.buildManifest(makeSource(withEvalFiles), { inventory: false });',
+  '  const mEditedResearch = mod.buildManifest(makeSource(withEditedResearchFiles));',
+  '  const sBase = mBase?.skills?.find((s) => s.name === probeSlug);',
+  '  const sWithEval = mWithEval?.skills?.find((s) => s.name === probeSlug);',
+  '  const sEditedResearch = mEditedResearch?.skills?.find((s) => s.name === probeSlug);',
+  '  if (!sBase || !sWithEval || !sEditedResearch) emit({ ok: false, detail: "probe skill missing from buildManifest output" });',
+  '  else if (mWithEval.payload_digest !== mBase.payload_digest || mWithEvalInstall.payload_digest !== mBase.payload_digest) emit({ ok: false, detail: "skills/<slug>/evals/ leaked into payload_digest" });',
+  '  else if (sWithEval.distribution_digest !== sBase.distribution_digest) emit({ ok: false, detail: "skills/<slug>/evals/ leaked into skill distribution_digest" });',
+  '  else if (sWithEval.evaluated_digest === sBase.evaluated_digest) emit({ ok: false, detail: "skills/<slug>/evals/ did not affect evaluated_digest" });',
+  '  else if (sEditedResearch.distribution_digest === sBase.distribution_digest || mEditedResearch.payload_digest === mBase.payload_digest) emit({ ok: false, detail: "co-located skills/<slug>/RESEARCH.md was unexpectedly excluded from distribution" });',
+  '  else emit({ ok: true });',
+  '  }',
+  '} catch (err) {',
+  '  emit({ ok: false, detail: "probe failed: " + String(err?.message || err) });',
+  '}',
+].join('\n');
 
 async function assertManifestExcludesEvals(root, skill) {
-  const manifestPath = path.join(root, 'lib', 'install', 'manifest.mjs');
+  const libInstallDir = path.resolve(root, 'lib', 'install');
+  const manifestPath = path.join(libInstallDir, 'manifest.mjs');
   const fail = (detail) => {
     throw new ResearchError(
       'GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED',
@@ -375,70 +439,52 @@ async function assertManifestExcludesEvals(root, skill) {
   if (!fs.existsSync(manifestPath)) {
     fail('lib/install/manifest.mjs not found');
   }
+  assertNoSymlinkAncestors(root, libInstallDir, { skill });
   assertNoSymlinkAncestors(root, manifestPath, { skill });
-  let mod;
-  try {
-    const manifestHash = sha256File(manifestPath);
-    const utilPath = path.join(root, 'lib', 'install', 'util.mjs');
-    if (fs.existsSync(utilPath)) {
-      assertNoSymlinkAncestors(root, utilPath, { skill });
+  for (const entry of fs.readdirSync(libInstallDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      fail(`symlinked module inside lib/install/: ${entry.name}`);
     }
-    const utilHash = fs.existsSync(utilPath) ? sha256File(utilPath) : 'none';
-    const url = `${pathToFileURL(manifestPath).href}?v=${manifestHash.slice(0, 16)}-${utilHash.slice(0, 16)}`;
-    mod = await import(url);
-  } catch (err) {
-    fail(`could not load manifest module: ${err?.message || err}`);
   }
-  if (typeof mod?.buildManifest !== 'function') {
-    fail('buildManifest export is missing');
+  const realLibInstallDir = fs.realpathSync(libInstallDir);
+  const realManifestPath = path.join(realLibInstallDir, 'manifest.mjs');
+  const nodeBin = typeof globalThis.Bun !== 'undefined' ? 'node' : process.execPath;
+  const probe = spawnSync(
+    nodeBin,
+    [
+      '--permission',
+      `--allow-fs-read=${realLibInstallDir}`,
+      '--disallow-code-generation-from-strings',
+      '--no-experimental-websocket',
+      '--input-type=module',
+      '-e',
+      MANIFEST_PROBE_SCRIPT,
+      pathToFileURL(realManifestPath).href,
+    ],
+    {
+      env: {
+        PATH: process.env.PATH || '',
+        NODE_NO_WARNINGS: '1',
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+      maxBuffer: 512 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      killSignal: 'SIGKILL',
+    },
+  );
+  if (probe.error) {
+    fail(`isolated manifest probe failed to run: ${probe.error.message}`);
   }
-
-  const probeSlug = 'probe-skill';
-  const baseFiles = {
-    'gskills.json': JSON.stringify({ version: '1.0.0', requires: { gbrain: { version: '0.60.0' } } }),
-    'sets.json': JSON.stringify({ sets: { default: { description: 'Default', skills: [] } } }),
-    [`skills/${probeSlug}/SKILL.md`]: `---\nname: ${probeSlug}\nversion: 1.0.0\n---\n# Probe\n`,
-    [`skills/${probeSlug}/RESEARCH.md`]: `---\nskill: ${probeSlug}\n---\n# Research v1\n`,
-  };
-  const withEvalFiles = {
-    ...baseFiles,
-    [`skills/${probeSlug}/evals/tasks/t01-ec-1.json`]: '{"id":"t01-ec-1"}\n',
-  };
-  const withEditedResearchFiles = {
-    ...baseFiles,
-    [`skills/${probeSlug}/RESEARCH.md`]: `---\nskill: ${probeSlug}\n---\n# Research v2\n`,
-  };
-
-  let mBase;
-  let mWithEval;
-  let mWithEvalInstall;
-  let mEditedResearch;
+  let parsed;
   try {
-    mBase = mod.buildManifest(makeMemoryManifestSource(baseFiles));
-    mWithEval = mod.buildManifest(makeMemoryManifestSource(withEvalFiles));
-    mWithEvalInstall = mod.buildManifest(makeMemoryManifestSource(withEvalFiles), { inventory: false });
-    mEditedResearch = mod.buildManifest(makeMemoryManifestSource(withEditedResearchFiles));
-  } catch (err) {
-    fail(`buildManifest threw during probe: ${err?.message || err}`);
+    parsed = JSON.parse(String(probe.stdout || '').trim());
+  } catch {
+    const stderrHint = String(probe.stderr || '').trim().split('\n')[0] || `exit=${probe.status}`;
+    fail(`isolated manifest probe returned invalid output (${stderrHint})`);
   }
-
-  const sBase = mBase?.skills?.find((s) => s.name === probeSlug);
-  const sWithEval = mWithEval?.skills?.find((s) => s.name === probeSlug);
-  const sEditedResearch = mEditedResearch?.skills?.find((s) => s.name === probeSlug);
-  if (!sBase || !sWithEval || !sEditedResearch) {
-    fail('probe skill missing from buildManifest output');
-  }
-  if (mWithEval.payload_digest !== mBase.payload_digest || mWithEvalInstall.payload_digest !== mBase.payload_digest) {
-    fail('skills/<slug>/evals/ leaked into payload_digest');
-  }
-  if (sWithEval.distribution_digest !== sBase.distribution_digest) {
-    fail('skills/<slug>/evals/ leaked into skill distribution_digest');
-  }
-  if (sWithEval.evaluated_digest === sBase.evaluated_digest) {
-    fail('skills/<slug>/evals/ did not affect evaluated_digest');
-  }
-  if (sEditedResearch.distribution_digest === sBase.distribution_digest || mEditedResearch.payload_digest === mBase.payload_digest) {
-    fail('co-located skills/<slug>/RESEARCH.md was unexpectedly excluded from distribution');
+  if (!parsed || parsed.ok !== true) {
+    fail(String(parsed?.detail || `isolated manifest probe rejected (exit=${probe.status})`));
   }
 }
 

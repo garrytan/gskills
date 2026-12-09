@@ -289,6 +289,7 @@ export interface WorkspaceArchive {
   files: Record<string, string>;
   modes?: Record<string, number>;
   dirs?: string[];
+  dir_modes?: Record<string, number>;
   truncated: boolean;
   dropped: number;
 }
@@ -297,8 +298,23 @@ const ARCHIVE_MAX_FILES = 200;
 const ARCHIVE_MAX_DIRS = 500;
 const ARCHIVE_MAX_BYTES = 2 * 1024 * 1024;
 
+function validateArchiveRelativePath(rawRel: string, rootDir: string): string | null {
+  if (typeof rawRel !== "string") return null;
+  const trimmed = rawRel.replace(/\/+$/, "");
+  if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\") || trimmed.startsWith("/") || /^[A-Za-z]:/.test(trimmed)) {
+    return null;
+  }
+  const parts = trimmed.split("/");
+  for (const part of parts) {
+    if (!part || part === "." || part === "..") return null;
+  }
+  const dst = resolve(rootDir, ...parts);
+  if (!dst.startsWith(rootDir + sep)) return null;
+  return dst;
+}
+
 /**
- * Archives a bounded control-arm workspace tree (file bytes, executable mode bits, and empty directories)
+ * Archives a bounded control-arm workspace tree (file bytes, full file/directory permission modes, and empty directories)
  * so a future control-cache hit under a changed precheck.mjs can re-grade against a faithful restored workspace
  * at $0 LLM spend. Any cap hit or unreadable entry marks truncated: true so re-grading fails closed to a cache miss.
  */
@@ -306,13 +322,14 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
   const files: Record<string, string> = {};
   const modes: Record<string, number> = {};
   const dirs: string[] = [];
+  const dir_modes: Record<string, number> = {};
   const visitedDirs = new Set<string>();
   let truncated = false;
   let dropped = 0;
   let fileCount = 0;
   let dirCount = 0;
   let byteCount = 0;
-  if (!existsSync(workDir)) return { files, modes, dirs, truncated: false, dropped: 0 };
+  if (!existsSync(workDir)) return { files, modes, dirs, dir_modes, truncated: false, dropped: 0 };
   const walk = (rel: string, depth: number): boolean => {
     if (depth > 10) {
       truncated = true;
@@ -339,7 +356,21 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       const normRel = nextRel.split(sep).join("/");
       const abs = join(workDir, nextRel);
       if (entry.isDirectory()) {
-        visitedDirs.add(normRel);
+        try {
+          const dirStat = lstatSync(abs);
+          if (dirStat.isSymbolicLink() || dirCount >= ARCHIVE_MAX_DIRS) {
+            truncated = true;
+            dropped++;
+            continue;
+          }
+          visitedDirs.add(normRel);
+          dir_modes[normRel] = dirStat.mode & 0o777;
+          dirCount++;
+        } catch {
+          truncated = true;
+          dropped++;
+          continue;
+        }
         if (walk(nextRel, depth + 1)) {
           hasArchivedChild = true;
         }
@@ -353,10 +384,7 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
           }
           const buf = readFileSync(abs);
           files[normRel] = buf.toString("base64");
-          const mode = st.mode & 0o777;
-          if ((mode & 0o111) !== 0) {
-            modes[normRel] = mode;
-          }
+          modes[normRel] = st.mode & 0o777;
           fileCount++;
           byteCount += buf.length;
           hasArchivedChild = true;
@@ -367,13 +395,7 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       }
     }
     if (rel && !hasArchivedChild) {
-      if (dirCount >= ARCHIVE_MAX_DIRS) {
-        truncated = true;
-        dropped++;
-        return false;
-      }
       dirs.push(rel.split(sep).join("/"));
-      dirCount++;
       return true;
     }
     return hasArchivedChild;
@@ -405,7 +427,7 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       }
     }
   }
-  return { files, modes, dirs, truncated, dropped };
+  return { files, modes, dirs, dir_modes, truncated, dropped };
 }
 
 export interface HostEvidenceArchive {
@@ -515,10 +537,8 @@ function materializeCachedCellEvidence(cellDir: string, record: any, hostEvidenc
   replaceFile(join(absCell, "trial.json"), JSON.stringify({ schema_version: 1, reused_from_control_cache: true, record }, null, 2) + "\n");
   if (!hostEvidence?.files) return;
   for (const [rel, b64] of Object.entries(hostEvidence.files)) {
-    const cleanRel = rel.replace(/^\/+/, "");
-    if (!cleanRel || cleanRel.includes("..")) continue;
-    const dst = resolve(absCell, cleanRel);
-    if (dst !== absCell && !dst.startsWith(absCell + sep)) continue;
+    const dst = validateArchiveRelativePath(rel, absCell);
+    if (!dst) continue;
     mkdirSync(dirname(dst), { recursive: true });
     replaceFile(dst, Buffer.from(b64, "base64"));
   }
@@ -860,10 +880,48 @@ function evaluateNonCheckPredicates(options: {
   return "pass";
 }
 
+function hasShellCheckCommand(
+  task?: { check?: string },
+  rawTask?: Record<string, unknown>,
+): boolean {
+  const raw = typeof task?.check === "string"
+    ? task.check
+    : typeof rawTask?.check === "string"
+      ? rawTask.check
+      : "";
+  const trimmed = raw.trim();
+  return Boolean(trimmed && trimmed !== "true" && trimmed !== PRECHECK_PLACEHOLDER_CHECK);
+}
+
+function makeTreeRemovable(rootDir: string): void {
+  const walk = (dir: string) => {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {}
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        try {
+          chmodSync(p, 0o600);
+        } catch {}
+      }
+    }
+  };
+  walk(rootDir);
+}
+
 function regradeArchivedControlRecord(options: {
   rec: any;
   delta: any;
   archive: WorkspaceArchive;
+  shellCheckPassed?: boolean;
   task?: { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean };
   rawTask: Record<string, unknown>;
   sidecarEntry?: Record<string, unknown> | null;
@@ -874,25 +932,47 @@ function regradeArchivedControlRecord(options: {
 }): "pass" | "fail" | "error" {
   const prevCheck = options.rec.check;
   const prevOutcome = options.rec.outcome_state;
+  // Live execution runs a non-placeholder shell check before precheck.mjs; replay does not re-run that
+  // shell check, so require proof that the shell check passed (or fail closed to a cache miss).
+  if (hasShellCheckCommand(options.task, options.rawTask)) {
+    const shellProvenPassed =
+      options.shellCheckPassed === true ||
+      (options.shellCheckPassed === undefined && prevCheck === true);
+    if (!shellProvenPassed) {
+      return "error";
+    }
+  }
   const scratch = mkdtempSync(join(tmpdir(), "gskills-regrade-"));
   const scratchRoot = resolve(scratch);
   try {
     for (const rel of options.archive.dirs ?? []) {
-      const cleanRel = String(rel ?? "").replace(/^\/+/, "").replace(/\/+$/, "");
-      if (!cleanRel || cleanRel.includes("..")) continue;
-      const dst = resolve(scratchRoot, cleanRel);
-      if (dst !== scratchRoot && !dst.startsWith(scratchRoot + sep)) continue;
+      const dst = validateArchiveRelativePath(rel, scratchRoot);
+      if (!dst) return "error";
       mkdirSync(dst, { recursive: true });
     }
     for (const [rel, b64] of Object.entries(options.archive.files)) {
-      const cleanRel = rel.replace(/^\/+/, "");
-      if (!cleanRel || cleanRel.includes("..")) continue;
-      const dst = resolve(scratchRoot, cleanRel);
-      if (dst !== scratchRoot && !dst.startsWith(scratchRoot + sep)) continue;
+      const dst = validateArchiveRelativePath(rel, scratchRoot);
+      if (!dst) return "error";
       mkdirSync(dirname(dst), { recursive: true });
       writeFileSync(dst, Buffer.from(b64, "base64"));
-      const mode = options.archive.modes?.[rel] ?? options.archive.modes?.[cleanRel];
-      if (typeof mode === "number" && Number.isInteger(mode) && mode >= 0 && mode <= 0o777) {
+      if (options.archive.modes && Object.prototype.hasOwnProperty.call(options.archive.modes, rel)) {
+        const mode = options.archive.modes[rel];
+        if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
+          return "error";
+        }
+        chmodSync(dst, mode);
+      }
+    }
+    if (options.archive.dir_modes) {
+      const dirModeEntries = Object.entries(options.archive.dir_modes).sort(
+        ([a], [b]) => b.split("/").length - a.split("/").length,
+      );
+      for (const [rel, mode] of dirModeEntries) {
+        const dst = validateArchiveRelativePath(rel, scratchRoot);
+        if (!dst || typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
+          return "error";
+        }
+        mkdirSync(dst, { recursive: true });
         chmodSync(dst, mode);
       }
     }
@@ -942,7 +1022,10 @@ function regradeArchivedControlRecord(options: {
     options.rec.termination = { kind: "missing", code: "E_VERIFIER" };
     options.rec.outcome_state = "incomplete:precheck_error";
     return "error";
+  } catch {
+    return "error";
   } finally {
+    makeTreeRemovable(scratchRoot);
     rmSync(scratch, { recursive: true, force: true });
   }
 }
@@ -998,6 +1081,7 @@ export function hydrateControlCacheReuse(options: {
             upstream_key?: unknown;
             workspace_archive?: WorkspaceArchive | null;
             host_evidence?: HostEvidenceArchive | null;
+            shell_check_passed?: boolean;
           }>(effectiveCtx.cacheDir, sessionKey, effectiveCtx.mode);
           if (read.status === "hit" && read.entry?.payload?.record) {
             const currentUpstreamKey = options.keyForCell(model, armName, task);
@@ -1025,6 +1109,7 @@ export function hydrateControlCacheReuse(options: {
                 rec: clonedRecord,
                 delta: read.entry.payload.delta ?? null,
                 archive,
+                shellCheckPassed: read.entry.payload.shell_check_passed,
                 task,
                 rawTask,
                 sidecarEntry: effectiveCtx.entries?.[task.id] ?? null,
@@ -1074,6 +1159,7 @@ export function persistControlCacheEntries(options: {
   journalEntries: readonly any[];
   taskById: ReadonlyMap<string, any>;
   archivedControlWorkspaces?: ReadonlyMap<string, WorkspaceArchive>;
+  shellCheckPassedCells?: ReadonlyMap<string, boolean>;
   out?: string;
 }): { writes: number; bypassed: boolean } {
   if (!options.ctx.mode.write) return { writes: 0, bypassed: true };
@@ -1107,12 +1193,16 @@ export function persistControlCacheEntries(options: {
       workspaceArchive = archiveWorkspaceDir(join(cellDir, "grade"), entry.delta ?? null);
     }
     let hostEvidence = cellDir ? captureHostEvidence(cellDir) : null;
-    // Carry forward existing workspace_archive / host_evidence when re-judging or resuming so a
-    // judge/resume write never wipes the archived workspace or harness logs needed for $0 replay.
-    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence)) {
+    let shellCheckPassed = cellDir && options.shellCheckPassedCells?.has(cellDir)
+      ? options.shellCheckPassedCells.get(cellDir)
+      : undefined;
+    // Carry forward existing workspace_archive / host_evidence / shell_check_passed when re-judging or resuming
+    // so a judge/resume write never wipes the archived workspace, harness logs, or shell-check proof needed for $0 replay.
+    if (options.ctx.mode.read && (!workspaceArchive || !hostEvidence || shellCheckPassed === undefined)) {
       const existing = readControlCache<{
         workspace_archive?: WorkspaceArchive | null;
         host_evidence?: HostEvidenceArchive | null;
+        shell_check_passed?: boolean;
       }>(options.ctx.cacheDir, sessionKey, options.ctx.mode);
       if (existing.status === "hit" && existing.entry?.payload) {
         if (!workspaceArchive && existing.entry.payload.workspace_archive) {
@@ -1120,6 +1210,9 @@ export function persistControlCacheEntries(options: {
         }
         if (!hostEvidence && existing.entry.payload.host_evidence) {
           hostEvidence = existing.entry.payload.host_evidence;
+        }
+        if (shellCheckPassed === undefined && typeof existing.entry.payload.shell_check_passed === "boolean") {
+          shellCheckPassed = existing.entry.payload.shell_check_passed;
         }
       }
     }
@@ -1135,6 +1228,7 @@ export function persistControlCacheEntries(options: {
           upstream_key: entry.key ?? null,
           ...(workspaceArchive ? { workspace_archive: workspaceArchive } : {}),
           ...(hostEvidence ? { host_evidence: hostEvidence } : {}),
+          ...(typeof shellCheckPassed === "boolean" ? { shell_check_passed: shellCheckPassed } : {}),
         },
       },
       options.ctx.mode,
@@ -1190,13 +1284,14 @@ export function wrapRigForEarlyStop(
     parentEnv?: Env;
     controlArms?: ReadonlySet<string>;
   },
-): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive> } {
+): { rig: any; skippedCells: SkippedCellKey[]; archivedControlWorkspaces: Map<string, WorkspaceArchive>; shellCheckPassedCells: Map<string, boolean> } {
   const skippedCells: SkippedCellKey[] = [];
   const archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
+  const shellCheckPassedCells = new Map<string, boolean>();
   const earlyStopEnabled = !options.fullK && options.plannedTrials > 1;
   const inlinePrecheckEnabled = Boolean(options.stagedPack && options.skill);
   if (!earlyStopEnabled && !inlinePrecheckEnabled) {
-    return { rig, skippedCells, archivedControlWorkspaces };
+    return { rig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells };
   }
   const skippedMeterIds = new Set<string>();
   const skippedTokens = new Set<string>();
@@ -1238,13 +1333,16 @@ export function wrapRigForEarlyStop(
         if (inlinePrecheckEnabled && !meta.calibration && kind === "check" && options.stagedPack && options.skill) {
           const rawTask = rawTaskById.get(taskId);
           if (rawTask) {
+            const gradeDir = String(stepOpts?.work ?? "");
+            const cellDir = gradeDir ? dirname(gradeDir) : "";
             const trimmedCmd = cmd.trim();
             if (trimmedCmd !== "true" && trimmedCmd !== PRECHECK_PLACEHOLDER_CHECK) {
               const baseRes = sb.step(kind, cmd, taskId, stepOpts);
+              if (options.controlArms?.has(meta.arm) && cellDir) {
+                shellCheckPassedCells.set(cellDir, baseRes.exitCode === 0);
+              }
               if (baseRes.exitCode !== 0) return baseRes;
             }
-            const gradeDir = String(stepOpts?.work ?? "");
-            const cellDir = gradeDir ? dirname(gradeDir) : "";
             const deltaPath = cellDir ? join(cellDir, "delta.json") : "";
             let delta: any = null;
             if (deltaPath && existsSync(deltaPath)) {
@@ -1363,7 +1461,7 @@ export function wrapRigForEarlyStop(
     },
   };
 
-  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces };
+  return { rig: wrappedRig, skippedCells, archivedControlWorkspaces, shellCheckPassedCells };
 }
 
 /**
@@ -1595,6 +1693,7 @@ export async function runManagedRealHost(options: {
   let pins: Record<string, string | null>;
   let skippedCells: SkippedCellKey[] = [];
   let archivedControlWorkspaces = new Map<string, WorkspaceArchive>();
+  let shellCheckPassedCells = new Map<string, boolean>();
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
 
@@ -1619,6 +1718,7 @@ export async function runManagedRealHost(options: {
     rig = wrapped.rig;
     skippedCells = wrapped.skippedCells;
     archivedControlWorkspaces = wrapped.archivedControlWorkspaces;
+    shellCheckPassedCells = wrapped.shellCheckPassedCells;
 
     record = {
       schema_version: 1,
@@ -1818,6 +1918,7 @@ export async function runManagedRealHost(options: {
       journalEntries: freshJournal,
       taskById: new Map(report.tasks.map((t: any) => [t.id, t])),
       archivedControlWorkspaces,
+      shellCheckPassedCells,
       out,
     });
     persistedWrites = persisted.writes;

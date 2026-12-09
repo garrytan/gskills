@@ -355,7 +355,7 @@ export function validateJudgeAssignment(
   for (const s of subjects) {
     const sf = modelFamily(s);
     if (sf && jFamily && sf === jFamily) {
-      const rec = defaultProductionJudgeFor(subjects);
+      const rec = defaultProductionJudgeFor(subjects, policy);
       return {
         ok: false,
         code: "E_JUDGE_POLICY",

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, normalizeRunnerModelFlags, splitArgs } from "../../runner/src/cli.ts";
 import {
@@ -201,5 +203,61 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     ]);
     expect(exhausted.ok).toBe(false);
     if (!exhausted.ok) expect(exhausted.code).toBe("E_JUDGE_POLICY");
+  });
+
+  test("normalizeRunnerModelFlags and check-keys honor --policy overrides", async () => {
+    const { policy } = readGskillsPolicy(join(HERE, "policy.json"));
+    const customPolicy = structuredClone(policy);
+    customPolicy.models["x-ai/grok-4.7"]!.refused_because = "disabled in custom policy";
+    const tmpDir = mkdtempSync(join(tmpdir(), "gskills-custom-policy-"));
+    try {
+      const customPolPath = join(tmpDir, "policy.json");
+      writeFileSync(customPolPath, JSON.stringify(customPolicy, null, 2) + "\n");
+
+      const normCustom = normalizeRunnerModelFlags([
+        "--policy",
+        customPolPath,
+        "--model",
+        "claude-fable-5-2,gpt-6.2-astra",
+      ]);
+      expect(normCustom.ok).toBe(true);
+      if (normCustom.ok) {
+        expect(normCustom.rest[normCustom.rest.indexOf("--judge-model") + 1]).toBe("meta/muse-spark-1.3");
+      }
+
+      const normCustomEq = normalizeRunnerModelFlags([
+        "--policy=" + customPolPath,
+        "--model=claude-fable-5-2,gpt-6.2-astra",
+        "--judge-model=x-ai/grok-4.7",
+      ]);
+      expect(normCustomEq.ok).toBe(false);
+      if (!normCustomEq.ok) expect(normCustomEq.code).toBe("E_MODEL_POLICY");
+
+      const missingPol = normalizeRunnerModelFlags([
+        "--policy",
+        join(tmpDir, "missing.json"),
+        "--model",
+        "claude-fable-5-2,gpt-6.2-astra",
+      ]);
+      expect(missingPol.ok).toBe(false);
+      if (!missingPol.ok) expect(missingPol.code).toBe("E_MODEL_POLICY");
+
+      let captured = "";
+      const origLog = console.log;
+      console.log = (s: unknown) => { captured += String(s); };
+      try {
+        const code = await main(
+          ["check-keys", "--tier", "2", "--policy", customPolPath, "--json"],
+          { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o", OPENROUTER_API_KEY: "r" },
+        );
+        expect(code).toBe(0);
+        const parsed = JSON.parse(captured);
+        expect(parsed.judge).toBe("meta/muse-spark-1.3");
+      } finally {
+        console.log = origLog;
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

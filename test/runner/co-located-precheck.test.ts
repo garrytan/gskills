@@ -556,4 +556,35 @@ describe("co-located evals offline init/check and precheck.mjs contract", () => 
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("runPrecheckSync handles near-1 MiB quote-heavy JSON stdout plus 900 KiB quote-heavy stderr without overflowing maxBuffer", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-sync-escape-"));
+    try {
+      const script = join(dir, "escape-heavy-precheck.mjs");
+      writeFileSync(
+        script,
+        [
+          'const payload = JSON.stringify({ ok: true, code: "OK", assertion: "escape_heavy", message: String.fromCharCode(34).repeat(495_000) }) + "\\n";',
+          'process.stderr.write(String.fromCharCode(34).repeat(900_000), () => {',
+          '  process.stdout.write(payload, () => process.exit(0));',
+          '});',
+        ].join("\n") + "\n",
+      );
+      const res = runPrecheckSync({
+        precheckPath: script,
+        skill: "qr-code",
+        mode: "grade",
+        gradeInput: { id: "t-escape", path: null, output: "ok" },
+        traceDir: join(dir, "traces"),
+        parentEnv: process.env,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.exitCode).toBe(0);
+      expect(res.record.outcome_state).toBe("pass");
+      expect(res.record.message.length).toBe(495_000);
+      expect(res.stderr.length).toBe(900_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

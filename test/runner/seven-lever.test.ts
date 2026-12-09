@@ -1647,7 +1647,8 @@ describe("7-lever cost-engineering runner primitives", () => {
       });
       expect(archive.truncated).toBe(false);
       expect(archive.modes?.["bin/run.sh"]).toBe(0o755);
-      expect(archive.modes?.["plain.txt"]).toBeUndefined();
+      expect(typeof archive.modes?.["plain.txt"]).toBe("number");
+      expect(typeof archive.dir_modes?.["bin"]).toBe("number");
       expect(archive.dirs).toEqual(["empty-out", "nested/empty-leaf"]);
 
       // Delta-listed directory inside excluded .gstack-home still fails closed (truncated: true).
@@ -1737,6 +1738,202 @@ describe("7-lever cost-engineering runner primitives", () => {
       expect(regraded.regraded).toBe(1);
       expect(regraded.reuse.get("claude-opus-5-5:none:t-exec:1:0")!.record.outcome_state).toBe("pass");
       expect(regraded.reuse.get("claude-opus-5-5:none:t-exec:1:0")!.record.check).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("writeControlCache refuses to adopt unmarked foreign 2-hex stores and only adopts empty dirs or verified gskills receipts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-adopt-guard-"));
+    try {
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const foreignDir = join(dir, "foreign-store");
+      const foreignHex = "b".repeat(64);
+      mkdirSync(join(foreignDir, "bb"), { recursive: true });
+      const foreignFile = join(foreignDir, "bb", foreignHex + ".json");
+      writeFileSync(foreignFile, JSON.stringify({ external_blob: true }) + "\n");
+
+      expect(() =>
+        writeControlCache(
+          foreignDir,
+          { session_key: "a".repeat(64), grading_key: "c".repeat(64), payload: { ok: true } },
+          pubMode,
+        ),
+      ).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+      expect(existsSync(join(foreignDir, CONTROL_CACHE_MARKER_FILE))).toBe(false);
+      expect(() => purgeControlCache(foreignDir)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+      expect(existsSync(foreignFile)).toBe(true);
+
+      const emptyDir = join(dir, "empty-dir");
+      mkdirSync(emptyDir, { recursive: true });
+      const emptyWrite = writeControlCache(
+        emptyDir,
+        { session_key: "a".repeat(64), grading_key: "c".repeat(64), payload: { ok: true } },
+        pubMode,
+      );
+      expect(emptyWrite.written).toBe(true);
+      expect(existsSync(join(emptyDir, CONTROL_CACHE_MARKER_FILE))).toBe(true);
+
+      const legacyDir = join(dir, "legacy-cache");
+      const seedWrite = writeControlCache(
+        legacyDir,
+        { session_key: "d".repeat(64), grading_key: "e".repeat(64), payload: { legacy: 1 } },
+        pubMode,
+      );
+      expect(seedWrite.written).toBe(true);
+      rmSync(join(legacyDir, CONTROL_CACHE_MARKER_FILE));
+      expect(existsSync(join(legacyDir, CONTROL_CACHE_MARKER_FILE))).toBe(false);
+      const adoptedWrite = writeControlCache(
+        legacyDir,
+        { session_key: "f".repeat(64), grading_key: "e".repeat(64), payload: { legacy: 2 } },
+        pubMode,
+      );
+      expect(adoptedWrite.written).toBe(true);
+      expect(existsSync(join(legacyDir, CONTROL_CACHE_MARKER_FILE))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("regrade fails closed when a task shell check failed or lacks pass proof, preserves 0600/0700 modes and double-dot names, and rejects traversal entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-regrade-hardening-"));
+    try {
+      const cacheDir = join(dir, "cache");
+      const armHome = join(dir, "arm-none");
+      const out1 = join(dir, "out1");
+      const out2 = join(dir, "out2");
+      mkdirSync(armHome, { recursive: true });
+
+      const precheckCheckPermsAndDots = join(dir, "precheck-perms.mjs");
+      writeFileSync(
+        precheckCheckPermsAndDots,
+        [
+          'import { statSync } from "node:fs";',
+          'import { join } from "node:path";',
+          'const raw = await new Promise((res) => { let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => res(s)); });',
+          'const input = JSON.parse(raw);',
+          'if (input.id === "t-perms") {',
+          '  const fileMode = statSync(join(input.path, "private", "secret.conf")).mode & 0o777;',
+          '  const dirMode = statSync(join(input.path, "private")).mode & 0o777;',
+          '  const dotDirOk = statSync(join(input.path, "release..previous")).isDirectory();',
+          '  const ok = fileMode === 0o600 && dirMode === 0o700 && dotDirOk;',
+          '  console.log(JSON.stringify({ ok, fileMode, dirMode, dotDirOk }));',
+          '  process.exit(ok ? 0 : 1);',
+          '}',
+          'console.log(JSON.stringify({ ok: true }));',
+          'process.exit(0);',
+        ].join("\n") + "\n",
+      );
+
+      const permsGradeDir = join(out1, "runs", "claude-opus-5-5", "none", "t-perms", "r1-t0", "grade");
+      mkdirSync(join(permsGradeDir, "private"), { recursive: true });
+      mkdirSync(join(permsGradeDir, "release..previous"), { recursive: true });
+      const confPath = join(permsGradeDir, "private", "secret.conf");
+      writeFileSync(confPath, "owner-only=1\n");
+      chmodSync(confPath, 0o600);
+      chmodSync(join(permsGradeDir, "private"), 0o700);
+      const permsArchive = archiveWorkspaceDir(permsGradeDir);
+      expect(permsArchive.truncated).toBe(false);
+      expect(permsArchive.modes?.["private/secret.conf"]).toBe(0o600);
+      expect(permsArchive.dir_modes?.["private"]).toBe(0o700);
+      expect(permsArchive.dirs).toContain("release..previous");
+
+      const pubMode = resolveControlCacheMode({ custody: false });
+      const tasks = [
+        { id: "t-shell-failed", prompt: "has real shell check that failed", check: "test -f required.txt" },
+        { id: "t-shell-unknown", prompt: "legacy entry without shell_check_passed and check=false", check: "test -f required.txt" },
+        { id: "t-shell-passed", prompt: "has real shell check proven passed", check: "test -f required.txt" },
+        { id: "t-perms", prompt: "owner-only perms and double-dot dir", check: "true" },
+        { id: "t-traversal", prompt: "corrupt archive with traversal component", check: "true" },
+      ];
+      const baseCtx = {
+        cacheDir,
+        mode: pubMode,
+        names: { none: "target-absent" as const },
+        builds: {
+          none: {
+            name: "none",
+            home: armHome,
+            skill: null,
+            gbrain_version: "0.60.781",
+            loadout: { sets: ["core"], seed: "default" },
+          } as any,
+        },
+        skill: "qr-code",
+        policySha: "pol-sha",
+        usersimModel: "gpt-6-luna",
+        harnessVersion: "claude@1.0",
+        resolverMode: "static",
+        outputCaps: { "claude-opus-5-5": { max_output_tokens: null, session_output_cap: null } },
+        judgeModel: "gpt-6.2-astra",
+        precheckSha: "precheck-v1",
+      };
+      const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
+      const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
+      const okArchive = { files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: { "out.txt": 0o644 }, dirs: [], dir_modes: {}, truncated: false, dropped: 0 };
+      const traversalArchive = { files: { "../escape.txt": Buffer.from("bad\n").toString("base64") }, modes: {}, dirs: [], dir_modes: {}, truncated: false, dropped: 0 };
+
+      const cellDirFor = (taskId: string) => join(out1, "runs", "claude-opus-5-5", "none", taskId, "r1-t0");
+      const archivedMap = new Map<string, any>([
+        [cellDirFor("t-shell-failed"), okArchive],
+        [cellDirFor("t-shell-unknown"), okArchive],
+        [cellDirFor("t-shell-passed"), okArchive],
+        [cellDirFor("t-perms"), permsArchive],
+        [cellDirFor("t-traversal"), traversalArchive],
+      ]);
+      const shellCheckPassedCells = new Map<string, boolean>([
+        [cellDirFor("t-shell-failed"), false],
+        [cellDirFor("t-shell-passed"), true],
+      ]);
+
+      persistControlCacheEntries({
+        ctx: baseCtx,
+        journalEntries: tasks.map((task) => {
+          const cellKey = keyForCell("claude-opus-5-5", "none", task);
+          return {
+          cell: { model: "claude-opus-5-5", arm: "none", task: task.id, round: 1, trial: 0 },
+          key: cellKey,
+          record: {
+            model: "claude-opus-5-5",
+            arm: "none",
+            task_id: task.id,
+            round: 1,
+            trial: 0,
+            termination: { kind: "completed" },
+            outcome_state: "fail",
+            check: false,
+            turns: ["done"],
+          },
+          delta: null,
+          judge_key: null,
+          };
+        }),
+        taskById: new Map(tasks.map((t) => [t.id, t])),
+        archivedControlWorkspaces: archivedMap,
+        shellCheckPassedCells,
+        out: out1,
+      });
+
+      const stagedV2 = { skill: "qr-code", precheckPath: precheckCheckPermsAndDots, rawTasks: tasks } as any;
+      const hydrated = hydrateControlCacheReuse({
+        ctx: { ...baseCtx, precheckSha: "precheck-v2" },
+        models: ["claude-opus-5-5"],
+        tasks,
+        trials: 1,
+        existingReuse: new Map(),
+        keyForCell,
+        cellIdOf,
+        stagedPack: stagedV2,
+        out: out2,
+      });
+
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-shell-failed:1:0")).toBe(false);
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-shell-unknown:1:0")).toBe(false);
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-traversal:1:0")).toBe(false);
+      expect(hydrated.hits).toBe(2);
+      expect(hydrated.misses).toBe(3);
+      expect(hydrated.reuse.get("claude-opus-5-5:none:t-shell-passed:1:0")!.record.outcome_state).toBe("pass");
+      expect(hydrated.reuse.get("claude-opus-5-5:none:t-perms:1:0")!.record.outcome_state).toBe("pass");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

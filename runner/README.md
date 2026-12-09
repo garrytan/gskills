@@ -254,7 +254,7 @@ reservation. Plan budgets for both.
 | `E_ARM_MISMATCH` | A built arm that should hold `--skill` did not install it (for example missing optional set), or an absent arm still contains it. |
 | `E_OUTPUT_CAP` | A session hit its `--max-output-tokens` or `--session-output-cap` budget (`cap_stop`, never early-stopped as a scored fail). |
 | `E_STAGE_OPEN` | Another stage already holds an open reservation on the same ledger item. |
-| `E_CONTROL_CACHE_UNSAFE` | `cache purge` refused a cache path that is not a directory, lacks a valid `.gskills-control-cache.json` root format marker, or holds entries that are not control-cache receipts. |
+| `E_CONTROL_CACHE_UNSAFE` | Control-cache write or `cache purge` refused a cache path that is not a directory, lacks a valid `.gskills-control-cache.json` root format marker (and is not an empty dir or verified legacy cache), or holds non-receipt entries. |
 | `E_CUSTODY_PATH` / `E_CUSTODY_LEDGER` / `E_CUSTODY_TASK_ID` / `E_CUSTODY_MIRROR` / `E_CUSTODY_DOCKER` / `E_CUSTODY_CLEANUP` | Custody boundary, ledger, task-id, mirror, daemon lock, or Docker cleanup violations. |
 | `E_SENDS_OVER` / `E_OVER_BUDGET` / `E_EGRESS_OPEN` | Custody send-cap, spend-cap, or network egress stops. |
 | `E_OUT_USED` / `E_NOT_RESUMABLE` / `E_RUN_CHANGED` / `E_BUSY` / `E_STALE_TAKEOVER` | Out-folder, resume integrity, or state-lock stops. |

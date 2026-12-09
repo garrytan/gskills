@@ -133,7 +133,7 @@ Key flags:
 | `--cadence <90\|180>` | Refresh interval in days (default `90` for full, `180` for pointer) |
 | `--scope <text>` | Override one-line `research_scope` |
 | `--query <text>` | Override Exa search query (full mode only) |
-| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs; fails closed unless `lib/install/manifest.mjs` passes a live `buildManifest` behavioral check excluding `evals/` while keeping `RESEARCH.md` distributed, or `--allow-pre-manifest-stubs` is passed) |
+| `--with-stubs` | Reconcile `evals/tasks/tNN-ec-N.json` stubs with self-verifying `generated_sha256` digests (preserving hand-edited tasks and reporting orphaned stubs; fails closed unless `lib/install/manifest.mjs` passes an isolated credential-free `buildManifest` behavioral check excluding `evals/` while keeping `RESEARCH.md` distributed, or `--allow-pre-manifest-stubs` is passed) |
 | `--allow-pre-manifest-stubs` | Local preview override allowing `--with-stubs` before the installer manifest excludes `evals/` |
 | `--dry-run` | Compute planned paths, line counts, byte sizes, and digests without writing |
 | `--force` | Allow replacing an existing `RESEARCH.md` |

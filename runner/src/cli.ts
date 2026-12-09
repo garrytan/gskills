@@ -13,7 +13,7 @@ import { runManagedRealHost, validateResolverMode } from "./host-exec.ts";
 import { runPrecheck } from "./precheck.ts";
 import { controlCacheDir, purgeControlCache, resolveControlCacheMode, type ControlCacheMode } from "./control-cache.ts";
 import { alive, ambiguousTaskIds, custodyRefusal, daemonId, DOCKER_LOCK, dockerCleanup, dockerCli, dockerSnapshot, journalLines, KNOWN_CODES, holdPlain, linksOutside, lockDocker, lockOwner, plainHolders, releasePlain, unlockDocker, type Leftover, outsideRoot, plannedSends, replaceFile, runnerBusy, quietLine, readCustody, sentSessions, STATE_SKIP, stopOf, total, writeStatus, type Custody } from "./custody.ts";
-import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, resolveSubjectModels, validateJudgeAssignment } from "./policy.ts";
+import { canonicalModelId, checkRequiredEvalKeys, defaultProductionJudgeFor, isRetiredModel, readGskillsPolicy, resolveSubjectModels, validateJudgeAssignment, type GskillsPolicy } from "./policy.ts";
 import { reachProblems } from "./reach.ts";
 import { gbrainRig } from "./rig.ts";
 import { safetyStops } from "./safety.ts";
@@ -218,8 +218,42 @@ const sealedInputs = (b: ArmBuild) => !!b.loadout.replace || b.loadout.seed !== 
 
 type Split = Exclude<ReturnType<typeof splitArgs>, string>;
 
+function loadPolicyForFlags(
+  rest: readonly string[],
+  override?: GskillsPolicy,
+): { ok: true; policy: GskillsPolicy; path: string } | { ok: false; code: string; message: string; fix: string } {
+  if (override) return { ok: true, policy: override, path: join(HERE, "policy.json") };
+  const rawPath = flagValue([...rest], "--policy");
+  const polPath = rawPath ? resolve(rawPath) : join(HERE, "policy.json");
+  try {
+    const loaded = readGskillsPolicy(polPath);
+    if (!loaded.policy || typeof loaded.policy !== "object" || !loaded.policy.models || typeof loaded.policy.models !== "object") {
+      return {
+        ok: false,
+        code: "E_MODEL_POLICY",
+        message: "policy file at " + polPath + " is missing a valid models map",
+        fix: "Pass a valid gskills policy JSON via --policy <path> or omit --policy to use runner/policy.json.",
+      };
+    }
+    return { ok: true, policy: loaded.policy, path: polPath };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "E_MODEL_POLICY",
+      message: "could not load policy file " + polPath + ": " + String((err as Error)?.message ?? err),
+      fix: "Pass an existing readable policy JSON via --policy <path> or omit --policy to use runner/policy.json.",
+    };
+  }
+}
+
 /** Normalizes model and judge aliases in forwarded runner args and enforces zero-sol + non-Google judge policy. */
-export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; rest: string[] } | { ok: false; code: string; message: string; fix: string } {
+export function normalizeRunnerModelFlags(
+  rest: readonly string[],
+  options: { policy?: GskillsPolicy } = {},
+): { ok: true; rest: string[]; policy: GskillsPolicy } | { ok: false; code: string; message: string; fix: string } {
+  const loadedPolicy = loadPolicyForFlags(rest, options.policy);
+  if (!loadedPolicy.ok) return loadedPolicy;
+  const activePolicy = loadedPolicy.policy;
   const out = [...rest];
   let models: string[] = [];
   for (let i = 0; i < out.length; i++) {
@@ -245,7 +279,7 @@ export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; 
     if (a === "--judge-model" || a.startsWith("--judge-model=")) {
       const raw = a.includes("=") ? a.slice("--judge-model=".length) : out[i + 1];
       if (raw !== undefined) {
-        const checked = validateJudgeAssignment(models, raw);
+        const checked = validateJudgeAssignment(models, raw, activePolicy);
         if (!checked.ok) return checked;
         explicitJudge = checked.judge;
         if (a.includes("=")) out[i] = "--judge-model=" + checked.judge;
@@ -254,7 +288,7 @@ export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; 
     }
   }
   if (!explicitJudge && models.length > 1) {
-    const picked = defaultProductionJudgeFor(models);
+    const picked = defaultProductionJudgeFor(models, activePolicy);
     if (!picked) {
       return {
         ok: false,
@@ -265,7 +299,7 @@ export function normalizeRunnerModelFlags(rest: readonly string[]): { ok: true; 
     }
     out.push("--judge-model", picked);
   }
-  return { ok: true, rest: out };
+  return { ok: true, rest: out, policy: activePolicy };
 }
 
 async function prepare(split: Split, env: Env, mode: "run" | "preflight", built: (b: ArmBuild) => void = () => {}) {
@@ -274,6 +308,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     io.err(normalized.code + " " + normalized.message + "\n" + normalized.code + " fix: " + normalized.fix);
     return { exit: 2 };
   }
+  const activePolicy = normalized.policy;
   const runnerRest = [...normalized.rest];
   const resolverCheck = validateResolverMode(flagValue(runnerRest, "--resolver-mode"));
   if (!resolverCheck.ok) {
@@ -285,17 +320,14 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     const preModels = rawModelFlag
       ? rawModelFlag.split(",").map((s) => s.trim()).filter(Boolean)
       : (() => {
-          try {
-            const polFile = flagValue(runnerRest, "--policy") ?? join(HERE, "policy.json");
-            const pol = JSON.parse(readFileSync(polFile, "utf8")) as { defaults?: { model?: string; models?: string[] } };
-            if (Array.isArray(pol.defaults?.models) && pol.defaults.models.length) return pol.defaults.models;
-            if (typeof pol.defaults?.model === "string" && pol.defaults.model) return [pol.defaults.model];
-          } catch {}
+          const defaults = (activePolicy as unknown as { defaults?: { model?: string; models?: string[] } }).defaults;
+          if (Array.isArray(defaults?.models) && defaults.models.length) return defaults.models;
+          if (typeof defaults?.model === "string" && defaults.model) return [defaults.model];
           return [] as string[];
         })();
     if (preModels.length) {
-      const preJudge = flagValue(runnerRest, "--judge-model") ?? defaultProductionJudgeFor(preModels);
-      const preKeyCheck = checkRequiredEvalKeys(preModels, env, { judgeModel: preJudge });
+      const preJudge = flagValue(runnerRest, "--judge-model") ?? defaultProductionJudgeFor(preModels, activePolicy);
+      const preKeyCheck = checkRequiredEvalKeys(preModels, env, { judgeModel: preJudge, policy: activePolicy });
       if (!preKeyCheck.ok) {
         io.err(preKeyCheck.code + " " + preKeyCheck.message + "\n" + preKeyCheck.code + " fix: " + preKeyCheck.fix);
         return { exit: 2 };
@@ -353,7 +385,8 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   const full = builds.before!;
   if (!full.skill) throw new Error("E_ARM_MISMATCH: the full arm installs no skill named " + split.arms.skill + " (sets: " + full.loadout.sets.join(", ") + "); check --skill and sets.json");
   const placeholder = Object.keys(names).filter((n) => ["before", "after", "none"].includes(n)).map((n) => (n === "none" ? "none" : n + "=" + full.skill!.dir));
-  const parsed = parseFlags([...runnerRest, "--arms", placeholder.join(","), "--skill", split.arms.skill, ...(runnerRest.includes("--policy") ? [] : ["--policy", join(HERE, "policy.json")]), ...(runnerRest.includes("--no-noise-floor") ? [] : ["--no-noise-floor"])], SKILL_EVAL_FLAGS, env);
+  const hasPolicyFlag = flagValue(runnerRest, "--policy") !== undefined;
+  const parsed = parseFlags([...runnerRest, "--arms", placeholder.join(","), "--skill", split.arms.skill, ...(hasPolicyFlag ? [] : ["--policy", join(HERE, "policy.json")]), ...(runnerRest.includes("--no-noise-floor") ? [] : ["--no-noise-floor"])], SKILL_EVAL_FLAGS, env);
   if (typeof parsed === "string") return { exit: usage(parsed) };
   const call = resolveCall(parsed, env);
   if ("code" in call) {
@@ -369,7 +402,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
         includeUsersim = Object.values(extDoc.tasks ?? {}).some((t) => Boolean(t && t.user));
       }
     } catch {}
-    const keyCheck = checkRequiredEvalKeys(call.models, env, { judgeModel: call.judgeModel, includeUsersim });
+    const keyCheck = checkRequiredEvalKeys(call.models, env, { judgeModel: call.judgeModel, includeUsersim, policy: activePolicy });
     if (!keyCheck.ok) {
       io.err(keyCheck.code + " " + keyCheck.message + "\n" + keyCheck.code + " fix: " + keyCheck.fix);
       return { exit: 2 };
@@ -959,6 +992,7 @@ function offlineCheckKeys(argv: string[], env: Env): number {
   let modelsRaw: string | undefined;
   let tier: "1" | "2" | "all" | null = null;
   let judge: string | null = null;
+  let policyPath: string | null = null;
   let includeUsersim = false;
   let json = false;
   for (let i = 0; i < argv.length; i++) {
@@ -972,27 +1006,47 @@ function offlineCheckKeys(argv: string[], env: Env): number {
       tier = v;
     } else if (a === "--judge-model") judge = argv[++i] ?? null;
     else if (a.startsWith("--judge-model=")) judge = a.slice("--judge-model=".length);
+    else if (a === "--policy") policyPath = argv[++i] ?? null;
+    else if (a.startsWith("--policy=")) policyPath = a.slice("--policy=".length);
     else if (a === "--usersim") includeUsersim = true;
     else if (a === "--json") json = true;
     else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
     else return usage("unknown check-keys option " + a);
   }
-  const resolved = resolveSubjectModels({ models: modelsRaw, tier: tier ?? (modelsRaw ? null : "1") });
+  const loadedPolicy = loadPolicyForFlags(policyPath ? ["--policy", policyPath] : []);
+  if (!loadedPolicy.ok) {
+    if (json) console.log(JSON.stringify(loadedPolicy, null, 2));
+    else io.err(loadedPolicy.code + " " + loadedPolicy.message + "\n" + loadedPolicy.code + " fix: " + loadedPolicy.fix);
+    return 2;
+  }
+  const activePolicy = loadedPolicy.policy;
+  const resolved = resolveSubjectModels({ models: modelsRaw, tier: tier ?? (modelsRaw ? null : "1") }, activePolicy);
   if (!resolved.ok) {
     if (json) console.log(JSON.stringify(resolved, null, 2));
     else io.err(resolved.code + " " + resolved.message + "\n" + resolved.code + " fix: " + resolved.fix);
     return 2;
   }
-  const effectiveJudge = judge ?? defaultProductionJudgeFor(resolved.models);
+  const effectiveJudge = judge ?? defaultProductionJudgeFor(resolved.models, activePolicy);
+  if (!effectiveJudge && resolved.models.length > 1) {
+    const err = {
+      ok: false,
+      code: "E_JUDGE_POLICY",
+      message: "no active non-Google cross-family judge can score all subjects in one call: " + resolved.models.join(", "),
+      fix: "Split subjects into separate calls by provider family (or pass an eligible --judge-model).",
+    };
+    if (json) console.log(JSON.stringify(err, null, 2));
+    else io.err(err.code + " " + err.message + "\n" + err.code + " fix: " + err.fix);
+    return 2;
+  }
   if (effectiveJudge) {
-    const j = validateJudgeAssignment(resolved.models, effectiveJudge);
+    const j = validateJudgeAssignment(resolved.models, effectiveJudge, activePolicy);
     if (!j.ok) {
       if (json) console.log(JSON.stringify(j, null, 2));
       else io.err(j.code + " " + j.message + "\n" + j.code + " fix: " + j.fix);
       return 2;
     }
   }
-  const check = checkRequiredEvalKeys(resolved.models, env, { judgeModel: effectiveJudge, includeUsersim });
+  const check = checkRequiredEvalKeys(resolved.models, env, { judgeModel: effectiveJudge, includeUsersim, policy: activePolicy });
   if (json) console.log(JSON.stringify({ ...check, models: resolved.models, judge: effectiveJudge }, null, 2));
   if (!check.ok) {
     if (!json) io.err(check.code + " " + check.message + "\n" + check.code + " fix: " + check.fix);

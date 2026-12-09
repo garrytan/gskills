@@ -302,6 +302,84 @@ function hasValidControlCacheMarker(dir: string): boolean {
   }
 }
 
+const HEX64_RE = /^[0-9a-f]{64}$/;
+
+function isVerifiedControlCacheReceiptFile(filePath: string, expectedSessionKey: string): boolean {
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<ControlCacheEntry<Record<string, unknown>>>;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.schema_version !== 1 ||
+      parsed.session_key !== expectedSessionKey ||
+      typeof parsed.grading_key !== "string" ||
+      !HEX64_RE.test(parsed.grading_key) ||
+      typeof parsed.created_at !== "string" ||
+      typeof parsed.content_sha256 !== "string" ||
+      !HEX64_RE.test(parsed.content_sha256) ||
+      !parsed.payload ||
+      typeof parsed.payload !== "object"
+    ) {
+      return false;
+    }
+    return sha256Hex(stableJson(parsed.payload)) === parsed.content_sha256;
+  } catch {
+    return false;
+  }
+}
+
+function assertAdoptableUnmarkedCacheDir(dir: string): void {
+  const rootStat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!rootStat) return;
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to initialize non-directory cache path " + dir);
+  }
+  const topEntries = readdirSync(dir, { withFileTypes: true });
+  if (topEntries.length === 0) return;
+
+  let verifiedReceipts = 0;
+  for (const shard of topEntries) {
+    const shardPath = join(dir, shard.name);
+    if (shard.isSymbolicLink() || !shard.isDirectory() || !SHARD_DIR_RE.test(shard.name)) {
+      throw new Error(
+        "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+          dir +
+          "; unexpected entry " +
+          shardPath,
+      );
+    }
+    for (const item of readdirSync(shardPath, { withFileTypes: true })) {
+      const itemPath = join(shardPath, item.name);
+      const isEntry = ENTRY_FILE_RE.test(item.name) && item.name.startsWith(shard.name);
+      if (item.isSymbolicLink() || !item.isFile() || !isEntry) {
+        throw new Error(
+          "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+            dir +
+            "; unexpected entry " +
+            itemPath,
+        );
+      }
+      const sessionKey = item.name.slice(0, 64);
+      if (!isVerifiedControlCacheReceiptFile(itemPath, sessionKey)) {
+        throw new Error(
+          "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked directory " +
+            dir +
+            "; file is not a verified gskills control-cache receipt: " +
+            itemPath,
+        );
+      }
+      verifiedReceipts++;
+    }
+  }
+  if (verifiedReceipts === 0) {
+    throw new Error(
+      "E_CONTROL_CACHE_UNSAFE: refusing to adopt unmarked non-empty directory " +
+        dir +
+        "; contains no verified gskills control-cache receipts",
+    );
+  }
+}
+
 function ensureControlCacheMarker(dir: string): void {
   const markerPath = join(dir, CONTROL_CACHE_MARKER_FILE);
   const st = lstatSync(markerPath, { throwIfNoEntry: false });
@@ -311,7 +389,11 @@ function ensureControlCacheMarker(dir: string): void {
     }
     return;
   }
-  mkdirSync(dir, { recursive: true });
+  if (lstatSync(dir, { throwIfNoEntry: false })) {
+    assertAdoptableUnmarkedCacheDir(dir);
+  } else {
+    mkdirSync(dir, { recursive: true });
+  }
   replaceFile(
     markerPath,
     JSON.stringify({ format: CONTROL_CACHE_MARKER_FORMAT, schema_version: 1 }, null, 2) + "\n",

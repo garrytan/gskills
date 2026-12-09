@@ -100,29 +100,39 @@ export function isPrivateHostname(hostname) {
   return isPrivateIpv4(Number(m[1]), Number(m[2]));
 }
 
+const MAX_URL_DECODE_PASSES = 8;
+
+function decodeUrlOnce(cur) {
+  if (!cur.includes('%')) return cur;
+  try {
+    return decodeURIComponent(cur);
+  } catch {
+    return cur.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%[0-9a-fA-F]{2}/g, (byte) => {
+          const code = parseInt(byte.slice(1), 16);
+          return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : byte;
+        });
+      }
+    });
+  }
+}
+
 export function safeDecodeUrlComponent(value) {
   let cur = String(value ?? '');
-  for (let pass = 0; pass < 2; pass++) {
-    if (!cur.includes('%')) break;
-    let next;
-    try {
-      next = decodeURIComponent(cur);
-    } catch {
-      next = cur.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
-        try {
-          return decodeURIComponent(run);
-        } catch {
-          return run.replace(/%[0-9a-fA-F]{2}/g, (byte) => {
-            const code = parseInt(byte.slice(1), 16);
-            return code >= 0x20 && code <= 0x7e ? String.fromCharCode(code) : byte;
-          });
-        }
-      });
-    }
+  for (let pass = 0; pass < MAX_URL_DECODE_PASSES; pass++) {
+    const next = decodeUrlOnce(cur);
     if (next === cur) break;
     cur = next;
   }
   return cur;
+}
+
+function exceedsUrlDecodeLimit(value) {
+  const decoded = safeDecodeUrlComponent(value);
+  return decoded.includes('%') && decodeUrlOnce(decoded) !== decoded;
 }
 
 export function redactUrlForError(rawUrl) {
@@ -264,6 +274,18 @@ function findCredentialFragmentParam(hash) {
 function checkParsedUrlSafety(parsed) {
   if (parsed.username || parsed.password) {
     return { ok: false, kind: 'url-credentials', label: 'a URL with embedded credentials', reason: 'URLs with embedded credentials are refused' };
+  }
+  if (
+    exceedsUrlDecodeLimit(parsed.pathname) ||
+    exceedsUrlDecodeLimit(parsed.search) ||
+    exceedsUrlDecodeLimit(parsed.hash)
+  ) {
+    return {
+      ok: false,
+      kind: 'excessive-url-encoding',
+      label: 'a URL with excessive nested percent-encoding',
+      reason: `URLs with more than ${MAX_URL_DECODE_PASSES} nested percent-encoding layers are refused`,
+    };
   }
   for (const key of parsed.searchParams.keys()) {
     const decodedKey = safeDecodeUrlComponent(key);

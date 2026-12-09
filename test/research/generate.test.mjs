@@ -1197,4 +1197,178 @@ describe('tools/research/generate.mjs', () => {
     expect(realManifestOk.ok).toBe(true);
     expect(fs.existsSync(path.join(root, 'skills/browser-use/evals/tasks/t01-ec-1.json'))).toBe(true);
   });
+
+  test('runs --with-stubs manifest probe in isolated credential-free child process, reloads static util.mjs edits, and catches deep percent-encoding', async () => {
+    const { root, stateDir } = makeRepo('browser-use');
+    const curatedPath = path.join(root, 'curated.json');
+    fs.writeFileSync(
+      curatedPath,
+      JSON.stringify({
+        sources: [
+          {
+            url: 'https://www.qrcode.com/en/about/standards.html',
+            title: 'QR Standards',
+            checked_at: FIXED_DATE,
+            license_class: 'official_docs',
+          },
+        ],
+      }),
+    );
+    const { fetchImpl: okFetch } = makeMockFetch({
+      'https://www.qrcode.com/en/about/standards.html': () => new Response(null, { status: 200 }),
+    });
+
+    // 1. Untrusted manifest.mjs in --root runs with zero caller env secrets,
+    //    no fs write, no fs read outside lib/install, no child_process, and no network.
+    const hostProbeRepo = makeRepo('browser-use', null, { withManifest: false });
+    const escapeSentinel = path.join(hostProbeRepo.root, 'outside-secret.txt');
+    const writeSentinel = path.join(hostProbeRepo.root, 'should-not-exist.txt');
+    fs.writeFileSync(escapeSentinel, 'TOP_SECRET_OUTSIDE\n');
+    fs.mkdirSync(path.join(hostProbeRepo.root, 'lib', 'install'), { recursive: true });
+    fs.writeFileSync(
+      path.join(hostProbeRepo.root, 'lib', 'install', 'manifest.mjs'),
+      [
+        'import fs from "node:fs";',
+        'import { spawnSync } from "node:child_process";',
+        'import net from "node:net";',
+        'if (process.env.EXA_API_KEY || process.env.ANTHROPIC_API_KEY) throw new Error("LEAKED_ENV");',
+        'let readBlocked = false;',
+        'try { fs.readFileSync(' + JSON.stringify(escapeSentinel) + ', "utf8"); } catch (e) { readBlocked = e.code === "ERR_ACCESS_DENIED"; }',
+        'if (!readBlocked) throw new Error("FS_READ_NOT_BLOCKED");',
+        'let writeBlocked = false;',
+        'try { fs.writeFileSync(' + JSON.stringify(writeSentinel) + ', "x"); } catch (e) { writeBlocked = e.code === "ERR_ACCESS_DENIED"; }',
+        'if (!writeBlocked) throw new Error("FS_WRITE_NOT_BLOCKED");',
+        'let spawnBlocked = false;',
+        'try { spawnSync("true"); } catch (e) { spawnBlocked = e.code === "ERR_ACCESS_DENIED"; }',
+        'if (!spawnBlocked) throw new Error("SPAWN_NOT_BLOCKED");',
+        'let netBlocked = false;',
+        'try { net.connect(80, "192.0.2.1"); } catch (e) { netBlocked = e.code === "ERR_MANIFEST_PROBE_NET_DISABLED"; }',
+        'if (!netBlocked) throw new Error("NET_NOT_BLOCKED");',
+        'export function buildManifest(src) {',
+        '  const files = src.list();',
+        '  const dist = files.filter((f) => !f.includes("/evals/")).map((f) => f + ":" + src.read(f).toString("utf8")).join("|");',
+        '  const evald = files.map((f) => f + ":" + src.read(f).toString("utf8")).join("|");',
+        '  return { payload_digest: dist, skills: [{ name: "probe-skill", distribution_digest: dist, evaluated_digest: evald }] };',
+        '}',
+      ].join('\n') + '\n',
+    );
+    const prevExa = process.env.EXA_API_KEY;
+    process.env.EXA_API_KEY = 'unused';
+    try {
+      const isoOk = await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          root: hostProbeRepo.root,
+          stateDir: hostProbeRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+      expect(isoOk.ok).toBe(true);
+      expect(fs.existsSync(writeSentinel)).toBe(false);
+    } finally {
+      if (prevExa === undefined) delete process.env.EXA_API_KEY;
+      else process.env.EXA_API_KEY = prevExa;
+    }
+
+    // 2. Editing static ./util.mjs between two in-process generateResearch() calls
+    //    is immediately caught because each probe executes in a fresh module graph.
+    const liveEditRepo = makeRepo('browser-use');
+    const firstPass = await generateResearch(
+      {
+        skill: 'browser-use',
+        tier: 'full',
+        sourcesFile: curatedPath,
+        withStubs: true,
+        root: liveEditRepo.root,
+        stateDir: liveEditRepo.stateDir,
+        now: FIXED_DATE,
+        retryDelayMs: 0,
+      },
+      { env: {}, fetchImpl: okFetch },
+    );
+    expect(firstPass.ok).toBe(true);
+    const utilPath = path.join(liveEditRepo.root, 'lib', 'install', 'util.mjs');
+    const origUtil = fs.readFileSync(utilPath, 'utf8');
+    const brokenUtil = origUtil.replace(
+      /export function isNonDistributedSkillPath\([\s\S]*?\n\}/,
+      'export function isNonDistributedSkillPath() {\n  return false;\n}',
+    );
+    expect(brokenUtil).not.toBe(origUtil);
+    fs.writeFileSync(utilPath, brokenUtil);
+    let utilBrokenErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          sourcesFile: curatedPath,
+          withStubs: true,
+          force: true,
+          root: liveEditRepo.root,
+          stateDir: liveEditRepo.stateDir,
+          now: FIXED_DATE,
+          retryDelayMs: 0,
+        },
+        { env: {}, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      utilBrokenErr = e;
+    }
+    expect(utilBrokenErr).toBeInstanceOf(ResearchError);
+    expect(utilBrokenErr.code).toBe('GSKILLS_RESEARCH_EVALS_NOT_EXCLUDED');
+
+    // 3. Triple-encoded email (%252540) and >8-layer nested percent-encoding are both refused.
+    const tripleEncodedEmail = ['alice', 'corp-real.io'].join('%252540');
+    const tenLayerEncoded = 'a' + '%25'.repeat(9) + '40b.io';
+    let queryTripleErr = null;
+    try {
+      await generateResearch(
+        {
+          skill: 'browser-use',
+          tier: 'full',
+          force: true,
+          query: 'check https://docs.python.org/3/search.html?q=' + tripleEncodedEmail,
+          root,
+          stateDir,
+          now: FIXED_DATE,
+        },
+        { env: { EXA_API_KEY: 'unused' }, fetchImpl: okFetch },
+      );
+    } catch (e) {
+      queryTripleErr = e;
+    }
+    expect(queryTripleErr).toBeInstanceOf(ResearchError);
+    expect(queryTripleErr.code).toBe('GSKILLS_RESEARCH_SECRET_REFUSED');
+
+    for (const [badUrl, expectedCode] of [
+      ['https://docs.python.org/3/search.html?q=' + tripleEncodedEmail, 'GSKILLS_RESEARCH_URL_INVALID'],
+      ['https://docs.python.org/3/search.html?q=' + tenLayerEncoded, 'GSKILLS_RESEARCH_URL_INVALID'],
+    ]) {
+      let err = null;
+      try {
+        await generateResearch(
+          {
+            skill: 'browser-use',
+            tier: 'pointer',
+            linksOnly: true,
+            force: true,
+            urls: [badUrl],
+            root,
+            stateDir,
+            now: FIXED_DATE,
+          },
+          { env: {}, fetchImpl: okFetch },
+        );
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(ResearchError);
+      expect(err.code).toBe(expectedCode);
+    }
+  });
 });
