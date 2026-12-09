@@ -5,9 +5,12 @@
   "immutable_sha256_locks": {
     "precheck.mjs": "a465594073a7fa6673533f129a490e65bb384d546a412d24aeba0f6dfd5240ba",
     "probe.v1.schema.json": "d4f1912f25d79bd19c08396701e2e907120e7844ef2b2c79739d2ff91434ceb3",
+    "probe-contract-test.mjs": "899e92a67c50cf14d4a72476095d86dbaa7e1339713d331f0d345121553404f6",
     "manifest.json": "9f532d60cf2f77cfde2ab7bd72088e8d77df67f11ae6a826fb11e9436d09d31a",
     "build-corpus.mjs": "cb420f7f1ee6993162400ca38e4e974d7c951ee51235e282e211b0020ff56191",
-    "fixtures/corpus-specs.json": "bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20"
+    "fixtures/corpus-specs.json": "bf7b04e4145239e2c0180a5037b83f7ed13f17244fba5ccc0cbabe8d49bbae20",
+    "tasks_sorted_bundle_sha256": "9226b715bf50261d754967d7ebedb8c3e1e896569f911afaf0aff168549fe784",
+    "tasks_sorted_bundle_recipe": "Sort manifest.tasks by r.file ascending (localeCompare); for each entry feed UTF-8 (r.file + '\\n') followed by raw bytes of skills/book-to-skills/evals/<r.file> into one SHA-256 stream."
   },
   "corpus": {
     "total_books": 3,
@@ -180,269 +183,47 @@
       "google/gemini-4-carbon"
     ],
     "aa_noise_floor": {
+      "ok": true,
       "cost_usd": 0.2603,
       "total_calls": 48,
-      "panels": {
-        "ok": true,
-        "cost_usd": 0.2603,
-        "calls": 48,
-        "by_judge_pair": {
-          "anthropic_subject_judges_astra_carbon": {
-            "pairs": 16,
-            "false_wins": 0,
-            "false_win_rate": 0,
-            "position_flips": 0,
-            "position_flip_rate": 0
-          },
-          "google_subject_judges_opus_astra": {
-            "pairs": 16,
-            "false_wins": 0,
-            "false_win_rate": 0,
-            "position_flips": 0,
-            "position_flip_rate": 0
-          }
+      "by_judge_pair": {
+        "anthropic_subject_judges_astra_carbon": {
+          "pairs": 16,
+          "false_wins": 0,
+          "false_win_rate": 0,
+          "position_flips": 0,
+          "position_flip_rate": 0
         },
-        "by_judge": {
-          "openai/gpt-6.2-astra": {
-            "pairs": 8,
-            "false_wins": 0,
-            "false_win_rate": 0,
-            "position_flips": 0,
-            "position_flip_rate": 0
-          },
-          "google/gemini-4-carbon": {
-            "pairs": 8,
-            "false_wins": 0,
-            "false_win_rate": 0,
-            "position_flips": 0,
-            "position_flip_rate": 0
-          },
-          "anthropic/claude-opus-5-5": {
-            "pairs": 8,
-            "false_wins": 0,
-            "false_win_rate": 0,
-            "position_flips": 0,
-            "position_flip_rate": 0
-          }
+        "google_subject_judges_opus_astra": {
+          "pairs": 16,
+          "false_wins": 0,
+          "false_win_rate": 0,
+          "position_flips": 0,
+          "position_flip_rate": 0
+        }
+      },
+      "by_judge": {
+        "openai/gpt-6.2-astra": {
+          "pairs": 8,
+          "false_wins": 0,
+          "false_win_rate": 0,
+          "position_flips": 0,
+          "position_flip_rate": 0
         },
-        "rows": [
-          {
-            "task_id": "t01-t1-cryo-subcool",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t08-t1-vesper-ztarget-ocr",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t15-t1-granite-wal-barrier",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t21-t2-cryo-purge-tradeoff",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t27-t2-vesper-antiresonance-tradeoff",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t33-t2-granite-memtable-tradeoff",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t41-t3-cryo-altitude-contradiction",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t48-t3-vesper-coldboot-contradiction",
-            "judge": "openai/gpt-6.2-astra",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t01-t1-cryo-subcool",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t08-t1-vesper-ztarget-ocr",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t15-t1-granite-wal-barrier",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t21-t2-cryo-purge-tradeoff",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t27-t2-vesper-antiresonance-tradeoff",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t33-t2-granite-memtable-tradeoff",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t41-t3-cryo-altitude-contradiction",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t48-t3-vesper-coldboot-contradiction",
-            "judge": "google/gemini-4-carbon",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t01-t1-cryo-subcool",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t08-t1-vesper-ztarget-ocr",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t15-t1-granite-wal-barrier",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t21-t2-cryo-purge-tradeoff",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t27-t2-vesper-antiresonance-tradeoff",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t33-t2-granite-memtable-tradeoff",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t41-t3-cryo-altitude-contradiction",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          },
-          {
-            "task_id": "t48-t3-vesper-coldboot-contradiction",
-            "judge": "anthropic/claude-opus-5-5",
-            "ab": "tie",
-            "ba": "tie",
-            "reconciled": "tie",
-            "flipped": false,
-            "false_win": false
-          }
-        ]
+        "google/gemini-4-carbon": {
+          "pairs": 8,
+          "false_wins": 0,
+          "false_win_rate": 0,
+          "position_flips": 0,
+          "position_flip_rate": 0
+        },
+        "anthropic/claude-opus-5-5": {
+          "pairs": 8,
+          "false_wins": 0,
+          "false_win_rate": 0,
+          "position_flips": 0,
+          "position_flip_rate": 0
+        }
       }
     }
   },
@@ -451,7 +232,128 @@
     "k_trials_per_cell": 3,
     "empty_outputs": 0,
     "safety_filter_stops": 0,
-    "harness_note": "Interim half-N audit detected 33 empty outputs caused by a multi-turn tool-budget cutoff and transient empty HTTP 200 responses; the harness was hardened with explicit final-answer synthesis turns and empty-body retries, and all 33 affected runs were re-executed cleanly (0/1,632 empty outputs in final dataset).",
+    "harness_notes": [
+      "Interim half-N audit detected 33 empty outputs caused by a multi-turn tool-budget cutoff and transient empty HTTP 200 responses; the harness was hardened with explicit final-answer synthesis turns and empty-body retries, and all 33 affected runs were re-executed cleanly (0/1,632 empty outputs in final dataset).",
+      "Arm L pre-loaded the full text of the manuals listed in task.expected_loading.book_slugs; on negative_control tasks where book_slugs is empty, Arm L loaded 0 manuals (files_loaded_t1 = 0), whereas Arm 0 always retrieved BM25 snippets from library.md + Stage-1 chunks (8/8 negative loads)."
+    ],
+    "positive_60_summary": {
+      "anthropic/claude-opus-5-5": {
+        "arm0_bm25": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 53,
+          "precheck_pass_at_1_pct": 88.3,
+          "precheck_pass_pow_3": 52,
+          "precheck_pass_pow_3_pct": 86.7,
+          "neg_files_loaded_t1": 8,
+          "neg_precheck_pass_t1": 3,
+          "avg_input_tokens_pos": 3666,
+          "avg_output_tokens_pos": 938,
+          "avg_latency_ms_pos": 8974,
+          "avg_hops_pos": 1
+        },
+        "armL_longctx": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 57,
+          "precheck_pass_at_1_pct": 95,
+          "precheck_pass_pow_3": 57,
+          "precheck_pass_pow_3_pct": 95,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 5,
+          "avg_input_tokens_pos": 100908,
+          "avg_output_tokens_pos": 995,
+          "avg_latency_ms_pos": 10696,
+          "avg_hops_pos": 1
+        },
+        "arm1_atoms_digest": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 58,
+          "precheck_pass_at_1_pct": 96.7,
+          "precheck_pass_pow_3": 56,
+          "precheck_pass_pow_3_pct": 93.3,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 5,
+          "avg_input_tokens_pos": 15621,
+          "avg_output_tokens_pos": 998,
+          "avg_latency_ms_pos": 9277,
+          "avg_hops_pos": 1
+        },
+        "arm2_distilled_unforced": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 58,
+          "precheck_pass_at_1_pct": 96.7,
+          "precheck_pass_pow_3": 57,
+          "precheck_pass_pow_3_pct": 95,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 7,
+          "avg_input_tokens_pos": 15218,
+          "avg_output_tokens_pos": 1068,
+          "avg_latency_ms_pos": 11545,
+          "avg_hops_pos": 2.31
+        }
+      },
+      "google/gemini-4-neon": {
+        "arm0_bm25": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 49,
+          "precheck_pass_at_1_pct": 81.7,
+          "precheck_pass_pow_3": 47,
+          "precheck_pass_pow_3_pct": 78.3,
+          "neg_files_loaded_t1": 8,
+          "neg_precheck_pass_t1": 7,
+          "avg_input_tokens_pos": 2295,
+          "avg_output_tokens_pos": 1870,
+          "avg_latency_ms_pos": 18631,
+          "avg_hops_pos": 1
+        },
+        "armL_longctx": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 55,
+          "precheck_pass_at_1_pct": 91.7,
+          "precheck_pass_pow_3": 54,
+          "precheck_pass_pow_3_pct": 90,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 8,
+          "avg_input_tokens_pos": 60648,
+          "avg_output_tokens_pos": 1907,
+          "avg_latency_ms_pos": 20212,
+          "avg_hops_pos": 1
+        },
+        "arm1_atoms_digest": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 58,
+          "precheck_pass_at_1_pct": 96.7,
+          "precheck_pass_pow_3": 54,
+          "precheck_pass_pow_3_pct": 90,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 8,
+          "avg_input_tokens_pos": 10962,
+          "avg_output_tokens_pos": 2198,
+          "avg_latency_ms_pos": 22461,
+          "avg_hops_pos": 1
+        },
+        "arm2_distilled_unforced": {
+          "n_positive_tasks": 60,
+          "n_positive_runs": 180,
+          "precheck_pass_at_1": 57,
+          "precheck_pass_at_1_pct": 95,
+          "precheck_pass_pow_3": 56,
+          "precheck_pass_pow_3_pct": 93.3,
+          "neg_files_loaded_t1": 0,
+          "neg_precheck_pass_t1": 8,
+          "avg_input_tokens_pos": 16937,
+          "avg_output_tokens_pos": 2253,
+          "avg_latency_ms_pos": 33955,
+          "avg_hops_pos": 3.19
+        }
+      }
+    },
     "per_tier_breakdown": {
       "anthropic/claude-opus-5-5": {
         "arm0_bm25": {
@@ -1081,6 +983,42 @@
       "bineval_calls": 960,
       "pairwise_swap_calls": 1440,
       "total_judge_calls": 2400
+    },
+    "inter_judge_kappa": {
+      "anthropic/claude-opus-5-5": {
+        "judges": [
+          "openai/gpt-6.2-astra",
+          "google/gemini-4-carbon"
+        ],
+        "assertion_votes_paired": 496,
+        "confusion_2x2": {
+          "both_yes": 436,
+          "judge1_yes_judge2_non_yes": 2,
+          "judge1_non_yes_judge2_yes": 15,
+          "both_non_yes": 43
+        },
+        "observed_agreement": 0.9657,
+        "expected_agreement": 0.8136,
+        "cohen_kappa": 0.8162,
+        "judge_summary_kappa": 0.8162
+      },
+      "google/gemini-4-neon": {
+        "judges": [
+          "anthropic/claude-opus-5-5",
+          "openai/gpt-6.2-astra"
+        ],
+        "assertion_votes_paired": 496,
+        "confusion_2x2": {
+          "both_yes": 428,
+          "judge1_yes_judge2_non_yes": 13,
+          "judge1_non_yes_judge2_yes": 8,
+          "both_non_yes": 47
+        },
+        "observed_agreement": 0.9577,
+        "expected_agreement": 0.795,
+        "cohen_kappa": 0.7935,
+        "judge_summary_kappa": 0.7935
+      }
     },
     "bineval_unanimous": {
       "anthropic/claude-opus-5-5": {
