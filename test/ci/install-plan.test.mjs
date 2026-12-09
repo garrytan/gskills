@@ -647,4 +647,38 @@ describe("the outputs the workflow reads", () => {
     expect(String(doc.jobs.result.steps[0]?.run ?? "")).toContain('"$HEAD_REPO" != "$BASE_REPO"');
     expect(String(doc.jobs.result.steps[1]?.if ?? "")).toContain(guard);
   });
+
+  test("release-train.yml provisions pinned claude and codex CLIs on Node 24 matching install.yml before running release.test.mjs", () => {
+    const installDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "install.yml"), "utf8"));
+    const releaseDoc = Bun.YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "release-train.yml"), "utf8"));
+
+    expect(releaseDoc.env?.CLAUDE_CODE_VERSION).toBe(installDoc.env?.CLAUDE_CODE_VERSION);
+    expect(releaseDoc.env?.CODEX_VERSION).toBe(installDoc.env?.CODEX_VERSION);
+
+    const steps = releaseDoc.jobs["plan-and-verify"].steps;
+    const nodeIdx = steps.findIndex((s) => String(s.uses ?? "").startsWith("actions/setup-node@"));
+    expect(nodeIdx).toBeGreaterThanOrEqual(0);
+    expect(steps[nodeIdx].id).toBe("node");
+    expect(steps[nodeIdx].with?.["node-version"]).toBe(24);
+
+    const cacheKeyIdx = steps.findIndex((s) => s.id === "clis");
+    const restoreIdx = steps.findIndex((s) => s.id === "clis-cache" && String(s.uses ?? "").startsWith("actions/cache/restore@"));
+    const installIdx = steps.findIndex((s) => String(s.run ?? "").includes("@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION") && String(s.run ?? "").includes("@openai/codex@$CODEX_VERSION"));
+    const testIdx = steps.findIndex((s) => String(s.run ?? "").includes("test/install/release.test.mjs"));
+
+    expect(cacheKeyIdx).toBeGreaterThan(nodeIdx);
+    expect(restoreIdx).toBeGreaterThan(cacheKeyIdx);
+    expect(installIdx).toBeGreaterThan(restoreIdx);
+    expect(testIdx).toBeGreaterThan(installIdx);
+
+    const installCacheKeyRun = installDoc.jobs.install.steps.find((s) => s.id === "clis")?.run;
+    expect(steps[cacheKeyIdx].run).toBe(installCacheKeyRun);
+    expect(steps[restoreIdx].with?.path).toBe("~/.cache/gskills-agent-clis");
+
+    const installRun = String(steps[installIdx].run ?? "");
+    expect(installRun).toContain('"$HOME/.cache/gskills-agent-clis"');
+    expect(installRun).toContain('>> "$GITHUB_PATH"');
+    expect(installRun).toContain('claude --version | grep -F "$CLAUDE_CODE_VERSION"');
+    expect(installRun).toContain('codex --version | grep -F "$CODEX_VERSION"');
+  });
 });
