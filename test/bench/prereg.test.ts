@@ -11,7 +11,7 @@ import { parseSetup, type CatalogSpec } from '../../bench/lib/topology.ts';
 const PREREG = join(import.meta.dir, '..', '..', 'bench', 'PREREG.md');
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const V1 = { bytes: 8613, sha256: '57cb19c12bb16436bfbdd7647d87ff1201f34551a7ca62684afcbdfca48f371f' };
-const CURRENT = 'cbdcae76a98dab9db5baa457f2ef1a19c1c9c8d40b632b5b5b88ecc3d364c7ce';
+const CURRENT = '155da6534dd77910e3b9bdcae060bf0b1395ece44436de281d60c6fc455d3477';
 
 describe('the preregistration file', () => {
   test('keeps version 1 intact at the top', () => {
