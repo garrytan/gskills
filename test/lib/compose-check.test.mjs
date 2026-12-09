@@ -330,4 +330,92 @@ describe('lib/compose-check.mjs — set, brain-mode, audience, trust, duplicatio
     const capped = loadSkillsFromDirs([tmp], { recursive: true, preferFrontmatterName: true, maxBytes: 10 });
     expect(capped).toEqual([]);
   });
+
+  test('PR 3 polish: §1. dot-heading anchor, targetSlugs graph bounding, indexer eligibility mirroring, full-file token accounting, and cross-source untrusted read-only downgrade', () => {
+    // 1. Dot-heading anchor (§1. Title matches §1, while §1.2 and §10 still do not)
+    const dotHeadings = extractHeadings('# Doc\n\n## §1. Sheet Layout\n\n## §1.2 Margins\n\n## §10 Notes\n');
+    expect(matchesSectionAnchor('§1', dotHeadings)).toBe(true);
+    expect(matchesSectionAnchor('§1.2', dotHeadings)).toBe(true);
+    expect(matchesSectionAnchor('§10', dotHeadings)).toBe(true);
+    expect(matchesSectionAnchor('§2', dotHeadings)).toBe(false);
+    const subOnlyHeadings = extractHeadings('# Doc\n\n## §1.2 Margins\n\n## §10 Notes\n');
+    expect(matchesSectionAnchor('§1', subOnlyHeadings)).toBe(false);
+
+    // 2. targetSlugs bounds graph materialization strictly to requested roots
+    const chain = [];
+    for (let i = 0; i < 40; i++) {
+      chain.push(makeSkill('node-' + i, i < 39 ? 'composes:\n  - node-' + (i + 1) : ''));
+    }
+    const scoped = validateComposeGraph(chain, { targetSlugs: ['node-38'] });
+    expect(Object.keys(scoped.graphs)).toEqual(['node-38']);
+    expect(scoped.graphs['node-38'].descendants.map((d) => d.slug)).toEqual(['node-39']);
+
+    // 3. mirrorIndexerEligibility flags disable-model-invocation, eligible: false, and malformed composes targets
+    const eligParent = makeSkill('elig-parent', 'composes:\n  - no-model-child\n  - inelig-child\n  - bad-comp-child');
+    const noModelChild = makeSkill('no-model-child', 'disable-model-invocation: true');
+    const ineligChild = makeSkill('inelig-child', 'eligible: false');
+    const badCompChild = makeSkill('bad-comp-child', 'composes: "not-a-list"');
+    const eligRes = validateComposeGraph([eligParent, noModelChild, ineligChild, badCompChild], {
+      targetSlugs: ['elig-parent'],
+      mirrorIndexerEligibility: true,
+    });
+    expect(eligRes.ok).toBe(false);
+    const skippedTargets = eligRes.findings.filter((f) => f.code === 'composes/dangling').map((f) => f.child).sort();
+    expect(skippedTargets).toEqual(['bad-comp-child', 'inelig-child', 'no-model-child']);
+
+    // 4. Full-file token accounting counts large frontmatter trigger lists alongside body
+    const bigTriggers = Array.from({ length: 60 }, (_, i) => '  - "trigger phrase number ' + i + ' with detailed engineering keywords"').join('\n');
+    const triggerHeavy = makeSkill('trigger-heavy', 'triggers:\n' + bigTriggers, '# Short\n\nTiny body.\n');
+    const triggerLight = makeSkill('trigger-light', '', '# Short\n\nTiny body.\n');
+    const tokRes = validateComposeGraph([triggerHeavy, triggerLight]);
+    expect(tokRes.graphs['trigger-heavy'].ownTokens).toBeGreaterThan(tokRes.graphs['trigger-light'].ownTokens + 200);
+
+    // 5. Cross-source untrusted -> read-only target downgrades required -> optional during static propagation
+    const roLeaf = { ...makeSkill('ro-leaf', 'mutating: false'), trusted: true, source: 'gskills' };
+    const roMid = { ...makeSkill('ro-mid', 'mutating: false\ncomposes:\n  - ro-leaf'), trusted: true, source: 'gskills' };
+    const untrustedCaller = { ...makeSkill('untrusted-caller', 'composes:\n  - ro-mid'), trusted: false, source: 'followed:ext' };
+    const dgRes = validateComposeGraph([untrustedCaller, roMid, roLeaf], { targetSlugs: ['untrusted-caller'] });
+    expect(dgRes.ok).toBe(true);
+    expect(dgRes.graphs['untrusted-caller'].descendants.map((d) => [d.slug, d.effectiveMode])).toEqual([
+      ['ro-mid', 'optional'],
+      ['ro-leaf', 'optional'],
+    ]);
+
+    // 6. Cross-source trusted -> untrusted read-only target downgrades required -> optional (mirrors core resolver)
+    const untrustedRoLeaf = { ...makeSkill('untrusted-ro-leaf', 'mutating: false'), trusted: false, source: 'followed:ext' };
+    const trustedCaller = { ...makeSkill('trusted-caller', 'composes:\n  - untrusted-ro-leaf'), trusted: true, source: 'gskills' };
+    const revDgRes = validateComposeGraph([trustedCaller, untrustedRoLeaf], { targetSlugs: ['trusted-caller'] });
+    expect(revDgRes.ok).toBe(true);
+    expect(revDgRes.graphs['trusted-caller'].descendants.map((d) => [d.slug, d.effectiveMode])).toEqual([
+      ['untrusted-ro-leaf', 'optional'],
+    ]);
+
+    // 7. loadSkillsFromDirs reports skipped oversized SKILL.md entries when skipped[] is provided
+    const tmp = testDir('compose-check-skipped');
+    try {
+      fs.mkdirSync(path.join(tmp, 'huge-skill'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'huge-skill', 'SKILL.md'), '---\nname: huge-skill\ndescription: big\n---\n' + 'x'.repeat(1100 * 1024));
+      const skipped = [];
+      const loaded = loadSkillsFromDirs([tmp], { skipped });
+      expect(loaded.length).toBe(0);
+      expect(skipped.length).toBe(1);
+      expect(skipped[0].reason).toMatch(/exceeds/i);
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        const lockedDir = path.join(tmp, 'locked-skill');
+        fs.mkdirSync(lockedDir, { recursive: true });
+        fs.writeFileSync(path.join(lockedDir, 'SKILL.md'), '---\nname: locked-skill\ndescription: locked\n---\n# Locked\n');
+        fs.chmodSync(lockedDir, 0o600);
+        try {
+          const skip2 = [];
+          const loaded2 = loadSkillsFromDirs([tmp], { skipped: skip2 });
+          expect(loaded2.length).toBe(0);
+          expect(skip2.some((s) => s.path.includes('locked-skill') && /EACCES/i.test(s.reason))).toBe(true);
+        } finally {
+          fs.chmodSync(lockedDir, 0o755);
+        }
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

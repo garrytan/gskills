@@ -1833,8 +1833,8 @@ describe('automate-workflow CLI & validator', () => {
     };
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(82);
-    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(129);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(85);
+    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(132);
 
     const evalLines = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
@@ -2125,6 +2125,142 @@ describe('automate-workflow CLI & validator', () => {
       const symRes = await dryRunSkill(scaf.skill_dir, { runLog: symLog, structuralOnly: true });
       expect(symRes.ok).toBe(false);
       expect(symRes.code).toBe('AW_PATH_UNSAFE');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('PR 3 composes: validates optional spec.composes, scaffolds composes: + ## Composed Skills, and keeps BM25F routing prefix past 4 KB', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-composes-'));
+    try {
+      const skillMd = fs.readFileSync(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
+      const fmEnd = skillMd.indexOf('\n---\n', 4);
+      const body = skillMd.slice(fmEnd + 5).trim();
+      // Composable skills factoring guidance stays strictly past the 4,096-byte BM25F indexed body prefix
+      const composesHeadingByte = Buffer.byteLength(body.slice(0, body.indexOf('## Composable skills')), 'utf8');
+      expect(composesHeadingByte).toBeGreaterThan(4096);
+
+      const specPath = path.join(tmp, 'composed.spec.json');
+      const spec = {
+        schema_version: 1,
+        name: 'composed-spec-runner',
+        description: 'Validate incoming part parameters against the open drafting standard and write a local check report.',
+        triggers: ['check part parameters against drafting standard'],
+        workflow_kind: 'action',
+        risk_tier: 'light',
+        data_sensitivity: 'public',
+        apps: ['local-fs'],
+        composes: [
+          {
+            skill: 'open-drafting-standard',
+            mode: 'required',
+            sections: ['§1', '§4'],
+            role: 'normative layout and datum rules',
+          },
+        ],
+        goal: {
+          outcome: 'Emit a verified local compliance report for each submitted part file.',
+          success_metric: '100% of checked files have a verified local JSON report.',
+          process_reviewed_against_goal: true,
+        },
+        process: {
+          steps: [
+            { id: 'check-part', description: 'Validate part JSON against composed standard.', kind: 'deterministic_script', side_effect: 'local_write', destination: '<workspace>/reports/check.json' },
+          ],
+        },
+        tacit_knowledge: {
+          done_criteria: {
+            destination: '<workspace>/reports/check.json',
+            read_method: 'Read back <workspace>/reports/check.json and verify ok boolean is present.',
+            expected: 'JSON compliance report saved locally.',
+          },
+        },
+        trigger: { kind: 'manual', harness: 'claude-code', payload_trust: 'trusted' },
+        data_and_feedback: { run_log: '~/.local/state/gskills/run-logs/composed-spec-runner/runs.jsonl' },
+        graduation: { current_stage: 1 },
+        examples: [{ name: 'happy', kind: 'normal', input: 'bracket.json', expected_outcome: 'writes check.json' }],
+      };
+      fs.writeFileSync(specPath, JSON.stringify(spec, null, 2));
+      const vOk = await validateSpec(spec);
+      expect(vOk.ok, JSON.stringify(vOk.errors)).toBe(true);
+
+      const outDir = path.join(tmp, 'out');
+      // Place open-drafting-standard as sibling inside outDir so staged compose-check resolves real anchors
+      fs.cpSync(path.join(REPO, 'skills', 'open-drafting-standard'), path.join(outDir, 'open-drafting-standard'), { recursive: true });
+      const scaf = await scaffoldSkill(specPath, { out: outDir });
+      expect(scaf.ok, JSON.stringify(scaf.errors)).toBe(true);
+      const genMd = fs.readFileSync(path.join(scaf.skill_dir, 'SKILL.md'), 'utf8');
+      expect(genMd).toContain('composes:');
+      expect(genMd).toContain('skill: open-drafting-standard');
+      expect(genMd).toContain('## Composed Skills');
+      expect(genMd).toContain('open-drafting-standard');
+
+      // Validate generated skill cleanly in portable mode too (verifies PORTABLE_INERT_KEYS includes composes)
+      const valPort = await validateSkill(scaf.skill_dir, { disableCanonicalLint: true });
+      expect(valPort.ok, JSON.stringify(valPort.errors)).toBe(true);
+
+      // Invalid composes cases (self-ref, duplicate, bad mode, empty array) fail with AW_INVALID_COMPOSES
+      for (const badComposes of [
+        [],
+        ['composed-spec-runner'],
+        ['open-drafting-standard', 'gsk:open-drafting-standard'],
+        [{ skill: 'open-drafting-standard', mode: 'mandatory' }],
+        [{ skill: 'open-drafting-standard', unknown_key: true }],
+      ]) {
+        const badRes = await validateSpec({ ...spec, composes: badComposes });
+        expect(badRes.ok).toBe(false);
+        expect(badRes.errors.some((e) => e.code === 'AW_INVALID_COMPOSES')).toBe(true);
+      }
+
+      // Pass-2 regression: staged scaffold-skill catches broken transitive required chain (parent -> mid -> missing)
+      const brokenRoot = path.join(tmp, 'broken-chain');
+      fs.mkdirSync(path.join(brokenRoot, 'mid-dep'), { recursive: true });
+      fs.writeFileSync(
+        path.join(brokenRoot, 'mid-dep', 'SKILL.md'),
+        '---\nname: mid-dep\ndescription: Intermediate skill with missing required dep.\ncomposes:\n  - nonexistent-leaf\n---\n# mid-dep\n\n## Composed Skills\n\n- nonexistent-leaf\n',
+      );
+      const transSpec = {
+        ...spec,
+        name: 'transitive-broken-runner',
+        composes: [{ skill: 'mid-dep', mode: 'required' }],
+      };
+      const transSpecPath = path.join(tmp, 'trans-spec.json');
+      fs.writeFileSync(transSpecPath, JSON.stringify(transSpec, null, 2));
+      const transScaf = await scaffoldSkill(transSpecPath, { out: brokenRoot });
+      expect(transScaf.ok).toBe(false);
+      expect(transScaf.errors.some((e) => /nonexistent-leaf/i.test(e.message || '') && /mid-dep/i.test(e.message || ''))).toBe(true);
+
+      // Pass-2 regression: scaffold-skill resolves composed targets from installed state.skills_dir even when --out is a separate directory
+      const fakeHome = path.join(tmp, 'fake-home');
+      const fakeInstalledSkills = path.join(fakeHome, '.gskills', 'skills');
+      fs.cpSync(path.join(REPO, 'skills', 'open-drafting-standard'), path.join(fakeInstalledSkills, 'open-drafting-standard'), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, '.gskills', 'state.json'), JSON.stringify({ skills_dir: fakeInstalledSkills }, null, 2));
+      const sepOut = path.join(tmp, 'separate-out');
+      const sepScaf = await scaffoldSkill(specPath, { out: sepOut, env: { ...process.env, HOME: fakeHome, GSKILLS_HOME: path.join(fakeHome, '.gskills') } });
+      expect(sepScaf.ok, JSON.stringify(sepScaf.errors)).toBe(true);
+
+      // Pass-2 regression: validateSkill detects composes: mode/sections/target drift against automation-spec.json
+      const driftDir = path.join(tmp, 'drift-out', 'composed-spec-runner');
+      fs.cpSync(scaf.skill_dir, driftDir, { recursive: true });
+      const driftedMd = fs.readFileSync(path.join(driftDir, 'SKILL.md'), 'utf8').replace('mode: required', 'mode: optional');
+      fs.writeFileSync(path.join(driftDir, 'SKILL.md'), driftedMd);
+      const driftRes = await validateSkill(driftDir, { noCanonical: true });
+      expect(driftRes.ok).toBe(false);
+      expect(driftRes.errors.some((e) => e.code === 'AW_SKILL_SPEC_DRIFT' && /composes/i.test(e.message))).toBe(true);
+
+      // Pass-2 regression: validateSpec rejects malformed/duplicate composes[].sections and oversized role
+      const badSectionsAndRole = [
+        [{ skill: 'open-drafting-standard', sections: ['§1', '§1'] }],
+        [{ skill: 'open-drafting-standard', sections: ['bad<tag>'] }],
+        [{ skill: 'open-drafting-standard', sections: ['x'.repeat(65)] }],
+        [{ skill: 'open-drafting-standard', sections: ['bad\u0007bell'] }],
+        [{ skill: 'open-drafting-standard', role: 'r'.repeat(121) }],
+      ];
+      for (const badC of badSectionsAndRole) {
+        const resBad = await validateSpec({ ...spec, composes: badC });
+        expect(resBad.ok).toBe(false);
+        expect(resBad.errors.some((e) => e.code === 'AW_INVALID_COMPOSES')).toBe(true);
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

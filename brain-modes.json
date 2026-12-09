@@ -249,6 +249,9 @@
     "newsletter-crawler": {
       "brain_mode": "optional"
     },
+    "open-drafting-standard": {
+      "brain_mode": "none"
+    },
     "oss-radar-compendium": {
       "brain_mode": "none"
     },
@@ -327,11 +330,17 @@
     "single-page-html": {
       "brain_mode": "none"
     },
+    "skill-author": {
+      "brain_mode": "none"
+    },
     "skill-promise-audit": {
       "brain_mode": "none"
     },
     "slack-scan": {
       "brain_mode": "required"
+    },
+    "spec-sheet-pdf-generator": {
+      "brain_mode": "none"
     },
     "stage-interview-prep": {
       "brain_mode": "optional"

@@ -1572,3 +1572,139 @@ Require both prior-run comparisons to pass the existing 3-point wave gate (exit 
 
 
 
+## Amendment 72 (2026-12-08): composable skills authoring, automate-workflow composes factoring, and opt-in drafting-reference pair (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+PR 3 of the approved Composable Skills rollout freezes skill and set changes at `1b88bc1`:
+
+- Added standalone `skills/skill-author/` (`agent-upkeep` optional set, `brain_mode: "none"`) with offline validator `scripts/validate-compose.mjs` and `routing-eval.jsonl`.
+- Appended `composes:` factoring guidance to `skills/automate-workflow/SKILL.md` strictly past byte 12,914 (keeping `description`, `triggers`, frontmatter, and the entire indexed 4,096-byte BM25F body prefix byte-identical to Amendment 71), plus optional `composes` schema and scaffolding support in `skills/automate-workflow/scripts/automate.mjs` and `skills/automate-workflow/references/spec-schema.md`.
+- Added opt-in optional set `drafting-reference` (`opt_in_only: true` in `sets.json`, `brain_mode: "none"`, off `default`) containing the clean-room composable pair `skills/open-drafting-standard/` (reusable domain-law leaf) and `skills/spec-sheet-pdf-generator/` (parent generator composing `open-drafting-standard` with deterministic offline linter/SVG/PDF builder `scripts/spec-sheet.mjs` and rendered-page vision review loop).
+- Updated `sets.json`, `brain-modes.json`, `docs/catalog.md`, `docs/jobs.md`, and `.github/ISSUE_TEMPLATE/wrong-skill.yml`, and folded non-overlapping PR 2 polish fixes in `lib/compose-check.mjs`, `lib/install/sets.mjs`, and `lib/install/compose-cli.mjs`.
+
+The `default` set (54 skills), `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain identical to Amendment 71.
+
+Use the same controls and decision rule as Amendments 41–71. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-1` with `--previous bench/results/shard-5-eval-loop-4`; the all-sets install adds `--sets all`, uses `--label composable-pr3-1-all-sets`, and compares with `--previous bench/results/shard-5-eval-loop-4-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-1 --sets-dir bench/results/composable-pr3-1-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-1` and `bench/results/composable-pr3-1-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (782 to 794). Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 73 (2026-12-08): review fixes for spec-sheet rendering fidelity and portable composes validation (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 automated review, companion script and CI updates were frozen at `625f5b6`:
+
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` to render critical feature tolerances and surface finishes across SVG, PDF, and lint JSON, draw every declared datum symbol (including datum B on its bore feature) while rejecting unsupported datum placements in lint, and render all supplied `dimensions[]` with reference parentheses and reactive `label_offset_mm`.
+- Updated `skills/skill-author/scripts/validate-compose.mjs` so the standalone portable fallback parses inline flow `composes:` lists and `sections:` lists, checks section anchors, and fails closed on invalid scalar `composes:` values.
+- Updated `tools/ci/hermes-wire-proof.mjs` to exclude `opt_in_only: true` sets from fresh standalone and `link-brain` skill counts, and added regression tests in `test/skills/drafting-reference/drafting-reference.test.mjs` and `test/skills/skill-author/skill-author.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–72. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-2` with `--previous bench/results/composable-pr3-1`; the all-sets install adds `--sets all`, uses `--label composable-pr3-2-all-sets`, and compares with `--previous bench/results/composable-pr3-1-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-2 --sets-dir bench/results/composable-pr3-2-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-2` and `bench/results/composable-pr3-2-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (794 to 806). Keep `composable-pr3-1` and `composable-pr3-1-all-sets` as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 74 (2026-12-08): second-pass script hardening for dimension span bounds, datum disambiguation, and portable section anchors (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 second-pass automated review, companion script and test hardening was frozen at `b56ef4a`:
+
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` to reject mismatched overall dimension nominals (`SS_DIM_SPAN_MISMATCH`) and overflowing cumulative segment sums (`SS_DIM_SPAN_OVERFLOW`) in `lintSpec`, render exact nominal lengths on passing builds, set explicit `feature_id: "F1"` on sample datum B, and fail closed (`SS_DATUM_PLACEMENT`) on ambiguous bore/hole/slot datum descriptions without `feature_id`.
+- Updated `skills/skill-author/scripts/validate-compose.mjs` portable section anchor matching to require whole section token boundaries (rejecting `§1.1` / `§10` for `§1` while accepting `§1.` and `Appendix §2`).
+- Added regression tests in `test/skills/drafting-reference/drafting-reference.test.mjs` and `test/skills/skill-author/skill-author.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–73. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-3` with `--previous bench/results/composable-pr3-2`; the all-sets install adds `--sets all`, uses `--label composable-pr3-3-all-sets`, and compares with `--previous bench/results/composable-pr3-2-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-3 --sets-dir bench/results/composable-pr3-3-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-3` and `bench/results/composable-pr3-3-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (806 to 818). Keep `composable-pr3-1` and `composable-pr3-2` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 75 (2026-12-08): third-pass script parity for §-whitespace anchors and orthographic view-axis validation (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 third-pass automated review, companion script and test fixes were frozen at `fde2571`:
+
+- Updated `skills/skill-author/scripts/validate-compose.mjs` portable section anchor matching to accept optional whitespace after `§` (e.g. `§ 1`), matching canonical `lib/compose-check.mjs` while preserving whole-token boundaries against `§1.1` and `§10`.
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` `lintSpec` to reject non-projected orthographic view/axis pairs (`front:z`, `top:y`, `side:x`) with `SS_DIM_INVALID`.
+- Added regression tests in `test/skills/drafting-reference/drafting-reference.test.mjs` and `test/skills/skill-author/skill-author.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–74. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-4` with `--previous bench/results/composable-pr3-3`; the all-sets install adds `--sets all`, uses `--label composable-pr3-4-all-sets`, and compares with `--previous bench/results/composable-pr3-3-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-4 --sets-dir bench/results/composable-pr3-4-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-4` and `bench/results/composable-pr3-4-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (818 to 830). Keep `composable-pr3-1` through `composable-pr3-3` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 76 (2026-12-08): cross-family review hardening for companion scripts and kept-skill closure (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 Pass 1 and cross-family adversarial review, companion script, installer, and test hardening was frozen at `0219b9d`:
+
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` to preserve full decimal precision, correct ISO/ANSI projection symbol taper, XML-escape sheet counters, paginate PDF output with zero silent drops while rendering SVG general notes, transliterate engineering Unicode symbols to ASCII in PDF strings, bind feature datums on side view, validate feature shape/kind/bounds with null-safe `--force-draft` and structured CLI errors, normalize view/axis keys for closed chains, label PDF schematic as NOT TO SCALE, refuse `init` overwrites unless `--force`, stage bundle writes with rollback, support symlinked CLI invocation, and allow canonical OS system root symlinks.
+- Updated `skills/skill-author/scripts/validate-compose.mjs` to run canonical transitive required-edge checks, support zero-indented YAML items and indentation-scoped `sections:`, add portable multi-hop cycle detection and a 32 MiB aggregate scan cap, support symlinked CLI invocation, and allow canonical OS system root symlinks.
+- Updated `skills/automate-workflow/scripts/automate.mjs` to run canonical transitive required-edge checks with installed `state.skills_dir` during staged sibling re-checks and compare normalized `composes:` entries bidirectionally in `validateSkill`.
+- Updated `lib/install/main.mjs` and `lib/install/sets.mjs` to wire kept on-disk skills into `resolveSetClosure` and apply harness compose defaults consistently in `checkInstalledComposeClosure`.
+- Added regression tests across `test/skills/drafting-reference/`, `test/skills/skill-author/`, `test/skills/automate-workflow/`, and `test/install/compose-cli-closure.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–75. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-5` with `--previous bench/results/composable-pr3-4`; the all-sets install adds `--sets all`, uses `--label composable-pr3-5-all-sets`, and compares with `--previous bench/results/composable-pr3-4-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-5 --sets-dir bench/results/composable-pr3-5-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-5` and `bench/results/composable-pr3-5-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (830 to 842). Keep `composable-pr3-1` through `composable-pr3-4` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 77 (2026-12-08): follow-up parity fixes for exact feature kinds, mixed-harness compose defaults, union kept closure, and installed skills_dir lookup (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 automated and Pass-2 specialist/red-team review, targeted fixes were frozen at `f2acd63`:
+
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` `lintSpec` to require exact lowercase `feat.kind` values matching the SVG/PDF renderers.
+- Updated `lib/install/sets.mjs` so `resolveSetClosure` unions kept on-disk and release-copy `composes:` dependencies (preserving required children across both keep-mine and take-upstream/merge paths), and so `checkInstalledComposeClosure` avoids false depth-1 failures on unconfigured mixed-harness installs while still enforcing single-harness defaults and explicit `skills.resolver` config limits.
+- Updated `skills/automate-workflow/scripts/automate.mjs` so `runCanonicalLint` and `scaffoldSkill` resolve installed `state.skills_dir` when checking staged `composes:` targets from a separate `--out` directory.
+- Added regression tests across `test/skills/drafting-reference/`, `test/skills/automate-workflow/`, and `test/install/compose-cli-closure.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–76. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-6` with `--previous bench/results/composable-pr3-5`; the all-sets install adds `--sets all`, uses `--label composable-pr3-6-all-sets`, and compares with `--previous bench/results/composable-pr3-5-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-6 --sets-dir bench/results/composable-pr3-6-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-6` and `bench/results/composable-pr3-6-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (842 to 854). Keep `composable-pr3-1` through `composable-pr3-5` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 78 (2026-12-08): Pass-2 cross-family hardening for compose-check, validators, spec-sheet renderer, and README catalog counts (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 Pass-2 cross-family review, companion script, static validator, README, and test updates were frozen at `a599deb`:
+
+- Updated `lib/compose-check.mjs` to mirror the core resolver's cross-source read-only downgrade when a trusted parent composes an untrusted read-only target, and to report skipped files via optional `loadSkillsFromDirs({ skipped })`.
+- Updated `skills/skill-author/scripts/validate-compose.mjs` to verify gskills root provenance before importing `lib/compose-check.mjs` and to fail closed with `SA_SCAN_INCOMPLETE` whenever any target `SKILL.md` is skipped.
+- Updated `skills/automate-workflow/scripts/automate.mjs` to bound `composes[].sections` anchors (1..64 chars, no `<>`, no control chars, no duplicates) and `composes[].role` (<= 120 chars).
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` to validate explicit `tol_plus`/`tol_minus` pairs on features and dimensions with SVG/PDF parity, reject non-array `datums`/`fcf`/`features`/`dimensions`/`notes` and `fcf.datums`, include feature `(x, y)` coordinates in the PDF schedule and render vector feature geometry onto the PDF schematic, align ISO 128 / ASME Y14.3 projection symbols with `open-drafting-standard` §2, transliterate `U+2212` minus and reject unmapped non-ASCII via `SS_UNSUPPORTED_TEXT`, reject input-path overwrite via `SS_PATH_COLLISION`, stage temp/backup files at `0o600` preserving existing file modes, and serialize per-slug publishes with an exclusive `0o600` lock.
+- Updated current catalog counts in `README.md` to 132 total / 85 standalone (70 none + 15 optional; 83 default standalone, 2 opt-in-only) while leaving the archived `pub-7` routing table and pinned historical proof receipts intact.
+- Added regression tests across `test/lib/compose-check.test.mjs`, `test/skills/skill-author/skill-author.test.mjs`, `test/skills/automate-workflow/automate-workflow.test.mjs`, and `test/skills/drafting-reference/drafting-reference.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–77. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-7` with `--previous bench/results/composable-pr3-6`; the all-sets install adds `--sets all`, uses `--label composable-pr3-7-all-sets`, and compares with `--previous bench/results/composable-pr3-6-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-7 --sets-dir bench/results/composable-pr3-7-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-7` and `bench/results/composable-pr3-7-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (854 to 866). Keep `composable-pr3-1` through `composable-pr3-6` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).
+
+## Amendment 79 (2026-12-08): follow-up guards for lstat EACCES, PDF control chars, skipped sibling diagnostics, umask preservation, and jobs.md wording (PR 3)
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+Following PR 3 automated review on `7b157f6`, targeted fixes were frozen at `6a13464`:
+
+- Updated `lib/compose-check.mjs` `readSkillFileBounded` to guard `fs.lstatSync` inside `try/catch` so folders lacking search permission (`EACCES`) record a skip instead of throwing.
+- Updated `skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs` to reject control characters (`\n`, `\r`, `\t`) via `SS_UNSUPPORTED_TEXT` (and normalize them to spaces in draft `escapePdfString`) and to preserve process `umask` for newly created targets while keeping `0o600` staging and existing-mode preservation on overwrites.
+- Updated `skills/skill-author/scripts/validate-compose.mjs` to surface skipped external sibling `SKILL.md` files as `SA_SCAN_INCOMPLETE` warnings in both canonical and portable modes.
+- Updated `tools/jobs/build.mjs` and regenerated `docs/jobs.md` to state "across the default-enabled sets" matching `README.md`.
+- Added regression tests across `test/lib/compose-check.test.mjs`, `test/skills/skill-author/skill-author.test.mjs`, and `test/skills/drafting-reference/drafting-reference.test.mjs`.
+
+All `SKILL.md` files, `sets.json`, `brain-modes.json`, `skills/conventions/`, `cases/`, all 20 locked GBrain-origin skills, and `coverage/gbrain-skills.json` remain byte-identical to Amendment 72.
+
+Use the same controls and decision rule as Amendments 41–78. On the clean commit containing this amendment, run both `--counted` installations on GBrain `v0.60.794.0` (`54bee78af91a`) and installed `gstack` `50cc29670097`: `--gskills skills`, the unchanged `coverage/gbrain-skills.json`, `bench/rows/*.jsonl` and `bench/routing/w*/*.jsonl` (3,008 rows), all four setups (`claude-code`, `claude-code+gstack`, `codex`, `codex+gstack`), `--parity 40`, and no model router. The default install uses `--label composable-pr3-8` with `--previous bench/results/composable-pr3-7`; the all-sets install adds `--sets all`, uses `--label composable-pr3-8-all-sets`, and compares with `--previous bench/results/composable-pr3-7-all-sets`.
+
+Require both prior-run comparisons to pass the existing 3-point wave gate (exit code != 4), zero CLI parity mismatches (40/40), and exit 0 from `bun bench/gate.ts bench/results/composable-pr3-8 --sets-dir bench/results/composable-pr3-8-all-sets` against the baseline `bench/gate.json` names (`bench/results/checkpoint-794` and `bench/results/checkpoint-794-all-sets`, Amendment 22). Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/composable-pr3-8` and `bench/results/composable-pr3-8-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (866 to 878). Keep `composable-pr3-1` through `composable-pr3-7` runs as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` routing table in `README.md`. The resolver uses no model, key, or network ($0 external API spend).

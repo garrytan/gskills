@@ -952,5 +952,164 @@ describe('gskills skills resolve & tree CLI inspection, ephemeral local views, l
       expect(hlOut.ephemeral_view).toBe(true);
       expect(hlOut.catalog).toBe('ephemeral-local');
     }
+
+    // PR 3 polish fixes (#1, #6, #7, #8, #9):
+    // #1: resolveSetClosure respects kept user-edited copies adding a new required dependency from an unselected set
+    const keptRoot = testDir('polish-kept-closure');
+    const origDir = path.join(keptRoot, 'orig');
+    const keptDir = path.join(keptRoot, 'kept');
+    fs.mkdirSync(path.join(origDir, 'p'), { recursive: true });
+    fs.mkdirSync(path.join(origDir, 'dep'), { recursive: true });
+    fs.mkdirSync(path.join(keptDir, 'p'), { recursive: true });
+    fs.writeFileSync(path.join(origDir, 'p', 'SKILL.md'), '---\nname: p\ndescription: Release parent.\n---\nBody.\n');
+    fs.writeFileSync(path.join(origDir, 'dep', 'SKILL.md'), '---\nname: dep\ndescription: Unselected dep.\n---\nBody.\n');
+    fs.writeFileSync(path.join(keptDir, 'p', 'SKILL.md'), '---\nname: p\ndescription: Edited parent.\ncomposes:\n  - dep\n---\nBody.\n');
+    const keptCatalog = [
+      { name: 'p', dir: path.join(origDir, 'p') },
+      { name: 'dep', dir: path.join(origDir, 'dep') },
+    ];
+    const keptClosure = resolveSetClosure(keptCatalog, [keptCatalog[0]], {
+      kept: [{ name: 'p', dir: path.join(keptDir, 'p') }],
+      sets: { default: { description: 'd', skills: ['p'] }, extra: { description: 'e', skills: ['dep'] } },
+    });
+    expect(keptClosure.skills.map((s) => s.name)).toEqual(['dep', 'p']);
+    expect(keptClosure.added.map((a) => a.child)).toEqual(['dep']);
+
+    // #9: deferred optional advisories do not emit a stale warning when a later-processed skill requires the same target
+    const defRoot = testDir('polish-deferred-opt');
+    fs.mkdirSync(path.join(defRoot, 'aaa-opt'), { recursive: true });
+    fs.mkdirSync(path.join(defRoot, 'zzz-req'), { recursive: true });
+    fs.mkdirSync(path.join(defRoot, 'shared-leaf'), { recursive: true });
+    fs.writeFileSync(path.join(defRoot, 'aaa-opt', 'SKILL.md'), '---\nname: aaa-opt\ndescription: Optional parent.\ncomposes:\n  - skill: shared-leaf\n    mode: optional\n---\nBody.\n');
+    fs.writeFileSync(path.join(defRoot, 'zzz-req', 'SKILL.md'), '---\nname: zzz-req\ndescription: Required parent.\ncomposes:\n  - shared-leaf\n---\nBody.\n');
+    fs.writeFileSync(path.join(defRoot, 'shared-leaf', 'SKILL.md'), '---\nname: shared-leaf\ndescription: Shared leaf.\n---\nBody.\n');
+    const defCat = ['aaa-opt', 'zzz-req', 'shared-leaf'].map((name) => ({ name, dir: path.join(defRoot, name) }));
+    const defClosure = resolveSetClosure(defCat, [defCat[0], defCat[1]], {
+      sets: { default: { description: 'd', skills: ['aaa-opt', 'zzz-req'] }, leaf: { description: 'l', skills: ['shared-leaf'] } },
+    });
+    expect(defClosure.skills.map((s) => s.name)).toEqual(['aaa-opt', 'shared-leaf', 'zzz-req']);
+    expect(defClosure.warnings.filter((w) => w.code === 'GSKILLS_COMPOSE_OPTIONAL_UNINSTALLED')).toEqual([]);
+
+    // #7 & #8: doctor honors custom config.json limits AND surfaces composes/duplicate
+    const docPolRoot = testDir('polish-doctor-limits-dup');
+    const docPolEnv = makeHarnessEnv(docPolRoot, 'codex');
+    const docPolPaths = gskillsPaths(docPolEnv);
+    fs.mkdirSync(path.join(docPolPaths.skills, 'dup-parent'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-a'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-b'), { recursive: true });
+    fs.mkdirSync(path.join(docPolPaths.skills, 'deep-c'), { recursive: true });
+    fs.writeFileSync(path.join(docPolPaths.skills, 'dup-parent', 'SKILL.md'), '---\nname: dup-parent\ndescription: Duplicate target.\ncomposes:\n  - deep-c\n  - gsk:deep-c\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-a', 'SKILL.md'), '---\nname: deep-a\ndescription: Depth 2 root.\ncomposes:\n  - deep-b\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-b', 'SKILL.md'), '---\nname: deep-b\ndescription: Mid.\ncomposes:\n  - deep-c\n---\nBody.\n');
+    fs.writeFileSync(path.join(docPolPaths.skills, 'deep-c', 'SKILL.md'), '---\nname: deep-c\ndescription: Leaf.\n---\nBody.\n');
+    fs.mkdirSync(docPolPaths.gskills, { recursive: true });
+    fs.writeFileSync(
+      path.join(docPolPaths.gskills, 'config.json'),
+      JSON.stringify({ skills: { resolver: { compose_max_depth: 1 } } }, null, 2),
+    );
+    const docPolRes = checkInstalledComposeClosure(
+      docPolPaths,
+      { install_profile: 'standalone', resolver_state_root: docPolPaths.gskills, harnesses: { codex: { catalog: 'codex-user' } } },
+      { env: docPolEnv },
+    );
+    expect(docPolRes.ok).toBe(false);
+    expect(docPolRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/duplicate' && w.skill === 'dup-parent')).toBe(true);
+    expect(docPolRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth' && w.skill === 'deep-a')).toBe(true);
+
+    // #6: skills resolve emits optional_omitted when only optional branches push closure past token budget
+    const optBudRoot = testDir('polish-opt-budget');
+    fs.mkdirSync(path.join(optBudRoot, 'opt-parent'), { recursive: true });
+    fs.mkdirSync(path.join(optBudRoot, 'huge-opt'), { recursive: true });
+    fs.writeFileSync(
+      path.join(optBudRoot, 'opt-parent', 'SKILL.md'),
+      '---\nname: opt-parent\ndescription: Small parent with huge optional dep.\ncomposes:\n  - skill: huge-opt\n    mode: optional\n---\nSmall body.\n',
+    );
+    fs.writeFileSync(
+      path.join(optBudRoot, 'huge-opt', 'SKILL.md'),
+      '---\nname: huge-opt\ndescription: Huge optional dep.\n---\n' + 'engineering rule wording '.repeat(1200) + '\n',
+    );
+    const optBudRun = run(bun(), [CLI, 'skills', 'resolve', 'opt-parent', '--dir', optBudRoot, '--json'], docPolEnv);
+    expect(optBudRun.status, optBudRun.out).toBe(0);
+    const optBudOut = JSON.parse(optBudRun.stdout.trim());
+    expect(optBudOut.status).toBe('optional_omitted');
+    expect(optBudOut.within_budget).toBe(true);
+    expect(optBudOut.diagnostics.some((d) => d.code === 'compose_optional_dropped')).toBe(true);
+
+    // Pass-2 regression: real install upgrade wires kept on-disk edits into resolveSetClosure (main.mjs:1480)
+    // so a locally edited parent that adds a new required composes: child pulls that child in on upgrade.
+    const keptUpRoot = testDir('cli-kept-upgrade-closure');
+    const keptUpEnv = makeHarnessEnv(keptUpRoot, 'codex');
+    const { src: keptUpSrc } = makeComposableCheckout(keptUpRoot);
+    // Initial install of base-pack only (does not include opt-extra)
+    expect(install(keptUpSrc, ['--harness', 'codex', '--set', 'base-pack', '--yes'], keptUpEnv).status).toBe(0);
+    const keptUpPaths = gskillsPaths(keptUpEnv);
+    expect(fs.existsSync(path.join(keptUpPaths.skills, 'comp-bonus', 'SKILL.md'))).toBe(false);
+    // User locally edits comp-base on disk to require comp-bonus (a skill present in catalog but unselected)
+    const editedLeaf = path.join(keptUpPaths.skills, 'comp-base', 'SKILL.md');
+    fs.writeFileSync(
+      editedLeaf,
+      '---\nname: comp-base\ndescription: Locally edited base drafting rules.\ncomposes:\n  - comp-bonus\n---\n# comp-base\n\n## Composed Skills\n\n- comp-bonus\n',
+    );
+    // Re-running install with --keep-mine detects the kept on-disk edit and pulls required child comp-bonus!
+    const keptUp = install(keptUpSrc, ['--harness', 'codex', '--set', 'base-pack', '--keep-mine', '--yes'], keptUpEnv);
+    expect(keptUp.status, keptUp.out).toBe(0);
+    expect(fs.existsSync(path.join(keptUpPaths.skills, 'comp-bonus', 'SKILL.md'))).toBe(true);
+
+    // Pass-2 regression: checkInstalledComposeClosure enforces OpenClaw harness defaults consistently even without skills.resolver in config.json
+    const ocDefRoot = testDir('oc-default-limits-no-section');
+    const ocDefEnv = makeHarnessEnv(ocDefRoot, 'codex');
+    const ocDefPaths = gskillsPaths(ocDefEnv);
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-a'), { recursive: true });
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-b'), { recursive: true });
+    fs.mkdirSync(path.join(ocDefPaths.skills, 'oc-c'), { recursive: true });
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-a', 'SKILL.md'), '---\nname: oc-a\ndescription: Depth 2 parent.\ncomposes:\n  - oc-b\n---\n# A\n');
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-b', 'SKILL.md'), '---\nname: oc-b\ndescription: Depth 1 mid.\ncomposes:\n  - oc-c\n---\n# B\n');
+    fs.writeFileSync(path.join(ocDefPaths.skills, 'oc-c', 'SKILL.md'), '---\nname: oc-c\ndescription: Leaf.\n---\n# C\n');
+    const ocDefRes = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(ocDefRes.ok).toBe(false);
+    expect(ocDefRes.warnings.some((w) => w.code === 'GSKILLS_COMPOSE_BLOCKED' && w.reason === 'composes/depth')).toBe(true);
+
+    // Mixed claude-code + openclaw host WITHOUT explicit compose_* overrides does NOT false-fail valid depth-2 chains,
+    // both with no config.json AND with a real standalone config.json carrying enabled/session_token_budget/per_harness.dirs.
+    const mixedDefRes = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { 'claude-code': { mode: 'plugin' }, openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(mixedDefRes.ok, JSON.stringify(mixedDefRes.warnings)).toBe(true);
+    fs.mkdirSync(ocDefPaths.gskills, { recursive: true });
+    fs.writeFileSync(
+      path.join(ocDefPaths.gskills, 'config.json'),
+      JSON.stringify({ skills: { resolver: { enabled: true, session_token_budget: 4000, per_harness: { codex: { dirs: ['/tmp'] } } } } }, null, 2),
+    );
+    const mixedWithUnrelatedCfg = checkInstalledComposeClosure(
+      ocDefPaths,
+      { install_profile: 'standalone', resolver_state_root: ocDefPaths.gskills, harnesses: { 'claude-code': { mode: 'plugin' }, openclaw: { mode: 'extraDirs' } } },
+      { env: ocDefEnv },
+    );
+    expect(mixedWithUnrelatedCfg.ok, JSON.stringify(mixedWithUnrelatedCfg.warnings)).toBe(true);
+
+    // resolveSetClosure unions kept on-disk composes AND new release composes so neither copy drops a required child
+    const unionDir = testDir('union-kept-release');
+    const relParent = path.join(unionDir, 'rel-parent');
+    const keptParent = path.join(unionDir, 'kept-parent');
+    const childKept = path.join(unionDir, 'child-kept');
+    const childRel = path.join(unionDir, 'child-rel');
+    for (const d of [relParent, keptParent, childKept, childRel]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(relParent, 'SKILL.md'), '---\nname: u-parent\ndescription: Release parent.\ncomposes:\n  - child-rel\n---\nBody.\n');
+    fs.writeFileSync(path.join(keptParent, 'SKILL.md'), '---\nname: u-parent\ndescription: Kept parent.\ncomposes:\n  - child-kept\n---\nBody.\n');
+    fs.writeFileSync(path.join(childKept, 'SKILL.md'), '---\nname: child-kept\ndescription: Kept child.\n---\nBody.\n');
+    fs.writeFileSync(path.join(childRel, 'SKILL.md'), '---\nname: child-rel\ndescription: Release child.\n---\nBody.\n');
+    const uCatalog = [
+      { name: 'u-parent', dir: relParent },
+      { name: 'child-kept', dir: childKept },
+      { name: 'child-rel', dir: childRel },
+    ];
+    const uClosure = resolveSetClosure(uCatalog, [uCatalog[0]], { kept: [{ name: 'u-parent', dir: keptParent }] });
+    expect(uClosure.skills.map((s) => s.name).sort()).toEqual(['child-kept', 'child-rel', 'u-parent']);
   });
 });

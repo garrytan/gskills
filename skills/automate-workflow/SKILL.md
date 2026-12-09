@@ -240,3 +240,24 @@ with zero live external side effects and record a `first_dry_run` entry in
 - **Scope & anti-triggers:** Standalone (Node.js 20.11+). Use when designing or scaffolding a reusable event-driven workflow skill; not for auditing existing cron schedules (`cronify`), diagnosing failed cron runs (`cron-doctor`), or adding precheck gates to existing jobs (`cron-script-first`).
 - **Structured tier reporting & schema parity:** `node <this skill's folder>/scripts/automate.mjs` returns `effective_tier` in its JSON output and validates against `references/spec-schema.md` (including tier-upgrade rationale and trigger fields) and `references/harness-triggers.md`.
 - **Safe defaults:** Require explicit user confirmation before activating recurring schedules or external write actions, keep generated scripts deterministic-first before LLM steps, and fail closed on unknown flags or invalid spec schemas.
+
+## Composable skills (`composes:` factoring)
+
+- **When to factor instead of duplicating rules:** If the automated workflow
+  depends on >= 300 tokens of normative domain rules, tolerances, or checklists
+  that are reused across multiple workflows or queried directly on their own,
+  reference that reusable domain-law skill under optional `composes` in
+  `automation-spec.json` instead of copying rules into
+  `tacit_knowledge.decision_rules`. Keep single-use rules under 300 tokens
+  inline.
+- **Spec shape:** Optional `composes` accepts 1–8 unique entries, each either a
+  skill slug (`"open-drafting-standard"`) or
+  `{ "skill": "<slug>", "mode": "required" | "optional", "sections": ["§1"], "role": "<why>" }`
+  (no self-references, no duplicate targets; see
+  [references/spec-schema.md](references/spec-schema.md)).
+- **Scaffold & validation:** `scaffold-skill` emits canonical `composes:` YAML
+  frontmatter and a matching `## Composed Skills` section in the generated
+  `SKILL.md`. Validate composed packages with `gskills mine lint <dir>`,
+  `gskills skills tree <slug> --dir <parent>`, and
+  `gskills skills resolve <slug> --dir <parent>` to confirm 0 errors and clean
+  set, audience, mutation, and token-budget closures.

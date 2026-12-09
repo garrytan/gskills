@@ -52,7 +52,8 @@ export function renderJobs({ files, text }) {
   if (!Array.isArray(source?.jobs)) throw new JobsError(SOURCE + " needs a jobs list");
   const sets = json(text("sets.json") ?? "")?.sets ?? {};
   const modes = json(text("brain-modes.json") ?? "")?.skills ?? null;
-  const standaloneCount = modes ? Object.values(modes).filter((m) => m?.brain_mode !== "required").length : null;
+  const optInSkills = new Set(Object.values(sets).filter((s) => s?.opt_in_only === true).flatMap((s) => s?.skills ?? []));
+  const standaloneCount = modes ? Object.entries(modes).filter(([name, m]) => m?.brain_mode !== "required" && !optInSkills.has(name)).length : null;
   const standalonePhrase = standaloneCount == null ? "all standalone skills" : "all " + standaloneCount + " standalone skills";
   const standaloneLabel = standaloneCount == null ? "standalone" : standaloneCount + "-skill standalone";
   const setOf = new Map();
@@ -122,7 +123,7 @@ export function renderJobs({ files, text }) {
     "",
     "## Install",
     "",
-    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + " across every set, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of " + (standaloneCount == null ? "the full standalone catalog" : String(standaloneCount)) + ". Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
+    "Without a configured GBrain, a plain `install.mjs --yes` installs " + standalonePhrase + " across the default-enabled sets, including every job marked **standalone** below. Passing `--set <set>` on a standalone install narrows that first install to just the standalone skills in `default` and `<set>`, rather than adding on top of " + (standaloneCount == null ? "the full standalone catalog" : String(standaloneCount)) + ". Jobs marked **requires linked GBrain** need a configured GBrain (or `gskills link-brain` after a standalone install); without GBrain, `install.mjs --yes` skips brain-backed skills.",
     "",
     "Each job shows the command for a new install. It installs for every harness it finds (Claude Code, Codex or both); add `--harness claude-code` or `--harness codex` to pick one. [Install and upgrade](install.md) says what it changes.",
     "",

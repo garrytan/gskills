@@ -1,0 +1,2840 @@
+{
+  "receipt": {
+    "label": "composable-pr3-4",
+    "gbrain_version": "0.60.794.0",
+    "gbrain_cli_version": "gbrain 0.60.794.0",
+    "engine": "lib",
+    "counted": true,
+    "not_counted_reason": null,
+    "first": false,
+    "prereg": {
+      "sha256": "b3b51824269b00f341c5e5177429a472bbb9b248e7b1693b1245add6ddc55b09",
+      "committed_in": "441a2479521640e650c3fcc9f8ce875e143b8824",
+      "head": "441a2479521640e650c3fcc9f8ce875e143b8824",
+      "bench_clean": true
+    },
+    "rows": {
+      "count": 3008,
+      "sha256": "bbbd86ad14948f7f7cce8a649507857ee9e57c5d1ba0659bdd5457f51fdd8da0",
+      "files": [
+        {
+          "path": "bench/rows/gbrain.jsonl",
+          "sha256": "c01e8009fa0bce3b7cf5ca83fecd305853bd84d42b3a38d59cb620a088f3ba89"
+        },
+        {
+          "path": "bench/rows/no-skill.jsonl",
+          "sha256": "c064b17d5fa9c8e616dfc6833a1df2c4df7d654691062d3ad6c022279797ef8e"
+        },
+        {
+          "path": "bench/routing/w2a/brain-enrichment-pipeline.jsonl",
+          "sha256": "18ab1909b9083804c264b9e5fae0732e03c9db1e4357cbecf17c99c53675398e"
+        },
+        {
+          "path": "bench/routing/w2a/brain-export.jsonl",
+          "sha256": "b4a4d19fad2cbf779bf35a3afa7f62a8754b87c3d6fefcb2814251709190e84b"
+        },
+        {
+          "path": "bench/routing/w2a/brain-image-embed.jsonl",
+          "sha256": "f5cae0f1f6779c71bed38208a75ec072412344e5da76606b8bd3d84cf40495ad"
+        },
+        {
+          "path": "bench/routing/w2a/brain-librarian.jsonl",
+          "sha256": "061c94fb7ec1ada63e36d997806fb9c68249396a3bc012416b899f04721d174d"
+        },
+        {
+          "path": "bench/routing/w2a/brain-plan.jsonl",
+          "sha256": "4a4f62cb10c3f99c68c466e5f8ad25c3fe8c3e280b29d15f288b3ba8940772de"
+        },
+        {
+          "path": "bench/routing/w2a/brain-storage.jsonl",
+          "sha256": "cf13b260b135f92724967b5c8d74cda3a2c218dea32a343c599ae48093a97e6a"
+        },
+        {
+          "path": "bench/routing/w2a/brainstorm-lsd.jsonl",
+          "sha256": "11ea0419c5cd075bf45a4141b8843cc1c199b5eeb783287cb3c06293867088fd"
+        },
+        {
+          "path": "bench/routing/w2a/file-archive-ingestion.jsonl",
+          "sha256": "40ea0258fd32c7b672d823141fd8b9d7fc45dffd804811752749418a3fe272e9"
+        },
+        {
+          "path": "bench/routing/w2a/idea-miner.jsonl",
+          "sha256": "d33af5f526393528bf50eceaccbf0954cb389a300fdd495e8ab4c74968a34fe6"
+        },
+        {
+          "path": "bench/routing/w2a/idea-registry.jsonl",
+          "sha256": "a9666d074439f066e90137f623fd1788522aeec5be36b275ea9daf3c22773cc4"
+        },
+        {
+          "path": "bench/routing/w2a/no-skill.jsonl",
+          "sha256": "6e47a83e4332ea090551ae2457b55a66d3e931525d98075d36443972fe15c444"
+        },
+        {
+          "path": "bench/routing/w2a/post-ingestion-enrichment.jsonl",
+          "sha256": "42d36a70ed9b6146c175a7564bae7405c53e06588516ad1bb770fdc9b45b1e7f"
+        },
+        {
+          "path": "bench/routing/w2b/atom-keep-delete.jsonl",
+          "sha256": "eb9807de916df2a606a7fd9b06758ebf58a387eff3a680c1a14f055bfd81d4ab"
+        },
+        {
+          "path": "bench/routing/w2b/book-mirror-synthesis.jsonl",
+          "sha256": "1a8f1b59b0b25fc2ed0548ebc7fed86a4f674858a2f0806dc20810f8bcb9d9b9"
+        },
+        {
+          "path": "bench/routing/w2b/citation-gate.jsonl",
+          "sha256": "374e07d249a0a14a22aebb9b1e800ba005b3608042a10137ca98ed52358d52ae"
+        },
+        {
+          "path": "bench/routing/w2b/content-atom-extractor.jsonl",
+          "sha256": "705a875d6188d96da955739587bf0ea693fe0428fa101ee74da7996c0e3b2da8"
+        },
+        {
+          "path": "bench/routing/w2b/essay-review.jsonl",
+          "sha256": "537ebc250da2550ea2eef287ee92a1e2bb4d361d1eff3422bdf7644af7456e35"
+        },
+        {
+          "path": "bench/routing/w2b/exa.jsonl",
+          "sha256": "19b7ec226422580786e60197487369f8b201da9342402d7b30ec23d92dc7e27b"
+        },
+        {
+          "path": "bench/routing/w2b/firecrawl.jsonl",
+          "sha256": "013b2f59c4e07849d8255156cdfeb17197287736711208346d544d8a12128daf"
+        },
+        {
+          "path": "bench/routing/w2b/interview-prep.jsonl",
+          "sha256": "aaaefc9200d9d407793fe0cd78ac5e6c46bc730fb8bd75fe1dbb00aa47bb891f"
+        },
+        {
+          "path": "bench/routing/w2b/newsletter-crawler.jsonl",
+          "sha256": "811f6ee2527f4fc1a09819be362147e50d672961c2b7539229ef0347b590a088"
+        },
+        {
+          "path": "bench/routing/w2b/quote-card.jsonl",
+          "sha256": "ae1308d5ebafe2ef565ce1e6cd32002df9a45db45a7e743aae8eff00d7b7c899"
+        },
+        {
+          "path": "bench/routing/w2b/report-quality-gate.jsonl",
+          "sha256": "991cd6d9010115fcf098a666e4481c257e4b87ed1cc56ee222bce2553d925ce6"
+        },
+        {
+          "path": "bench/routing/w2b/techmeme.jsonl",
+          "sha256": "a2446ebf10372490ed6c9e3e5ac3a11bb3ebbccb7aa86779f90322dce63eca7f"
+        },
+        {
+          "path": "bench/routing/w2b/web-archive.jsonl",
+          "sha256": "aa7d23405c64308652ff457dcd95825fe1275641ae705d987fb49a6d8a013497"
+        },
+        {
+          "path": "bench/routing/w2b/web-screenshot.jsonl",
+          "sha256": "a819422689eb81b773840d9f94e633f7eef0f1fa61def8ce8f9666ba2d93bfe3"
+        },
+        {
+          "path": "bench/routing/w3/catch-up.jsonl",
+          "sha256": "7a1eb0e6f8791d45e0d07e70fd5865e0ea077a3d917d6e480379c3f18ac4eb08"
+        },
+        {
+          "path": "bench/routing/w3/context-now.jsonl",
+          "sha256": "28308a0195de89bf0211168911637e330d58eb0d707219f903151894a432974a"
+        },
+        {
+          "path": "bench/routing/w3/meeting-feedback-loop.jsonl",
+          "sha256": "44650f544fb15253e4a3e3bf9831aee56db21ad65320505ed8cb4db243dc6e2d"
+        },
+        {
+          "path": "bench/routing/w3/meeting-gold-standard.jsonl",
+          "sha256": "1dc40d59b988925b0512ce2b4492c66425991bb2061f98c663e8a6fb5ff9939a"
+        },
+        {
+          "path": "bench/routing/w3/meeting-signal-pass.jsonl",
+          "sha256": "29f4bd372546f4de04be11cb5709608ede17c2256be0b65e750c7e94b420ad42"
+        },
+        {
+          "path": "bench/routing/w3/message-enrichment.jsonl",
+          "sha256": "f7bae73cafcd2b1a2f5b1bd430eb43913e912d6b6ae31a59671fac4b645976fe"
+        },
+        {
+          "path": "bench/routing/w3/missed-message-recovery.jsonl",
+          "sha256": "bbe8cfbec99729d2c8d91e6bc5cf80911bf1fc202ab6f54d5bb23f17da72cf75"
+        },
+        {
+          "path": "bench/routing/w3/slack-scan.jsonl",
+          "sha256": "5ed66cbc07f0a875ffa27a43829b67494fc94bb22dc77376f0771fbfcd23b4e9"
+        },
+        {
+          "path": "bench/routing/w3/task-hygiene.jsonl",
+          "sha256": "1926ff1ae371f6e32563b24aaacc9569686b67c5afcc660b55fe6c9c3021e479"
+        },
+        {
+          "path": "bench/routing/w4a/business-hours-lookup.jsonl",
+          "sha256": "caa4bb7ed781136560763e9f417ad2f685f8d21cbde57fd3f49aa03aaadc13e2"
+        },
+        {
+          "path": "bench/routing/w4a/exec-output-discipline.jsonl",
+          "sha256": "e76302747e914d786c2647fbbaecffe48a89646fd0a8a6a829f94c5288ee7dfd"
+        },
+        {
+          "path": "bench/routing/w4a/live-state-check.jsonl",
+          "sha256": "eb27ab8c54321c1575c32586d7b6a25a773103262467e9c09ab6a2d26f246533"
+        },
+        {
+          "path": "bench/routing/w4a/outbound-link-unwrap.jsonl",
+          "sha256": "b45aaf184d1be5e07e86ee240a71b45fe7a6cf202b1cea06f04dbc0a562bb5bd"
+        },
+        {
+          "path": "bench/routing/w4a/precap.jsonl",
+          "sha256": "a3b082876bab227d0b8c21de3ce52f7d3942d597dee427183af0667537bb9390"
+        },
+        {
+          "path": "bench/routing/w4a/progressive-batch.jsonl",
+          "sha256": "c95900cf2731dbecaa4af60323983af8464c334084dd5427a616081ce08062da"
+        },
+        {
+          "path": "bench/routing/w4a/regex-discipline.jsonl",
+          "sha256": "e110d00cc7d647a3c21f335f884bc1904cf8e7c757137d6ab2546788ea7a7a94"
+        },
+        {
+          "path": "bench/routing/w4a/resolve-dont-report-gaps.jsonl",
+          "sha256": "b5927e876be9697ea27f3fa609a5118085ad78f8dd1877b1f7c4855b946dd707"
+        },
+        {
+          "path": "bench/routing/w4a/tool-loop-breaker.jsonl",
+          "sha256": "ab148b3527b7c83c9964f9c3aec479e495746f1ffae0919d6a95c5ff64035bf3"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-doctor.jsonl",
+          "sha256": "03e7e5675fe5611fff1c253a9ed364eb2035bde59e75c762e8ce7109a029ec8c"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-feedback-loop.jsonl",
+          "sha256": "39f6991cdc6fa501fdeda2e0a395f81fec5012548f5fee9235916aacadd47a00"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-retrofit.jsonl",
+          "sha256": "0d273d068095db8b96a348c2f42f4513102fc94e94e57261f88e895c27951b86"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-script-first.jsonl",
+          "sha256": "b3be71c547cecbc9b16884f03290ca8e9c4247541c25a5ff68ca21f7b5efb6df"
+        },
+        {
+          "path": "bench/routing/w4a2/cronify.jsonl",
+          "sha256": "9aecc561e4dda6d07839bb5773f42a17103e180d48233bb87bc74f841827c6da"
+        },
+        {
+          "path": "bench/routing/w4a2/fail-improve-loop.jsonl",
+          "sha256": "2b8476858f38cf3646bf7b5c8192281243d97213dca7c16b8ec44bcfebd03151"
+        },
+        {
+          "path": "bench/routing/w4a2/git-history-scrub.jsonl",
+          "sha256": "b75dcd468467994007b65190d97fa6cc6da384698e48d88cb91e4e8e2f2d877d"
+        },
+        {
+          "path": "bench/routing/w4a2/model-bakeoff.jsonl",
+          "sha256": "ebd73242b49b9179ec4f80063ba0eb0146c610412e5af07947d35b42af178741"
+        },
+        {
+          "path": "bench/routing/w4a2/scratch-space.jsonl",
+          "sha256": "af1c5af5d14bf85d5d133bf1d6ebb96ad51c9b07ea28806c39f345697671b312"
+        },
+        {
+          "path": "bench/routing/w4a2/skill-promise-audit.jsonl",
+          "sha256": "fe987705342dc1245fca42ab63318163c2bb3a6fe29d671a19986f464909be41"
+        },
+        {
+          "path": "bench/routing/w4a2/system-load.jsonl",
+          "sha256": "5e520a13007c127409ffecdebfb2e449f8904df1d326979d2c03cb48f85ea21d"
+        },
+        {
+          "path": "bench/routing/w4b/archive-data.jsonl",
+          "sha256": "e9bafa83495ba304f7cc369aaf93fba208231599e68b8788db77ad54b71b280c"
+        },
+        {
+          "path": "bench/routing/w4b/audience-track-planning.jsonl",
+          "sha256": "d643be8eecf6a74874c7823987a0b3a02480a6733e9d4b4b6a605200a7291414"
+        },
+        {
+          "path": "bench/routing/w4b/back-catalog-check.jsonl",
+          "sha256": "3328506c06449f82536e06ecd033dc3e8674166e29d79772d202bc1fd63e3a40"
+        },
+        {
+          "path": "bench/routing/w4b/codex-gbrain-access.jsonl",
+          "sha256": "8dc9ec044b7f3c4c80fbd3741109a615d14d5228f010091ede5902d1f1ac566a"
+        },
+        {
+          "path": "bench/routing/w4b/comedy-punch-up.jsonl",
+          "sha256": "8e83febbcb3a10082b7777f1f5f3a198cbfbac392324228c44ec26633a4af609"
+        },
+        {
+          "path": "bench/routing/w4b/comedy-video-skit.jsonl",
+          "sha256": "49b34a01032163240148228eec5d40f812a6a71485c5684c8e9a7c046fabccc1"
+        },
+        {
+          "path": "bench/routing/w4b/compendium-export.jsonl",
+          "sha256": "71a93622587b02c535aa15df9c73982ab5c447995a9d5d3c3fdced21090406cd"
+        },
+        {
+          "path": "bench/routing/w4b/declarative-document-voice.jsonl",
+          "sha256": "163a046f6a79254a60b708da48a7ab64eea945224ce2a564624c8eda821ddfd5"
+        },
+        {
+          "path": "bench/routing/w4b/edit-reverse.jsonl",
+          "sha256": "f9aeaa69dcd6682dff1066149b48cf370cf2c4751fb4fdc75b0268395590f625"
+        },
+        {
+          "path": "bench/routing/w4b/eli5-compendium.jsonl",
+          "sha256": "a7767f0247191550c47afcfe9d630baf195f46612aa6310ee2ef20397e118a8e"
+        },
+        {
+          "path": "bench/routing/w4b/festival-guide.jsonl",
+          "sha256": "ede3ef0b49ba9dd42855d6172c2a9b43c8f846109977fb42a26e788d92fefdc2"
+        },
+        {
+          "path": "bench/routing/w4b/govuk-style.jsonl",
+          "sha256": "81350caafa14d3cde039768abea81881f8beeafb161eec4d6b25a5351fba476f"
+        },
+        {
+          "path": "bench/routing/w4b/hackathon-eval.jsonl",
+          "sha256": "ddae993b4129584d9ba827c367eea11f028296335618061b159198d444480de2"
+        },
+        {
+          "path": "bench/routing/w4b/launch-positioning-coach.jsonl",
+          "sha256": "600dce7667c425cb5668c375fbe6ef0ceca589b228aad70e6d711e9ebe72b65a"
+        },
+        {
+          "path": "bench/routing/w4b/launch-video.jsonl",
+          "sha256": "63c286c1e7954f70f20d79693475b220cc632f518b5412bc5758f84778f45265"
+        },
+        {
+          "path": "bench/routing/w4b/leadership-confidence-update.jsonl",
+          "sha256": "e26e583f0ee4c096698bc9c926fed958f3b81ffd7f5add2171ae575e380c84c1"
+        },
+        {
+          "path": "bench/routing/w4b/lesson-extractor.jsonl",
+          "sha256": "89ac00d7f6ff40ff83b60af3423b46fe72ac17077a13ee0294d212ffda65ce22"
+        },
+        {
+          "path": "bench/routing/w4b/recall.jsonl",
+          "sha256": "37688b37db1ca3ceb344f21bdc150777a955393b33061a9d02b82de952db60fb"
+        },
+        {
+          "path": "bench/routing/w4b/redline-diff.jsonl",
+          "sha256": "3e6c92ebf9934ef73af48c9e4f04d8b8df38d57d1c373c40be30915f1e830a28"
+        },
+        {
+          "path": "bench/routing/w4b/reference-links.jsonl",
+          "sha256": "f0188ba2e59b4ef90a8f69eab76945a54050781b162250e0d6914d3abd93df8f"
+        },
+        {
+          "path": "bench/routing/w4b/restore-data.jsonl",
+          "sha256": "6ac9ee66f33eec72afd9298899636e62f7628a24255d43eeac9b57d90e997b6f"
+        },
+        {
+          "path": "bench/routing/w4b/single-page-html.jsonl",
+          "sha256": "b662b5e43645c900b6d9ce402d148330b4975b1b77e989acb2e716dc0ba855e3"
+        },
+        {
+          "path": "bench/routing/w4b/stage-interview-prep.jsonl",
+          "sha256": "7e1885195925ecab0bd5f6ef613d8e8f76ee57b7ab9d463d82056d74a6917ecb"
+        },
+        {
+          "path": "bench/routing/w4b/supabase-hybrid-connections.jsonl",
+          "sha256": "825a38015b701382ae3d4ee4ad154fce07e6ece2007e9805239725abb828de83"
+        },
+        {
+          "path": "bench/routing/w4b/tldraw-diagram.jsonl",
+          "sha256": "01fad0da37c25cb7e16c428caf593fec5b18f959ece13b25ad69d7d4f0128b4e"
+        },
+        {
+          "path": "bench/routing/w4b/upstream-skill-sync.jsonl",
+          "sha256": "ba3e06ddc7633d6bf7af5897008ad3ea4be00ac4a2ff4e809c625eb2cfcc2da7"
+        },
+        {
+          "path": "bench/routing/w4b/verify-release.jsonl",
+          "sha256": "b5eb9c9eaf68ce2c6ba8b91c81556c6a18abb4af1a1742d4f885371274ff595f"
+        },
+        {
+          "path": "bench/routing/w4b/video-clip.jsonl",
+          "sha256": "bfb618e55ef3480e3849f5ab4326b451b5945f0a42abd1b550e3c02958d97430"
+        },
+        {
+          "path": "bench/routing/w4c/analysis-pdf-replication-appendix.jsonl",
+          "sha256": "af64dea19cd2e51c6424d5874cb60e84d342b97da96ffbdcf23406ed01607fdb"
+        },
+        {
+          "path": "bench/routing/w4c/audio-archive-to-clips.jsonl",
+          "sha256": "2118c310fe3a8d255582015060ae61cbd614e93128ac700e6637f7a1ca4ca03d"
+        },
+        {
+          "path": "bench/routing/w4c/browser-use.jsonl",
+          "sha256": "4005190dd7956cb1ee730a491a17191e4c54e241474b6d3ca4ec652b54393acb"
+        },
+        {
+          "path": "bench/routing/w4c/code-pr.jsonl",
+          "sha256": "f9da5762fde0300ec0614407603f4ecced34b391c9f4390dfa433d42c0ca81a7"
+        },
+        {
+          "path": "bench/routing/w4c/compendium-format.jsonl",
+          "sha256": "61110a15a4ea6312ea10c8524edb9c64ee76a6552f5de33574ecbfacaf512ff9"
+        },
+        {
+          "path": "bench/routing/w4c/cross-modal-eval.jsonl",
+          "sha256": "523d001e4e379ed17bf2e0ee6e60781b0580af434dc7abdd0e7935b0e57c7a7c"
+        },
+        {
+          "path": "bench/routing/w4c/excalidraw.jsonl",
+          "sha256": "a2ba22026fa324a670e1049abb8c5d5ad6d5c08b5a49862110996854f8e1bca9"
+        },
+        {
+          "path": "bench/routing/w4c/lyrics-paraphrase.jsonl",
+          "sha256": "82157b0b2b4286f9f5f31e04d314d77a6865e6fda6ba89d0cddaee20382a6ddc"
+        },
+        {
+          "path": "bench/routing/w4c/make-doc.jsonl",
+          "sha256": "94c8be47d2da574017a9afacf7b48dc32d9bd4f06e7547b38844304fa6e84d36"
+        },
+        {
+          "path": "bench/routing/w4c/make-html.jsonl",
+          "sha256": "f5352737af60b4cb3a47021430a2bc4d035a1064caf00903cb711186dff88f47"
+        },
+        {
+          "path": "bench/routing/w4c/media-enrichment.jsonl",
+          "sha256": "f52af6600c6c1b03e0c404edeb9f083283490deaa0e8a2af701128ad1c9a0315"
+        },
+        {
+          "path": "bench/routing/w4c/no-skill.jsonl",
+          "sha256": "afa75a1c7d0435873c49a2adadeb3679c7c9b30991b5f87e4964e1420b4d56b4"
+        },
+        {
+          "path": "bench/routing/w4c/pdf-ingest.jsonl",
+          "sha256": "7bb41942c707bab780a46070781b4e9546121d464c2b556b4e33e5467a360d6b"
+        },
+        {
+          "path": "bench/routing/w4c/phonetic-name-guard.jsonl",
+          "sha256": "62b40f0bc00cc25210cba620c10f1c566da0bd6bb7e4d439b4be7a21c1a1bb5d"
+        },
+        {
+          "path": "bench/routing/w4c/pixel-match.jsonl",
+          "sha256": "ae3b85bff35240eaa8f8dd7377ed9593b034c4f0ccda7999f4e81c90921c2db8"
+        },
+        {
+          "path": "bench/routing/w4c/qr-code.jsonl",
+          "sha256": "070fd0a167b115bc22adf83ef95f9ab1a73776083ff83f0ef3cb8e89fc5c08f1"
+        },
+        {
+          "path": "bench/routing/w4c/refactor.jsonl",
+          "sha256": "77c985a9c6767149bf698f743e6c4107b616634ce9342d676a9855b0066366ee"
+        },
+        {
+          "path": "bench/routing/w4c/render-pdf.jsonl",
+          "sha256": "93be1dbdd51e06c5f3388e4ebb02e10aef8947f9f978a2d8572cb764e7543a55"
+        },
+        {
+          "path": "bench/routing/w4c/repo-dev.jsonl",
+          "sha256": "b302dbd9e89093da4301435bb5b9129478e5a7350c92b562367780fdaac8c5e5"
+        },
+        {
+          "path": "bench/routing/w4c/screenshot-eval.jsonl",
+          "sha256": "04f32fa1b3ea083f6568d3348079f53ed4ef2417746de95576ae18de693ad6b5"
+        },
+        {
+          "path": "bench/routing/w4c/transcribe.jsonl",
+          "sha256": "604b191580d8bf8c43748d90f0ebed22b530e0f7e74e5bd13db03937ba18781c"
+        },
+        {
+          "path": "bench/routing/w4c/tweet-media-analysis.jsonl",
+          "sha256": "127481020cbec1ee107d13bb5e387168a368fef4306e495f8763b99b58d816e4"
+        },
+        {
+          "path": "bench/routing/w4c/visual-design-eval.jsonl",
+          "sha256": "3e7dcc93db7c79d5fbbcfcd3a0a6d4e6f2eeb1d70790dd1bbbdc8294df666294"
+        }
+      ]
+    },
+    "keep": {
+      "path": "/workspace/gskills/coverage/gbrain-skills.json",
+      "sha256": "c40d1876d92dd8898154b4c5d419870e6e05a6e1f2d1c207bdf7b5f2b90da868",
+      "names": 50
+    },
+    "gskills": [
+      "/workspace/gskills/skills"
+    ],
+    "previous": "/workspace/gskills/bench/results/composable-pr3-3",
+    "setups_left_out": [],
+    "sets": {
+      "path": "/workspace/gskills/sets.json",
+      "sha256": "e69e501c315875bdb7bad10b7bad3ea7e2726a693726d195018107228c00b8a1",
+      "default_size": 54,
+      "with_sets": null
+    },
+    "settings": {
+      "top_k": 5,
+      "top_gate": 0.6
+    },
+    "gstack_mode": "installed"
+  },
+  "setups": [
+    {
+      "setup": "claude-code",
+      "catalogs": [
+        "claude-code-plugins",
+        "claude-code-project-bench"
+      ],
+      "catalog_hash": "4b8b9d7fd38cf2ecc4d77dd9ba08058ceb2afed50fd73ce558e3f85fc3c30ccb",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 0,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 336,
+          "n": 633,
+          "p": 0.5308056872037915,
+          "lo": 0.4918600618951831,
+          "hi": 0.5693796696892216
+        },
+        "noSkill": {
+          "k": 202,
+          "n": 456,
+          "p": 0.44298245614035087,
+          "lo": 0.3980546154584176,
+          "hi": 0.4888629318776603
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 253,
+              "n": 363,
+              "p": 0.696969696969697,
+              "lo": 0.6478336215327711,
+              "hi": 0.7419805517608096
+            },
+            "noSkill": {
+              "k": 93,
+              "n": 184,
+              "p": 0.5054347826086957,
+              "lo": 0.4338250879497816,
+              "hi": 0.5768221888151903
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 83,
+              "n": 270,
+              "p": 0.3074074074074074,
+              "lo": 0.2553918093785106,
+              "hi": 0.364826398456494
+            },
+            "noSkill": {
+              "k": 109,
+              "n": 272,
+              "p": 0.4007352941176471,
+              "lo": 0.3442707307236742,
+              "hi": 0.4599646433536442
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 238
+      },
+      "dev": {
+        "skill": {
+          "k": 291,
+          "n": 555,
+          "p": 0.5243243243243243,
+          "lo": 0.482751165417434,
+          "hi": 0.5655630739322685
+        },
+        "noSkill": {
+          "k": 192,
+          "n": 421,
+          "p": 0.45605700712589076,
+          "lo": 0.4090916728375235,
+          "hi": 0.5038170152582491
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 254,
+              "n": 332,
+              "p": 0.7650602409638554,
+              "lo": 0.7165844885683679,
+              "hi": 0.8074723107857775
+            },
+            "noSkill": {
+              "k": 84,
+              "n": 177,
+              "p": 0.4745762711864407,
+              "lo": 0.40233517815666675,
+              "hi": 0.5478974728145711
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 37,
+              "n": 223,
+              "p": 0.16591928251121077,
+              "lo": 0.12283685277024797,
+              "hi": 0.22031672782025413
+            },
+            "noSkill": {
+              "k": 108,
+              "n": 244,
+              "p": 0.4426229508196721,
+              "lo": 0.38166828210751924,
+              "hi": 0.5053562692599856
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 245
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 336/633 held-out skill rows, under 70%",
+          "block on 202/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 336,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 297,
+          "pA": 0.5308056872037915,
+          "pB": 0.5308056872037915,
+          "diff": 0,
+          "lo": -0.00037164282317851205,
+          "hi": 0.00037164282317851205
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 202,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 254,
+          "pA": 0.44298245614035087,
+          "pB": 0.44298245614035087,
+          "diff": 0,
+          "lo": -0.0009526350553763122,
+          "hi": 0.0009526350553763122
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": {
+        "skills": 110,
+        "fullChars": 38547,
+        "fullTokens": 9637,
+        "windows": [
+          {
+            "contextTokens": 200000,
+            "budgetChars": 8000,
+            "descriptionsDropped": 75,
+            "listedChars": 7864,
+            "listedTokens": 1966
+          },
+          {
+            "contextTokens": 1000000,
+            "budgetChars": 40000,
+            "descriptionsDropped": 0,
+            "listedChars": 38547,
+            "listedTokens": 9637
+          }
+        ]
+      }
+    },
+    {
+      "setup": "claude-code+gstack",
+      "catalogs": [
+        "claude-code-user",
+        "claude-code-plugins",
+        "claude-code-project-bench"
+      ],
+      "catalog_hash": "cc39cdfcc43fd21accb36856e45331ca26d529f160994e45d5576f3a94788f02",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 65,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 293,
+          "n": 633,
+          "p": 0.4628751974723539,
+          "lo": 0.42437254708948247,
+          "hi": 0.5018257251036711
+        },
+        "noSkill": {
+          "k": 267,
+          "n": 456,
+          "p": 0.5855263157894737,
+          "lo": 0.5397799273544326,
+          "hi": 0.6298437516414503
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 226,
+              "n": 363,
+              "p": 0.6225895316804407,
+              "lo": 0.5716851936062617,
+              "hi": 0.6709264247372955
+            },
+            "noSkill": {
+              "k": 115,
+              "n": 184,
+              "p": 0.625,
+              "lo": 0.5531643243060997,
+              "hi": 0.6917230412882536
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 67,
+              "n": 270,
+              "p": 0.24814814814814815,
+              "lo": 0.20040051197409375,
+              "hi": 0.3029617598101431
+            },
+            "noSkill": {
+              "k": 152,
+              "n": 272,
+              "p": 0.5588235294117647,
+              "lo": 0.49940343545086613,
+              "hi": 0.616605231762575
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 234
+      },
+      "dev": {
+        "skill": {
+          "k": 262,
+          "n": 555,
+          "p": 0.4720720720720721,
+          "lo": 0.430873618915923,
+          "hi": 0.5136544766455297
+        },
+        "noSkill": {
+          "k": 245,
+          "n": 421,
+          "p": 0.5819477434679335,
+          "lo": 0.534298850180077,
+          "hi": 0.6281146774251036
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 237,
+              "n": 332,
+              "p": 0.713855421686747,
+              "lo": 0.6630105177286052,
+              "hi": 0.7598080362957622
+            },
+            "noSkill": {
+              "k": 107,
+              "n": 177,
+              "p": 0.6045197740112994,
+              "lo": 0.5310015416726688,
+              "hi": 0.6735975598900199
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 25,
+              "n": 223,
+              "p": 0.11210762331838565,
+              "lo": 0.07709749479394692,
+              "hi": 0.16025532025408576
+            },
+            "noSkill": {
+              "k": 138,
+              "n": 244,
+              "p": 0.5655737704918032,
+              "lo": 0.5028378626586881,
+              "hi": 0.6262769357784491
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 240
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 293/633 held-out skill rows, under 70%",
+          "block on 267/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 7,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 7,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 293,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 340,
+          "pA": 0.4628751974723539,
+          "pB": 0.4628751974723539,
+          "diff": 0,
+          "lo": -0.000447877248445567,
+          "hi": 0.000447877248445567
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 267,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 189,
+          "pA": 0.5855263157894737,
+          "pB": 0.5855263157894737,
+          "diff": 0,
+          "lo": -0.0014289525830643924,
+          "hi": 0.0014289525830643924
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": {
+        "skills": 175,
+        "fullChars": 48374,
+        "fullTokens": 12094,
+        "windows": [
+          {
+            "contextTokens": 200000,
+            "budgetChars": 8000,
+            "descriptionsDropped": 130,
+            "listedChars": 7870,
+            "listedTokens": 1968
+          },
+          {
+            "contextTokens": 1000000,
+            "budgetChars": 40000,
+            "descriptionsDropped": 14,
+            "listedChars": 39494,
+            "listedTokens": 9874
+          }
+        ]
+      }
+    },
+    {
+      "setup": "codex",
+      "catalogs": [
+        "codex-user",
+        "codex-project-bench"
+      ],
+      "catalog_hash": "92df43618cd656b3b3a6a795e163e12598e99f7036011320f7de1577477cf5b6",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 0,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 336,
+          "n": 633,
+          "p": 0.5308056872037915,
+          "lo": 0.4918600618951831,
+          "hi": 0.5693796696892216
+        },
+        "noSkill": {
+          "k": 202,
+          "n": 456,
+          "p": 0.44298245614035087,
+          "lo": 0.3980546154584176,
+          "hi": 0.4888629318776603
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 253,
+              "n": 363,
+              "p": 0.696969696969697,
+              "lo": 0.6478336215327711,
+              "hi": 0.7419805517608096
+            },
+            "noSkill": {
+              "k": 93,
+              "n": 184,
+              "p": 0.5054347826086957,
+              "lo": 0.4338250879497816,
+              "hi": 0.5768221888151903
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 83,
+              "n": 270,
+              "p": 0.3074074074074074,
+              "lo": 0.2553918093785106,
+              "hi": 0.364826398456494
+            },
+            "noSkill": {
+              "k": 109,
+              "n": 272,
+              "p": 0.4007352941176471,
+              "lo": 0.3442707307236742,
+              "hi": 0.4599646433536442
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 337
+      },
+      "dev": {
+        "skill": {
+          "k": 291,
+          "n": 555,
+          "p": 0.5243243243243243,
+          "lo": 0.482751165417434,
+          "hi": 0.5655630739322685
+        },
+        "noSkill": {
+          "k": 192,
+          "n": 421,
+          "p": 0.45605700712589076,
+          "lo": 0.4090916728375235,
+          "hi": 0.5038170152582491
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 254,
+              "n": 332,
+              "p": 0.7650602409638554,
+              "lo": 0.7165844885683679,
+              "hi": 0.8074723107857775
+            },
+            "noSkill": {
+              "k": 84,
+              "n": 177,
+              "p": 0.4745762711864407,
+              "lo": 0.40233517815666675,
+              "hi": 0.5478974728145711
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 37,
+              "n": 223,
+              "p": 0.16591928251121077,
+              "lo": 0.12283685277024797,
+              "hi": 0.22031672782025413
+            },
+            "noSkill": {
+              "k": 108,
+              "n": 244,
+              "p": 0.4426229508196721,
+              "lo": 0.38166828210751924,
+              "hi": 0.5053562692599856
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 346
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 336/633 held-out skill rows, under 70%",
+          "block on 202/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 10,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 336,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 297,
+          "pA": 0.5308056872037915,
+          "pB": 0.5308056872037915,
+          "diff": 0,
+          "lo": -0.00037164282317851205,
+          "hi": 0.00037164282317851205
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 202,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 254,
+          "pA": 0.44298245614035087,
+          "pB": 0.44298245614035087,
+          "diff": 0,
+          "lo": -0.0009526350553763122,
+          "hi": 0.0009526350553763122
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": null
+    },
+    {
+      "setup": "codex+gstack",
+      "catalogs": [
+        "codex-user",
+        "codex-project-bench"
+      ],
+      "catalog_hash": "c3a2a2a4dfc975d648051651d7c62575459f3e0c4aef175631b6d4ee5eee6ff5",
+      "present": {
+        "gbrain": 50,
+        "gskills": 54,
+        "gstack": 62,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [
+        "gstack:skillify (kept gbrain)"
+      ],
+      "heldout": {
+        "skill": {
+          "k": 326,
+          "n": 633,
+          "p": 0.5150078988941548,
+          "lo": 0.47610162912701426,
+          "hi": 0.5537331119012853
+        },
+        "noSkill": {
+          "k": 220,
+          "n": 456,
+          "p": 0.4824561403508772,
+          "lo": 0.4369308327052937,
+          "hi": 0.5282745664750379
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 247,
+              "n": 363,
+              "p": 0.6804407713498623,
+              "lo": 0.6307961260732069,
+              "hi": 0.7263063683425908
+            },
+            "noSkill": {
+              "k": 101,
+              "n": 184,
+              "p": 0.5489130434782609,
+              "lo": 0.47674598789022254,
+              "hi": 0.6190795029945244
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 79,
+              "n": 270,
+              "p": 0.29259259259259257,
+              "lo": 0.24153898249011857,
+              "hi": 0.3494652413321941
+            },
+            "noSkill": {
+              "k": 119,
+              "n": 272,
+              "p": 0.4375,
+              "lo": 0.37982178293410374,
+              "hi": 0.49691900815161516
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 346
+      },
+      "dev": {
+        "skill": {
+          "k": 285,
+          "n": 555,
+          "p": 0.5135135135135135,
+          "lo": 0.47198096025050296,
+          "hi": 0.5548602838326651
+        },
+        "noSkill": {
+          "k": 192,
+          "n": 421,
+          "p": 0.45605700712589076,
+          "lo": 0.4090916728375235,
+          "hi": 0.5038170152582491
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 245,
+              "n": 332,
+              "p": 0.7379518072289156,
+              "lo": 0.6881202082362922,
+              "hi": 0.7823398730020884
+            },
+            "noSkill": {
+              "k": 84,
+              "n": 177,
+              "p": 0.4745762711864407,
+              "lo": 0.40233517815666675,
+              "hi": 0.5478974728145711
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 40,
+              "n": 223,
+              "p": 0.17937219730941703,
+              "lo": 0.13458026968466744,
+              "hi": 0.235023502291452
+            },
+            "noSkill": {
+              "k": 108,
+              "n": 244,
+              "p": 0.4426229508196721,
+              "lo": 0.38166828210751924,
+              "hi": 0.5053562692599856
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 355
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 326/633 held-out skill rows, under 70%",
+          "block on 220/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 54,
+        "failing": [
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 7,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 7,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 326,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 307,
+          "pA": 0.5150078988941548,
+          "pB": 0.5150078988941548,
+          "diff": 0,
+          "lo": -0.0001810567600106707,
+          "hi": 0.0001810567600106707
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 220,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 236,
+          "pA": 0.4824561403508772,
+          "pB": 0.4824561403508772,
+          "diff": 0,
+          "lo": -0.0002931184785772699,
+          "hi": 0.0002931184785772699
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "parity": {
+        "checked": 40,
+        "mismatches": []
+      },
+      "native_listing": null
+    }
+  ],
+  "with_sets": null
+}

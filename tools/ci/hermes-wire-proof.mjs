@@ -80,11 +80,18 @@ function computeExpectedCounts() {
       .filter(([k]) => k !== 'default')
       .flatMap(([, v]) => v.skills ?? []),
   );
+  const optInOnly = new Set(
+    Object.values(sets)
+      .filter((v) => v?.opt_in_only === true)
+      .flatMap((v) => v.skills ?? []),
+  );
   const inDefault = allSkills.filter((n) => !nonDefault.has(n));
-  const standaloneAll = allSkills.filter((n) => modes[n]?.brain_mode !== 'required');
+  const nonOptInAll = allSkills.filter((n) => !optInOnly.has(n));
+  const standaloneAll = allSkills.filter((n) => modes[n]?.brain_mode !== 'required' && !optInOnly.has(n));
   const standaloneDefault = inDefault.filter((n) => modes[n]?.brain_mode !== 'required');
   return {
     total: allSkills.length,
+    nonOptInTotal: nonOptInAll.length,
     defaultGbrain: inDefault.length,
     standaloneAll: standaloneAll.length,
     standaloneDefault: standaloneDefault.length,
@@ -577,7 +584,7 @@ async function main() {
     assert.ok(cfgB.includes('# gbrain:turn-rule:begin'), 'Order B missing gbrain markers after link-brain');
     assert.ok(!cfgB.includes('gskills-hook.mjs'), 'Order B failed to lift standalone gskills hooks before gbrain setup');
     const discB = discoverHermesSkills(hermesPy, envBStandalone, path.join(envBStandalone.GSKILLS_HOME, 'skills'));
-    assert.equal(discB.from_gskills_count, expected.total, 'Order B expected ' + expected.total + ' skills after link-brain, got ' + discB.from_gskills_count);
+    assert.equal(discB.from_gskills_count, expected.nonOptInTotal, 'Order B expected ' + expected.nonOptInTotal + ' skills after link-brain, got ' + discB.from_gskills_count);
     receipt.checks.gbrain_order_B_link_brain = { status: 'pass', discovered_skills: discB.from_gskills_count };
 
     // Ordering C: Clean machine with configured GBrain -> default install -> exact defaultGbrain (54) skills

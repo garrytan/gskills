@@ -98,12 +98,13 @@
       ]
     },
     "agent-upkeep": {
-      "description": "Upkeep for the machine and the agent itself: load checks, a self-cleaning scratch folder, leaked-secret cleanup, turning model fallbacks into code, model bake-offs and skill doc audits.",
+      "description": "Upkeep for the machine and the agent itself: load checks, a self-cleaning scratch folder, leaked-secret cleanup, turning model fallbacks into code, model bake-offs, composable skill authoring and skill doc audits.",
       "skills": [
         "fail-improve-loop",
         "git-history-scrub",
         "model-bakeoff",
         "scratch-space",
+        "skill-author",
         "skill-promise-audit",
         "system-load"
       ]
@@ -209,6 +210,14 @@
         "festival-guide",
         "hackathon-eval",
         "stage-interview-prep"
+      ]
+    },
+    "drafting-reference": {
+      "description": "Opt-in composable engineering drafting standard and spec-sheet PDF/SVG blueprint generator with parameter linting and rendered-page visual review.",
+      "opt_in_only": true,
+      "skills": [
+        "open-drafting-standard",
+        "spec-sheet-pdf-generator"
       ]
     }
   }
