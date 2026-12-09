@@ -87,6 +87,12 @@ describe('gskills-sync skill', () => {
     expect(md).toContain('git -C "$dir" pull --ff-only');
     expect(md).toMatch(/Never run bare `git pull` in the caller's working directory/i);
     expect(md).toContain('command -v bun');
+
+    // Accurate dispatch sandbox caveats (no overstated confinement)
+    expect(md).toContain('command -v bwrap');
+    expect(md).toContain('command -v sandbox-exec');
+    expect(md).toContain('/bin/sh -c');
+    expect(md).toMatch(/unsandboxed/i);
   });
 
   test('upstream-skill-sync keeps frontmatter and first 4,096 body bytes byte-identical while appending cross-link', () => {

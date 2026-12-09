@@ -7,7 +7,7 @@ description: |
   deterministic zero-LLM `gskills sync` first, inspects queued clashes with
   `gskills sync --context`, stages and applies merges with `gskills sync submit`
   and `gskills sync apply`, manages `gskills sync schedule`, `gskills origin`,
-  `gskills doctor`, `gskills rollback`, and confined `gskills sync --dispatch`,
+  `gskills doctor`, `gskills rollback`, and proposal-only `gskills sync --dispatch`,
   and falls back safely for `npx skills` or raw git checkouts when the CLI is
   absent.
 triggers:
@@ -120,9 +120,9 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      gskills sync apply <sync_id> [--skill <name>]
      ```
 
-3. **Safe escalation to confined `gskills sync --dispatch`:**
+3. **Safe escalation to proposal-only `gskills sync --dispatch`:**
    Escalate to `gskills sync --dispatch` only when Stage 1 exited `4` and the
-   user wants a confined proposal-only worker to resolve eligible merge clashes:
+   user wants a proposal-only worker to resolve eligible merge clashes:
    ```bash
    gskills sync --dispatch [--adapter auto|claude|codex|custom] [--dispatch-cmd <cmd>] [--json]
    ```
@@ -131,9 +131,22 @@ ls -la "${GSKILLS_HOME:-$HOME/.gskills}/app/lib/install/cli.mjs" 2>/dev/null
      is passed explicitly). Harnesses without a built-in restricted-flag adapter
      (`hermes`, `grok`, `muse`, `openclaw`) use `gskills sync --context` or a
      user-supplied `--dispatch-cmd <cmd>` (`--adapter custom`).
-   - Runs inside a disposable OS-sandboxed attempt directory with
-     `GSKILLS_SYNC_CHILD=1`, whole-file secret screening, a 2-strike cap per
-     item, and daily attempt and USD caps.
+   - **Verify OS sandbox availability before interactive dispatch:** Built-in
+     adapters wrap execution in `bwrap` (Linux) or `sandbox-exec` (macOS) when
+     available, but only *scheduled* built-in runs refuse automatically when
+     neither binary exists—interactive dispatch falls back to unsandboxed
+     execution. Check `command -v bwrap` (Linux) or `command -v sandbox-exec`
+     (macOS) first; if neither is installed, stay on the `gskills sync --context`
+     -> `gskills sync submit` -> `gskills sync apply` workflow instead.
+   - **Custom adapter caveat:** `--dispatch-cmd <cmd>` (`--adapter custom`)
+     executes directly through `/bin/sh -c` with **no** OS sandbox added by
+     `gskills`, and post-run snapshots only verify the queued live skill
+     directories (not unrelated files outside them). Escalate to a custom
+     adapter only with explicit user consent for a trusted worker that enforces
+     its own isolation.
+   - Eligible items are copied into a private disposable attempt directory
+     (`GSKILLS_SYNC_CHILD=1`) after whole-file secret screening, under a
+     2-strike cap per item and daily attempt/USD caps.
    - Proposals are **staged without mutating live skills** by default; review
      and accept them with `gskills sync apply <sync_id>`. Pass
      `--auto-apply-merges` only when the user explicitly opts into unattended
