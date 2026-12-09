@@ -160,6 +160,14 @@ describe('lib/gbrain-bin.mjs', () => {
     expect(basicAuth).not.toContain('dXNlcjpwYXNzMTIzNDU=');
     const tokenUrl = redactSecretText('https://tok_secret_value_999@localhost/mcp');
     expect(tokenUrl).not.toContain('tok_secret_value_999');
+    // Query-string @ must NOT be misread as URL userinfo, and plain English auth-error words after Bearer/Basic/Token must remain intact & classify as auth
+    expect(redactSecretText('https://localhost?handle=@acct')).toBe('https://localhost?handle=@acct');
+    for (const msg of ['Bearer authentication failed', 'Basic authentication failed', 'Token unauthorized', 'Token invalid_token', 'Token token_expired']) {
+      expect(redactSecretText(msg)).toBe(msg);
+      const cls = classifyGbrainRefusal({ status: 1, stdout: '', stderr: msg });
+      expect(cls.unavailable, msg).toBe(true);
+      expect(cls.kind, msg).toBe('auth');
+    }
     // Successful status 0 stdout mentioning error strings must NOT false-positive as unavailable
     const okDoc = classifyGbrainRefusal({
       status: 0,

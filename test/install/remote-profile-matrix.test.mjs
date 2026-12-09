@@ -798,8 +798,9 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     expect(syncSt.consecutive_failures).toBeGreaterThanOrEqual(1);
     expect(syncSt.backoff_until).toBeTruthy();
 
-    // 5. parseArgs rejects --link-brain --install-profile standalone, and hasLocalGbrain handles legacy pre-profile state
+    // 5. parseArgs rejects --link-brain --install-profile standalone and --openclaw-workspace --install-profile gbrain, and hasLocalGbrain handles legacy pre-profile state
     expect(() => parseArgs(['--link-brain', '--install-profile', 'standalone'])).toThrow(/Cannot pass both --standalone and --link-brain/);
+    expect(() => parseArgs(['--openclaw-workspace', '/tmp/ws', '--install-profile', 'gbrain'])).toThrow(/Cannot combine --openclaw-workspace with --install-profile gbrain/);
     expect(hasLocalGbrain({ schema_version: 1, harnesses: { codex: { version: '1' } } })).toBe(true);
     expect(hasLocalGbrain(null)).toBe(false);
     expect(hasLocalGbrain('remote')).toBe(false);
