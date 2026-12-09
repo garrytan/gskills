@@ -19,6 +19,14 @@
       "already_installed": "upgrade; it is in the default set (a harness that already loads GBrain's bundled v0.5.0 copy keeps that copy until GBrain retires it — see [Install and upgrade](install.md))."
     },
     {
+      "title": "Turn technical books into verified atoms and personal skills",
+      "featured": true,
+      "mode": "standalone",
+      "say": "Turn ~/Books/example-handbook.epub into verified atoms, or run the zero-cost book-to-skills demo first.",
+      "skill": "book-to-skills",
+      "needs": "A DRM-free EPUB, PDF, Markdown, or text book on this machine (plus optional poppler and tesseract for scanned-PDF OCR; run gskills doctor to check). Works standalone across Claude Code, Codex, Hermes, Grok Build, Muse Code, and OpenClaw (--openclaw-workspace), or links to GBrain automatically when present; Stage-4 skill distillation is opt-in and installs locally via gskills mine add --local-only."
+    },
+    {
       "title": "Cross-pollinate saved concepts into novel insights",
       "featured": true,
       "mode": "linked",

@@ -19,7 +19,7 @@
       "brain_mode": "none"
     },
     "atom-keep-delete": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "audience-track-planning": {
       "brain_mode": "none"
@@ -41,6 +41,9 @@
     },
     "book-mirror-synthesis": {
       "brain_mode": "required"
+    },
+    "book-to-skills": {
+      "brain_mode": "optional"
     },
     "brain-enrichment-pipeline": {
       "brain_mode": "required"
@@ -112,7 +115,7 @@
       "brain_mode": "none"
     },
     "content-atom-extractor": {
-      "brain_mode": "required"
+      "brain_mode": "optional"
     },
     "context-now": {
       "brain_mode": "optional"

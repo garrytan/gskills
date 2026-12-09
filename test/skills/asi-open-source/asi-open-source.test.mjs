@@ -27,7 +27,7 @@ describe('asi-open-source skill', () => {
     expect(modes['asi-open-source']).toEqual({ brain_mode: 'none' });
   });
 
-  test('standalone (85) and full-catalog (132) discovery over routing-eval.jsonl hits all positives without neighbor hijack or routine-PR false triggers', async () => {
+  test('standalone (88) and full-catalog (133) discovery over routing-eval.jsonl hits all positives without neighbor hijack or routine-PR false triggers', async () => {
     const { buildSkillIndex, catalogStatus, resolveSkills } = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'asi-oss-test-'));
     try {
@@ -65,8 +65,8 @@ describe('asi-open-source skill', () => {
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(85);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(132);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(88);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(133);
 
       const rows = fs
         .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

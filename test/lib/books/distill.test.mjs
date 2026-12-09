@@ -240,4 +240,97 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     expect(unboundRes.errors.some((e) => e.includes('manifest original_source_sha256 is required'))).toBe(true);
     expect(unboundRes.errors.some((e) => e.includes('manifest normalized_sha256 is required'))).toBe(true);
   });
+
+  test('PR-1 deferred notes #5-#6: full normalized text overlap scan, symlinked skill root refusal, and bundled standalone mine-lint', async () => {
+    const root = testDir('books-distill-notes56');
+    const atoms = makeActionableAtoms(6);
+    const chunk1 = 'Chapter one introduces thermal boundary conditions and measurement instruments for cleanroom testing.';
+    const hiddenPassage = 'Carefully calibrate every precision thermocouple transducer across forty distinct isothermal reference points before logging baseline drift measurements during thermal hardware qualification testing across extended endurance chambers without skipping verification checks.';
+    const fullNormalized = chunk1 + '\n\n' + hiddenPassage;
+    const origSha = sha256('orig-book-bytes');
+    const normSha = sha256(fullNormalized);
+
+    // Skill copies 25+ contiguous words from hiddenPassage (absent from partial chunk1!)
+    const copyDir = path.join(root, 'copied-norm');
+    const artifacts = buildDistillArtifacts({
+      slug: 'copied-norm',
+      title: 'Copied Normalized Test',
+      description: 'Apply calibrated thermal verification before shipping hardware qualification baselines.',
+      triggers: ['thermal calibration check'],
+      atoms,
+      digestSlug: 'media/books/inbox/thermal',
+      originalSourceSha256: origSha,
+      normalizedSha256: normSha,
+    });
+    artifacts.skill_md = artifacts.skill_md.replace(
+      '§1 ',
+      '§1 ' + hiddenPassage + ' ',
+    );
+    writeDistilledSkillDir(copyDir, artifacts);
+
+    // Note #5a: full normalizedText scan catches verbatim copy even when sourceChunks only held chunk1
+    const fullScan = await checkDistilledSkill({
+      skillDir: copyDir,
+      sourceChunks: [chunk1],
+      expectedOriginalSourceSha256: origSha,
+      expectedNormalizedSha256: normSha,
+      normalizedText: fullNormalized,
+    });
+    expect(fullScan.ok).toBe(false);
+    expect(fullScan.errors.some((e) => e.includes('Verbatim copy detected'))).toBe(true);
+
+    // Note #5b: omitting normalizedText when sourceChunks don't cover normalized_sha256 fails closed
+    const partialOnly = await checkDistilledSkill({
+      skillDir: copyDir,
+      sourceChunks: [chunk1],
+      expectedOriginalSourceSha256: origSha,
+      expectedNormalizedSha256: normSha,
+    });
+    expect(partialOnly.ok).toBe(false);
+    expect(partialOnly.errors.some((e) => e.includes('do not cover normalized_sha256'))).toBe(true);
+
+    // Note #6a: symlinked skill root directory is refused immediately
+    const realSkillDir = path.join(root, 'real-clean-skill');
+    const cleanText = 'Completely distinct reference manual discussing antique astrolabe gear ratios and celestial navigation charts.';
+    const cleanNormSha = sha256(cleanText);
+    const cleanArt = buildDistillArtifacts({
+      slug: 'real-clean-skill',
+      title: 'Clean Skill',
+      description: 'Verify deterministic invariant checklists across every stage transition safely.',
+      triggers: ['check invariants'],
+      atoms,
+      digestSlug: 'media/books/inbox/clean',
+      originalSourceSha256: origSha,
+      normalizedSha256: cleanNormSha,
+    });
+    writeDistilledSkillDir(realSkillDir, cleanArt);
+    const symlinkSkillRoot = path.join(root, 'symlinked-skill-root');
+    fs.symlinkSync(realSkillDir, symlinkSkillRoot);
+    const symRes = await checkDistilledSkill({
+      skillDir: symlinkSkillRoot,
+      sourceChunks: [cleanText],
+      expectedOriginalSourceSha256: origSha,
+      expectedNormalizedSha256: cleanNormSha,
+      normalizedText: cleanText,
+    });
+    expect(symRes.ok).toBe(false);
+    expect(symRes.errors.some((e) => e.includes('symlink-refused'))).toBe(true);
+
+    // Note #6b: bundled standalone mine-lint catches folder-name mismatch and junk files when lib/install/mine-lint.mjs is bypassed
+    const wrongFolderDir = path.join(root, 'different-folder-name');
+    writeDistilledSkillDir(wrongFolderDir, cleanArt);
+    fs.writeFileSync(path.join(wrongFolderDir, '.DS_Store'), 'junk');
+    const standaloneRes = await checkDistilledSkill({
+      skillDir: wrongFolderDir,
+      sourceChunks: [cleanText],
+      expectedOriginalSourceSha256: origSha,
+      expectedNormalizedSha256: cleanNormSha,
+      normalizedText: cleanText,
+      forceStandaloneMineLint: true,
+    });
+    expect(standaloneRes.ok).toBe(false);
+    expect(standaloneRes.mine_lint_engine).toBe('standalone');
+    expect(standaloneRes.errors.some((e) => e.includes('name-matches-dir'))).toBe(true);
+    expect(standaloneRes.errors.some((e) => e.includes('junk-file'))).toBe(true);
+  });
 });

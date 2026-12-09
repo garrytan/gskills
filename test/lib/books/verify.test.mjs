@@ -412,5 +412,37 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     });
     expect(pinnedRes.atoms[0].normalized_sha256).toBe(pinnedManifest.normalized_sha256);
     expect(renderAtomMarkdown(pinnedRes.atoms[0])).toContain('normalized_sha256: ' + JSON.stringify(pinnedManifest.normalized_sha256));
+
+    // LLM-emitted spaces/uppercase in concepts canonicalize cleanly while unsafe paths still fail closed
+    const canonRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      candidates: [
+        {
+          title: 'Canonical Concepts Test',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Safe spaces and case canonicalize cleanly.',
+          lesson: 'Normalize benign LLM concept casing to kebab-case.',
+          concepts: ['Feedline Pressure', 'delta_P'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Unsafe Concept Path Test',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Path separators remain rejected.',
+          lesson: 'Reject unsafe punctuation in concepts.',
+          concepts: ['../etc/passwd'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+      ],
+    });
+    expect(canonRes.atoms).toHaveLength(1);
+    expect(canonRes.atoms[0].concepts).toEqual(['feedline-pressure', 'delta-p']);
+    expect(canonRes.rejected).toHaveLength(1);
+    expect(canonRes.rejected[0].reasons.join(' ')).toContain('Invalid kebab-case concept');
   });
 });

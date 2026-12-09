@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "name": "book-shelf-nightly-atoms",
+  "opt_in_only": true,
+  "description": "Opt-in scheduled watcher that processes at most 1 pending book per cycle through Stages 0-3 (never auto-distilling Stage 4 without explicit user opt-in).",
+  "schedule": {
+    "cadence": "daily",
+    "max_books_per_cycle": 1,
+    "concurrency": 1
+  },
+  "watcher": {
+    "command": [
+      "node",
+      "lib/books/queue-precheck.mjs",
+      "--json"
+    ],
+    "fail_open_env": "AW_WATCHER_FAIL_OPEN",
+    "on_observation_error": "alert_and_stop"
+  },
+  "execution": {
+    "skill": "book-to-skills",
+    "stages": [
+      "stage0",
+      "stage1",
+      "stage2",
+      "stage3"
+    ],
+    "stage4_policy": "draft_first_require_explicit_opt_in",
+    "worker_concurrency": 2,
+    "enforceable_caps": {
+      "max_chunks_per_run": 24,
+      "cost_or_turn_cap": 40
+    },
+    "approval_binding": [
+      "run_id",
+      "original_source_sha256",
+      "stage",
+      "max_chunks"
+    ],
+    "openclaw_standalone_note": "If running unattended on OpenClaw without GBrain and --openclaw-workspace is unset, stop cleanly at draft-first and report the exact flag fix."
+  }
+}

@@ -648,4 +648,116 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
       }),
     ).toThrow(/does not match recorded atom.book_quote/);
   });
+
+  test('PR-1 deferred notes #1-#4: byte-0 library frontmatter, mid-lease source drift, retry library preflight, and required resume binding', () => {
+    const { booksRoot, env } = makeWorkspace('books-pr1-notes');
+    const bookFile = path.join(booksRoot, 'inbox', 'clean-manual.md');
+    fs.writeFileSync(bookFile, '# Clean Manual\n\nOriginal verified chapter prose for regression testing.\n');
+    const origSha = createHash('sha256').update(fs.readFileSync(bookFile)).digest('hex');
+
+    // Note #1: hand-authored library.md with mid-file --- OR body markers must NOT be treated as generated
+    const sp = storePaths(booksRoot, env);
+    fs.writeFileSync(
+      sp.libraryFile,
+      '# My Hand-Authored Reading Log\n\n---\nsubtype: book-library\ndream_generated: true\n---\n',
+    );
+    const c1 = claimBook({ root: booksRoot, env });
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+
+    fs.writeFileSync(
+      sp.libraryFile,
+      '---\ntitle: Personal Notes\n---\n\nsubtype: book-library\ndream_generated: true\n',
+    );
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+
+    // Clean library.md away, then test Note #2: source modified mid-lease fails markDone
+    fs.unlinkSync(sp.libraryFile);
+    fs.writeFileSync(bookFile, '# Clean Manual\n\nMutated mid-lease content replacing original bytes!\n');
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/changed mid-lease/i);
+    releaseLease({ root: booksRoot, leaseId: c1.lease.lease_id, env });
+
+    // Re-claim with updated content, mark done cleanly, then test Note #3: retryBook preflights library.md BEFORE mutating done.json
+    const newSha = createHash('sha256').update(fs.readFileSync(bookFile)).digest('hex');
+    const c2 = claimBook({ root: booksRoot, env });
+    const doneRes = markDone({
+      root: booksRoot,
+      leaseId: c2.lease.lease_id,
+      env,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: c2.lease.slug,
+        original_source_sha256: newSha,
+        atoms_verified: 6,
+        rejection_rate: 0,
+        visibility: 'public',
+      },
+    });
+    expect(doneRes.done).toBe(true);
+    const doneBefore = fs.readFileSync(sp.doneFile, 'utf8');
+    const idxBefore = fs.readFileSync(sp.indexFile, 'utf8');
+    // Replace library.md with hand-authored file; retryBook must fail without mutating done.json or book-index.json
+    fs.writeFileSync(sp.libraryFile, '# Custom User Library\nDo not touch.\n');
+    expect(() => retryBook({ root: booksRoot, shelfSlug: c2.lease.slug, env })).toThrow(/non-generated library\.md/i);
+    expect(fs.readFileSync(sp.doneFile, 'utf8')).toBe(doneBefore);
+    expect(fs.readFileSync(sp.indexFile, 'utf8')).toBe(idxBefore);
+
+    // Note #4: resumeApprovedRun requires ALL binding args (originalSourceSha256, stage, maxChunks)
+    const pre = preflightApproval({ root: booksRoot, runId: 'run-bind-req', originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    approveRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    const missingAll = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, env });
+    expect(missingAll.authorized).toBe(false);
+    expect(missingAll.can_execute).toBe(false);
+    expect(missingAll.reason).toBe('missing_binding');
+    expect(missingAll.missing).toEqual(['originalSourceSha256', 'stage', 'maxChunks']);
+
+    const partial = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', env });
+    expect(partial.authorized).toBe(false);
+    expect(partial.reason).toBe('missing_binding');
+
+    const fullOk = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    expect(fullOk.authorized).toBe(true);
+    expect(fullOk.can_execute).toBe(true);
+  });
 });

@@ -572,8 +572,21 @@ export async function extractPdfWithOcr(
                 pdfPath,
                 ocrPdfPath,
               ],
-              { env, timeoutMs: remainingMs },
+              {
+                env,
+                timeoutMs: remainingMs,
+                quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
+                quotaPollMs: 50,
+              },
             );
+            if (ocrRes.quotaExceeded || dirSizeBytes(scratchDir) > maxScratchBytes) {
+              throw new DocumentConversionError(
+                'document_limit_exceeded',
+                `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes).`,
+                'Split the PDF or lower OCR DPI.',
+                'ocr_disk_limit',
+              );
+            }
             if (ocrRes.timedOut) {
               throw new DocumentConversionError(
                 'document_limit_exceeded',
@@ -588,14 +601,6 @@ export async function extractPdfWithOcr(
                 `ocrmypdf failed on pages ${pageSpec}: ${(ocrRes.stderr || ocrRes.spawnError || 'exit ' + ocrRes.code).trim()}`,
                 'Verify ocrmypdf and tesseract language data are installed properly.',
                 'ocr_failed',
-              );
-            }
-            if (dirSizeBytes(scratchDir) > maxScratchBytes) {
-              throw new DocumentConversionError(
-                'document_limit_exceeded',
-                `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes).`,
-                'Split the PDF or lower OCR DPI.',
-                'ocr_disk_limit',
               );
             }
             chmodSync(ocrPdfPath, 0o600);
@@ -661,8 +666,21 @@ export async function extractPdfWithOcr(
               const ppmRes = await runBoundedSubprocess(
                 probe.backends.pdftoppm.path,
                 ['-png', '-r', String(dpi), '-f', String(p), '-l', String(p), pdfPath, prefix],
-                { env, timeoutMs: pageTimeout },
+                {
+                  env,
+                  timeoutMs: pageTimeout,
+                  quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
+                  quotaPollMs: 50,
+                },
               );
+              if (ppmRes.quotaExceeded || dirSizeBytes(scratchDir) > maxScratchBytes) {
+                throw new DocumentConversionError(
+                  'document_limit_exceeded',
+                  `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes) at page ${p}.`,
+                  'Lower DPI or split the PDF.',
+                  'ocr_disk_limit',
+                );
+              }
               if (ppmRes.timedOut) {
                 throw new DocumentConversionError(
                   'document_limit_exceeded',
@@ -677,14 +695,6 @@ export async function extractPdfWithOcr(
                   `pdftoppm failed on page ${p}: ${(ppmRes.stderr || 'exit ' + ppmRes.code).trim()}`,
                   'Verify the PDF page is renderable.',
                   'ocr_render_failed',
-                );
-              }
-              if (dirSizeBytes(scratchDir) > maxScratchBytes) {
-                throw new DocumentConversionError(
-                  'document_limit_exceeded',
-                  `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes) at page ${p}.`,
-                  'Lower DPI or split the PDF.',
-                  'ocr_disk_limit',
                 );
               }
               const pngs = readdirSync(scratchDir)
