@@ -12,6 +12,7 @@ import {
 } from '../../../lib/compose-check.mjs';
 import { lineRules } from '../../../lib/content-policy.mjs';
 import { parseCredentialRequirements } from '../../../lib/core/credentials.js';
+import { chooseSets } from '../../../lib/install/sets.mjs';
 import { buildSkillIndex, catalogStatus, resolveSkills } from '../../../lib/core/resolver.js';
 import { extractFrontmatter } from '../../../lib/core/yaml.js';
 import { checkSkill, readFrontmatter as loadCheckFrontmatter } from '../../../lib/load-check.mjs';
@@ -74,7 +75,9 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
 
     expect(sets.hardware).toBeDefined();
-    expect(sets.hardware.opt_in_only).toBeUndefined();
+    expect(sets.hardware.opt_in_only).toBe(true);
+    expect(chooseSets(sets, null, { profile: 'standalone' }).names).not.toContain('hardware');
+    expect(chooseSets(sets, null, { profile: 'standalone', sets: ['hardware'] }).names).toContain('hardware');
     expect([...sets.hardware.skills].sort()).toEqual(HARDWARE_SLUGS);
     for (const slug of HARDWARE_SLUGS) {
       expect(sets.default.skills, slug + ' must never be in default').not.toContain(slug);
@@ -149,7 +152,13 @@ describe('hardware composable skill set (15 skills, full registration & offline 
     expect(bpText).toContain('JARGON DECODER');
   });
 
-  test('all 15 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, mutating: false, zero env leaks, and clean credentials', () => {
+  test('all 15 skills have single-line YAML descriptions, valid frontmatter, brain_mode: none, accurate mutating flags, zero env leaks, and clean credentials', () => {
+    const MUTATING_SLUGS = new Set([
+      'blender-cad-render',
+      'engineering-blueprint-pdf',
+      'kicad-atopile-pcb',
+      'parametric-cad-prototype',
+    ]);
     for (const { slug, path: rel, text } of loadHardwareSkills()) {
       const descLine = text.split(/\r?\n/).find((l) => l.startsWith('description:'));
       expect(descLine, slug + ' missing description: line').toBeDefined();
@@ -170,7 +179,7 @@ describe('hardware composable skill set (15 skills, full registration & offline 
       expect(data.description.length, slug).toBeLessThanOrEqual(1024);
       expect(Array.isArray(data.triggers) && data.triggers.length >= 4, slug).toBe(true);
       expect(new Set(data.triggers.map((t) => t.toLowerCase())).size, slug).toBe(data.triggers.length);
-      expect(data.mutating, slug).toBe(false);
+      expect(data.mutating, slug).toBe(MUTATING_SLUGS.has(slug));
       expect(data.proactive, slug).toBe('on-request');
       expect(data.env, slug + ' prose-only skill must not declare env:').toBeUndefined();
 

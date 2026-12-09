@@ -1,6 +1,6 @@
 # gskills
 
-gskills is a curated catalog of **149 standard `SKILL.md` skills** that works with **any AI agent** — **104 standalone skills** (86 with no GBrain dependency and 18 brain-optional; 102 installed by default without GBrain, plus 2 opt-in-only) with zero database or extra backend, and **45 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
+gskills is a curated catalog of **149 standard `SKILL.md` skills** that works with **any AI agent** — **104 standalone skills** (86 with no GBrain dependency and 18 brain-optional; 87 installed by default without GBrain, plus 17 opt-in-only) with zero database or extra backend, and **45 more** that unlock on Claude Code and Codex if you later link [GBrain](https://github.com/garrytan/gbrain):
 
 - **One-command installer:** **Claude Code**, **Codex**, **Hermes Agent**, **Grok Build**, **Muse Code**, and **OpenClaw**.
 - **Native git Skill Pack import:** **[QM](https://github.com/yc-software/qm)** (multiplayer agent harness for teams).
@@ -49,7 +49,7 @@ Or target specific harnesses explicitly:
 
 To install a pinned, manifest-verified release tag instead of a branch tip, pass `--release <tag> --expect-commit <commit> --expect-manifest <sha256>` (see [Install a named release](docs/install.md#install-a-named-release)).
 
-Without a configured GBrain, this installs **102 default standalone skills** (84 `brain_mode: "none"` + 18 `brain_mode: "optional"`) across the default-enabled sets—leaving `opt_in_only: true` sets in [sets.json](sets.json) (2 more standalone skills) off unless explicitly selected—and builds a local offline skill index for Claude Code, Codex, and Hermes Agent (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 102—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 45 brain-required skills and `gskills link-brain` switches over.
+Without a configured GBrain, this installs **87 default standalone skills** (69 `brain_mode: "none"` + 18 `brain_mode: "optional"`) across the default-enabled sets—leaving `opt_in_only: true` sets in [sets.json](sets.json) (17 more standalone skills) off unless explicitly selected—and builds a local offline skill index for Claude Code, Codex, and Hermes Agent (no database, no API calls), plus self-contained local `gsk` plugin bundles for Grok Build and Muse Code. Passing `--set <name>` on a standalone install **narrows** that first install to only the standalone skills in `default` and `<name>`, rather than adding on top of 87—recommended on Muse Code to stay under its 32 KB `skills_catalog` compaction limit. If GBrain is already configured, the installer uses the linked `default` set instead. Later, `gskills link-brain --dry-run` previews unlocking the 45 brain-required skills and `gskills link-brain` switches over.
 
 In Codex, open `/hooks` to approve new or changed gskills hooks before starting a new session.
 
@@ -166,7 +166,7 @@ Start a new session in your harness (skills load at session start), then verify 
    gskills doctor               # confirms installed files and plugin bundles match the sealed receipt
    gskills sets                 # shows installed vs. catalog and available-after-link counts
    gskills status               # shows installed sets, harnesses, and credential readiness
-   gskills check --installed    # verifies all 102 default standalone bundled skills across installed harness roots
+   gskills check --installed    # verifies all 87 default standalone bundled skills across installed harness roots
    ```
 4. **Stop or uninstall:**
    ```bash
@@ -265,7 +265,7 @@ If you used Internal or Personal mode, or published the app, tell GBrain so `gbr
 
 ## What the routing bench measured
 
-The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 102-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none—below our target bars of at least 70% and at most 20% (upper 95% bound). Because word matching degrades as more skills compete, naming a skill ("use qr-code") remains the quickest way to invoke a specific skill, and keeping your installed sets focused reduces false triggers.
+The tables below are a **historical linked-GBrain baseline** of word-matching skill routing, not a measurement of the 87-skill default standalone install. On requests the matcher was not tuned on, word matching showed the right skill 46.9% to 53.0% of the time and showed a skill on 44.3% to 59.0% of requests that needed none—below our target bars of at least 70% and at most 20% (upper 95% bound). Because word matching degrades as more skills compete, naming a skill ("use qr-code") remains the quickest way to invoke a specific skill, and keeping your installed sets focused reduces false triggers.
 
 **Historical measurement boundary:** these numbers were measured with the [resolver bench](bench/README.md) on **linked GBrain 0.60.769.0** (default settings: up to 5 skills per message, gate 0.6) at gskills commit `c3b76aa`, testing that commit's `default` set (54 gskills skills beside 50 GBrain skills) on 664 held-out skill requests and 456 held-out no-skill requests. The current catalog has since grown (149 total skills across all sets, 104 standalone without GBrain; for example, the archived table below reflects `documents` at 5 skills and 71 optional-set skills from `c3b76aa`, not current set sizes). Every archived request and result stays in [bench/results/](bench/results/) (`pub-7` and `pub-7-all-sets`), `bun bench/recount.ts` reproduces every number below directly from those archived files, and [bench/README.md](bench/README.md#run-it) explains how to run a fresh measurement on the current tree.
 

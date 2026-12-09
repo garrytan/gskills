@@ -12,7 +12,6 @@ triggers:
 tools:
   - exec
   - read
-  - write
 mutating: false
 proactive: on-request
 credentials:

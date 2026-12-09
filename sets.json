@@ -216,6 +216,7 @@
     },
     "hardware": {
       "description": "Hardware engineering standards and workflows: ASME Y14.5 drawings, DFM/DFA, injection molding, parametric CadQuery CAD, headless Blender CAD renders, practical electronics, PCB stack-ups, high-speed SI/PI, EMC/EMI, Li-Ion BMS, CMOS image sensors and ISP, embedded firmware, live BOM sourcing, atopile/KiCad PCBs, and blueprint PDFs.",
+      "opt_in_only": true,
       "skills": [
         "art-of-electronics",
         "blender-cad-render",
