@@ -644,8 +644,9 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     expect(st.install_profile).toBe('remote');
     expect(st.migrated_from).toBe('gbrain');
     expect(st.resolver_state_root).toBe(env.GSKILLS_STATE_ROOT);
-    // Already-installed host-only skill preserved with notice; other un-installed default host-only skills skipped
+    // Already-installed host-only skill preserved with notice and persisted in explicit_skills so later syncs keep it
     expect(st.skills['brain-storage']).toBeTruthy();
+    expect(st.explicit_skills).toContain('brain-storage');
     expect(st.skills['cold-start']).toBeUndefined();
     expect(r.out).toContain('Migrated from local GBrain to remote');
   });
