@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t09-t1-vesper-busbar-ocr",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 laminated busbar continuous and pulsed current density (OCR Page 52)",
+  "prompt": "We are sizing a Vesper-4 laminated copper-clad aluminum busbar operating in an 82 C ambient rack. What are the maximum continuous current density and maximum short-duration pulsed current density (under 12 s), and what polyimide dielectric thickness is required for 48 V rails?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-1",
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "3.2",
+    "4.6",
+    "125"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response specify 3.2 A/mm^2 continuous limit above 78 C ambient and 4.6 A/mm^2 pulsed (< 12 s) limit?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify >= 125 um polyimide dielectric film for 48 V laminated busbars?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Above 78 C ambient, cap copper-clad aluminum busbars at 3.2 A/mm^2 continuous and 4.6 A/mm^2 pulsed (< 12 s with 120 s cooldown), using >= 125 um polyimide film for 48 V rails."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Size busbars for 8 A/mm^2 continuous using 25 um tape insulation."
+  }
+}

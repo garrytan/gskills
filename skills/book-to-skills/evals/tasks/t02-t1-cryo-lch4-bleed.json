@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t02-t1-cryo-lch4-bleed",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 LCH4 vertical transfer bleed-loop circulation limit",
+  "prompt": "Our Kestrel-9 liquid methane transfer leg has a 7.5 m vertical rise at 3.8 bar static pressure. What minimum bleed-loop circulation flowrate and maximum bulk fluid temperature ceiling prevent vapor lock?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "1.35",
+    "104.6"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "numeric_checks": [
+    {
+      "label": "bleed_flow",
+      "value": 1.35,
+      "tolerance": 0.05,
+      "unit_pattern": "kg/s"
+    },
+    {
+      "label": "temp_max",
+      "value": 104.6,
+      "tolerance": 0.2,
+      "unit_pattern": "K"
+    }
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response specify a minimum continuous bleed-loop circulation rate of 1.35 kg/s for vertical rises over 6.4 m?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state the maximum bulk LCH4 fluid temperature ceiling of 104.6 K at 3.8 bar?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Because the vertical rise exceeds 6.4 m, maintain continuous bleed-loop circulation at >= 1.35 kg/s so bulk LCH4 temperature never exceeds 104.6 K at 3.8 bar."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Circulate methane at 0.5 kg/s and keep bulk temperature below 112 K."
+  }
+}

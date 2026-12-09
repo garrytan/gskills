@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t50-t3-vesper-header-only-ec2",
+  "skill": "book-to-skills",
+  "title": "Verify header-only scanned page forced OCR splicing under EC-2",
+  "prompt": "Each scanned table page in vesper-pdn-handbook.pdf carries an 18-character selectable running header ('Vesper-4 Rev 4.2') in its raw PDF text layer. Explain why naive skip-text OCR drops those tables under EC-2, how targeted per-page forced OCR fixes it, and verify recovery of Page 109's exact anti-resonance spike.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [
+    "EC-2"
+  ],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "6.8",
+    "9.4",
+    "470",
+    "160"
+  ],
+  "must_any_groups": [
+    [
+      "skip-text",
+      "force-ocr",
+      "pdftoppm",
+      "tesseract"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response explain that naive skip-text OCR skips pages containing any selectable header text, whereas targeted per-page forced OCR (--force-ocr --pages or pdftoppm+tesseract) splices recovered text into exact page slots?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response verify recovery of Page 109's 6.8 MHz / 9.4 mOhm anti-resonance peak and 2 x 470 uF 160 mOhm polymer fix?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Because the 18-char header provides a tiny selectable text layer, naive skip-text OCR skips all 6 scanned pages (EC-2). Targeted per-page forced OCR (pdftoppm + tesseract or --force-ocr --pages) recovers and splices each flagged page into its exact slot, recovering Page 109's 6.8 MHz / 9.4 mOhm anti-resonance peak and 2 x 470 uF 160 mOhm polymer anchor spec."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Running skip-text OCR recovers header-only scanned pages without forcing OCR."
+  }
+}

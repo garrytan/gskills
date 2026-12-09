@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t47-t3-cryo-bellows-combined-stress",
+  "skill": "book-to-skills",
+  "title": "Trace Kestrel-9 bellows life and flutter remedies with exact source provenance",
+  "prompt": "Verify from the Kestrel-9 source chapters why a bellows line running 8.4 m/s subcooled flow with 0.90 mm lateral offset faces two independent failure mechanisms, citing exact threshold numbers and mechanical fixes for both.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "7.8",
+    "410",
+    "590",
+    "0.85",
+    "115"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Failure Mode K9-FM2 (> 7.8 m/s throat velocity -> 410-590 Hz acoustic flutter; fix: internal flow-liner sleeve welded strictly at upstream cuff)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response cite Invariant K9-08 (> 0.85 mm lateral offset -> cycle life drops 420 -> 115 cycles; fix: mandatory tie-rod shimming)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Two distinct Chapter 5 failure mechanisms trigger: (1) 8.4 m/s exceeds the 7.8 m/s throat velocity limit, causing 410-590 Hz acoustic flutter fixed by an internal flow-liner sleeve welded strictly at the upstream cuff; (2) 0.90 mm lateral offset exceeds 0.85 mm, collapsing bellows fatigue life from 420 to 115 cycles and requiring tie-rod shimming."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Both velocity and offset are inside safe margins; no mechanical modification is required."
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t16-t1-granite-lease-clock",
+  "skill": "book-to-skills",
+  "title": "Granite-KV leader lease-read clock-drift ceiling and fallback",
+  "prompt": "Given T_election = 1200 ms in Granite-KV, what is the lease-read duration formula, the hard clock-drift ceiling eps_clock, the maximum safe lease duration, and the mandatory fallback when chrony drift exceeds that ceiling?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "250",
+    "840"
+  ],
+  "must_any_groups": [
+    [
+      "ReadIndex",
+      "quorum"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state T_lease = T_election / (1 + 2 * eps_clock), eps_clock <= 250 ppm, and max lease 840 ms at T_election = 1200 ms?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify immediate fallback to quorum ReadIndex above 250 ppm clock drift?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Use T_lease = T_election / (1 + 2 * eps_clock) with eps_clock <= 250 ppm (840 ms max lease at 1200 ms T_election); if drift exceeds 250 ppm, disable lease reads and fall back to quorum ReadIndex."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Allow up to 1000 ppm drift with a 1100 ms lease and continue local reads."
+  }
+}

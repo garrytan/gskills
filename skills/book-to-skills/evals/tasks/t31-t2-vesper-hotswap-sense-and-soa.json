@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t31-t2-vesper-hotswap-sense-and-soa",
+  "skill": "book-to-skills",
+  "title": "Vesper-4 room-temp hot-swap protection envelope and Kelvin sense design",
+  "prompt": "Summarize the complete room-temperature (25 C) Vesper-4 48 V hot-swap protection specification combining SOA foldback parameters and current-sense resistor requirements.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "62",
+    "8.0",
+    "0.5",
+    "2.5"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite the 25 C nominal MOSFET SOA foldback of 62 A with an 8.0 ms fault timer?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response pair this with the 0.5 mOhm 4 W four-terminal Kelvin shunt holding threshold drift within +/- 2.5%?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "At 25 C nominal startup, set Vesper-4 48 V hot-swap MOSFET SOA foldback to 62 A / 8.0 ms paired with a 0.5 mOhm 4 W four-terminal Kelvin shunt holding current-limit drift within +/- 2.5 percent."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Program 100 A / 2 ms foldback using an ordinary 2 mOhm two-pin resistor."
+  }
+}

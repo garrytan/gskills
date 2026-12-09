@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t15-t1-granite-wal-barrier",
+  "skill": "book-to-skills",
+  "title": "Granite-KV strict durability WAL group-commit envelope and fsync barrier",
+  "prompt": "Under Granite-KV durability_tier = strict, what are the maximum group-commit flush latency budget and frame payload size, and why is O_DSYNC alone insufficient before returning a Raft AppendEntries ACK?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "4.5",
+    "128"
+  ],
+  "must_any_groups": [
+    [
+      "fsync",
+      "F_FULLFSYNC",
+      "FUA",
+      "barrier"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state <= 4.5 ms flush latency budget and <= 128 KiB group-commit frame payload?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response explain that O_DSYNC alone fails to flush volatile write-back controller caches without a full fsync/F_FULLFSYNC/SCSI FUA barrier before Raft AppendEntries ACK?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Cap WAL group-commit flush latency at 4.5 ms and frame size at 128 KiB, and issue a full fsync/F_FULLFSYNC/SCSI FUA barrier before Raft AppendEntries ACK because O_DSYNC alone does not flush volatile controller write-back caches."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Batch up to 4 MiB over 50 ms and use O_DSYNC without fsync."
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t56-t3-granite-asymmetric-rtt-lease-math",
+  "skill": "book-to-skills",
+  "title": "Derive adjusted Granite-KV lease duration under asymmetric RTT variance (Appendix A)",
+  "prompt": "Trace Chapter 2 and Section 11.4 (Boundary Derivation GK-BD2): with T_election = 1200 ms, eps_clock = 200 ppm, and asymmetric one-way RTT variance > 95 ms where RTT_p99 = 140 ms, what term must be subtracted from the lease formula and what maximum safe lease duration remains (in ms)?",
+  "provenance_tier": "tier3_source_verified",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "200",
+    "95",
+    "280"
+  ],
+  "must_any_groups": [
+    [
+      "2 * RTT_p99",
+      "2*RTT_p99",
+      "RTT_p99"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite GK-BD2: when median one-way RTT variance exceeds 95 ms alongside 200 ppm skew, explicitly subtract 2 * RTT_p99 (280 ms) from the lease duration?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response verify the resulting safe lease is well below nominal 840 ms (specifically 840 - 280 = 560 ms, or ~919 ms from raw 1200/(1+0.0004) minus 280 ms capped by 840 - 280 = 560 ms)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Per Boundary Derivation GK-BD2 (Section 11.4), when one-way RTT variance exceeds 95 ms with 200 ppm oscillator skew, you must explicitly subtract 2 * RTT_p99 (2 * 140 = 280 ms) from the lease budget (reducing the 840 ms max safe lease down to 560 ms)."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "RTT variance does not affect local leader leases; keep the full 840 ms lease."
+  }
+}

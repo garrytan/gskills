@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t26-t2-cryo-digest-summary-risks",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 integrated pre-chill readiness checklist across chapters",
+  "prompt": "Synthesize a Kestrel-9 pre-chill launch readiness gate covering (1) LOX subcooling & NPSH, (2) actuator bay temperature/heater protection, and (3) bellows velocity & lateral offset limits, citing the manual digest scope.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "11.4",
+    "2.85",
+    "215",
+    "7.8",
+    "0.85"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response include LOX >= 11.4 K subcooling and >= 2.85 m NPSH plus actuator heaters for bays < 215 K?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response include bellows velocity <= 7.8 m/s (or upstream-welded liner) and lateral offset <= 0.85 mm?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Kestrel-9 pre-chill gate: verify >= 11.4 K LOX subcooling and >= 2.85 m NPSH; energize 18 W polyimide solenoid heaters (278 K) whenever bay ambient < 215 K; confirm bellows lateral offset <= 0.85 mm and keep unlined velocity <= 7.8 m/s."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Verify tanks are cold, valves open normally, and no leaks appear visually."
+  }
+}

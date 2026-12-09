@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t07-t1-cryo-ptfe-creep",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 virgin PTFE flange cold-flow creep and re-torque spec",
+  "prompt": "A Kestrel-9 cryogenic flange with virgin PTFE gaskets has been held at chill-down continuously for 80 hours. What preload loss occurs past 72 hours, and what re-torque temperature and torque value are mandatory before the next pressure cycle?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "28",
+    "14.5",
+    "260"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state 28 percent bolt preload loss via PTFE cold-flow relaxation after > 72 hours continuous chill-down?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response prescribe a star-pattern re-torque to 14.5 N-m once the flange body warms to 260 K?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Past 72 hours continuous chill-down, virgin PTFE gaskets lose 28 percent of initial bolt preload; execute a mandatory star-pattern re-torque to 14.5 N-m once the flange warms to 260 K."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "PTFE loses 5 percent preload; re-torque cold at 90 K to 30 N-m."
+  }
+}

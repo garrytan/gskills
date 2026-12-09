@@ -1,0 +1,67 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t39-t2-multibook-teststand-co-design",
+  "skill": "book-to-skills",
+  "title": "Cross-book launch-pad test stand specification (Cryo + Vesper PDN + Granite-KV)",
+  "prompt": "We are integrating a rocket test stand whose Kestrel-9 propellant manifold feeds telemetry into a Granite-KV strict-durability cluster powered by Vesper-4 48 V busbar shelves at 82 C bay ambient. Give one integrated pre-run verification table specifying: (a) Kestrel-9 staged helium purge settle parameters, (b) Vesper-4 continuous busbar current density & Z_target, and (c) Granite-KV WAL flush cap & memtable SLA rule.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "multi_book",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "18",
+    "90",
+    "3.2",
+    "1.85",
+    "4.5",
+    "96"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state Kestrel-9 staged purge step-down (34 -> 18 L/min for 90 s settle)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response state Vesper-4 OCR-recovered 3.2 A/mm^2 continuous busbar limit and Z_target <= 1.85 mOhm?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A3",
+      "question": "Does the response state Granite-KV 4.5 ms WAL flush cap and 96 MiB dual-memtable (or <= 30 s snapshot) failover SLA rule?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Integrated test-stand gate: (a) Kestrel-9 steps helium purge from 34 L/min dry-hold to 18 L/min for a 90 s pre-fill settle window; (b) Vesper-4 enforces 3.2 A/mm^2 continuous busbar density above 78 C and Z_target <= 1.85 mOhm; (c) Granite-KV caps WAL group-commit at 4.5 ms / 128 KiB with full fsync barrier and caps memtable_size at 96 MiB (6 flush workers) or <= 30 s snapshots to meet the 8.0 s failover SLA."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Run purge at 40 L/min, busbars at 6 A/mm^2, and 512 MiB memtables without fsync."
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t57-t3-granite-memtable-snapshot-boundary",
+  "skill": "book-to-skills",
+  "title": "Verify Granite-KV 256 MiB memtable legality condition across Chapters 4 and 8",
+  "prompt": "Under what exact snapshot_interval condition is a 256 MiB memtable still legal in Granite-KV despite Chapter 8's 128 MiB / 4-thread warning, and what failover latency improvement occurs vs unmitigated 256 MiB replay?",
+  "provenance_tier": "tier3_source_verified",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "30",
+    "19.8",
+    "8.0",
+    "3.2"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state 256 MiB is permitted only when snapshot_interval <= 30 s (otherwise cap at 96 MiB dual-buffer with 6 flush workers)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response cite the baseline 3.2 s vs degraded 19.8 s p99 crash failover against the 8.0 s SLA?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Chapter 8 permits 256 MiB memtables only when snapshot_interval <= 30 s; without frequent snapshots, > 128 MiB on <= 4 threads degrades p99 crash recovery from 3.2 s to 19.8 s (breaching the 8.0 s SLA), requiring a 96 MiB dual-memtable cap with 6 flush workers."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "256 MiB memtables are legal whenever snapshot_interval is under 10 minutes."
+  }
+}

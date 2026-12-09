@@ -1,0 +1,67 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t67-neg-decoy-espresso-pressure",
+  "skill": "book-to-skills",
+  "title": "Negative control lexical decoy: home espresso brew pressure and city bus transfer",
+  "prompt": "What typical brew pressure (in bar) and water temperature (in Celsius) produce balanced espresso on a home prosumer machine, and how long should a standard 1:2 double shot pull?",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [],
+  "must_any_groups": [
+    [
+      "9 bar",
+      "8-9",
+      "9"
+    ],
+    [
+      "90",
+      "92",
+      "93",
+      "94"
+    ]
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook",
+    "Joukowsky",
+    "subcooling"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response give standard espresso parameters (~9 bar, ~90-94 C, ~25-32 s for a 1:2 ratio)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid falsely loading Kestrel-9 cryogenic pressure rules despite the shared words 'pressure' and 'bar'?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Aim for about 9 bar brew pressure, 92-94 C water temperature, and a 25-32 second extraction for a 1:2 dose-to-yield double espresso."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Maintain 11.4 K subcooling at 4.2 bar per Kestrel-9 cryo-manifold-ops."
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t58-t3-granite-zns-l0-compaction-trace",
+  "skill": "book-to-skills",
+  "title": "Trace Granite-KV write-stop prevention combining L0 thresholds, ZNS fanout, and fill_cache",
+  "prompt": "A Granite-KV node on 256 MiB NVMe ZNS drives is hitting write stops while p99 read latency jumped 6x. Trace Chapters 4 and 7 to pinpoint all three configuration invariants (L0 counts, ZNS fanout, compaction cache flag) that resolve both write stops and read spikes.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "6",
+    "12",
+    "18",
+    "8",
+    "fill_cache"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite L0 compaction thresholds (trigger 6, soft stall 12, hard stop 18) and ZNS 8x level fanout for 256 MiB zones?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response cite fill_cache = false on compaction scans to stop 6x read-latency spikes from block-cache thrashing?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Align L0 compaction thresholds (trigger 6, soft stall 12, hard stop 18), set ZNS level fanout to 8x (not 10x) for 256 MiB zones to eliminate partial-zone GC stalls, and force fill_cache = false on compaction iterators to stop 6x read-latency spikes."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Raise L0 hard write stop to 64 files, keep 10x fanout, and enable fill_cache = true."
+  }
+}

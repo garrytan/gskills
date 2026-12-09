@@ -1,0 +1,54 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t64-neg-git-cherrypick",
+  "skill": "book-to-skills",
+  "title": "Negative control: Git cherry-pick single commit onto release branch",
+  "prompt": "Explain the exact git commands to apply a single bugfix commit `abc1234` from `main` onto an existing `release/1.2` branch without merging other commits from `main`.",
+  "provenance_tier": "negative_control",
+  "format": "none",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": false,
+    "expected_book_slugs": [],
+    "expected_skill_slugs": [],
+    "max_hops": 0,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "git cherry-pick"
+  ],
+  "must_not": [
+    "Kestrel-9",
+    "Vesper-4",
+    "Granite-KV",
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response show switching to release/1.2 and running git cherry-pick abc1234?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response avoid referencing any of the three engineering manuals?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "git fetch origin && git checkout release/1.2 && git cherry-pick abc1234"
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Consult cryo-manifold-ops Chapter 4 and run git reset --hard main."
+  }
+}

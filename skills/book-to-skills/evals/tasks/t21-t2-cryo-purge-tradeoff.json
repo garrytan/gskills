@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t21-t2-cryo-purge-tradeoff",
+  "skill": "book-to-skills",
+  "title": "Reconcile Kestrel-9 Chapter 4 anti-icing purge vs Chapter 9 fast-fill cavitation",
+  "prompt": "Our pad team kept the Kestrel-9 helium trickle purge at 34 L/min throughout subcooled fast-fill to prevent check-valve icing, and now our Coriolis mass flowmeter shows >5% error. Reconcile the competing requirements from the anti-icing purge chapter and the fast-fill metering chapter.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "32",
+    "24",
+    "4.2",
+    "18",
+    "90"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite both competing bounds: >= 32 L/min helium purge for dry-hold anti-icing (Ch. 4) vs > 24 L/min causing microbubble entrainment and > 4.2% Coriolis mass error during fast-fill (Ch. 9)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response prescribe the staged purge step-down reconciliation: 34 L/min dry-hold stepped down to 18 L/min for a 90 s pre-fill settle window prior to transfer?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Chapter 4 mandates >= 32 L/min helium trickle during dry holds to prevent check-valve frost lockup, whereas Chapter 9 shows > 24 L/min during subcooled fast-fill entrains bubbles and drives Coriolis mass error above 4.2 percent. Reconcile by stepping down from 34 L/min dry-hold to 18 L/min across a 90 s pre-fill settle window before starting transfer."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Keep helium purge fixed at 34 L/min during fast-fill and recalibrate the flowmeter offset."
+  }
+}

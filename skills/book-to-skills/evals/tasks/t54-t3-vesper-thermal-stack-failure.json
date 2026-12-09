@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t54-t3-vesper-thermal-stack-failure",
+  "skill": "book-to-skills",
+  "title": "Compounded Vesper-4 thermal failure from 4th reflow plus under-clamped TIM",
+  "prompt": "Trace Pages 81 and 134 to diagnose a Vesper-4 module that underwent 4 lead-free reflow cycles above 248 C AND was clamped at 150 kPa on a cold-plate. Identify both independent thermal degradation penalties and the compliant recovery spec.",
+  "provenance_tier": "tier3_source_verified",
+  "format": "pdf",
+  "book_slug": "vesper-pdn-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "expected_skill_slugs": [
+      "vesper-pdn-handbook"
+    ],
+    "max_hops": 3,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": true,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "41",
+    "170",
+    "0.18",
+    "240",
+    "2"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response cite Page 81 (+41% thermal resistance jump from via-in-pad microvia voiding past 3 reflows > 248 C; max 2 rework passes allowed)?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response cite Page 134 (+0.18 C/W junction-to-case Rth penalty from clamp load < 170 kPa; target 240 kPa in 3 equal steps)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Both Pages 81 and 134 fail: (1) 4 reflows > 248 C exceeds the 3-pass limit (max 2 reworks), causing microvia voiding and a +41 percent thermal resistance jump (board must be scrapped/replaced); (2) 150 kPa is below the 170 kPa minimum clamp load, adding +0.18 C/W Rth—clamp compliant builds to 240 kPa in 3 steps."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Re-clamp the board to 160 kPa and run one more reflow to heal solder voids."
+  }
+}

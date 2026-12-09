@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t25-t2-cryo-trapped-thermal-relief",
+  "skill": "book-to-skills",
+  "title": "Kestrel-9 trapped liquid thermal relief vs primary dome-loaded relief",
+  "prompt": "Distinguish the Kestrel-9 primary sea-level dome-loaded relief valve setpoints (crack, reseat, seat leakage) from the dedicated thermal relief port required for trapped cryogenic liquid between dual isolation valves.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "epub",
+  "book_slug": "cryo-manifold-ops",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "6.40",
+    "5.88",
+    "9.5",
+    "8.20"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response give primary relief crack 6.40 bar, reseat 5.88 bar, and < 0.45 L/min seat leakage?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify a dedicated 9.5 mm thermal relief port rated to 8.20 bar to prevent hydrostatic rupture during a 14 K warm-soak?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Primary dome-loaded relief cracks at 6.40 bar gauge, reseats at 5.88 bar gauge (< 0.45 L/min leakage), whereas trapped liquid between closed valves requires a dedicated 9.5 mm thermal relief port rated to 8.20 bar against a 14 K warm-soak."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Both primary and trapped-volume relief valves crack at 10 bar with 4 mm ports."
+  }
+}

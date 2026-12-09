@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t40-t2-multibook-cross-tradeoff-audit",
+  "skill": "book-to-skills",
+  "title": "Audit three classic over-optimization traps across all three manuals",
+  "prompt": "Across our three engineering manuals, review three proposed 'optimizations' and explain why each breaks a downstream chapter constraint: (1) keeping 32+ L/min helium purge during Kestrel-9 fast-fill, (2) paralleling 24 identical 22 uF MLCCs on Vesper-4, and (3) setting 256 MiB memtables on 4-thread Granite-KV nodes.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "multi_book",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": true
+  },
+  "must": [
+    "4.2",
+    "9.4",
+    "19.8"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response identify Kestrel-9 > 4.2% Coriolis flowmeter cavitation error when purge > 24 L/min during fast-fill?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response identify Vesper-4 9.4 mOhm anti-resonance peak at 6.8 MHz when > 18 identical 22 uF MLCCs lack polymer bulk anchors?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A3",
+      "question": "Does the response identify Granite-KV 19.8 s p99 crash failover (violating 8.0 s SLA) when memtable_size > 128 MiB on <= 4 compaction threads?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "(1) Sustaining > 24 L/min helium during Kestrel-9 fast-fill entrains bubbles causing > 4.2 percent Coriolis error; (2) ganging > 18 identical 22 uF MLCCs on Vesper-4 creates a 6.8 MHz anti-resonance peak of 9.4 mOhm; (3) setting 256 MiB memtables on 4-thread Granite-KV nodes extends p99 crash failover to 19.8 s, violating the 8.0 s SLA."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "All three optimizations improve margin with no adverse downstream effects."
+  }
+}

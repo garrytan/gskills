@@ -1,0 +1,73 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t38-t2-multibook-library-inventory",
+  "skill": "book-to-skills",
+  "title": "Library registry lookup across all three ingested technical manuals",
+  "prompt": "Check the ingested book library registry (library.md) and list every available engineering manual by shelf, format, and core domain focus so we can route an upcoming propulsion, power-delivery, and storage architecture review.",
+  "provenance_tier": "tier2_digest_cited",
+  "format": "multi_book",
+  "book_slug": null,
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "cryo-manifold-ops",
+      "vesper-pdn-handbook",
+      "granite-kv-handbook"
+    ],
+    "max_hops": 2,
+    "requires_library_lookup": true,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "cryo-manifold-ops",
+    "vesper-pdn-handbook",
+    "granite-kv-handbook"
+  ],
+  "must_any_groups": [
+    [
+      "propulsion"
+    ],
+    [
+      "power-electronics",
+      "power"
+    ],
+    [
+      "distributed-systems",
+      "storage",
+      "consensus"
+    ]
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response accurately inventory all three manuals (cryo-manifold-ops, vesper-pdn-handbook, granite-kv-handbook) from library.md?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response correctly map each manual to its shelf/domain (propulsion/cryogenic manifolds, power-electronics/PDN busbars, distributed-systems/Raft WAL storage)?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Library inventory: (1) cryo-manifold-ops (propulsion, EPUB) — Kestrel-9 cryogenic propellant manifold engineering; (2) vesper-pdn-handbook (power-electronics, PDF) — Vesper-4 PDN and thermal busbar design; (3) granite-kv-handbook (distributed-systems, Markdown) — Granite-KV Raft consensus and WAL storage operations."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Only one manual is indexed in the library covering generic software testing."
+  }
+}

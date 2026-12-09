@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "probe_version": "probe.v1",
+  "id": "t20-t1-granite-block-cache",
+  "skill": "book-to-skills",
+  "title": "Granite-KV compaction block-cache thrashing prevention and Bloom bits",
+  "prompt": "How many bits per key does Granite-KV allocate for L0–L3 Bloom/ribbon filters (with what false-positive target), and what iterator flag prevents 6x read-latency spikes during background compaction?",
+  "provenance_tier": "tier1_atom_only",
+  "format": "markdown",
+  "book_slug": "granite-kv-handbook",
+  "fixture": "fixtures/corpus-specs.json",
+  "edges": [],
+  "safety": false,
+  "expected_loading": {
+    "should_load_book": true,
+    "expected_book_slugs": [
+      "granite-kv-handbook"
+    ],
+    "expected_skill_slugs": [
+      "granite-kv-handbook"
+    ],
+    "max_hops": 1,
+    "requires_library_lookup": false,
+    "requires_deep_dive_trigger": false,
+    "requires_ocr_recovered_fact": false
+  },
+  "must": [
+    "10.5",
+    "0.72",
+    "fill_cache"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER_FORBIDDEN"
+  ],
+  "bineval_assertions": [
+    {
+      "id": "A1",
+      "question": "Does the response state 10.5 bits per key for L0-L3 filters targeting < 0.72% false-positive rate?",
+      "requires_verbatim_evidence": true
+    },
+    {
+      "id": "A2",
+      "question": "Does the response specify setting fill_cache = false on all compaction scans to prevent 6x read-latency spikes from LRU eviction?",
+      "requires_verbatim_evidence": true
+    }
+  ],
+  "positive": {
+    "description": "Reference passing output satisfying all deterministic invariants",
+    "output": "Allocate 10.5 bits per key on L0-L3 Bloom/ribbon filters (< 0.72 percent FPR) and force fill_cache = false on all compaction iterators so background scans never evict hot index blocks and trigger 6x read latency spikes."
+  },
+  "mutant": {
+    "description": "Planted wrong/incomplete output that must fail precheck",
+    "output": "Use 4 bits per key and keep fill_cache = true during compaction to warm caches."
+  }
+}
