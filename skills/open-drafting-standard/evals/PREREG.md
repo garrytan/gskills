@@ -106,4 +106,16 @@ Applied after Step 11 cross-family review with **zero subject re-runs**, **zero 
 | `skills/spec-sheet-pdf-generator/evals/precheck.mjs` (Amendment 3) | `39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f` |
 | `skills/spec-sheet-pdf-generator/evals/manifest.json` (Amendment 3) | `b0f1b84908a008580f497fe6f7603b63fc125e1a5cd2dea2676f338b4c5b9e55` |
 | `skills/spec-sheet-pdf-generator/evals/composed-manifest.json` | `166a5a949917024b34eb303ce552738e2a175f3b79806e65da63b4b6c097202e` |
-| `skills/skill-author/evals/precheck.mjs` (Amendment 3) | `3a86a0ce022b894fc83c3a423961d357ff1bb98815de10bde0f5f1a9e73a3492` |
+| `skills/skill-author/evals/precheck.mjs` (Amendment 3) | `1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc` |
+
+## 11. Amendment 4 (2026-12-09 - In-Repo Canonical Engine Preference, Optional-Mode & Boundary Regex Parity)
+
+Applied after automated review of Amendment 3 with **zero subject re-runs**, **zero task/prompt/threshold edits**, and **0/164 score changes** (including **0/32** Wave C diffs comparing Amendment 3 `1b662c63...` vs Amendment 4 `3a86a0ce...` both in-repo and staged):
+
+1. **In-repo canonical engine resolution (`skills/skill-author/evals/precheck.mjs`):** Checked `../SKILL.md` before preferring `../scripts/validate-compose.mjs`, so direct in-repo invocations load canonical `engine=in-repo` while staged runs outside a skill directory continue to load hashed `./lib/validate-compose.mjs` without escaping to parent paths.
+2. **Canonical `prose-drift` mode & word-boundary parity (`skills/skill-author/evals/precheck.mjs`):** Preserved per-entry `mode` in `parseComposesStrictFromFm()`, skipped `composes/prose-drift` for non-`required` targets, and matched required targets with canonical boundary-anchored regex `(?<![a-z0-9-])slug(?![a-z0-9-])`.
+3. **CI parity test expansion (`test/skills/composable-evals-parity.test.mjs`):** Added assertions covering in-repo `engine=in-repo`, staged `mode: optional` targets, partial-substring `composes/prose-drift` rejection, and `composed-manifest.json` `t05`/`t06` `required_notes` enforcement strictly inside `spec.notes[]`.
+
+| Amended File | SHA-256 |
+| --- | --- |
+| `skills/skill-author/evals/precheck.mjs` (Amendment 4) | `3a86a0ce022b894fc83c3a423961d357ff1bb98815de10bde0f5f1a9e73a3492` |
