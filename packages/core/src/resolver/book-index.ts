@@ -15,8 +15,9 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { HostRuntimeData } from '../host.js';
+import { gskillsStateRoot, type HostRuntimeData } from '../host.js';
 import {
   BLOCK_TOKEN_CAP,
   estimateTokens,
@@ -108,6 +109,7 @@ export interface BookSurfacingContext {
   readonly reason: string | null;
   readonly activeStoreId: string | null;
   readonly defaultStoreId: string;
+  readonly booksStateRoots?: readonly string[];
   readonly disabledSkills: readonly string[];
   readonly audience: 'owner' | 'others';
   readonly initiativeLevel: number;
@@ -219,6 +221,22 @@ function readConfigInitiativeLevel(section: Record<string, unknown>): number | n
 /**
  * Evaluate all five surfacing guards for a hook lane turn (zero network, zero LLM, <0.2 ms).
  */
+function resolveBookStateRoots(stateRoot: string, env: NodeJS.ProcessEnv): {
+  primaryBooksStateRoot: string;
+  booksStateRoots: string[];
+} {
+  const gskillsRoot = gskillsStateRoot(env, env.HOME || env.USERPROFILE || homedir());
+  const sameRoot = realPathOrResolve(gskillsRoot) === realPathOrResolve(stateRoot);
+  const hasHookStateJson = existsSync(join(stateRoot, 'state.json'));
+  // On GBrain-linked installs, hook stateRoot is ~/.gbrain (no state.json) while gskills state.json and books live under gskillsRoot (~/.gskills).
+  // Also honor explicit GSKILLS_HOME when distinct from stateRoot.
+  const useGskillsRoot = !sameRoot && (Boolean(env.GSKILLS_HOME?.trim()) || !hasHookStateJson);
+  if (useGskillsRoot) {
+    return { primaryBooksStateRoot: gskillsRoot, booksStateRoots: [gskillsRoot, stateRoot] };
+  }
+  return { primaryBooksStateRoot: stateRoot, booksStateRoots: [stateRoot] };
+}
+
 export function readBookSurfacingGate(
   stateRoot: string,
   configSection: Record<string, unknown>,
@@ -235,8 +253,14 @@ export function readBookSurfacingGate(
 ): BookSurfacingContext {
   const cwd = opts.cwd ?? process.cwd();
   const env = opts.env ?? process.env;
-  const { activeStoreId, defaultStoreId } = resolveActiveBookStoreId(stateRoot, cwd, env);
-  const stateInfo = readGskillsStateSummary(stateRoot);
+  const { primaryBooksStateRoot, booksStateRoots } = resolveBookStateRoots(stateRoot, env);
+  const { activeStoreId, defaultStoreId } = resolveActiveBookStoreId(primaryBooksStateRoot, cwd, env);
+  const primaryStateInfo = readGskillsStateSummary(primaryBooksStateRoot);
+  const hookStateInfo = primaryBooksStateRoot === stateRoot ? null : readGskillsStateSummary(stateRoot);
+  const stateInfo = {
+    level: primaryStateInfo.level ?? hookStateInfo?.level ?? null,
+    disabledSkills: [...new Set([...primaryStateInfo.disabledSkills, ...(hookStateInfo?.disabledSkills ?? [])])],
+  };
   const configLevel = readConfigInitiativeLevel(configSection);
   const initiativeLevel = configLevel ?? stateInfo.level ?? 2;
 
@@ -305,13 +329,16 @@ export function readBookSurfacingGate(
   }
 
   // Fast existence check: avoid touching catalogs if no books state dir exists
-  const hasBooksDir = existsSync(join(stateRoot, 'books', 'state')) || existsSync(join(stateRoot, 'books'));
+  const hasBooksDir = booksStateRoots.some(
+    root => existsSync(join(root, 'books', 'state')) || existsSync(join(root, 'books')),
+  );
   if (!hasBooksDir) {
     return {
       enabled: false,
       reason: 'no_books_dir',
       activeStoreId,
       defaultStoreId,
+      booksStateRoots,
       disabledSkills,
       audience,
       initiativeLevel,
@@ -323,6 +350,7 @@ export function readBookSurfacingGate(
     reason: null,
     activeStoreId,
     defaultStoreId,
+    booksStateRoots,
     disabledSkills,
     audience,
     initiativeLevel,
@@ -388,12 +416,22 @@ function readSingleStoreIndex(idxPath: string, fallbackStoreId: string): { store
  */
 export function readMergedBookIndex(
   stateRoot: string,
-  opts: { activeStoreId?: string | null } = {},
+  opts: { activeStoreId?: string | null; extraStateRoots?: readonly string[] } = {},
 ): MergedBookIndex {
-  const roots: Array<{ dir: string; skipNames?: ReadonlySet<string> }> = [
-    { dir: join(stateRoot, 'books', 'state') },
-    { dir: join(stateRoot, 'books'), skipNames: new Set(['state', 'digests', 'atoms', 'sources']) },
-  ];
+  const stateRoots: string[] = [];
+  const seenStateRoots = new Set<string>();
+  for (const r of [stateRoot, ...(opts.extraStateRoots ?? [])]) {
+    if (!r) continue;
+    const canon = realPathOrResolve(r);
+    if (seenStateRoots.has(canon)) continue;
+    seenStateRoots.add(canon);
+    stateRoots.push(r);
+  }
+  const roots: Array<{ dir: string; skipNames?: ReadonlySet<string> }> = [];
+  for (const sr of stateRoots) {
+    roots.push({ dir: join(sr, 'books', 'state') });
+    roots.push({ dir: join(sr, 'books'), skipNames: new Set(['state', 'digests', 'atoms', 'sources']) });
+  }
   const stores: BookIndexStore[] = [];
   const books: BookIndexEntry[] = [];
   const seenStores = new Set<string>();
@@ -466,6 +504,7 @@ export function matchBookIndex(
     defaultStoreId?: string | null;
     disabledSkills?: readonly string[];
     availableSkills: ReadonlyMap<string, CatalogSkillInfo>;
+    requireStrong?: boolean;
   },
 ): BookSurfacingMatch | null {
   const promptTokens = lexTerms(prompt);
@@ -545,6 +584,7 @@ export function matchBookIndex(
     }
 
     if (score < MATCH_SCORE_THRESHOLD) continue;
+    if (opts.requireStrong && !strongMatch) continue;
 
     // Target skill resolution: matching distilled mine skill first, else book-to-skills
     let targetSkill: CatalogSkillInfo | null = null;
@@ -652,15 +692,12 @@ function openCatalogsAndLookupSkills(
     let reader: IndexReader | null = null;
     try {
       reader = IndexReader.openMeta(idxPath);
-      readers.push(reader);
       const receipt = readReceipt(stateRoot, catalog);
       const viewIndex = receipt ? views.length : -1;
-      if (receipt) {
-        views.push({ name: catalog, receipt, ix: reader });
-      }
       const namesOnly =
         receipt?.catalog.hints === 'names_only' ||
         (catalog !== CLAUDE_PLUGINS_CATALOG && catalog.includes('-project-'));
+      const catalogHits: Array<[string, CatalogSkillInfo]> = [];
       for (const probeId of idsToProbe) {
         if (found.has(probeId)) continue;
         const doc = reader.docOfId(probeId);
@@ -668,7 +705,7 @@ function openCatalogsAndLookupSkills(
         const m = reader.meta(doc);
         if (m.dep) continue;
         if (audience === 'others' && m.aud) continue;
-        found.set(m.id, {
+        catalogHits.push([m.id, {
           id: m.id,
           name: m.name,
           summary: m.summary,
@@ -678,7 +715,14 @@ function openCatalogsAndLookupSkills(
           ...(m.aud ? { aud: m.aud } : {}),
           ...(m.cmp?.length ? { hasComposes: true } : {}),
           ...(viewIndex >= 0 ? { catalogIndex: viewIndex, docIndex: doc } : {}),
-        });
+        }]);
+      }
+      readers.push(reader);
+      if (receipt) {
+        views.push({ name: catalog, receipt, ix: reader });
+      }
+      for (const [id, info] of catalogHits) {
+        if (!found.has(id)) found.set(id, info);
       }
     } catch {
       if (reader) {
@@ -728,12 +772,22 @@ export function applyBookIndexSurfacing(
     exclude?: readonly string[];
     hidden?: readonly string[];
     preloaded?: readonly string[];
+    deadlineMs?: number;
     bookSurfacing: BookSurfacingContext;
   },
 ): { output: TurnOutput; pending: { key: string; delta: TurnDelta } | null } {
   const { bookSurfacing } = params;
   if (!bookSurfacing.enabled || bookSurfacing.audience !== 'owner') return { output: out, pending };
   if (out.error || out.shadow || out.budget_exhausted || out.no_skill_reason === 'ack') return { output: out, pending };
+  const t0 = performance.now();
+  const checkDeadline = params.deadlineMs === undefined
+    ? () => {}
+    : () => {
+        if (performance.now() - t0 > params.deadlineMs!) {
+          throw new Error('book_index_deadline');
+        }
+      };
+  if (params.deadlineMs !== undefined && params.deadlineMs <= 0) return { output: out, pending };
 
   let sessionTokenBudget = params.sessionTokenBudget ?? DEFAULT_SESSION_TOKEN_BUDGET;
   let composeSettings: ComposeSettings = DEFAULT_COMPOSE_SETTINGS;
@@ -754,8 +808,14 @@ export function applyBookIndexSurfacing(
   const effectiveCap = Math.min(BLOCK_TOKEN_CAP, remaining);
   if (sessionTokenBudget === 0 || effectiveCap <= 0) return { output: out, pending };
 
-  const index = readMergedBookIndex(params.stateRoot, { activeStoreId: bookSurfacing.activeStoreId });
+  const primaryBooksRoot = bookSurfacing.booksStateRoots?.[0] ?? params.stateRoot;
+  const extraRoots = bookSurfacing.booksStateRoots ? bookSurfacing.booksStateRoots.slice(1) : [];
+  const index = readMergedBookIndex(primaryBooksRoot, {
+    activeStoreId: bookSurfacing.activeStoreId,
+    extraStateRoots: extraRoots,
+  });
   if (index.books.length === 0) return { output: out, pending };
+  checkDeadline();
 
   const candidateSlugs = new Set<string>(['book-to-skills']);
   for (const b of index.books) {
@@ -771,18 +831,17 @@ export function applyBookIndexSurfacing(
   try {
     if (opened.found.size === 0) return { output: out, pending };
 
+    // Mirror resolveSkills 50% pacing: past half the session budget with no skill
+    // suggestions, only strong full-title / distilled-slug matches remain eligible
+    // (evaluated before winner selection so a non-strong concept book cannot shadow a strong match).
+    const requireStrong = sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0;
     const match = matchBookIndex(params.prompt, index, {
       defaultStoreId: bookSurfacing.defaultStoreId,
       disabledSkills: bookSurfacing.disabledSkills,
       availableSkills: opened.found,
+      requireStrong,
     });
     if (!match) return { output: out, pending };
-
-    // Mirror resolveSkills 50% pacing: suppress non-strong (concept/token-only) matches
-    // past half the session budget while still allowing strong full-title / distilled-slug matches.
-    if (sessionTokenBudget > 0 && spentFrac >= 0.5 && out.suggestions.length === 0 && !match.strongMatch) {
-      return { output: out, pending };
-    }
 
     // Avoid duplicate rows if the resolver already suggested or deduped this skill
     const targetBare = stripSkillPrefix(match.line.id);
@@ -875,7 +934,7 @@ export function applyBookIndexSurfacing(
         preloaded: new Set(params.preloaded ?? []),
         namesOnly: false,
         depLast: sessionState.dep_last,
-        check: () => {},
+        check: checkDeadline,
       });
       if (exp.timedOut || exp.groups.length === 0) {
         return { output: out, pending };

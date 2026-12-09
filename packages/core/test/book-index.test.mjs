@@ -547,6 +547,143 @@ test('book surfacing respects remaining session token budget across standalone a
     exit: () => {},
   });
   assert.ok(decodeLaneOutput('codex', p3).includes('- id: "book-to-skills"'), 'strong book title match should bypass 50% pacing when remaining budget fits');
+
+  // Strong title match STILL wins past 50% spent even when a non-strong concept book outscores it (12 vs 8)
+  const paceSess2 = 'sess-pace-outscored';
+  let q1 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess2, prompt: 'Compute junction temperature and heatsink impedance for a MOSFET.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { q1 = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', q1).includes('- id: "thermal-book-skill"'));
+  let q1b = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess2, prompt: 'Check pcb routing rules for board fabrication.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { q1b = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', q1b).includes('- id: "pcb-layout-helper"'));
+  let q2 = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { sessionId: paceSess2, prompt: 'Check the Cryogenic Valve Spec for junction temperature and heatsink impedance limits.' },
+    env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot },
+    write: async (line) => { q2 = line; },
+    exit: () => {},
+  });
+  const q2Block = decodeLaneOutput('codex', q2);
+  assert.ok(q2Block.includes('Cryogenic Valve Spec') && q2Block.includes('- id: "book-to-skills"'), 'strong title match must not be shadowed by non-strong concept book past 50% pacing, got: ' + q2Block);
+});
+
+test('GBrain-linked split state roots (~/.gbrain hook vs ~/.gskills books/state.json) surface books and honor opt-out', async (t) => {
+  const root = mkTmp(t, 'gbrain-split');
+  const gbrainStateRoot = join(root, 'gbrain-home');
+  const gskillsHome = join(root, 'gskills-home');
+  const skillsDir = join(root, 'skills');
+  const defaultBooksRoot = join(gskillsHome, 'books');
+  mkdirSync(gbrainStateRoot, { recursive: true });
+  mkdirSync(gskillsHome, { recursive: true });
+  mkdirSync(skillsDir, { recursive: true });
+  mkdirSync(defaultBooksRoot, { recursive: true });
+
+  writeSkill(skillsDir, 'book-to-skills', {
+    description: 'Turn books into verified atoms and personal skills.',
+    triggers: ['turn this book into skills'],
+  });
+
+  // Hook runtime points at gbrainStateRoot (NO state.json there), while gskills state.json and books live in gskillsHome
+  const host = testRuntime(gbrainStateRoot);
+  writeFileSync(host.paths.configFile, JSON.stringify({
+    skills: { resolver: { enabled: true, harnesses: ['codex'] } },
+  }));
+  writeFileSync(join(gskillsHome, 'state.json'), JSON.stringify({ level: 2, install_profile: 'gbrain', resolver_state_root: gbrainStateRoot }));
+  await buildSkillIndex({ catalog: userCatalogName('codex'), harness: 'codex', kind: 'dir', dirs: [skillsDir] }, { runtime: host });
+
+  writeBookIndex(gskillsHome, defaultBooksRoot, [
+    {
+      shelf_slug: 'inbox/control-theory',
+      title: 'Feedback Control Systems Reference',
+      visibility: 'public',
+      atoms_verified: 8,
+      outcome: 'partial_verified',
+      skill_slug: null,
+      concepts: ['nyquist-stability-criterion', 'bode-phase-margin'],
+    },
+  ]);
+
+  let outSplit = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { prompt: 'Check the nyquist stability criterion and bode phase margin.' },
+    env: { ...process.env, GSKILLS_HOME: gskillsHome },
+    write: async (line) => { outSplit = line; },
+    exit: () => {},
+  });
+  assert.ok(decodeLaneOutput('codex', outSplit).includes('- id: "book-to-skills"'), 'GBrain-linked hook should read book-index from gskillsHome');
+
+  // Opt-out written to gskillsHome/state.json disables surfacing even when hook stateRoot is gbrainStateRoot
+  writeFileSync(join(gskillsHome, 'state.json'), JSON.stringify({ level: 2, disabled_skills: ['book-to-skills'] }));
+  let outOptOut = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: host,
+    event: { prompt: 'Check the nyquist stability criterion and bode phase margin.' },
+    env: { ...process.env, GSKILLS_HOME: gskillsHome },
+    write: async (line) => { outOptOut = line; },
+    exit: () => {},
+  });
+  assert.equal(decodeLaneOutput('codex', outOptOut), '', 'gskillsHome/state.json opt-out must disable GBrain-linked surfacing');
+});
+
+test('corrupt secondary catalog beside valid catalog still surfaces book without throwing or double-closing', async (t) => {
+  const { home, host, booksRoot } = await setupHarnessEnv(t, 'codex', { withDistilledSkill: false });
+  writeBookIndex(home, booksRoot, [
+    {
+      shelf_slug: 'inbox/acoustics',
+      title: 'Acoustic Resonance Manual',
+      visibility: 'public',
+      atoms_verified: 6,
+      concepts: ['helmholtz-resonator'],
+    },
+  ]);
+  const corruptDir = join(home, 'skill-index', 'catalogs', 'codex-project-corrupt');
+  mkdirSync(corruptDir, { recursive: true });
+  writeFileSync(join(corruptDir, 'index.bin'), 'NOT_A_VALID_INDEX_HEADER');
+
+  const { applyBookIndexSurfacing, readBookSurfacingGate } = await import('@gskills/core/hook-lane');
+  const gate = readBookSurfacingGate(home, {}, 'codex', {}, null, { env: { ...process.env, GSKILLS_BOOKS_DIR: booksRoot } });
+  const baseOut = {
+    schema_version: 1,
+    gbrain_version: '0.0.0',
+    catalog: userCatalogName('codex'),
+    catalog_hash: null,
+    index_hash: null,
+    ranker: { id: 'bm25f', version: 1, variant: null, k: 5 },
+    no_skill: true,
+    no_skill_reason: 'no_match',
+    budget_exhausted: false,
+    block_reason: 'no_match',
+    suggestions: [],
+    block: '',
+    block_tokens: 0,
+    tokenizer: 'gbrain-estimate-tokens-v1',
+    deduped: [],
+    shadow: false,
+    meta: { timing_ms: 0, index_age_s: null, index_stale: false },
+  };
+  const res = applyBookIndexSurfacing(baseOut, null, {
+    stateRoot: home,
+    runtime: host,
+    prompt: 'Calculate helmholtz resonator cavity frequency.',
+    harness: 'codex',
+    catalogs: ['codex-project-corrupt', userCatalogName('codex')],
+    bookSurfacing: gate,
+  });
+  assert.ok(res.output.block.includes('- id: "book-to-skills"'));
 });
 
 test('book-only matches enforce cross-turn session deduplication and single 10-turn resuggestion', async (t) => {

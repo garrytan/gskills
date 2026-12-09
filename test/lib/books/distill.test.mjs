@@ -316,17 +316,28 @@ describe('lib/books/distill qualification, artifact builder, and distill-check g
     expect(symRes.ok).toBe(false);
     expect(symRes.errors.some((e) => e.includes('symlink-refused'))).toBe(true);
 
-    // Note #6b: bundled standalone mine-lint catches folder-name mismatch and junk files when lib/install/mine-lint.mjs is bypassed
+    // Note #6b: bundled standalone mine-lint runs at the real boundary when ../install/mine-lint.mjs is absent
     const wrongFolderDir = path.join(root, 'different-folder-name');
     writeDistilledSkillDir(wrongFolderDir, cleanArt);
     fs.writeFileSync(path.join(wrongFolderDir, '.DS_Store'), 'junk');
-    const standaloneRes = await checkDistilledSkill({
+    const isolatedLib = path.join(root, 'isolated-lib');
+    fs.mkdirSync(path.join(isolatedLib, 'books'), { recursive: true });
+    const repoLib = path.resolve(import.meta.dir, '../../../lib');
+    for (const rel of ['load-check.mjs', 'privacy-check.mjs', 'skill-cli.mjs', 'skill-threat-rules.mjs', 'core']) {
+      fs.symlinkSync(path.join(repoLib, rel), path.join(isolatedLib, rel));
+    }
+    for (const f of fs.readdirSync(path.join(repoLib, 'books'))) {
+      fs.copyFileSync(path.join(repoLib, 'books', f), path.join(isolatedLib, 'books', f));
+    }
+    const { checkDistilledSkill: isolatedCheck } = await import(
+      new URL('file://' + path.join(isolatedLib, 'books', 'distill-check.mjs')).href
+    );
+    const standaloneRes = await isolatedCheck({
       skillDir: wrongFolderDir,
       sourceChunks: [cleanText],
       expectedOriginalSourceSha256: origSha,
       expectedNormalizedSha256: cleanNormSha,
       normalizedText: cleanText,
-      forceStandaloneMineLint: true,
     });
     expect(standaloneRes.ok).toBe(false);
     expect(standaloneRes.mine_lint_engine).toBe('standalone');
