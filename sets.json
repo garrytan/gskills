@@ -183,10 +183,11 @@
       ]
     },
     "self-host": {
-      "description": "For people who run their own agent and GBrain: find past sessions, prove a deploy is live, merge skill updates into skills you edited, size Supabase connections, connect Codex to a remote brain, and archive and restore folders in your own storage.",
+      "description": "For people who run their own agent and GBrain: sync and schedule gskills updates, find past sessions, prove a deploy is live, merge skill updates into skills you edited, size Supabase connections, connect Codex to a remote brain, and archive and restore folders in your own storage.",
       "skills": [
         "archive-data",
         "codex-gbrain-access",
+        "gskills-sync",
         "recall",
         "restore-data",
         "supabase-hybrid-connections",
