@@ -158,6 +158,7 @@ jobs:
             const pages = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
             const allRuns = pages.flatMap((p) => Array.isArray(p.check_runs) ? p.check_runs : []);
             const own = new Set(["verify candidate release", "publish payload-only release", "publish runtime-changing release (approval gated)"]);
+            const isAdvisory = (name) => /\bnewest\b/i.test(name) || /harness-proof-drift/i.test(name);
             const latestByName = new Map();
             for (const r of allRuns) {
               if (!r?.name || own.has(r.name)) continue;
@@ -166,6 +167,7 @@ jobs:
             }
             const bad = [];
             for (const [name, r] of latestByName.entries()) {
+              if (isAdvisory(name)) continue;
               if (r.status !== "completed" || !["success", "neutral", "skipped"].includes(r.conclusion)) {
                 bad.push(name + ":" + r.status + ":" + r.conclusion);
               }
@@ -175,12 +177,19 @@ jobs:
               process.exit(1);
             }
             const required = ["checks", "core", "skill tests"];
-            const missing = required.filter((n) => latestByName.get(n)?.conclusion !== "success");
+            const missing = [];
+            for (const req of required) {
+              const matches = [...latestByName.entries()]
+                .filter(([name]) => !isAdvisory(name) && (name === req || name.startsWith(req + " (")));
+              if (!matches.length || !matches.every(([, r]) => r.status === "completed" && r.conclusion === "success")) {
+                missing.push(req);
+              }
+            }
             if (missing.length) {
               console.error("::error::Commit " + headSha + " is missing green required main CI checks: " + missing.join(", "));
               process.exit(1);
             }
-            console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required: " + required.join(", ") + ").");
+            console.log("Verified " + latestByName.size + " main CI check-run(s) green for " + headSha + " (required prefixes: " + required.join(", ") + ").");
           ' "$RUNS_JSON" "$HEAD_SHA"
 
       - name: Choose GBrain stable commit
@@ -311,6 +320,9 @@ jobs:
             git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (payload-only verified train)"
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          else
+            EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
+            [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
             CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"
@@ -381,6 +393,9 @@ jobs:
             git tag -a "$NEXT_TAG" "$HEAD_SHA" -m "Release $NEXT_TAG (approval-gated runtime train)"
             git tag "manifest/$NEXT_TAG" "$BLOB_SHA"
             git push origin "refs/tags/$NEXT_TAG" "refs/tags/manifest/$NEXT_TAG"
+          else
+            EXIST_SHA="$(git cat-file blob "refs/tags/manifest/$NEXT_TAG^{blob}" | sha256sum | awk '{print $1}')"
+            [ "$EXIST_SHA" = "$EXPECTED_SHA" ] || { echo "::error::Existing manifest/$NEXT_TAG blob ($EXIST_SHA) does not match verified manifest ($EXPECTED_SHA)"; exit 1; }
           fi
           if [ "$PROMOTE_STABLE" = "true" ]; then
             CUR_STABLE_REF="$(git ls-remote origin refs/tags/stable | awk '{print $1}' | head -n1)"

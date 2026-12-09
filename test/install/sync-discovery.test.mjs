@@ -296,6 +296,10 @@ describe('OpenClaw gskills mine add --local-only unlock, zero symlinks, and disc
     expect(badAs.status).not.toBe(0);
     expect(badAs.body?.error?.code ?? badAs.out).toContain('GSKILLS_MINE_ADMISSION');
 
+    // Symlink pointing to a regular .md file must not crash discovery with ENOTDIR!
+    const strayFile = path.join(root, 'stray-note.md');
+    fs.writeFileSync(strayFile, '# stray note\n');
+    fs.symlinkSync(strayFile, path.join(ocWorkspace, 'skills', 'stray-symlink.md'));
     // Oversized (>256 KiB) SKILL.md inside symlinked dir must be skipped by discovery without reading!
     const bigTarget = path.join(root, 'outside-big-skill');
     fs.mkdirSync(bigTarget, { recursive: true });

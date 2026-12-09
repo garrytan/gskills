@@ -416,6 +416,8 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     });
     expect(bw.sandboxed).toBe(true);
     const bwJoined = bw.cmdArgs.join(' ');
+    expect(bw.cmdArgs).toContain('--unshare-pid');
+    expect(bw.cmdArgs.indexOf('--unshare-pid')).toBeLessThan(bw.cmdArgs.indexOf('--proc'));
     expect(bwJoined).not.toContain('--ro-bind / /');
     expect(bwJoined).not.toContain('--ro-bind-try /run /run');
     expect(bwJoined).toContain('--ro-bind-try /run/systemd/resolve /run/systemd/resolve');
@@ -424,15 +426,18 @@ describe('Stage-2 --dispatch: confined proposal-only staging, auto-apply, tamper
     expect(bwJoined).toContain('--ro-bind-try ' + symlinkBinDir);
     expect(bwJoined).toContain('--ro-bind-try ' + realBinDir);
     expect(bw.cmdArgs.indexOf('--tmpfs')).toBeLessThan(bw.cmdArgs.indexOf(attSample));
+    const homeAttempt = path.join(paths.gskills, 'sync', 'attempts', 'att-sample');
     const sb = wrapBuiltinWithSandbox(linkedClaude, ['-p'], {
-      attemptDir: attSample,
+      attemptDir: homeAttempt,
       env: { ...env, PATH: fakeBwrapBin + ':' + env.PATH },
       platform: 'darwin',
       adapterId: 'claude-code',
     });
     expect(sb.sandboxed).toBe(true);
     expect(sb.cmdArgs[1]).toContain('(deny file-read* (subpath "' + paths.home + '"))');
+    expect(sb.cmdArgs[1]).toContain('(literal "' + paths.gskills + '")');
     expect(sb.cmdArgs[1]).toContain('(allow file-read* ');
+    expect(sb.cmdArgs[1]).not.toContain('(subpath "/tmp")');
     expect(sb.cmdArgs[1]).not.toContain('(allow file-write* (subpath "' + fakeClaudeDir + '")');
     const claudeAdapter = resolveDispatchAdapter({
       requested: 'claude',
