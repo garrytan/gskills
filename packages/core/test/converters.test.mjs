@@ -708,3 +708,30 @@ test('ZIP64 LFH 0xFFFFFFFF sentinel resolves via LFH extra field and rejects mis
     rmSync(tmpPdf, { recursive: true, force: true });
   }
 });
+
+test('ocrmypdf live scratch directory quota kills runaway OCR subprocess immediately (PR-1 deferred note #7)', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'gskills-pdf-quota-'));
+  try {
+    const fakeBin = join(tmpDir, 'bin');
+    mkdirSync(fakeBin, { recursive: true });
+    writeShim(fakeBin, 'pdfinfo', 'if [ "$1" = "-v" ]; then echo "pdfinfo version 24.02.0" >&2; exit 0; fi\necho "Title: Scan"\necho "Pages: 1"\necho "Encrypted: no"');
+    writeShim(fakeBin, 'pdftotext', 'if [ "$1" = "-v" ]; then echo "pdftotext version 24.02.0" >&2; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nif [ "$out" = "-" ]; then printf "   \f"; else printf "   \f" > "$out"; fi');
+    // Mock ocrmypdf: writes 64 KiB into $TMPDIR (proving TMPDIR is bound to monitored scratchDir) then sleeps 15s
+    writeShim(fakeBin, 'ocrmypdf', 'if [ "$1" = "--version" ]; then echo "16.0.0"; exit 0; fi\ndd if=/dev/zero of="$TMPDIR/runaway.tmp" bs=1024 count=64 2>/dev/null\nsleep 15\nexit 0');
+    writeShim(fakeBin, 'tesseract', 'if [ "$1" = "--version" ]; then echo "tesseract 5.3.0"; exit 0; fi\nif [ "$1" = "--list-langs" ]; then printf "List of available languages\neng\n"; exit 0; fi\nexit 0');
+
+    const fakePdfBytes = Buffer.from('%PDF-1.4\n%EOF\n', 'utf8');
+    const env = { ...process.env, PATH: fakeBin + ':' + (process.env.PATH || '') };
+    clearCapabilityProbeCache();
+    const t0 = Date.now();
+    await assert.rejects(
+      () => extractPdfWithOcr(fakePdfBytes, { env, maxScratchBytes: 16 * 1024, perPageTimeoutMs: 10_000 }),
+      (err) => err instanceof DocumentConversionError && err.code === 'document_limit_exceeded' && err.reason === 'ocr_disk_limit',
+    );
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 5000, 'Expected live quota kill well before 10s timeout, took ' + elapsedMs + 'ms');
+  } finally {
+    clearCapabilityProbeCache();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

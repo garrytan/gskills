@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "name": "book-shelf-nightly-atoms",
+  "description": "Opt-in nightly workflow that watches local book shelves, claims at most one pending book per cycle, extracts and verifies quoted atoms through Stages 0-3, and stops at draft-first unless Stage 4 skill distillation is explicitly opted in.",
+  "triggers": [
+    "run nightly book shelf atom extraction",
+    "schedule book-to-skills shelf watcher"
+  ],
+  "workflow_kind": "digest_or_alert",
+  "risk_tier": "full",
+  "data_sensitivity": "private_owner",
+  "apps": [
+    "local-book-shelf",
+    "gskills-book-queue"
+  ],
+  "goal": {
+    "outcome": "Process at most one pending book per cycle into verified standalone digest and atom artifacts with zero unapproved LLM spend or auto-installed skills.",
+    "success_metric": "Every completed cycle persists a verified digest, quoted atoms with matching source SHA-256, and an updated library index while keeping Stage 4 gated behind explicit user opt-in.",
+    "process_reviewed_against_goal": true
+  },
+  "process": {
+    "steps": [
+      {
+        "id": "read-book-chunks",
+        "description": "Extract normalized chunks and candidate technical atoms in an isolated read-only worker with zero side-effect tools (max 24 chunks, concurrency 2).",
+        "kind": "isolated_reader",
+        "side_effect": "none",
+        "isolated_reader": true,
+        "zero_side_effect_tools": true,
+        "allowed_side_effect_tools": []
+      },
+      {
+        "id": "verify-and-file",
+        "description": "Run deterministic verbatim quote verification (book-verify.mjs) and persist digest, atoms, and library index via fenced lease (book-queue.mjs --mark-done).",
+        "kind": "deterministic_script",
+        "side_effect": "local_write",
+        "destination": "local-book-shelf"
+      },
+      {
+        "id": "owner-stage4-gate",
+        "description": "Stop at draft-first after Stage 3 and require explicit owner approval before any Stage-4 skill distillation or spend-bearing unattended approval.",
+        "kind": "human_gate",
+        "side_effect": "none"
+      }
+    ]
+  },
+  "tacit_knowledge": {
+    "decision_rules": [
+      "Process at most 1 pending book per cycle (concurrency 1) and enforce max_chunks <= 24 and cost_or_turn_cap <= 40.",
+      "Require explicit run-bound approval (run_id, original_source_sha256, stage, max_chunks) via --resume-approval before unattended LLM spend.",
+      "Never auto-distill or auto-install Stage-4 skills without explicit user opt-in.",
+      "On standalone OpenClaw without GBrain and unset --openclaw-workspace, stop cleanly at draft-first and report the exact flag fix."
+    ],
+    "source_of_truth": "Immutable source book bytes and verified Stage-1 manifest SHA-256 override cached summaries or prior runs.",
+    "done_criteria": {
+      "destination": "local-book-shelf",
+      "read_method": "Read persisted book-processing-done.json, digest markdown, filed atom JSONs, and run --trace against a filed atom.",
+      "expected": "Done entry has matching original_source_sha256, digest_path and atom_paths exist on disk, and trace_verified is true."
+    },
+    "escalation_boundaries": [
+      "Source file changed mid-lease (GSKILLS_BOOKS_SOURCE_DRIFT) or non-generated library.md conflict.",
+      "Observation error in scripts/book-precheck.mjs (exits non-zero under AW_WATCHER_FAIL_OPEN=0)."
+    ]
+  },
+  "idempotency": {
+    "strategy": "claim_before_act",
+    "atomic_lock": "wx",
+    "key_template": "book-shelf-nightly-atoms:{store_id}:{shelf_slug}",
+    "state_store": "~/.gskills/books/state",
+    "pending_states": [
+      "pending",
+      "leased",
+      "awaiting_approval",
+      "verified_done"
+    ],
+    "reconcile_unknown_outcome": true
+  },
+  "trigger": {
+    "kind": "condition_watcher",
+    "harness": "claude-code",
+    "payload_trust": "untrusted",
+    "concurrency": "single_flight",
+    "precheck_script": "scripts/book-precheck.mjs",
+    "on_observation_error": "alert"
+  },
+  "data_and_feedback": {
+    "entity_id": "shelf_slug",
+    "run_log": "~/.local/state/gskills/run-logs/book-shelf-nightly-atoms/runs.jsonl",
+    "feedback_channel": "run-log + owner approval binding",
+    "auto_apply_rule_changes": false
+  },
+  "graduation": {
+    "current_stage": 2
+  },
+  "examples": [
+    {
+      "name": "single-pending-handbook",
+      "kind": "normal",
+      "input": "One unindexed handbook present in sources/inbox/.",
+      "expected_outcome": "Precheck exits 0 with fire: true, Stages 0-3 persist digest and verified atoms, Stage 4 stays gated at draft-first."
+    },
+    {
+      "name": "source-drift-failure",
+      "kind": "failure_or_edge",
+      "input": "Source file replaced mid-lease before --mark-done.",
+      "expected_outcome": "markDone throws GSKILLS_BOOKS_SOURCE_DRIFT without mutating book-processing-done.json or library.md."
+    }
+  ]
+}

@@ -186,3 +186,13 @@ generator, and parent workflow queries expand the required leaf automatically.
   If invoked outside a `gskills` install, it runs a bounded portable subset
   and reports `canonical_engine: "unavailable"` explicitly rather than
   claiming canonical parity.
+
+## Deep-Dive Provenance Trigger
+
+When authoring or factoring a normative leaf skill distilled from verified source atoms or technical handbooks (such as personal skills emitted by `book-to-skills`), keep routine rules compact (`40–100` lines) and include a `## Deep-Dive Provenance Trigger` section that defines exact three-tier escalation:
+
+1. **Tier 1 (Shallow rule — 0 extra hops):** Answer routine in-envelope checks directly from the numbered `§1..§N` rules and stated operating conditions in `SKILL.md`.
+2. **Tier 2 (Digest escalation):** Escalate to the recorded `digest_slug` (e.g. `media/books/<shelf>/<slug>` or standalone `digests/`) when the task crosses multiple chapters, weighs competing trade-offs, or approaches the rule's stated envelope boundary.
+3. **Tier 3 (Verbatim source trace):** Escalate via `book-queue --trace <atom-json>` (or the linked knowledge store's page reader + `original_source_ref` / `source_offset`) whenever the user asks *"why?"*, surfaces a contradiction between rules, or needs the exact derivation or source wording.
+
+Store atom-to-rule provenance links inside a co-located inert `provenance.json` manifest under the distilled skill's references folder (carrying `original_source_sha256`, `normalized_sha256`, `atoms_verified`, and `source_atoms`) rather than inventing unadmitted YAML frontmatter keys in `SKILL.md`.

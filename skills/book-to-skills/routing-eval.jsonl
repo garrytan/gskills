@@ -1,0 +1,18 @@
+// Routing eval fixtures for skills/book-to-skills. Positive intents, strong book-mirror / neighbor disambiguation, and null decoys.
+{"intent":"turn this engineering handbook EPUB into verified knowledge atoms and an opt-in personal skill","expected_skill":"book-to-skills"}
+{"intent":"ingest my local book shelf of technical PDFs with OCR recovery and update library.md","expected_skill":"book-to-skills"}
+{"intent":"extract book atoms from ~/Books/systems-manual.pdf with exact quote offset verification","expected_skill":"book-to-skills"}
+{"intent":"build a composable personal skill from this technical book using gskills mine add --local-only","expected_skill":"book-to-skills"}
+{"intent":"query my book library for thermal derating atoms and trace the winning atom back to the book source","expected_skill":"book-to-skills"}
+{"intent":"run the zero-cost book-to-skills demo walkthrough on the bundled sample handbook","expected_skill":"book-to-skills"}
+{"intent":"export a clean-room CANDIDATE.md brief and HYGIENE.json prefilter from my distilled book atoms","expected_skill":"book-to-skills"}
+{"intent":"claim the next book from my shelf queue with a fenced lease and verify the extracted atoms","expected_skill":"book-to-skills"}
+{"intent":"mirror this book against my life and notes with a two-column chapter-by-chapter personalized analysis","expected_skill":"book-mirror"}
+{"intent":"create a personalized version of this book showing how each chapter applies to my own life","expected_skill":"book-mirror"}
+{"intent":"synthesize my completed book mirror into a ten-section reflection page","expected_skill":"book-mirror-synthesis"}
+{"intent":"atomize this blog article and give me a tweet, thread opener, essay hook, and video cold open","expected_skill":"content-atom-extractor"}
+{"intent":"audit my existing content atoms, score them on the six axes, merge duplicates, and list weak ones to delete","expected_skill":"atom-keep-delete"}
+{"intent":"read ~/Downloads/quarterly-report.pdf into plain markdown notes with its embedded images","expected_skill":"pdf-ingest"}
+{"intent":"factor this bloated skill into a reusable domain-law leaf skill and a parent workflow skill with composes frontmatter","expected_skill":"skill-author"}
+{"intent":"what is the boiling point of ethanol at standard atmospheric pressure","expected_skill":null}
+{"intent":"fix the null pointer dereference in src/router.ts line 88","expected_skill":null}

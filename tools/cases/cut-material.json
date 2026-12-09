@@ -26,7 +26,7 @@
       ]
     },
     "atom-keep-delete": {
-      "skill_md_sha256": "eeb471b23e06deb45bc98ee29d24e2c15d29e4b640f10b5a21404b07bc4a468c",
+      "skill_md_sha256": "923210f3b2976f1c492d94b4f0dc32eebb7686b277e3e530eca2237039732b3b",
       "material": [
         {
           "lines": "95",
@@ -141,7 +141,7 @@
       ]
     },
     "content-atom-extractor": {
-      "skill_md_sha256": "69500dfa3e4ea88b1c2badb7ef0f50e23ae737f11b77f636936e3c86002162d4",
+      "skill_md_sha256": "58bae9379d161fbecc73d72eda44729b979eed3b46c9e3357898633fd1388762",
       "material": [
         {
           "lines": "100",

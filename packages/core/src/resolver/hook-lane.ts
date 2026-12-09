@@ -23,8 +23,23 @@ import { releaseLease } from './lock.js';
 import { isValidReceiptShape, RECEIPT_CAP_BYTES } from './catalog-files.js';
 import { RANKER_ID, RANKER_VERSION } from './index-format.js';
 import { TOKENIZER_ID } from './tokenize.js';
+import { readBookSurfacingGate } from './book-index.js';
 
 export { startLaneWorker } from './lane-worker.js';
+export {
+  applyBookIndexSurfacing,
+  computeBookStoreId,
+  matchBookIndex,
+  readBookSurfacingGate,
+  readMergedBookIndex,
+  resolveActiveBookStoreId,
+  type BookIndexEntry,
+  type BookIndexStore,
+  type BookSurfacingContext,
+  type BookSurfacingMatch,
+  type CatalogSkillInfo,
+  type MergedBookIndex,
+} from './book-index.js';
 export { shouldDeliverHermesPins, HERMES_PIN_EPOCH_MAX, type HermesPinEpochDecision } from './session.js';
 export { HOOK_FIELD_CAP, readHookFields } from './hook-input.js';
 
@@ -175,6 +190,8 @@ export interface LaneIo {
   runtime: HostRuntimeData;
   adapters?: HostAdapters;
   workerEntryUrl?: URL | string;
+  /** Optional explicit audience override ('owner' | 'others'); Hermes defaults fail-closed unless owner_sender_ids authenticates the sender. */
+  audience?: 'owner' | 'others';
 }
 
 const writeStdout = (s: string) => new Promise<void>((resolve, reject) => { process.stdout.write(s, (e) => (e ? reject(e) : resolve())); });
@@ -310,9 +327,22 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   if (router) ctl.extend(routerTimeoutMs(harness, routerSettings(settings.section)) + LANE_ROUTER_MARGIN_MS);
   else if ((harness === 'claude-code' || harness === 'codex') && (await Promise.all(catalogs.map(c => stat(catalogFile(home, c, 'vectors.bin')).then(() => true, () => false)))).some(Boolean)) ctl.extend(VECTOR_WAIT_MS + LANE_ROUTER_MARGIN_MS);
 
+  let bookSurfacing: ReturnType<typeof readBookSurfacingGate> | null = null;
+  try {
+    bookSurfacing = readBookSurfacingGate(home, settings.section, harness, hookEvent, owners, {
+      audience: io.audience,
+      hiddenSkills: io.runtime.hiddenSkills,
+      exclude: turnSettings.exclude,
+      cwd,
+      env,
+    });
+  } catch {
+    bookSurfacing = null;
+  }
+
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}) });
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});

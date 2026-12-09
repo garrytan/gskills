@@ -412,5 +412,149 @@ describe('lib/books/verify deterministic quote, schema, injection, dedupe, and G
     });
     expect(pinnedRes.atoms[0].normalized_sha256).toBe(pinnedManifest.normalized_sha256);
     expect(renderAtomMarkdown(pinnedRes.atoms[0])).toContain('normalized_sha256: ' + JSON.stringify(pinnedManifest.normalized_sha256));
+
+    // LLM-emitted spaces/uppercase in concepts canonicalize cleanly while unsafe paths still fail closed
+    const canonRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      candidates: [
+        {
+          title: 'Canonical Concepts Test',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Safe spaces and case canonicalize cleanly.',
+          lesson: 'Normalize benign LLM concept casing to kebab-case.',
+          concepts: ['Feedline Pressure', 'delta_P'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Unsafe Concept Path Test',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Path separators remain rejected.',
+          lesson: 'Reject unsafe punctuation in concepts.',
+          concepts: ['../etc/passwd'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+      ],
+    });
+    expect(canonRes.atoms).toHaveLength(1);
+    expect(canonRes.atoms[0].concepts).toEqual(['feedline-pressure', 'delta-p']);
+    expect(canonRes.rejected).toHaveLength(1);
+    expect(canonRes.rejected[0].reasons.join(' ')).toContain('Invalid kebab-case concept');
+
+    // Privacy invariant: private atoms inside a public book never leak concepts into public receipt.concepts
+    const mixedRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      sensitivity: 'public',
+      candidates: [
+        {
+          title: 'Public Principle',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Public batch invariant.',
+          lesson: 'Public batch invariant.',
+          concepts: ['public-batch-rule'],
+          visibility: 'public',
+          sensitivity: 'public',
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Private Note',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Private checksum annotation.',
+          lesson: 'Keep private.',
+          concepts: ['secret-internal-concept'],
+          visibility: 'private',
+          sensitivity: 'private',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(mixedRes.atoms).toHaveLength(2);
+    expect(mixedRes.concepts).toEqual(['public-batch-rule']);
+    expect(mixedRes.concepts).not.toContain('secret-internal-concept');
+    expect(mixedRes.sensitivity).toBe('public');
+
+    // Capy finding: needs-review and unrecognized candidate sensitivity never clamp down to public
+    const reviewRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      candidates: [
+        {
+          title: 'Needs Review Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Pending legal review.',
+          lesson: 'Do not publish before review.',
+          concepts: ['pending-review-rule'],
+          visibility: 'public',
+          sensitivity: 'needs-review',
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Unknown Sensitivity Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Custom label.',
+          lesson: 'Fail closed to private.',
+          concepts: ['custom-secret-rule'],
+          visibility: 'public',
+          sensitivity: 'confidential-custom',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(reviewRes.atoms[0].sensitivity).toBe('needs-review');
+    expect(reviewRes.atoms[1].sensitivity).toBe('private');
+    expect(reviewRes.public_atoms_verified).toBe(0);
+    expect(reviewRes.concepts).toEqual([]);
+
+    // Missing or blank candidate sensitivity/visibility fails closed to private even under visibility=public
+    const omittedRes = verifyBookAtoms({
+      manifest: pinnedManifest,
+      chunksById: { c1: chunkText },
+      visibility: 'public',
+      sensitivity: 'public',
+      candidates: [
+        {
+          title: 'Omitted Privacy Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'No privacy labels supplied.',
+          lesson: 'Fail closed when labels are missing.',
+          concepts: ['omitted-privacy-rule'],
+          chunk_id: 'c1',
+          book_quote: 'First distinct engineering invariant prevents silent drops in batch writes.',
+        },
+        {
+          title: 'Blank Sensitivity Atom',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Blank sensitivity supplied.',
+          lesson: 'Fail closed on blank sensitivity.',
+          concepts: ['blank-sensitivity-rule'],
+          visibility: 'public',
+          sensitivity: '   ',
+          chunk_id: 'c1',
+          book_quote: 'Second unrelated operational rule checks checksum drift before replay.',
+        },
+      ],
+    });
+    expect(omittedRes.atoms[0].visibility).toBe('private');
+    expect(omittedRes.atoms[0].sensitivity).toBe('private');
+    expect(omittedRes.atoms[1].sensitivity).toBe('private');
+    expect(omittedRes.public_atoms_verified).toBe(0);
+    expect(omittedRes.concepts).toEqual([]);
   });
 });

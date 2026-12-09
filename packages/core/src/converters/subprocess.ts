@@ -9,6 +9,10 @@ export interface BoundedSubprocessOptions {
   readonly killGraceMs?: number;
   readonly maxOutputBytes?: number;
   readonly input?: string | Buffer;
+  /** Optional periodic predicate polled while child runs; returning true immediately kills the process group with quotaExceeded=true. */
+  readonly quotaCheck?: () => boolean;
+  /** Poll interval in milliseconds for quotaCheck (default 100ms, min 20ms). */
+  readonly quotaPollMs?: number;
 }
 
 export interface BoundedSubprocessResult {
@@ -18,6 +22,7 @@ export interface BoundedSubprocessResult {
   readonly stderr: string;
   readonly timedOut: boolean;
   readonly overflow: boolean;
+  readonly quotaExceeded: boolean;
   readonly spawnError?: string;
 }
 
@@ -37,18 +42,21 @@ export function runBoundedSubprocess(
     let settled = false;
     let timedOut = false;
     let overflow = false;
+    let quotaExceeded = false;
     let outBytes = 0;
     let errBytes = 0;
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let killTimer: ReturnType<typeof setTimeout> | null = null;
     let sigkillTimer: ReturnType<typeof setTimeout> | null = null;
+    let quotaTimer: ReturnType<typeof setInterval> | null = null;
 
     const finish = (result: BoundedSubprocessResult) => {
       if (settled) return;
       settled = true;
       if (killTimer) clearTimeout(killTimer);
       if (sigkillTimer) clearTimeout(sigkillTimer);
+      if (quotaTimer) clearInterval(quotaTimer);
       resolve(result);
     };
 
@@ -70,6 +78,7 @@ export function runBoundedSubprocess(
         stderr: '',
         timedOut: false,
         overflow: false,
+        quotaExceeded: false,
         spawnError: err instanceof Error ? err.message : String(err),
       });
       return;
@@ -104,6 +113,7 @@ export function runBoundedSubprocess(
             stderr: Buffer.concat(stderrChunks).toString('utf8'),
             timedOut,
             overflow,
+            quotaExceeded,
           });
         }
       }, killGraceMs);
@@ -116,6 +126,23 @@ export function runBoundedSubprocess(
         terminate();
       }, timeoutMs);
       killTimer.unref?.();
+    }
+
+    if (typeof opts.quotaCheck === 'function') {
+      const pollMs = Math.max(20, opts.quotaPollMs ?? 100);
+      const checkQuota = () => {
+        if (settled || quotaExceeded) return;
+        try {
+          if (opts.quotaCheck!()) {
+            quotaExceeded = true;
+            terminate();
+          }
+        } catch {
+          // ignore transient stat errors during file creation/rename
+        }
+      };
+      quotaTimer = setInterval(checkQuota, pollMs);
+      quotaTimer.unref?.();
     }
 
     child.stdout?.on('data', (chunk: Buffer) => {
@@ -148,6 +175,7 @@ export function runBoundedSubprocess(
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
         timedOut,
         overflow,
+        quotaExceeded,
         spawnError: err.message,
       });
     });
@@ -160,6 +188,7 @@ export function runBoundedSubprocess(
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
         timedOut,
         overflow,
+        quotaExceeded,
       });
     });
 

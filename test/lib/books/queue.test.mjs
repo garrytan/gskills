@@ -27,6 +27,7 @@ import {
   heartbeatLease,
   loadDoneLedger,
   markDone,
+  migrateStoreToGbrain,
   preflightApproval,
   queryBooks,
   readMergedBookIndex,
@@ -39,6 +40,7 @@ import {
   syncLibraryFiles,
   traceAtom,
   withBreakMutex,
+  writeStoreBookIndex,
 } from '../../../lib/books/queue.mjs';
 import { runQueuePrecheck } from '../../../lib/books/queue-precheck.mjs';
 import { ingestBook } from '../../../lib/books/ingest.mjs';
@@ -330,9 +332,25 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     expect(approveCli.status, approveCli.stderr).toBe(0);
     expect(JSON.parse(approveCli.stdout.trim()).status).toBe('approved');
 
+    // Unbound --approval-status returns informational status only (authorized: false, can_execute: false)
     const statusCli = spawnSync(process.execPath, [queueScript, '--approval-status', '--root', booksRoot, '--run-id', pre.run_id, '--json'], { env: cliEnv, encoding: 'utf8' });
     expect(statusCli.status, statusCli.stderr).toBe(0);
-    expect(JSON.parse(statusCli.stdout.trim()).authorized).toBe(true);
+    const statusDoc = JSON.parse(statusCli.stdout.trim());
+    expect(statusDoc.status).toBe('approved');
+    expect(statusDoc.authorized).toBe(false);
+    expect(statusDoc.can_execute).toBe(false);
+    expect(statusDoc.binding_verified).toBe(false);
+
+    // Strict --resume-approval with all 3 bindings authorizes execution
+    const resumeCli = spawnSync(
+      process.execPath,
+      [queueScript, '--resume-approval', '--root', booksRoot, '--run-id', pre.run_id, '--source-sha256', shaA, '--stage', 'stage3', '--max-chunks', '5', '--json'],
+      { env: cliEnv, encoding: 'utf8' },
+    );
+    expect(resumeCli.status, resumeCli.stderr).toBe(0);
+    const resumeDoc = JSON.parse(resumeCli.stdout.trim());
+    expect(resumeDoc.authorized).toBe(true);
+    expect(resumeDoc.can_execute).toBe(true);
 
     // Re-preflighting the same run_id resets an approved run back to pending (unauthorized)
     const rePre = preflightApproval({ root: booksRoot, runId: pre.run_id, originalSourceSha256: shaA, stage: 'stage3', maxChunks: 5, env });
@@ -647,5 +665,503 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
         },
       }),
     ).toThrow(/does not match recorded atom.book_quote/);
+  });
+
+  test('PR-1 deferred notes #1-#4: byte-0 library frontmatter, mid-lease source drift, retry library preflight, and required resume binding', () => {
+    const { booksRoot, env } = makeWorkspace('books-pr1-notes');
+    const bookFile = path.join(booksRoot, 'inbox', 'clean-manual.md');
+    fs.writeFileSync(bookFile, '# Clean Manual\n\nOriginal verified chapter prose for regression testing.\n');
+    const origSha = createHash('sha256').update(fs.readFileSync(bookFile)).digest('hex');
+
+    // Note #1: hand-authored library.md with mid-file --- OR body markers must NOT be treated as generated
+    const sp = storePaths(booksRoot, env);
+    fs.writeFileSync(
+      sp.libraryFile,
+      '# My Hand-Authored Reading Log\n\n---\nsubtype: book-library\ndream_generated: true\n---\n',
+    );
+    const c1 = claimBook({ root: booksRoot, env });
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+
+    fs.writeFileSync(
+      sp.libraryFile,
+      '---\ntitle: Personal Notes\n---\n\nsubtype: book-library\ndream_generated: true\n',
+    );
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+
+    // Clean library.md away, then test Note #2: source modified mid-lease fails markDone
+    fs.unlinkSync(sp.libraryFile);
+    fs.writeFileSync(bookFile, '# Clean Manual\n\nMutated mid-lease content replacing original bytes!\n');
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c1.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c1.lease.slug,
+          original_source_sha256: origSha,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/changed mid-lease/i);
+    releaseLease({ root: booksRoot, leaseId: c1.lease.lease_id, env });
+
+    // Re-claim with updated content, mark done cleanly, then test Note #3: retryBook preflights library.md BEFORE mutating done.json
+    const newSha = createHash('sha256').update(fs.readFileSync(bookFile)).digest('hex');
+    const c2 = claimBook({ root: booksRoot, env });
+    const doneRes = markDone({
+      root: booksRoot,
+      leaseId: c2.lease.lease_id,
+      env,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: c2.lease.slug,
+        original_source_sha256: newSha,
+        atoms_verified: 6,
+        rejection_rate: 0,
+        visibility: 'public',
+      },
+    });
+    expect(doneRes.done).toBe(true);
+    const doneBefore = fs.readFileSync(sp.doneFile, 'utf8');
+    const idxBefore = fs.readFileSync(sp.indexFile, 'utf8');
+    // Replace library.md with hand-authored file; retryBook must fail without mutating done.json or book-index.json
+    fs.writeFileSync(sp.libraryFile, '# Custom User Library\nDo not touch.\n');
+    expect(() => retryBook({ root: booksRoot, shelfSlug: c2.lease.slug, env })).toThrow(/non-generated library\.md/i);
+    expect(fs.readFileSync(sp.doneFile, 'utf8')).toBe(doneBefore);
+    expect(fs.readFileSync(sp.indexFile, 'utf8')).toBe(idxBefore);
+
+    // Note #4: resumeApprovedRun requires ALL binding args (originalSourceSha256, stage, maxChunks)
+    const pre = preflightApproval({ root: booksRoot, runId: 'run-bind-req', originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    approveRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    const missingAll = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, env });
+    expect(missingAll.authorized).toBe(false);
+    expect(missingAll.can_execute).toBe(false);
+    expect(missingAll.reason).toBe('missing_binding');
+    expect(missingAll.missing).toEqual(['originalSourceSha256', 'stage', 'maxChunks']);
+
+    const partial = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', env });
+    expect(partial.authorized).toBe(false);
+    expect(partial.reason).toBe('missing_binding');
+
+    const fullOk = resumeApprovedRun({ root: booksRoot, runId: pre.run_id, originalSourceSha256: newSha, stage: 'stage2', maxChunks: 4, env });
+    expect(fullOk.authorized).toBe(true);
+    expect(fullOk.can_execute).toBe(true);
+  });
+
+  test('markDone uses MAX_BOOK_SOURCE_BYTES (256 MiB), matching claimBook/ingestBook on >100 MiB books', () => {
+    const { booksRoot, env } = makeWorkspace('mark-done-large');
+    const bigBook = path.join(booksRoot, 'inbox', 'large-atlas.md');
+    // 105 MiB sparse file (> 100 MiB old cap, <= 256 MiB MAX_BOOK_SOURCE_BYTES)
+    const fd = fs.openSync(bigBook, 'w');
+    try {
+      fs.ftruncateSync(fd, 105 * 1024 * 1024);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const claimed = claimBook({ root: booksRoot, env });
+    expect(claimed.claimed).toBe(true);
+    expect(claimed.lease.source_sha256).toMatch(/^[0-9a-f]{64}$/);
+    const doneRes = markDone({
+      root: booksRoot,
+      leaseId: claimed.lease.lease_id,
+      env,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: claimed.lease.slug,
+        original_source_sha256: claimed.lease.source_sha256,
+        atoms_verified: 5,
+        rejection_rate: 0,
+        visibility: 'public',
+      },
+    });
+    expect(doneRes.done).toBe(true);
+  });
+
+  test('review hardening: indented library.md guard, non-regular source drift, private-atom index stripping, on-disk artifact filing, and --migrate-to-gbrain', async () => {
+    const { booksRoot, env } = makeWorkspace('review-hardening');
+    const bookFile = path.join(booksRoot, 'inbox', 'control-handbook.md');
+    const bookText = '# Control Handbook\n\nAlways verify closed-loop stability margins with gain and phase checks before deploying actuator firmware.\n';
+    fs.writeFileSync(bookFile, bookText, 'utf8');
+    const sp = storePaths(booksRoot, env);
+
+    // Astra #2: user-authored library.md with indented nested YAML matching generated keys must NOT be overwritten
+    fs.writeFileSync(
+      sp.libraryFile,
+      [
+        '---',
+        'title: My Custom Reading List',
+        'notes: |',
+        '  subtype: book-library',
+        '  dream_generated: true',
+        '---',
+        '',
+        'Personal notes.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const c0 = claimBook({ root: booksRoot, env });
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c0.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c0.lease.slug,
+          original_source_sha256: c0.lease.source_sha256,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/non-generated library\.md/i);
+    fs.unlinkSync(sp.libraryFile);
+
+    // Astra #7 / Opus #2 / Targeted #1: replacing leased source with a directory throws GSKILLS_BOOKS_SOURCE_DRIFT
+    fs.unlinkSync(bookFile);
+    fs.mkdirSync(bookFile);
+    expect(() =>
+      markDone({
+        root: booksRoot,
+        leaseId: c0.lease.lease_id,
+        env,
+        verifyReceipt: {
+          mode: 'book',
+          shelf_slug: c0.lease.slug,
+          original_source_sha256: c0.lease.source_sha256,
+          atoms_verified: 5,
+          rejection_rate: 0,
+          visibility: 'public',
+        },
+      }),
+    ).toThrow(/not a regular file/i);
+    fs.rmdirSync(bookFile);
+    fs.writeFileSync(bookFile, bookText, 'utf8');
+
+    // Astra #1 + #8 + #11: ingest, markDone with mixed public/private atoms persists digest & atoms, strips private concept from book-index.json, traces on-disk atom, and emits --migrate-to-gbrain write plan
+    const ing = await ingestBook({ file: bookFile, root: booksRoot, shelf: 'inbox', slug: 'control-handbook', env });
+    const quote = 'Always verify closed-loop stability margins with gain and phase checks before deploying actuator firmware.';
+    const startOff = ing.manifest.chunks[0].start_offset + fs.readFileSync(ing.manifest.chunks[0].path, 'utf8').indexOf(quote);
+    const receiptWithAtoms = {
+      mode: 'book',
+      shelf_slug: c0.lease.slug,
+      title: 'Control Handbook',
+      original_source_sha256: ing.manifest.original_source_sha256,
+      normalized_sha256: ing.manifest.normalized_sha256,
+      normalizer_version: ing.manifest.normalizer_version,
+      digest_slug: ing.manifest.canonical_source_slug,
+      atoms_verified: 2,
+      rejection_rate: 0,
+      visibility: 'public',
+      sensitivity: 'public',
+      concepts: ['stability-margins', 'leaked-private-concept'],
+      atoms: [
+        {
+          slug: 'atoms/2026-01-01-stability-margins',
+          type: 'atom',
+          title: 'Verify Stability Margins',
+          atom_type: 'insight',
+          technical_kind: 'principle',
+          body: 'Verify gain and phase margins.',
+          lesson: 'Verify gain and phase margins.',
+          concepts: ['stability-margins'],
+          visibility: 'public',
+          sensitivity: 'public',
+          dream_generated: true,
+          chunk_id: ing.manifest.chunks[0].chunk_id,
+          book_quote: quote,
+          book_quote_offset: 0,
+          book_quote_verified: true,
+          book_chunk_sha256: ing.manifest.chunks[0].sha256,
+          original_source_sha256: ing.manifest.original_source_sha256,
+          normalized_sha256: ing.manifest.normalized_sha256,
+          normalizer_version: ing.manifest.normalizer_version,
+          digest_slug: ing.manifest.canonical_source_slug,
+          shelf_slug: c0.lease.slug,
+          original_source_ref: bookFile,
+          source_offset: [startOff, startOff + quote.length],
+        },
+        {
+          slug: 'atoms/2026-01-01-private-note',
+          type: 'atom',
+          title: 'Private Actuator Note',
+          atom_type: 'insight',
+          technical_kind: 'heuristic',
+          body: 'Private note.',
+          lesson: 'Keep private.',
+          concepts: ['leaked-private-concept'],
+          visibility: 'private',
+          sensitivity: 'private',
+          dream_generated: true,
+          chunk_id: ing.manifest.chunks[0].chunk_id,
+          book_quote: quote,
+          book_quote_offset: 0,
+          book_quote_verified: true,
+          book_chunk_sha256: ing.manifest.chunks[0].sha256,
+          original_source_sha256: ing.manifest.original_source_sha256,
+          normalized_sha256: ing.manifest.normalized_sha256,
+          normalizer_version: ing.manifest.normalizer_version,
+          digest_slug: ing.manifest.canonical_source_slug,
+          shelf_slug: c0.lease.slug,
+          original_source_ref: bookFile,
+          source_offset: [startOff, startOff + quote.length],
+        },
+      ],
+    };
+
+    const done = markDone({ root: booksRoot, leaseId: c0.lease.lease_id, env, verifyReceipt: receiptWithAtoms });
+    expect(done.done).toBe(true);
+    expect(done.digest_path && fs.existsSync(done.digest_path)).toBe(true);
+    expect(done.atom_paths.length).toBe(2);
+    expect(fs.existsSync(done.atom_paths[0])).toBe(true);
+    // p2/specialist-batched#1: public standalone digest omits private atom text
+    const digestText = fs.readFileSync(done.digest_path, 'utf8');
+    expect(digestText).toContain('Verify Stability Margins');
+    expect(digestText).not.toContain('Private Actuator Note');
+    expect(digestText).not.toContain('Keep private.');
+
+    // book-index.json carries sensitivity and ONLY public-atom concepts
+    const idx = JSON.parse(fs.readFileSync(sp.indexFile, 'utf8'));
+    expect(idx.books[0].sensitivity).toBe('public');
+    expect(idx.books[0].concepts).toEqual(['stability-margins']);
+
+    // Reopen filed atom JSON from disk and trace cleanly
+    const filedAtom = JSON.parse(fs.readFileSync(done.atom_paths[0], 'utf8'));
+    const traced = traceAtom({ root: booksRoot, env, atom: filedAtom });
+    expect(traced.verified).toBe(true);
+    expect(traced.normalized_verified).toBe(true);
+
+    // CLI --migrate-to-gbrain emits resumable put_pages + add_link(atom-provenance) + library payloads
+    const queueScript = path.resolve(import.meta.dir, '../../../lib/books/queue.mjs');
+    const mig = spawnSync(process.execPath, [queueScript, '--migrate-to-gbrain', '--root', booksRoot, '--json'], {
+      env: { ...process.env, ...env },
+      encoding: 'utf8',
+    });
+    expect(mig.status, mig.stderr).toBe(0);
+    const migDoc = JSON.parse(mig.stdout.trim());
+    expect(migDoc.books_migrated).toBe(1);
+    expect(migDoc.plans[0].atoms_count).toBe(2);
+    expect(migDoc.plans[0].write_plan.links.every((l) => l.params.link_source === 'atom-provenance')).toBe(true);
+
+    // p2/specialist-batched#2 & #3: visibility=public + sensitivity=private routes to library-private (disk & migrate), never public library
+    const sensOnlyLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/sensitive-only': {
+          shelf_slug: 'inbox/sensitive-only',
+          title: 'Sensitive Public Title',
+          visibility: 'public',
+          sensitivity: 'private',
+          atoms_verified: 5,
+          outcome: 'partial_verified',
+        },
+      },
+    };
+    const { booksRoot: sensRoot, env: sensEnv } = makeWorkspace('sens-private');
+    const sensPaths = storePaths(sensRoot, sensEnv);
+    fs.mkdirSync(sensPaths.stateDir, { recursive: true });
+    fs.writeFileSync(sensPaths.doneFile, JSON.stringify(sensOnlyLedger, null, 2));
+    syncLibraryFiles(sensPaths, sensOnlyLedger, [], sensEnv);
+    expect(fs.readFileSync(sensPaths.libraryFile, 'utf8')).not.toContain('Sensitive Public Title');
+    expect(fs.readFileSync(sensPaths.libraryPrivateFile, 'utf8')).toContain('Sensitive Public Title');
+    const sensMig = spawnSync(process.execPath, [queueScript, '--migrate-to-gbrain', '--root', sensRoot, '--json'], {
+      env: { ...process.env, ...sensEnv },
+      encoding: 'utf8',
+    });
+    expect(sensMig.status, sensMig.stderr).toBe(0);
+    const sensMigDoc = JSON.parse(sensMig.stdout.trim());
+    expect(sensMigDoc.library_payloads.public.params.content).not.toContain('Sensitive Public Title');
+    expect(sensMigDoc.library_payloads.private.params.content).toContain('Sensitive Public Title');
+
+    // p2/red-team#1: CLI book-verify --visibility public (without --sensitivity) publishes to library.md with public_atoms_verified > 0,
+    // while --visibility public --sensitivity private routes to library-private.md with public_atoms_verified === 0
+    const { booksRoot: cliRoot, env: cliEnv } = makeWorkspace('cli-verify-pub');
+    const cliBook = path.join(cliRoot, 'inbox', 'optics-guide.md');
+    const cliQuote = 'Every diffraction-limited optical system bounds angular resolution by wavelength divided by aperture diameter.';
+    fs.writeFileSync(cliBook, '# Optics Guide\n\n' + cliQuote + '\n', 'utf8');
+    const cliIng = await ingestBook({ file: cliBook, root: cliRoot, shelf: 'inbox', slug: 'optics-guide', env: cliEnv });
+    const candPath = path.join(cliRoot, 'candidates-tmp.json');
+    const recPath = path.join(cliRoot, 'receipt-tmp.json');
+    fs.writeFileSync(
+      candPath,
+      JSON.stringify({
+        atoms: [
+          {
+            chunk_id: cliIng.manifest.chunks[0].chunk_id,
+            title: 'Diffraction Limit Rule',
+            atom_type: 'insight',
+            technical_kind: 'principle',
+            body: 'Angular resolution scales with lambda/D.',
+            lesson: 'Size aperture for target angular resolution.',
+            concepts: ['diffraction-limit'],
+            visibility: 'public',
+            sensitivity: 'public',
+            book_quote: cliQuote,
+          },
+        ],
+      }),
+    );
+    const verifyScript = path.resolve(import.meta.dir, '../../../lib/books/verify.mjs');
+    const vCli = spawnSync(
+      process.execPath,
+      [verifyScript, '--manifest', cliIng.manifest_path, '--candidates', candPath, '--visibility', 'public', '--out', recPath, '--json'],
+      { env: { ...process.env, ...cliEnv }, encoding: 'utf8' },
+    );
+    expect(vCli.status, vCli.stderr).toBe(0);
+    const vDoc = JSON.parse(vCli.stdout.trim());
+    expect(vDoc.visibility).toBe('public');
+    expect(vDoc.sensitivity).toBe('public');
+    expect(vDoc.public_atoms_verified).toBe(1);
+
+    const vPrivCli = spawnSync(
+      process.execPath,
+      [verifyScript, '--manifest', cliIng.manifest_path, '--candidates', candPath, '--visibility', 'public', '--sensitivity', 'private', '--json'],
+      { env: { ...process.env, ...cliEnv }, encoding: 'utf8' },
+    );
+    expect(vPrivCli.status, vPrivCli.stderr).toBe(0);
+    const vPrivDoc = JSON.parse(vPrivCli.stdout.trim());
+    expect(vPrivDoc.sensitivity).toBe('private');
+    expect(vPrivDoc.public_atoms_verified).toBe(0);
+
+    const cliClaim = claimBook({ root: cliRoot, env: cliEnv });
+    const cliDone = markDone({ root: cliRoot, leaseId: cliClaim.lease.lease_id, env: cliEnv, verifyReceipt: vDoc });
+    expect(cliDone.done).toBe(true);
+    const cliSp = storePaths(cliRoot, cliEnv);
+    expect(fs.readFileSync(cliSp.libraryFile, 'utf8')).toContain('optics-guide');
+    const cliIdx = JSON.parse(fs.readFileSync(cliSp.indexFile, 'utf8'));
+    expect(cliIdx.books[0].sensitivity).toBe('public');
+    expect(cliIdx.books[0].public_atoms_verified).toBe(1);
+
+    // p3/specialist-batched#1: retryBook preflights library-private.md for visibility=public/sensitivity=private entries BEFORE mutating done.json
+    const { booksRoot: rtRoot, env: rtEnv } = makeWorkspace('retry-sens-preflight');
+    const rtSp = storePaths(rtRoot, rtEnv);
+    fs.mkdirSync(rtSp.stateDir, { recursive: true });
+    const rtLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/a-sens': { shelf_slug: 'inbox/a-sens', title: 'Alpha Sens', visibility: 'public', sensitivity: 'private', atoms_verified: 5, outcome: 'partial_verified' },
+        'inbox/b-pub': { shelf_slug: 'inbox/b-pub', title: 'Beta Pub', visibility: 'public', sensitivity: 'public', atoms_verified: 5, outcome: 'partial_verified' },
+      },
+    };
+    fs.writeFileSync(rtSp.doneFile, JSON.stringify(rtLedger, null, 2));
+    fs.writeFileSync(rtSp.libraryPrivateFile, '# user custom private notes\n');
+    const doneBefore = fs.readFileSync(rtSp.doneFile, 'utf8');
+    expect(() => retryBook({ root: rtRoot, shelfSlug: 'inbox/b-pub', env: rtEnv })).toThrow(/non-generated library-private\.md/i);
+    expect(fs.readFileSync(rtSp.doneFile, 'utf8')).toBe(doneBefore);
+
+    // Astra #1: legacy done.json entry lacking sensitivity stays private when writeStoreBookIndex rewrites book-index.json
+    const { booksRoot: legRoot, env: legEnv } = makeWorkspace('legacy-sens-failclosed');
+    const legSp = storePaths(legRoot, legEnv);
+    fs.mkdirSync(legSp.stateDir, { recursive: true });
+    const legLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/legacy-book': {
+          shelf_slug: 'inbox/legacy-book',
+          title: 'Legacy Unverified Sensitivity',
+          visibility: 'public',
+          atoms_verified: 6,
+          concepts: ['legacy-private-leak'],
+        },
+      },
+    };
+    const legIdx = writeStoreBookIndex(legSp, legLedger);
+    expect(legIdx.books[0].sensitivity).toBe('private');
+
+    // Astra #10: markDone unwraps relinkBook's { path, sha256, relinked_at } record after source rename
+    const { booksRoot: rlRoot, env: rlEnv } = makeWorkspace('relink-markdone');
+    const rlOrig = path.join(rlRoot, 'inbox', 'original-title.md');
+    const rlMoved = path.join(rlRoot, 'inbox', 'renamed-title.md');
+    fs.writeFileSync(rlOrig, '# Relink Book\n\nAlways preserve byte checksums across file renames.\n', 'utf8');
+    const rlClaim = claimBook({ root: rlRoot, env: rlEnv });
+    fs.renameSync(rlOrig, rlMoved);
+    relinkBook({ root: rlRoot, shelfSlug: rlClaim.lease.slug, newPath: rlMoved, env: rlEnv });
+    const rlDone = markDone({
+      root: rlRoot,
+      leaseId: rlClaim.lease.lease_id,
+      env: rlEnv,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: rlClaim.lease.slug,
+        original_source_sha256: rlClaim.lease.source_sha256,
+        atoms_verified: 5,
+        rejection_rate: 0,
+        visibility: 'public',
+        sensitivity: 'public',
+      },
+    });
+    expect(rlDone.done).toBe(true);
+
+    // Astra #11: queue-precheck emits boolean fire alongside should_run (pending -> true, error -> false)
+    const { booksRoot: pcRoot, env: pcEnv } = makeWorkspace('precheck-fire');
+    fs.writeFileSync(path.join(pcRoot, 'inbox', 'pending-book.md'), '# Pending\n\nContent.\n', 'utf8');
+    const pcOk = runQueuePrecheck({ root: pcRoot, env: pcEnv });
+    expect(pcOk.fire).toBe(true);
+    expect(pcOk.should_run).toBe(true);
+    const pcSp = storePaths(pcRoot, pcEnv);
+    fs.mkdirSync(pcSp.stateDir, { recursive: true });
+    fs.writeFileSync(pcSp.doneFile, '{bad-json');
+    const pcErr = runQueuePrecheck({ root: pcRoot, env: pcEnv });
+    expect(pcErr.fire).toBe(false);
+    expect(pcErr.should_run).toBe(false);
+
+    // Astra #5 + Opus red-team#2: migrateStoreToGbrain records missing digest, missing atoms, and invalid digest in skipped[] instead of fabricating/dropping
+    const { booksRoot: mgRoot, env: mgEnv } = makeWorkspace('migrate-strict');
+    const mgSp = storePaths(mgRoot, mgEnv);
+    fs.mkdirSync(mgSp.stateDir, { recursive: true });
+    fs.mkdirSync(path.join(mgSp.digestsDir, 'inbox'), { recursive: true });
+    const badDigestPath = path.join(mgSp.digestsDir, 'inbox', 'bad-digest.md');
+    fs.writeFileSync(badDigestPath, '# No frontmatter at all\n', 'utf8');
+    const goodDigestPath = path.join(mgSp.digestsDir, 'inbox', 'missing-atom-book.md');
+    fs.writeFileSync(
+      goodDigestPath,
+      '---\ntitle: "Missing Atom Book"\ntype: media\nsubtype: book-digest\ndream_generated: true\nextract_atoms: false\n---\n\n# Missing Atom Book\n',
+      'utf8',
+    );
+    const mgLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/no-digest': { shelf_slug: 'inbox/no-digest', title: 'No Digest', visibility: 'private', sensitivity: 'private', atoms_verified: 1, digest_path: path.join(mgSp.digestsDir, 'inbox', 'absent.md'), atom_paths: [] },
+        'inbox/missing-atom-book': { shelf_slug: 'inbox/missing-atom-book', title: 'Missing Atom Book', visibility: 'private', sensitivity: 'private', atoms_verified: 2, digest_path: goodDigestPath, atom_paths: [path.join(mgSp.atomsDir, 'inbox', 'missing-atom-book', 'gone.json')] },
+        'inbox/bad-digest': { shelf_slug: 'inbox/bad-digest', title: 'Bad Digest', visibility: 'private', sensitivity: 'private', atoms_verified: 0, digest_path: badDigestPath, atom_paths: [] },
+      },
+    };
+    fs.writeFileSync(mgSp.doneFile, JSON.stringify(mgLedger, null, 2));
+    const mgRes = migrateStoreToGbrain({ root: mgRoot, env: mgEnv });
+    expect(mgRes.books_migrated).toBe(0);
+    expect(mgRes.skipped_count).toBe(3);
+    expect(mgRes.skipped.map((s) => s.reason).sort()).toEqual(['GSKILLS_BOOKS_INVALID_DIGEST', 'missing_atoms', 'missing_digest']);
   });
 });

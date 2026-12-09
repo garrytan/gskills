@@ -38,13 +38,13 @@ describe('gskills-sync skill', () => {
     const sets = JSON.parse(fs.readFileSync(path.join(REPO, 'sets.json'), 'utf8')).sets;
     expect(sets['self-host'].skills).toContain('gskills-sync');
     expect(sets.default.skills).not.toContain('gskills-sync');
-    expect(sets.default.skills).toHaveLength(54);
+    expect(sets.default.skills).toHaveLength(55);
 
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
     expect(modes['gskills-sync']).toEqual({ brain_mode: 'none' });
-    expect(Object.keys(modes)).toHaveLength(133);
+    expect(Object.keys(modes)).toHaveLength(134);
     const standalone = Object.values(modes).filter((m) => m.brain_mode !== 'required');
-    expect(standalone).toHaveLength(86);
+    expect(standalone).toHaveLength(89);
 
     const catalogMd = fs.readFileSync(path.join(REPO, 'docs', 'catalog.md'), 'utf8');
     expect(catalogMd).toContain('[gskills-sync](../skills/gskills-sync/SKILL.md)');
@@ -135,7 +135,7 @@ describe('gskills-sync skill', () => {
     expect(tail).not.toContain('../gskills-sync');
   });
 
-  test('standalone (86) and full-catalog (133) discovery over routing-eval.jsonl hits positives and preserves upstream-skill-sync disambiguation', async () => {
+  test('standalone (89) and full-catalog (134) discovery over routing-eval.jsonl hits positives and preserves upstream-skill-sync disambiguation', async () => {
     const { buildSkillIndex, catalogStatus, resolveSkills } = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-sync-test-'));
     try {
@@ -173,8 +173,8 @@ describe('gskills-sync skill', () => {
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(86);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(133);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(89);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(134);
 
       const loadEval = (filePath) =>
         fs

@@ -548,6 +548,12 @@ export async function extractPdfWithOcr(
         }
 
         const ocrDeadline = Date.now() + totalBudgetMs;
+        const scratchEnv: NodeJS.ProcessEnv = {
+          ...env,
+          TMPDIR: scratchDir,
+          TEMP: scratchDir,
+          TMP: scratchDir,
+        };
 
         if (uncachedFlagged.length > 0) {
           if (useOcrmypdf && probe.backends.ocrmypdf.path) {
@@ -572,8 +578,21 @@ export async function extractPdfWithOcr(
                 pdfPath,
                 ocrPdfPath,
               ],
-              { env, timeoutMs: remainingMs },
+              {
+                env: scratchEnv,
+                timeoutMs: remainingMs,
+                quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
+                quotaPollMs: 50,
+              },
             );
+            if (ocrRes.quotaExceeded || dirSizeBytes(scratchDir) > maxScratchBytes) {
+              throw new DocumentConversionError(
+                'document_limit_exceeded',
+                `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes).`,
+                'Split the PDF or lower OCR DPI.',
+                'ocr_disk_limit',
+              );
+            }
             if (ocrRes.timedOut) {
               throw new DocumentConversionError(
                 'document_limit_exceeded',
@@ -588,14 +607,6 @@ export async function extractPdfWithOcr(
                 `ocrmypdf failed on pages ${pageSpec}: ${(ocrRes.stderr || ocrRes.spawnError || 'exit ' + ocrRes.code).trim()}`,
                 'Verify ocrmypdf and tesseract language data are installed properly.',
                 'ocr_failed',
-              );
-            }
-            if (dirSizeBytes(scratchDir) > maxScratchBytes) {
-              throw new DocumentConversionError(
-                'document_limit_exceeded',
-                `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes).`,
-                'Split the PDF or lower OCR DPI.',
-                'ocr_disk_limit',
               );
             }
             chmodSync(ocrPdfPath, 0o600);
@@ -661,8 +672,21 @@ export async function extractPdfWithOcr(
               const ppmRes = await runBoundedSubprocess(
                 probe.backends.pdftoppm.path,
                 ['-png', '-r', String(dpi), '-f', String(p), '-l', String(p), pdfPath, prefix],
-                { env, timeoutMs: pageTimeout },
+                {
+                  env: scratchEnv,
+                  timeoutMs: pageTimeout,
+                  quotaCheck: () => dirSizeBytes(scratchDir) > maxScratchBytes,
+                  quotaPollMs: 50,
+                },
               );
+              if (ppmRes.quotaExceeded || dirSizeBytes(scratchDir) > maxScratchBytes) {
+                throw new DocumentConversionError(
+                  'document_limit_exceeded',
+                  `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes) at page ${p}.`,
+                  'Lower DPI or split the PDF.',
+                  'ocr_disk_limit',
+                );
+              }
               if (ppmRes.timedOut) {
                 throw new DocumentConversionError(
                   'document_limit_exceeded',
@@ -677,14 +701,6 @@ export async function extractPdfWithOcr(
                   `pdftoppm failed on page ${p}: ${(ppmRes.stderr || 'exit ' + ppmRes.code).trim()}`,
                   'Verify the PDF page is renderable.',
                   'ocr_render_failed',
-                );
-              }
-              if (dirSizeBytes(scratchDir) > maxScratchBytes) {
-                throw new DocumentConversionError(
-                  'document_limit_exceeded',
-                  `OCR scratch directory exceeded disk cap (${maxScratchBytes} bytes) at page ${p}.`,
-                  'Lower DPI or split the PDF.',
-                  'ocr_disk_limit',
                 );
               }
               const pngs = readdirSync(scratchDir)
@@ -704,7 +720,7 @@ export async function extractPdfWithOcr(
                 const tessRes = await runBoundedSubprocess(
                   probe.backends.tesseract.path,
                   [imgPath, 'stdout', '-l', lang],
-                  { env, timeoutMs: pageTimeout },
+                  { env: scratchEnv, timeoutMs: pageTimeout },
                 );
                 if (tessRes.timedOut) {
                   throw new DocumentConversionError(

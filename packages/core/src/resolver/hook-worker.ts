@@ -1,14 +1,26 @@
 import { parentPort, workerData } from 'node:worker_threads';
+import { applyBookIndexSurfacing, type BookSurfacingContext } from './book-index.js';
+import type { Harness } from './block.js';
+import { MATCH_STRENGTHS, type MatchStrength } from './limits.js';
 import { parsePins, sessionStartPinnedBlock } from './pinned-block.js';
 import { resolveSkills } from './resolve.js';
 
 import type { HostAdapters, HostRuntimeData } from '../host.js';
 
 export interface LaneWorkerData { stall?: string }
-export interface LaneWorkerTurn { input: unknown; runtime: HostRuntimeData; catalogs: string[]; deadlineMs: number; router: boolean; preloaded?: readonly string[] }
+export interface LaneWorkerTurn {
+  input: unknown;
+  runtime: HostRuntimeData;
+  catalogs: string[];
+  deadlineMs: number;
+  router: boolean;
+  preloaded?: readonly string[];
+  bookSurfacing?: BookSurfacingContext;
+}
 export interface LaneWorkerPins { pins: unknown; harness: 'claude-code' | 'codex'; runtime: HostRuntimeData }
+export interface HookWorkerOptions { bookIndexSurfacing?: boolean }
 
-export async function startHookWorker(adapters: HostAdapters = {}): Promise<void> {
+export async function startHookWorker(adapters: HostAdapters = {}, opts: HookWorkerOptions = {}): Promise<void> {
   const { stall } = (workerData ?? {}) as LaneWorkerData;
   if (stall === 'load-error') throw new Error('forced worker load failure');
   if (stall === 'slow-start') await new Promise(r => setTimeout(r, 1500));
@@ -25,8 +37,48 @@ export async function startHookWorker(adapters: HostAdapters = {}): Promise<void
     if ('pins' in message) {
       parentPort!.postMessage({ pinned: sessionStartPinnedBlock(message.runtime.paths.stateRoot, message.harness, parsePins(message.pins), message.runtime.paths.claudeUserSkillsDir).block });
     } else {
+      const turnT0 = performance.now();
       const r = await resolveSkills(message.input, { runtime: message.runtime, adapters, catalogs: message.catalogs, deadlineMs: message.deadlineMs, failOpen: true, router: message.router, ...(message.preloaded?.length ? { preloaded: message.preloaded } : {}) });
-      parentPort!.postMessage({ output: r.output, pending: r.pending ?? null });
+      let output = r.output;
+      let pending = r.pending ?? null;
+      if (opts.bookIndexSurfacing !== false && message.bookSurfacing?.enabled) {
+        const remainingMs = message.deadlineMs - (performance.now() - turnT0);
+        if (remainingMs >= 5) {
+          try {
+            const turnInput = message.input as { message?: unknown; harness?: unknown; exclude?: unknown; min_match_strength?: unknown } | null;
+            const prompt = typeof turnInput?.message === 'string' ? turnInput.message : '';
+            const harness = (typeof turnInput?.harness === 'string' ? turnInput.harness : 'claude-code') as Harness;
+            const pathRouted = harness === 'hermes' && message.runtime.hermesPathRouted === true;
+            const exclude = Array.isArray(turnInput?.exclude)
+              ? turnInput.exclude.filter((x): x is string => typeof x === 'string')
+              : undefined;
+            const minMatchStrength: MatchStrength | undefined =
+              typeof turnInput?.min_match_strength === 'string' &&
+              (MATCH_STRENGTHS as readonly string[]).includes(turnInput.min_match_strength)
+                ? (turnInput.min_match_strength as MatchStrength)
+                : undefined;
+            const augmented = applyBookIndexSurfacing(output, pending, {
+              stateRoot: message.runtime.paths.stateRoot,
+              runtime: message.runtime,
+              prompt,
+              harness,
+              catalogs: message.catalogs,
+              pathRouted,
+              exclude,
+              hidden: message.runtime.hiddenSkills,
+              preloaded: message.preloaded,
+              minMatchStrength,
+              deadlineMs: Math.max(1, remainingMs - 2),
+              bookSurfacing: message.bookSurfacing,
+            });
+            output = augmented.output;
+            pending = augmented.pending;
+          } catch {
+            // Fail-open: never drop normal skill-resolver output if book surfacing times out or errors
+          }
+        }
+      }
+      parentPort!.postMessage({ output, pending });
     }
   } catch (e) {
     const code = (e as { code?: unknown }).code;

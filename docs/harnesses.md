@@ -125,6 +125,14 @@ gskills sets
 gskills remove <set>
 ```
 
+### Deterministic book-index surfacing and standalone OpenClaw workspaces
+
+Hook-capable harnesses (**Claude Code**, **Codex**, and **Hermes Agent**) also run zero-LLM deterministic surfacing over store-scoped `<state>/books/state/<store-id>/book-index.json` inside `@gskills/core`'s hook lane (`< 1 ms`, zero network):
+
+- Surfaces a valid `BlockLine` whose `id` is either the matching distilled `gskills mine` skill or `book-to-skills` (never a raw file path), scoped by active store and `visibility === "public"`.
+- Runs at initiative levels `1–3` (off at level `0`), honors `gskills skills off book-to-skills`, and enforces authenticated `audience: owner` (requiring `owner_sender_ids` on multi-sender Hermes setups).
+- On **OpenClaw** without GBrain, `install.mjs --harness openclaw --openclaw-workspace <dir>` installs standalone skills (including `book-to-skills`, `content-atom-extractor`, and `atom-keep-delete`) with intact local `lib/` helper closure and without mutating gateway config.
+
 ## Reproduce it yourself
 
 ### 1. Keyless offline verification (`$0`, zero API keys)

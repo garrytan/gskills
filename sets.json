@@ -12,6 +12,7 @@
         "blog-ingest",
         "book-mirror",
         "book-mirror-synthesis",
+        "book-to-skills",
         "brain-enrichment-pipeline",
         "brain-export",
         "brain-image-embed",
