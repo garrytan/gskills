@@ -175,6 +175,12 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_SYNC_RUNTIME_UPGRADE_REQUIRED | 6 | none | 0 |
 | GSKILLS_MIGRATE_STALE | 7 | none | 0 |
 | GSKILLS_MIGRATE_FAILED | 1 | none | 1 |
+| GSKILLS_REMOTE_AUTH_FAILED | 1 | none | 0 |
+| GSKILLS_REMOTE_UNREACHABLE | 1 | none | 3 |
+| GSKILLS_REMOTE_UNSUPPORTED | 1 | none | 0 |
+| GSKILLS_REMOTE_NOT_CONFIGURED | 1 | none | 0 |
+| GSKILLS_REMOTE_LAUNCHER_BROKEN | 1 | none | 0 |
+| GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY | 1 | none | 0 |
 | GSKILLS_UNEXPECTED | 1 | unknown | 0 |
 
 ## gskills_bun_missing
@@ -752,6 +758,30 @@ Repeated scheduled sync failures or a missed-run gap exceeding twice the configu
 ## gskills_sync_runtime_upgrade_required
 
 The target release requires a newer `installer_min` format than the currently running installer while runtime upgrades are frozen (`--no-runtime-upgrade`, scheduled `main`, or soaking release; exit `6`). Nothing was changed; run `gskills sync` interactively without freezing the runtime to upgrade.
+
+## gskills_remote_auth_failed
+
+The remote GBrain `whoami --json` probe failed authentication (401/403, expired or revoked OAuth token, or identity/URL mismatch against `--expected-url` / `--expected-principal`). Re-run `gbrain connect ... --install` (or `--replace` for a new principal) with a fresh credentials handoff from the host admin, then retry `gskills link-brain`.
+
+## gskills_remote_unreachable
+
+The remote GBrain host could not be reached or timed out during the 1-RTT capability probe. Safe to retry up to 3 times once network connectivity to the GBrain MCP endpoint returns. Scheduled `gskills sync` preserves the recorded remote snapshot on transient outages.
+
+## gskills_remote_unsupported
+
+The configured GBrain launcher reported an unsupported transport for remote install (such as `transport: "stdio"`, which never grants host authority, or `transport: "local"` when `--install-profile remote` was explicitly requested) or an older CLI that lacks thin-client `whoami --json` support. Connect with `gbrain connect` or upgrade the GBrain CLI.
+
+## gskills_remote_not_configured
+
+Remote install mode (`--install-profile remote`, `--gbrain-root`, or `GBRAIN_ROOT`) was requested, but no executable thin-client launcher was found at `<root>/bin/gbrain`. Run `gbrain connect "https://<BRAIN_HOST>/mcp" --harness "<GBRAIN_HARNESS_ID>" --credentials-file "<HANDOFF_FILE>" --root "<GBRAIN_ROOT>" --install` first.
+
+## gskills_remote_launcher_broken
+
+The remote GBrain launcher failed to start, vanished after being recorded in `state.json`, reported a missing GBrain runtime (`"GBrain runtime is missing"`), or emitted malformed JSON from `whoami --json`. A redacted trace is written under `~/.gskills/traces/`. Install the GBrain runtime outside `--root` and re-run `gbrain connect ... --install`, then `gskills link-brain --gbrain-bin <launcher>`.
+
+## gskills_remote_host_only_dependency
+
+A selected skill declares a required `composes:` dependency on a host-only skill that is skipped by default under `install_profile: "remote"`. Either opt in with `--include-host-only` (or `gskills add <skill>`) or drop the composing skill.
 
 ## Composable skill diagnostics and fixes
 

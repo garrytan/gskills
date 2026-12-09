@@ -12,7 +12,7 @@ Every gskills error prints what failed, a command to fix it, what the failure le
 
 **`GSKILLS_BUN_MISSING`.** Install Bun with `curl -fsSL https://bun.sh/install | bash`, open a new terminal and run the installer again.
 
-**`GSKILLS_GBRAIN_MISSING`.** Install GBrain with `bun install -g github:garrytan/gbrain#stable`, then configure it and run `gskills link-brain`. A standalone install does not need GBrain.
+**`GSKILLS_GBRAIN_MISSING`.** Install GBrain with `bun install -g github:garrytan/gbrain#stable`, then configure it and run `gskills link-brain`. A standalone install does not need GBrain. For hosted thin-client installs (`GSKILLS_REMOTE_*`), see [Remote GBrain MCP](remote-gbrain.md).
 
 **`GSKILLS_GBRAIN_TOO_OLD`.** `--yes` doesn't upgrade GBrain. Upgrade it with `bun install -g github:garrytan/gbrain#stable`, or pass `--standalone` (`--no-brain`) to install without GBrain.
 

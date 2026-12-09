@@ -1,0 +1,699 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  collectNeededRemoteOps,
+  probeGbrainCapabilities,
+} from '../../lib/install/gbrain.mjs';
+import {
+  evaluateRemoteSkillGrant,
+  isSkillEligibleForProfile,
+} from '../../lib/install/profile.mjs';
+import { loadSets, resolveSetClosure, setOf } from '../../lib/install/sets.mjs';
+import { gskillsPaths, readJson, shellQuote, writeJson } from '../../lib/install/util.mjs';
+import { gskills, install, jsonError, makeEnv, REPO, shimBin, testDir, whichReal } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
+
+const BRAIN_MODES = readJson(path.join(REPO, 'brain-modes.json')).skills;
+const SETS = loadSets(REPO);
+const REQUIRED_SKILLS = Object.keys(BRAIN_MODES).filter((n) => BRAIN_MODES[n].brain_mode === 'required').sort();
+const OPTIONAL_SKILLS = Object.keys(BRAIN_MODES).filter((n) => BRAIN_MODES[n].brain_mode === 'optional').sort();
+const HOST_ONLY_SKILLS = REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'host-only');
+const DEFAULT_HOST_ONLY = HOST_ONLY_SKILLS.filter((n) => setOf(SETS, n) === 'default');
+const REMOTE_ELIGIBLE_REQUIRED = REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status !== 'host-only');
+const DEFAULT_REMOTE_REQUIRED = REMOTE_ELIGIBLE_REQUIRED.filter((n) => setOf(SETS, n) === 'default');
+const READ_ONLY_REQUIRED = REMOTE_ELIGIBLE_REQUIRED.filter((n) => !BRAIN_MODES[n].brain_ops.includes('write'));
+const WRITE_REQUIRED = REMOTE_ELIGIBLE_REQUIRED.filter((n) => BRAIN_MODES[n].brain_ops.includes('write'));
+const ALL_NEEDED_OPS = collectNeededRemoteOps(BRAIN_MODES);
+
+// Exact gbrain-surface-2026-12-09.md synthetic post-PR-1A/1B whoami envelopes
+const FULL_MEMORY_WRITER_OPS = [
+  ...new Set([
+    ...ALL_NEEDED_OPS,
+    'query', 'search', 'get_page', 'put_page', 'edit_page', 'append_page',
+    'add_link', 'add_timeline_entry', 'list_pages', 'find_pages', 'open_loops',
+    'traverse_graph', 'capture', 'remember', 'forget', 'delta', 'entity', 'whois', 'recall',
+  ]),
+].sort();
+
+const MEMORY_READER_OPS = [
+  'query', 'search', 'get_page', 'list_pages', 'find_pages', 'open_loops',
+  'traverse_graph', 'delta', 'entity', 'whois', 'recall', 'chronicle_day',
+  'list_link_sources', 'get_backlinks', 'conflicts',
+].sort();
+
+const CORE_SURFACE_OPS = ['query', 'search', 'get_page', 'put_page'].sort();
+
+const ENVELOPES = {
+  // Synthetic post-PR-1B full memory-writer grant (matches gbrain-surface-2026-12-09.md §2)
+  memoryWriterFull: {
+    transport: 'oauth',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-writer-1',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+    surface: 'full',
+    write_source: 'default',
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: null },
+    available_operations: FULL_MEMORY_WRITER_OPS,
+    shared_skills: {
+      protocol_version: 2,
+      catalog: true,
+      can_join: false,
+      can_edit: false,
+      can_publish_policy: false,
+      native_activation: 'unverified',
+    },
+  },
+  // Read-only grant (write_source: null, scopes: ["read"])
+  memoryReader: {
+    transport: 'oauth',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-reader-1',
+    scopes: ['read'],
+    profile: 'memory-reader',
+    surface: 'full',
+    write_source: null,
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: null },
+    available_operations: MEMORY_READER_OPS,
+    shared_skills: { protocol_version: 2, catalog: true, can_join: false, can_edit: false, can_publish_policy: false, native_activation: 'unverified' },
+  },
+  // Narrow core surface (omits open_loops, traverse_graph, add_timeline_entry, edit_page, etc.)
+  coreSurface: {
+    transport: 'oauth',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-core-1',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+    surface: 'core',
+    write_source: 'default',
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: null },
+    available_operations: CORE_SURFACE_OPS,
+  },
+  // Slug-fenced writer (direct_write.prefixes non-null)
+  slugFencedWriter: {
+    transport: 'oauth',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-fenced-1',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+    surface: 'full',
+    write_source: 'default',
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: ['notes/'] },
+    available_operations: FULL_MEMORY_WRITER_OPS,
+  },
+  // Legacy HTTPS remote transport
+  legacyRemote: {
+    transport: 'legacy',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-legacy-1',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+    surface: 'full',
+    write_source: 'default',
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: null },
+    available_operations: FULL_MEMORY_WRITER_OPS,
+  },
+  // Older v0.60.829.0 host omitting available_operations from whoami
+  v060829OlderHost: {
+    transport: 'oauth',
+    mcp_url: 'https://brain.example.test/mcp',
+    client_id: 'agent-v060829',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+    surface: 'full',
+    write_source: 'default',
+    read_sources: ['default'],
+    read_shared: false,
+    direct_write: { prefixes: null },
+  },
+  // Unsupported stdio transport (must never be treated as host authority)
+  stdioTransport: {
+    transport: 'stdio',
+    scopes: ['read', 'write'],
+    profile: 'memory-writer',
+  },
+  // Local host engine transport
+  localHost: {
+    transport: 'local',
+    scopes: ['read', 'write', 'admin'],
+    profile: 'local',
+  },
+};
+
+function makeFakeLauncher(root, name, config) {
+  const launcherRoot = path.join(root, name);
+  const binDir = path.join(launcherRoot, 'bin');
+  const gbrainMetaDir = path.join(launcherRoot, '.gbrain');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(gbrainMetaDir, { recursive: true });
+  const binPath = path.join(binDir, 'gbrain');
+  const cfgFile = path.join(launcherRoot, 'mock-config.json');
+  const traceFile = path.join(launcherRoot, 'calls.jsonl');
+  fs.writeFileSync(cfgFile, JSON.stringify(config, null, 2));
+  if (config.connection) {
+    fs.writeFileSync(path.join(gbrainMetaDir, 'harness-connection.json'), JSON.stringify(config.connection, null, 2));
+  }
+  const implPath = path.join(launcherRoot, 'mock-cli.mjs');
+  const script = `import fs from 'node:fs';
+const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(cfgFile)}, 'utf8'));
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify({
+  args,
+  hasDatabaseUrl: Object.hasOwn(process.env, 'DATABASE_URL'),
+  hasGbrainDatabaseUrl: Object.hasOwn(process.env, 'GBRAIN_DATABASE_URL'),
+  hasGbrainDirectDatabaseUrl: Object.hasOwn(process.env, 'GBRAIN_DIRECT_DATABASE_URL'),
+}) + String.fromCharCode(10));
+if (args[0] === '--version') {
+  console.log(cfg.version || 'gbrain 0.60.829.0');
+  process.exit(0);
+}
+if (args[0] === 'whoami' && args.includes('--json')) {
+  if (cfg.whoamiError) {
+    if (cfg.whoamiError.stdout) process.stdout.write(cfg.whoamiError.stdout);
+    if (cfg.whoamiError.stderr) process.stderr.write(cfg.whoamiError.stderr);
+    process.exit(cfg.whoamiError.status ?? 1);
+  }
+  if (typeof cfg.whoamiRaw === 'string') {
+    process.stdout.write(cfg.whoamiRaw);
+    process.exit(0);
+  }
+  console.log(JSON.stringify(cfg.whoami));
+  process.exit(0);
+}
+if (args[0] === 'capabilities' && args.includes('--json')) {
+  if (cfg.capabilitiesUnsupported) {
+    console.error('unknown command: capabilities');
+    process.exit(1);
+  }
+  const idx = args.indexOf('--ops');
+  const asked = idx >= 0 ? String(args[idx + 1] || '').split(',').filter(Boolean) : [];
+  const allowed = new Set(cfg.capabilitiesOps ?? []);
+  console.log(JSON.stringify({
+    transport: cfg.whoami?.transport ?? 'oauth',
+    ops: asked.map((op) => ({ op, served: allowed.has(op), listed: allowed.has(op), granted: allowed.has(op), callable: allowed.has(op) })),
+  }));
+  process.exit(0);
+}
+console.error('unexpected host-only command in mock launcher: ' + args.join(' '));
+process.exit(1);
+`;
+  fs.writeFileSync(implPath, script, { mode: 0o755 });
+  fs.writeFileSync(binPath, '#!/bin/sh\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(implPath) + ' "$@"\n', { mode: 0o755 });
+  return { launcherRoot, binPath, cfgFile, traceFile };
+}
+
+function makeBaseMachine(label, { extraBins = {}, extraEnv = {} } = {}) {
+  const root = testDir(label);
+  const shim = shimBin(root, {
+    codex: 'echo "codex-cli 0.170.0"',
+    ...extraBins,
+  });
+  for (const [name, bin] of [['bun', process.execPath], ['node', whichReal('node')], ['git', whichReal('git')], ['env', whichReal('env')]]) {
+    fs.symlinkSync(bin, path.join(shim, name));
+  }
+  const env = makeEnv(root, {
+    PATH: shim,
+    GSKILLS_STATE_ROOT: path.join(root, 'resolver'),
+    ...extraEnv,
+  });
+  return { root, shim, env, paths: gskillsPaths(env) };
+}
+
+describe('63-skill brain-modes.json remote matrix & capability probe', () => {
+  test('catalog invariants: exact 45 required (18 pass / 18 degraded / 9 host-only; 7 default host-only) and 18 optional (16 pass / 2 degraded / 0 host-only)', () => {
+    expect(REQUIRED_SKILLS).toHaveLength(45);
+    expect(OPTIONAL_SKILLS).toHaveLength(18);
+    expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(18);
+    expect(REQUIRED_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(18);
+    expect(HOST_ONLY_SKILLS).toHaveLength(9);
+    expect(DEFAULT_HOST_ONLY).toHaveLength(7);
+    expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'pass')).toHaveLength(16);
+    expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'degraded')).toHaveLength(2);
+    expect(OPTIONAL_SKILLS.filter((n) => BRAIN_MODES[n].remote_status === 'host-only')).toHaveLength(0);
+    // Round-2 Note #8: academic-verify has writes_pages: true -> includes write
+    expect(BRAIN_MODES['academic-verify'].brain_ops).toEqual(['read', 'write']);
+    // 6 required + 1 optional supported CLI script skills set requires_gbrain_cli: true
+    const cliSupported = [...REQUIRED_SKILLS, ...OPTIONAL_SKILLS]
+      .filter((n) => BRAIN_MODES[n].remote_mcp.supported && BRAIN_MODES[n].remote_mcp.requires_gbrain_cli)
+      .sort();
+    expect(cliSupported).toEqual([
+      'catch-up',
+      'context-now',
+      'meeting-feedback-loop',
+      'meeting-gold-standard',
+      'meeting-signal-pass',
+      'slack-scan',
+      'task-hygiene',
+    ]);
+  });
+
+  test('pure 3-mode eligibility matrix across all 45 required + 18 optional skills and all grant shapes', () => {
+    // 1. Standalone: skips all 45 required, admits all 18 optional
+    for (const slug of REQUIRED_SKILLS) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'standalone' }).eligible).toBe(false);
+    }
+    for (const slug of OPTIONAL_SKILLS) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'standalone' }).eligible).toBe(true);
+    }
+
+    // 2. Local gbrain: admits all 45 required + 18 optional
+    for (const slug of [...REQUIRED_SKILLS, ...OPTIONAL_SKILLS]) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'gbrain' }).eligible).toBe(true);
+    }
+
+    // 3. Remote memory-writer full surface: admits 36 required (18 pass + 18 degraded), skips 9 host-only; admits all 18 optional
+    const writerCaps = { ...ENVELOPES.memoryWriterFull, capabilities_status: 'verified' };
+    const writerAdmittedReq = REQUIRED_SKILLS.filter((s) => isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: writerCaps }).eligible);
+    const writerSkippedReq = REQUIRED_SKILLS.filter((s) => !isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: writerCaps }).eligible);
+    expect(writerAdmittedReq).toEqual(REMOTE_ELIGIBLE_REQUIRED);
+    expect(writerSkippedReq).toEqual(HOST_ONLY_SKILLS);
+    for (const slug of OPTIONAL_SKILLS) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: writerCaps }).eligible).toBe(true);
+      expect(evaluateRemoteSkillGrant(BRAIN_MODES[slug], writerCaps).remote_admissible).toBe(true);
+    }
+
+    // 4. Remote --include-host-only: admits all 45 required
+    for (const slug of REQUIRED_SKILLS) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: writerCaps, includeHostOnly: true }).eligible).toBe(true);
+    }
+
+    // 5. Remote memory-reader (read-only grant, write_source: null): admits read-only required, blocks write-required, preserves all 18 optional
+    const readerCaps = { ...ENVELOPES.memoryReader, capabilities_status: 'verified' };
+    const readerAdmittedReq = REQUIRED_SKILLS.filter((s) => isSkillEligibleForProfile(s, BRAIN_MODES[s], { profile: 'remote', remoteCaps: readerCaps }).eligible);
+    expect(readerAdmittedReq).toEqual(READ_ONLY_REQUIRED);
+    expect(readerAdmittedReq).toContain('briefing');
+    expect(readerAdmittedReq).toContain('catch-up');
+    expect(readerAdmittedReq).toContain('message-enrichment');
+    expect(readerAdmittedReq).toContain('brain-pdf');
+    for (const slug of WRITE_REQUIRED) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: readerCaps }).eligible).toBe(false);
+    }
+    for (const slug of OPTIONAL_SKILLS) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: readerCaps }).eligible).toBe(true);
+    }
+    expect(evaluateRemoteSkillGrant(BRAIN_MODES['firecrawl'], readerCaps).remote_admissible).toBe(true);
+    expect(evaluateRemoteSkillGrant(BRAIN_MODES['exa'], readerCaps).remote_admissible).toBe(false);
+
+    // 6. Remote slug-fenced writer (direct_write.prefixes non-null): blocks unconstrained writers, admits read-only required
+    const fencedCaps = { ...ENVELOPES.slugFencedWriter, capabilities_status: 'verified' };
+    for (const slug of WRITE_REQUIRED) {
+      const r = isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: fencedCaps });
+      expect(r.eligible).toBe(false);
+      expect(r.reason).toBe('write_prefix_fenced');
+    }
+    for (const slug of READ_ONLY_REQUIRED) {
+      expect(isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: fencedCaps }).eligible).toBe(true);
+    }
+
+    // 7. Remote narrow core surface: blocks skills requiring missing ops (e.g. catch-up needs open_loops/find_pages)
+    const coreCaps = { ...ENVELOPES.coreSurface, capabilities_status: 'verified' };
+    const catchUpCore = isSkillEligibleForProfile('catch-up', BRAIN_MODES['catch-up'], { profile: 'remote', remoteCaps: coreCaps });
+    expect(catchUpCore.eligible).toBe(false);
+    expect(catchUpCore.reason).toBe('missing_ops');
+    expect(catchUpCore.missing_ops).toContain('open_loops');
+    expect(isSkillEligibleForProfile('brain-pdf', BRAIN_MODES['brain-pdf'], { profile: 'remote', remoteCaps: coreCaps }).eligible).toBe(true);
+
+    // 8. Older host capabilities_status: "unknown" -> fail-closed on op-gated required skills
+    const unknownCaps = { ...ENVELOPES.v060829OlderHost, available_operations: null, capabilities_status: 'unknown' };
+    for (const slug of REMOTE_ELIGIBLE_REQUIRED) {
+      const r = isSkillEligibleForProfile(slug, BRAIN_MODES[slug], { profile: 'remote', remoteCaps: unknownCaps });
+      expect(r.eligible).toBe(false);
+      expect(r.reason).toBe('capabilities_unknown');
+    }
+  });
+
+  test('1-RTT capability probe: whoami, capabilities --ops fallback, capabilities_status unknown, and all error contracts', () => {
+    const root = testDir('probe-contracts');
+    const traceDir = path.join(root, 'traces');
+
+    // Post-PR-1B whoami returns available_operations in 1 RTT (never calls capabilities)
+    const writer = makeFakeLauncher(root, 'writer', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-writer-1' },
+    });
+    const res1 = probeGbrainCapabilities(writer.binPath, {
+      env: { PATH: process.env.PATH, DATABASE_URL: 'postgres://sentinel-secret', GBRAIN_DIRECT_DATABASE_URL: 'postgres://sentinel-direct' },
+      neededOps: ALL_NEEDED_OPS,
+      traceDir,
+      expectedUrl: 'https://brain.example.test/mcp',
+      expectedPrincipal: 'agent-writer-1',
+    });
+    expect(res1.profile).toBe('remote');
+    expect(res1.transport).toBe('oauth');
+    expect(res1.probe).toBe('verified');
+    expect(res1.capabilities.capabilities_status).toBe('verified');
+    expect(res1.capabilities.capabilities_source).toBe('whoami');
+    expect(res1.remote_connection_id).toHaveLength(64);
+    const traceLines = fs.readFileSync(writer.traceFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(traceLines).toHaveLength(1);
+    expect(traceLines[0].args).toEqual(['whoami', '--json']);
+    expect(traceLines[0].hasDatabaseUrl).toBe(false);
+    expect(traceLines[0].hasGbrainDirectDatabaseUrl).toBe(false);
+
+    // Older host omitting available_operations falls back to capabilities --ops
+    const olderFb = makeFakeLauncher(root, 'older-fb', {
+      whoami: ENVELOPES.v060829OlderHost,
+      capabilitiesOps: FULL_MEMORY_WRITER_OPS,
+    });
+    const res2 = probeGbrainCapabilities(olderFb.binPath, { env: { PATH: process.env.PATH }, neededOps: ALL_NEEDED_OPS, traceDir });
+    expect(res2.capabilities.capabilities_status).toBe('verified');
+    expect(res2.capabilities.capabilities_source).toBe('capabilities-fallback');
+    expect(res2.capabilities.available_operations).toContain('get_page');
+
+    // Older host without capabilities --ops records capabilities_status: "unknown" (never downgrades to local)
+    const olderUnknown = makeFakeLauncher(root, 'older-unknown', {
+      whoami: ENVELOPES.v060829OlderHost,
+      capabilitiesUnsupported: true,
+    });
+    const res3 = probeGbrainCapabilities(olderUnknown.binPath, { env: { PATH: process.env.PATH }, neededOps: ALL_NEEDED_OPS, traceDir });
+    expect(res3.profile).toBe('remote');
+    expect(res3.capabilities.capabilities_status).toBe('unknown');
+    expect(res3.capabilities.available_operations).toBeNull();
+
+    // Legacy transport accepted as remote
+    const legacy = makeFakeLauncher(root, 'legacy', { whoami: ENVELOPES.legacyRemote });
+    expect(probeGbrainCapabilities(legacy.binPath, { env: { PATH: process.env.PATH }, neededOps: ALL_NEEDED_OPS }).transport).toBe('legacy');
+
+    // Local transport detected as gbrain
+    const local = makeFakeLauncher(root, 'local', { whoami: ENVELOPES.localHost });
+    expect(probeGbrainCapabilities(local.binPath, { env: { PATH: process.env.PATH } }).profile).toBe('gbrain');
+
+    // stdio transport refused as GSKILLS_REMOTE_UNSUPPORTED
+    const stdio = makeFakeLauncher(root, 'stdio', { whoami: ENVELOPES.stdioTransport });
+    expect(() => probeGbrainCapabilities(stdio.binPath, { env: { PATH: process.env.PATH } })).toThrow(/stdio/);
+    try { probeGbrainCapabilities(stdio.binPath, { env: { PATH: process.env.PATH } }); } catch (e) { expect(e.code).toBe('GSKILLS_REMOTE_UNSUPPORTED'); }
+
+    // Expected URL mismatch -> GSKILLS_REMOTE_AUTH_FAILED
+    try {
+      probeGbrainCapabilities(writer.binPath, { env: { PATH: process.env.PATH }, expectedUrl: 'https://other.example.test/mcp' });
+      expect.unreachable('should fail');
+    } catch (e) {
+      expect(e.code).toBe('GSKILLS_REMOTE_AUTH_FAILED');
+    }
+
+    // Auth 401 -> GSKILLS_REMOTE_AUTH_FAILED without leaking token
+    const authFail = makeFakeLauncher(root, 'auth-fail', {
+      whoamiError: { status: 1, stderr: 'HTTP 401 Unauthorized Bearer topsecret_token_99999' },
+    });
+    try {
+      probeGbrainCapabilities(authFail.binPath, { env: { PATH: process.env.PATH }, traceDir });
+      expect.unreachable('should fail');
+    } catch (e) {
+      expect(e.code).toBe('GSKILLS_REMOTE_AUTH_FAILED');
+      expect(JSON.stringify(e.context)).not.toContain('topsecret_token_99999');
+    }
+
+    // Unreachable -> GSKILLS_REMOTE_UNREACHABLE (retries: 3)
+    const netFail = makeFakeLauncher(root, 'net-fail', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED https://brain.example.test/mcp' },
+    });
+    try {
+      probeGbrainCapabilities(netFail.binPath, { env: { PATH: process.env.PATH }, traceDir });
+      expect.unreachable('should fail');
+    } catch (e) {
+      expect(e.code).toBe('GSKILLS_REMOTE_UNREACHABLE');
+      expect(e.retries).toBe(3);
+    }
+
+    // Broken launcher ("GBrain runtime is missing") -> GSKILLS_REMOTE_LAUNCHER_BROKEN + redacted trace file
+    const brokenRuntime = makeFakeLauncher(root, 'broken-runtime', {
+      whoamiError: { status: 1, stderr: 'GBrain runtime is missing; Bearer secret_leak_xyz12345' },
+    });
+    try {
+      probeGbrainCapabilities(brokenRuntime.binPath, { env: { PATH: process.env.PATH }, traceDir });
+      expect.unreachable('should fail');
+    } catch (e) {
+      expect(e.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+      expect(e.context.trace).toBeTruthy();
+      const traceText = fs.readFileSync(e.context.trace, 'utf8');
+      expect(traceText).not.toContain('secret_leak_xyz12345');
+    }
+
+    // Malformed JSON stdout -> GSKILLS_REMOTE_LAUNCHER_BROKEN
+    const badJson = makeFakeLauncher(root, 'bad-json', { whoamiRaw: 'not-json-output\n' });
+    try {
+      probeGbrainCapabilities(badJson.binPath, { env: { PATH: process.env.PATH }, traceDir });
+      expect.unreachable('should fail');
+    } catch (e) {
+      expect(e.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+    }
+  });
+
+  test('end-to-end install_profile: remote (memory-writer default, --include-host-only, gskills add <skill>, status, doctor, uninstall) with ~/.gbrain and DATABASE_URL isolation sentinels', () => {
+    const decoyLog = [];
+    const { root, env, paths } = makeBaseMachine('remote-e2e', {
+      extraEnv: {
+        DATABASE_URL: 'postgres://sentinel-do-not-pass',
+        GBRAIN_DIRECT_DATABASE_URL: 'postgres://sentinel-direct-do-not-pass',
+      },
+    });
+    const decoyTrace = path.join(root, 'decoy-calls.txt');
+    const decoyBin = path.join(path.dirname(env.PATH.split(':')[0]), 'decoy-bin');
+    fs.mkdirSync(decoyBin, { recursive: true });
+    fs.writeFileSync(path.join(decoyBin, 'gbrain'), '#!/bin/sh\necho "$@" >> ' + shellQuote(decoyTrace) + '\nexit 99\n', { mode: 0o755 });
+    env.PATH = decoyBin + ':' + env.PATH;
+
+    // Sentinel file at ~/.gbrain (must never be touched or overwritten in remote profile!)
+    const gbrainSentinel = path.join(paths.home, '.gbrain');
+    const sentinelBytes = 'SENTINEL_NO_LOCAL_GBRAIN_TOUCH_2026';
+    fs.writeFileSync(gbrainSentinel, sentinelBytes);
+    const sentinelStatBefore = fs.statSync(gbrainSentinel);
+
+    const launcher = makeFakeLauncher(root, 'remote-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-writer-1' },
+    });
+
+    // 1. Install with --install-profile remote & --gbrain-bin
+    const r = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath], env);
+    expect(r.status, r.out).toBe(0);
+    const st = readJson(paths.state);
+    expect(st.install_profile).toBe('remote');
+    expect(st.gbrain_bin).toBe(launcher.binPath);
+    expect(st.gbrain_root).toBe(launcher.launcherRoot);
+    expect(st.remote_transport).toBe('oauth');
+    expect(st.remote_probe).toBe('verified');
+    expect(st.resolver_state_root).toBe(env.GSKILLS_STATE_ROOT);
+    expect(st.remote_connection_id).toHaveLength(64);
+
+    // Every default remote-eligible required skill installed; all 7 default host-only skipped
+    for (const slug of DEFAULT_REMOTE_REQUIRED) expect(st.skills[slug], slug).toBeTruthy();
+    for (const slug of DEFAULT_HOST_ONLY) expect(st.skills[slug], slug).toBeUndefined();
+    const skippedHostNames = st.remote_skipped.filter((x) => x.reason === 'host_only').map((x) => x.name).sort();
+    expect(skippedHostNames).toEqual(DEFAULT_HOST_ONLY);
+
+    // 2. gskills status (human & JSON)
+    const statusHuman = gskills(['status'], env);
+    expect(statusHuman.status, statusHuman.out).toBe(0);
+    expect(statusHuman.stdout).toContain('Profile: remote (oauth, ' + launcher.binPath + '; ' + Object.keys(st.skills).length + ' installed, 7 host-only skipped; probe verified)');
+    const statusJson = JSON.parse(gskills(['status', '--json'], env).stdout);
+    expect(statusJson.install_profile).toBe('remote');
+    expect(statusJson.remote.probe).toBe('verified');
+    expect(statusJson.remote.host_only_skipped.sort()).toEqual(DEFAULT_HOST_ONLY);
+
+    // 3. gskills doctor --json reports ok + remote status ok
+    const docRes = gskills(['doctor', '--json'], env);
+    expect(docRes.status, docRes.out).toBe(0);
+    const doc = JSON.parse(docRes.stdout).doctor;
+    expect(doc.status).toBe('ok');
+    expect(doc.remote.status).toBe('ok');
+
+    // 4. Single-skill opt-in: gskills add brain-storage installs that 1 host-only skill without the other 6
+    const addOne = gskills(['add', 'brain-storage', '--yes'], env);
+    expect(addOne.status, addOne.out).toBe(0);
+    const stAfterOne = readJson(paths.state);
+    expect(stAfterOne.skills['brain-storage']).toBeTruthy();
+    expect(stAfterOne.skills['cold-start']).toBeUndefined();
+    expect(stAfterOne.explicit_skills).toContain('brain-storage');
+
+    // 5. --include-host-only installs all 7 default host-only skills
+    const withHost = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--include-host-only'], env);
+    expect(withHost.status, withHost.out).toBe(0);
+    const stWithHost = readJson(paths.state);
+    for (const slug of DEFAULT_HOST_ONLY) expect(stWithHost.skills[slug], slug).toBeTruthy();
+    expect(stWithHost.include_host_only).toBe(true);
+
+    // 6. Decoy gbrain earlier on PATH was NEVER invoked, and deleting the bound launcher fails closed!
+    expect(fs.existsSync(decoyTrace)).toBe(false);
+    fs.rmSync(launcher.binPath);
+    const docBroken = JSON.parse(gskills(['doctor', '--json'], env).stdout).doctor;
+    expect(docBroken.remote.status).toBe('broken');
+    expect(docBroken.remote.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+    const failClosed = install(REPO, ['--yes', '--harness', 'codex', '--json'], env);
+    expect(failClosed.status).toBe(1);
+    expect(jsonError(failClosed).code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
+    expect(fs.existsSync(decoyTrace)).toBe(false);
+
+    // 7. Uninstall succeeds cleanly without local host gbrain
+    const un = gskills(['uninstall', '--yes'], env);
+    expect(un.status, un.out).toBe(0);
+
+    // 8. Verify ~/.gbrain sentinel bytes & mtime untouched across the ENTIRE lifecycle!
+    expect(fs.readFileSync(gbrainSentinel, 'utf8')).toBe(sentinelBytes);
+    expect(fs.statSync(gbrainSentinel).mtimeMs).toBe(sentinelStatBefore.mtimeMs);
+  });
+
+  test('remote memory-reader (read-only) blocks write-required skills and admits read-only + all optional skills', () => {
+    const { root, env, paths } = makeBaseMachine('remote-reader');
+    const launcher = makeFakeLauncher(root, 'reader-brain', {
+      whoami: ENVELOPES.memoryReader,
+      connection: { status: 'installed', mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-reader-1' },
+    });
+
+    const r = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath, '--all'], env);
+    expect(r.status, r.out).toBe(0);
+    const st = readJson(paths.state);
+    expect(st.install_profile).toBe('remote');
+
+    for (const slug of READ_ONLY_REQUIRED) expect(st.skills[slug], 'read-only ' + slug).toBeTruthy();
+    for (const slug of WRITE_REQUIRED) expect(st.skills[slug], 'write ' + slug).toBeUndefined();
+    for (const slug of OPTIONAL_SKILLS) expect(st.skills[slug], 'optional ' + slug).toBeTruthy();
+  });
+
+  test('offline staging (remote_probe: unverified) -> online gskills sync re-probe -> scheduled sync transient outage preservation', () => {
+    const { root, env, paths } = makeBaseMachine('remote-sync');
+    // Set up a bare local git origin so gskills sync runs 100% offline
+    const originRepo = path.join(root, 'origin-gskills');
+    fs.cpSync(REPO, originRepo, {
+      recursive: true,
+      filter: (src) => !src.includes(path.sep + '.git') && !src.includes(path.sep + 'node_modules'),
+    });
+    const gitBin = whichReal('git');
+    const { spawnSync } = require('node:child_process');
+    const git = (args) => {
+      const r = spawnSync(gitBin, args, { cwd: originRepo, encoding: 'utf8', env: { ...env, GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test' } });
+      if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+      return r.stdout.trim();
+    };
+    git(['init', '-b', 'main']);
+    git(['add', '.']);
+    git(['commit', '-m', 'seed']);
+
+    // Stage offline connection receipt (verified: false -> install must NOT spawn whoami subprocess!)
+    const launcher = makeFakeLauncher(root, 'staged-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: false, mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-staged-1' },
+    });
+
+    const r = install(originRepo, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath, '--sync-channel', 'main'], env);
+    expect(r.status, r.out).toBe(0);
+    expect(fs.existsSync(launcher.traceFile)).toBe(false);
+    const st1 = readJson(paths.state);
+    expect(st1.remote_probe).toBe('unverified');
+    expect(gskills(['status'], env).stdout).toContain('probe unverified');
+
+    // Online gskills sync re-probes and flips remote_probe -> verified
+    const syncOnline = gskills(['sync', '--channel', 'main', '--origin', originRepo, '--json'], env);
+    expect(syncOnline.status, syncOnline.out).toBe(0);
+    const syncOnlineJson = JSON.parse(syncOnline.stdout);
+    expect(syncOnlineJson.data.remote_sync.reprobed).toBe(true);
+    expect(syncOnlineJson.data.remote_sync.probe).toBe('verified');
+    const st2 = readJson(paths.state);
+    expect(st2.remote_probe).toBe('verified');
+    expect(st2.remote_capabilities.capabilities_status).toBe('verified');
+
+    // Simulate transient outage: scheduled sync warns and preserves recorded snapshot without failing
+    fs.writeFileSync(launcher.cfgFile, JSON.stringify({
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED https://brain.example.test/mcp' },
+    }, null, 2));
+    const syncOutage = gskills(['sync', '--scheduled', '--channel', 'main', '--origin', originRepo, '--json'], env);
+    expect(syncOutage.status, syncOutage.out).toBe(0);
+    const syncOutageJson = JSON.parse(syncOutage.stdout);
+    expect(syncOutageJson.data.remote_sync.reused_cached).toBe(true);
+    expect(readJson(paths.state).remote_capabilities.available_operations).toEqual(st2.remote_capabilities.available_operations);
+  });
+
+  test('gbrain -> remote one-time migration preserves already-installed host-only skills and switches resolver to GSKILLS_HOME', () => {
+    const { root, env, paths } = makeBaseMachine('migrate-gbrain-to-remote');
+    // Seed a prior local gbrain install state + a pre-existing host-only skill on disk
+    fs.mkdirSync(path.join(paths.skills, 'brain-storage'), { recursive: true });
+    fs.writeFileSync(path.join(paths.skills, 'brain-storage', 'SKILL.md'), fs.readFileSync(path.join(REPO, 'skills', 'brain-storage', 'SKILL.md')));
+    writeJson(paths.state, {
+      schema_version: 1,
+      install_profile: 'gbrain',
+      resolver_state_root: paths.gbrainDir,
+      gskills_version: '1.0.0',
+      level: 0,
+      sets: ['default'],
+      all_sets: false,
+      harnesses: { codex: { version: '0.170.0', catalog: 'codex-user' } },
+      skills: { 'brain-storage': { digest: 'old', proactive: 'on-request', set: 'default' } },
+      gbrain_pins: {},
+    });
+
+    const launcher = makeFakeLauncher(root, 'migrated-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', mcp_url: 'https://brain.example.test/mcp', client_id: 'agent-migrated' },
+    });
+
+    const r = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', launcher.binPath], env);
+    expect(r.status, r.out).toBe(0);
+    const st = readJson(paths.state);
+    expect(st.install_profile).toBe('remote');
+    expect(st.migrated_from).toBe('gbrain');
+    expect(st.resolver_state_root).toBe(env.GSKILLS_STATE_ROOT);
+    // Already-installed host-only skill preserved with notice; other un-installed default host-only skills skipped
+    expect(st.skills['brain-storage']).toBeTruthy();
+    expect(st.skills['cold-start']).toBeUndefined();
+    expect(r.out).toContain('Migrated from local GBrain to remote');
+  });
+
+  test('resolveSetClosure emits GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY when a skill composes a skipped host-only skill', () => {
+    const root = testDir('remote-compose-dep');
+    const parentDir = path.join(root, 'skills', 'parent-demo');
+    const childDir = path.join(root, 'skills', 'host-child');
+    fs.mkdirSync(parentDir, { recursive: true });
+    fs.mkdirSync(childDir, { recursive: true });
+    fs.writeFileSync(path.join(parentDir, 'SKILL.md'), [
+      '---',
+      'name: parent-demo',
+      'description: Demo parent skill that requires a host-only skill.',
+      'composes:',
+      '  - skill: host-child',
+      '    mode: required',
+      '---',
+      '# Parent Demo',
+      '',
+      '## Composed Skills',
+      '- host-child',
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(childDir, 'SKILL.md'), '---\nname: host-child\ndescription: Host only child.\n---\n# Host Child\n');
+
+    const catalog = [
+      { name: 'parent-demo', dir: parentDir },
+      { name: 'host-child', dir: childDir },
+    ];
+    const modes = {
+      'parent-demo': { brain_mode: 'required', brain_ops: ['read'], remote_status: 'pass', remote_mcp: { supported: true, requires_gbrain_cli: false, required_ops: ['search'], optional_ops: [], requires_unconstrained_write: false, expected_after: null } },
+      'host-child': { brain_mode: 'required', brain_ops: ['host'], remote_status: 'host-only', remote_mcp: { supported: false, requires_gbrain_cli: false, required_ops: [], optional_ops: [], requires_unconstrained_write: false, expected_after: null } },
+    };
+    const res = resolveSetClosure(catalog, [catalog[0]], {
+      profile: 'remote',
+      modes,
+      remoteCaps: { ...ENVELOPES.memoryWriterFull, capabilities_status: 'verified' },
+    });
+    expect(res.warnings.some((w) => w.code === 'GSKILLS_REMOTE_HOST_ONLY_DEPENDENCY' && w.child === 'host-child')).toBe(true);
+    expect(res.skills.map((s) => s.name)).toEqual(['parent-demo']);
+
+    const resOptIn = resolveSetClosure(catalog, [catalog[0]], {
+      profile: 'remote',
+      modes,
+      includeHostOnly: true,
+      remoteCaps: { ...ENVELOPES.memoryWriterFull, capabilities_status: 'verified' },
+    });
+    expect(resOptIn.warnings).toEqual([]);
+    expect(resOptIn.skills.map((s) => s.name)).toEqual(['host-child', 'parent-demo']);
+  });
+});

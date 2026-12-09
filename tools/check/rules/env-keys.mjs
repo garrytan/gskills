@@ -6,7 +6,8 @@ import { parseCredentialRequirements } from "../../../lib/core/credentials.js";
 export const id = "env-keys";
 export const description = "the environment variables each skill reads are found by reading its code and its helpers, must match the env list in its SKILL.md, and secret-class env vars must map to credentials[]";
 
-const COMMON = new Set(["HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TERM", "CI", "NODE_ENV", "EDITOR", "VISUAL", "NO_COLOR", "FORCE_COLOR", "DEBUG", "OLDPWD", "HOSTNAME", "IFS", "RANDOM", "SECONDS", "LINENO", "BASH_SOURCE", "PPID", "UID", "EUID", "OSTYPE"]);
+const COMMON = new Set(["HOME", "PATH", "PWD", "USER", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TERM", "CI", "NODE_ENV", "EDITOR", "VISUAL", "NO_COLOR", "FORCE_COLOR", "DEBUG", "OLDPWD", "HOSTNAME", "IFS", "RANDOM", "SECONDS", "LINENO", "BASH_SOURCE", "PPID", "UID", "EUID", "OSTYPE", "GBRAIN_BIN", "GBRAIN_HOME", "GBRAIN_ROOT", "BUN_INSTALL"]);
+const OPTIONAL_AMBIENT = new Set(["GSKILLS_HOME"]);
 const NON_SECRET_CONFIG = new Set([
   "BRAIN_DIR",
   "CLAUDE_CONFIG_DIR",
@@ -98,7 +99,7 @@ export function run(ctx) {
     }
     const read = new Set(reads.map((r) => r.name));
     const reported = new Set();
-    for (const r of reads) if (!declared.includes(r.name) && !reported.has(r.name)) { reported.add(r.name); out.push(finding(id, r.path, r.line, dir + " reads " + r.name + " but its SKILL.md env list does not name it")); }
+    for (const r of reads) if (!declared.includes(r.name) && !OPTIONAL_AMBIENT.has(r.name) && !reported.has(r.name)) { reported.add(r.name); out.push(finding(id, r.path, r.line, dir + " reads " + r.name + " but its SKILL.md env list does not name it")); }
     for (const name of declared) if (!read.has(name)) out.push(finding(id, rel, fm.lineOfKey.env || 1, "env lists " + name + " but no code reachable from " + dir + " reads it"));
 
     if (!locked.has(dir)) {
