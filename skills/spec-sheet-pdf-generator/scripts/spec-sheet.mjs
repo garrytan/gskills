@@ -484,6 +484,13 @@ export function lintSpec(spec) {
       }
       if (d.axis !== undefined && (typeof d.axis !== 'string' || !['x', 'y', 'z'].includes(d.axis.trim().toLowerCase()))) {
         err('SS_DIM_INVALID', dp + '.axis', 'Dimension "' + String(d.id || i) + '" specifies unsupported axis "' + String(d.axis) + '".', 'Use axis "x", "y", or "z".');
+      } else {
+        const vn = normalizeViewName(d.view);
+        const ax = String(d.axis || 'x').trim().toLowerCase();
+        const allowedAxes = { front: ['x', 'y'], top: ['x', 'z'], side: ['y', 'z'] }[vn];
+        if (allowedAxes && !allowedAxes.includes(ax)) {
+          err('SS_DIM_INVALID', dp + '.axis', 'Dimension "' + String(d.id || i) + '" axis "' + ax + '" is not projected on "' + vn + '" view (allowed: ' + allowedAxes.join(', ') + ').', 'Place axis "' + ax + '" on a view that projects it (front: x/y, top: x/z, side: y/z).');
+        }
       }
       if (d.label_offset_mm !== undefined && Number(d.label_offset_mm) < 10) {
         warn('SS_DIM_SPACING', dp + '.label_offset_mm', 'Dimension offset (' + d.label_offset_mm + ' mm) is below the 10 mm minimum outline clearance.', 'Increase label_offset_mm to >= 10 mm per open-drafting-standard §6.');

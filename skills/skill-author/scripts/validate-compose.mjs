@@ -403,8 +403,9 @@ function runPortableValidation(targetRecords, allRecords, { aliasMode = 'warn' }
           const a = cleanHeading(anchor);
           if (!a) return false;
           if (h.toLowerCase() === a.toLowerCase()) return true;
-          if (/^§\d+(?:\.\d+)*$/.test(a)) {
-            const re = new RegExp('(?:^|[\\s(\\[])' + escapeRe(a) + '(?:\\.(?!\\d)|(?=$|[\\s:,;—–)\\]]))', 'i');
+          const symMatch = /^§\s*(\d+(?:\.\d+)*)$/.exec(a);
+          if (symMatch) {
+            const re = new RegExp('(?:^|[\\s(\\[])§\\s*' + escapeRe(symMatch[1]) + '(?:\\.(?!\\d)|(?=$|[\\s:,;—–)\\]]))', 'i');
             return re.test(h);
           }
           const slugify = (x) => x.toLowerCase().replace(/[^a-z0-9§]+/g, '-').replace(/^-+|-+$/g, '');

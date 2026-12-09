@@ -150,7 +150,7 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
     expect(badSubSecRes.ok).toBe(false);
     expect(badSubSecRes.errors.some((e) => e.code === 'composes/section-missing')).toBe(true);
 
-    const okMidSec = writeSkill('ok-midsec', 'mutating: true\ncomposes: [{ skill: subsec-leaf, mode: required, sections: ["§1.1", "§2"] }]\n', '# Ok Midsec\n');
+    const okMidSec = writeSkill('ok-midsec', 'mutating: true\ncomposes: [{ skill: subsec-leaf, mode: required, sections: ["§1.1", "§2", "§ 2"] }]\n', '# Ok Midsec\n');
     const okMidSecRes = await validateComposePath(okMidSec, { skillsRoot: root, noCanonical: true });
     expect(okMidSecRes.ok).toBe(true);
 

@@ -420,6 +420,14 @@ describe('skills/spec-sheet-pdf-generator/scripts/spec-sheet.mjs — offline lin
     ];
     expect(lintSpec(overflowSeg).errors.some((e) => e.code === 'SS_DIM_SPAN_OVERFLOW')).toBe(true);
 
+    // Non-projected view/axis pairs (front:z, top:y, side:x) fail lint with SS_DIM_INVALID
+    const badViewAxis = sampleSpec();
+    badViewAxis.dimensions.push({ id: 'D6', axis: 'z', view: 'front', nominal: 40, span: 'overall', reference: false, label_offset_mm: 12 });
+    expect(lintSpec(badViewAxis).errors.some((e) => e.code === 'SS_DIM_INVALID')).toBe(true);
+    const badTopY = sampleSpec();
+    badTopY.dimensions.push({ id: 'D7', axis: 'y', view: 'top', nominal: 60, span: 'overall', reference: false, label_offset_mm: 12 });
+    expect(lintSpec(badTopY).errors.some((e) => e.code === 'SS_DIM_INVALID')).toBe(true);
+
     // 3. Supplied dimensions[] rendered with tolerances, (REF) parentheses, and reactive label_offset_mm
     expect(svg).toContain('data-dim-id="D1"');
     expect(svg).toContain('data-dim-id="D2"');
