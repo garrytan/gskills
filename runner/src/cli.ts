@@ -163,7 +163,9 @@ export function splitArgs(
   if (rawTier !== null && (rawModels !== undefined || hasRunnerModel)) return "pass either --tier or --model/--models, not both";
   if (rawModels !== undefined && hasRunnerModel) return "pass either --models or --model, not both";
   if (rawTier !== null || rawModels !== undefined) {
-    const resolved = resolveSubjectModels({ models: rawModels, tier: rawTier as "1" | "2" | "all" | null });
+    const loadedPol = loadPolicyForFlags(rest);
+    if (!loadedPol.ok) return loadedPol.code + ": " + loadedPol.message + " (" + loadedPol.fix + ")";
+    const resolved = resolveSubjectModels({ models: rawModels, tier: rawTier as "1" | "2" | "all" | null }, loadedPol.policy);
     if (!resolved.ok) return resolved.code + ": " + resolved.message + " (" + resolved.fix + ")";
     rest.push("--model", resolved.models.join(","));
   }
@@ -267,7 +269,9 @@ export function normalizeRunnerModelFlags(
             return { ok: false, code: "E_MODEL_POLICY", message: p + " is retired and forbidden across all gskills evals", fix: "Use active Tier 1/Tier 2 models (claude-opus-5-5, google/gemini-4-carbon, google/gemini-4-neon, particle-ai/particle-1, claude-fable-5-2, gpt-6.2-astra)." };
           }
         }
-        models = parts.map(canonicalModelId);
+        const resolvedSubjects = resolveSubjectModels({ models: parts }, activePolicy);
+        if (!resolvedSubjects.ok) return resolvedSubjects;
+        models = resolvedSubjects.models;
         if (a.includes("=")) out[i] = "--model=" + models.join(",");
         else if (i + 1 < out.length) out[i + 1] = models.join(",");
       }
@@ -287,17 +291,19 @@ export function normalizeRunnerModelFlags(
       }
     }
   }
-  if (!explicitJudge && models.length > 1) {
+  if (!explicitJudge && models.length > 0) {
     const picked = defaultProductionJudgeFor(models, activePolicy);
     if (!picked) {
       return {
         ok: false,
         code: "E_JUDGE_POLICY",
-        message: "no active non-Google cross-family judge can score all subjects in one call: " + models.join(", "),
-        fix: "Split subjects into separate calls by provider family (or pass an eligible --judge-model).",
+        message: "no active non-Google cross-family judge can score subject(s) in one call: " + models.join(", "),
+        fix: "Split subjects into separate calls by provider family, enable an eligible judge in --policy, or pass --judge-model.",
       };
     }
-    out.push("--judge-model", picked);
+    if (models.length > 1) {
+      out.push("--judge-model", picked);
+    }
   }
   return { ok: true, rest: out, policy: activePolicy };
 }
@@ -992,6 +998,7 @@ function offlineCheckKeys(argv: string[], env: Env): number {
   let modelsRaw: string | undefined;
   let tier: "1" | "2" | "all" | null = null;
   let judge: string | null = null;
+  let noJudge = false;
   let policyPath: string | null = null;
   let includeUsersim = false;
   let json = false;
@@ -1006,6 +1013,7 @@ function offlineCheckKeys(argv: string[], env: Env): number {
       tier = v;
     } else if (a === "--judge-model") judge = argv[++i] ?? null;
     else if (a.startsWith("--judge-model=")) judge = a.slice("--judge-model=".length);
+    else if (a === "--no-judge") noJudge = true;
     else if (a === "--policy") policyPath = argv[++i] ?? null;
     else if (a.startsWith("--policy=")) policyPath = a.slice("--policy=".length);
     else if (a === "--usersim") includeUsersim = true;
@@ -1013,6 +1021,7 @@ function offlineCheckKeys(argv: string[], env: Env): number {
     else if (a === "--help" || a === "-h") return io.out(USAGE), 0;
     else return usage("unknown check-keys option " + a);
   }
+  if (noJudge && judge !== null) return usage("check-keys accepts either --judge-model or --no-judge, not both");
   const loadedPolicy = loadPolicyForFlags(policyPath ? ["--policy", policyPath] : []);
   if (!loadedPolicy.ok) {
     if (json) console.log(JSON.stringify(loadedPolicy, null, 2));
@@ -1026,13 +1035,13 @@ function offlineCheckKeys(argv: string[], env: Env): number {
     else io.err(resolved.code + " " + resolved.message + "\n" + resolved.code + " fix: " + resolved.fix);
     return 2;
   }
-  const effectiveJudge = judge ?? defaultProductionJudgeFor(resolved.models, activePolicy);
-  if (!effectiveJudge && resolved.models.length > 1) {
+  const effectiveJudge = noJudge ? null : (judge ?? defaultProductionJudgeFor(resolved.models, activePolicy));
+  if (!noJudge && !effectiveJudge) {
     const err = {
       ok: false,
       code: "E_JUDGE_POLICY",
-      message: "no active non-Google cross-family judge can score all subjects in one call: " + resolved.models.join(", "),
-      fix: "Split subjects into separate calls by provider family (or pass an eligible --judge-model).",
+      message: "no active non-Google cross-family judge can score subject(s): " + resolved.models.join(", "),
+      fix: "Split subjects by provider family, enable an eligible judge in --policy, or pass --no-judge for judge-free runs.",
     };
     if (json) console.log(JSON.stringify(err, null, 2));
     else io.err(err.code + " " + err.message + "\n" + err.code + " fix: " + err.fix);

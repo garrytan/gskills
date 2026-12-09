@@ -285,11 +285,15 @@ function resolveCellWorkDir(cellDir: string, taskId: string): string | null {
   return null;
 }
 
+export const WORKSPACE_ARCHIVE_VERSION = 2;
+
 export interface WorkspaceArchive {
+  archive_version?: number;
   files: Record<string, string>;
   modes?: Record<string, number>;
   dirs?: string[];
   dir_modes?: Record<string, number>;
+  root_mode?: number;
   truncated: boolean;
   dropped: number;
 }
@@ -329,7 +333,22 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
   let fileCount = 0;
   let dirCount = 0;
   let byteCount = 0;
-  if (!existsSync(workDir)) return { files, modes, dirs, dir_modes, truncated: false, dropped: 0 };
+  if (!existsSync(workDir)) {
+    return { archive_version: WORKSPACE_ARCHIVE_VERSION, files, modes, dirs, dir_modes, truncated: false, dropped: 0 };
+  }
+  let root_mode: number | undefined;
+  try {
+    const rootStat = lstatSync(workDir);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || (rootStat.mode & 0o7000) !== 0) {
+      truncated = true;
+      dropped++;
+    } else {
+      root_mode = rootStat.mode & 0o777;
+    }
+  } catch {
+    truncated = true;
+    dropped++;
+  }
   const walk = (rel: string, depth: number): boolean => {
     if (depth > 10) {
       truncated = true;
@@ -358,7 +377,7 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       if (entry.isDirectory()) {
         try {
           const dirStat = lstatSync(abs);
-          if (dirStat.isSymbolicLink() || dirCount >= ARCHIVE_MAX_DIRS) {
+          if (dirStat.isSymbolicLink() || (dirStat.mode & 0o7000) !== 0 || dirCount >= ARCHIVE_MAX_DIRS) {
             truncated = true;
             dropped++;
             continue;
@@ -377,7 +396,7 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       } else if (entry.isFile()) {
         try {
           const st = lstatSync(abs);
-          if (st.isSymbolicLink() || fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
+          if (st.isSymbolicLink() || (st.mode & 0o7000) !== 0 || fileCount >= ARCHIVE_MAX_FILES || byteCount + st.size > ARCHIVE_MAX_BYTES) {
             truncated = true;
             dropped++;
             continue;
@@ -427,7 +446,16 @@ export function archiveWorkspaceDir(workDir: string, delta?: any): WorkspaceArch
       }
     }
   }
-  return { files, modes, dirs, dir_modes, truncated, dropped };
+  return {
+    archive_version: WORKSPACE_ARCHIVE_VERSION,
+    files,
+    modes,
+    dirs,
+    dir_modes,
+    ...(typeof root_mode === "number" ? { root_mode } : {}),
+    truncated,
+    dropped,
+  };
 }
 
 export interface HostEvidenceArchive {
@@ -933,12 +961,21 @@ function regradeArchivedControlRecord(options: {
   const prevCheck = options.rec.check;
   const prevOutcome = options.rec.outcome_state;
   // Live execution runs a non-placeholder shell check before precheck.mjs; replay does not re-run that
-  // shell check, so require proof that the shell check passed (or fail closed to a cache miss).
-  if (hasShellCheckCommand(options.task, options.rawTask)) {
-    const shellProvenPassed =
-      options.shellCheckPassed === true ||
-      (options.shellCheckPassed === undefined && prevCheck === true);
-    if (!shellProvenPassed) {
+  // shell check, so require explicit shell_check_passed === true proof (fail closed on legacy/ambiguous entries).
+  if (hasShellCheckCommand(options.task, options.rawTask) && options.shellCheckPassed !== true) {
+    return "error";
+  }
+  // Require versioned v2 archive metadata (complete file/dir modes + root mode) so legacy archives that
+  // omitted non-executable or directory modes fail closed to a clean cache miss instead of fabricating modes.
+  if (options.archive.archive_version !== WORKSPACE_ARCHIVE_VERSION) {
+    return "error";
+  }
+  if (!options.archive.modes || typeof options.archive.modes !== "object") {
+    return "error";
+  }
+  if (options.archive.root_mode !== undefined) {
+    const rm = options.archive.root_mode;
+    if (typeof rm !== "number" || !Number.isInteger(rm) || rm < 0 || rm > 0o777) {
       return "error";
     }
   }
@@ -953,15 +990,16 @@ function regradeArchivedControlRecord(options: {
     for (const [rel, b64] of Object.entries(options.archive.files)) {
       const dst = validateArchiveRelativePath(rel, scratchRoot);
       if (!dst) return "error";
+      if (!Object.prototype.hasOwnProperty.call(options.archive.modes, rel)) {
+        return "error";
+      }
+      const mode = options.archive.modes[rel];
+      if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
+        return "error";
+      }
       mkdirSync(dirname(dst), { recursive: true });
       writeFileSync(dst, Buffer.from(b64, "base64"));
-      if (options.archive.modes && Object.prototype.hasOwnProperty.call(options.archive.modes, rel)) {
-        const mode = options.archive.modes[rel];
-        if (typeof mode !== "number" || !Number.isInteger(mode) || mode < 0 || mode > 0o777) {
-          return "error";
-        }
-        chmodSync(dst, mode);
-      }
+      chmodSync(dst, mode);
     }
     if (options.archive.dir_modes) {
       const dirModeEntries = Object.entries(options.archive.dir_modes).sort(
@@ -975,6 +1013,9 @@ function regradeArchivedControlRecord(options: {
         mkdirSync(dst, { recursive: true });
         chmodSync(dst, mode);
       }
+    }
+    if (typeof options.archive.root_mode === "number") {
+      chmodSync(scratchRoot, options.archive.root_mode);
     }
     const wsOutput = readWorkspaceOutputFromDir(scratch, options.delta);
     const reply = Array.isArray(options.rec.turns) && options.rec.turns.length ? String(options.rec.turns.at(-1) ?? "") : "";

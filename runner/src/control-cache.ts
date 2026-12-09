@@ -304,7 +304,10 @@ function hasValidControlCacheMarker(dir: string): boolean {
 
 const HEX64_RE = /^[0-9a-f]{64}$/;
 
-function isVerifiedControlCacheReceiptFile(filePath: string, expectedSessionKey: string): boolean {
+function parseControlCacheReceiptShape(
+  filePath: string,
+  expectedSessionKey: string,
+): ControlCacheEntry<Record<string, unknown>> | null {
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<ControlCacheEntry<Record<string, unknown>>>;
     if (
@@ -313,19 +316,26 @@ function isVerifiedControlCacheReceiptFile(filePath: string, expectedSessionKey:
       parsed.schema_version !== 1 ||
       parsed.session_key !== expectedSessionKey ||
       typeof parsed.grading_key !== "string" ||
-      !HEX64_RE.test(parsed.grading_key) ||
+      parsed.grading_key.length === 0 ||
       typeof parsed.created_at !== "string" ||
+      parsed.created_at.length === 0 ||
       typeof parsed.content_sha256 !== "string" ||
       !HEX64_RE.test(parsed.content_sha256) ||
       !parsed.payload ||
       typeof parsed.payload !== "object"
     ) {
-      return false;
+      return null;
     }
-    return sha256Hex(stableJson(parsed.payload)) === parsed.content_sha256;
+    return parsed as ControlCacheEntry<Record<string, unknown>>;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isVerifiedControlCacheReceiptFile(filePath: string, expectedSessionKey: string): boolean {
+  const parsed = parseControlCacheReceiptShape(filePath, expectedSessionKey);
+  if (!parsed) return false;
+  return sha256Hex(stableJson(parsed.payload)) === parsed.content_sha256;
 }
 
 function assertAdoptableUnmarkedCacheDir(dir: string): void {
@@ -465,6 +475,17 @@ export function purgeControlCache(cacheDir: string): { purged_files: number; cac
       const isOrphanTemp = Boolean(tempMatch && tempMatch[1]!.startsWith(shard.name));
       if (item.isSymbolicLink() || !item.isFile() || (!isEntry && !isOrphanTemp)) {
         throw new Error("E_CONTROL_CACHE_UNSAFE: refusing to purge " + dir + "; unexpected non-cache entry " + itemPath);
+      }
+      if (isEntry) {
+        const expectedSessionKey = item.name.slice(0, 64);
+        if (!parseControlCacheReceiptShape(itemPath, expectedSessionKey)) {
+          throw new Error(
+            "E_CONTROL_CACHE_UNSAFE: refusing to purge " +
+              dir +
+              "; candidate file is not a gskills control-cache receipt: " +
+              itemPath,
+          );
+        }
       }
       filesToDelete.push(itemPath);
     }

@@ -227,9 +227,29 @@ export function resolveSubjectModels(
     return { ok: true, models: resolved };
   }
 
-  if (input.tier === "1") return { ok: true, models: [...TIER1_MODELS] };
-  if (input.tier === "2") return { ok: true, models: [...TIER2_MODELS] };
-  if (input.tier === "all") return { ok: true, models: [...ALL_SUBJECT_MODELS] };
+  const tierModels =
+    input.tier === "1"
+      ? [...TIER1_MODELS]
+      : input.tier === "2"
+        ? [...TIER2_MODELS]
+        : input.tier === "all"
+          ? [...ALL_SUBJECT_MODELS]
+          : null;
+  if (tierModels) {
+    for (const id of tierModels) {
+      const row = policy.models[id];
+      if (isRetiredModel(id) || !row || row.refused_because || !row.roles.includes("subject")) {
+        const reason = row?.refused_because ? " (" + row.refused_because + ")" : "";
+        return {
+          ok: false,
+          code: "E_MODEL_POLICY",
+          message: "tier " + input.tier + " includes disallowed subject model " + JSON.stringify(id) + reason + " under " + policy.name,
+          fix: "Pass explicit active --models (" + validList + ") or enable " + id + " in the selected policy.",
+        };
+      }
+    }
+    return { ok: true, models: tierModels };
+  }
 
   return {
     ok: false,

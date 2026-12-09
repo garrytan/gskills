@@ -1510,7 +1510,7 @@ describe("7-lever cost-engineering runner primitives", () => {
       };
       const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
       const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
-      const emptyArchive = { files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: {}, dirs: [], truncated: false, dropped: 0 };
+      const emptyArchive = { archive_version: 2, files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: { "out.txt": 0o644 }, dirs: [], dir_modes: {}, root_mode: 0o755, truncated: false, dropped: 0 };
 
       const records: Array<{ taskId: string; rec: any }> = [
         { taskId: "t-must", rec: { model: "claude-opus-5-5", arm: "none", task_id: "t-must", round: 1, trial: 0, termination: { kind: "completed" }, outcome_state: "fail", check: false, turns: ["missing the required token"] } },
@@ -1790,6 +1790,15 @@ describe("7-lever cost-engineering runner primitives", () => {
       );
       expect(adoptedWrite.written).toBe(true);
       expect(existsSync(join(legacyDir, CONTROL_CACHE_MARKER_FILE))).toBe(true);
+
+      // Dropping a foreign hash-named JSON into an already-marked cache dir must make purgeControlCache refuse without deleting anything!
+      const injectedHex = "9".repeat(64);
+      mkdirSync(join(legacyDir, "99"), { recursive: true });
+      const injectedFile = join(legacyDir, "99", injectedHex + ".json");
+      writeFileSync(injectedFile, JSON.stringify({ other_store: true }) + "\n");
+      expect(() => purgeControlCache(legacyDir)).toThrow(/E_CONTROL_CACHE_UNSAFE/);
+      expect(existsSync(injectedFile)).toBe(true);
+      expect(existsSync(seedWrite.path!)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1841,9 +1850,10 @@ describe("7-lever cost-engineering runner primitives", () => {
       const pubMode = resolveControlCacheMode({ custody: false });
       const tasks = [
         { id: "t-shell-failed", prompt: "has real shell check that failed", check: "test -f required.txt" },
-        { id: "t-shell-unknown", prompt: "legacy entry without shell_check_passed and check=false", check: "test -f required.txt" },
+        { id: "t-shell-legacy-true", prompt: "legacy entry without shell_check_passed even with check=true", check: "test -f required.txt" },
         { id: "t-shell-passed", prompt: "has real shell check proven passed", check: "test -f required.txt" },
         { id: "t-perms", prompt: "owner-only perms and double-dot dir", check: "true" },
+        { id: "t-legacy-v1", prompt: "legacy unversioned archive missing file modes", check: "true" },
         { id: "t-traversal", prompt: "corrupt archive with traversal component", check: "true" },
       ];
       const baseCtx = {
@@ -1870,15 +1880,17 @@ describe("7-lever cost-engineering runner primitives", () => {
       };
       const cellIdOf = (c: any) => [c.model, c.arm, c.task, c.round, c.trial].join(":");
       const keyForCell = (m: string, a: string, t: any) => ({ m, a, t: t.id });
-      const okArchive = { files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: { "out.txt": 0o644 }, dirs: [], dir_modes: {}, truncated: false, dropped: 0 };
-      const traversalArchive = { files: { "../escape.txt": Buffer.from("bad\n").toString("base64") }, modes: {}, dirs: [], dir_modes: {}, truncated: false, dropped: 0 };
+      const okArchive = { archive_version: 2, files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: { "out.txt": 0o644 }, dirs: [], dir_modes: {}, root_mode: 0o755, truncated: false, dropped: 0 };
+      const legacyV1Archive = { files: { "out.txt": Buffer.from("ok\n").toString("base64") }, modes: {}, dirs: [], truncated: false, dropped: 0 };
+      const traversalArchive = { archive_version: 2, files: { "../escape.txt": Buffer.from("bad\n").toString("base64") }, modes: { "../escape.txt": 0o644 }, dirs: [], dir_modes: {}, root_mode: 0o755, truncated: false, dropped: 0 };
 
       const cellDirFor = (taskId: string) => join(out1, "runs", "claude-opus-5-5", "none", taskId, "r1-t0");
       const archivedMap = new Map<string, any>([
         [cellDirFor("t-shell-failed"), okArchive],
-        [cellDirFor("t-shell-unknown"), okArchive],
+        [cellDirFor("t-shell-legacy-true"), okArchive],
         [cellDirFor("t-shell-passed"), okArchive],
         [cellDirFor("t-perms"), permsArchive],
+        [cellDirFor("t-legacy-v1"), legacyV1Archive],
         [cellDirFor("t-traversal"), traversalArchive],
       ]);
       const shellCheckPassedCells = new Map<string, boolean>([
@@ -1900,8 +1912,8 @@ describe("7-lever cost-engineering runner primitives", () => {
             round: 1,
             trial: 0,
             termination: { kind: "completed" },
-            outcome_state: "fail",
-            check: false,
+            outcome_state: task.id === "t-shell-legacy-true" ? "pass" : "fail",
+            check: task.id === "t-shell-legacy-true",
             turns: ["done"],
           },
           delta: null,
@@ -1928,10 +1940,11 @@ describe("7-lever cost-engineering runner primitives", () => {
       });
 
       expect(hydrated.reuse.has("claude-opus-5-5:none:t-shell-failed:1:0")).toBe(false);
-      expect(hydrated.reuse.has("claude-opus-5-5:none:t-shell-unknown:1:0")).toBe(false);
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-shell-legacy-true:1:0")).toBe(false);
+      expect(hydrated.reuse.has("claude-opus-5-5:none:t-legacy-v1:1:0")).toBe(false);
       expect(hydrated.reuse.has("claude-opus-5-5:none:t-traversal:1:0")).toBe(false);
       expect(hydrated.hits).toBe(2);
-      expect(hydrated.misses).toBe(3);
+      expect(hydrated.misses).toBe(4);
       expect(hydrated.reuse.get("claude-opus-5-5:none:t-shell-passed:1:0")!.record.outcome_state).toBe("pass");
       expect(hydrated.reuse.get("claude-opus-5-5:none:t-perms:1:0")!.record.outcome_state).toBe("pass");
     } finally {

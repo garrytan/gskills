@@ -197,10 +197,14 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
     }
 
     // Fails closed with E_JUDGE_POLICY if subjects occupy every non-Google judge family.
-    const exhausted = normalizeRunnerModelFlags([
-      "--model",
-      "claude-opus-5-5,gpt-6.2-astra,x-ai/grok-4.7,meta/muse-spark-1.3,deepseek/deepseek-v4-pro",
-    ]);
+    const noFallbackPolicy = structuredClone(policy);
+    noFallbackPolicy.models["x-ai/grok-4.7"]!.refused_because = "disabled";
+    noFallbackPolicy.models["meta/muse-spark-1.3"]!.refused_because = "disabled";
+    noFallbackPolicy.models["deepseek/deepseek-v4-pro"]!.refused_because = "disabled";
+    const exhausted = normalizeRunnerModelFlags(
+      ["--model", "claude-fable-5-2,gpt-6.2-astra"],
+      { policy: noFallbackPolicy },
+    );
     expect(exhausted.ok).toBe(false);
     if (!exhausted.ok) expect(exhausted.code).toBe("E_JUDGE_POLICY");
   });
@@ -256,6 +260,53 @@ describe("two-tier zero-sol policy and cross-family judges", () => {
       } finally {
         console.log = origLog;
       }
+
+      // p2/outside-voice#6: --tier 2 and splitArgs reject a custom policy that refuses claude-fable-5-2.
+      const noFablePol = structuredClone(policy);
+      noFablePol.models["claude-fable-5-2"]!.refused_because = "disabled for test";
+      const noFablePolPath = join(tmpDir, "no-fable.json");
+      writeFileSync(noFablePolPath, JSON.stringify(noFablePol, null, 2) + "\n");
+
+      const tierRefused = resolveSubjectModels({ tier: "2" }, noFablePol);
+      expect(tierRefused.ok).toBe(false);
+      if (!tierRefused.ok) expect(tierRefused.code).toBe("E_MODEL_POLICY");
+
+      const checkKeysTierRefused = await main(["check-keys", "--tier", "2", "--policy", noFablePolPath], {});
+      expect(checkKeysTierRefused).toBe(2);
+
+      const splitTierRefused = splitArgs(
+        ["--skill", "qr-code", "--host", "claude", "--policy", noFablePolPath, "--tier", "2"],
+        git,
+      );
+      expect(typeof splitTierRefused).toBe("string");
+      expect(String(splitTierRefused)).toContain("E_MODEL_POLICY");
+
+      const splitModelsRefused = splitArgs(
+        ["--skill", "qr-code", "--host", "claude", "--policy", noFablePolPath, "--models", "claude-fable-5-2"],
+        git,
+      );
+      expect(typeof splitModelsRefused).toBe("string");
+      expect(String(splitModelsRefused)).toContain("E_MODEL_POLICY");
+
+      // p2/outside-voice#7: single-subject call whose policy disables all eligible judges fails closed unless --no-judge is passed.
+      const noJudgePol = structuredClone(policy);
+      for (const id of Object.keys(noJudgePol.models)) {
+        if (id !== "claude-opus-5-5") noJudgePol.models[id]!.refused_because = "disabled";
+      }
+      const noJudgePolPath = join(tmpDir, "no-judge.json");
+      writeFileSync(noJudgePolPath, JSON.stringify(noJudgePol, null, 2) + "\n");
+
+      const singleExhausted = await main(
+        ["check-keys", "--model", "claude-opus-5-5", "--policy", noJudgePolPath],
+        { ANTHROPIC_API_KEY: "a" },
+      );
+      expect(singleExhausted).toBe(2);
+
+      const singleJudgeFree = await main(
+        ["check-keys", "--model", "claude-opus-5-5", "--policy", noJudgePolPath, "--no-judge"],
+        { ANTHROPIC_API_KEY: "a" },
+      );
+      expect(singleJudgeFree).toBe(0);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

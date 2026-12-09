@@ -140,8 +140,9 @@ export function redactUrlForError(rawUrl) {
     const u = new URL(String(rawUrl ?? '').trim());
     const safeOrigin = `${u.protocol}//${u.host}`;
     if (!scanOutboundText(safeOrigin).ok) return '[redacted-url]';
+    const pathConverged = !exceedsUrlDecodeLimit(u.pathname);
     const decodedPath = safeDecodeUrlComponent(u.pathname);
-    const pathSafe = u.pathname && scanOutboundText(u.pathname).ok && scanOutboundText(decodedPath).ok;
+    const pathSafe = Boolean(u.pathname) && pathConverged && scanOutboundText(u.pathname).ok && scanOutboundText(decodedPath).ok;
     const pathPart = pathSafe ? u.pathname : '/[redacted]';
     const suffix = u.username || u.password || u.search || u.hash ? ' [redacted]' : '';
     return `${safeOrigin}${pathPart}${suffix}`;
