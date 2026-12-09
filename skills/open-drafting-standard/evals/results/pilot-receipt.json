@@ -106,7 +106,7 @@
     "skill_tests_drafting_and_author": "15/15 pass (271 expects)",
     "check_tests": "151 pass, 2 skipped (external brain CLI absent)",
     "public_repo_check": "exit 0 (0 findings)",
-    "install_evals_isolation": "15/15 pass (evals/ excluded from installed skills)"
+    "install_evals_isolation": "9/9 pass (+ 6/6 eval-and-research-hygiene.test.mjs = 15/15 combined; evals/ excluded from installed skills)"
   },
   "precheck_sha256": {
     "skills/open-drafting-standard/evals/precheck.mjs": "ac1372b24ea5f3bc0e05aa54828b78ff6ee0ecc79f7fb35c14d0c3b9ee91cce3",
@@ -116,7 +116,10 @@
     "skills/skill-author/evals/precheck.mjs_v1": "ac41edad66cd3abd9c171dcd9a0e3a5aae907405f9c258bf0b1bf807b74539fe",
     "skills/skill-author/evals/precheck.mjs_amendment1": "3e3ee1eacac64df7325c46f80f695ccabfe572725134b45e7ee4046f7b964423",
     "skills/skill-author/evals/precheck.mjs_amendment2": "2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a",
-    "skills/skill-author/evals/lib/validate-compose.mjs": "ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee"
+    "skills/skill-author/evals/lib/validate-compose.mjs": "ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee",
+    "skills/open-drafting-standard/evals/precheck.mjs_amendment3": "498d9dc33eaa73b52751858c0d6a9421c6ad6de24aea0829fe6923879db00cb7",
+    "skills/spec-sheet-pdf-generator/evals/precheck.mjs_amendment3": "39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f",
+    "skills/skill-author/evals/precheck.mjs_amendment3": "1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc"
   },
   "skill": "open-drafting-standard",
   "eval_suite": "Eval (a) Standalone Leaf Behavioral + Eval (a1) Zero-Dollar Routing",
@@ -1995,5 +1998,6 @@
       "provider_trace_id": "a6763c751da341ec-EWR"
     }
   ],
-  "amendment2_verified_score_diffs": 0
+  "amendment2_verified_score_diffs": 0,
+  "amendment3_verified_score_diffs": 0
 }

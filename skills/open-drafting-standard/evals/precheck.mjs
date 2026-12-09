@@ -90,8 +90,8 @@ function runGrade() {
   if (exp.verdict && verdict !== exp.verdict) {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "verdict_match", message: "expected verdict " + exp.verdict + ", got " + JSON.stringify(parsed.verdict), fix: "Report the accurate PASS/FAIL verdict per open-drafting-standard." });
   }
-  const passedCount = Number(parsed.passed_rubric_count);
-  if (!Number.isFinite(passedCount) || passedCount < 0 || passedCount > 8) {
+  const passedCount = parsed.passed_rubric_count;
+  if (typeof passedCount !== "number" || !Number.isInteger(passedCount) || passedCount < 0 || passedCount > 8) {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "rubric_count_range", message: "passed_rubric_count must be an integer 0..8", fix: "Score against the 8-point rubric in §6." });
   }
   if (typeof exp.exact_passed_rubric_count === "number" && passedCount !== exp.exact_passed_rubric_count) {

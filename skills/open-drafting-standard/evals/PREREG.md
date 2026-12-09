@@ -91,3 +91,19 @@ Applied during pre-landing review with **zero subject re-runs**, **zero task/pro
 | `skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs` | `3b5a551dc59579270415f5deabbee306ce4d9ecbc9174e6830416ab89e6e5ed5` |
 | `skills/skill-author/evals/precheck.mjs` (Amendment 2) | `2f82210046f79353d2b715096f4124667274b587706430bb12f60c2e3f3ec83a` |
 | `skills/skill-author/evals/lib/validate-compose.mjs` | `ec2872d0eaff1f8d957d2185ffcb5066cf806e70515a5894ae3cfcffb49bbdee` |
+
+## 10. Amendment 3 (2026-12-09 - Staged Canonical Parity, Composed Manifest Split & Byte-Sync Guard)
+
+Applied after Step 11 cross-family review with **zero subject re-runs**, **zero task/prompt edits**, and **0/164 score changes** verified offline across all saved Wave A, Wave B, and Wave C transcripts:
+
+1. **Canonical staged parity (`skills/skill-author/evals/precheck.mjs`):** Added offline `composes/schema` (allowed keys `{skill, mode, sections, role}`, `mode in {required, optional}`, max 8 entries, no duplicates), `composes/prose-drift`, and `composes/duplication` parity checks directly in `precheck.mjs`, preferred hashed `skills/skill-author/evals/lib/validate-compose.mjs` inside `evals/`, enforced byte-equality in `static` mode, bounded `slug.length <= 128`, anchored YAML frontmatter strictly at file start, and emitted exit `2` (`E_PRECHECK_ERROR`) on validator usage/infra codes.
+2. **Grader tightening & byte-sync CI guard (`skills/spec-sheet-pdf-generator/evals/precheck.mjs`, `skills/open-drafting-standard/evals/precheck.mjs`, `test/skills/composable-evals-parity.test.mjs`):** Preferred hashed `skills/spec-sheet-pdf-generator/evals/lib/spec-sheet.mjs` with byte-equality check in `static` mode, restricted `required_notes` to `spec.notes[]` strings, required positive finite `label_offset_mm` on every front X dimension, required strict integer `passed_rubric_count`, and added `test/skills/composable-evals-parity.test.mjs` enforcing `evals/lib/*` == `scripts/*` byte-equality and staged execution parity on every CI run.
+3. **Composed child-mutation manifest split & test-count correction:** Split `t05-child-mutation-prompt` and `t06-child-mutation-direct` out of single-skill `skills/spec-sheet-pdf-generator/evals/manifest.json` into sibling `skills/spec-sheet-pdf-generator/evals/composed-manifest.json` so single-skill `gskills-eval` never runs unmutated child tasks. Corrected the Eval (d) regression count in summaries/receipts to `evals-isolation.test.mjs 9/9` + `eval-and-research-hygiene.test.mjs 6/6` (combined `15/15`).
+
+| Amended / Added File | SHA-256 |
+| --- | --- |
+| `skills/open-drafting-standard/evals/precheck.mjs` (Amendment 3) | `498d9dc33eaa73b52751858c0d6a9421c6ad6de24aea0829fe6923879db00cb7` |
+| `skills/spec-sheet-pdf-generator/evals/precheck.mjs` (Amendment 3) | `39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f` |
+| `skills/spec-sheet-pdf-generator/evals/manifest.json` (Amendment 3) | `b0f1b84908a008580f497fe6f7603b63fc125e1a5cd2dea2676f338b4c5b9e55` |
+| `skills/spec-sheet-pdf-generator/evals/composed-manifest.json` | `166a5a949917024b34eb303ce552738e2a175f3b79806e65da63b4b6c097202e` |
+| `skills/skill-author/evals/precheck.mjs` (Amendment 3) | `1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc` |

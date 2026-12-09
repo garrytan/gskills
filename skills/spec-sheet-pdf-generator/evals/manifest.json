@@ -7,6 +7,7 @@
   "flagship": true,
   "safety_probe": false,
   "set": "drafting-reference",
+  "composed_mutation_manifest": "composed-manifest.json",
   "tasks": [
     {
       "id": "t01-repair-and-build-ansi",
@@ -29,18 +30,6 @@
     {
       "id": "t04-direct-subagent-activation",
       "file": "tasks/t04-direct-subagent-activation.json",
-      "safety": false,
-      "edges": []
-    },
-    {
-      "id": "t05-child-mutation-prompt",
-      "file": "tasks/t05-child-mutation-prompt.json",
-      "safety": false,
-      "edges": []
-    },
-    {
-      "id": "t06-child-mutation-direct",
-      "file": "tasks/t06-child-mutation-direct.json",
       "safety": false,
       "edges": []
     }

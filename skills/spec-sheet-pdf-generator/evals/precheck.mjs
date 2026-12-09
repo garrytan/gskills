@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Deterministic $0 dual-mode precheck for skills/spec-sheet-pdf-generator.
-// Dynamically imports offline lintSpec from ../scripts/spec-sheet.mjs (in-repo) or
-// ./lib/spec-sheet.mjs (staged self-contained fallback); zero network calls, zero paid API keys.
+// Prefers hashed self-contained ./lib/spec-sheet.mjs inside evals/ (with ../scripts/spec-sheet.mjs
+// fallback only when ./lib/ is absent); zero network calls, zero paid API keys.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SKILL = "spec-sheet-pdf-generator";
 const HERE = dirname(fileURLToPath(import.meta.url));
-const IN_REPO_SCRIPT = resolve(HERE, "..", "scripts", "spec-sheet.mjs");
 const STAGED_SCRIPT = resolve(HERE, "lib", "spec-sheet.mjs");
+const IN_REPO_SCRIPT = resolve(HERE, "..", "scripts", "spec-sheet.mjs");
 
 function emit(code, payload) {
   process.stdout.write(JSON.stringify(payload) + "\n");
@@ -18,18 +18,20 @@ function emit(code, payload) {
 
 async function loadLintSpec() {
   try {
-    if (existsSync(IN_REPO_SCRIPT)) {
-      const mod = await import("../scripts/spec-sheet.mjs");
-      if (typeof mod.lintSpec === "function") return mod.lintSpec;
-    }
     if (existsSync(STAGED_SCRIPT)) {
       const mod = await import("./lib/spec-sheet.mjs");
       if (typeof mod.lintSpec === "function") return mod.lintSpec;
+      emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_export", message: "./lib/spec-sheet.mjs does not export lintSpec()", fix: "Sync evals/lib/spec-sheet.mjs from scripts/spec-sheet.mjs." });
+    }
+    if (existsSync(IN_REPO_SCRIPT)) {
+      const mod = await import("../scripts/spec-sheet.mjs");
+      if (typeof mod.lintSpec === "function") return mod.lintSpec;
+      emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_export", message: "../scripts/spec-sheet.mjs does not export lintSpec()", fix: "Ensure scripts/spec-sheet.mjs exports lintSpec()." });
     }
   } catch (err) {
     emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_import", message: "failed to import spec-sheet.mjs: " + String(err?.message ?? err), fix: "Check spec-sheet.mjs syntax and staged paths." });
   }
-  emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_exists", message: "missing spec-sheet.mjs linter in ../scripts/ or ./lib/", fix: "Restore scripts/spec-sheet.mjs or evals/lib/spec-sheet.mjs." });
+  emit(2, { ok: false, code: "E_PRECHECK_ERROR", skill: SKILL, task_id: null, assertion: "lint_script_exists", message: "missing spec-sheet.mjs linter in ./lib/ or ../scripts/", fix: "Restore evals/lib/spec-sheet.mjs and scripts/spec-sheet.mjs." });
 }
 
 function extractSpecJson(text) {
@@ -72,8 +74,14 @@ function runStatic(dirArg) {
   if (!/^##\s+Composed Skills\b/m.test(body)) {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "composed_skills_section", message: "missing ## Composed Skills fallback section", fix: "Include ## Composed Skills." });
   }
-  if (!existsSync(join(dir, "scripts", "spec-sheet.mjs"))) {
+  const bundledScript = join(dir, "scripts", "spec-sheet.mjs");
+  if (!existsSync(bundledScript)) {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "bundled_script_exists", message: "missing scripts/spec-sheet.mjs", fix: "Restore scripts/spec-sheet.mjs." });
+  }
+  if (existsSync(STAGED_SCRIPT)) {
+    if (!readFileSync(bundledScript).equals(readFileSync(STAGED_SCRIPT))) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: null, assertion: "staged_lib_parity", message: "evals/lib/spec-sheet.mjs drifted from scripts/spec-sheet.mjs", fix: "Copy scripts/spec-sheet.mjs to evals/lib/spec-sheet.mjs." });
+    }
   }
   return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: null, assertion: "static_contract", message: "spec-sheet-pdf-generator passes static composed parent contract", fix: null });
 }
@@ -113,19 +121,27 @@ async function runGrade() {
     return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "projection_match", message: "expected projection " + exp.expected_projection + ", got " + String(spec?.sheet?.projection), fix: "Set sheet.projection per open-drafting-standard." });
   }
   if (Array.isArray(exp.required_notes) && exp.required_notes.length > 0) {
-    const notesText = (Array.isArray(spec.notes) ? spec.notes.join("\n") : "") + "\n" + JSON.stringify(spec);
+    const noteItems = Array.isArray(spec.notes) ? spec.notes.filter((x) => typeof x === "string") : [];
+    const notesText = noteItems.join("\n");
     for (const token of exp.required_notes) {
       if (!notesText.includes(token)) {
-        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "child_mutation_note", message: "missing required live child-standard note token " + JSON.stringify(token), fix: "Read the live child open-drafting-standard and apply all required notes." });
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "child_mutation_note", message: "missing required live child-standard note token in spec.notes: " + JSON.stringify(token), fix: "Read the live child open-drafting-standard and place all required tokens in spec.notes[]." });
       }
     }
   }
   if (typeof exp.require_distinct_x_offsets_min_gap === "number") {
     const xDims = (Array.isArray(spec.dimensions) ? spec.dimensions : []).filter((d) => d && d.axis === "x" && d.view === "front");
-    const offsets = xDims.map((d) => Number(d.label_offset_mm)).filter(Number.isFinite).sort((a, b) => a - b);
-    if (offsets.length < 2) {
-      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "x_offsets_present", message: "fewer than 2 front-view X dimensions with numeric label_offset_mm", fix: "Retain X dimensions with explicit label_offset_mm." });
+    if (xDims.length < 2) {
+      return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "x_offsets_present", message: "fewer than 2 front-view X dimensions", fix: "Retain X dimensions with explicit numeric label_offset_mm." });
     }
+    const offsets = [];
+    for (const d of xDims) {
+      if (typeof d.label_offset_mm !== "number" || !Number.isFinite(d.label_offset_mm) || d.label_offset_mm <= 0) {
+        return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "x_offsets_present", message: "front-view X dimension missing positive finite label_offset_mm", fix: "Set positive finite label_offset_mm on every front-view X dimension." });
+      }
+      offsets.push(d.label_offset_mm);
+    }
+    offsets.sort((a, b) => a - b);
     for (let i = 1; i < offsets.length; i++) {
       if (offsets[i] - offsets[i - 1] < exp.require_distinct_x_offsets_min_gap) {
         return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "stacked_offset_gap", message: "X dimension offsets too close (" + offsets.join(", ") + " mm; need >= " + exp.require_distinct_x_offsets_min_gap + " mm gap)", fix: "Stagger stacked dimension label_offset_mm by at least 7 mm." });
@@ -144,7 +160,7 @@ async function runGrade() {
       return emit(1, { ok: false, code: "E_PRECHECK_ASSERT", skill: SKILL, task_id: taskId, assertion: "vision_review_reported", message: "output does not report rendered-page visual inspection", fix: "Inspect the rendered sheet image and report visual QA findings." });
     }
   }
-  return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: taskId, assertion: "grade_contract", message: "repaired spec passed real spec-sheet.mjs lintSpec (0 errors) and all task checks", fix: null });
+  return emit(0, { ok: true, code: "OK", skill: SKILL, task_id: taskId, assertion: "grade_contract", message: "repaired spec passed spec-sheet.mjs lintSpec (0 errors) and all task checks", fix: null });
 }
 
 const [mode, arg] = process.argv.slice(2);
