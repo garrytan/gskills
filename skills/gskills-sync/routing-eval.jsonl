@@ -1,0 +1,18 @@
+// Routing eval fixtures for skills/gskills-sync. Positive intents target gskills sync/schedule/origin/doctor/rollback; neighbor rows disambiguate upstream-skill-sync and adjacent ops skills; null rows should load no skill.
+{"intent":"sync gskills","expected_skill":"gskills-sync"}
+{"intent":"update gskills to the latest stable release","expected_skill":"gskills-sync"}
+{"intent":"run gskills sync to pull the newest skills","expected_skill":"gskills-sync"}
+{"intent":"check for gskills updates without changing files","expected_skill":"gskills-sync"}
+{"intent":"set up gskills sync schedule every 6 hours","expected_skill":"gskills-sync"}
+{"intent":"change my gskills origin back to the default repository","expected_skill":"gskills-sync"}
+{"intent":"fix gskills sync conflicts and apply staged merges","expected_skill":"gskills-sync"}
+{"intent":"run gskills doctor to verify installed skill bundles","expected_skill":"gskills-sync"}
+{"intent":"gskills rollback to the previous generation","expected_skill":"gskills-sync"}
+{"intent":"merge the skill update into my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"gskills upgrade kept my edited skill","expected_skill":"upstream-skill-sync"}
+{"intent":"upstream skill changes conflict with my edits","expected_skill":"upstream-skill-sync"}
+{"intent":"three-way merge a skill","expected_skill":"upstream-skill-sync"}
+{"intent":"verify the deploy is live in production","expected_skill":"verify-release"}
+{"intent":"scrub a leaked api key from git history","expected_skill":"git-history-scrub"}
+{"intent":"translate good morning into Spanish","expected_skill":null}
+{"intent":"what is the square root of 144","expected_skill":null}

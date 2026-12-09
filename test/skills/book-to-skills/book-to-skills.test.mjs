@@ -130,7 +130,7 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
     }
   });
 
-  test('standalone (88) and full-catalog (133) routing discovery hits positives with zero book-mirror hijack and zero null triggers', async () => {
+  test('standalone (89) and full-catalog (134) routing discovery hits positives with zero book-mirror hijack and zero null triggers', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'book-to-skills-route-'));
     try {
       const standaloneDir = path.join(root, 'standalone');
@@ -167,8 +167,8 @@ describe('skills/book-to-skills — packaging, compose closure, research, demo, 
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(88);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(133);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(89);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(134);
 
       const rows = fs
         .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')
