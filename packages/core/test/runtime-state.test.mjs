@@ -118,7 +118,7 @@ test('dispatched timeouts use a confirmed cache receipt for this prompt only; ac
     Math.round(estimateTokens(pickerPrompt(items)) * rate + (64 + estimateTokens(msg)) * 0.1 + 32 * 0.5) / 1e6;
   const expectDispatchedTimeout = async (list, extra, rate) => {
     const before = dispatched;
-    const outcome = await pick(list, extra, 500);
+    const outcome = await pick(list, { finalizeDeadlineMs: performance.now() + 5_500, ...extra }, 500);
     assert.equal(dispatched, before + 1);
     assert.equal(outcome.ok, false);
     assert.equal(outcome.code, 'timeout');
@@ -197,6 +197,7 @@ test('pre-dispatch aborts charge zero, skip transport, and leave no active hold'
   const postReserveAbort = await pickSkills(postReserveHome, msg, s, config, 500, {}, () => ms, {
     configFile: join(postReserveHome, 'none'),
     budgetLedger: abortAfterReserveLedger,
+    finalizeDeadlineMs: performance.now() + 5_500,
   });
   assert.equal(reservedOk, true);
   assert.ok(reservedSpent > 0);
@@ -1150,7 +1151,8 @@ test('non-bundled GBrain version skew, CLI prefix in skill_index_missing, and le
   await runSkillResolverLane('session-start', 'claude-code', {
     stdin: Readable.from([JSON.stringify({ session_id: 's1', cwd: laneHome, source: 'startup' })]),
     write: async () => {},
-    env: { HOME: laneHome },
+    env: { HOME: laneHome, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
     runtime: laneHost,
     adapters: { spawn: { spawnDetached: (argv) => spawned.push(argv) } },
   });

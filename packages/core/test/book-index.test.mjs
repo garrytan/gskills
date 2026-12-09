@@ -10,9 +10,17 @@ import {
   decodeLaneOutput,
   readBookSurfacingGate,
   readMergedBookIndex,
-  runSkillResolverLane,
+  runSkillResolverLane as rawRunSkillResolverLane,
   userCatalogName,
 } from '@gskills/core/hook-lane';
+
+const TEST_LANE_DEADLINE_MS = 5_000;
+const runSkillResolverLane = (event, harness, io) =>
+  rawRunSkillResolverLane(event, harness, {
+    deadlineMs: TEST_LANE_DEADLINE_MS,
+    ...io,
+    env: { GBRAIN_TEST_SKILL_LANE_START_MS: String(TEST_LANE_DEADLINE_MS), ...(io.env ?? process.env) },
+  });
 import { buildSkillIndex } from '@gskills/core/resolver';
 import { runtime as testRuntime } from './runtime.mjs';
 
