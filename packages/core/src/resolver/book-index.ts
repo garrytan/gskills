@@ -237,19 +237,31 @@ function resolveBookStateRoots(stateRoot: string, env: NodeJS.ProcessEnv): {
   primaryBooksStateRoot: string;
   booksStateRoots: string[];
 } | { ok: false } {
+  const home = env.HOME || env.USERPROFILE || homedir();
   let gskillsRoot: string;
+  let unscopedGskillsRoot: string;
   try {
-    gskillsRoot = gskillsStateRoot(env, env.HOME || env.USERPROFILE || homedir());
+    gskillsRoot = gskillsStateRoot(env, home);
+    // hooks.ts sets GSKILLS_STATE_ROOT=<gbrainDir> on GBrain-linked installs; also resolve the
+    // gskills books/state root ignoring GSKILLS_STATE_ROOT so CLI writes under ~/.gskills are found.
+    unscopedGskillsRoot = gskillsStateRoot({ ...env, GSKILLS_STATE_ROOT: undefined }, home);
   } catch {
     return { ok: false };
   }
-  const sameRoot = realPathOrResolve(gskillsRoot) === realPathOrResolve(stateRoot);
+  const canonState = realPathOrResolve(stateRoot);
+  const canonGskills = realPathOrResolve(gskillsRoot);
+  const canonUnscoped = realPathOrResolve(unscopedGskillsRoot);
   const hasHookStateJson = existsSync(join(stateRoot, 'state.json'));
-  // On GBrain-linked installs, hook stateRoot is ~/.gbrain (no state.json) while gskills state.json and books live under gskillsRoot (~/.gskills).
-  // Also honor explicit GSKILLS_HOME when distinct from stateRoot.
-  const useGskillsRoot = !sameRoot && (Boolean(env.GSKILLS_HOME?.trim()) || !hasHookStateJson);
+  const explicitStateRootEqualsHook =
+    Boolean(env.GSKILLS_STATE_ROOT?.trim()) && canonGskills === canonState && canonUnscoped !== canonState;
+  const candidateRoot = explicitStateRootEqualsHook ? unscopedGskillsRoot : gskillsRoot;
+  const sameRoot = realPathOrResolve(candidateRoot) === canonState;
+  const useGskillsRoot =
+    !sameRoot && (Boolean(env.GSKILLS_HOME?.trim()) || !hasHookStateJson || explicitStateRootEqualsHook);
   if (useGskillsRoot) {
-    return { ok: true, primaryBooksStateRoot: gskillsRoot, booksStateRoots: [gskillsRoot, stateRoot] };
+    const primaryBooksStateRoot =
+      hasHookStateJson && !env.GSKILLS_HOME?.trim() ? stateRoot : candidateRoot;
+    return { ok: true, primaryBooksStateRoot, booksStateRoots: [candidateRoot, stateRoot] };
   }
   return { ok: true, primaryBooksStateRoot: stateRoot, booksStateRoots: [stateRoot] };
 }
@@ -506,6 +518,7 @@ export function readMergedBookIndex(
       if (totalBytesRead >= BOOK_INDEX_TOTAL_CAP_BYTES) break;
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (r.skipNames?.has(entry.name)) continue;
+      if (opts.activeStoreId && entry.name !== opts.activeStoreId) continue;
       const idxPath = join(r.dir, entry.name, 'book-index.json');
       const loaded = readSingleStoreIndex(idxPath, entry.name, BOOK_INDEX_TOTAL_CAP_BYTES - totalBytesRead);
       if (!loaded) continue;

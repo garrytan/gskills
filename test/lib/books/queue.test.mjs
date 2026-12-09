@@ -27,6 +27,7 @@ import {
   heartbeatLease,
   loadDoneLedger,
   markDone,
+  migrateStoreToGbrain,
   preflightApproval,
   queryBooks,
   readMergedBookIndex,
@@ -39,6 +40,7 @@ import {
   syncLibraryFiles,
   traceAtom,
   withBreakMutex,
+  writeStoreBookIndex,
 } from '../../../lib/books/queue.mjs';
 import { runQueuePrecheck } from '../../../lib/books/queue-precheck.mjs';
 import { ingestBook } from '../../../lib/books/ingest.mjs';
@@ -1078,5 +1080,88 @@ describe('lib/books/queue leasing, done-ledger, approvals, relink, trace, query,
     const doneBefore = fs.readFileSync(rtSp.doneFile, 'utf8');
     expect(() => retryBook({ root: rtRoot, shelfSlug: 'inbox/b-pub', env: rtEnv })).toThrow(/non-generated library-private\.md/i);
     expect(fs.readFileSync(rtSp.doneFile, 'utf8')).toBe(doneBefore);
+
+    // Astra #1: legacy done.json entry lacking sensitivity stays private when writeStoreBookIndex rewrites book-index.json
+    const { booksRoot: legRoot, env: legEnv } = makeWorkspace('legacy-sens-failclosed');
+    const legSp = storePaths(legRoot, legEnv);
+    fs.mkdirSync(legSp.stateDir, { recursive: true });
+    const legLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/legacy-book': {
+          shelf_slug: 'inbox/legacy-book',
+          title: 'Legacy Unverified Sensitivity',
+          visibility: 'public',
+          atoms_verified: 6,
+          concepts: ['legacy-private-leak'],
+        },
+      },
+    };
+    const legIdx = writeStoreBookIndex(legSp, legLedger);
+    expect(legIdx.books[0].sensitivity).toBe('private');
+
+    // Astra #10: markDone unwraps relinkBook's { path, sha256, relinked_at } record after source rename
+    const { booksRoot: rlRoot, env: rlEnv } = makeWorkspace('relink-markdone');
+    const rlOrig = path.join(rlRoot, 'inbox', 'original-title.md');
+    const rlMoved = path.join(rlRoot, 'inbox', 'renamed-title.md');
+    fs.writeFileSync(rlOrig, '# Relink Book\n\nAlways preserve byte checksums across file renames.\n', 'utf8');
+    const rlClaim = claimBook({ root: rlRoot, env: rlEnv });
+    fs.renameSync(rlOrig, rlMoved);
+    relinkBook({ root: rlRoot, shelfSlug: rlClaim.lease.slug, newPath: rlMoved, env: rlEnv });
+    const rlDone = markDone({
+      root: rlRoot,
+      leaseId: rlClaim.lease.lease_id,
+      env: rlEnv,
+      verifyReceipt: {
+        mode: 'book',
+        shelf_slug: rlClaim.lease.slug,
+        original_source_sha256: rlClaim.lease.source_sha256,
+        atoms_verified: 5,
+        rejection_rate: 0,
+        visibility: 'public',
+        sensitivity: 'public',
+      },
+    });
+    expect(rlDone.done).toBe(true);
+
+    // Astra #11: queue-precheck emits boolean fire alongside should_run (pending -> true, error -> false)
+    const { booksRoot: pcRoot, env: pcEnv } = makeWorkspace('precheck-fire');
+    fs.writeFileSync(path.join(pcRoot, 'inbox', 'pending-book.md'), '# Pending\n\nContent.\n', 'utf8');
+    const pcOk = runQueuePrecheck({ root: pcRoot, env: pcEnv });
+    expect(pcOk.fire).toBe(true);
+    expect(pcOk.should_run).toBe(true);
+    const pcSp = storePaths(pcRoot, pcEnv);
+    fs.mkdirSync(pcSp.stateDir, { recursive: true });
+    fs.writeFileSync(pcSp.doneFile, '{bad-json');
+    const pcErr = runQueuePrecheck({ root: pcRoot, env: pcEnv });
+    expect(pcErr.fire).toBe(false);
+    expect(pcErr.should_run).toBe(false);
+
+    // Astra #5 + Opus red-team#2: migrateStoreToGbrain records missing digest, missing atoms, and invalid digest in skipped[] instead of fabricating/dropping
+    const { booksRoot: mgRoot, env: mgEnv } = makeWorkspace('migrate-strict');
+    const mgSp = storePaths(mgRoot, mgEnv);
+    fs.mkdirSync(mgSp.stateDir, { recursive: true });
+    fs.mkdirSync(path.join(mgSp.digestsDir, 'inbox'), { recursive: true });
+    const badDigestPath = path.join(mgSp.digestsDir, 'inbox', 'bad-digest.md');
+    fs.writeFileSync(badDigestPath, '# No frontmatter at all\n', 'utf8');
+    const goodDigestPath = path.join(mgSp.digestsDir, 'inbox', 'missing-atom-book.md');
+    fs.writeFileSync(
+      goodDigestPath,
+      '---\ntitle: "Missing Atom Book"\ntype: media\nsubtype: book-digest\ndream_generated: true\nextract_atoms: false\n---\n\n# Missing Atom Book\n',
+      'utf8',
+    );
+    const mgLedger = {
+      schema_version: 1,
+      books: {
+        'inbox/no-digest': { shelf_slug: 'inbox/no-digest', title: 'No Digest', visibility: 'private', sensitivity: 'private', atoms_verified: 1, digest_path: path.join(mgSp.digestsDir, 'inbox', 'absent.md'), atom_paths: [] },
+        'inbox/missing-atom-book': { shelf_slug: 'inbox/missing-atom-book', title: 'Missing Atom Book', visibility: 'private', sensitivity: 'private', atoms_verified: 2, digest_path: goodDigestPath, atom_paths: [path.join(mgSp.atomsDir, 'inbox', 'missing-atom-book', 'gone.json')] },
+        'inbox/bad-digest': { shelf_slug: 'inbox/bad-digest', title: 'Bad Digest', visibility: 'private', sensitivity: 'private', atoms_verified: 0, digest_path: badDigestPath, atom_paths: [] },
+      },
+    };
+    fs.writeFileSync(mgSp.doneFile, JSON.stringify(mgLedger, null, 2));
+    const mgRes = migrateStoreToGbrain({ root: mgRoot, env: mgEnv });
+    expect(mgRes.books_migrated).toBe(0);
+    expect(mgRes.skipped_count).toBe(3);
+    expect(mgRes.skipped.map((s) => s.reason).sort()).toEqual(['GSKILLS_BOOKS_INVALID_DIGEST', 'missing_atoms', 'missing_digest']);
   });
 });

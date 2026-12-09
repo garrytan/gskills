@@ -831,6 +831,75 @@ test('review hardening: invalid env root fails open, unreadable state.json fails
   assert.equal(matchBookIndex('Explain legacy omitted token', legacyIdx, { availableSkills: avail }), null);
   assert.equal(matchBookIndex('Explain restricted token', legacyIdx, { availableSkills: avail }), null);
   assert.equal(matchBookIndex('Explain zero public token', legacyIdx, { availableSkills: avail }), null);
+
+  // Opus red-team#1: GBrain-linked hook sets GSKILLS_STATE_ROOT=<gbrainDir>; hook must still read books from ~/.gskills
+  const fakeHomeDir = mkTmp(t, 'gbrain-hook-home');
+  const gbrainDir = join(fakeHomeDir, '.gbrain');
+  const dotGskillsDir = join(fakeHomeDir, '.gskills');
+  const gbrainSkillsDir = join(fakeHomeDir, 'skills');
+  const gbrainBooksRoot = join(dotGskillsDir, 'books');
+  mkdirSync(gbrainDir, { recursive: true });
+  mkdirSync(dotGskillsDir, { recursive: true });
+  mkdirSync(gbrainSkillsDir, { recursive: true });
+  mkdirSync(gbrainBooksRoot, { recursive: true });
+  writeSkill(gbrainSkillsDir, 'book-to-skills', {
+    description: 'Turn books into verified atoms and composable personal skills.',
+    triggers: ['turn this book into skills'],
+  });
+  const gbHost = testRuntime(gbrainDir);
+  writeFileSync(gbHost.paths.configFile, JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['codex'] } } }));
+  writeFileSync(join(dotGskillsDir, 'state.json'), JSON.stringify({ level: 2 }));
+  await buildSkillIndex({ catalog: userCatalogName('codex'), harness: 'codex', kind: 'dir', dirs: [gbrainSkillsDir] }, { runtime: gbHost });
+  writeBookIndex(dotGskillsDir, gbrainBooksRoot, [
+    { shelf_slug: 'inbox/gyro', title: 'Ring Laser Gyroscope Notes', visibility: 'public', sensitivity: 'public', atoms_verified: 6, concepts: ['sagnac-interferometer'] },
+  ]);
+  let gbOut = '';
+  await runSkillResolverLane('user-prompt', 'codex', {
+    runtime: gbHost,
+    event: { prompt: 'Compute sagnac interferometer scale factor.' },
+    env: { ...process.env, HOME: fakeHomeDir, GSKILLS_STATE_ROOT: gbrainDir, GSKILLS_HOME: undefined },
+    write: async (line) => { gbOut = line; },
+    exit: () => {},
+  });
+  assert.ok(
+    decodeLaneOutput('codex', gbOut).includes('- id: "book-to-skills"'),
+    'GBrain-linked hook with GSKILLS_STATE_ROOT=<gbrainDir> must still read books under ~/.gskills',
+  );
+
+  // Astra #12: activeStoreId skips unrelated stores before reading bytes against the 2 MiB budget
+  const budgetRoot = mkTmp(t, 'store-budget');
+  const giantStoreDir = join(budgetRoot, 'books', 'state', '0000-giant-store');
+  mkdirSync(giantStoreDir, { recursive: true });
+  const padConcept = 'x'.repeat(200);
+  const giantBooks = Array.from({ length: 1200 }, (_, i) => ({
+    store_id: '0000-giant-store',
+    shelf_slug: 'inbox/pad-' + i,
+    title: 'Pad Book ' + i,
+    visibility: 'public',
+    sensitivity: 'public',
+    atoms_verified: 5,
+    concepts: [padConcept, 'pad-' + i],
+  }));
+  const giantPayload = JSON.stringify({ schema_version: 1, store_id: '0000-giant-store', books: giantBooks });
+  // Write 3 early-sorting stores totaling >2 MiB (each <2 MiB individually)
+  for (const name of ['0000-giant-a', '0000-giant-b', '0000-giant-c']) {
+    const d = join(budgetRoot, 'books', 'state', name);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'book-index.json'), giantPayload.replaceAll('0000-giant-store', name));
+  }
+  const targetStoreDir = join(budgetRoot, 'books', 'state', 'zzzz-target-store');
+  mkdirSync(targetStoreDir, { recursive: true });
+  writeFileSync(
+    join(targetStoreDir, 'book-index.json'),
+    JSON.stringify({
+      schema_version: 1,
+      store_id: 'zzzz-target-store',
+      books: [{ store_id: 'zzzz-target-store', shelf_slug: 'inbox/target', title: 'Target Optics', visibility: 'public', sensitivity: 'public', atoms_verified: 5, concepts: ['fresnel-diffraction'] }],
+    }),
+  );
+  const filteredIdx = readMergedBookIndex(budgetRoot, { activeStoreId: 'zzzz-target-store' });
+  assert.equal(filteredIdx.books.length, 1);
+  assert.equal(filteredIdx.books[0].shelf_slug, 'inbox/target');
 });
 
 test('book-only matches enforce cross-turn session deduplication and single 10-turn resuggestion', async (t) => {
