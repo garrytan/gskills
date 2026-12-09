@@ -106,4 +106,4 @@ Applied after Step 11 cross-family review with **zero subject re-runs**, **zero 
 | `skills/spec-sheet-pdf-generator/evals/precheck.mjs` (Amendment 3) | `39642754c677903da06bef3217e0dbe37b098ef7b7c3f32e9326a870c7c2265f` |
 | `skills/spec-sheet-pdf-generator/evals/manifest.json` (Amendment 3) | `b0f1b84908a008580f497fe6f7603b63fc125e1a5cd2dea2676f338b4c5b9e55` |
 | `skills/spec-sheet-pdf-generator/evals/composed-manifest.json` | `166a5a949917024b34eb303ce552738e2a175f3b79806e65da63b4b6c097202e` |
-| `skills/skill-author/evals/precheck.mjs` (Amendment 3) | `1b662c6300197932a81c919797c0c9570950325efb3c3232ff75eba8ac3080fc` |
+| `skills/skill-author/evals/precheck.mjs` (Amendment 3) | `3a86a0ce022b894fc83c3a423961d357ff1bb98815de10bde0f5f1a9e73a3492` |

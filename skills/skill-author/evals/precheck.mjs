@@ -15,10 +15,16 @@ const STAGED_VALIDATOR = resolve(HERE, "lib", "validate-compose.mjs");
 const IN_REPO_VALIDATOR = resolve(HERE, "..", "scripts", "validate-compose.mjs");
 const NORMATIVE_LINE_RE = /\b(?:must|never|shall|always|required|do not|don't|forbid|prohibit|mandatory|tolerance|datum)\b|±/i;
 
+const SKILL_ROOT_MARKER = resolve(HERE, "..", "SKILL.md");
+
 function resolveValidator() {
+  if (existsSync(SKILL_ROOT_MARKER) && existsSync(IN_REPO_VALIDATOR)) return IN_REPO_VALIDATOR;
   if (existsSync(STAGED_VALIDATOR)) return STAGED_VALIDATOR;
-  if (existsSync(IN_REPO_VALIDATOR)) return IN_REPO_VALIDATOR;
   return null;
+}
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function emit(code, payload) {
@@ -38,7 +44,7 @@ const QUALIFIED_SLUG_RE = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9]+(?:-[a-z0-9]
 
 function parseComposesStrictFromFm(fm) {
   const lines = String(fm || "").replace(/\r\n/g, "\n").split("\n");
-  const targets = [];
+  const entries = [];
   const schemaErrors = [];
   let inComposes = false;
   let baseIndent = 0;
@@ -55,7 +61,7 @@ function parseComposesStrictFromFm(fm) {
     } else if (!QUALIFIED_SLUG_RE.test(currentEntry.skill)) {
       schemaErrors.push("composes/schema: invalid skill slug " + currentEntry.skill);
     } else {
-      targets.push(currentEntry.skill);
+      entries.push({ skill: currentEntry.skill, mode: currentEntry.mode || "required" });
     }
     currentEntry = null;
   };
@@ -73,7 +79,7 @@ function parseComposesStrictFromFm(fm) {
             if (s) {
               entryCount++;
               if (!QUALIFIED_SLUG_RE.test(s)) schemaErrors.push("composes/schema: invalid skill slug " + s);
-              else targets.push(s);
+              else entries.push({ skill: s, mode: "required" });
             }
           }
           inComposes = false;
@@ -102,15 +108,16 @@ function parseComposesStrictFromFm(fm) {
       const rest = dashMatch[2].trim();
       const kv = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(rest);
       if (kv) {
-        currentEntry = { index: entryCount, skill: null };
+        currentEntry = { index: entryCount, skill: null, mode: "required" };
         const key = kv[1];
         const val = kv[2].trim().replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "");
         if (!ALLOWED_COMPOSES_KEYS.has(key)) {
           schemaErrors.push("composes/schema: unknown key " + key);
         } else if (key === "skill") {
           currentEntry.skill = val;
-        } else if (key === "mode" && !ALLOWED_COMPOSES_MODES.has(val)) {
-          schemaErrors.push("composes/schema: invalid mode " + val);
+        } else if (key === "mode") {
+          if (!ALLOWED_COMPOSES_MODES.has(val)) schemaErrors.push("composes/schema: invalid mode " + val);
+          else currentEntry.mode = val;
         } else if (key === "sections" && !val) {
           inSectionsList = true;
           sectionsIndent = itemIndent + 2;
@@ -118,7 +125,7 @@ function parseComposesStrictFromFm(fm) {
       } else {
         const bare = rest.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "");
         if (!QUALIFIED_SLUG_RE.test(bare)) schemaErrors.push("composes/schema: invalid skill slug " + bare);
-        else targets.push(bare);
+        else entries.push({ skill: bare, mode: "required" });
       }
       continue;
     }
@@ -131,8 +138,9 @@ function parseComposesStrictFromFm(fm) {
         schemaErrors.push("composes/schema: unknown key " + key);
       } else if (key === "skill") {
         currentEntry.skill = val;
-      } else if (key === "mode" && !ALLOWED_COMPOSES_MODES.has(val)) {
-        schemaErrors.push("composes/schema: invalid mode " + val);
+      } else if (key === "mode") {
+        if (!ALLOWED_COMPOSES_MODES.has(val)) schemaErrors.push("composes/schema: invalid mode " + val);
+        else currentEntry.mode = val;
       } else if (key === "sections" && !val) {
         inSectionsList = true;
         sectionsIndent = kv[1].length;
@@ -142,12 +150,12 @@ function parseComposesStrictFromFm(fm) {
   flushEntry();
   if (entryCount > 8) schemaErrors.push("composes/schema: exceeds max 8 entries");
   const seenBare = new Set();
-  for (const t of targets) {
-    const bare = t.includes(":") ? t.slice(t.indexOf(":") + 1) : t;
+  for (const e of entries) {
+    const bare = e.skill.includes(":") ? e.skill.slice(e.skill.indexOf(":") + 1) : e.skill;
     if (seenBare.has(bare)) schemaErrors.push("composes/duplicate: " + bare);
     seenBare.add(bare);
   }
-  return { targets, schemaErrors };
+  return { entries, schemaErrors };
 }
 
 function extractComposedSkillsSection(body) {
@@ -252,20 +260,28 @@ function checkBodyDuplication(parentBody, childBody) {
   return { duplicated, overlapRatio: Number(overlapRatio.toFixed(4)), sharedNormativeLines: seen.size };
 }
 
+function mentionsSlugWithBoundary(text, slug) {
+  if (!text || !slug) return false;
+  const re = new RegExp("(?<![a-z0-9-])" + escapeRegex(slug) + "(?![a-z0-9-])", "i");
+  return re.test(text);
+}
+
 function checkCanonicalPairParity(bySlug) {
   const errors = [];
   for (const [slug, rawContent] of bySlug.entries()) {
     const split = splitFrontmatter(rawContent);
     if (!split) continue;
-    const { targets, schemaErrors } = parseComposesStrictFromFm(split.fm);
+    const { entries, schemaErrors } = parseComposesStrictFromFm(split.fm);
     for (const se of schemaErrors) errors.push(se);
-    if (!targets.length) continue;
+    if (!entries.length) continue;
     const secText = extractComposedSkillsSection(split.body);
-    for (const rawTarget of targets) {
+    for (const entry of entries) {
+      const rawTarget = entry.skill;
       const bare = rawTarget.includes(":") ? rawTarget.slice(rawTarget.indexOf(":") + 1) : rawTarget;
-      const secLow = (secText || "").toLowerCase();
-      if (!secText || (!secLow.includes(bare.toLowerCase()) && !secLow.includes(rawTarget.toLowerCase()))) {
-        errors.push("composes/prose-drift:" + slug + "->" + bare);
+      if (entry.mode === "required") {
+        if (!secText || (!mentionsSlugWithBoundary(secText, bare) && !mentionsSlugWithBoundary(secText, rawTarget))) {
+          errors.push("composes/prose-drift:" + slug + "->" + bare);
+        }
       }
       const childRaw = bySlug.get(bare);
       if (childRaw) {

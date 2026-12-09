@@ -63,6 +63,56 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
           expect(rMut.exitCode).toBe(1);
         }
 
+        if (slug === "spec-sheet-pdf-generator") {
+          // Verify composed-manifest.json child-mutation tasks (t05, t06) enforce required_notes strictly in spec.notes[]
+          const composedMan = JSON.parse(
+            fs.readFileSync(path.join(REPO, "skills/spec-sheet-pdf-generator/evals/composed-manifest.json"), "utf8"),
+          );
+          expect(composedMan.tasks.length).toBe(2);
+          for (const entry of composedMan.tasks) {
+            const task = JSON.parse(
+              fs.readFileSync(path.join(REPO, "skills/spec-sheet-pdf-generator/evals", entry.file), "utf8"),
+            );
+            const rPos = await runPrecheck({
+              precheckPath: staged.precheckPath,
+              skill: slug,
+              mode: "grade",
+              gradeInput: { id: task.id, path: null, output: task.positive.output, task, meta: {} },
+              traceDir: path.join(tmpBase, "traces"),
+            });
+            expect(rPos.exitCode).toBe(0);
+            const rMut = await runPrecheck({
+              precheckPath: staged.precheckPath,
+              skill: slug,
+              mode: "grade",
+              gradeInput: { id: task.id, path: null, output: task.mutant.output, task, meta: {} },
+              traceDir: path.join(tmpBase, "traces"),
+            });
+            expect(rMut.exitCode).toBe(1);
+            if (entry.id === "t05-child-mutation-prompt") {
+              const specMatch = task.positive.output.match(/\`\`\`json\n([\s\S]*?)\n\`\`\`/);
+              const spec = JSON.parse(specMatch[1]);
+              spec.notes = spec.notes.filter((n) => !n.includes("ODS-REV-2026-Q4"));
+              spec.part.title = (spec.part.title || "") + " ODS-REV-2026-Q4";
+              const rLeak = await runPrecheck({
+                precheckPath: staged.precheckPath,
+                skill: slug,
+                mode: "grade",
+                gradeInput: {
+                  id: task.id,
+                  path: null,
+                  output: "ODS-REV-2026-Q4 in prose\n\`\`\`json\n" + JSON.stringify(spec) + "\n\`\`\`\nVisual inspection passed.",
+                  task,
+                  meta: {},
+                },
+                traceDir: path.join(tmpBase, "traces"),
+              });
+              expect(rLeak.exitCode).toBe(1);
+              expect(rLeak.record.assertion).toBe("child_mutation_note");
+            }
+          }
+        }
+
         if (slug === "skill-author") {
           const t04 = pack.tasks.find((t) => t.id === "t04-repair-broken-composed-pair");
           const cleanBundle = JSON.parse(t04.positive.output.replace(/^\`\`\`json\n|\n\`\`\`$/g, ""));
@@ -89,11 +139,11 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
           expect(rDup.exitCode).toBe(1);
           expect(rDup.record.message).toContain("composes/duplication");
 
-          // 2. Staged grader MUST reject composes/prose-drift (missing child mention in ## Composed Skills)
+          // 2. Staged grader MUST reject composes/prose-drift including partial-substring mismatch
           const driftBundle = structuredClone(cleanBundle);
           driftBundle.skills[1].content = driftBundle.skills[1].content.replaceAll("thermal-pad-standard", (m, offset, str) => {
             const idx = str.indexOf("## Composed Skills");
-            return idx >= 0 && offset > idx ? "unrelated-helper" : m;
+            return idx >= 0 && offset > idx ? "thermal-pad-standard-legacy" : m;
           });
           const rDrift = await runPrecheck({
             precheckPath: staged.precheckPath,
@@ -104,6 +154,34 @@ describe("composable skills co-located evals — staged parity and byte-sync gua
           });
           expect(rDrift.exitCode).toBe(1);
           expect(rDrift.record.message).toContain("composes/prose-drift");
+
+          // 2a. Optional composes targets omitted from ## Composed Skills MUST pass (canonical parity)
+          const optBundle = structuredClone(cleanBundle);
+          optBundle.skills[1].content = optBundle.skills[1].content
+            .replace("mode: required", "mode: optional")
+            .replaceAll("thermal-pad-standard", (m, offset, str) => {
+              const idx = str.indexOf("## Composed Skills");
+              return idx >= 0 && offset > idx ? "optional-note-omitted" : m;
+            });
+          const rOpt = await runPrecheck({
+            precheckPath: staged.precheckPath,
+            skill: slug,
+            mode: "grade",
+            gradeInput: { id: t04.id, path: null, output: "\`\`\`json\n" + JSON.stringify(optBundle) + "\n\`\`\`", task: t04, meta: {} },
+            traceDir: path.join(tmpBase, "traces"),
+          });
+          expect(rOpt.exitCode).toBe(0);
+
+          // 2a-inrepo. In-repo precheck loads canonical engine=in-repo
+          const rInRepo = await runPrecheck({
+            precheckPath: path.join(REPO, "skills/skill-author/evals/precheck.mjs"),
+            skill: slug,
+            mode: "grade",
+            gradeInput: { id: t04.id, path: null, output: t04.positive.output, task: t04, meta: {} },
+            traceDir: path.join(tmpBase, "traces"),
+          });
+          expect(rInRepo.exitCode).toBe(0);
+          expect(rInRepo.record.message).toContain("engine=in-repo");
 
           // 2b. Staged grader MUST reject composes/schema unknown key (e.g. required: true instead of mode: required)
           const badSchemaBundle = structuredClone(cleanBundle);
