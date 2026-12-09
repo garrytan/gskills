@@ -96,7 +96,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills && ~/gskills/install
 
 Say something like: "Turn ~/Books/example-handbook.epub into verified atoms, or run the zero-cost book-to-skills demo first."
 
-- **Skill:** [book-to-skills](../skills/book-to-skills/SKILL.md), in the default set. Turn technical, craft, and nonfiction books (EPUB, PDF with OCR recovery, Markdown, or text shelves) into a canonical library registry, verified knowledge atoms with 4-layer...
+- **Skill:** [book-to-skills](../skills/book-to-skills/SKILL.md), in the default set. Convert local EPUB and PDF books into verified technical knowledge atoms with chapter-offset provenance and opt-in personal skills.
 - **Works:** standalone (no GBrain needed; included in a default 87-skill standalone install).
 - **It needs:** A DRM-free EPUB, PDF, Markdown, or text book on this machine (plus optional poppler and tesseract for scanned-PDF OCR; run gskills doctor to check). Works standalone across Claude Code, Codex, Hermes, Grok Build, Muse Code, and OpenClaw (--openclaw-workspace), or links to GBrain automatically when present; Stage-4 skill distillation is opt-in and installs locally via gskills mine add --local-only.
 - **Saves to your brain:** yes, after asking you once ([why](#before-your-first-save)).
