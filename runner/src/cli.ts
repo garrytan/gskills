@@ -426,6 +426,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   const tasksDir = dirname(resolve(call.tasks));
   const isolated = call.isolation === "docker" && !call.dryRun ? containerRunner(tasksDir, env) : null;
   const report = preflight(call, { env, dryRun: call.dryRun, host: () => hostReadiness(call, []), ...(call.dryRun ? {} : { disk: diskReadings(env) }), ...(isolated ? ("runner" in isolated ? { runner: isolated.runner } : { isolationStop: isolated.stop }) : {}) });
+  resolveStagedPackPreflightLock(report, stagedPack, { skill: split.arms.skill, dryRun: call.dryRun });
   const reach = await reachProblems(builds, names, split.arms, env);
   report.stops.push(...reach);
   const removing = Object.entries(names).filter(([, k]) => k === "target-absent" || k === "unmasked").map(([n]) => n);
@@ -436,6 +437,52 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   call.arms.arms = call.arms.arms.map((a: any) => (builds[a.name]!.skill && names[a.name] !== "untouched" ? a : { name: a.name, kind: "bare" }));
   replaceFile(join(baseDir(env), "state", "last-call.json"), JSON.stringify({ arms: names, builds: Object.fromEntries(Object.entries(builds).map(([n, b]) => [n, join(dirname(b.home), "arm.json")])) }, null, 2) + "\n");
   return { call, report, builds, names, mode, split, tasks, stagedPack };
+}
+
+const HEX64_LOCK_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Resolves upstream preflight's LOCK_MISSING stop ONLY for runtime-staged public co-located eval packs
+ * (omitted --tasks, non-custody), where tasks.json is compiled into <baseDir>/state/co-located/<skill>/
+ * outside the git tree and provenance is pinned by stagedPack.graderLock. Explicit --tasks calls, custody
+ * calls, and LOCK_DRIFT or any other preflight stops remain untouched and fail closed.
+ */
+export function resolveStagedPackPreflightLock(
+  report: {
+    stops: { code: string; message: string; fix?: string }[];
+    passed: string[];
+    contract?: { tasks?: { path?: string } } | null;
+  },
+  stagedPack: StagedPublicEvalPack | null,
+  options: { skill: string; dryRun?: boolean },
+): boolean {
+  if (!stagedPack || options.dryRun) return false;
+  const contractTasksPath = report.contract?.tasks?.path;
+  if (!contractTasksPath || resolve(contractTasksPath) !== resolve(stagedPack.tasksPath)) return false;
+  const lock = stagedPack.graderLock;
+  if (
+    !lock ||
+    !HEX64_LOCK_RE.test(lock.precheck_sha256) ||
+    !HEX64_LOCK_RE.test(lock.raw_tasks_sha256) ||
+    !HEX64_LOCK_RE.test(lock.sidecar_sha256)
+  ) {
+    return false;
+  }
+  const before = report.stops.length;
+  report.stops = report.stops.filter((s) => s.code !== "LOCK_MISSING");
+  if (report.stops.length === before) return false;
+  report.passed.push(
+    "lock: co-located manifest pack for " +
+      options.skill +
+      " (grader_lock precheck=" +
+      lock.precheck_sha256.slice(0, 12) +
+      ", tasks=" +
+      lock.raw_tasks_sha256.slice(0, 12) +
+      ", sidecar=" +
+      lock.sidecar_sha256.slice(0, 12) +
+      ")",
+  );
+  return true;
 }
 
 function printStops(stops: { code: string; message: string; fix?: string }[]): void {
