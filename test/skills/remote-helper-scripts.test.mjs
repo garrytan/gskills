@@ -150,6 +150,9 @@ function initTinyNotesRepo(root) {
   fs.writeFileSync(path.join(dir, 'concepts', 'alpha.md'), '---\ntype: concept\ntitle: Alpha\n---\nBody.\n');
   const git = (...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' });
   git('init', '-q');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'commit.gpgsign', 'false');
   git('add', '.');
   git('commit', '-q', '-m', 'init');
   return dir;

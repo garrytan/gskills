@@ -190,8 +190,8 @@
         },
         {
           "line": 178,
-          "text": " (`scripts/crawl.mjs`)",
-          "why": "the parenthetical script reference in Remote-ready steps (keeping the remote MCP filing guidance for text-only)"
+          "text": "Local archive crawling (`scripts/crawl.mjs`) and ",
+          "why": "the crawler clause in Remote-ready steps (keeping the remote MCP page-filing guidance for text-only)"
         }
       ],
       "kept_references": [
