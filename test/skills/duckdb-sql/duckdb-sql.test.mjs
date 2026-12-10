@@ -10,6 +10,7 @@ import {
   assertDuckDbVersion,
   buildSafeQueryArgs,
   buildTrustedIngestSql,
+  parseDuckDbJsonOutput,
   rewriteDeclaredInputRefs,
   validateReadOnlySql,
 } from "../../../skills/duckdb-sql/scripts/duckdb-run.mjs";
@@ -309,5 +310,21 @@ describe("duckdb-sql skill", () => {
     expect(rewriteDeclaredInputRefs(subqSql, inputs)).toBe(
       "SELECT (SELECT count(*) FROM \"sales\") FROM \"sales\" WHERE EXISTS (SELECT 1 FROM \"sales\")",
     );
+  });
+
+  test("parseDuckDbJsonOutput preserves unsafe BIGINT values losslessly in JSON-array and NDJSON outputs", () => {
+    const jsonArr = '[{"id":9007199254740992,"safe":42},{"id":9007199254740993,"min_i64":-9223372036854775808,"rate":1.25}]';
+    const arrRows = parseDuckDbJsonOutput(jsonArr);
+    expect(arrRows.length).toBe(2);
+    expect(arrRows[0].id).toBe("9007199254740992");
+    expect(arrRows[0].safe).toBe(42);
+    expect(arrRows[1].id).toBe("9007199254740993");
+    expect(arrRows[1].id).not.toBe(arrRows[0].id);
+    expect(arrRows[1].min_i64).toBe("-9223372036854775808");
+    expect(arrRows[1].rate).toBe(1.25);
+
+    const ndjson = '{"id":9007199254740992}\n{"id":9007199254740993}\n';
+    const ndRows = parseDuckDbJsonOutput(ndjson);
+    expect(ndRows).toEqual([{ id: "9007199254740992" }, { id: "9007199254740993" }]);
   });
 });

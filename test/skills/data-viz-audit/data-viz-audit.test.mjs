@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { checkSkill } from "../../../lib/load-check.mjs";
 import { copyLib } from "../../../lib/install/shared.mjs";
-import { auditChartFile, auditPaletteColors } from "../../../skills/data-viz-audit/scripts/viz-audit.mjs";
+import { auditChartFile, auditPaletteColors, auditVegaLite } from "../../../skills/data-viz-audit/scripts/viz-audit.mjs";
 
 const REPO = path.resolve(import.meta.dir, "..", "..", "..");
 const SKILL_DIR = path.join(REPO, "skills", "data-viz-audit");
@@ -198,6 +198,44 @@ describe("data-viz-audit skill", () => {
       const clobber = spawnSync(process.execPath, [sym, svgPath, "--out", outLink, "--json"], { encoding: "utf8" });
       expect(clobber.status).toBe(2);
       expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_VIZ_DEST_EXISTS");
+
+      // Layered Vega-Lite inherits parent encoding so truncated y-axis on child bar mark is flagged
+      const layeredSpec = {
+        title: "Quarterly Revenue ($M)",
+        data: { values: [{ q: "Q1", v: 95 }, { q: "Q2", v: 100 }] },
+        encoding: {
+          x: { field: "q", type: "nominal", title: "Quarter" },
+          y: { field: "v", type: "quantitative", title: "Revenue ($M)", scale: { zero: false, domain: [90, 102] } },
+        },
+        layer: [{ mark: "bar" }],
+      };
+      const layeredFindings = [];
+      auditVegaLite(layeredSpec, undefined, layeredFindings);
+      expect(layeredFindings.some((f) => f.rule_id === "viz/truncated-y-axis")).toBe(true);
+
+      // Large chromatic palette bounds pairwise CVD checks and flags incomplete audit explicitly
+      const manyColors = [];
+      for (let r = 40; r <= 240; r += 20) {
+        for (let g = 40; g <= 240; g += 20) {
+          manyColors.push("#" + r.toString(16).padStart(2, "0") + g.toString(16).padStart(2, "0") + "20");
+        }
+      }
+      const palRes = auditPaletteColors(manyColors);
+      expect(palRes.incomplete).toBe(true);
+      expect(palRes.palette_truncated).toBe(true);
+      expect(palRes.audited_colors).toBeLessThanOrEqual(64);
+      expect(palRes.collisions.length).toBeLessThanOrEqual(50);
+
+      const bigSvg = path.join(tmp, "many-colors.svg");
+      const rects = manyColors
+        .map((hex, i) => '<circle cx="' + (20 + (i % 20) * 15) + '" cy="' + (20 + Math.floor(i / 20) * 15) + '" r="3" fill="' + hex + '"/>')
+        .join("");
+      fs.writeFileSync(
+        bigSvg,
+        '<svg width="400" height="300"><title>Heatmap (ms)</title><text x="200" y="290">X (s)</text><text x="15" y="150" transform="rotate(-90 15 150)">Y (ms)</text>' + rects + "</svg>",
+      );
+      const svgAudit = auditChartFile(bigSvg);
+      expect(svgAudit.findings.some((f) => f.rule_id === "viz/colorblind-palette-incomplete")).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

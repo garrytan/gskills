@@ -746,11 +746,28 @@ export async function probeDuckDbBinary(duckdbBin = "duckdb") {
   return { binary: duckdbBin, version };
 }
 
-function parseDuckDbJsonOutput(stdout) {
+const JSON_INT_TOKEN_RE = /^-?\d+$/;
+
+function parseJsonPreservingUnsafeIntegers(text) {
+  return JSON.parse(text, (_key, value, ctx) => {
+    if (
+      typeof value === "number" &&
+      ctx &&
+      typeof ctx.source === "string" &&
+      JSON_INT_TOKEN_RE.test(ctx.source) &&
+      !Number.isSafeInteger(value)
+    ) {
+      return ctx.source;
+    }
+    return value;
+  });
+}
+
+export function parseDuckDbJsonOutput(stdout) {
   const trimmed = String(stdout ?? "").trim();
   if (!trimmed) return [];
   try {
-    const parsed = JSON.parse(trimmed);
+    const parsed = parseJsonPreservingUnsafeIntegers(trimmed);
     if (Array.isArray(parsed)) return parsed;
     return [parsed];
   } catch {
@@ -759,7 +776,7 @@ function parseDuckDbJsonOutput(stdout) {
     for (const line of trimmed.split(/\r?\n/)) {
       const t = line.trim();
       if (!t) continue;
-      rows.push(JSON.parse(t));
+      rows.push(parseJsonPreservingUnsafeIntegers(t));
     }
     return rows;
   }

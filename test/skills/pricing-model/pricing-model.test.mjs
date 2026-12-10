@@ -233,5 +233,25 @@ describe("pricing-model", () => {
     const sens = res.sensitivity[0];
     expect(sens.breach_count).toBeGreaterThan(0);
     expect(sens.sample_breaches.some((b) => b.axis === "price_x_cac" && b.cac_delta_pct === 300)).toBe(true);
+
+    // Loss-making portfolio with zero fixed cost must report breakeven_covered = false
+    const lossSpec = {
+      currency: "USD",
+      fixed_monthly_cost: 0,
+      tiers: [
+        {
+          id: "loss",
+          name: "Loss",
+          price_monthly: 10,
+          variable_cost_monthly: 15,
+          cac: 20,
+          monthly_churn_rate: 0.05,
+          active_customers: 100,
+        },
+      ],
+    };
+    const lossRes = evaluatePricingModel(lossSpec);
+    expect(lossRes.portfolio.operating_surplus_monthly).toBe(-500);
+    expect(lossRes.portfolio.breakeven_covered).toBe(false);
   });
 });

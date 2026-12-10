@@ -270,6 +270,39 @@ describe("nda-triage skill", () => {
       const clobber = spawnSync(process.execPath, [sym, "scan", "--source", realDoc, "--out", outLink, "--json"], { encoding: "utf8" });
       expect(clobber.status).toBe(2);
       expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_LEGAL_DEST_EXISTS");
+
+      // NDA verify rejects a finding whose doc_id points to a different NDA in the same directory
+      const multiDir = path.join(tmp, "multi-nda");
+      fs.mkdirSync(multiDir);
+      const ndaA = "1. Term\nThis NDA lasts 2 years.\n";
+      const ndaB = "1. Non-Compete\nRecipient shall not compete in any market for 5 years.\n";
+      fs.writeFileSync(path.join(multiDir, "nda-a.txt"), ndaA, "utf8");
+      fs.writeFileSync(path.join(multiDir, "nda-b.txt"), ndaB, "utf8");
+      const quoteB = "Recipient shall not compete in any market for 5 years.";
+      const startB = ndaB.indexOf(quoteB);
+      const crossNda = verifyReport(
+        {
+          doc_id: "nda-a.txt",
+          disclaimer: DISCLAIMER,
+          findings: [
+            {
+              clause_category: "non_compete",
+              status: "found",
+              doc_id: "nda-b.txt",
+              section_id: "1",
+              span: [startB, startB + quoteB.length],
+              quote: quoteB,
+              severity: "high",
+              classification: "red",
+              rationale: "Attempts to cite nda-b clause in nda-a report.",
+            },
+          ],
+        },
+        loadSources(multiDir, "nda-triage"),
+        { mode: "nda", skill: "nda-triage" },
+      );
+      expect(crossNda.ok).toBe(false);
+      expect(crossNda.verification_errors.some((e) => e.code === "finding_doc_mismatch")).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

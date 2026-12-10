@@ -612,7 +612,7 @@ export function evaluatePricingModel(spec, { config = DEFAULT_CONFIG, disabled =
       blended_gross_margin_pct: round2(blendedGm),
       fixed_monthly_cost: fixedCost,
       operating_surplus_monthly: round2(totalGp - fixedCost),
-      breakeven_covered: fixedCost === 0 ? true : totalGp >= fixedCost,
+      breakeven_covered: totalGp >= fixedCost,
     };
   }
 

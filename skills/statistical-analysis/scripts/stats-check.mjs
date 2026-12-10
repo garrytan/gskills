@@ -239,6 +239,45 @@ export function studentTQuantile(p, df) {
   return sign * 0.5 * (lo + hi);
 }
 
+// Exact noncentral Student-t CDF P(T_{df, ncp} <= x) via log-scale chi-square quadrature
+// Uses T = (Z + ncp) / sqrt(V / df) with V ~ ChiSq(df) and y = ln(V / df)
+export function noncentralTCdf(x, df, ncp) {
+  if (!Number.isFinite(x) || !Number.isFinite(df) || df <= 0 || !Number.isFinite(ncp)) return NaN;
+  if (ncp === 0) return studentTCdf(x, df);
+  if (df > 1e7) return normalCdf(x - ncp);
+  const k = 0.5 * df;
+  const logPeak = k * Math.log(k) - k - logGamma(k);
+  const sigma = Math.sqrt(1 / k);
+  const yMin = Math.min(-12 * sigma, -36 / k);
+  const yMax = Math.max(8 * sigma, Math.log(1 + 36 / k));
+  const steps = 240;
+  const h = (yMax - yMin) / steps;
+  let sum = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const y = yMin + i * h;
+    const em1 = Math.expm1(y);
+    const logW = logPeak + k * (y - em1);
+    if (logW < -700) continue;
+    const w = Math.exp(logW);
+    const wt = (i === 0 || i === steps) ? 0.5 : 1;
+    sum += wt * w * normalCdf(x * Math.sqrt(1 + em1) - ncp);
+  }
+  return Math.min(1, Math.max(0, sum * h));
+}
+
+function noncentralTPower(signedNcp, df, alpha, alternative) {
+  if (alternative === "two-sided") {
+    const tCrit = studentTQuantile(1 - alpha / 2, df);
+    const absNcp = Math.abs(signedNcp);
+    return Math.min(1, Math.max(0, noncentralTCdf(-tCrit, df, -absNcp) + noncentralTCdf(-tCrit, df, absNcp)));
+  }
+  const tCrit = studentTQuantile(1 - alpha, df);
+  if (alternative === "greater") {
+    return Math.min(1, Math.max(0, noncentralTCdf(-tCrit, df, -signedNcp)));
+  }
+  return Math.min(1, Math.max(0, noncentralTCdf(-tCrit, df, signedNcp)));
+}
+
 export function chiSquarePValue(stat, df) {
   if (!Number.isFinite(stat) || stat < 0 || !Number.isFinite(df) || df <= 0) return NaN;
   if (stat === 0) return 1;
@@ -521,10 +560,10 @@ export function mannWhitneyU(input = {}) {
       if (alternative === "two-sided") {
         const diff = Math.abs(u1 - mu);
         z = (u1 >= mu ? 1 : -1) * Math.max(0, diff - cc) / sigma;
-        pValue = 2 * (1 - normalCdf(Math.abs(z)));
+        pValue = 2 * normalCdf(-Math.abs(z));
       } else if (alternative === "greater") {
         z = (u1 - mu - cc) / sigma;
-        pValue = 1 - normalCdf(z);
+        pValue = normalCdf(-z);
       } else {
         z = (u1 - mu + cc) / sigma;
         pValue = normalCdf(z);
@@ -627,8 +666,8 @@ export function twoProportionZ(input = {}) {
 
   let pValue;
   if (sePool === 0) pValue = 1;
-  else if (alternative === "two-sided") pValue = 2 * (1 - normalCdf(Math.abs(z)));
-  else if (alternative === "greater") pValue = 1 - normalCdf(z);
+  else if (alternative === "two-sided") pValue = 2 * normalCdf(-Math.abs(z));
+  else if (alternative === "greater") pValue = normalCdf(-z);
   else pValue = normalCdf(z);
 
   const zCrit = normalQuantile(1 - alpha / 2);
@@ -910,19 +949,26 @@ export function powerAnalysis(input = {}) {
       if (!Number.isInteger(n1) || n1 < 2 || !Number.isInteger(n2) || n2 < 2) {
         throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/n1", expected: "integer >= 2", received: String(n1) });
       }
+      const df = n1 + n2 - 2;
       const se = sd * Math.sqrt(1 / n1 + 1 / n2);
       const signedNcp = signedDelta / se;
-      const absNcp = Math.abs(signedNcp);
-      let achieved;
-      if (alternative === "two-sided") {
-        achieved = Math.min(1, normalCdf(absNcp - zAlpha) + normalCdf(-absNcp - zAlpha));
-      } else if (alternative === "greater") {
-        achieved = normalCdf(signedNcp - zAlpha);
-      } else {
-        achieved = normalCdf(-signedNcp - zAlpha);
+      const achieved = noncentralTPower(signedNcp, df, alpha, alternative);
+
+      // Solve exact positive MDE achieving 0.80 power under the noncentral t distribution
+      const mdeSign = alternative === "less" ? -1 : 1;
+      const powerForMde = (mdeMag) => noncentralTPower((mdeSign * mdeMag) / se, df, alpha, alternative);
+      let mdeLo = 0;
+      const tCrit80 = studentTQuantile(alternative === "two-sided" ? 1 - alpha / 2 : 1 - alpha, df);
+      let mdeHi = Math.max(se, (tCrit80 + normalQuantile(0.8) + 1) * se);
+      for (let i = 0; i < 60 && powerForMde(mdeHi) < 0.8; i += 1) mdeHi *= 2;
+      for (let i = 0; i < 64; i += 1) {
+        const mid = 0.5 * (mdeLo + mdeHi);
+        if (powerForMde(mid) < 0.8) mdeLo = mid;
+        else mdeHi = mid;
+        if (mdeHi - mdeLo <= 1e-12 * (1 + Math.abs(mid))) break;
       }
-      const z80 = normalQuantile(0.8);
-      const mde80 = (zAlpha + z80) * se;
+      const mde80 = 0.5 * (mdeLo + mdeHi);
+
       return {
         test: "power",
         mode: "means",
@@ -932,6 +978,7 @@ export function powerAnalysis(input = {}) {
         n1,
         n2,
         total_n: n1 + n2,
+        df,
         delta: signedDelta,
         sd,
         cohens_d: d,
@@ -949,10 +996,39 @@ export function powerAnalysis(input = {}) {
     }
     const targetPower = input.power ?? 0.8;
     validateAlpha(1 - targetPower, "/power");
-    const zBeta = normalQuantile(targetPower);
-    const n1Exact = ((1 + 1 / ratio) * Math.pow((zAlpha + zBeta) / (delta / sd), 2));
-    const n1 = Math.ceil(n1Exact);
-    const n2 = Math.ceil(n1 * ratio);
+    const minN1 = Math.max(2, Math.ceil(2 / ratio));
+    const powerAtN1 = (candN1) => {
+      const candN2 = Math.max(2, Math.ceil(candN1 * ratio));
+      const df = candN1 + candN2 - 2;
+      const se = sd * Math.sqrt(1 / candN1 + 1 / candN2);
+      return noncentralTPower(signedDelta / se, df, alpha, alternative);
+    };
+    let n1;
+    if (powerAtN1(minN1) >= targetPower) {
+      n1 = minN1;
+    } else {
+      const zBeta = normalQuantile(targetPower);
+      const n1Normal = (1 + 1 / ratio) * Math.pow((zAlpha + zBeta) / (delta / sd), 2);
+      let lo = minN1;
+      let hi = Math.max(minN1 + 1, Math.ceil(n1Normal) + 2);
+      const MAX_N1 = 1e9;
+      while (powerAtN1(hi) < targetPower && hi < MAX_N1) {
+        lo = hi;
+        hi = Math.min(MAX_N1, hi * 2);
+      }
+      if (powerAtN1(hi) < targetPower) {
+        throw statError("SAMPLE_SIZE_OVERFLOW", "Required sample size exceeds solver cap (1e9 per arm) for the requested effect size and power.", {
+          fix: "Increase delta/effect_size or relax alpha/power.",
+        });
+      }
+      while (lo + 1 < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (powerAtN1(mid) >= targetPower) hi = mid;
+        else lo = mid;
+      }
+      n1 = hi;
+    }
+    const n2 = Math.max(2, Math.ceil(n1 * ratio));
     return {
       test: "power",
       mode: "means",
@@ -966,6 +1042,8 @@ export function powerAnalysis(input = {}) {
       n1,
       n2,
       total_n: n1 + n2,
+      df: n1 + n2 - 2,
+      achieved_power: powerAtN1(n1),
       warnings: [],
     };
   }
@@ -1195,8 +1273,8 @@ function buildSelftestCases() {
           return { ok: false, reason: "unexpected bh fdr: " + JSON.stringify(fdr.results) };
         }
         const pw = powerAnalysis({ mode: "means", delta: 0.5, sd: 1, alpha: 0.05, power: 0.8 });
-        if (pw.n1 !== 63) {
-          return { ok: false, reason: "expected n1=63 for d=0.5 alpha=0.05 power=0.80, got " + pw.n1 };
+        if (pw.n1 !== 64) {
+          return { ok: false, reason: "expected n1=64 for d=0.5 alpha=0.05 power=0.80 under t distribution, got " + pw.n1 };
         }
         return { ok: true };
       },

@@ -303,6 +303,17 @@ async function pinnedPost(url, bodyBytes, contentType, headers, { timeoutMs, max
 
   const doRequest = requestImpl || (parsed.protocol === "https:" ? https.request : http.request);
   return new Promise((resolvePromise) => {
+    let settled = false;
+    const onAbort = () => {
+      settle({ ok: false, status: 0, error: "request timed out" });
+      try { req.destroy(); } catch {}
+    };
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      resolvePromise(result);
+    };
     const req = doRequest(
       parsed,
       { method: "POST", headers: reqHeaders, signal, lookup: pinnedLookup(target.addresses), agent: false },
@@ -310,25 +321,32 @@ async function pinnedPost(url, bodyBytes, contentType, headers, { timeoutMs, max
         const chunks = [];
         let size = 0;
         let overflow = false;
+        const status = res.statusCode || 0;
         res.on("data", (chunk) => {
+          if (overflow) return;
           size += chunk.byteLength;
           if (size <= maxBytes) chunks.push(chunk);
           else {
             overflow = true;
+            settle({ ok: false, status, error: "response exceeded maxBytes" });
             res.destroy();
           }
         });
         res.on("end", () => {
+          if (overflow) return settle({ ok: false, status, error: "response exceeded maxBytes" });
           const text = Buffer.concat(chunks).toString("utf8");
-          const status = res.statusCode || 0;
           const retryAfter = res.headers["retry-after"] || null;
-          if (overflow) return resolvePromise({ ok: false, status, error: "response exceeded maxBytes" });
-          resolvePromise({ ok: status >= 200 && status < 300, status, retryAfter, body: text });
+          settle({ ok: status >= 200 && status < 300, status, retryAfter, body: text });
         });
-        res.on("error", (err) => resolvePromise({ ok: false, status: 0, error: err?.message || "response stream error" }));
+        res.on("close", () => {
+          if (overflow) return settle({ ok: false, status, error: "response exceeded maxBytes" });
+          settle({ ok: false, status, error: "response stream closed before end" });
+        });
+        res.on("error", (err) => settle({ ok: false, status: 0, error: err?.message || "response stream error" }));
       },
     );
-    req.on("error", (err) => resolvePromise({ ok: false, status: 0, error: err?.message || "request failed" }));
+    signal.addEventListener("abort", onAbort, { once: true });
+    req.on("error", (err) => settle({ ok: false, status: 0, error: err?.message || "request failed" }));
     req.write(bodyBytes);
     req.end();
   });
@@ -410,7 +428,7 @@ async function fetchHn(topic, ctx) {
 
 async function fetchGithub(topic, ctx) {
   const sinceDate = new Date(ctx.windowStartMs).toISOString().slice(0, 10);
-  const q = topic + " pushed:>=" + sinceDate;
+  const q = topic + " is:public pushed:>=" + sinceDate;
   const url =
     "https://api.github.com/search/repositories?q=" +
     encodeURIComponent(q) +
@@ -422,15 +440,18 @@ async function fetchGithub(topic, ctx) {
   const res = await safeGet(url, { ...ctx, headers, accept: "application/vnd.github+json" });
   if (!res.ok) return { ok: false, status: res.status ?? 0, error: res.detail || res.error || "GitHub fetch failed", items: [] };
   const data = JSON.parse(res.body);
-  const items = (data.items || []).map((repo) => ({
-    source: "github",
-    title: repo.full_name + (repo.description ? " — " + repo.description : ""),
-    url: repo.html_url,
-    published_at: repo.pushed_at || repo.created_at,
-    author: repo.owner?.login || null,
-    engagement: (Number(repo.stargazers_count) || 0) + (Number(repo.forks_count) || 0) * 2,
-    metrics: { stars: Number(repo.stargazers_count) || 0, forks: Number(repo.forks_count) || 0 },
-  })).filter((i) => i.title && i.url);
+  const items = (data.items || [])
+    .filter((repo) => repo && repo.private !== true && repo.visibility !== "private" && repo.visibility !== "internal")
+    .map((repo) => ({
+      source: "github",
+      title: repo.full_name + (repo.description ? " — " + repo.description : ""),
+      url: repo.html_url,
+      published_at: repo.pushed_at || repo.created_at,
+      author: repo.owner?.login || null,
+      engagement: (Number(repo.stargazers_count) || 0) + (Number(repo.forks_count) || 0) * 2,
+      metrics: { stars: Number(repo.stargazers_count) || 0, forks: Number(repo.forks_count) || 0 },
+    }))
+    .filter((i) => i.title && i.url);
   return { ok: true, items };
 }
 
@@ -547,6 +568,7 @@ async function fetchReddit(topic, ctx) {
 async function fetchRssFeeds(rssUrls, ctx) {
   const allItems = [];
   const errors = [];
+  let okFeeds = 0;
   for (const rssUrl of rssUrls) {
     const safeRss = sanitizeUrlForReport(rssUrl);
     try {
@@ -568,14 +590,22 @@ async function fetchRssFeeds(rssUrls, ctx) {
     try {
       const parsed = parseFeedXml(res.body, "rss");
       allItems.push(...parsed);
+      okFeeds++;
     } catch (err) {
       errors.push(safeRss + ": " + scrubUserinfoAndSecrets(err?.message || "invalid feed XML"));
     }
   }
-  if (allItems.length === 0 && errors.length > 0) {
-    return { ok: false, status: 0, error: errors.join("; "), items: [] };
+  if (okFeeds === 0 && errors.length > 0) {
+    return { ok: false, status: 0, error: errors.join("; "), items: [], ok_feeds: 0, failed_feeds: errors.length };
   }
-  return { ok: true, items: allItems, warnings: errors };
+  return {
+    ok: true,
+    partial: errors.length > 0,
+    items: allItems,
+    warnings: errors,
+    ok_feeds: okFeeds,
+    failed_feeds: errors.length,
+  };
 }
 
 async function fetchExa(topic, ctx) {
@@ -963,6 +993,7 @@ export async function runPulse({
   const rawItems = [];
   let okCount = 0;
   let failedCount = 0;
+  let partialCount = 0;
   let skippedCount = 0;
 
   if (fixtures) {
@@ -1017,6 +1048,18 @@ export async function runPulse({
       } else if (!r.ok) {
         failedCount++;
         bySource[src] = { status: "failed", status_code: r.status ?? null, error: scrubUserinfoAndSecrets(r.error || "adapter failed", secretValues), count: 0 };
+      } else if (r.partial || (Array.isArray(r.warnings) && r.warnings.length > 0)) {
+        okCount++;
+        partialCount++;
+        const cleanedWarnings = (r.warnings || []).map((w) => scrubUserinfoAndSecrets(String(w), secretValues));
+        bySource[src] = {
+          status: "partial",
+          count: r.items.length,
+          ...(Number.isInteger(r.ok_feeds) ? { ok_feeds: r.ok_feeds } : {}),
+          ...(Number.isInteger(r.failed_feeds) ? { failed_feeds: r.failed_feeds } : {}),
+          warnings: cleanedWarnings,
+        };
+        rawItems.push(...r.items);
       } else {
         okCount++;
         bySource[src] = { status: "ok", count: r.items.length };
@@ -1030,9 +1073,10 @@ export async function runPulse({
     ok: okCount,
     total: attemptedTotal,
     failed: failedCount,
+    partial: partialCount,
     skipped: skippedCount,
     min_sources: cfg.min_sources,
-    status: okCount < cfg.min_sources ? "insufficient" : (failedCount > 0 ? "partial" : "full"),
+    status: okCount < cfg.min_sources ? "insufficient" : ((failedCount > 0 || partialCount > 0) ? "partial" : "full"),
     by_source: bySource,
   };
 

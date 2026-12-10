@@ -300,6 +300,68 @@ describe("local-eda skill", () => {
       expect(dupProf.column_count).toBe(3);
       expect(dupProf.malformed_rows).toBe(0);
       expect(dupProf.columns.map((c) => c.name)).toEqual(["a", "a_3", "a_2"]);
+
+      // 7. Numeric ssn and phone columns are fully redacted across numeric stats, top_values, and sample_rows
+      const numPiiCsv = path.join(tmp, "numeric-pii.csv");
+      const rawSsn1 = "1234" + "56789";
+      const rawSsn2 = "9876" + "54321";
+      const rawPhone1 = "4155" + "550101";
+      const rawPhone2 = "4155" + "550199";
+      fs.writeFileSync(
+        numPiiCsv,
+        ["id,ssn,phone,amount", "1," + rawSsn1 + "," + rawPhone1 + ",50", "2," + rawSsn2 + "," + rawPhone2 + ",75"].join("\n") + "\n",
+        "utf8",
+      );
+      const numPiiProf = profileFile(numPiiCsv);
+      const numPiiJson = JSON.stringify(numPiiProf);
+      expect(numPiiJson).not.toContain(rawSsn1);
+      expect(numPiiJson).not.toContain(rawSsn2);
+      expect(numPiiJson).not.toContain(rawPhone1);
+      expect(numPiiJson).not.toContain(rawPhone2);
+      const ssnCol = numPiiProf.columns.find((c) => c.name === "ssn");
+      const phoneCol = numPiiProf.columns.find((c) => c.name === "phone");
+      expect(ssnCol.numeric.redacted).toBe(true);
+      expect(ssnCol.numeric.min).toBeNull();
+      expect(ssnCol.numeric.max).toBeNull();
+      expect(phoneCol.numeric.redacted).toBe(true);
+      expect(phoneCol.numeric.min).toBeNull();
+      expect(phoneCol.numeric.max).toBeNull();
+      expect(numPiiProf.sample_rows[0].ssn).toBe("[REDACTED_SSN]");
+      expect(numPiiProf.sample_rows[0].phone).toBe("[REDACTED_PHONE]");
+      expect(numPiiProf.columns.find((c) => c.name === "amount").numeric.min).toBe(50);
+
+      // 8. Bare 19-digit JSONL integer > 2^53 is Luhn-checked on raw digits before float rounding
+      const card19 = "4111111111111111110"; // 19-digit Luhn-valid (> MAX_SAFE_INTEGER; Number() rounds to non-Luhn 4111111111111111000)
+      const nonLuhn19 = "9223372036854775807"; // non-Luhn 64-bit integer (> MAX_SAFE_INTEGER)
+      const bigCardJsonl = path.join(tmp, "big-int-jsonl.jsonl");
+      fs.writeFileSync(
+        bigCardJsonl,
+        '{"ref_num":' + card19 + ',"snowflake_id":' + nonLuhn19 + "}\n",
+        "utf8",
+      );
+      const bigCardProf = profileFile(bigCardJsonl);
+      const bigCardOut = JSON.stringify(bigCardProf);
+      expect(bigCardOut).not.toContain(card19);
+      const refCol = bigCardProf.columns.find((c) => c.name === "ref_num");
+      expect(refCol.pii_flags).toContain("payment_card");
+      expect(refCol.numeric.redacted).toBe(true);
+      expect(refCol.numeric.min).toBeNull();
+      expect(bigCardProf.sample_rows[0].ref_num).toBe("[REDACTED_CARD]");
+      const idCol = bigCardProf.columns.find((c) => c.name === "snowflake_id");
+      expect(idCol.pii_flags).toEqual([]);
+      expect(bigCardProf.sample_rows[0].snowflake_id).toBe(nonLuhn19);
+
+      // 9. Quoted empty single-column CSV record is counted toward missingness (including at EOF)
+      const emptyQuotedCsv = path.join(tmp, "quoted-empty.csv");
+      fs.writeFileSync(emptyQuotedCsv, 'value\n""\n7\n', "utf8");
+      const eqProf = profileFile(emptyQuotedCsv);
+      expect(eqProf.total_rows).toBe(2);
+      expect(eqProf.columns[0].null_count).toBe(1);
+      const emptyEofCsv = path.join(tmp, "quoted-empty-eof.csv");
+      fs.writeFileSync(emptyEofCsv, 'value\n7\n""', "utf8");
+      const eqEofProf = profileFile(emptyEofCsv);
+      expect(eqEofProf.total_rows).toBe(2);
+      expect(eqEofProf.columns[0].null_count).toBe(1);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

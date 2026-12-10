@@ -145,9 +145,13 @@ export function redactValue(value, depth = 0) {
     out = scrubSecrets(out, [], { redactShapes: true });
     return out;
   }
-  if (typeof value === "number" && Number.isInteger(value) && value >= 1e12) {
-    const digits = String(value);
-    if (/^\d{13,19}$/.test(digits) && luhnValid(digits)) return "[REDACTED_CARD]";
+  if (typeof value === "number" && Number.isInteger(value)) {
+    const absVal = Math.abs(value);
+    if (absVal > Number.MAX_SAFE_INTEGER) return "[REDACTED_CARD]";
+    if (absVal >= 1e12) {
+      const digits = String(absVal);
+      if (/^\d{13,19}$/.test(digits) && luhnValid(digits)) return "[REDACTED_CARD]";
+    }
   }
   if (typeof value === "bigint") {
     const digits = String(value < 0n ? -value : value);
@@ -302,9 +306,9 @@ class ColumnAccumulator {
 
     if (c.kind === "integer" || c.kind === "float") {
       const x = c.num;
-      if (c.kind === "integer") {
-        const rawDigits = c.str.replace(/^[+-]/, "");
-        if (/^\d{13,19}$/.test(rawDigits) && luhnValid(rawDigits)) this.piiFlags.add("payment_card");
+      const rawDigits = c.str.replace(/^[+-]/, "");
+      if (/^\d{13,19}$/.test(rawDigits) && luhnValid(rawDigits)) {
+        this.piiFlags.add("payment_card");
       }
       this.numCount += 1;
       const delta = x - this.numMean;
@@ -391,12 +395,19 @@ class ColumnAccumulator {
     }
 
     const distinctCount = this.distinctExact ? this.distinctMap.size : this.sketch.estimate();
+    const isSensitiveCol = this.piiFlags.size > 0;
+    const colRedactionTag = isSensitiveCol ? columnRedactionToken(this.piiFlags) : null;
+    const formatRedactedVal = (val) => {
+      if (!redact) return val;
+      if (isSensitiveCol) return colRedactionTag;
+      return redactValue(val);
+    };
     const topValues = this.distinctExact
       ? [...this.distinctMap.entries()]
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 5)
           .map(([val, count]) => {
-            const outVal = redact ? redactValue(val) : val;
+            const outVal = formatRedactedVal(val);
             return {
               value: outVal.length > MAX_STORED_VALUE_CHARS ? outVal.slice(0, MAX_STORED_VALUE_CHARS) : outVal,
               count,
@@ -406,13 +417,13 @@ class ColumnAccumulator {
           .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
           .slice(0, 5)
           .map(({ display, count }) => ({
-            value: redact ? redactValue(display) : display,
+            value: formatRedactedVal(display),
             count,
           }));
 
     let numericStats = null;
     if (this.numCount > 0) {
-      if (redact && this.piiFlags.has("payment_card")) {
+      if (redact && isSensitiveCol) {
         numericStats = {
           count: this.numCount,
           min: null,
@@ -488,8 +499,8 @@ class ColumnAccumulator {
         string_stats: {
           min_length: this.minLen === Infinity ? 0 : this.minLen,
           max_length: this.maxLen,
-          min_value: redact ? redactValue(this.strMin) : this.strMin,
-          max_value: redact ? redactValue(this.strMax) : this.strMax,
+          min_value: formatRedactedVal(this.strMin),
+          max_value: formatRedactedVal(this.strMax),
         },
       } : {}),
       top_values: topValues,
@@ -497,6 +508,51 @@ class ColumnAccumulator {
       warnings,
     };
   }
+}
+
+const JSON_INT_TOKEN_RE = /^-?\d+$/;
+
+function columnRedactionToken(piiFlags) {
+  if (
+    piiFlags.has("payment_card") ||
+    piiFlags.has("column_name:credit_card") ||
+    piiFlags.has("column_name:card_number") ||
+    piiFlags.has("column_name:pan")
+  ) return "[REDACTED_CARD]";
+  if (piiFlags.has("ssn") || piiFlags.has("column_name:ssn") || piiFlags.has("column_name:social_security")) {
+    return "[REDACTED_SSN]";
+  }
+  if (
+    piiFlags.has("phone") ||
+    piiFlags.has("column_name:phone") ||
+    piiFlags.has("column_name:mobile") ||
+    piiFlags.has("column_name:tel")
+  ) return "[REDACTED_PHONE]";
+  if (
+    piiFlags.has("email") ||
+    piiFlags.has("column_name:email") ||
+    piiFlags.has("column_name:e_mail") ||
+    piiFlags.has("column_name:mail")
+  ) return "[REDACTED_EMAIL]";
+  if (piiFlags.has("ip_address") || piiFlags.has("column_name:ip") || piiFlags.has("column_name:ip_address")) {
+    return "[REDACTED_IP]";
+  }
+  return "[REDACTED_PII]";
+}
+
+function parseJsonlPreservingUnsafeInts(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    if (
+      typeof value === "number" &&
+      ctx &&
+      typeof ctx.source === "string" &&
+      JSON_INT_TOKEN_RE.test(ctx.source) &&
+      !Number.isSafeInteger(value)
+    ) {
+      return ctx.source;
+    }
+    return value;
+  });
 }
 
 function detectFormat(filePath, explicitFormat) {
@@ -519,6 +575,7 @@ function streamDelimitedFile(fd, delimiter, {
   let field = "";
   let inQuotes = false;
   let justClosedQuote = false;
+  let hadQuotedField = false;
   let pendingCR = false;
   let recordBytes = 0;
   let recordIndex = 0;
@@ -558,10 +615,11 @@ function streamDelimitedFile(fd, delimiter, {
   const emitRow = () => {
     pushField();
     recordIndex += 1;
-    const keepGoing = onRecord(row, recordIndex);
+    const keepGoing = onRecord(row, recordIndex, hadQuotedField);
     row = [];
     recordBytes = 0;
     justClosedQuote = false;
+    hadQuotedField = false;
     if (keepGoing === false) stopEarly = true;
   };
 
@@ -599,6 +657,7 @@ function streamDelimitedFile(fd, delimiter, {
 
       if (ch === '"' && field.length === 0) {
         inQuotes = true;
+        hadQuotedField = true;
         continue;
       }
       if (ch === delimiter) {
@@ -635,7 +694,7 @@ function streamDelimitedFile(fd, delimiter, {
         fix: "Fix the unclosed quote in the input CSV/TSV file and rerun.",
       });
     }
-    if (field.length > 0 || row.length > 0) {
+    if (field.length > 0 || row.length > 0 || hadQuotedField) {
       emitRow();
     }
   }
@@ -661,7 +720,7 @@ function streamJsonlFile(fd, {
     if (!raw) return;
     let obj;
     try {
-      obj = JSON.parse(raw);
+      obj = parseJsonlPreservingUnsafeInts(raw);
     } catch (err) {
       throw edaError("PARSE_ERROR", "Invalid JSON on line " + lineNum + ": " + err.message, {
         exitCode: EXIT_CODES.USAGE,
@@ -929,7 +988,7 @@ export function profileFile(filePath, {
       streamDelimitedFile(fd, delim, {
         maxRecordBytes,
         maxColumns,
-        onRecord: (fields, recIdx) => {
+        onRecord: (fields, recIdx, hadQuotedField) => {
           if (!headerParsed) {
             headerParsed = true;
             // Strip UTF-8 BOM from first header cell if present
@@ -954,8 +1013,8 @@ export function profileFile(filePath, {
             }
             return true;
           }
-          // Skip completely empty trailing line
-          if (fields.length === 1 && fields[0] === "") return true;
+          // Skip completely empty unquoted physical line (preserve explicitly quoted empty field "")
+          if (fields.length === 1 && fields[0] === "" && !hadQuotedField) return true;
           if (fields.length !== columns.length) malformedRows += 1;
           const sampledMode = totalRows >= maxRows;
           const preview = {};
@@ -973,7 +1032,46 @@ export function profileFile(filePath, {
   }
 
   const finalCols = columns.map((c) => c.finalize({ totalRows, redact }));
-  const finalSamples = previewReservoir;
+  const redactNestedKeys = (val, forceTag, depth = 0) => {
+    if (val === null || val === undefined || val === "") return val;
+    if (typeof val !== "object") return forceTag ? forceTag : val;
+    if (depth >= 32) return forceTag || "[REDACTED_OBJECT]";
+    if (Array.isArray(val)) return val.map((el) => redactNestedKeys(el, forceTag, depth + 1));
+    const out = {};
+    for (const [ck, cv] of Object.entries(val)) {
+      const m = PII_COL_NAME_RE.exec(ck);
+      const childTag = m ? columnRedactionToken(new Set(["column_name:" + m[1].toLowerCase()])) : forceTag;
+      out[ck] = redactNestedKeys(cv, childTag, depth + 1);
+    }
+    return out;
+  };
+  const sensitiveCols = new Map();
+  if (redact) {
+    for (const c of columns) {
+      if (c.piiFlags.size > 0) {
+        const nameSensitive = [...c.piiFlags].some((f) => f.startsWith("column_name:"));
+        sensitiveCols.set(c.name, { tag: columnRedactionToken(c.piiFlags), nameSensitive });
+      }
+    }
+  }
+  const finalSamples = redact
+    ? previewReservoir.map((row) => {
+        const out = {};
+        for (const [k, v] of Object.entries(row)) {
+          const info = sensitiveCols.get(k);
+          if (v === null || v === undefined || v === "") {
+            out[k] = v;
+          } else if (typeof v === "object") {
+            out[k] = redactNestedKeys(v, info?.nameSensitive ? info.tag : null, 0);
+          } else if (info) {
+            out[k] = info.tag;
+          } else {
+            out[k] = v;
+          }
+        }
+        return out;
+      })
+    : previewReservoir;
 
   const piiColumns = finalCols.filter((c) => c.pii_flags.length > 0).map((c) => c.name);
   const warnings = [];

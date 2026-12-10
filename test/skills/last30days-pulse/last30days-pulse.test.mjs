@@ -493,4 +493,120 @@ describe("last30days-pulse", () => {
     expect(serialized).not.toContain("FALL_SECRET");
     expect(processed.items[0].url).toContain("code=[REDACTED]");
   });
+
+  test("GitHub search restricts to is:public and drops private repos, pinnedPost settles on overflow, and partial RSS reports partial coverage", async () => {
+    // 1. Authenticated GitHub search adds is:public and drops any private/internal repos returned
+    let capturedGhUrl = "";
+    const ghReport = await runPulse({
+      topic: "widget",
+      sources: ["github"],
+      minSources: 1,
+      now: "2026-12-10T00:00:00Z",
+      lookup: publicLookup,
+      sleep: noopSleep,
+      env: { GITHUB_TOKEN: ["tok", "synth", "gh", "123456"].join("_") },
+      fetchImpl: async (url) => {
+        capturedGhUrl = String(url);
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          text: async () =>
+            JSON.stringify({
+              items: [
+                {
+                  full_name: "acme/public-widget",
+                  description: "Public widget repo",
+                  html_url: "https://github.com/acme/public-widget",
+                  pushed_at: "2026-12-09T00:00:00Z",
+                  owner: { login: "acme" },
+                  stargazers_count: 42,
+                  forks_count: 5,
+                  private: false,
+                  visibility: "public",
+                },
+                {
+                  full_name: "acme/secret-internal-roadmap",
+                  description: "Confidential private repo",
+                  html_url: "https://github.com/acme/secret-internal-roadmap",
+                  pushed_at: "2026-12-09T01:00:00Z",
+                  owner: { login: "acme" },
+                  stargazers_count: 1,
+                  forks_count: 0,
+                  private: true,
+                  visibility: "private",
+                },
+              ],
+            }),
+        };
+      },
+    });
+    expect(decodeURIComponent(capturedGhUrl)).toContain("is:public");
+    expect(ghReport.items.length).toBe(1);
+    expect(ghReport.items[0].title).toContain("acme/public-widget");
+    expect(JSON.stringify(ghReport)).not.toContain("secret-internal-roadmap");
+
+    // 2. pinnedPost resolves promptly when response exceeds maxBytes instead of hanging after res.destroy()
+    const overflowRes = await Promise.race([
+      pinnedFormPost(
+        "https://api.example.com/token",
+        { grant_type: "client_credentials" },
+        {},
+        {
+          timeoutMs: 5000,
+          maxBytes: 16,
+          lookup: publicLookup,
+          requestImpl: (_url, _opts, cb) => {
+            const req = new EventEmitter();
+            req.write = () => {};
+            req.destroy = () => {};
+            req.end = () => {
+              const res = new EventEmitter();
+              res.statusCode = 200;
+              res.headers = {};
+              res.destroy = () => {
+                // Emulate Node IncomingMessage.destroy() emitting close without end/error
+                queueMicrotask(() => res.emit("close"));
+              };
+              cb(res);
+              queueMicrotask(() => res.emit("data", Buffer.alloc(1024, "x")));
+            };
+            return req;
+          },
+        },
+      ),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("pinnedFormPost hung on overflow")), 1000)),
+    ]);
+    expect(overflowRes.ok).toBe(false);
+    expect(overflowRes.error).toContain("maxBytes");
+
+    // 3. Partial RSS failure preserves successful items and marks rss + coverage as partial (not full)
+    const rssXml =
+      '<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title>' +
+      '<item><title>Good Post</title><link>https://blog.example.com/post-1</link><pubDate>Tue, 09 Dec 2026 00:00:00 GMT</pubDate></item>' +
+      "</channel></rss>";
+    const partialRss = await runPulse({
+      topic: "post",
+      sources: ["rss"],
+      rssUrls: ["https://ok.example.com/feed.xml", "https://down.example.com/feed.xml"],
+      minSources: 1,
+      now: "2026-12-10T00:00:00Z",
+      lookup: publicLookup,
+      sleep: noopSleep,
+      fetchImpl: async (url) => {
+        if (String(url).includes("ok.example.com")) {
+          return { ok: true, status: 200, headers: new Map(), text: async () => rssXml };
+        }
+        return { ok: false, status: 503, headers: new Map(), text: async () => "unavailable" };
+      },
+    });
+    expect(partialRss.items.length).toBe(1);
+    expect(partialRss.items[0].title).toBe("Good Post");
+    expect(partialRss.coverage.by_source.rss.status).toBe("partial");
+    expect(partialRss.coverage.by_source.rss.ok_feeds).toBe(1);
+    expect(partialRss.coverage.by_source.rss.failed_feeds).toBe(1);
+    expect(partialRss.coverage.by_source.rss.warnings.length).toBe(1);
+    expect(partialRss.coverage.status).toBe("partial");
+    expect(partialRss.coverage.partial).toBe(1);
+  });
 });

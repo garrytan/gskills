@@ -171,8 +171,8 @@ describe("statistical-analysis skill", () => {
 
     // Power / sample-size sanity checks
     const pwMeans = powerAnalysis({ mode: "means", delta: 0.5, sd: 1.0, alpha: 0.05, power: 0.8 });
-    expect(pwMeans.n1).toBe(63);
-    expect(pwMeans.total_n).toBe(126);
+    expect(pwMeans.n1).toBe(64);
+    expect(pwMeans.total_n).toBe(128);
 
     const pwProp = powerAnalysis({ mode: "proportions", baseline_rate: 0.1, mde: 0.02, alpha: 0.05, power: 0.8 });
     expect(pwProp.n1).toBeGreaterThan(3800);
@@ -318,5 +318,42 @@ describe("statistical-analysis skill", () => {
     expect(() => runBatchSpec({
       checks: [{ id: "bad-tol", test: "welch-t", params: { a: [1, 2, 3], b: [1, 2, 3] }, expected: { p_value: 0 }, tolerance: "abc" }],
     })).toThrow(/tolerance|non-negative/i);
+  });
+
+  test("means power uses exact noncentral t distribution with n>=2 floor and upper normal tails never cancel to zero", () => {
+    // Exact R power.t.test parity for two-sided alpha=0.05, power=0.80
+    const p05 = powerAnalysis({ mode: "means", delta: 0.5, sd: 1.0, alpha: 0.05, power: 0.8 });
+    expect(p05.n1).toBe(64);
+    expect(p05.achieved_power).toBeGreaterThanOrEqual(0.8);
+    const p10 = powerAnalysis({ mode: "means", delta: 1.0, sd: 1.0, alpha: 0.05, power: 0.8 });
+    expect(p10.n1).toBe(17);
+    expect(p10.achieved_power).toBeGreaterThanOrEqual(0.8);
+    const p15 = powerAnalysis({ mode: "means", delta: 1.5, sd: 1.0, alpha: 0.05, power: 0.8 });
+    expect(p15.n1).toBe(9);
+    expect(p15.achieved_power).toBeGreaterThanOrEqual(0.8);
+    expect(powerAnalysis({ mode: "means", delta: 1.5, sd: 1.0, n1: 7, n2: 7 }).achieved_power).toBeLessThan(0.75);
+
+    // MDE at 80% power round-trips back to achieved_power = 0.80 under t
+    const check9 = powerAnalysis({ mode: "means", delta: 1.5, sd: 1.0, n1: 9, n2: 9, alpha: 0.05 });
+    const atMde = powerAnalysis({ mode: "means", delta: check9.mde_at_80_power, sd: 1.0, n1: 9, n2: 9, alpha: 0.05 });
+    expect(Math.abs(atMde.achieved_power - 0.8)).toBeLessThan(1e-6);
+
+    // Huge effect enforces n1>=2, n2>=2 floor so planned sizes are valid inputs to achieved-power mode
+    const huge = powerAnalysis({ mode: "means", delta: 10, sd: 1, alpha: 0.05, power: 0.8 });
+    expect(huge.n1).toBeGreaterThanOrEqual(2);
+    expect(huge.n2).toBeGreaterThanOrEqual(2);
+    expect(() => powerAnalysis({ mode: "means", delta: 10, sd: 1, n1: huge.n1, n2: huge.n2 })).not.toThrow();
+
+    // Two-proportion z and asymptotic Mann-Whitney retain positive representable upper tails
+    const zpTail = twoProportionZ({ k1: 600, n1: 1000, k2: 400, n2: 1000, alpha: 1e-20 });
+    expect(zpTail.p_value).toBeGreaterThan(1e-20);
+    expect(Math.abs(zpTail.p_value - 3.7440973842e-19) / 3.7440973842e-19).toBeLessThan(1e-4);
+    expect(zpTail.significant).toBe(false);
+
+    const a = Array.from({ length: 100 }, (_, i) => i);
+    const b = a.map((i) => i + 100);
+    const mwTail = mannWhitneyU({ a, b });
+    expect(mwTail.p_value).toBeGreaterThan(0);
+    expect(mwTail.p_value).toBeLessThan(1e-30);
   });
 });

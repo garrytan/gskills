@@ -188,22 +188,56 @@ export function contrastRatio(rgb1, rgb2) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-export function auditPaletteColors(rawColors, { minCbDeltaE = DEFAULT_CONFIG.min_cb_delta_e } = {}) {
-  // Keep distinct chromatic series colors (skip white/black/low-chroma grays)
+export const DEFAULT_MAX_PALETTE_COLORS = 64;
+export const DEFAULT_MAX_PALETTE_PAIR_CHECKS = 2016;
+export const DEFAULT_MAX_PALETTE_COLLISIONS = 50;
+
+export function auditPaletteColors(
+  rawColors,
+  {
+    minCbDeltaE = DEFAULT_CONFIG.min_cb_delta_e,
+    maxColors = DEFAULT_MAX_PALETTE_COLORS,
+    maxPairChecks = DEFAULT_MAX_PALETTE_PAIR_CHECKS,
+    maxCollisions = DEFAULT_MAX_PALETTE_COLLISIONS,
+  } = {}
+) {
+  // Keep distinct chromatic series colors (skip white/black/low-chroma grays) within strict bounds
+  const seenRaw = new Set();
   const unique = new Map();
+  let totalChromaticColors = 0;
+  let paletteTruncated = false;
   for (const rc of rawColors) {
-    const rgb = parseColor(rc);
+    if (typeof rc !== "string") continue;
+    const key = rc.trim().toLowerCase();
+    if (!key || seenRaw.has(key)) continue;
+    seenRaw.add(key);
+    const rgb = parseColor(key);
     if (!rgb) continue;
     const lab = rgbToLab(rgb);
     const chroma = Math.sqrt(lab[1] * lab[1] + lab[2] * lab[2]);
     if (chroma < 10) continue; // neutral gray/black/white
     const hex = rgbToHex(rgb);
-    if (!unique.has(hex)) unique.set(hex, { hex, rgb, lab });
+    if (!unique.has(hex)) {
+      totalChromaticColors += 1;
+      if (unique.size < maxColors) {
+        unique.set(hex, { hex, rgb, lab });
+      } else {
+        paletteTruncated = true;
+      }
+    }
   }
   const palette = [...unique.values()];
   const collisions = [];
-  for (let i = 0; i < palette.length; i += 1) {
+  let pairChecks = 0;
+  let pairLimitHit = false;
+  let collisionsTruncated = false;
+  outer: for (let i = 0; i < palette.length; i += 1) {
     for (let j = i + 1; j < palette.length; j += 1) {
+      if (pairChecks >= maxPairChecks) {
+        pairLimitHit = true;
+        break outer;
+      }
+      pairChecks += 1;
       const a = palette[i];
       const b = palette[j];
       const normalDe = deltaE76(a.lab, b.lab);
@@ -213,6 +247,10 @@ export function auditPaletteColors(rawColors, { minCbDeltaE = DEFAULT_CONFIG.min
         const sb = rgbToLab(simulateCvd(b.rgb, cvd));
         const de = deltaE76(sa, sb);
         if (de < minCbDeltaE) {
+          if (collisions.length >= maxCollisions) {
+            collisionsTruncated = true;
+            break outer;
+          }
           collisions.push({
             color_a: a.hex,
             color_b: b.hex,
@@ -225,7 +263,18 @@ export function auditPaletteColors(rawColors, { minCbDeltaE = DEFAULT_CONFIG.min
       }
     }
   }
-  return { palette: palette.map((p) => p.hex), collisions };
+  const incomplete = paletteTruncated || pairLimitHit || collisionsTruncated;
+  return {
+    palette: palette.map((p) => p.hex),
+    collisions,
+    audited_colors: palette.length,
+    total_chromatic_colors: totalChromaticColors,
+    pair_checks: pairChecks,
+    incomplete,
+    palette_truncated: paletteTruncated,
+    pair_limit_hit: pairLimitHit,
+    collisions_truncated: collisionsTruncated,
+  };
 }
 
 // ---------- Vega-Lite Spec Auditor ----------
@@ -237,22 +286,56 @@ function markTypeOf(spec) {
   return null;
 }
 
+function mergeVegaEncodings(parentEnc, childEnc) {
+  if (!parentEnc && !childEnc) return undefined;
+  if (!parentEnc) return childEnc;
+  if (!childEnc) return { ...parentEnc };
+  const merged = { ...parentEnc };
+  for (const [ch, def] of Object.entries(childEnc)) {
+    if (
+      def && typeof def === "object" && !Array.isArray(def) &&
+      parentEnc[ch] && typeof parentEnc[ch] === "object" && !Array.isArray(parentEnc[ch])
+    ) {
+      merged[ch] = {
+        ...parentEnc[ch],
+        ...def,
+        ...(parentEnc[ch].scale || def.scale
+          ? { scale: { ...(parentEnc[ch].scale || {}), ...(def.scale || {}) } }
+          : {}),
+      };
+    } else {
+      merged[ch] = def;
+    }
+  }
+  return merged;
+}
+
 function collectVegaLayers(spec) {
   const layers = [];
-  const walk = (node, inheritedData) => {
+  const walk = (node, inheritedData, inheritedEncoding) => {
     if (!node || typeof node !== "object") return;
     const data = node.data ?? inheritedData;
-    if (node.mark || node.encoding) {
-      layers.push({ ...node, data });
+    const encoding = mergeVegaEncodings(inheritedEncoding, node.encoding);
+    const hasChildren =
+      (Array.isArray(node.layer) && node.layer.length > 0) ||
+      (Array.isArray(node.hconcat) && node.hconcat.length > 0) ||
+      (Array.isArray(node.vconcat) && node.vconcat.length > 0) ||
+      (Array.isArray(node.concat) && node.concat.length > 0) ||
+      Boolean(node.spec && typeof node.spec === "object");
+    if (node.mark || (encoding && !hasChildren)) {
+      layers.push({ ...node, data, ...(encoding ? { encoding } : {}) });
     }
-    for (const key of ["layer", "hconcat", "vconcat", "concat"]) {
+    if (Array.isArray(node.layer)) {
+      for (const child of node.layer) walk(child, data, encoding);
+    }
+    for (const key of ["hconcat", "vconcat", "concat"]) {
       if (Array.isArray(node[key])) {
-        for (const child of node[key]) walk(child, data);
+        for (const child of node[key]) walk(child, data, undefined);
       }
     }
-    if (node.spec && typeof node.spec === "object") walk(node.spec, data);
+    if (node.spec && typeof node.spec === "object") walk(node.spec, data, encoding);
   };
-  walk(spec, spec?.data);
+  walk(spec, spec?.data, undefined);
   return layers;
 }
 
@@ -435,6 +518,20 @@ export function auditVegaLite(spec, config = DEFAULT_CONFIG, findings = []) {
         simulated_delta_e: col.simulated_delta_e,
         message: "Palette colors " + col.color_a + " and " + col.color_b + " collapse under " + col.cvd_type + " (simulated deltaE=" + col.simulated_delta_e + " < " + config.min_cb_delta_e + ").",
         fix: "Replace colliding colors with a CVD-safe palette such as Okabe-Ito (#0072B2, #E69F00, #009E73, #D55E00, #CC79A7).",
+      });
+    }
+    if (palAudit.incomplete) {
+      findings.push({
+        rule_id: "viz/colorblind-palette-incomplete",
+        severity: "medium",
+        audited_colors: palAudit.audited_colors,
+        total_chromatic_colors: palAudit.total_chromatic_colors,
+        pair_checks: palAudit.pair_checks,
+        collisions_reported: palAudit.collisions.length,
+        palette_truncated: palAudit.palette_truncated,
+        collisions_truncated: palAudit.collisions_truncated,
+        message: "Colorblind palette audit was bounded (" + palAudit.audited_colors + " of " + palAudit.total_chromatic_colors + " chromatic colors, " + palAudit.pair_checks + " pair checks, " + palAudit.collisions.length + " collisions retained); full pairwise check is incomplete.",
+        fix: "Reduce distinct categorical series colors (ideally <= 8) or audit the discrete legend palette separately from continuous fills.",
       });
     }
   }
@@ -714,6 +811,20 @@ export function auditSvg(svgText, config = DEFAULT_CONFIG, findings = []) {
       simulated_delta_e: col.simulated_delta_e,
       message: "Series colors " + col.color_a + " and " + col.color_b + " collide under " + col.cvd_type + " (simulated deltaE=" + col.simulated_delta_e + " < " + config.min_cb_delta_e + ").",
       fix: "Use a CVD-safe palette (e.g. Okabe-Ito: #0072B2, #E69F00, #009E73, #D55E00, #CC79A7) plus direct labels or line dashes.",
+    });
+  }
+  if (palAudit.incomplete) {
+    findings.push({
+      rule_id: "viz/colorblind-palette-incomplete",
+      severity: "medium",
+      audited_colors: palAudit.audited_colors,
+      total_chromatic_colors: palAudit.total_chromatic_colors,
+      pair_checks: palAudit.pair_checks,
+      collisions_reported: palAudit.collisions.length,
+      palette_truncated: palAudit.palette_truncated,
+      collisions_truncated: palAudit.collisions_truncated,
+      message: "Colorblind palette audit was bounded (" + palAudit.audited_colors + " of " + palAudit.total_chromatic_colors + " chromatic colors, " + palAudit.pair_checks + " pair checks, " + palAudit.collisions.length + " collisions retained); full pairwise check is incomplete.",
+      fix: "Reduce distinct categorical series colors (ideally <= 8) or audit the discrete legend palette separately from continuous fills.",
     });
   }
 

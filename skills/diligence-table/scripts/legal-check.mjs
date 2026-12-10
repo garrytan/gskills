@@ -1003,7 +1003,8 @@ export function verifyReport(report, loadedSources, {
         received: typeof report.doc_id,
       });
     }
-    if (!resolveDoc(loadedSources.docs, report.doc_id)) {
+    const reportDoc = resolveDoc(loadedSources.docs, report.doc_id);
+    if (!reportDoc) {
       verificationErrors.push({
         code: "doc_not_found",
         pointer: "/doc_id",
@@ -1046,10 +1047,33 @@ export function verifyReport(report, loadedSources, {
         throw schemaError({ skill, prefix: "LEGAL", pointer: fp + "/deviation", expected: "one of standard, moderate, material, missing", received: String(f.deviation) });
       }
       riskCounts[f.severity] += 1;
+      if (f.doc_id !== undefined && f.doc_id !== null && String(f.doc_id).trim() !== "") {
+        const findingDoc = resolveDoc(loadedSources.docs, f.doc_id);
+        if (!findingDoc) {
+          verificationErrors.push({
+            code: "doc_not_found",
+            pointer: fp + "/doc_id",
+            doc_id: f.doc_id,
+            message: "Finding doc_id '" + f.doc_id + "' does not match any loaded --source document.",
+          });
+          continue;
+        }
+        if (reportDoc && findingDoc.doc_id !== reportDoc.doc_id) {
+          verificationErrors.push({
+            code: "finding_doc_mismatch",
+            pointer: fp + "/doc_id",
+            doc_id: f.doc_id,
+            expected_doc_id: reportDoc.doc_id,
+            resolved_doc_id: findingDoc.doc_id,
+            message: "Finding doc_id '" + f.doc_id + "' resolves to '" + findingDoc.doc_id + "', which differs from report doc_id '" + reportDoc.doc_id + "'.",
+          });
+          continue;
+        }
+      }
       verifyCitationItem({
         pointer: fp,
         item: f,
-        docId: f.doc_id || report.doc_id,
+        docId: report.doc_id,
         docs: loadedSources.docs,
         errors: verificationErrors,
         stats,

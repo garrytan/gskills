@@ -176,6 +176,37 @@ describe("contract-review skill", () => {
       const parsedBad = JSON.parse(badVer.stdout);
       expect(parsedBad.ok).toBe(false);
       expect(parsedBad.verification_errors.some((e) => e.code === "doc_not_found")).toBe(true);
+
+      // Cross-contract doc_id override in a multi-doc directory must fail with finding_doc_mismatch
+      const multiDir = path.join(tmp, "multi");
+      fs.mkdirSync(multiDir);
+      const textA = "1. Fees\nCustomer shall pay fees within 30 days.\n";
+      const textB = "1. Liability\nLiability is strictly uncapped for all claims.\n";
+      fs.writeFileSync(path.join(multiDir, "contract-a.txt"), textA, "utf8");
+      fs.writeFileSync(path.join(multiDir, "contract-b.txt"), textB, "utf8");
+      const quoteB = "Liability is strictly uncapped for all claims.";
+      const spanStart = textB.indexOf(quoteB);
+      const crossReport = {
+        doc_id: "contract-a.txt",
+        disclaimer: DISCLAIMER,
+        findings: [
+          {
+            clause_category: "liability_cap",
+            status: "found",
+            doc_id: "contract-b.txt",
+            section_id: "1",
+            span: [spanStart, spanStart + quoteB.length],
+            quote: quoteB,
+            severity: "high",
+            deviation: "material",
+            rationale: "Attempts to cite contract-b inside contract-a report.",
+          },
+        ],
+      };
+      const loadedMulti = loadSources(multiDir, "contract-review");
+      const crossVer = verifyReport(crossReport, loadedMulti, { mode: "contract", skill: "contract-review" });
+      expect(crossVer.ok).toBe(false);
+      expect(crossVer.verification_errors.some((e) => e.code === "finding_doc_mismatch")).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
