@@ -261,6 +261,7 @@ if (!compiled) {
     assert.equal(res.failedOpen, false);
     assert.equal(res.suggestions[0].id, 'catalog');
     assert.ok(res.block.includes('gskills_read({id})'), 'expected OpenClaw path-routed load line, got: ' + res.block);
+    await inproc.flushCommits();
     assert.equal(readSurfaced(runtime.paths.stateRoot)?.skills?.catalog?.days, 1);
   } finally {
     await inproc.close();

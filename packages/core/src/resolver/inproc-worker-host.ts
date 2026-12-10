@@ -121,8 +121,8 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
     throw new Error('forced inproc worker load failure');
   }
 
-  let currentRuntime: HostRuntimeData = init.runtime;
-  let currentCatalogs: string[] = Array.isArray(init.catalogs) ? [...init.catalogs] : [];
+  const defaultRuntime: HostRuntimeData = init.runtime;
+  const defaultCatalogs: readonly string[] = Array.isArray(init.catalogs) ? [...init.catalogs] : [];
   const defaultHarness: Harness = init.harness ?? 'openclaw';
   let currentKey = '';
   let handle: CatalogHandle | null = null;
@@ -132,11 +132,9 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
     const key = handleKey(catalogs, runtime);
     if (handle && key === currentKey) return handle;
     handle?.close();
-    currentRuntime = runtime;
-    currentCatalogs = [...catalogs];
     currentKey = key;
-    handle = openCatalog(currentCatalogs, {
-      runtime: currentRuntime,
+    handle = openCatalog([...catalogs], {
+      runtime,
       adapters,
       failOpen: true,
       offline: true,
@@ -166,7 +164,7 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
 
     if (req.type === 'commit') {
       try {
-        const rt = req.runtime ?? currentRuntime;
+        const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
         if (req.pending) {
           await commitSessionAsync(rt.paths.stateRoot, req.pending.key, req.pending.delta).catch(() => {});
@@ -204,23 +202,23 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
 
     try {
       if (req.type === 'pins') {
-        const rt = req.runtime ?? currentRuntime;
+        const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
         const pinned = sessionStartPinnedBlock(
           rt.paths.stateRoot,
           h,
           parsePins(req.pins),
           rt.paths.claudeUserSkillsDir,
-          { pathRouted: effectivePathRouted(h, rt), ...(currentCatalogs[0] ? { catalog: currentCatalogs[0] } : {}) },
+          { pathRouted: effectivePathRouted(h, rt), ...(defaultCatalogs[0] ? { catalog: defaultCatalogs[0] } : {}) },
         );
         port.postMessage({ ...base, ok: true, pinned } satisfies InprocWorkerResponse);
         return;
       }
 
       if (req.type === 'activate') {
-        const rt = req.runtime ?? currentRuntime;
+        const rt = req.runtime ?? defaultRuntime;
         const h = req.harness ?? defaultHarness;
-        const cats = req.catalogs ?? currentCatalogs;
+        const cats = req.catalogs ?? defaultCatalogs;
         const res = await recordPathSkillActivation(rt.paths.stateRoot, h, cats, req.event, {
           authorizedIds: req.authorizedIds ? new Set(req.authorizedIds) : undefined,
           hiddenIds: req.hiddenIds ? new Set(req.hiddenIds) : (rt.hiddenSkills?.length ? new Set(rt.hiddenSkills) : undefined),
@@ -231,8 +229,8 @@ export function startInprocWorker(adapters: HostAdapters = {}): void {
       }
 
       // req.type === 'resolve' — resolves offline WITHOUT committing yet; host commits ONLY if reply lands active & on time
-      const rt = req.runtime ?? currentRuntime;
-      const cats = req.catalogs ?? currentCatalogs;
+      const rt = req.runtime ?? defaultRuntime;
+      const cats = req.catalogs ?? defaultCatalogs;
       const h = ensureHandle(cats, rt);
       const t0 = performance.now();
       const r = await h.resolve(req.input, {

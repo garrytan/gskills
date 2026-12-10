@@ -13,7 +13,7 @@ import {
   resolveHarnessMode,
   resolverSourceFor,
 } from '../../lib/install/harnesses.mjs';
-import { Journal, rollback } from '../../lib/install/journal.mjs';
+import { Journal, rollback, rollbackOps } from '../../lib/install/journal.mjs';
 import { parseArgs } from '../../lib/install/main.mjs';
 import { doctorPluginHost, refreshPluginHosts, statusPluginHost } from '../../lib/install/plugin-host.mjs';
 import { doctor, inspectResolverOnlyHealth, readResolverLogStats24h } from '../../lib/install/receipt.mjs';
@@ -500,11 +500,127 @@ describe('Upgrade precedence, scoped --resolver-only flags, mode-gated plugin-ho
     expect(claudeStats.timeouts).toBe(1);
     expect(readResolverLogStats24h(paths.gskills, 'pi').errors).toBe(0); // symlinked log skipped
 
-    const health = inspectResolverOnlyHealth(paths, roState, env, []);
+    const health = inspectResolverOnlyHealth(paths, roState, env, [
+      { catalog: 'gemini-user', status: 'stale_ranker', code: 'GSKILLS_INDEX_STALE', message: 'advisory', fix: 'rebuild' },
+      { catalog: 'gskills-pi-user', status: 'linked_compatible', code: 'GSKILLS_INDEX_LINKED', message: 'advisory', fix: 'none' },
+    ]);
     expect(health.openclaw.status).toBe('mismatch');
     expect(health.openclaw.problems.some((p) => p.kind === 'pending_restart')).toBe(true);
     expect(health['claude-code'].status).toBe('mismatch');
     expect(health['claude-code'].problems.some((p) => p.code === 'GSKILLS_DOCTOR_CLAUDE_GBRAIN_CONFLICT')).toBe(true);
-    expect(health.gemini.problems.some((p) => p.kind === 'hooks_missing')).toBe(true);
+    expect(health['claude-code'].problems.some((p) => p.kind === 'persistent_runtime_errors')).toBe(false);
+    expect(health.gemini.problems.some((p) => p.kind === 'index_stale_ranker')).toBe(false);
+    expect(health.pi.status).toBe('ok');
+  });
+
+  test('Pass 1 regressions: linked-profile Gemini activation root, pending json_hooks noop, pending_detach bundle retention, legacy OpenClaw refusal, and Pi digest-checked detach', async () => {
+    const root = testDir('ro-p1-reg');
+    const env = makeEnv(root);
+    const paths = gskillsPaths(env);
+    fs.mkdirSync(paths.gskills, { recursive: true });
+
+    // 1. Linked-profile Gemini Read activation MUST look up catalog at paths.gskills (not gbrainDir) AND reject is_error reads
+    const skillsDir = path.join(paths.gskills, 'skills');
+    const skillFile = writeTestSkill(skillsDir, 'qr-code', 'Generate QR codes.');
+    const gbrainDir = path.join(root, 'fake-gbrain');
+    fs.mkdirSync(gbrainDir, { recursive: true });
+    const linkedState = {
+      schema_version: 1,
+      install_profile: 'linked',
+      resolver_state_root: gbrainDir,
+      skills_dir: skillsDir,
+      harnesses: { gemini: { resolver_only: true, catalog: 'gemini-user', settings_file: paths.geminiSettings } },
+    };
+    writeJson(paths.state, linkedState);
+    const rt = resolverRuntime(paths, linkedState, env, 'gemini');
+    expect(rt.paths.stateRoot).toBe(paths.gskills);
+    await buildSkillIndex({ catalog: 'gemini-user', harness: 'gemini', dirs: [skillsDir] }, { runtime: rt });
+
+    const errRes = run(process.execPath, [HOOK, 'after-tool', '--harness', 'gemini'], env, {
+      input: JSON.stringify({ tool_name: 'read_file', tool_input: { absolute_path: skillFile }, is_error: true }),
+    });
+    expect(errRes.status).toBe(0);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-activated.json'))).toBe(false);
+
+    const okRes = run(process.execPath, [HOOK, 'after-tool', '--harness', 'gemini'], env, {
+      input: JSON.stringify({ tool_name: 'read_file', tool_input: { absolute_path: skillFile } }),
+    });
+    expect(okRes.status).toBe(0);
+    expect(JSON.parse(okRes.stdout.trim())).toEqual({});
+    const actDoc = readJson(path.join(paths.gskills, 'skill-activated.json'), null);
+    expect(Object.keys(actDoc?.skills ?? {})).toContain('qr-code');
+
+    // 2. Pending json_hooks op where file is still untouched at before_sha256 is a clean no-op
+    const hookFile = path.join(root, 'pre-existing-claude.json');
+    const initialDoc = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo existing', _gskills: 'gskills-hooks-v1' }] }] } };
+    writeJson(hookFile, initialDoc);
+    const beforeRaw = fs.readFileSync(hookFile, 'utf8');
+    const j = Journal.open(paths, { argv: ['--harness', 'claude-code'] });
+    j.recordOp({ kind: 'json_hooks', target: hookFile, harness: 'claude-code', before: beforeRaw });
+    const rbRes = rollbackOps(j.data, paths);
+    expect(rbRes[0].noop).toBe(true);
+    expect(fs.readFileSync(hookFile, 'utf8')).toBe(beforeRaw);
+
+    // 3. pruneResolverBundles retains hashes referenced in pending_detach
+    const appDir = path.join(root, 'fake-app');
+    const coreDir = path.join(appDir, 'lib', 'core');
+    fs.mkdirSync(coreDir, { recursive: true });
+    fs.writeFileSync(path.join(coreDir, 'resolver.js'), 'export const r = 1;\n');
+    fs.writeFileSync(path.join(coreDir, 'inproc-worker.js'), 'export const w = 1;\n');
+    fs.writeFileSync(path.join(coreDir, 'inproc-entry.js'), 'export const v = 1;\n');
+    const b1 = ensureResolverBundle(paths, { coreDir });
+    fs.writeFileSync(path.join(coreDir, 'inproc-entry.js'), 'export const v = 2;\n');
+    const b2 = ensureResolverBundle(paths, { coreDir });
+    const pruned = pruneResolverBundles(paths, {
+      state: { harnesses: {}, pending_detach: { openclaw: { live_bundle_sha256: b1.sha256 } } },
+    });
+    expect(pruned.kept).toContain(b1.sha256);
+    expect(pruned.removed).toContain(b2.sha256);
+
+    // 4. Legacy OpenClaw scoped --harness openclaw uninstall is refused cleanly
+    const ocRoot = testDir('ro-oc-legacy-refuse');
+    const ocEnv = { ...makeEnv(ocRoot), OPENCLAW_STATE_DIR: path.join(ocRoot, 'oc-state') };
+    const ocPaths = gskillsPaths(ocEnv);
+    fs.mkdirSync(ocPaths.gskills, { recursive: true });
+    writeJson(ocPaths.state, {
+      schema_version: 1,
+      level: 0,
+      harnesses: { openclaw: { resolver_only: false, state_dir: path.join(ocRoot, 'oc-state'), standalone_workspace: path.join(ocRoot, 'oc-ws') } },
+      openclaw_pins: { main: ['qr-code'] },
+    });
+    const ocUn = run(bun(), [CLI, 'uninstall', '--harness', 'openclaw', '--yes'], ocEnv);
+    expect(ocUn.status).not.toBe(0);
+    expect(ocUn.out).toContain('only supported for resolver-only OpenClaw');
+    const ocAfter = readJson(ocPaths.state, null);
+    expect(ocAfter.harnesses.openclaw).toBeDefined();
+    expect(ocAfter.openclaw_pins).toEqual({ main: ['qr-code'] });
+
+    // 5. Pi detach preserves user-edited extension files and removes only unedited managed files
+    const piRoot = testDir('ro-pi-detach');
+    const piEnv = makeEnv(piRoot);
+    const piPaths = gskillsPaths(piEnv);
+    const extDir = path.join(piPaths.piExtensionsDir, 'gskills-resolver');
+    fs.mkdirSync(extDir, { recursive: true });
+    const managedContent = 'export const managed = true;\n';
+    fs.writeFileSync(path.join(extDir, 'index.mjs'), managedContent);
+    fs.writeFileSync(path.join(extDir, 'user-note.txt'), 'keep me\n');
+    const { sha256 } = await import('../../lib/install/util.mjs');
+    fs.mkdirSync(piPaths.gskills, { recursive: true });
+    writeJson(piPaths.state, {
+      schema_version: 1,
+      level: 0,
+      harnesses: {
+        pi: {
+          resolver_only: true,
+          extension_dir: extDir,
+          managed_files: ['index.mjs'],
+          extension_digests: { 'index.mjs': sha256(managedContent) },
+        },
+      },
+    });
+    const piUn = run(bun(), [CLI, 'uninstall', '--harness', 'pi', '--yes'], piEnv);
+    expect(piUn.status, piUn.out).toBe(0);
+    expect(fs.existsSync(path.join(extDir, 'index.mjs'))).toBe(false);
+    expect(fs.existsSync(path.join(extDir, 'user-note.txt'))).toBe(true);
   });
 });

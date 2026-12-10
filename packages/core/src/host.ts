@@ -84,7 +84,7 @@ export function gskillsStateRoot(env: NodeJS.ProcessEnv, userHome: string): stri
 }
 
 /** Whether a harness turn renders path-routed load instructions, preserving hermesPathRouted compatibility. */
-const INHERENTLY_PATH_ROUTED = new Set(['codex', 'pi', 'cursor', 'gemini', 'muse']);
+const INHERENTLY_PATH_ROUTED = new Set(['pi', 'cursor', 'gemini', 'muse']);
 
 export function effectivePathRouted(
   harness: string | undefined,

@@ -90,6 +90,7 @@ export interface InprocReloadOptions {
   runtime?: HostRuntimeData;
   catalogs?: string[];
   retireGraceMs?: number;
+  readyTimeoutMs?: number;
   testStall?: InprocWorkerData['testStall'];
   testDelayMs?: number;
 }
@@ -114,7 +115,7 @@ export interface InprocResolverWorker {
     opts?: { deadlineMs?: number; catalogs?: string[]; runtime?: HostRuntimeData; authorizedIds?: readonly string[]; hiddenIds?: readonly string[] },
   ): Promise<{ activated: boolean; id: string | null; failedOpen: boolean }>;
   selfTest(sampleMessage?: string, opts?: { deadlineMs?: number }): Promise<InprocSelfTestResult>;
-  reload(next?: InprocReloadOptions): Promise<{ generation: number; retiredDrained: boolean }>;
+  reload(next?: InprocReloadOptions): Promise<{ generation: number; retiredDrained: boolean; ready: boolean }>;
   flushCommits(): Promise<void>;
   stats(): InprocResolverStats;
   close(): Promise<void>;
@@ -156,12 +157,21 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
   interface GenSlot {
     generation: number;
     worker: Worker;
+    spawnedAt: number;
+    awaitingReady: number;
+    awaitingControl: number;
     ready: Promise<boolean>;
     pending: Map<number, { resolve: (res: InprocWorkerResponse | null) => void; timer: ReturnType<typeof setTimeout> }>;
     pendingCommits: Map<number, { resolve: () => void; timer: ReturnType<typeof setTimeout> }>;
     retired: boolean;
     exited: boolean;
   }
+
+  const syncSlotRef = (slot: GenSlot) => {
+    if (slot.exited) return;
+    if (slot.pending.size > 0 || slot.awaitingReady > 0 || slot.awaitingControl > 0) slot.worker.ref();
+    else slot.worker.unref();
+  };
 
   let active: GenSlot | null = null;
   const retiring = new Set<GenSlot>();
@@ -240,7 +250,6 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       };
       // Strictly isolated worker: empty env (zero ambient API keys) and empty execArgv.
       const w = new Worker(currentEntryUrl, { workerData, env: {}, execArgv: [] });
-      w.unref();
       spawns += 1;
 
       let settledReady = false;
@@ -249,6 +258,9 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       const slot: GenSlot = {
         generation: gen,
         worker: w,
+        spawnedAt: t,
+        awaitingReady: 0,
+        awaitingControl: 0,
         ready,
         pending: new Map(),
         pendingCommits: new Map(),
@@ -285,12 +297,14 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         if (m.generation !== slot.generation || slot !== active) {
           clearTimeout(call.timer);
           slot.pending.delete(m.seq);
+          syncSlotRef(slot);
           droppedLateReplies += 1;
           call.resolve(null);
           return;
         }
         clearTimeout(call.timer);
         slot.pending.delete(m.seq);
+        syncSlotRef(slot);
         call.resolve(m as InprocWorkerResponse);
       });
 
@@ -314,6 +328,8 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         if (unexpected) recordCrash(nowFn());
       });
 
+      // Unref AFTER attaching message/error/exit listeners so Node does not re-ref the worker MessagePort.
+      w.unref();
       active = slot;
       return slot;
     } catch {
@@ -429,19 +445,29 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
 
     const t0 = nowFn();
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
-    const isReady = await Promise.race([
-      slot.ready,
-      new Promise<'timeout'>((resolve) => {
-        readyTimer = setTimeout(() => resolve('timeout'), deadlineMs);
-        readyTimer.unref?.();
-      }),
-    ]);
-    if (readyTimer) clearTimeout(readyTimer);
+    slot.awaitingReady += 1;
+    syncSlotRef(slot);
+    let isReady: boolean | 'timeout';
+    try {
+      isReady = await Promise.race([
+        slot.ready,
+        new Promise<'timeout'>((resolve) => {
+          readyTimer = setTimeout(() => resolve('timeout'), deadlineMs);
+          readyTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (readyTimer) clearTimeout(readyTimer);
+      slot.awaitingReady = Math.max(0, slot.awaitingReady - 1);
+      syncSlotRef(slot);
+    }
 
-    // Startup timeout: does NOT count toward in-worker STUCK_AFTER; recycle startup-hung worker cleanly.
+    // Slow startup: fail-open this turn WITHOUT killing a still-starting worker or tripping crash backoff.
+    // Only recycle a worker that has been stuck starting past the startup grace window.
     if (isReady === 'timeout') {
       timeouts += 1;
-      if (active === slot) {
+      const startupGraceMs = Math.max(defaultDeadlineMs * 10, 5000);
+      if (active === slot && nowFn() - slot.spawnedAt >= startupGraceMs) {
         recycles += 1;
         terminateSlot(slot, true);
       }
@@ -458,6 +484,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
     return await new Promise((resolve) => {
       const timer = setTimeout(() => {
         slot.pending.delete(seq);
+        syncSlotRef(slot);
         timeouts += 1;
         inWorkerTimeouts += 1;
         consecutiveInWorkerTimeouts += 1;
@@ -480,11 +507,13 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
           resolve({ slot, generation: slot.generation, response: res, timedOut: false });
         },
       });
+      syncSlotRef(slot);
       try {
         slot.worker.postMessage(buildReq(slot.generation, seq, turnId));
       } catch {
         clearTimeout(timer);
         slot.pending.delete(seq);
+        syncSlotRef(slot);
         if (active === slot) terminateSlot(slot, true);
         resolve({ slot, generation: slot.generation, response: null, timedOut: false });
       }
@@ -535,7 +564,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       if (blockedBy) return empty(blockedBy);
       if (timedOut) {
         if (slot && !slot.exited && !shadow) {
-          void dispatchCommit(slot, turnId, null, undefined, callOpts.runtime, {
+          void dispatchCommit(slot, turnId, null, undefined, callOpts.runtime ?? currentRuntime, {
             ts: new Date().toISOString(),
             harness: opts.harness,
             event: 'resolve',
@@ -551,21 +580,50 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       if (!response || !response.ok || !response.output) return empty('worker_error');
 
       const out = response.output;
+      const effectiveRt = callOpts.runtime ?? currentRuntime;
+      const hasCoreError = Boolean(out.error);
       if (!shadow && slot && slot === active && !slot.exited) {
-        const surfacedNames = out.block && out.suggestions.length > 0
+        const surfacedNames = !hasCoreError && out.block && out.suggestions.length > 0
           ? out.suggestions.flatMap((s) => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])])
           : undefined;
-        const commitPromise = dispatchCommit(slot, turnId, response.pending ?? null, surfacedNames, callOpts.runtime, {
+        const commitPromise = dispatchCommit(slot, turnId, hasCoreError ? null : (response.pending ?? null), surfacedNames, effectiveRt, {
           ts: new Date().toISOString(),
           harness: opts.harness,
           event: 'resolve',
-          outcome: out.block ? 'suggested' : (out.block_reason ?? 'no_match'),
+          outcome: hasCoreError ? 'error' : (out.block ? 'suggested' : (out.block_reason ?? 'no_match')),
+          ...(hasCoreError && out.error ? { error_code: out.error.code } : {}),
           timing_ms: timingMs,
           generation: reqGen,
           turn_id: turnId,
           suggestions: out.suggestions.map((s) => s.id),
         });
-        if (callOpts.awaitCommit !== false) await commitPromise;
+        if (callOpts.awaitCommit === true) {
+          const remainingCommitMs = Math.max(5, deadline - Math.round(performance.now() - tStart));
+          let commitWaitTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            commitPromise,
+            new Promise<void>((resolve) => {
+              commitWaitTimer = setTimeout(resolve, remainingCommitMs);
+              commitWaitTimer.unref?.();
+            }),
+          ]);
+          if (commitWaitTimer) clearTimeout(commitWaitTimer);
+        } else {
+          void commitPromise;
+        }
+      }
+
+      if (hasCoreError) {
+        return {
+          block: out.block,
+          suggestions: out.suggestions,
+          meta: out.meta,
+          output: out,
+          generation: reqGen,
+          turnId,
+          failedOpen: true,
+          reason: 'worker_error',
+        };
       }
 
       return {
@@ -632,14 +690,19 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         { deadlineMs: deadline, shadow: true, awaitCommit: false, turnId: 'selftest' },
       );
       const timingMs = Math.round((performance.now() - t0) * 100) / 100;
-      if (res.failedOpen || !res.output) {
-        return { ok: false, shadowOutput: null, timingMs, error: res.reason ?? 'self_test_failed' };
+      if (res.failedOpen || !res.output || res.output.error) {
+        return {
+          ok: false,
+          shadowOutput: res.output ?? null,
+          timingMs,
+          error: res.output?.error?.code ?? res.reason ?? 'self_test_failed',
+        };
       }
       return { ok: true, shadowOutput: res.output, timingMs };
     },
 
     async reload(next = {}) {
-      if (closed) return { generation, retiredDrained: true };
+      if (closed) return { generation, retiredDrained: true, ready: false };
       const oldSlot = active;
       if (next.workerEntryUrl !== undefined) currentEntryUrl = next.workerEntryUrl;
       else if (next.bundleDir !== undefined) currentEntryUrl = join(next.bundleDir, 'inproc-entry.js');
@@ -653,9 +716,39 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       circuitOpenUntil = 0;
       const newSlot = !isKillSwitchOn(getEnv()) ? spawnSlot() : null;
       const grace = next.retireGraceMs ?? defaultRetireGraceMs;
-      const retiredDrained = oldSlot ? await retireSlotGracefully(oldSlot, grace) : true;
-      if (newSlot) await newSlot.ready.catch(() => false);
-      return { generation, retiredDrained };
+      if (oldSlot) { oldSlot.awaitingControl += 1; syncSlotRef(oldSlot); }
+      const retiredDrained = oldSlot
+        ? await retireSlotGracefully(oldSlot, grace).finally(() => {
+            oldSlot.awaitingControl = Math.max(0, oldSlot.awaitingControl - 1);
+            syncSlotRef(oldSlot);
+          })
+        : true;
+      let ready = true;
+      if (newSlot) {
+        const readyTimeoutMs = Math.max(50, Math.floor(next.readyTimeoutMs ?? Math.max(defaultDeadlineMs * 5, 2000)));
+        let readyTimer: ReturnType<typeof setTimeout> | undefined;
+        newSlot.awaitingReady += 1;
+        syncSlotRef(newSlot);
+        let r: boolean | 'timeout';
+        try {
+          r = await Promise.race([
+            newSlot.ready.catch(() => false),
+            new Promise<'timeout'>((resolve) => {
+              readyTimer = setTimeout(() => resolve('timeout'), readyTimeoutMs);
+              readyTimer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (readyTimer) clearTimeout(readyTimer);
+          newSlot.awaitingReady = Math.max(0, newSlot.awaitingReady - 1);
+          syncSlotRef(newSlot);
+        }
+        if (r !== true) {
+          ready = false;
+          if (active === newSlot) terminateSlot(newSlot, false);
+        }
+      }
+      return { generation, retiredDrained, ready };
     },
 
     async flushCommits() {
@@ -663,11 +756,18 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       await Promise.all(
         slots.map((s) => {
           if (s.pendingCommits.size === 0) return Promise.resolve();
+          s.awaitingControl += 1;
+          syncSlotRef(s);
           return new Promise<void>((resolve) => {
+            const done = () => {
+              s.awaitingControl = Math.max(0, s.awaitingControl - 1);
+              syncSlotRef(s);
+              resolve();
+            };
             const seq = nextSeq++;
-            const timer = setTimeout(() => { s.pendingCommits.delete(seq); resolve(); }, Math.max(500, defaultRetireGraceMs));
+            const timer = setTimeout(() => { s.pendingCommits.delete(seq); done(); }, Math.max(500, defaultRetireGraceMs));
             timer.unref?.();
-            s.pendingCommits.set(seq, { timer, resolve });
+            s.pendingCommits.set(seq, { timer, resolve: done });
             try {
               s.worker.postMessage({
                 generation: s.generation,
@@ -679,7 +779,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
             } catch {
               clearTimeout(timer);
               s.pendingCommits.delete(seq);
-              resolve();
+              done();
             }
           });
         }),
@@ -718,19 +818,25 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
             slot.pending.delete(seq);
             entry.resolve(null);
           }
+          slot.awaitingControl += 1;
+          syncSlotRef(slot);
           await new Promise<void>((resolve) => {
-            const seq = nextSeq++;
-            const timer = setTimeout(() => {
+            const done = () => {
+              slot.awaitingControl = Math.max(0, slot.awaitingControl - 1);
               terminateSlot(slot, false);
               resolve();
+            };
+            const seq = nextSeq++;
+            const timer = setTimeout(() => {
+              slot.pendingCommits.delete(seq);
+              done();
             }, 500);
             timer.unref?.();
             slot.pendingCommits.set(seq, {
               timer,
               resolve: () => {
                 clearTimeout(timer);
-                terminateSlot(slot, false);
-                resolve();
+                done();
               },
             });
             try {

@@ -536,3 +536,92 @@ test('T9: inproc-worker pre-warm, selfTest zero-commit, late-reply drop, STUCK_A
   assert.equal(slow.stats().recycles, 1);
   assert.equal(slow.stats().inWorkerTimeouts, 3);
 });
+
+test('Pass 1 regressions: dormancy dual-file migration, worker override isolation, selfTest missing catalog, bounded reload, and unref exit', async (t) => {
+  const { noteSurfaced, dormancyRecorder } = await import('@gskills/core/dormancy');
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'core-p1-reg-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // 1. Dormancy migration persists BOTH tracking files so subsequent reads & days do NOT revert or re-migrate
+  const dormHome = join(dir, 'dorm');
+  mkdirSync(dormHome, { recursive: true });
+  writeFileSync(join(dormHome, 'skill-surfaced.json'), JSON.stringify({
+    skill_surfaced: 1,
+    since: '2026-01-01',
+    harnesses: { pi: { since: '2026-01-01', last: '2026-01-10' } },
+    skills: { 'qr-code': { last: '2026-01-10', days: 4 } },
+  }));
+  writeFileSync(join(dormHome, 'skill-activated.json'), JSON.stringify({
+    skill_activated: 1,
+    since: '2026-01-01',
+    harnesses: { pi: { since: '2026-01-01', last: '2026-01-10', observable: false } },
+    skills: {},
+  }));
+  await noteSurfaced(dormHome, ['qr-code'], 'pi', new Date('2026-12-01T12:00:00Z'));
+  const afterDay1 = dormancyRecorder.readSync(dormHome);
+  assert.equal(afterDay1.harnesses.pi.since, '2026-12-01');
+  assert.equal(afterDay1.harnesses.pi.activation_observable, true);
+  await noteSurfaced(dormHome, ['qr-code'], 'pi', new Date('2026-12-02T12:00:00Z'));
+  const afterDay2 = dormancyRecorder.readSync(dormHome);
+  assert.equal(afterDay2.harnesses.pi.since, '2026-12-01');
+  assert.equal(afterDay2.harnesses.pi.last, '2026-12-02');
+
+  // 2. Worker per-call catalog & runtime overrides must NOT leak into subsequent default calls
+  const skillsA = join(dir, 'skills-a');
+  const skillsB = join(dir, 'skills-b');
+  makeSkillFixture(skillsA, 'alpha-only', { description: 'Alpha calibration workflow for optics.' });
+  makeSkillFixture(skillsB, 'beta-only', { description: 'Beta soldering workflow for boards.' });
+  const rtA = { ...runtime(join(dir, 'state-a')), pathRouted: true };
+  const rtB = { ...runtime(join(dir, 'state-b')), pathRouted: true };
+  await buildSkillIndex({ catalog: 'cat-a', harness: 'openclaw', dirs: [skillsA] }, { runtime: rtA });
+  await buildSkillIndex({ catalog: 'cat-b', harness: 'openclaw', dirs: [skillsB] }, { runtime: rtB });
+
+  const worker = createInprocResolverWorker({
+    runtime: rtA,
+    catalogs: ['cat-a'],
+    harness: 'openclaw',
+    deadlineMs: 300,
+  });
+  t.after(() => worker.close());
+
+  const r1 = await worker.resolve({ message: '/alpha-only', session_id: 'iso-1' });
+  assert.equal(r1.failedOpen, false);
+  assert.ok(r1.suggestions.some((s) => s.id === 'alpha-only'));
+
+  const r2 = await worker.resolve({ message: '/beta-only', session_id: 'iso-2' }, { runtime: rtB, catalogs: ['cat-b'] });
+  assert.equal(r2.failedOpen, false);
+  assert.ok(r2.suggestions.some((s) => s.id === 'beta-only'));
+
+  const r3 = await worker.resolve({ message: '/alpha-only', session_id: 'iso-3' });
+  assert.equal(r3.failedOpen, false);
+  assert.ok(r3.suggestions.some((s) => s.id === 'alpha-only'), 'default catalog leaked after override');
+
+  // 3. selfTest against a missing catalog MUST return ok: false with skill_index_missing
+  const missingWorker = createInprocResolverWorker({
+    runtime: rtA,
+    catalogs: ['nonexistent-catalog-xyz'],
+    harness: 'openclaw',
+    deadlineMs: 300,
+  });
+  t.after(() => missingWorker.close());
+  const badSt = await missingWorker.selfTest('make a QR code', { deadlineMs: 500 });
+  assert.equal(badSt.ok, false);
+  assert.equal(badSt.error, 'skill_index_missing');
+
+  // 4. reload() with a worker entry that stalls before ready MUST return bounded ready: false (not hang)
+  const hangEntry = join(dir, 'hang-entry.mjs');
+  writeFileSync(hangEntry, 'setTimeout(() => {}, 60000);\n');
+  const tReload0 = performance.now();
+  const rel = await worker.reload({ workerEntryUrl: hangEntry, readyTimeoutMs: 80, retireGraceMs: 50 });
+  assert.equal(rel.ready, false);
+  assert.ok(performance.now() - tReload0 < 1000, 'reload hung waiting for stalled replacement');
+
+  // 5. w.unref() after listeners lets a Node process exit cleanly without calling worker.close()
+  const tExit0 = performance.now();
+  const script = "import { createInprocResolverWorker } from '@gskills/core/inproc-worker';" +
+    'const w = createInprocResolverWorker({ runtime: ' + JSON.stringify(rtA) + ", catalogs: ['cat-a'], harness: 'openclaw', deadlineMs: 200 });" +
+    "await w.selfTest('/alpha-only');";
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], { timeout: 5000, stdio: 'pipe' });
+  assert.ok(performance.now() - tExit0 < 4000, 'worker kept event loop alive after selfTest without close()');
+});

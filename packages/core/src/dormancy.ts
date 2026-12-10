@@ -317,6 +317,7 @@ async function note(home: string, names: readonly string[], harness: string, now
     let surfaced: unknown;
     let rec: SurfacedRecordV2;
     let recovered = false;
+    let migratedObs = false;
     try {
       try {
         surfaced = readOne(p);
@@ -335,6 +336,7 @@ async function note(home: string, names: readonly string[], harness: string, now
       }
       if (merged.migratedHarnesses.size > 0) {
         recovered = true;
+        migratedObs = true;
         for (const mh of merged.migratedHarnesses) {
           if (rec.harnesses[mh]) {
             rec.harnesses[mh] = {
@@ -368,11 +370,12 @@ async function note(home: string, names: readonly string[], harness: string, now
       changed = true;
     }
     const migrate = obj(surfaced) && surfaced.skill_surfaced === 2;
-    if (!changed && !migrate && !recovered) return false;
+    const persistBoth = migrate || migratedObs;
+    if (!changed && !persistBoth && !recovered) return false;
     trim(rec);
     const docs = [
-      ...(activation || migrate ? [[a, projection(rec, true)] as const] : []),
-      ...(!activation || migrate ? [[p, projection(rec, false)] as const] : []),
+      ...(activation || persistBoth ? [[a, projection(rec, true)] as const] : []),
+      ...(!activation || persistBoth ? [[p, projection(rec, false)] as const] : []),
     ] as const;
     const writes = docs.map(([file, doc]) => [file, JSON.stringify(doc) + '\n'] as const);
     if (writes.some(([, text]) => Buffer.byteLength(text) > CAP_BYTES)) return false;
