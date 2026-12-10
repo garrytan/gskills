@@ -760,9 +760,74 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(resBadRead.details.ok).toBe(false);
     expect(resBadRead.details.code).toBe('GSKILLS_READ_POLICY_UNAVAILABLE');
 
+    // Capy review HIGH: agents.entries keyed roster enforces empty & narrow skills allowlist in both beforePromptBuild and gskills_read
+    const hEntriesLocked = mod.createPluginHandlers({
+      openclawConfig: { agents: { entries: { keyed: { workspace: rt8.ws, skills: [] } } } },
+      preWarm: false,
+    });
+    expect(await hEntriesLocked.beforePromptBuild(
+      { currentUserMessage: 'make a QR code for https://example.com' },
+      { agentId: 'keyed', sessionId: 'entries-s1', oneShotCliRun: true },
+    )).toBeUndefined();
+    const resEntriesRead = await hEntriesLocked.executeGskillsRead(
+      { id: 'qr-code' },
+      { agentId: 'keyed', sessionId: 'entries-s1', oneShotCliRun: true },
+    );
+    expect(resEntriesRead.details.ok).toBe(false);
+
+    // JSON5 trailing-comma config without api.config also fails closed
+    const json5Path = path.join(rt8.root, 'json5-openclaw.json');
+    fs.writeFileSync(json5Path, '{ "agents": { "defaults": { "workspace": "/tmp/x", }, } }\n');
+    const hJson5 = mod.createPluginHandlers({ configPath: json5Path, preWarm: false });
+    expect(await hJson5.beforePromptBuild(
+      { currentUserMessage: 'make a QR code for https://example.com' },
+      { agentId: 'main', sessionId: 'json5-s1', oneShotCliRun: true },
+    )).toBeUndefined();
+    expect((await hJson5.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 'json5-s1', oneShotCliRun: true })).details.code).toBe('GSKILLS_READ_POLICY_UNAVAILABLE');
+
     await hEmpty.close();
     await hEmptyAllow.close();
     await hNarrowAllow.close();
     await hBadCfg.close();
+    await hEntriesLocked.close();
+    await hJson5.close();
+
+    // P2 RT#1 + #3: detach rollback restores full entry_before.config (excludedAgentIds) and refuses clobbering conflicting files without --force
+    const rtP2 = makeFakeOpenclawEnv('oc-p2-rt-detach-rb');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtP2.env).status).toBe(0);
+    const cfgP2 = readJson(rtP2.cfgPath);
+    cfgP2.plugins.entries[OPENCLAW_PLUGIN_ID].config = { excludedAgentIds: ['ops-bot'] };
+    writeJson(rtP2.cfgPath, cfgP2);
+    expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtP2.ws, '--yes', '--no-schedule'], rtP2.env).status).toBe(0);
+    // Place an unexpected file at the old plugin dir -> ordinary rollback MUST refuse without --force
+    const pDirP2 = path.join(rtP2.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    fs.mkdirSync(pDirP2, { recursive: true });
+    fs.writeFileSync(path.join(pDirP2, 'custom.txt'), 'keep me');
+    const rbBlock = install(REPO, ['--rollback', '--yes'], rtP2.env);
+    expect(rbBlock.status).not.toBe(0);
+    expect(rbBlock.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    fs.rmSync(pDirP2, { recursive: true, force: true });
+    const rbClean = install(REPO, ['--rollback', '--yes'], rtP2.env);
+    expect(rbClean.status, rbClean.out).toBe(0);
+    expect(readJson(rtP2.cfgPath).plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.config?.excludedAgentIds).toEqual(['ops-bot']);
+
+    // P2 RT#2 + #5: --config-plan from meta-skill to plugin preserves active meta_skill_only record, and detach rollback refuses overwriting a newly created SKILL.md
+    const rtP2b = makeFakeOpenclawEnv('oc-p2-rt-meta-plan');
+    expect(install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rtP2b.ws, '--yes', '--no-schedule'], rtP2b.env).status).toBe(0);
+    const planToPlug = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], rtP2b.env);
+    expect(planToPlug.status, planToPlug.out).toBe(0);
+    const stAfterMetaPlan = readJson(rtP2b.paths.state);
+    expect(stAfterMetaPlan.harnesses?.openclaw?.meta_skill_only).toBe(true);
+    expect(stAfterMetaPlan.harnesses?.openclaw?.openclaw_delivery).toBe('meta-skill');
+    expect(stAfterMetaPlan.harnesses?.openclaw?.staged_plugin_plan?.plugin_id).toBe(OPENCLAW_PLUGIN_ID);
+    // Now actually switch meta-skill -> plugin, place a brand-new SKILL.md at old path, and verify rollback blocks without --force
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rtP2b.env).status).toBe(0);
+    const metaP2b = path.join(rtP2b.ws, 'skills', 'gskills', 'SKILL.md');
+    fs.mkdirSync(path.dirname(metaP2b), { recursive: true });
+    fs.writeFileSync(metaP2b, 'user replacement skill');
+    const rbMetaBlock = install(REPO, ['--rollback', '--yes'], rtP2b.env);
+    expect(rbMetaBlock.status).not.toBe(0);
+    expect(rbMetaBlock.out).toContain('GSKILLS_ROLLBACK_BLOCKED');
+    expect(fs.readFileSync(metaP2b, 'utf8')).toBe('user replacement skill');
   });
 });
