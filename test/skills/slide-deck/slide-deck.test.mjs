@@ -589,6 +589,95 @@ describe("slide-deck: command line", () => {
     expect(fs.readFileSync(path.join(outDir, "slide-02.png"), "utf8")).toBe("PNG2");
   });
 
+  test("render refuses .pptx with external relationships or macros without invoking soffice", () => {
+    const dir = testDir("slide-deck");
+    const good = readZip(writePptx(build(EVERY_KIND, picture()).model, { images: picture() }));
+    const marker = path.join(dir, "soffice-ran.txt");
+    const fakeBin = path.join(dir, "fake-bin");
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(path.join(fakeBin, "soffice"), "#!/bin/sh\necho RAN > " + JSON.stringify(marker) + "\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(fakeBin, "pdftoppm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+    const slideRelsKey = "ppt/slides/_rels/slide1.xml.rels";
+    const extEntries = [...good.entries].map(([name, data]) => {
+      if (name === slideRelsKey) {
+        const xml = data.toString("utf8").replace(
+          "</Relationships>",
+          '<Relationship Id="rIdExt99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://user:secret@example.invalid/ssrf.png" TargetMode="External"/></Relationships>',
+        );
+        return { name, data: Buffer.from(xml, "utf8") };
+      }
+      return { name, data };
+    });
+    const extPptx = write(dir, "ext.pptx", writeZip(extEntries));
+    const extRes = run(["render", extPptx, "out-ext", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(extRes.status).toBe(2);
+    expect(extRes.err.code).toBe("GSKILLS_DECK_UNSAFE_PACKAGE");
+    expect(extRes.stderr).not.toContain("secret");
+    expect(extRes.stderr).not.toContain("example.invalid");
+    expect(fs.existsSync(marker)).toBe(false);
+
+    const macroEntries = [...good.entries].map(([name, data]) => ({ name, data }));
+    macroEntries.push({ name: "ppt/vbaProject.bin", data: Buffer.from("VBA") });
+    const macroPptx = write(dir, "macro.pptx", writeZip(macroEntries));
+    const macroRes = run(["render", macroPptx, "out-macro", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(macroRes.status).toBe(2);
+    expect(macroRes.err.code).toBe("GSKILLS_DECK_UNSAFE_PACKAGE");
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  test("render passes isolated LibreOffice sandbox profile and proxy env, and handles symlinked slide-NN.png on precheck and --force", () => {
+    const dir = testDir("slide-deck");
+    expect(run(["build", HELLO, "deck.pptx"], { cwd: dir }).status).toBe(0);
+    const fakeBin = path.join(dir, "fake-bin");
+    const envLog = path.join(dir, "lo-env.txt");
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(path.join(fakeBin, "soffice"), [
+      "#!/bin/sh",
+      "printf '%s\\n' \"$*\" > " + JSON.stringify(envLog),
+      "printf 'PROXY=%s\\nVCL=%s\\n' \"$http_proxy\" \"$SAL_USE_VCLPLUGIN\" >> " + JSON.stringify(envLog),
+      "out=''",
+      'while [ "$#" -gt 0 ]; do',
+      '  if [ "$1" = "--outdir" ]; then out="$2"; shift 2; else shift; fi',
+      "done",
+      'printf "%s\\n" "%PDF-1.4" > "$out/deck.pdf"',
+    ].join("\n") + "\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(fakeBin, "pdftoppm"), [
+      "#!/bin/sh",
+      "prefix=''",
+      'for arg in "$@"; do prefix="$arg"; done',
+      'printf "PNG1" > "${prefix}-1.png"',
+    ].join("\n") + "\n", { mode: 0o755 });
+
+    const outDir = path.join(dir, "png-sym");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.symlinkSync(path.join(dir, "does-not-exist.png"), path.join(outDir, "slide-03.png"));
+
+    const noForce = run(["render", "deck.pptx", "png-sym", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(noForce.status).toBe(2);
+    expect(noForce.err.code).toBe("GSKILLS_DECK_DEST_EXISTS");
+
+    const forced = run(["render", "deck.pptx", "png-sym", "--force", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(forced.status).toBe(0);
+    expect(fs.readdirSync(outDir).sort()).toEqual(["slide-01.png"]);
+    const logged = fs.readFileSync(envLog, "utf8");
+    expect(logged).toContain("-env:UserInstallation=file://");
+    expect(logged).toContain("PROXY=http://127.0.0.1:1");
+    expect(logged).toContain("VCL=svp");
+  });
+
   test("kinds lists every slide kind, and the selftest passes", () => {
     const k = run(["kinds", "--json"]);
     expect(Object.keys(k.json.kinds)).toEqual(Object.keys(KINDS));

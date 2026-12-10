@@ -77,6 +77,12 @@ Exit 5. The deck was laid out but not written, because at least one slide has a 
 
 **Fix:** Fix the description: cut words, split the slide, or move detail to `notes`. `--allow-findings` writes the file anyway; use it only when the user has seen the report and asked for the file as it is.
 
+## GSKILLS_DECK_UNSAFE_PACKAGE
+
+Exit 2. The `.pptx` deck contains forbidden external relationships, macro/VBA parts, or invalid OOXML structure and was refused before calling the office converter.
+
+**Fix:** Embed all media locally, remove macros and external links, or rebuild the `.pptx` cleanly before rendering.
+
 ## GSKILLS_DECK_RENDER_UNAVAILABLE
 
 Exit 4. `render` cannot make slide images on this machine. The message lists what is missing: LibreOffice for a `.pptx`, a Chromium browser for an HTML deck, `pdftoppm` for both.

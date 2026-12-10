@@ -33,6 +33,7 @@ const SKIP_DIRS = new Set([
 ]);
 
 const CODE_EXT = /\.(?:mjs|cjs|js|jsx|ts|tsx|mts|cts|py|rb|go|rs|java|kt|php|cs|sh|bash|zsh|ps1|sql|ya?ml|json|toml|ini|cfg|conf|tf|hcl|dockerfile|html?|xml|env)$/i;
+const SECRET_TEXT_EXT = /\.(?:properties|tfvars|ipynb|txt|md|pem|key|crt|cer|csr|p8|secret|secrets)$/i;
 const BINARY_EXT = /\.(?:png|jpe?g|gif|webp|ico|svgz|pdf|zip|gz|tgz|bz2|xz|7z|tar|woff2?|ttf|otf|eot|mp4|mov|webm|mp3|wav|ogg|m4a|wasm|pyc|so|dylib|dll|exe|class|jar|bin|sqlite|db)$/i;
 const WORKFLOW_PATH_RE = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i;
 const LOCAL_SECRET_FILE_RE = /(?:^|\/)(?:\.env(?:\.(?!example$|sample$|template$)[^/]+)?|\.npmrc|\.netrc|id_rsa|id_ed25519|credentials\.json|.*\.(?:pem|key|p12|pfx))$/i;
@@ -417,7 +418,7 @@ function readBoundedFile(absPath, maxBytes) {
 function isLikelyText(rel, buf) {
   if (BINARY_EXT.test(rel)) return false;
   if (buf.includes(0)) return false;
-  if (CODE_EXT.test(rel) || WORKFLOW_PATH_RE.test(rel)) return true;
+  if (CODE_EXT.test(rel) || WORKFLOW_PATH_RE.test(rel) || LOCAL_SECRET_FILE_RE.test(rel) || SECRET_TEXT_EXT.test(rel)) return true;
   const base = basename(rel).toLowerCase();
   if (base === "dockerfile" || base === "makefile" || base === "procfile" || !extname(rel)) return true;
   return false;
@@ -532,6 +533,7 @@ export async function scanRepo(repoDir, {
   let truncatedFiles = 0;
   let skippedBinary = 0;
   let skippedLongLines = 0;
+  let unreadableFiles = 0;
 
   const nextOcc = (ruleId, file, normLine) => {
     const k = ruleId + "\0" + file + "\0" + sha256(String(normLine).trim().replace(/\s+/g, " "));
@@ -543,7 +545,10 @@ export async function scanRepo(repoDir, {
   for (const rel of enumRes.files) {
     const abs = join(root, rel);
     const read = readBoundedFile(abs, maxBytes);
-    if (read.skipped) continue;
+    if (read.skipped) {
+      if (read.skipped !== "not-file" && read.skipped !== "ELOOP") unreadableFiles++;
+      continue;
+    }
     if (!isLikelyText(rel, read.buf)) {
       skippedBinary++;
       continue;
@@ -675,7 +680,7 @@ export async function scanRepo(repoDir, {
     if (Object.hasOwn(counts, f.severity)) counts[f.severity]++;
   }
 
-  const incomplete = enumRes.truncated || Boolean(enumRes.gitFallback) || truncatedFiles > 0 || skippedLongLines > 0;
+  const incomplete = enumRes.truncated || Boolean(enumRes.gitFallback) || truncatedFiles > 0 || skippedLongLines > 0 || unreadableFiles > 0;
   const minRank = SEVERITY_RANK[threshold];
   const atOrAbove = findings.filter((f) => (SEVERITY_RANK[f.severity] ?? 0) >= minRank);
 
@@ -693,6 +698,7 @@ export async function scanRepo(repoDir, {
       method: enumRes.method,
       files_scanned: filesScanned,
       skipped_binary: skippedBinary,
+      unreadable_files: unreadableFiles,
       skipped_long_lines: skippedLongLines,
       git_fallback: Boolean(enumRes.gitFallback),
       truncated_file_list: enumRes.truncated,
@@ -717,7 +723,7 @@ export function formatScanHuman(res) {
       + ", host_scanners=" + res.host_scanners.found.map((s) => s.name).join(",") + ")",
   ];
   if (res.enumeration.incomplete_coverage) {
-    lines.push("  [INCOMPLETE] Scan hit file, byte, or line-length limits; coverage is partial.");
+    lines.push("  [INCOMPLETE] Scan hit file, byte, line-length, or read-permission limits; coverage is partial.");
   }
   for (const f of res.findings) {
     const red = f.match_summary

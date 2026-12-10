@@ -251,6 +251,44 @@ describe("skills/code-security-audit", () => {
     expect(parsed.findings.some((f) => f.rule_id === "code/sink/dynamic-eval")).toBe(true);
   });
 
+  test("scans committed non-code secret files (.env.production, .pem, .tfvars, .md) without false sink findings and marks unreadable files incomplete (exit 4)", async () => {
+    const dir = join(root, "secret-files-and-unreadable");
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    const fakeKey = ["sk", "ant", "api03", "Zz9".repeat(12)].join("-");
+    const fakePem = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n";
+    writeFileSync(join(dir, ".env.production"), "ANTHROPIC_API_KEY=" + fakeKey + "\n");
+    writeFileSync(join(dir, "prod.tfvars"), 'api_token = "' + fakeKey + '"\n');
+    writeFileSync(join(dir, "cert.pem"), fakePem);
+    writeFileSync(join(dir, "notes.md"), "Do not call eval(x) in docs, secret: " + fakeKey + "\n");
+
+    const res = await scanRepo(dir, { useGit: false, hostProbe: false });
+    const secretFiles = new Set(res.findings.filter((f) => f.rule_id === "code/secret/hardcoded").map((f) => f.file));
+    expect(secretFiles.has(".env.production")).toBe(true);
+    expect(secretFiles.has("prod.tfvars")).toBe(true);
+    expect(secretFiles.has("cert.pem")).toBe(true);
+    expect(secretFiles.has("notes.md")).toBe(true);
+    expect(res.findings.some((f) => f.file === "notes.md" && f.rule_id !== "code/secret/hardcoded")).toBe(false);
+    expect(JSON.stringify(res)).not.toContain(fakeKey);
+
+    if (process.getuid && process.getuid() !== 0) {
+      const lockedDir = join(root, "unreadable-only");
+      rmSync(lockedDir, { recursive: true, force: true });
+      mkdirSync(lockedDir, { recursive: true });
+      const locked = join(lockedDir, "locked.js");
+      writeFileSync(locked, "export const x = 1;\n");
+      chmodSync(locked, 0o000);
+      try {
+        const resLocked = await scanRepo(lockedDir, { useGit: false, hostProbe: false });
+        expect(resLocked.enumeration.unreadable_files).toBe(1);
+        expect(resLocked.enumeration.incomplete_coverage).toBe(true);
+        expect(resLocked.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+      } finally {
+        chmodSync(locked, 0o644);
+      }
+    }
+  });
+
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
     const installRoot = join(root, "relocated-coding");
     rmSync(installRoot, { recursive: true, force: true });

@@ -12,8 +12,11 @@ import {
   CALC_ENGINE,
   auditWorkbookBuffer,
   buildWorkbookBuffer,
+  evaluateWorkbook,
   inspectWorkbookBuffer,
   main as toolMain,
+  parseWorkbookBuffer,
+  recalcWithHostConverter,
 } from "../../../skills/spreadsheet-author/scripts/xlsx-tool.mjs";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
@@ -468,6 +471,133 @@ describe("skills/spreadsheet-author", () => {
     expect(audited.ok).toBe(true);
     expect(audited.findings).toEqual([]);
     expect(audited.tieout_status).toBe("pass");
+  });
+
+  test("formula semantics: formatExcelNumber >=1e15, SUMIF expansion, single-cell COUNTIF/SUMIF, wildcard VLOOKUP/MATCH, 1D horizontal INDEX", async () => {
+    const built = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Calc",
+          cells: {
+            A1: "alpha-1",
+            A2: "beta-2",
+            A3: "alpha-3",
+            B1: 10,
+            B2: 20,
+            B3: 30,
+            C1: 100,
+            C2: 200,
+            C3: 300,
+            D1: '=SUMIF(A1:A3,"alpha*",B1)',
+            D2: '=COUNTIF(A1,"alpha*")',
+            D3: '=SUMIF(A1,"alpha*",B1)',
+            D4: '=VLOOKUP("beta*",A1:C3,3,FALSE)',
+            D5: '=MATCH("*3",A1:A3,0)',
+            D6: "=INDEX(A1:C1,3)",
+            D7: "=INDEX(A1:C1,1,2)",
+            E1: 4123456789012345,
+            E2: '=E1&""',
+          },
+        },
+      ],
+    });
+    const ev = evaluateWorkbook(parseWorkbookBuffer(built.buffer));
+    const v = (r) => ev.evalResults.get("calc!" + r)?.value;
+    expect(v("D1")).toBe(40);
+    expect(v("D2")).toBe(1);
+    expect(v("D3")).toBe(10);
+    expect(v("D4")).toBe(200);
+    expect(v("D5")).toBe(3);
+    expect(v("D6")).toBe(100);
+    expect(v("D7")).toBe(10);
+    expect(v("E2")).toBe("4.12345678901235E+15");
+    const audited = await auditWorkbookBuffer(built.buffer, { recalc: "off" });
+    expect(audited.ok).toBe(true);
+    expect(audited.findings).toEqual([]);
+  });
+
+  test("redacts external relationship URLs, tracks textless dataTable/array formulas, flags missing sheets, and forces OOXMLRecalcMode=0 in converter sandbox", async () => {
+    const built = buildWorkbookBuffer({
+      sheets: [{ name: "Main", cells: { A1: 10, B1: "=A1*2" } }],
+    });
+    const zip = readZip(built.buffer);
+
+    const extEntries = [...zip.entries].map(([name, data]) => ({ name, data }));
+    extEntries.push({
+      name: "xl/worksheets/_rels/sheet1.xml.rels",
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + '<Relationship Id="rIdExt1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://alice:topsecret@private.invalid/path?token=xyz" TargetMode="External"/>'
+        + "</Relationships>",
+        "utf8",
+      ),
+    });
+    let caught = null;
+    try {
+      await auditWorkbookBuffer(writeZip(extEntries), { recalc: "off" });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught?.code).toBe("GSKILLS_XLSX_EXTERNAL_LINKS_REFUSED");
+    const serialized = JSON.stringify(caught?.context || {}) + " " + String(caught?.message || "");
+    expect(serialized).not.toContain("topsecret");
+    expect(serialized).not.toContain("private.invalid");
+    expect(caught?.context?.external_rels?.[0]?.id).toBe("rIdExt1");
+
+    const dtEntries = [...zip.entries].map(([name, data]) => {
+      if (name === "xl/worksheets/sheet1.xml") {
+        const xml = data.toString("utf8").replace(
+          "</sheetData>",
+          '<row r="2"><c r="A2"><f t="dataTable" ref="A2:A2"/><v>42</v></c><c r="B2"><f t="array" ref="B2:B2"/><v>99</v></c></row></sheetData>',
+        );
+        return { name, data: Buffer.from(xml, "utf8") };
+      }
+      return { name, data };
+    });
+    const dtParsed = parseWorkbookBuffer(writeZip(dtEntries));
+    expect(dtParsed.sheets[0].cells.get("A2")?.formula).toBe("__DATA_TABLE__");
+    expect(dtParsed.sheets[0].cells.get("B2")?.formula).toBe("__ARRAY_FORMULA__");
+    const dtAudit = await auditWorkbookBuffer(writeZip(dtEntries), { recalc: "off" });
+    expect(dtAudit.formulas_unverified.length).toBeGreaterThanOrEqual(2);
+
+    const missEntries = [...zip.entries].map(([name, data]) => {
+      if (name === "xl/workbook.xml") {
+        const xml = data.toString("utf8").replace(
+          "</sheets>",
+          '<sheet name="Ghost" sheetId="2" r:id="rId999"/></sheets>',
+        );
+        return { name, data: Buffer.from(xml, "utf8") };
+      }
+      return { name, data };
+    });
+    const missAudit = await auditWorkbookBuffer(writeZip(missEntries), { recalc: "off" });
+    expect(missAudit.ok).toBe(false);
+    expect(missAudit.findings.some((f) => f.rule_id === "xlsx/missing-sheet" && f.sheet === "Ghost")).toBe(true);
+
+    const fakeDir = join(root, "fake-lo-recalc");
+    rmSync(fakeDir, { recursive: true, force: true });
+    mkdirSync(fakeDir, { recursive: true });
+    const regCopy = join(fakeDir, "captured-registry.xcu");
+    const fakeBin = join(fakeDir, "soffice");
+    writeFileSync(fakeBin, [
+      "#!/bin/sh",
+      "prof=''",
+      "out=''",
+      "src=''",
+      'while [ "$#" -gt 0 ]; do',
+      '  case "$1" in',
+      '    -env:UserInstallation=file://*) prof="${1#-env:UserInstallation=file://}"; shift ;;',
+      '    --outdir) out="$2"; shift 2 ;;',
+      '    *) src="$1"; shift ;;',
+      "  esac",
+      "done",
+      'cp "$prof/user/registrymodifications.xcu" ' + JSON.stringify(regCopy),
+      'cp "$src" "$out/input.xlsx"',
+    ].join("\n") + "\n", { mode: 0o755 });
+    const rec = await recalcWithHostConverter(built.buffer, { binaryOverride: fakeBin });
+    expect(rec.ok).toBe(true);
+    expect(readFileSync(regCopy, "utf8")).toContain('<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop>');
   });
 
   test("relocated documents-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {

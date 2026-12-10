@@ -4,7 +4,7 @@
 // Google Drive converts it. Node built-ins only; the same layout always gives
 // the same bytes.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -303,11 +303,18 @@ export function buildPptx(layout) {
   return zipStore(entries);
 }
 
-const USAGE = "usage:\n  native-slides.mjs check <layout.json>\n  native-slides.mjs build <layout.json> <out.pptx>\nexit: 0 clean or written, 2 usage or unreadable input, 3 findings (nothing written)";
+const USAGE = "usage:\n  native-slides.mjs check <layout.json>\n  native-slides.mjs build <layout.json> <out.pptx> [--force]\nexit: 0 clean or written, 2 usage, existing output without --force, or unreadable input, 3 findings (nothing written)";
 
 export function main(argv, io = { out: (s) => process.stdout.write(s + "\n"), err: (s) => process.stderr.write(s + "\n") }) {
-  const [command, layoutPath, outPath, ...rest] = argv;
-  if ((command !== "check" && command !== "build") || !layoutPath || rest.length || (command === "build") !== Boolean(outPath)) { io.err(USAGE); return 2; }
+  let force = false;
+  const pos = [];
+  for (const arg of argv) {
+    if (arg === "--force") { force = true; continue; }
+    if (arg.startsWith("-")) { io.err(USAGE); return 2; }
+    pos.push(arg);
+  }
+  const [command, layoutPath, outPath, ...rest] = pos;
+  if ((command !== "check" && command !== "build") || !layoutPath || rest.length || (command === "build") !== Boolean(outPath) || (command === "check" && force)) { io.err(USAGE); return 2; }
   if (command === "build" && (!/\.pptx$/i.test(outPath) || resolve(outPath) === resolve(layoutPath))) { io.err("the output must be a .pptx file, and never the layout itself"); return 2; }
   let layout;
   try { layout = JSON.parse(readFileSync(layoutPath, "utf8")); } catch (e) { io.err("cannot read " + layoutPath + " as JSON: " + e.message); return 2; }
@@ -317,13 +324,23 @@ export function main(argv, io = { out: (s) => process.stdout.write(s + "\n"), er
   if (command === "check") { io.out("clean: " + layout.slides.length + " slide(s) on the 720 x 405 pt page"); return 0; }
   const bytes = buildPptx(layout);
   const target = resolve(outPath);
+  let existing = null;
+  try { existing = lstatSync(target); } catch (e) {
+    if (e?.code !== "ENOENT") { io.err("cannot inspect " + target + ": " + e.message); return 2; }
+  }
+  if (existing?.isDirectory()) { io.err("cannot write " + target + ": destination is a directory"); return 2; }
+  if (existing && !force) { io.err("cannot write " + target + ": destination already exists (pass --force to overwrite)"); return 2; }
   const temp = target + "." + randomBytes(6).toString("hex") + ".partial";
   let created = false;
   try {
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(temp, bytes, { flag: "wx" });
-    created = true;
-    renameSync(temp, target);
+    if (!force) {
+      writeFileSync(target, bytes, { flag: "wx" });
+    } else {
+      writeFileSync(temp, bytes, { flag: "wx" });
+      created = true;
+      renameSync(temp, target);
+    }
   } catch (e) {
     if (created) rmSync(temp, { force: true });
     io.err("cannot write " + target + ": " + e.message);

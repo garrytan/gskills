@@ -3,11 +3,12 @@
 // offline HTML file, and checks any deck (.pptx, .html or the description)
 // for text that overflows, type that is too small, crowded slides, weak
 // contrast, soft images, outside resources and a broken package.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findBrowser, printPdf } from "../../../lib/browser.mjs";
 import { auditSources, contrastRatio, estimateTextWidth, parseColor, scanHtml, wrapText } from "../../../lib/css-audit.mjs";
+import { prepareLibreOfficeSandbox } from "../../../lib/libreoffice-safe.mjs";
 import { OoxmlZipError, readZip, unescapeXml, validateOoxmlPackage } from "../../../lib/ooxml-zip.mjs";
 import { EXIT_CODES, SkillError, runCli, runSubprocess, schemaError, withTempDir, writeFileAtomic } from "../../../lib/skill-cli.mjs";
 import { CANVAS, KINDS, SKILL, familyOf, layoutDeck, paletteOf, validateSpec } from "./deck-layout.mjs";
@@ -447,10 +448,43 @@ function runCheck([path, ...rest], flags) {
 
 const onPath = (names) => { for (const dir of (process.env.PATH || "").split(delimiter).filter(Boolean)) for (const n of names) if (existsSync(join(dir, n))) return join(dir, n); return null; };
 
+const PPTX_MACRO_PART_RE = /(?:^|\/)(?:vbaProject\.bin|vbaData\.xml|.*\.bin)$/i;
+
+function assertSafePptxForRender(file) {
+  const st = statSync(file);
+  if (!st.isFile() || st.size > MAX_DECK_BYTES) throw deckError("TOO_LARGE", "Refusing to render " + file + " (not a regular file or larger than 64 MiB).", "Pass one .pptx file under 64 MiB.");
+  const buf = readFileSync(file);
+  let zip, pkg;
+  try {
+    zip = readZip(buf, { validateXml: true });
+    pkg = validateOoxmlPackage(zip, { allowExternalRels: true });
+  } catch (e) {
+    if (e instanceof OoxmlZipError) {
+      throw deckError("UNSAFE_PACKAGE", "Refusing to render invalid or unsafe .pptx package (" + e.code + "): " + e.message, "Fix or rebuild the .pptx without invalid OOXML structure before rendering.", { ooxml_code: e.code });
+    }
+    throw e;
+  }
+  const externalRels = pkg.externalRels || [];
+  if (externalRels.length > 0) {
+    throw deckError("UNSAFE_PACKAGE", "Refusing to render .pptx with " + externalRels.length + " external relationship(s).", "Embed all media locally and remove external relationships before rendering.", {
+      external_rels: externalRels.map((r) => ({ part: r.rels, id: r.id, type: r.type })),
+    });
+  }
+  const contentTypes = zip.entries.get("[Content_Types].xml")?.toString("utf8") ?? "";
+  const macroParts = zip.names.filter((n) => PPTX_MACRO_PART_RE.test(n));
+  if (macroParts.length > 0 || /macroEnabled|vbaProject/i.test(contentTypes)) {
+    throw deckError("UNSAFE_PACKAGE", "Refusing to render macro-enabled .pptx package.", "Remove macros and save as a clean macro-free .pptx before rendering.", {
+      macro_parts: macroParts,
+    });
+  }
+  return buf;
+}
+
 async function runRender([file, outDir, ...rest], flags) {
   if (!file || !outDir || rest.length || !/\.(pptx|html?)$/i.test(file)) throw deckError("USAGE", "render takes a .pptx or .html deck and an output folder.", USAGE);
   if (!existsSync(file)) throw deckError("NOT_FOUND", "No such file: " + file, "Pass a deck that exists.");
   const isPptx = /\.pptx$/i.test(file);
+  const validatedPptx = isPptx ? assertSafePptxForRender(file) : null;
   const office = onPath(["soffice", "libreoffice"]), raster = onPath(["pdftoppm"]), browser = findBrowser();
   const missing = [];
   if (isPptx && !office) missing.push("LibreOffice (soffice) to turn the .pptx into a PDF");
@@ -458,19 +492,32 @@ async function runRender([file, outDir, ...rest], flags) {
   if (!raster) missing.push("pdftoppm (poppler-utils) to turn PDF pages into PNG images");
   if (missing.length) throw new SkillError("GSKILLS_DECK_RENDER_UNAVAILABLE", "Cannot render on this machine. Missing: " + missing.join("; ") + ".", { skill: SKILL, exitCode: EXIT_CODES.UNAVAILABLE, fix: "Ask the user before installing anything. macOS: brew install --cask libreoffice && brew install poppler. Debian or Ubuntu: sudo apt-get install libreoffice-impress poppler-utils. Or open the deck and look at it by hand.", context: { missing } });
   const slideName = (n) => "slide-" + String(n).padStart(2, "0") + ".png";
-  const isCanonicalSlideFile = (dir, name) => {
+  const canonicalSlideNumber = (name) => {
     const m = /^slide-(\d+)\.png$/.exec(name);
     if (!m) return null;
     const n = Number(m[1]);
-    if (!Number.isInteger(n) || n < 1 || name !== slideName(n)) return null;
-    try { return lstatSync(join(dir, name)).isFile() ? n : null; } catch { return null; }
+    return Number.isInteger(n) && n >= 1 && name === slideName(n) ? n : null;
+  };
+  const isCanonicalSlideEntry = (dir, name) => {
+    if (canonicalSlideNumber(name) === null) return false;
+    try {
+      const st = lstatSync(join(dir, name));
+      return st.isFile() || st.isSymbolicLink();
+    } catch { return false; }
   };
   const dest = resolve(outDir);
-  if (existsSync(dest) && readdirSync(dest).some((f) => isCanonicalSlideFile(dest, f) !== null) && !flags.force) throw deckError("DEST_EXISTS", "The folder already holds slide images: " + dest, "Pass --force to replace them, or name a new folder.");
+  if (existsSync(dest)) {
+    const destSt = statSync(dest);
+    if (!destSt.isDirectory()) throw deckError("DEST_EXISTS", "The output path is not a folder: " + dest, "Pass a folder path for rendered slide images.");
+    if (readdirSync(dest).some((f) => isCanonicalSlideEntry(dest, f)) && !flags.force) throw deckError("DEST_EXISTS", "The folder already holds slide images: " + dest, "Pass --force to replace them, or name a new folder.");
+  }
   const made = await withTempDir(async (tmp) => {
     const pdf = join(tmp, "deck.pdf");
     if (isPptx) {
-      const r = await runSubprocess(office, ["--headless", "--norestore", "--nolockcheck", "-env:UserInstallation=" + pathToFileURL(join(tmp, "profile")).href, "--convert-to", "pdf", "--outdir", tmp, resolve(file)], { timeoutMs: 180000 });
+      const sandbox = prepareLibreOfficeSandbox(tmp);
+      const stagedInput = join(tmp, "input.pptx");
+      writeFileSync(stagedInput, validatedPptx);
+      const r = await runSubprocess(office, ["--headless", "--norestore", "--nolockcheck", "--nofirststartwizard", "-env:UserInstallation=" + sandbox.profileUrl, "--convert-to", "pdf", "--outdir", tmp, stagedInput], { cwd: tmp, env: sandbox.env, timeoutMs: 180000 });
       const produced = readdirSync(tmp).find((f) => f.endsWith(".pdf"));
       if (!r.ok || !produced) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "The office converter did not produce a PDF" + (r.timedOut ? " within 180 seconds." : "."), { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Open the .pptx by hand to see whether it opens; run `deck-tool.mjs check` on it.", retries_safe: 1 });
       renameSync(join(tmp, produced), pdf);
@@ -489,9 +536,13 @@ async function runRender([file, outDir, ...rest], flags) {
     });
     if (flags.force) {
       for (const existing of readdirSync(dest)) {
-        const pageNum = isCanonicalSlideFile(dest, existing);
+        const pageNum = canonicalSlideNumber(existing);
         if (pageNum !== null && pageNum > pages.length) {
-          unlinkSync(join(dest, existing));
+          const p = join(dest, existing);
+          try {
+            const st = lstatSync(p);
+            if (st.isFile() || st.isSymbolicLink()) unlinkSync(p);
+          } catch {}
         }
       }
     }

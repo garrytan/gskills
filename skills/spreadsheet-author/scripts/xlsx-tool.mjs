@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { prepareLibreOfficeSandbox } from "../../../lib/libreoffice-safe.mjs";
 import {
   OoxmlZipError,
   assertSafeXml,
@@ -33,6 +34,7 @@ const MAX_COL = 16384;
 const MAX_ROW = 1048576;
 const MAX_RANGE_CELLS = 100_000;
 const MAX_EVAL_STEPS = 100_000;
+const MAX_RANGE_CELL_VISITS = 500_000;
 const DEFAULT_TOLERANCE = 1e-6;
 const DEFAULT_RECALC_TIMEOUT_MS = 30_000;
 
@@ -428,6 +430,11 @@ function formatExcelNumber(v) {
   if (!Number.isFinite(v)) return String(v);
   if (Object.is(v, -0) || v === 0) return "0";
   const norm = Number(v.toPrecision(15));
+  if (Math.abs(norm) >= 1e15) {
+    const [m, e] = norm.toExponential(14).split("e");
+    const mant = m.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+    return mant + "E" + e;
+  }
   const s = String(norm);
   return s.includes("e") ? s.replace("e", "E") : s;
 }
@@ -567,9 +574,16 @@ function collectAstDeps(ast, defaultSheet, outDeps, outIssues) {
       return;
     }
     case "range": {
-      const exp = expandRange(ast, defaultSheet);
-      if (exp.error) { outIssues.push(exp.error); return; }
-      for (const c of exp.cells) outDeps.push({ sheet: c.sheet, ref: c.ref });
+      const sheet = ast.sheet || defaultSheet;
+      const c1 = Math.min(ast.start.col, ast.end.col);
+      const c2 = Math.max(ast.start.col, ast.end.col);
+      const r1 = Math.min(ast.start.row, ast.end.row);
+      const r2 = Math.max(ast.start.row, ast.end.row);
+      if ((c2 - c1 + 1) * (r2 - r1 + 1) > MAX_RANGE_CELLS) {
+        outIssues.push("range_too_large");
+        return;
+      }
+      outDeps.push({ sheet, ref: ast.start.ref + ":" + ast.end.ref });
       return;
     }
     case "unary":
@@ -644,6 +658,7 @@ export function evaluateWorkbook(workbook) {
   const visiting = new Set();
   const cycles = new Set();
   let steps = 0;
+  let rangeCellVisits = 0;
 
   function evalCell(sheet, ref) {
     const s = sheetMap.get(sheetKey(sheet));
@@ -704,9 +719,26 @@ export function evaluateWorkbook(workbook) {
     return { __unverified: true, reason };
   }
 
+  function asRangeNode(node) {
+    if (!node) return null;
+    if (node.type === "range") return node;
+    if (node.type === "cell") {
+      const p = parseA1(node.ref);
+      if (!p) return null;
+      return { type: "range", sheet: node.sheet, start: p, end: p };
+    }
+    return null;
+  }
+
   function evalRangeValues(node, currentSheet) {
-    const exp = expandRange(node, currentSheet);
+    const rngNode = asRangeNode(node);
+    if (!rngNode) return errVal("#VALUE!");
+    const exp = expandRange(rngNode, currentSheet);
     if (exp.error) return unverified(exp.error);
+    rangeCellVisits += exp.cells.length;
+    if (rangeCellVisits > MAX_RANGE_CELL_VISITS) {
+      return unverified("eval_range_budget_exceeded");
+    }
     const targetSheet = sheetMap.get(sheetKey(exp.sheet));
     if (!targetSheet) return errVal("#REF!");
     const flat = [];
@@ -920,8 +952,9 @@ export function evaluateWorkbook(workbook) {
 
     if (fn === "SUMIF" || fn === "COUNTIF") {
       if (args.length < 2 || args.length > 3) return errVal("#VALUE!");
-      const critRange = args[0].type === "range" ? evalRangeValues(args[0], currentSheet) : null;
-      if (!critRange) return errVal("#VALUE!");
+      const critNode = asRangeNode(args[0]);
+      if (!critNode) return errVal("#VALUE!");
+      const critRange = evalRangeValues(critNode, currentSheet);
       if (critRange.__unverified) return critRange;
       if (isErrVal(critRange)) return critRange;
       const crit = evalNode(args[1], currentSheet);
@@ -932,12 +965,25 @@ export function evaluateWorkbook(workbook) {
         for (const v of critRange.flat) if (matchCriteria(v, crit)) count++;
         return count;
       }
-      const sumRange = args[2]
-        ? (args[2].type === "range" ? evalRangeValues(args[2], currentSheet) : null)
-        : critRange;
-      if (!sumRange) return errVal("#VALUE!");
-      if (sumRange.__unverified) return sumRange;
-      if (isErrVal(sumRange)) return sumRange;
+      let sumRange = critRange;
+      if (args[2]) {
+        const sumBase = asRangeNode(args[2]);
+        if (!sumBase) return errVal("#VALUE!");
+        const cStart = Math.min(sumBase.start.col, sumBase.end.col);
+        const rStart = Math.min(sumBase.start.row, sumBase.end.row);
+        const cEnd = cStart + critRange.width - 1;
+        const rEnd = rStart + critRange.height - 1;
+        if (cEnd > MAX_COL || rEnd > MAX_ROW) return errVal("#REF!");
+        const effSumNode = {
+          type: "range",
+          sheet: sumBase.sheet,
+          start: { col: cStart, row: rStart, ref: indexToCol(cStart) + rStart },
+          end: { col: cEnd, row: rEnd, ref: indexToCol(cEnd) + rEnd },
+        };
+        sumRange = evalRangeValues(effSumNode, currentSheet);
+        if (sumRange.__unverified) return sumRange;
+        if (isErrVal(sumRange)) return sumRange;
+      }
       let total = 0;
       for (let i = 0; i < critRange.flat.length; i++) {
         if (matchCriteria(critRange.flat[i], crit)) {
@@ -954,8 +1000,9 @@ export function evaluateWorkbook(workbook) {
       const needle = evalNode(args[0], currentSheet);
       if (needle && needle.__unverified) return needle;
       if (isErrVal(needle)) return needle;
-      if (args[1].type !== "range") return errVal("#VALUE!");
-      const table = evalRangeValues(args[1], currentSheet);
+      const tblNode = asRangeNode(args[1]);
+      if (!tblNode) return errVal("#VALUE!");
+      const table = evalRangeValues(tblNode, currentSheet);
       if (table.__unverified) return table;
       if (isErrVal(table)) return table;
       const rawColIdx = evalNode(args[2], currentSheet);
@@ -970,8 +1017,12 @@ export function evaluateWorkbook(workbook) {
       const approx = toBool(rawApprox);
       if (isErrVal(approx)) return approx;
       if (!approx) {
+        const useWildcard = typeof needle === "string" && hasWildcardSyntax(needle);
         for (const row of table.matrix) {
-          if (compareExcel(row[0], needle) === 0) return row[ci - 1] ?? null;
+          const hit = useWildcard
+            ? (typeof row[0] === "string" && matchWildcard(row[0], needle))
+            : (compareExcel(row[0], needle) === 0);
+          if (hit) return row[ci - 1] ?? null;
         }
         return errVal("#N/A");
       }
@@ -984,30 +1035,41 @@ export function evaluateWorkbook(workbook) {
     }
 
     if (fn === "INDEX") {
-      if (args.length < 2 || args.length > 3 || args[0].type !== "range") return errVal("#VALUE!");
-      const tbl = evalRangeValues(args[0], currentSheet);
+      if (args.length < 2 || args.length > 3) return errVal("#VALUE!");
+      const idxNode = asRangeNode(args[0]);
+      if (!idxNode) return errVal("#VALUE!");
+      const tbl = evalRangeValues(idxNode, currentSheet);
       if (tbl.__unverified) return tbl;
       if (isErrVal(tbl)) return tbl;
       const rawR = evalNode(args[1], currentSheet);
       if (rawR && rawR.__unverified) return rawR;
       const r = toNum(rawR);
       if (isErrVal(r)) return r;
-      const rawC = args[2] ? evalNode(args[2], currentSheet) : 1;
-      if (rawC && rawC.__unverified) return rawC;
-      const c = toNum(rawC);
-      if (isErrVal(c)) return c;
-      const ri = Math.trunc(r);
-      const ci = Math.trunc(c);
+      let ri;
+      let ci;
+      if (args.length === 2 && tbl.height === 1) {
+        ri = 1;
+        ci = Math.trunc(r);
+      } else {
+        const rawC = args[2] ? evalNode(args[2], currentSheet) : 1;
+        if (rawC && rawC.__unverified) return rawC;
+        const c = toNum(rawC);
+        if (isErrVal(c)) return c;
+        ri = Math.trunc(r);
+        ci = Math.trunc(c);
+      }
       if (ri < 1 || ri > tbl.height || ci < 1 || ci > tbl.width) return errVal("#REF!");
       return tbl.matrix[ri - 1][ci - 1] ?? null;
     }
 
     if (fn === "MATCH") {
-      if (args.length < 2 || args.length > 3 || args[1].type !== "range") return errVal("#VALUE!");
+      if (args.length < 2 || args.length > 3) return errVal("#VALUE!");
+      const mNode = asRangeNode(args[1]);
+      if (!mNode) return errVal("#VALUE!");
       const needle = evalNode(args[0], currentSheet);
       if (needle && needle.__unverified) return needle;
       if (isErrVal(needle)) return needle;
-      const rng = evalRangeValues(args[1], currentSheet);
+      const rng = evalRangeValues(mNode, currentSheet);
       if (rng.__unverified) return rng;
       if (isErrVal(rng)) return rng;
       const rawMode = args[2] ? evalNode(args[2], currentSheet) : 1;
@@ -1015,8 +1077,12 @@ export function evaluateWorkbook(workbook) {
       const mode = toNum(rawMode);
       if (isErrVal(mode)) return mode;
       if (mode === 0) {
+        const useWildcard = typeof needle === "string" && hasWildcardSyntax(needle);
         for (let i = 0; i < rng.flat.length; i++) {
-          if (compareExcel(rng.flat[i], needle) === 0) return i + 1;
+          const hit = useWildcard
+            ? (typeof rng.flat[i] === "string" && matchWildcard(rng.flat[i], needle))
+            : (compareExcel(rng.flat[i], needle) === 0);
+          if (hit) return i + 1;
         }
         return errVal("#N/A");
       }
@@ -1751,8 +1817,12 @@ function parseWorksheetXml(xml, sharedStrings) {
       if (curCell && tag === curField) {
         if (tag === "f") {
           curCell.formula = buf;
-          if (!curCell.formula && curCell.formulaAttrs?.t === "shared") {
-            curCell.sharedSlave = true;
+          if (!curCell.formula) {
+            const ft = String(curCell.formulaAttrs?.t || "").toLowerCase();
+            if (ft === "shared") curCell.specialFormula = "__SHARED_SLAVE__";
+            else if (ft === "datatable") curCell.specialFormula = "__DATA_TABLE__";
+            else if (ft === "array") curCell.specialFormula = "__ARRAY_FORMULA__";
+            else curCell.specialFormula = "__EMPTY_FORMULA__";
           }
         } else if (tag === "v") {
           curCell.rawValue = buf;
@@ -1784,7 +1854,7 @@ function parseWorksheetXml(xml, sharedStrings) {
           ref: curCell.ref,
           type: t,
           value,
-          formula: curCell.formula !== null && curCell.formula !== "" ? curCell.formula : (curCell.sharedSlave ? "__SHARED_SLAVE__" : null),
+          formula: curCell.formula !== null && curCell.formula !== "" ? curCell.formula : (curCell.specialFormula || null),
           hasCachedValue: curCell.hasCachedValue,
         });
         curCell = null;
@@ -1874,13 +1944,23 @@ export function parseWorkbookBuffer(buf) {
     : [];
 
   const sheets = [];
+  const missingSheets = [];
   const forbiddenFormulas = [];
   for (const def of sheetDefs) {
     const rawTarget = relMap.get(def.rId);
-    if (!rawTarget) continue;
-    const partPath = rawTarget.startsWith("/") ? rawTarget.slice(1) : (rawTarget.startsWith("xl/") ? rawTarget : "xl/" + rawTarget);
+    if (!rawTarget) {
+      missingSheets.push({ name: def.name, rId: def.rId, reason: "missing_relationship" });
+      continue;
+    }
+    const cleaned = rawTarget.replace(/\\/g, "/").split("#")[0];
+    const partPath = cleaned.startsWith("/")
+      ? posix.normalize(cleaned).replace(/^\/+/, "")
+      : posix.normalize(posix.join("xl", cleaned)).replace(/^\/+/, "");
     const data = archive.entries.get(partPath);
-    if (!data) continue;
+    if (!data) {
+      missingSheets.push({ name: def.name, rId: def.rId, target: partPath, reason: "missing_part" });
+      continue;
+    }
     const cells = parseWorksheetXml(data.toString("utf8"), sharedStrings);
     for (const [ref, cell] of cells.entries()) {
       if (cell.formula && (EXTERNAL_WORKBOOK_REF_RE.test(cell.formula) || FORBIDDEN_FORMULA_RE.test("=" + cell.formula))) {
@@ -1892,6 +1972,7 @@ export function parseWorkbookBuffer(buf) {
 
   return {
     sheets,
+    missingSheets,
     fullCalcOnLoad,
     calcEngine,
     hasMacros,
@@ -1928,20 +2009,6 @@ function findOfficeBinary(pathEnv = process.env.PATH || "", binaryOverride = nul
   return null;
 }
 
-const LO_SAFE_REGISTRY_XCU = [
-  '<?xml version="1.0" encoding="UTF-8"?>',
-  '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema">',
-  '  <item oor:path="/org.openoffice.Office.Common/Security/Scripting">',
-  '    <prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>',
-  '    <prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>',
-  '    <prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop>',
-  '  </item>',
-  '  <item oor:path="/org.openoffice.Office.Calc/Content/Update">',
-  '    <prop oor:name="Link" oor:op="fuse"><value>2</value></prop>',
-  '  </item>',
-  '</oor:items>',
-].join("\n");
-
 export async function recalcWithHostConverter(xlsxBuffer, {
   timeoutMs = DEFAULT_RECALC_TIMEOUT_MS,
   pathEnv = process.env.PATH || "",
@@ -1953,14 +2020,9 @@ export async function recalcWithHostConverter(xlsxBuffer, {
   }
 
   return withTempDir(async (dir) => {
-    const profileDir = join(dir, "profile");
-    const userDir = join(profileDir, "user");
-    const homeDir = join(dir, "home");
     const outDir = join(dir, "out");
-    mkdirSync(userDir, { recursive: true });
-    mkdirSync(homeDir, { recursive: true });
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(userDir, "registrymodifications.xcu"), LO_SAFE_REGISTRY_XCU);
+    const sandbox = prepareLibreOfficeSandbox(dir, { pathEnv });
 
     const inputPath = join(dir, "input.xlsx");
     writeFileSync(inputPath, xlsxBuffer);
@@ -1972,7 +2034,7 @@ export async function recalcWithHostConverter(xlsxBuffer, {
       "--norestore",
       "--nolockcheck",
       "--nofirststartwizard",
-      "-env:UserInstallation=" + pathToFileURL(profileDir).href,
+      "-env:UserInstallation=" + sandbox.profileUrl,
       "--convert-to",
       "xlsx",
       "--outdir",
@@ -1980,23 +2042,9 @@ export async function recalcWithHostConverter(xlsxBuffer, {
       inputPath,
     ];
 
-    const env = {
-      PATH: pathEnv,
-      HOME: homeDir,
-      XDG_CONFIG_HOME: join(dir, "xdg-config"),
-      XDG_CACHE_HOME: join(dir, "xdg-cache"),
-      TMPDIR: dir,
-      http_proxy: "http://127.0.0.1:1",
-      https_proxy: "http://127.0.0.1:1",
-      HTTP_PROXY: "http://127.0.0.1:1",
-      HTTPS_PROXY: "http://127.0.0.1:1",
-      NO_PROXY: "",
-      no_proxy: "",
-    };
-
     const res = await runSubprocess(bin, args, {
       cwd: dir,
-      env,
+      env: sandbox.env,
       timeoutMs,
       maxOutputBytes: 2 * 1024 * 1024,
     });
@@ -2061,9 +2109,10 @@ function detectSeriesHardcodes(workbook) {
         if (seg.length < 3) continue;
 
         // Count formula shapes in segment
+        const specialMarkers = new Set(["__SHARED_SLAVE__", "__DATA_TABLE__", "__ARRAY_FORMULA__", "__EMPTY_FORMULA__"]);
         const shapes = new Map();
         for (const it of seg) {
-          if (it.cell.formula && it.cell.formula !== "__SHARED_SLAVE__") {
+          if (it.cell.formula && !specialMarkers.has(it.cell.formula)) {
             const shape = normalizeFormulaShape(it.cell.formula);
             shapes.set(shape, (shapes.get(shape) || 0) + 1);
           }
@@ -2207,7 +2256,7 @@ export async function auditWorkbookBuffer(buf, {
         fix: "Remove external links, connections, and WEBSERVICE/DDE formulas so the workbook is self-contained.",
         context: {
           external_parts: parsed.externalParts,
-          external_rels: parsed.externalRels.map((r) => r.target),
+          external_rels: parsed.externalRels.map((r) => ({ part: r.rels, id: r.id, type: r.type })),
           forbidden_formulas: parsed.forbiddenFormulas,
         },
       }
@@ -2250,6 +2299,17 @@ export async function auditWorkbookBuffer(buf, {
   }
 
   const findings = [];
+
+  // 0. Declared sheets missing relationships or worksheet parts
+  for (const ms of parsed.missingSheets || []) {
+    findings.push({
+      rule_id: "xlsx/missing-sheet",
+      severity: "high",
+      sheet: ms.name,
+      cell: "",
+      message: "Declared worksheet could not be resolved (" + ms.reason + ": " + ms.rId + ").",
+    });
+  }
 
   // 1. Broken references & circular references
   for (const [key, info] of evalOut.formulaInfo.entries()) {

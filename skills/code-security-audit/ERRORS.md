@@ -10,7 +10,7 @@
 | 1 | Runtime, I/O, or unexpected internal failure (writes a scrubbed trace under `~/.gskills/traces/`). |
 | 2 | Usage error, invalid flag value, missing/invalid target directory, or `--out` destination already exists without `--force`. |
 | 3 | Advisory findings only (strictly below `--fail-on`) with complete coverage. |
-| 4 | Incomplete scan coverage (`--max-files`, `--max-bytes`, `--max-line-chars` limit hit, or `git ls-files` fell back to directory walk). |
+| 4 | Incomplete scan coverage (`--max-files`, `--max-bytes`, `--max-line-chars` limit hit, unreadable source files encountered, or `git ls-files` fell back to directory walk). |
 | 5 | Static findings at or above `--fail-on`. |
 
 ## Error codes

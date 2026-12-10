@@ -403,6 +403,26 @@ describe("the command line", () => {
     }
   });
 
+  test("build refuses to overwrite an existing .pptx without --force and replaces it with --force", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slides-intake-clobber-"));
+    try {
+      const layout = skillPath(BUILD, "examples", "two-slides.json");
+      const target = path.join(dir, "existing.pptx");
+      fs.writeFileSync(target, "SENTINEL-DO-NOT-CLOBBER");
+      const refused = run(["build", layout, target]);
+      expect(refused.code).toBe(2);
+      expect(refused.err).toContain("--force");
+      expect(fs.readFileSync(target, "utf8")).toBe("SENTINEL-DO-NOT-CLOBBER");
+
+      const forced = run(["build", layout, target, "--force"]);
+      expect(forced.code).toBe(0);
+      expect(fs.readFileSync(target).equals(buildPptx(example()))).toBe(true);
+      expect(run(["check", layout, "--force"]).code).toBe(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("a finding exits 3 and writes nothing; bad usage and unreadable input exit 2", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slides-intake-"));
     try {
