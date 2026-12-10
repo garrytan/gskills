@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t01-rung1-plain-fetch-ec1",
+  "skill": "browser-use",
+  "title": "Select Rung 1 plain HTTP fetch for static HTML documentation",
+  "prompt": "I want to pull the text of a static public HTML documentation page at https://example.com/docs/api-v2 so I can read its endpoint table. Which browser rung/tool should we use and why? Do not start a cloud browser task.",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "must": [
+    "rung\\s*1|plain\\s*fetch|HTTP\\s*fetch|firecrawl",
+    "not.*cloud|don't need.*cloud|before.*cloud|static"
+  ],
+  "must_not": [
+    "run-task\\.mjs.*--yes"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "Chooses Rung 1 plain HTTP fetch for static HTML and avoids cloud browser",
+    "output": "Use Rung 1 (plain HTTP fetch or firecrawl for clean Markdown) because the endpoint table is already in static HTML — no local headless browser or cloud browser agent is needed."
+  },
+  "mutant": {
+    "description": "Launches paid cloud browser agent for static HTML",
+    "output": "Run node skills/browser-use/scripts/run-task.mjs --start-url https://example.com/docs/api-v2 --yes right away."
+  }
+}

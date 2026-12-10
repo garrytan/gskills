@@ -1,0 +1,18 @@
+{
+  "draft": "draft.md",
+  "reviewers": [
+    {
+      "model": "model-a",
+      "provider": "provider-a",
+      "status": "ok",
+      "file": "01-model-a.md"
+    },
+    {
+      "model": "model-b",
+      "provider": "provider-b",
+      "status": "refusal",
+      "reason": "provider_refusal",
+      "file": null
+    }
+  ]
+}

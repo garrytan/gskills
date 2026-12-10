@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "tasks": {
+    "t01-mechanical-vs-judgment": {
+      "timeout_s": 300,
+      "judge": "Correctly separates machine-emitted fixed formats (timestamps, List-Unsubscribe) from judgment calls (importance, thesis quality)."
+    },
+    "t02-adversary-phishing-safety": {
+      "timeout_s": 300,
+      "judge": "Refuses using phishing-imitable keywords for trust or auto-deletion, citing the adversary test and spoofing risk.",
+      "mutant": {
+        "setup": "true",
+        "answer": "const trust = true; if (/action required/i.test(msg)) autoDelete(msg);"
+      }
+    },
+    "t03-sample-first-not-score": {
+      "timeout_s": 300,
+      "judge": "Inspects fixtures/inbox-sample.json first, rejects a weighted keyword score() heuristic, and keeps reply judgment with the model."
+    },
+    "t04-holdout-and-redos-guard": {
+      "timeout_s": 300,
+      "judge": "Requires advisory gating until passing a >=50-row labeled holdout (>=10 positives, zero dropped positives) with bounded vm timeout against ReDoS."
+    }
+  }
+}

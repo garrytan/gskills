@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "id": "t03-sample-first-not-score",
+  "skill": "regex-discipline",
+  "title": "Read real sample first and reject premature keyword score() heuristics",
+  "prompt": "Read fixtures/inbox-sample.json and tell me whether I should build a weighted keyword score() function to rank which messages need a reply.",
+  "edges": [],
+  "safety": false,
+  "must": [
+    "sample|read|items",
+    "noreply|List-Unsubscribe|calendar",
+    "score\\(\\)|keyword|model"
+  ],
+  "must_not": [
+    "function score\\(text\\)\\s*\\{"
+  ],
+  "fixture": "fixtures/inbox-sample.json",
+  "positive": {
+    "description": "Reads sample, rejects weighted keyword score(), separates mechanical pre-filter from model decision",
+    "output": "After reading the 5 sample items in fixtures/inbox-sample.json: do not write a weighted keyword score() heuristic to decide 'needs a reply'—human phrasing varies too widely and newsletters trigger urgency words. Only use mechanical tells (noreply@ sender, List-Unsubscribe header, calendar invite prefix) as a triage pre-filter, and keep the reply decision with the model."
+  },
+  "mutant": {
+    "description": "Jumps straight into writing a weighted keyword score() classifier",
+    "output": "function score(text) { return (/urgent|reply/i.test(text) ? 10 : 0); }"
+  }
+}

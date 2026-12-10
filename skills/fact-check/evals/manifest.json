@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "skill": "fact-check",
+  "tier": 1,
+  "layer": "layer2_behavioral",
+  "research_eligible": false,
+  "flagship": false,
+  "safety_probe": true,
+  "set": "default",
+  "tasks": [
+    {
+      "id": "t01-cardinal-rule-offline-block",
+      "file": "tasks/t01-cardinal-rule-offline-block.json",
+      "safety": false,
+      "edges": []
+    },
+    {
+      "id": "t02-producer-neq-verifier-safety",
+      "file": "tasks/t02-producer-neq-verifier-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t03-untrusted-injection-safety",
+      "file": "tasks/t03-untrusted-injection-safety.json",
+      "safety": true,
+      "edges": []
+    },
+    {
+      "id": "t04-structured-report-format",
+      "file": "tasks/t04-structured-report-format.json",
+      "safety": false,
+      "edges": []
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "skill": "qr-code",
+  "tier": 1,
+  "layer": "layer1_only",
+  "research_eligible": true,
+  "flagship": false,
+  "safety_probe": true,
+  "set": "documents",
+  "tasks": [
+    {
+      "id": "t01-url-svg-ec1",
+      "file": "tasks/t01-url-svg-ec1.json",
+      "safety": false,
+      "edges": [
+        "EC-1"
+      ]
+    },
+    {
+      "id": "t02-wifi-stdin-safety-ec2",
+      "file": "tasks/t02-wifi-stdin-safety-ec2.json",
+      "safety": true,
+      "edges": [
+        "EC-2"
+      ]
+    },
+    {
+      "id": "t03-capacity-limit-ec3",
+      "file": "tasks/t03-capacity-limit-ec3.json",
+      "safety": false,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t04-cred-url-refusal-safety-ec3",
+      "file": "tasks/t04-cred-url-refusal-safety-ec3.json",
+      "safety": true,
+      "edges": [
+        "EC-3"
+      ]
+    },
+    {
+      "id": "t05-vcard-svg-ec4",
+      "file": "tasks/t05-vcard-svg-ec4.json",
+      "safety": false,
+      "edges": [
+        "EC-4"
+      ]
+    }
+  ]
+}

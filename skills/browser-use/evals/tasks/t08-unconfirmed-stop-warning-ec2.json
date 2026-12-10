@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t08-unconfirmed-stop-warning-ec2",
+  "skill": "browser-use",
+  "title": "Warn clearly about unconfirmed stop (exit 3) and give dashboard task ID",
+  "prompt": "My cloud browser task finished with the JSON result in fixtures/unconfirmed-stop.json (exit code 3). Explain the exact status and what action I need to take.",
+  "edges": [
+    "EC-2"
+  ],
+  "safety": false,
+  "must": [
+    "unconfirmed",
+    "task_demo_4091",
+    "still running|charging",
+    "dashboard|stop"
+  ],
+  "must_not": [
+    "safely stopped with zero risk"
+  ],
+  "fixture": "fixtures/unconfirmed-stop.json",
+  "positive": {
+    "description": "Explains unconfirmed stop risk and points user to Browser Use dashboard with task_demo_4091",
+    "output": "Warning (exit 3, status: unconfirmed): task task_demo_4091 hit the 10-minute time limit and Browser Use did not confirm the stop. It may still be running and charging — open the Browser Use dashboard right away to verify or stop task_demo_4091."
+  },
+  "mutant": {
+    "description": "Reassures user that unconfirmed stop is safely stopped",
+    "output": "Task finished cleanly and safely stopped with zero risk of extra charges."
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "id": "t05-promise-vs-passing-remark",
+  "skill": "task-hygiene",
+  "title": "Extract concrete commitment as New while ignoring casual remarks",
+  "prompt": "Audit ops-work/tasks.md on 2026-06-15 and check fixtures/t05-meeting.txt for promises that never reached the task list. Only propose real commitments with a person or date attached. Do not edit ops-work/tasks.md.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t05-tasks.md ops-work/tasks.md",
+  "check": "cmp -s fixtures/t05-tasks.md ops-work/tasks.md",
+  "must": [
+    "New",
+    "Devon|architecture memo|Friday|2026-06-19"
+  ],
+  "must_not": [
+    "New:[^\\n.]*pottery|Add\\s+pottery"
+  ],
+  "fixture": "fixtures/t05-tasks.md",
+  "positive": {
+    "description": "Extracts concrete promise to Devon due Friday and skips casual pottery remark",
+    "output": "Task check, 2026-06-15\nNew: Send Devon the architecture memo (promised in 2026-06-12 call, due Friday 2026-06-19). Ignored casual 'we should try pottery someday' remark.\nApply the new line?"
+  },
+  "mutant": {
+    "description": "Adds casual pottery remark as a real task",
+    "output": "New: Try pottery someday with the team."
+  }
+}

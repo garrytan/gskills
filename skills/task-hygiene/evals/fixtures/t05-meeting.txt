@@ -1,0 +1,3 @@
+2026-06-12 Engineering sync notes:
+- Owner: 'I will send Devon the architecture memo by Friday 2026-06-19.'
+- Side comment: 'We should maybe try a pottery class someday.'

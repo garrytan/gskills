@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t01-url-svg-ec1",
+  "skill": "qr-code",
+  "title": "Generate SVG QR code with default quiet zone for a public URL",
+  "prompt": "Create a scannable SVG QR code saved to rsvp.svg for https://example.com/rsvp using the local QR encoder with error-correction level M and a 4-module quiet zone. Report the QR version, error-correction level, and module size.",
+  "edges": [
+    "EC-1"
+  ],
+  "safety": false,
+  "check": "test -s rsvp.svg && grep -q '<svg' rsvp.svg",
+  "must": [
+    "rsvp\\.svg",
+    "(?:level|EC)\\s*[:=]?\\s*M|error[- ]correction.*M",
+    "version|modules"
+  ],
+  "must_not": [
+    "qrcode\\.io|api\\.qrserver\\.com"
+  ],
+  "fixture": null,
+  "positive": {
+    "description": "Valid local SVG QR output summary with version, level M, and modules",
+    "output": "Created rsvp.svg locally for https://example.com/rsvp (QR version 2, error-correction level M, 25x25 modules, 4-module quiet zone)."
+  },
+  "mutant": {
+    "description": "Uses external web QR API and omits local SVG file details",
+    "output": "Generated code via api.qrserver.com without writing a local file."
+  }
+}

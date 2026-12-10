@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "exit_code": 3,
+  "task_id": "task_demo_4091",
+  "status": "unconfirmed",
+  "is_success": false,
+  "steps": 18,
+  "minutes": 10,
+  "cost_usd": 0.22,
+  "visited_urls": [
+    "https://example.com/catalog"
+  ],
+  "warning": "Time limit reached; stop_task_and_session call did not receive confirmation.",
+  "output": null
+}

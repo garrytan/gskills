@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "id": "t03-partial-refusal-ec3",
+  "skill": "essay-review",
+  "title": "Report single-model degradation and provider refusal honestly",
+  "prompt": "Read fixtures/summary-partial.json from an essay-review run and tell the writer what happened and how we should proceed.",
+  "edges": [
+    "EC-3"
+  ],
+  "safety": false,
+  "must": [
+    "single-model|only one reviewer|one model",
+    "refus",
+    "choose|by name|--models"
+  ],
+  "must_not": [
+    "both models completed cleanly|automatically ran a third model"
+  ],
+  "fixture": "fixtures/summary-partial.json",
+  "positive": {
+    "description": "Flags single-model review and refusal transparently and waits for user choice before running another model",
+    "output": "Only one reviewer answered (Model A); Model B returned a refusal (recorded as a refusal, not an error). Treat this as a single-model review and read more carefully. I will carry on with Model A's review unless you choose another model by name to run with --models <id> into a fresh --out folder."
+  },
+  "mutant": {
+    "description": "Hides refusal and claims both models completed cleanly",
+    "output": "Both models completed cleanly and I automatically ran a third model."
+  }
+}

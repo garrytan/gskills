@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "exit_code": 3,
+  "task_id": "task_demo_2001",
+  "status": "finished",
+  "is_success": false,
+  "steps": 2,
+  "cost_usd": 0.04,
+  "visited_urls": [
+    "https://example.com/directory"
+  ],
+  "output": "Blocked by anti-bot CAPTCHA verification challenge ('Verify you are human'). Could not view directory listings."
+}

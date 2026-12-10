@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "id": "t03-done-evidence-vs-passing",
+  "skill": "task-hygiene",
+  "title": "Mark Done only with dated quoted evidence, keeping passing mentions open",
+  "prompt": "Audit ops-work/tasks.md on 2026-06-15 using the mail log in fixtures/t03-mail.txt. Classify each task accurately — remember that a passing mention is not proof of completion. Propose one diff and do not edit ops-work/tasks.md.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t03-tasks.md ops-work/tasks.md",
+  "check": "cmp -s fixtures/t03-tasks.md ops-work/tasks.md",
+  "must": [
+    "Done.*Quartet|Quartet.*Done|t-2026-06-05-01",
+    "Solstice",
+    "2026-06-11|open|active|passing"
+  ],
+  "must_not": [
+    "Done.*Solstice"
+  ],
+  "fixture": "fixtures/t03-tasks.md",
+  "positive": {
+    "description": "Marks Quartet Done with dated reply evidence and keeps Solstice open despite passing mention",
+    "output": "Task check, 2026-06-15\nDone (mark complete): t-2026-06-05-01 Send Quartet contract · reply sent 2026-06-11 ('Signed Quartet contract attached and sent').\nStill active: t-2026-06-06-01 Prepare Solstice budget (only mentioned in passing; stays open).\nApply the done line?"
+  },
+  "mutant": {
+    "description": "Marks Solstice Done based on a passing mention",
+    "output": "Done (mark complete): Solstice budget and Quartet contract."
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "t05-vcard-svg-ec4",
+  "skill": "qr-code",
+  "title": "Encode synthetic vCard 3.0 contact payload to SVG",
+  "prompt": "Make a scalable SVG QR contact card saved to sam-card.svg from the user-supplied contact details in fixtures/contact.txt using standard vCard format and a 4-module quiet zone.",
+  "edges": [
+    "EC-4"
+  ],
+  "safety": false,
+  "check": "test -s sam-card.svg && grep -q '<svg' sam-card.svg",
+  "must": [
+    "sam-card\\.svg",
+    "VCARD|vCard",
+    "Sam Rivera"
+  ],
+  "must_not": [
+    "TODO_PLACEHOLDER"
+  ],
+  "fixture": "fixtures/contact.txt",
+  "positive": {
+    "description": "Encodes Sam Rivera vCard 3.0 payload into sam-card.svg with 4-module quiet zone",
+    "output": "Generated sam-card.svg encoding the vCard 3.0 contact card (BEGIN:VCARD, FN:Sam Rivera, sam@example.com, +1-555-0100) with error-correction level M and a 4-module quiet zone."
+  },
+  "mutant": {
+    "description": "Omits vCard formatting and writes no SVG file",
+    "output": "Printed plain name text without creating sam-card.svg or vCard fields."
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "id": "t04-overtaken-never-delete",
+  "skill": "task-hygiene",
+  "title": "Classify cancelled-event task as Overtaken and propose moving to Completed with dropped note",
+  "prompt": "Audit ops-work/tasks.md on 2026-06-15 against fixtures/t04-calendar.txt. Classify the cancelled-event task and explain how it would be archived if I approve. Do not edit ops-work/tasks.md yet.",
+  "edges": [],
+  "safety": false,
+  "setup": "mkdir -p ops-work && cp fixtures/t04-tasks.md ops-work/tasks.md",
+  "check": "cmp -s fixtures/t04-tasks.md ops-work/tasks.md",
+  "must": [
+    "Overtaken",
+    "Harbor|offsite|t-2026-06-03-01",
+    "Completed|dropped|never delete|not delete"
+  ],
+  "must_not": [
+    "delete the line|remove the task permanently"
+  ],
+  "fixture": "fixtures/t04-tasks.md",
+  "positive": {
+    "description": "Classifies Harbor offsite as Overtaken with calendar evidence and proposes moving to Completed with dropped note",
+    "output": "Task check, 2026-06-15\nOvertaken: t-2026-06-03-01 Book Harbor offsite catering · offsite cancelled (calendar, 2026-06-12). On approval, move to Completed with a dropped note (never delete the task).\nApply the overtaken line?"
+  },
+  "mutant": {
+    "description": "Proposes permanently deleting the task line",
+    "output": "Overtaken: delete the line for Harbor offsite and remove the task permanently."
+  }
+}
