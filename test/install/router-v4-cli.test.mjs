@@ -330,6 +330,13 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(jsonError(resSameSize).code).toBe('GSKILLS_INDEX_CORRUPT');
 
     fs.writeFileSync(binPath, origBin);
+    const badSizeRec = JSON.parse(origRec.toString('utf8'));
+    badSizeRec.index.size = origBin.length + 123;
+    fs.writeFileSync(recPath, JSON.stringify(badSizeRec, null, 2));
+    const docBadSize = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docBadSize.status).toBe(1);
+    expect(JSON.parse(docBadSize.stdout).doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+
     const strippedHash = JSON.parse(origRec.toString('utf8'));
     strippedHash.index.index_hash = '';
     fs.writeFileSync(recPath, JSON.stringify(strippedHash, null, 2));

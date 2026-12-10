@@ -13,6 +13,10 @@ on:
         description: "Advance refs/tags/stable to the newly cut verified tag"
         type: boolean
         default: true
+      repair_tag:
+        description: "Existing vX.Y.Z tag to verify and repair missing release assets on (empty uses main)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -63,26 +67,36 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          REPAIR_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_tag || '' }}
         run: |
+          if [ -n "$REPAIR_TAG" ]; then
+            printf '%s' "$REPAIR_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid repair_tag '$REPAIR_TAG' (expected vX.Y.Z)"; exit 1; }
+            git rev-parse --verify --quiet "refs/tags/$REPAIR_TAG^{commit}" >/dev/null || { echo "::error::repair_tag $REPAIR_TAG does not exist"; exit 1; }
+            git rev-parse --verify --quiet "refs/tags/manifest/$REPAIR_TAG^{blob}" >/dev/null || { echo "::error::manifest/$REPAIR_TAG blob tag does not exist"; exit 1; }
+            git checkout --detach "refs/tags/$REPAIR_TAG^{commit}"
+          fi
           HEAD_SHA="$(git rev-parse HEAD)"
           STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          if [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
+          if [ -z "$REPAIR_TAG" ] && [ -n "$STABLE_SHA" ] && [ "$HEAD_SHA" = "$STABLE_SHA" ]; then
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
             echo "runtime_changed=false" >> "$GITHUB_OUTPUT"
             echo "stable already points to main ($HEAD_SHA); nothing to cut."
             exit 0
           fi
 
-          EXISTING_TAG="$(node --input-type=module -e '
-            import { execFileSync } from "node:child_process";
-            const raw = execFileSync("git", ["tag", "--points-at", process.argv[1], "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
-            const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
-              .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? { t, v: [Number(m[1]), Number(m[2]), Number(m[3])] } : null; })
-              .filter(Boolean)
-              .sort((a, b) => (a.v[0] - b.v[0]) || (a.v[1] - b.v[1]) || (a.v[2] - b.v[2]));
-            if (parsed.length) process.stdout.write(parsed[parsed.length - 1].t);
-          ' "$HEAD_SHA")"
+          EXISTING_TAG="$REPAIR_TAG"
+          if [ -z "$EXISTING_TAG" ]; then
+            EXISTING_TAG="$(node --input-type=module -e '
+              import { execFileSync } from "node:child_process";
+              const raw = execFileSync("git", ["tag", "--points-at", process.argv[1], "--list", "v[0-9]*.[0-9]*.[0-9]*"], { encoding: "utf8" });
+              const parsed = raw.split("\n").map((s) => s.trim()).filter(Boolean)
+                .map((t) => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(t); return m ? { t, v: [Number(m[1]), Number(m[2]), Number(m[3])] } : null; })
+                .filter(Boolean)
+                .sort((a, b) => (a.v[0] - b.v[0]) || (a.v[1] - b.v[1]) || (a.v[2] - b.v[2]));
+              if (parsed.length) process.stdout.write(parsed[parsed.length - 1].t);
+            ' "$HEAD_SHA")"
+          fi
           TAG_EXISTS="false"
           if [ -n "$EXISTING_TAG" ] && git rev-parse --verify --quiet "refs/tags/manifest/$EXISTING_TAG^{blob}" >/dev/null 2>&1; then
             TAG_EXISTS="true"
@@ -141,18 +155,28 @@ jobs:
             WANT_PROMOTE="${{ inputs.promote_stable }}"
           fi
           RELEASE_ASSETS_MISSING="false"
-          if [ "$TAG_EXISTS" = "true" ] && [ "$RUNTIME_CHANGED" = "true" ]; then
+          if [ "$TAG_EXISTS" = "true" ] && { [ "$RUNTIME_CHANGED" = "true" ] || [ -n "$REPAIR_TAG" ]; }; then
             CORE_VER="$(node -p "require('./packages/core/package.json').version")"
             EXPECTED_TGZ="gskills-core-${CORE_VER}.tgz"
             EXPECTED_SUM="${EXPECTED_TGZ}.sha256"
-            if RELEASE_ASSETS="$(gh release view "$NEXT_TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+            GH_ERR_FILE="$RUNNER_TEMP/gh-release-view.err"
+            if RELEASE_ASSETS="$(gh release view "$NEXT_TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>"$GH_ERR_FILE")"; then
               if ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_TGZ" || ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_SUM"; then
                 RELEASE_ASSETS_MISSING="true"
                 echo "GitHub Release $NEXT_TAG is missing required @gskills/core assets ($EXPECTED_TGZ / $EXPECTED_SUM); resuming release."
               fi
             else
-              RELEASE_ASSETS_MISSING="true"
-              echo "GitHub Release $NEXT_TAG does not exist yet for runtime-changing tag; resuming release."
+              GH_ERR="$(cat "$GH_ERR_FILE" 2>/dev/null || true)"
+              if printf '%s' "$GH_ERR" | grep -Eqi 'release not found|HTTP 404'; then
+                RELEASE_ASSETS_MISSING="true"
+                echo "GitHub Release $NEXT_TAG does not exist yet for runtime-changing tag; resuming release."
+              else
+                echo "::error::Failed to inspect GitHub Release $NEXT_TAG: $GH_ERR"
+                exit 1
+              fi
+            fi
+            if [ -n "$REPAIR_TAG" ] && [ "$RELEASE_ASSETS_MISSING" = "true" ]; then
+              RUNTIME_CHANGED="true"
             fi
           fi
           if [ "$TAG_EXISTS" = "true" ] && [ "$WANT_PROMOTE" != "true" ] && [ "$RELEASE_ASSETS_MISSING" != "true" ]; then

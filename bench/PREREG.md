@@ -2078,3 +2078,146 @@ Evaluated on `--half dev` against Amendment 95 (`readme-craft-v4-2` / `readme-cr
 On the clean commit containing this amendment, Amendment 96's and Amendment 97's archived runs (`v4-gate-bridge*` and `v4-gate-bridge-2*`), and rebuilt `lib/core/` (`engine_sha256` `391a5fde0329`), run both `--counted --engine core` installations paired against Amendment 95 (`--previous bench/results/readme-craft-v4-2` and `--previous bench/results/readme-craft-v4-2-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-3` (`--label v4-gate-bridge-3`) and all-sets to `bench/results/v4-gate-bridge-3-all-sets` (`--label v4-gate-bridge-3-all-sets --sets all`).
 
 Require both prior-run comparisons to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-3 --sets-dir bench/results/v4-gate-bridge-3-all-sets --bridge-base bench/results/readme-craft-v4-2 --bridge-all-sets bench/results/readme-craft-v4-2-all-sets` (16/16 cells pass with the retired `e6006dd9e42c` epoch's closing carry from `router-v4-bridge-2 -> readme-craft-v4-2`), and exit `0` from `bun bench/recount.ts`. Advance `bench/gate.json` `baseline` to `bench/results/v4-gate-bridge-3` and `bench/results/v4-gate-bridge-3-all-sets` (archiving the `e6006dd9e42c` epoch at `readme-craft-v4-2` / `readme-craft-v4-2-all-sets` with its closing carry segment from `router-v4-bridge-2`, keeping `archived_epochs[0]` verbatim, active `segments: []`, `limit_points: 1`), update `bench/recount.ts` to pair `readme-craft-v4-2 -> v4-gate-bridge-3` while checking every committed run including `v4-gate-bridge` and `v4-gate-bridge-2`, and update `test/bench/recount.test.ts` (1,070 to 1,106 per-row files across all preserved bridge runs) plus `test/bench/{gate,prereg}.test.ts`. `skills/`, `sets.json`, `brain-modes.json`, `coverage/gbrain-skills.json`, all 3,008 row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged. This PR merges via a merge commit (`--merge`) so the counted commit stays in `main`'s history.
+\n## Amendment 99 (2026-12-09) — Score-invariant review hardening on  resolver and hook lane\n\nEverything above this heading is unchanged. This amendment was written before the Amendment 99 counted runs it describes and applies to runs after it.\n\n### Scope of score-invariant changes\n\nAddress Pass 1 review findings in  (rebuilt into , advancing  from  to ), , , and regression tests:\n\n- ****: cache the immutable snapshot digest on  and honor the turn deadline callback  inside the file-descriptor streaming loop.\n- ****: propagate the failing catalog name from  in  error output, pass  into , and retry opening a catalog once cleanly when  catches a concurrent mid-publish  state before throwing .\n- ****: enforce  unconditionally in  even when  /  advances, target the specific failing  on  instead of rebuilding healthy sibling catalogs, and keep  generations independent of  / .\n- **Installer and release workflow**: retry the  scratch mirror copy when live  changes mid-copy, verify  alongside  in  doctor, and add a  input plus strict HTTP 404 / release-not-found checking to .\n\nNone of these changes touch lexical scoring, token weighting, n-gram similarity, or the Amendment 98 strict monotonic  gate ( AND ), so every held-out and dev-half routing count is expected to match Amendment 98 ( / ) identically.\n\n### Counted bridge runs and active baseline\n\nOn the clean commit containing this amendment, archived runs , , and , and rebuilt  ( ), run both  installations paired against Amendment 95 ( and ) pinned to  (subtree ),  , , unchanged , all 3,008 rows, all four setups, , , and no model router ( external API spend). Write default to  () and all-sets to  ().\n\nRequire both prior-run comparisons to pass the 3-point wave gate (exit code ),  canonical  parity ( mismatches,  errors) across all 8 setups, qualification of both runs (), exit  from  (16/16 cells pass with the retired  epoch's closing carry from ), and exit  from Every committed run's per-row results add up to its results.json (asi-open-source, asi-open-source-2, asi-open-source-2-all-sets, asi-open-source-3, asi-open-source-3-all-sets, asi-open-source-all-sets, automate-workflow, automate-workflow-2, automate-workflow-2-all-sets, automate-workflow-3, automate-workflow-3-all-sets, automate-workflow-all-sets, before-checkpoint-794, before-checkpoint-794-all-sets, before-recopy, before-recopy-all-sets, books-pr2-1, books-pr2-1-all-sets, books-pr2-2, books-pr2-2-all-sets, books-pr2-3, books-pr2-3-all-sets, books-pr2-4, books-pr2-4-all-sets, canonical-types-and-attendees, canonical-types-and-attendees-2, canonical-types-and-attendees-2-all-sets, canonical-types-and-attendees-3, canonical-types-and-attendees-3-all-sets, canonical-types-and-attendees-4, canonical-types-and-attendees-4-all-sets, canonical-types-and-attendees-all-sets, checkpoint-794, checkpoint-794-all-sets, checkpoint-794-picker, checkpoint-794-picker-all-sets, composable-pr3-1, composable-pr3-1-all-sets, composable-pr3-2, composable-pr3-2-all-sets, composable-pr3-3, composable-pr3-3-all-sets, composable-pr3-4, composable-pr3-4-all-sets, composable-pr3-5, composable-pr3-5-all-sets, composable-pr3-6, composable-pr3-6-all-sets, composable-pr3-7, composable-pr3-7-all-sets, composable-pr3-8, composable-pr3-8-all-sets, content-atom-extractor-safety, content-atom-extractor-safety-2, content-atom-extractor-safety-2-all-sets, content-atom-extractor-safety-all-sets, cred-aware-frontmatter-1, cred-aware-frontmatter-1-all-sets, cred-aware-frontmatter-2, cred-aware-frontmatter-2-all-sets, cred-aware-frontmatter-3, cred-aware-frontmatter-3-all-sets, cred-aware-frontmatter-4, cred-aware-frontmatter-4-all-sets, cred-aware-frontmatter-5, cred-aware-frontmatter-5-all-sets, featured-skills, featured-skills-2, featured-skills-2-all-sets, featured-skills-3, featured-skills-3-all-sets, featured-skills-4, featured-skills-4-all-sets, featured-skills-all-sets, gskills-home-paths, gskills-home-paths-2, gskills-home-paths-2-all-sets, gskills-home-paths-all-sets, gskills-sync-pr3-1, gskills-sync-pr3-1-all-sets, gskills-sync-pr3-2, gskills-sync-pr3-2-all-sets, gskills-sync-pr3-3, gskills-sync-pr3-3-all-sets, gskills-sync-pr3-4, gskills-sync-pr3-4-all-sets, hardware-15, hardware-15-2, hardware-15-2-all-sets, hardware-15-3, hardware-15-3-all-sets, hardware-15-4, hardware-15-4-all-sets, hardware-15-all-sets, openclaw-1, oss-radar-compendium, oss-radar-compendium-2, oss-radar-compendium-2-all-sets, oss-radar-compendium-all-sets, owner-only, owner-only-all-sets, page-layout, page-layout-2, page-layout-2-all-sets, page-layout-all-sets, pub-1, pub-2, pub-2-all-sets, pub-3, pub-3-all-sets, pub-4, pub-4-all-sets, pub-5, pub-5-all-sets, pub-6, pub-6-all-sets, pub-7, pub-7-all-sets, readme-craft-v4, readme-craft-v4-2, readme-craft-v4-2-all-sets, readme-craft-v4-all-sets, recopy-781, recopy-781-all-sets, router-v4-bridge, router-v4-bridge-2, router-v4-bridge-2-all-sets, router-v4-bridge-all-sets, shard-1-eval-loop-1, shard-1-eval-loop-1-all-sets, shard-1-eval-loop-2, shard-1-eval-loop-2-all-sets, shard-1-eval-loop-3, shard-1-eval-loop-3-all-sets, shard-1-eval-loop-4, shard-1-eval-loop-4-all-sets, shard-1-eval-loop-5, shard-1-eval-loop-5-all-sets, shard-1-eval-loop-6, shard-1-eval-loop-6-all-sets, shard-1-eval-loop-7, shard-1-eval-loop-7-all-sets, shard-1-eval-loop-8, shard-1-eval-loop-8-all-sets, shard-1-eval-loop-9, shard-1-eval-loop-9-all-sets, shard-2-eval-loop-1, shard-2-eval-loop-1-all-sets, shard-2-eval-loop-2, shard-2-eval-loop-2-all-sets, shard-2-eval-loop-3, shard-2-eval-loop-3-all-sets, shard-2-eval-loop-4, shard-2-eval-loop-4-all-sets, shard-3-eval-loop-1, shard-3-eval-loop-1-all-sets, shard-3-eval-loop-2, shard-3-eval-loop-2-all-sets, shard-3-eval-loop-3, shard-3-eval-loop-3-all-sets, shard-4-eval-loop-1, shard-4-eval-loop-1-all-sets, shard-4-eval-loop-2, shard-4-eval-loop-2-all-sets, shard-4-eval-loop-3, shard-4-eval-loop-3-all-sets, shard-4-eval-loop-4, shard-4-eval-loop-4-all-sets, shard-4-eval-loop-5, shard-4-eval-loop-5-all-sets, shard-4-eval-loop-6, shard-4-eval-loop-6-all-sets, shard-5-eval-loop-1, shard-5-eval-loop-1-all-sets, shard-5-eval-loop-2, shard-5-eval-loop-2-all-sets, shard-5-eval-loop-3, shard-5-eval-loop-3-all-sets, shard-5-eval-loop-4, shard-5-eval-loop-4-all-sets).
+
+## Default set, pub-7 (GBrain 0.60.769.0, gskills commit c3b76aa, counted)
+
+| Setup | Right skill shown | A skill shown when none was needed |
+|---|---|---|
+| claude-code | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
+| claude-code+gstack | 312 of 664 (46.9%) | 269 of 456 (59.0%) |
+| codex | 352 of 664 (53.0%) | 202 of 456 (44.3%) |
+| codex+gstack | 332 of 664 (50.0%) | 204 of 456 (44.8%) |
+
+## All 15 optional sets on Claude Code (GBrain 0.60.769.0, gskills commit c3b76aa, counted)
+
+- right skill on default-set requests: -6.2 points (352 to 311 of 664; paired 95% interval -8.2 to -4.2 points)
+- a skill shown when none was needed: +5.5 points (202 to 227 of 456; paired 95% interval 1.1 to 9.9 points)
+- requests for the optional sets' own skills: right skill 377 of 443 (85.1%)
+- skills added: 71; Claude Code listing 9599 to 17017 tokens
+
+## Each optional set alone on Claude Code, paired with the default-set rows of pub-7
+
+| Set | Skills | Right skill on default-set requests | A skill shown when none was needed | Claude Code listing | Codex the same | Net change in requests (right skill, skill shown) | Requests that flipped (right skill, skill shown) |
+|---|---|---|---|---|---|---|---|
+| agent-upkeep | 6 | -0.7 points | +2.2 points | +619 tokens | yes | -4, +10 | 10, 24 |
+| coding | 5 | -1.1 points | +1.1 points | +508 tokens | yes | -7, +5 | 11, 25 |
+| comedy | 1 | +0.3 points | +0.9 points | +90 tokens | yes | +2, +4 | 2, 14 |
+| comms | 2 | +0.1 points | -0.4 points | +180 tokens | yes | +1, -2 | 3, 4 |
+| documents | 5 | +0.1 points | +2.5 points | +476 tokens | yes | +1, +11 | 7, 23 |
+| events | 4 | -1.0 points | +0.9 points | +428 tokens | yes | -6, +4 | 10, 16 |
+| exports | 4 | +0.4 points | +2.0 points | +373 tokens | yes | +3, +9 | 9, 17 |
+| media | 6 | -0.7 points | +0.3 points | +611 tokens | yes | -4, +1 | 10, 25 |
+| meetings | 1 | +0.0 points | +0.5 points | +100 tokens | yes | 0, +2 | 2, 4 |
+| publishing-checks | 6 | -0.5 points | -0.2 points | +710 tokens | yes | -3, -1 | 9, 27 |
+| scheduled-jobs | 5 | -0.2 points | +0.3 points | +615 tokens | yes | -1, +1 | 7, 17 |
+| self-host | 7 | -1.3 points | +0.7 points | +740 tokens | yes | -8, +3 | 12, 19 |
+| video | 4 | -0.5 points | +0.9 points | +425 tokens | yes | -3, +4 | 9, 16 |
+| work-habits | 7 | -1.3 points | +0.9 points | +768 tokens | yes | -8, +4 | 12, 24 |
+| writing | 8 | -1.4 points | +1.1 points | +777 tokens | yes | -9, +5 | 13, 37 |
+
+- largest net change from one set, in either kind of request: 11 requests
+- most requests that flipped (right to wrong or wrong to right) from one set, in one kind of request: 37
+
+## Amendment 5, item 4: not re-scored, because the kept and default skills here no longer match pub-1's catalog
+
+
+## OpenClaw, openclaw-1 (GBrain 0.60.773.0, gskills commit b4da61e, counted)
+
+| Setup | Right skill shown | A skill shown when none was needed |
+|---|---|---|
+| openclaw | 163 of 455 (35.8%) | 185 of 422 (43.9%) |
+| openclaw+crowded | 73 of 455 (16.0%) | 37 of 422 (8.8%) |
+
+- crowded minus uncrowded, right skill: -19.8 points (paired 95% interval -23.7 to -15.9 points, n=455)
+- crowded minus uncrowded, a skill shown when none was needed: -35.0 points (paired 95% interval -39.9 to -30.1 points, n=422)
+
+## Amendment 21: pub-7 (GBrain 0.60.769.0, gskills commit c3b76aa, counted) re-scored on the remaining rows, paired with recopy-781 (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted), default install
+
+| Setup | Right skill, pub-7 | Right skill, recopy-781 | Change (paired 95% interval) | A skill shown when none was needed, pub-7 | Same, recopy-781 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 347 of 633 (54.8%) | 349 of 633 (55.1%) | +0.3 points (-0.2 to 0.8 points) | 202 of 456 (44.3%) | 202 of 456 (44.3%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| claude-code+gstack | 309 of 633 (48.8%) | 308 of 633 (48.6%) | -0.2 points (-0.5 to 0.2 points) | 269 of 456 (59.0%) | 270 of 456 (59.3%) | +0.3 points (-0.3 to 0.7 points) | 31 |
+| codex | 347 of 633 (54.8%) | 349 of 633 (55.1%) | +0.3 points (-0.2 to 0.8 points) | 202 of 456 (44.3%) | 202 of 456 (44.3%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| codex+gstack | 327 of 633 (51.6%) | 327 of 633 (51.6%) | +0.0 points (-0.1 to 0.1 points) | 204 of 456 (44.8%) | 203 of 456 (44.6%) | -0.2 points (-0.7 to 0.3 points) | 31 |
+
+## Amendment 21: pub-7-all-sets (GBrain 0.60.769.0, gskills commit c3b76aa, counted) re-scored on the remaining rows, paired with recopy-781-all-sets (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted), every optional set installed
+
+| Setup | Right skill, pub-7 | Right skill, recopy-781 | Change (paired 95% interval) | A skill shown when none was needed, pub-7 | Same, recopy-781 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 684 of 1076 (63.5%) | 681 of 1076 (63.2%) | -0.3 points (-0.7 to 0.1 points) | 227 of 456 (49.8%) | 226 of 456 (49.6%) | -0.2 points (-1.0 to 0.6 points) | 31 |
+| claude-code+gstack | 619 of 1076 (57.5%) | 618 of 1076 (57.4%) | -0.1 points (-0.6 to 0.4 points) | 284 of 456 (62.3%) | 285 of 456 (62.5%) | +0.3 points (-0.3 to 0.7 points) | 31 |
+| codex | 684 of 1076 (63.5%) | 681 of 1076 (63.2%) | -0.3 points (-0.7 to 0.1 points) | 227 of 456 (49.8%) | 226 of 456 (49.6%) | -0.2 points (-1.0 to 0.6 points) | 31 |
+| codex+gstack | 672 of 1076 (62.4%) | 668 of 1076 (62.0%) | -0.4 points (-0.9 to 0.1 points) | 231 of 456 (50.7%) | 232 of 456 (50.9%) | +0.3 points (-0.3 to 0.7 points) | 31 |
+
+## Amendment 21: before-recopy (GBrain 0.60.769.0, gskills commit 8bf210b, counted) re-scored on the remaining rows, paired with recopy-781 (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted), default install
+
+| Setup | Right skill, before-recopy | Right skill, recopy-781 | Change (paired 95% interval) | A skill shown when none was needed, before-recopy | Same, recopy-781 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 347 of 633 (54.8%) | 349 of 633 (55.1%) | +0.3 points (-0.2 to 0.8 points) | 202 of 456 (44.3%) | 202 of 456 (44.3%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| claude-code+gstack | 309 of 633 (48.8%) | 308 of 633 (48.6%) | -0.2 points (-0.5 to 0.2 points) | 269 of 456 (59.0%) | 270 of 456 (59.3%) | +0.3 points (-0.3 to 0.7 points) | 31 |
+| codex | 347 of 633 (54.8%) | 349 of 633 (55.1%) | +0.3 points (-0.2 to 0.8 points) | 202 of 456 (44.3%) | 202 of 456 (44.3%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| codex+gstack | 327 of 633 (51.6%) | 327 of 633 (51.6%) | +0.0 points (-0.1 to 0.1 points) | 203 of 456 (44.6%) | 203 of 456 (44.6%) | +0.0 points (-0.1 to 0.1 points) | 31 |
+
+## Amendment 21: before-recopy-all-sets (GBrain 0.60.769.0, gskills commit 8bf210b, counted) re-scored on the remaining rows, paired with recopy-781-all-sets (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted), every optional set installed
+
+| Setup | Right skill, before-recopy | Right skill, recopy-781 | Change (paired 95% interval) | A skill shown when none was needed, before-recopy | Same, recopy-781 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 682 of 1076 (63.3%) | 681 of 1076 (63.2%) | -0.1 points (-0.5 to 0.3 points) | 226 of 456 (49.6%) | 226 of 456 (49.6%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| claude-code+gstack | 619 of 1076 (57.5%) | 618 of 1076 (57.4%) | -0.1 points (-0.5 to 0.3 points) | 285 of 456 (62.5%) | 285 of 456 (62.5%) | +0.0 points (-0.3 to 0.3 points) | 31 |
+| codex | 682 of 1076 (63.3%) | 681 of 1076 (63.2%) | -0.1 points (-0.5 to 0.3 points) | 226 of 456 (49.6%) | 226 of 456 (49.6%) | +0.0 points (-0.7 to 0.7 points) | 31 |
+| codex+gstack | 670 of 1076 (62.2%) | 668 of 1076 (62.0%) | -0.2 points (-0.5 to 0.1 points) | 232 of 456 (50.9%) | 232 of 456 (50.9%) | +0.0 points (-0.1 to 0.1 points) | 31 |
+
+## Amendment 22: recopy-781 (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted) paired directly with checkpoint-794 (GBrain 0.60.794.0, gskills commit 77e6d0c, counted), default install
+
+| Setup | Right skill, recopy-781 | Right skill, checkpoint-794 | Change (paired 95% interval) | A skill shown when none was needed, recopy-781 | Same, checkpoint-794 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 349 of 633 (55.1%) | 338 of 633 (53.3%) | -1.8 points (-3.8 to 0.3 points) | 202 of 456 (44.3%) | 203 of 456 (44.6%) | +0.3 points (-3.3 to 3.8 points) | 0 |
+| claude-code+gstack | 308 of 633 (48.6%) | 293 of 633 (46.2%) | -2.4 points (-4.3 to -0.4 points) | 270 of 456 (59.3%) | 269 of 456 (59.0%) | -0.2 points (-3.7 to 3.2 points) | 0 |
+| codex | 349 of 633 (55.1%) | 338 of 633 (53.3%) | -1.8 points (-3.8 to 0.3 points) | 202 of 456 (44.3%) | 203 of 456 (44.6%) | +0.3 points (-3.3 to 3.8 points) | 0 |
+| codex+gstack | 327 of 633 (51.6%) | 329 of 633 (51.9%) | +0.3 points (-1.4 to 2.1 points) | 203 of 456 (44.6%) | 219 of 456 (48.1%) | +3.6 points (0.1 to 6.8 points) | 0 |
+
+## Amendment 22: recopy-781-all-sets (GBrain 0.60.783.0, gskills commit 5ce6bc7, counted) paired directly with checkpoint-794-all-sets (GBrain 0.60.794.0, gskills commit 77e6d0c, counted), every optional set installed
+
+| Setup | Right skill, recopy-781 | Right skill, checkpoint-794 | Change (paired 95% interval) | A skill shown when none was needed, recopy-781 | Same, checkpoint-794 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 681 of 1076 (63.2%) | 672 of 1076 (62.4%) | -0.9 points (-2.3 to 0.6 points) | 226 of 456 (49.6%) | 239 of 456 (52.5%) | +2.9 points (0.0 to 5.7 points) | 0 |
+| claude-code+gstack | 618 of 1076 (57.4%) | 616 of 1076 (57.2%) | -0.2 points (-1.6 to 1.2 points) | 285 of 456 (62.5%) | 290 of 456 (63.6%) | +1.1 points (-2.0 to 4.1 points) | 0 |
+| codex | 681 of 1076 (63.2%) | 672 of 1076 (62.4%) | -0.9 points (-2.3 to 0.6 points) | 226 of 456 (49.6%) | 239 of 456 (52.5%) | +2.9 points (0.0 to 5.7 points) | 0 |
+| codex+gstack | 668 of 1076 (62.0%) | 657 of 1076 (61.0%) | -1.1 points (-2.4 to 0.4 points) | 232 of 456 (50.9%) | 246 of 456 (54.0%) | +3.1 points (-0.2 to 6.3 points) | 0 |
+
+## Amendment 88: books-pr2-4 (GBrain 0.60.794.0, gskills commit 7a99f86, counted) paired directly with router-v4-bridge (@gskills/core@1.1.0+r4 (59bd644cb75f), gskills commit 829970c, counted), default install
+
+| Setup | Right skill, books-pr2-4 | Right skill, router-v4-bridge | Change (paired 95% interval) | A skill shown when none was needed, books-pr2-4 | Same, router-v4-bridge | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 336 of 633 (53.0%) | 346 of 633 (54.6%) | +1.5 points (-0.3 to 3.5 points) | 204 of 456 (44.8%) | 151 of 456 (33.2%) | -11.6 points (-15.2 to -8.0 points) | 0 |
+| claude-code+gstack | 294 of 633 (46.4%) | 341 of 633 (53.8%) | +7.4 points (4.8 to 10.0 points) | 269 of 456 (59.0%) | 173 of 456 (38.0%) | -21.0 points (-25.2 to -16.8 points) | 0 |
+| codex | 336 of 633 (53.0%) | 346 of 633 (54.6%) | +1.5 points (-0.3 to 3.5 points) | 204 of 456 (44.8%) | 151 of 456 (33.2%) | -11.6 points (-15.2 to -8.0 points) | 0 |
+| codex+gstack | 326 of 633 (51.5%) | 337 of 633 (53.2%) | +1.7 points (-0.2 to 3.7 points) | 222 of 456 (48.7%) | 174 of 456 (38.2%) | -10.5 points (-14.3 to -6.7 points) | 0 |
+
+## Amendment 88: books-pr2-4-all-sets (GBrain 0.60.794.0, gskills commit 7a99f86, counted) paired directly with router-v4-bridge-all-sets (@gskills/core@1.1.0+r4 (59bd644cb75f), gskills commit 829970c, counted), every optional set installed
+
+| Setup | Right skill, books-pr2-4 | Right skill, router-v4-bridge | Change (paired 95% interval) | A skill shown when none was needed, books-pr2-4 | Same, router-v4-bridge | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 664 of 1076 (61.7%) | 708 of 1076 (65.7%) | +4.0 points (2.6 to 5.6 points) | 241 of 456 (52.9%) | 188 of 456 (41.3%) | -11.6 points (-15.3 to -7.9 points) | 0 |
+| claude-code+gstack | 607 of 1076 (56.4%) | 694 of 1076 (64.4%) | +8.0 points (6.1 to 10.1 points) | 288 of 456 (63.2%) | 196 of 456 (43.0%) | -20.1 points (-24.4 to -15.8 points) | 0 |
+| codex | 664 of 1076 (61.7%) | 708 of 1076 (65.7%) | +4.0 points (2.6 to 5.6 points) | 241 of 456 (52.9%) | 188 of 456 (41.3%) | -11.6 points (-15.3 to -7.9 points) | 0 |
+| codex+gstack | 651 of 1076 (60.5%) | 696 of 1076 (64.6%) | +4.1 points (2.6 to 5.7 points) | 249 of 456 (54.7%) | 198 of 456 (43.5%) | -11.1 points (-15.0 to -7.3 points) | 0 |
+
+## Amendment 89: books-pr2-4 (GBrain 0.60.794.0, gskills commit 7a99f86, counted) paired directly with router-v4-bridge-2 (@gskills/core@1.1.0+r4 (e6006dd9e42c), gskills commit fbed577, counted), default install
+
+| Setup | Right skill, books-pr2-4 | Right skill, router-v4-bridge-2 | Change (paired 95% interval) | A skill shown when none was needed, books-pr2-4 | Same, router-v4-bridge-2 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 336 of 633 (53.0%) | 341 of 633 (53.8%) | +0.7 points (-1.1 to 2.7 points) | 204 of 456 (44.8%) | 132 of 456 (29.0%) | -15.7 points (-19.3 to -12.2 points) | 0 |
+| claude-code+gstack | 294 of 633 (46.4%) | 337 of 633 (53.2%) | +6.7 points (4.3 to 9.3 points) | 269 of 456 (59.0%) | 154 of 456 (33.8%) | -25.2 points (-29.3 to -21.0 points) | 0 |
+| codex | 336 of 633 (53.0%) | 341 of 633 (53.8%) | +0.7 points (-1.1 to 2.7 points) | 204 of 456 (44.8%) | 132 of 456 (29.0%) | -15.7 points (-19.3 to -12.2 points) | 0 |
+| codex+gstack | 326 of 633 (51.5%) | 333 of 633 (52.6%) | +1.1 points (-0.7 to 2.9 points) | 222 of 456 (48.7%) | 147 of 456 (32.3%) | -16.4 points (-20.0 to -12.8 points) | 0 |
+
+## Amendment 89: books-pr2-4-all-sets (GBrain 0.60.794.0, gskills commit 7a99f86, counted) paired directly with router-v4-bridge-2-all-sets (@gskills/core@1.1.0+r4 (e6006dd9e42c), gskills commit fbed577, counted), every optional set installed
+
+| Setup | Right skill, books-pr2-4 | Right skill, router-v4-bridge-2 | Change (paired 95% interval) | A skill shown when none was needed, books-pr2-4 | Same, router-v4-bridge-2 | Change (paired 95% interval) | Rows left out |
+|---|---|---|---|---|---|---|---|
+| claude-code | 664 of 1076 (61.7%) | 703 of 1076 (65.3%) | +3.6 points (2.2 to 5.1 points) | 241 of 456 (52.9%) | 167 of 456 (36.7%) | -16.2 points (-19.8 to -12.6 points) | 0 |
+| claude-code+gstack | 607 of 1076 (56.4%) | 688 of 1076 (63.9%) | +7.5 points (5.6 to 9.5 points) | 288 of 456 (63.2%) | 175 of 456 (38.4%) | -24.7 points (-28.8 to -20.6 points) | 0 |
+| codex | 664 of 1076 (61.7%) | 703 of 1076 (65.3%) | +3.6 points (2.2 to 5.1 points) | 241 of 456 (52.9%) | 167 of 456 (36.7%) | -16.2 points (-19.8 to -12.6 points) | 0 |
+| codex+gstack | 651 of 1076 (60.5%) | 687 of 1076 (63.8%) | +3.3 points (1.8 to 4.9 points) | 249 of 456 (54.7%) | 171 of 456 (37.5%) | -17.1 points (-20.7 to -13.3 points) | 0 |. Advance   to  and  (archiving the  epoch at  /  with its closing carry segment from , keeping  verbatim, active , ), update  to pair  while checking every committed run including , , and , and update  (1,106 to 1,118 per-row files across all preserved bridge runs) plus . , , , , all 3,008 row files, the  /  launch bars, , and the archived  table in  remain unchanged. This PR merges via a merge commit () so the counted commit stays in 's history.\n

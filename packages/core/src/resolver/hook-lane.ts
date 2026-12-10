@@ -231,7 +231,7 @@ async function scheduleBuild(
     const ageMs = stampMtime !== null ? Date.now() - stampMtime : Infinity;
     const sameGen = prevGen === generation;
     if (sameGen && prevAttempts >= maxAttempts) return false;
-    if (stampMtime !== null && (sameGen || prevGen === '') && ageMs < cooldownMs) return false;
+    if (stampMtime !== null && ageMs < cooldownMs) return false;
 
     const nextAttempts = sameGen ? prevAttempts + 1 : 1;
     const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
@@ -417,7 +417,11 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
-  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
+    const incompat = out.error?.code === 'skill_index_incompatible';
+    const targetCatalogs = incompat && out.catalog && catalogs.includes(out.catalog) ? [out.catalog] : catalogs;
+    await scheduleStaleRebuilds(io.runtime, home, targetCatalogs, spawnFn, incompat ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  }
   const routerLog: LaneRouterLog | undefined = out.router ? { by: out.router.answered_by, ...(out.router.fallback ? { code: out.router.fallback.code } : {}), ms: out.router.ms } : undefined;
   const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
   if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
@@ -529,7 +533,9 @@ async function scheduleStaleRebuilds(
         ? receipt.build.built_at
         : 'nobuilt';
       const kind = incompatible ? 'incompat' : upgradeable ? 'upgrade' : stale ? 'stale' : 'fallback';
-      const generation = `${recVer}:${recHash}:${recBuildGen}:${recBuiltAt}:${kind}`;
+      const generation = kind === 'fallback'
+        ? `${recVer}:${recHash}:${kind}`
+        : `${recVer}:${recHash}:${recBuildGen}:${recBuiltAt}:${kind}`;
       candidates.push({ name, argv: subArgv, generation, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;

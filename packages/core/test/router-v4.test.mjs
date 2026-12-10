@@ -1067,14 +1067,22 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
     // Perform an actual no-op rebuild (identical SKILL.md bytes -> identical index_hash, higher build.generation)
     if (round > 1) {
       await buildSkillIndex({ catalog: 'codex-user', dirs: [skillsDir], harness: 'codex' }, { runtime: host, env: {} });
+      // Inside 60s cooldown, even a newer build generation must NOT spawn immediately
+      rmSync(join(catDir, 'stat-check.stamp'), { force: true });
+      touchQr(round * 10_000);
+      await runStaleTurn();
+      assert.equal(spawned.length, round - 1, 'cooldown must still suppress rebuilds inside 60s even after generation advances');
+      const aged = new Date(Date.now() - 120_000);
+      utimesSync(stampPath, aged, aged);
+    } else {
+      rmSync(join(catDir, 'stat-check.stamp'), { force: true });
+      touchQr(round * 10_000);
     }
     const recNow = JSON.parse(readFileSync(recPath, 'utf8'));
     assert.equal(recNow.index.index_hash, firstHash, 'no-op rebuild keeps index_hash identical');
     assert.equal(recNow.build.generation, round, 'no-op rebuild increments build.generation');
-    rmSync(join(catDir, 'stat-check.stamp'), { force: true });
-    touchQr(round * 10_000);
     await runStaleTurn();
-    assert.equal(spawned.length, round, 'successful no-op rebuild generation ' + round + ' must reset retry cap');
+    assert.equal(spawned.length, round, 'successful no-op rebuild generation ' + round + ' must reset retry cap after cooldown');
   }
   // Same unchanged generation still caps at MAX_REBUILD_ATTEMPTS = 3 (1 prior + 2 retries)
   const baseCount = spawned.length;
@@ -1151,6 +1159,60 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
   );
   assert.ok(gateOff.output.suggestions.length > 0, 'top_gate=0 must disable the calibrated v4 gate');
 
+  // Verify stricter top_gate tightens the calibrated v4 gate BEFORE converting to legacy v3
+  const stricterV4 = await resolveSkills(
+    { message: 'Generate a QR code PNG for https://example.com', harness: 'codex', top_gate: 10 },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.equal(stricterV4.output.block, '', 'higher top_gate must tighten the calibrated v4 gate monotonically');
+
+  // Verify fileDigest honors check() deadline callback and caches immutable digest
+  const rdr = IndexReader.open(binPath, undefined, ['gskills'], undefined, 'codex-user');
+  try {
+    assert.throws(() => rdr.fileDigest(() => { throw new Error('deadline_hit'); }), /deadline_hit/);
+    const d1 = rdr.fileDigest();
+    const d2 = rdr.fileDigest(() => { throw new Error('should_not_rehash_cached'); });
+    assert.equal(d1.sha256, d2.sha256);
+    assert.equal(d1.size, d2.size);
+  } finally {
+    rdr.close();
+  }
+
+  // Verify corrupted secondary catalog targets only the corrupt catalog in failOpen output and lane rebuilds (never healthy sibling)
+  const projRoot = join(root, 'proj-repo');
+  const projSkills = join(projRoot, '.agents', 'skills');
+  mkdirSync(join(projSkills, 'proj-only'), { recursive: true });
+  writeFileSync(
+    join(projSkills, 'proj-only', 'SKILL.md'),
+    ['---', 'name: proj-only', 'description: Project helper', 'triggers:', '  - run project helper', '---', 'Helper body.', ''].join('\n'),
+  );
+  const projCat = 'codex-project-' + createHash('sha256').update(projSkills).digest('hex').slice(0, 16);
+  await buildSkillIndex({ catalog: projCat, dirs: [projSkills], scope: 'project', harness: 'codex' }, { runtime: host, env: {} });
+  const badBinPath = join(host.paths.stateRoot, 'skill-index', projCat, 'index.bin');
+  const badBytes = Buffer.from(readFileSync(badBinPath));
+  badBytes[0] = 0x00;
+  writeFileSync(badBinPath, badBytes);
+  const multiFail = await resolveSkills(
+    { message: 'generate a qr code', harness: 'codex' },
+    { runtime: host, catalogs: ['codex-user', projCat], offline: true, failOpen: true, env: {} },
+  );
+  assert.equal(multiFail.output.error?.code, 'skill_index_incompatible');
+  assert.equal(multiFail.output.catalog, projCat, 'failOpen incompatible error must name the specific failing catalog');
+
+  const siblingSpawns = [];
+  await runSkillResolverLane('user-prompt', 'codex', {
+    event: { prompt: 'generate a qr code', cwd: projRoot },
+    cwd: projRoot,
+    runtime: host,
+    env: { HOME: root, GBRAIN_TEST_SKILL_LANE_START_MS: '5000' },
+    deadlineMs: 5_000,
+    write: async () => {},
+    exit: () => {},
+    adapters: { spawn: { spawnDetached(argv) { siblingSpawns.push(argv); return true; } } },
+  });
+  assert.equal(siblingSpawns.length, 1, 'corrupt secondary catalog must trigger exactly one rebuild');
+  assert.ok(siblingSpawns[0].includes(projCat) && !siblingSpawns[0].includes('codex-user'), 'healthy sibling catalog must not be rebuilt when only project catalog is corrupt');
+
   // Verify legacy v3 catalog keeps raw ratio >= top_gate behavior verbatim
   convertCatalogToV3(host.paths.stateRoot, 'codex-user', { ownerPrefix: 'gskills' });
   const v3Focused = await resolveSkills(
@@ -1159,10 +1221,4 @@ test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest ve
   );
   assert.equal(v3Focused.output.suggestions[0]?.id, 'qr-maker');
   assert.ok(v3Focused.output.block.length > 0);
-
-  const stricter = await resolveSkills(
-    { message: 'Generate a QR code PNG for https://example.com', harness: 'codex', top_gate: 10 },
-    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
-  );
-  assert.equal(stricter.output.block, '', 'higher top_gate must tighten the calibrated v4 gate monotonically');
 });

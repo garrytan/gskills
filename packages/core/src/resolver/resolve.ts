@@ -314,8 +314,8 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
 }
 
 /** Verify an opened catalog's index.bin bytes match receipt.index.index_hash (no second-path TOCTOU). */
-function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[]): void {
-  const { size, sha256: actual } = entry.ix.fileDigest();
+function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void): void {
+  const { size, sha256: actual } = entry.ix.fileDigest(check);
   const matches = (r: BuildReceipt | null): boolean =>
     Boolean(r && typeof r.index?.index_hash === 'string' && SHA256_HEX_RE.test(r.index.index_hash)
       && r.index.index_hash.toLowerCase() === actual
@@ -521,7 +521,8 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
     const err = e instanceof ResolverError ? e : new ResolverError('skill_resolver_internal', 'The skill resolver failed unexpectedly; a scrubbed trace was written under skill-index/logs/.', { suggestion: `Run ${cli}skills index status and report the trace if it repeats.`, argv: [...opts.runtime.rebuildCommandPrefix, 'skills', 'index', 'status', '--json'] });
     if (!(e instanceof ResolverError)) logUnexpected(home, opts.runtime.hostVersion, e);
     if (!opts.failOpen || err.usage) throw err;
-    const output = errorTurnOutput(err, { hostVersion: opts.runtime.hostVersion, shadow: input.shadow, catalog: opts.catalogs?.length === 1 ? opts.catalogs[0]! : null });
+    const failingCatalog = typeof err.context?.catalog === 'string' && err.context.catalog ? err.context.catalog : (opts.catalogs?.length === 1 ? opts.catalogs[0]! : null);
+    const output = errorTurnOutput(err, { hostVersion: opts.runtime.hostVersion, shadow: input.shadow, catalog: failingCatalog });
     output.meta.timing_ms = round4(performance.now() - t0);
     return { output, failOpen: true, commit: async () => false };
   }
@@ -547,16 +548,25 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
   try {
     const mustVerifyDigest = Boolean(opts.verifyDigest || input.expected_catalog_hash !== undefined);
     for (const n of names) {
-      const l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
+      let l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
       loaded.push(l);
       if (mustVerifyDigest) {
-        verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix);
+        verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
         if (opts.verifyDigest && l.publishing && input.expected_catalog_hash === undefined) {
-          throw corruptIndexError('index.bin and receipt.json disagree (mid-publish or tampered)', {
-            catalog: l.name,
-            fixArgv: l.receipt.build?.rebuild_argv ?? undefined,
-            prefix: opts.runtime.rebuildCommandPrefix,
-          });
+          // Concurrent publish may have landed between opening index.bin and reading receipt.json; reopen once cleanly.
+          loaded.pop();
+          source.done([l]);
+          check();
+          l = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
+          loaded.push(l);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          if (l.publishing) {
+            throw corruptIndexError('index.bin and receipt.json disagree (mid-publish or tampered)', {
+              catalog: l.name,
+              fixArgv: l.receipt.build?.rebuild_argv ?? undefined,
+              prefix: opts.runtime.rebuildCommandPrefix,
+            });
+          }
         }
       }
       l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want);

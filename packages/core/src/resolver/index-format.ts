@@ -735,6 +735,7 @@ export class IndexReader {
   private idMap: Map<string, number> | null = null;
   private idLookups = 0;
   private _readBytes = 0;
+  private _digest: { size: number; sha256: string } | null = null;
   /** Warm per-doc cache for legacy `composes_missing` disk probe (cleared when the index reloads). */
   readonly diskComposesCache = new Map<number, boolean>();
   readonly diskMutatingCache = new Map<number, boolean>();
@@ -880,23 +881,30 @@ export class IndexReader {
     return IndexReader.openInternal(path, false, fixArgv, prefix, 0, catalog);
   }
 
-  /** Authenticate the index bytes against its receipt without TOCTOU (hashes in-memory buffer directly or streams open fd). */
-  fileDigest(): { size: number; sha256: string } {
+  /** Authenticate the index bytes against its receipt without TOCTOU (cached per immutable snapshot; honors optional deadline check callback). */
+  fileDigest(check?: () => void): { size: number; sha256: string } {
+    if (this._digest !== null) return this._digest;
+    check?.();
     if (this.buf !== null) {
-      return { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
+      const out = { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
+      this._digest = out;
+      return out;
     }
     const size = fstatSync(this.fd).size;
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(64 * 1024);
     let pos = 0;
     while (pos < size) {
+      check?.();
       const n = readSync(this.fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
       if (n <= 0) throw corruptIndexError(`short read during fileDigest (expected ${size} bytes, got ${pos})`, this.errOpts);
       this._readBytes += n;
       hash.update(chunk.subarray(0, n));
       pos += n;
     }
-    return { size, sha256: hash.digest('hex') };
+    const out = { size, sha256: hash.digest('hex') };
+    this._digest = out;
+    return out;
   }
 
   private static openInternal(
