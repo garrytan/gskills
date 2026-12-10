@@ -370,7 +370,7 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
     }
     const compiledDir = join(baseDir(env), "state", "co-located", split.arms.skill);
     try {
-      stagedPack = stagePublicEvalPack(pack, compiledDir);
+      stagedPack = stagePublicEvalPack(pack, compiledDir, { parentEnv: env });
     } catch (err) {
       io.err((err as Error).message || String(err));
       return { exit: 2 };
