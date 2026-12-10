@@ -465,4 +465,84 @@ describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
     const docAfterUn = readJson(sfA);
     expect(docAfterUn.context?.includeDirectories).toEqual([aliasLink]);
   });
+
+  test('regression: GSKILLS_SETTINGS_CORRUPT preflight, auto-detected Gemini graceful skip, narrowing guard, and Hermes fallback under separate GSKILLS_STATE_ROOT', () => {
+    // 1. Explicit --harness gemini against malformed settings.json fails with registered GSKILLS_SETTINGS_CORRUPT (side none, --skip-harness gemini hint)
+    const rootBad = testDir('t18-gemini-corrupt-preflight');
+    const srcBad = makeStandaloneSource(rootBad);
+    const gemBad = path.join(rootBad, 'gem');
+    fs.mkdirSync(path.join(gemBad, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(gemBad, '.gemini', 'settings.json'), '// comment breaks strict JSON\n{"theme":"dark"}\n');
+    const binBoth = shimBin(path.join(rootBad, 'bin'), {
+      gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+      codex: 'if [ "$1" = "--version" ]; then echo "codex-cli 0.121.0"; exit 0; fi; exit 0',
+    });
+    const envBad = makeEnv(rootBad, {
+      PATH: binBoth + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemBad,
+    });
+    const expFail = install(srcBad, ['--harness', 'gemini', '--standalone', '--yes', '--json', '--no-schedule'], envBad);
+    expect(expFail.status).not.toBe(0);
+    expect(expFail.stderr).not.toContain('unknown error code');
+    const parsedErr = JSON.parse(expFail.stderr.trim().split('\n').pop());
+    const errObj = parsedErr.error ?? parsedErr;
+    expect(errObj.code).toBe('GSKILLS_SETTINGS_CORRUPT');
+    expect(errObj.side_effects).toBe('none');
+    expect(errObj.fix).toContain('--skip-harness gemini');
+
+    // 2. Auto-detect (no --harness) with codex + broken gemini skips Gemini gracefully and installs codex
+    const autoOk = install(srcBad, ['--standalone', '--yes', '--no-schedule'], envBad);
+    expect(autoOk.status, autoOk.stderr + '\n' + autoOk.stdout).toBe(0);
+    expect(autoOk.stdout).toContain('--skip-harness gemini');
+    const stAuto = readJson(gskillsPaths(envBad).state);
+    expect(stAuto.harnesses.codex).toBeDefined();
+    expect(stAuto.harnesses.gemini).toBeUndefined();
+
+    // 3. Narrowing an active gemini+codex install to --harness codex refuses with GSKILLS_PLUGIN_CONFLICT until detached
+    fs.writeFileSync(path.join(gemBad, '.gemini', 'settings.json'), '{}\n');
+    const insBoth = install(srcBad, ['--harness', 'codex,gemini', '--standalone', '--yes', '--no-schedule'], envBad);
+    expect(insBoth.status, insBoth.stderr + '\n' + insBoth.stdout).toBe(0);
+    const narrow = install(srcBad, ['--harness', 'codex', '--standalone', '--yes', '--json', '--no-schedule'], envBad);
+    expect(narrow.status).not.toBe(0);
+    expect(narrow.stderr).toContain('GSKILLS_PLUGIN_CONFLICT');
+    expect(narrow.stderr).toContain('gskills uninstall --harness gemini --yes');
+
+    // 4. Separate GSKILLS_STATE_ROOT with GBrain + Gemini + Hermes fallback preserves BOTH gemini and hermes in GSKILLS_STATE_ROOT/config.json
+    const rootMix = testDir('t18-gemini-hermes-sep-root');
+    const srcMix = makeSource(rootMix, 'skills-v1');
+    const gemMix = path.join(rootMix, 'gem');
+    const hermMix = path.join(rootMix, 'hermes');
+    const gbMix = path.join(rootMix, 'gb');
+    const sepRoot = path.join(rootMix, 'sep-state-root');
+    fs.mkdirSync(path.join(gemMix, '.gemini'), { recursive: true });
+    fs.mkdirSync(hermMix, { recursive: true });
+    fs.mkdirSync(path.join(gbMix, '.gbrain'), { recursive: true });
+    writeJson(path.join(gbMix, '.gbrain', 'config.json'), { engine: 'pglite' });
+    fs.writeFileSync(path.join(hermMix, 'config.yaml'), 'model: gpt-5\n');
+    const hermesStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'hermes.mjs');
+    const gbrainStandin = path.join(REPO, 'test', 'install', 'stand-ins', 'gbrain.mjs');
+    const binMix = shimBin(path.join(rootMix, 'bin'), {
+      gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+      hermes: 'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(hermesStandin) + ' "$@"',
+      gbrain: [
+        'if [ "$1" = "--version" ]; then echo "gbrain 0.60.900.0"; exit 0; fi',
+        'if [ "$1" = "config" ] && [ "$2" = "set" ] && [ "$3" = "skills.resolver.per_harness.hermes.dirs" ]; then echo "unknown key skills.resolver.per_harness.hermes.dirs" >&2; exit 1; fi',
+        'if [ "$1" = "setup" ] && [ "$2" = "hermes" ]; then echo \'{"skill_resolver":{"mode":"off","error":{"code":"skill_resolver_setup_incomplete","message":"no user-level skill directory exists"}}}\'; exit 1; fi',
+        'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(gbrainStandin) + ' "$@"',
+      ].join('\n'),
+    });
+    const envMix = makeEnv(rootMix, {
+      PATH: binMix + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemMix,
+      HERMES_HOME: hermMix,
+      GBRAIN_HOME: gbMix,
+      GSKILLS_STATE_ROOT: sepRoot,
+    });
+    const insMixSep = install(srcMix, ['--harness', 'gemini,hermes', '--yes', '--no-schedule'], envMix);
+    expect(insMixSep.status, insMixSep.stderr + '\n' + insMixSep.stdout).toBe(0);
+    const sepCfg = readJson(path.join(sepRoot, 'config.json'));
+    expect(sepCfg.skills.resolver.harnesses).toContain('gemini');
+    expect(sepCfg.skills.resolver.harnesses).toContain('hermes');
+    expect(readJson(gskillsPaths(envMix).state).local_resolver_state_root).toBe(sepRoot);
+  });
 });

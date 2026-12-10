@@ -419,6 +419,23 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     expect(out?.message?.customType).toBe('gskills-suggestions');
     expect(out?.message?.content).toContain('<relevant_skills>');
 
+    // Verify tool_result records activation under customStateRoot (NOT pathsSep.gskills)
+    await handlers.tool_result(
+      { toolName: 'read', isError: false, input: { path: path.join(pathsSep.skills, installedSkill, 'SKILL.md') } },
+      { cwd: root, sessionManager: { getSessionId: () => 'pi-sep-sess' } },
+    );
+    const sepAct = readJson(path.join(customStateRoot, 'skill-activated.json'), null);
+    expect(sepAct?.harnesses?.pi?.observable).toBe(true);
+    expect(sepAct?.skills?.[installedSkill]).toBeTruthy();
+    expect(fs.existsSync(path.join(pathsSep.gskills, 'skill-activated.json'))).toBe(false);
+
+    // Truncated/corrupted index.js fails inspectPiHealth digest check
+    const origExt = fs.readFileSync(extPath, 'utf8');
+    fs.writeFileSync(extPath, '');
+    expect(inspectPiHealth(pathsSep, readJson(pathsSep.state).harnesses.pi).extension_present).toBe(false);
+    fs.writeFileSync(extPath, origExt);
+    expect(inspectPiHealth(pathsSep, readJson(pathsSep.state).harnesses.pi).extension_present).toBe(true);
+
     // 2. --config-plan against piB preserves active piA state record untouched
     const planB = install(src, ['--harness', 'pi', '--pi-agent-dir', piB, '--config-plan', '--standalone', '--yes', '--no-schedule'], envSep);
     expect(planB.status).toBe(0);
@@ -467,5 +484,15 @@ describe('T19: Native Pi (--resolver-only) installer', () => {
     const rbRes = install(srcRes, ['--rollback'], envResumeOk);
     expect(rbRes.status, rbRes.stderr + '\n' + rbRes.stdout).toBe(0);
     expect(fs.existsSync(stagedIdx)).toBe(false);
+
+    // 6. Uninstall with a CHANGED GSKILLS_STATE_ROOT env var deletes ONLY recorded customStateRoot catalog and leaves otherRoot untouched
+    const otherStateRoot = path.join(root, 'unrelated-state-root');
+    const keepMarker = path.join(otherStateRoot, 'skill-index', 'gskills-pi-user', 'keep.txt');
+    fs.mkdirSync(path.dirname(keepMarker), { recursive: true });
+    fs.writeFileSync(keepMarker, 'do-not-delete');
+    const unSep = gskills(['uninstall', '--yes'], { ...envSep, GSKILLS_STATE_ROOT: otherStateRoot });
+    expect(unSep.status, unSep.out).toBe(0);
+    expect(fs.existsSync(path.join(customStateRoot, 'skill-index', 'gskills-pi-user'))).toBe(false);
+    expect(fs.readFileSync(keepMarker, 'utf8')).toBe('do-not-delete');
   });
 });

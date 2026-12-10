@@ -64,6 +64,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_RESOLVER_SETUP_FAILED | 1 | partial | 2 |
 | GSKILLS_PINS_FAILED | 1 | partial | 2 |
 | GSKILLS_HOOKS_FAILED | 1 | partial | 2 |
+| GSKILLS_SETTINGS_CORRUPT | 1 | none | 0 |
 | GSKILLS_LEVEL_INVALID | 2 | none | 0 |
 | GSKILLS_PARTIAL_INSTALL | 1 | partial | 1 |
 | GSKILLS_UPGRADE_CONFLICT | 3 | none | 0 |
@@ -861,6 +862,10 @@ Muse Code's `settings.json` declares an unsupported `schema_version` (only `sche
 ## gskills_doctor_claude_gbrain_conflict
 
 Claude Code is configured in `--resolver-only` mode (with its plugin removed), and GBrain's Claude Code hook is also active and taking precedence, so gskills yielded with no plugin fallback (`yielded_no_plugin`). Nothing was changed. Restore the Claude Code plugin carrier with `install.mjs --harness claude-code --no-resolver-only` so GBrain can index and serve gskills' plugin catalog.
+
+## gskills_settings_corrupt
+
+A harness settings file (such as Gemini CLI's `settings.json`) could not be parsed as strict JSON, is not a regular file (for example, a symbolic link or non-plain directory), or has a malformed `context` / `context.includeDirectories` field. Nothing was changed. Fix or replace the settings file with valid JSON (without comments), or re-run with `--skip-harness gemini`.
 
 ## gskills_doctor_resolver_health
 
