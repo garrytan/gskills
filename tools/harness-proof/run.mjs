@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalLookup, priceAtPromptSize } from '../../lib/core/model-pricing.js';
 import { inspectMuseLauncher } from '../../lib/install/muse.mjs';
+import { runMuseSettingsSmoke } from './muse-settings-smoke.mjs';
 import { EXITS, formatErrorEnvelope, HarnessProofError } from './errors.mjs';
 import { parseHarnessEvents, parseHermesHooksDoctor, parseMuseEvents } from './parsers.mjs';
 import { writeProofOutputs } from './render.mjs';
@@ -76,6 +77,9 @@ Options:
   --grok-backend native|openrouter  Grok live backend (auto-selects native if XAI_API_KEY set)
   --grok-openrouter-model <id>      OpenRouter model for Grok (default: x-ai/grok-4.20)
   --codex-hook-trust bypass|default Codex hook approval mode in --live (default: bypass)
+  --claude-mode default|resolver-only  Claude Code install/routing mode (default: default)
+  --muse-mode default|resolver-only    Muse Code install/routing mode (default: default)
+  --muse-settings-smoke             Run offline closed-schema Muse settings smoke against the real muse binary
   --hermes-mode default|resolver-only|gbrain  Hermes install/routing mode (default: default)
   --hermes-floor-smoke              Run offline minimum-floor compatibility check for Hermes v2026.8.3
   --model <harness>=<id>            Override model for one harness (repeatable)
@@ -106,6 +110,9 @@ export function parseArgs(argv) {
     grokBackend: null,
     grokOpenRouterModel: 'x-ai/grok-4.20',
     codexHookTrust: 'bypass',
+    claudeMode: 'default',
+    museMode: 'default',
+    museSettingsSmoke: false,
     hermesMode: 'default',
     hermesFloorSmoke: false,
     models: {},
@@ -179,6 +186,28 @@ export function parseArgs(argv) {
         });
       }
       o.codexHookTrust = v;
+    } else if (a === '--claude-mode') {
+      const v = next().toLowerCase();
+      if (v !== 'default' && v !== 'resolver-only') {
+        throw new HarnessProofError('HP_USAGE', `Invalid --claude-mode "${v}".`, {
+          expected: 'default or resolver-only',
+          observed: v,
+          fix: 'Pass --claude-mode default or --claude-mode resolver-only',
+        });
+      }
+      o.claudeMode = v;
+    } else if (a === '--muse-mode') {
+      const v = next().toLowerCase();
+      if (v !== 'default' && v !== 'resolver-only') {
+        throw new HarnessProofError('HP_USAGE', `Invalid --muse-mode "${v}".`, {
+          expected: 'default or resolver-only',
+          observed: v,
+          fix: 'Pass --muse-mode default or --muse-mode resolver-only',
+        });
+      }
+      o.museMode = v;
+    } else if (a === '--muse-settings-smoke') {
+      o.museSettingsSmoke = true;
     } else if (a === '--hermes-mode') {
       const v = next().toLowerCase();
       if (v !== 'default' && v !== 'resolver-only' && v !== 'gbrain') {
@@ -956,14 +985,16 @@ function safeReadContainedText(rootDir, relPath) {
   }
 }
 
-function readInstalledQrScript(sandboxRoot, harness) {
+function readInstalledQrScript(sandboxRoot, harness, { resolverOnly = false } = {}) {
+  const canonicalPath = path.join(sandboxRoot, '.gskills', 'skills', 'qr-code', 'scripts', 'qr.mjs');
+  if (resolverOnly) return canonicalPath;
   const defaultPath = harness === 'claude-code'
     ? path.join(sandboxRoot, '.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
     : harness === 'grok'
       ? path.join(sandboxRoot, '.gskills', 'plugins', 'grok', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
       : harness === 'muse'
         ? path.join(sandboxRoot, '.gskills', 'plugins', 'muse', 'gsk', 'skills', 'qr-code', 'scripts', 'qr.mjs')
-        : path.join(sandboxRoot, '.gskills', 'skills', 'qr-code', 'scripts', 'qr.mjs');
+        : canonicalPath;
 
   if (harness === 'grok') {
     const regRaw = safeReadContainedText(sandboxRoot, path.join('.grok', 'installed-plugins', 'registry.json'));
@@ -1149,6 +1180,15 @@ export function verifyCleanUninstall(sandboxRoot, harness) {
           : Boolean(d?.plugins?.gsk || d?.gsk);
         if (hasGsk) issues.push('muse installed.json still lists plugin gsk');
       } catch { issues.push('muse installed.json invalid JSON'); }
+    }
+    const museSetRaw = safeReadContainedText(sandboxRoot, path.join('.config', 'muse', 'settings.json'));
+    if (museSetRaw) {
+      try {
+        const ms = JSON.parse(museSetRaw);
+        if (JSON.stringify(ms?.hooks ?? {}).includes('gskills-hook')) {
+          issues.push('muse settings.json still references gskills-hook');
+        }
+      } catch { issues.push('muse settings.json invalid JSON'); }
     }
   } else if (harness === 'hermes') {
     const cfgRaw = safeReadContainedText(sandboxRoot, path.join('.hermes', 'config.yaml'));
@@ -1570,7 +1610,11 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
         // 1. Exact public installer route (same command users run in README.md)
         const installScript = path.join(repoEffectiveRoot, 'install.mjs');
         const installArgs = ['--yes', '--harness', harness];
-        if (harness === 'hermes' && opts.hermesMode === 'resolver-only') {
+        const isResolverOnlyMode =
+          (harness === 'claude-code' && opts.claudeMode === 'resolver-only') ||
+          (harness === 'muse' && opts.museMode === 'resolver-only') ||
+          (harness === 'hermes' && opts.hermesMode === 'resolver-only');
+        if (isResolverOnlyMode) {
           installArgs.push('--resolver-only');
         } else if (harness === 'hermes' && opts.hermesMode === 'gbrain') {
           // Linked installs default to the default set (briefing); include documents so the zero-model qr-code baseline is also installed.
@@ -1634,15 +1678,28 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           try {
             const instRaw = safeReadContainedText(sandboxHostDir, path.join('.claude', 'plugins', 'installed_plugins.json'));
             const setRaw = safeReadContainedText(sandboxHostDir, path.join('.claude', 'settings.json'));
-            const dstSkill = safeReadContainedText(sandboxHostDir, path.join('.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'SKILL.md'));
-            const srcSkill = fs.readFileSync(path.join(opts.repoRoot, 'skills', 'qr-code', 'SKILL.md'), 'utf8');
             const instPlugins = instRaw ? JSON.parse(instRaw) : null;
             const settings = setRaw ? JSON.parse(setRaw) : null;
-            const hasPlugin = Boolean(instPlugins?.plugins?.['gsk@gsk-local']);
-            const enabled = settings?.enabledPlugins?.['gsk@gsk-local'] === true;
-            const digestMatch = Boolean(dstSkill) && sha256Hex(srcSkill) === sha256Hex(dstSkill);
-            discoveryOk = discoveryOk && hasPlugin && enabled && digestMatch;
-            if (!discoveryOk) discoveryNote = `claude discovery failed (plugin=${hasPlugin}, enabled=${enabled}, digest=${digestMatch})`;
+            if (opts.claudeMode === 'resolver-only') {
+              const noPlugin = !instPlugins?.plugins?.['gsk@gsk-local'] && !settings?.enabledPlugins?.['gsk@gsk-local'];
+              const hasReadSkillMatcher = Array.isArray(settings?.hooks?.PostToolUse) && settings.hooks.PostToolUse.some((g) => g?.matcher === 'Read|Skill');
+              const resOut = await execInstallOrOffline('claude-resolve', gskillsBin, ['skills', 'resolve', '--text', 'make a QR code', '--harness', 'claude-code', '--catalog', 'claude-code-user', '--json'], { timeoutMs: 30_000 });
+              let qrRanked = false;
+              try {
+                const parsed = JSON.parse(resOut.stdout);
+                qrRanked = Array.isArray(parsed?.suggestions) && parsed.suggestions.some((s) => s.id === 'qr-code' || s.name === 'qr-code');
+              } catch {}
+              discoveryOk = discoveryOk && noPlugin && hasReadSkillMatcher && resOut.status === 0 && qrRanked;
+              discoveryNote = discoveryOk ? 'resolver-only hooks (Read|Skill) + claude-code-user ok' : `claude resolver-only mismatch (noPlugin=${noPlugin}, matcher=${hasReadSkillMatcher}, qr=${qrRanked})`;
+            } else {
+              const dstSkill = safeReadContainedText(sandboxHostDir, path.join('.gskills', 'claude-marketplace', 'plugins', 'gsk', 'skills', 'qr-code', 'SKILL.md'));
+              const srcSkill = fs.readFileSync(path.join(opts.repoRoot, 'skills', 'qr-code', 'SKILL.md'), 'utf8');
+              const hasPlugin = Boolean(instPlugins?.plugins?.['gsk@gsk-local']);
+              const enabled = settings?.enabledPlugins?.['gsk@gsk-local'] === true;
+              const digestMatch = Boolean(dstSkill) && sha256Hex(srcSkill) === sha256Hex(dstSkill);
+              discoveryOk = discoveryOk && hasPlugin && enabled && digestMatch;
+              if (!discoveryOk) discoveryNote = `claude discovery failed (plugin=${hasPlugin}, enabled=${enabled}, digest=${digestMatch})`;
+            }
           } catch (e) {
             discoveryOk = false;
             discoveryNote = `claude discovery error: ${e.message}`;
@@ -1684,32 +1741,68 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
           discoveryOk = discoveryOk && insp.status === 0 && okGrok;
         } else if (harness === 'muse') {
           const pl = await execInstallOrOffline('muse-plugins', 'muse', ['plugins', 'list', '--json'], { timeoutMs: 30_000 });
-          const sl = await execInstallOrOffline('muse-skills', 'muse', ['skills', 'list', '--source', 'plugin', '--json'], { timeoutMs: 30_000 });
-          const qrDirHost = path.dirname(path.dirname(readInstalledQrScript(sandboxHostDir, 'muse')));
-          const qrDirEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, qrDirHost) : qrDirHost;
-          const sv = await execInstallOrOffline('muse-validate', 'muse', ['skills', 'validate', qrDirEffective, '--json'], { timeoutMs: 30_000 });
           const echoWorkHost = path.join(sandboxHostDir, 'tmp', 'muse-echo');
           secureSandboxDir(echoWorkHost, { chownRunner });
           const echoWorkEffective = useDocker ? '/proof-home/tmp/muse-echo' : echoWorkHost;
           const ec = await execInstallOrOffline('muse-echo', 'muse', ['exec', '--json', '--provider', 'echo', '--workspace', echoWorkEffective, 'proof-echo'], { timeoutMs: 30_000 });
           checkCancelled();
-          fs.writeFileSync(path.join(rawDir, 'logs', 'muse-offline.log'), [pl.stdout, sl.stdout, sv.stdout, ec.stdout].join('\n---\n'), 'utf8');
           let okMuse = false;
-          try {
-            const pDoc = JSON.parse(pl.stdout);
-            const sDoc = JSON.parse(sl.stdout);
-            const vDoc = JSON.parse(sv.stdout);
-            const hasGskPlugin = Array.isArray(pDoc.plugins) && pDoc.plugins.some((p) => (p.name === 'gsk' || p.id === 'gsk' || p.plugin?.id === 'gsk' || p.record?.id === 'gsk') && p.active !== false && p.record?.enabled !== false);
-            const gskSkills = (sDoc.skills || []).filter((s) => String(s.name || '').startsWith('plugin:gsk:'));
-            const noDiags = !Array.isArray(sDoc.diagnostics) || sDoc.diagnostics.length === 0;
-            const validQr = vDoc.valid === true;
-            const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
-            okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk;
-            discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk})`;
-          } catch (e) {
-            discoveryNote = `muse offline parse error: ${e.message}`;
+          if (opts.museMode === 'resolver-only') {
+            const resOut = await execInstallOrOffline('muse-resolve', gskillsBin, ['skills', 'resolve', '--text', 'make a QR code', '--harness', 'muse', '--catalog', 'muse-user', '--json'], { timeoutMs: 30_000 });
+            fs.writeFileSync(path.join(rawDir, 'logs', 'muse-offline.log'), [pl.stdout, ec.stdout, ec.stderr, resOut.stdout].join('\n---\n'), 'utf8');
+            try {
+              const pDoc = JSON.parse(pl.stdout);
+              const noGskPlugin = !Array.isArray(pDoc.plugins) || !pDoc.plugins.some((p) => (p.name === 'gsk' || p.id === 'gsk' || p.plugin?.id === 'gsk' || p.record?.id === 'gsk'));
+              const museSetRaw = safeReadContainedText(sandboxHostDir, path.join('.config', 'muse', 'settings.json'));
+              const museSet = museSetRaw ? JSON.parse(museSetRaw) : null;
+              const schemaOk = museSet?.schema_version === 1 && Boolean(museSet?.hooks?.UserPromptSubmit) && Boolean(museSet?.hooks?.SessionStart) && Boolean(museSet?.hooks?.PostToolUse);
+              const noWarn = !/UnsupportedHandler|unknown handler field|ignoring unknown top-level member|unsupported settings schema version|malformed settings file/i.test(ec.stderr);
+              const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
+              const resJson = JSON.parse(resOut.stdout);
+              const qrRanked = Array.isArray(resJson?.suggestions) && resJson.suggestions.some((s) => s.id === 'qr-code' || s.name === 'qr-code');
+              let smokeOk = true;
+              if (opts.museSettingsSmoke && !useDocker) {
+                const smokeRes = runMuseSettingsSmoke({ env });
+                smokeOk = Boolean(smokeRes.ok);
+                fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+              }
+              okMuse = noGskPlugin && schemaOk && noWarn && echoParsed.terminalOk && resOut.status === 0 && qrRanked && smokeOk;
+              discoveryNote = okMuse
+                ? 'resolver-only v1 settings, 0 schema warnings, echo JSONL + muse-user ok'
+                : `muse resolver-only mismatch (noPlugin=${noGskPlugin}, schema=${schemaOk}, noWarn=${noWarn}, echo=${echoParsed.terminalOk}, qr=${qrRanked}, smoke=${smokeOk})`;
+            } catch (e) {
+              discoveryNote = `muse resolver-only parse error: ${e.message}`;
+            }
+            discoveryOk = discoveryOk && pl.status === 0 && ec.status === 0 && okMuse;
+          } else {
+            const sl = await execInstallOrOffline('muse-skills', 'muse', ['skills', 'list', '--source', 'plugin', '--json'], { timeoutMs: 30_000 });
+            const qrDirHost = path.dirname(path.dirname(readInstalledQrScript(sandboxHostDir, 'muse')));
+            const qrDirEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, qrDirHost) : qrDirHost;
+            const sv = await execInstallOrOffline('muse-validate', 'muse', ['skills', 'validate', qrDirEffective, '--json'], { timeoutMs: 30_000 });
+            checkCancelled();
+            fs.writeFileSync(path.join(rawDir, 'logs', 'muse-offline.log'), [pl.stdout, sl.stdout, sv.stdout, ec.stdout].join('\n---\n'), 'utf8');
+            try {
+              const pDoc = JSON.parse(pl.stdout);
+              const sDoc = JSON.parse(sl.stdout);
+              const vDoc = JSON.parse(sv.stdout);
+              const hasGskPlugin = Array.isArray(pDoc.plugins) && pDoc.plugins.some((p) => (p.name === 'gsk' || p.id === 'gsk' || p.plugin?.id === 'gsk' || p.record?.id === 'gsk') && p.active !== false && p.record?.enabled !== false);
+              const gskSkills = (sDoc.skills || []).filter((s) => String(s.name || '').startsWith('plugin:gsk:'));
+              const noDiags = !Array.isArray(sDoc.diagnostics) || sDoc.diagnostics.length === 0;
+              const validQr = vDoc.valid === true;
+              const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
+              let smokeOk = true;
+              if (opts.museSettingsSmoke && !useDocker) {
+                const smokeRes = runMuseSettingsSmoke({ env });
+                smokeOk = Boolean(smokeRes.ok);
+                fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+              }
+              okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk && smokeOk;
+              discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk}, smoke=${smokeOk})`;
+            } catch (e) {
+              discoveryNote = `muse offline parse error: ${e.message}`;
+            }
+            discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
           }
-          discoveryOk = discoveryOk && pl.status === 0 && sl.status === 0 && sv.status === 0 && ec.status === 0 && okMuse;
         } else if (harness === 'hermes') {
           const cfgRaw = safeReadContainedText(sandboxHostDir, path.join('.hermes', 'config.yaml')) || '';
           const cfgPathRes = await execInstallOrOffline('hermes-config-path', 'hermes', ['config', 'path'], { timeoutMs: 30_000 });
@@ -1786,7 +1879,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
         }
 
         // 4. Zero-model direct helper baseline from installed skill copy
-        const installedQrHost = readInstalledQrScript(sandboxHostDir, harness);
+        const installedQrHost = readInstalledQrScript(sandboxHostDir, harness, { resolverOnly: isResolverOnlyMode });
         const installedQrEffective = useDocker ? '/proof-home/' + path.relative(sandboxHostDir, installedQrHost) : installedQrHost;
         const baseSvgHost = path.join(sandboxHostDir, 'tmp', `baseline-${harness}.svg`);
         const baseSvgEffective = useDocker ? `/proof-home/tmp/baseline-${harness}.svg` : baseSvgHost;

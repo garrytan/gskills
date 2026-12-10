@@ -287,12 +287,34 @@ bun install -g github:garrytan/gbrain#stable
 
 Then run `./install.mjs` again from `~/gskills`, so GBrain's catalogs are rebuilt.
 
+## Resolver-only mode (`--resolver-only` / `--no-resolver-only`)
+
+For **Claude Code**, **Hermes Agent**, and **Muse Code**, you can opt into path-routed resolver-only mode to eliminate startup skill catalog tokens while keeping per-turn local resolution and activation tracking:
+
+```bash
+# Bare form applies to every selected harness; comma-scoped form targets specific harnesses:
+~/gskills/install.mjs --yes --harness claude-code --resolver-only
+~/gskills/install.mjs --yes --harness muse --resolver-only
+~/gskills/install.mjs --yes --harness claude-code,muse --resolver-only=muse
+
+# Switch back at any time (bare or comma-scoped):
+~/gskills/install.mjs --yes --harness claude-code --no-resolver-only
+~/gskills/install.mjs --yes --harness muse --no-resolver-only
+```
+
+- **Upgrade precedence:** Existing plugin/default installs stay on their current carrier across upgrades and `gskills sync`; `gskills status` and `gskills doctor` print an optional one-line migration offer instead of switching silently.
+- **Claude Code (`--resolver-only`):** Detaches `gsk@gsk-local` (backing up any user-edited plugin files to `~/gskills-kept-*`), indexes `claude-code-user` from `~/.gskills/skills`, wires path-routed `UserPromptSubmit`, `SessionStart`, and `PostToolUse` (`Read|Skill`, preserving foreign hooks in their original matcher group), and refuses installation if GBrain owns Claude hooks. Default installs remain on `gsk@gsk-local` plugin mode.
+- **Muse Code (`--resolver-only`):** Detaches the `gsk` plugin (removing ~44.8 KB of startup plugin metadata), writes strict closed-schema v1 hooks (`schema_version: 1`, `SessionStart`, `UserPromptSubmit`, `PostToolUse` `Read|read_file`, integer-second timeouts, zero unknown handler fields) to `$XDG_CONFIG_HOME/muse/settings.json`, and indexes `muse-user`. Fails closed with `GSKILLS_MUSE_SETTINGS_UNSUPPORTED` if `settings.json` is malformed or declares a `schema_version` other than `1`. Shipped opt-in with `delivery_verified: false` until live provider-backed `muse exec` verification passes.
+- **Offline verification:** After install, test routing immediately with `gskills skills resolve --text "make a QR code" --harness <harness> --catalog <catalog>`.
+
 ## Muse Code
 
-Verify Muse Code is on `PATH` and install a focused set so startup skill metadata stays under Muse Code's 32 KB compaction cap:
+Verify Muse Code is on `PATH` and install a focused set so startup skill metadata stays under Muse Code's 32 KB compaction cap, or opt into `--resolver-only` hooks above:
 
 ```bash
 muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>
+# or opt into zero-startup-metadata hooks:
+muse --version && ~/gskills/install.mjs --yes --harness muse --resolver-only
 ```
 
 Run `gskills sets` to inspect available sets and narrow with `gskills remove <set>` if Muse prints a 32 KB catalog warning (see [Troubleshooting](troubleshooting.md)).

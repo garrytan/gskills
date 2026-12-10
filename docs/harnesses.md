@@ -6,11 +6,11 @@ gskills installs into five terminal coding harnesses—**Claude Code** (`claude-
 
 | Harness | CLI flag | Initiative level | Install mechanism | Native hooks & MCP guard | Local `../../../lib/` scripts |
 |---|---|---|---|---|---|
-| **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`) | Yes (`~/.claude/settings.json`) | Intact inside plugin bundle |
+| **Claude Code** | `--harness claude-code` | Level 0–3 (default 2) | Local plugin `gsk@gsk-local` (`~/.gskills/claude-marketplace`), or opt-in `--resolver-only` (`claude-code-user` + path-routed hooks, 0 startup tokens) | Yes (`~/.claude/settings.json`; `PostToolUse` `Skill` in plugin mode, `Read\|Skill` in `--resolver-only`) | Intact inside plugin bundle (or `~/.gskills/lib` in `--resolver-only`) |
 | **Codex** | `--harness codex` | Level 0–3 (default 2) | Hook-routed resolver (`~/.codex/hooks.json` -> `~/.gskills/skills`) | Yes (approve via Codex `/hooks`) | Intact inside `~/.gskills/lib` |
 | **Hermes Agent** | `--harness hermes` | Level 0–3 (`docs/hermes.md`) | Lossless `skills.external_dirs` + `pre_llm_call`/`post_tool_call` hooks in `~/.hermes/config.yaml`, optional low-idle `--resolver-only` path-routed mode, or GBrain split ownership | Native hooks yes; MCP guard off in v1 (`guard: false`) | Intact inside `~/.gskills/lib` |
 | **Grok Build** | `--harness grok` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/grok/gsk`) via `grok plugin install --trust` | No native Grok hooks in v1 (inherits Claude hooks if Claude is also installed) | Intact inside plugin bundle |
-| **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user` | No native Muse hooks in v1 | Intact inside plugin bundle |
+| **Muse Code** | `--harness muse` | Level 0 (on-request) | Self-contained local `gsk` plugin (`~/.gskills/plugins/muse/gsk`) via `muse plugins install --scope user`, or opt-in `--resolver-only` (detaches plugin, wires v1 hooks in `~/.config/muse/settings.json`, `delivery_verified: false`) | Opt-in closed-schema v1 hooks in `--resolver-only` (`UserPromptSubmit`, `SessionStart`, `PostToolUse` `Read\|read_file`) | Intact inside plugin bundle (or `~/.gskills/lib` in `--resolver-only`) |
 | **Grok Bot** | `--harness grok-bot` | Level 0 (on-request) | No-follow workflow projection into `/home/box/agent-data/workflows/<slug>/` (`--grok-bot-dir` / `GSKILLS_GROK_BOT_DIR`) with single-line YAML description normalization and optional remote `--with-brain` | No native hooks; hosted box discovers `workflows/*/SKILL.md` | Backing scripts/lib/config stay in `~/.gskills`; rendered Markdown rewrites script paths to exact absolute paths |
 
 None of these adapters writes into `~/.agents/skills/`. All four CLIs scan `~/.agents/skills/`, so writing gskills there would duplicate Claude Code skills, bypass Codex's hook-gated resolver, and break the 43 skill scripts that import `../../../lib/`.
@@ -178,7 +178,10 @@ node tools/harness-proof/run.mjs \
   --allow-partial \
   --html ./proof-card.html
 
-# Hermes-specific options:
+# Resolver-only and offline settings smoke options:
+node tools/harness-proof/run.mjs --offline --harness claude-code --claude-mode resolver-only
+node tools/harness-proof/run.mjs --offline --harness muse --muse-mode resolver-only --muse-settings-smoke
+node tools/harness-proof/muse-settings-smoke.mjs
 node tools/harness-proof/run.mjs --offline --harness hermes --hermes-mode resolver-only --hermes-floor-smoke
 ```
 

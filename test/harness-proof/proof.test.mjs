@@ -2050,4 +2050,33 @@ describe('Hermes harness-proof: pinning, strict parser, normalized pricing, and 
     });
     expect(summaryWithoutRaw).not.toContain('Raw diagnostics:');
   });
+
+  test('CLI parses --claude-mode, --muse-mode, and --muse-settings-smoke and verifyCleanUninstall flags leftover Muse hooks', () => {
+    const opts = parseArgs([
+      '--offline',
+      '--harness', 'claude-code,muse',
+      '--claude-mode', 'resolver-only',
+      '--muse-mode', 'resolver-only',
+      '--muse-settings-smoke',
+    ]);
+    expect(opts.claudeMode).toBe('resolver-only');
+    expect(opts.museMode).toBe('resolver-only');
+    expect(opts.museSettingsSmoke).toBe(true);
+    expect(() => parseArgs(['--claude-mode', 'bogus'])).toThrow(/Invalid --claude-mode/);
+    expect(() => parseArgs(['--muse-mode', 'bogus'])).toThrow(/Invalid --muse-mode/);
+
+    const sb = mkTmp('hp-muse-clean-');
+    fs.mkdirSync(path.join(sb, '.config', 'muse'), { recursive: true });
+    fs.writeFileSync(
+      path.join(sb, '.config', 'muse', 'settings.json'),
+      JSON.stringify({ schema_version: 1, hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'bun gskills-hook.mjs session-start --harness muse', timeout: 10 }] }] } }),
+      'utf8',
+    );
+    const dirty = verifyCleanUninstall(sb, 'muse');
+    expect(dirty.ok).toBe(false);
+    expect(dirty.issues.some((x) => x.includes('muse settings.json still references gskills-hook'))).toBe(true);
+
+    fs.writeFileSync(path.join(sb, '.config', 'muse', 'settings.json'), JSON.stringify({ schema_version: 1, hooks: {} }), 'utf8');
+    expect(verifyCleanUninstall(sb, 'muse').ok).toBe(true);
+  });
 });

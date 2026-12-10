@@ -851,7 +851,7 @@ Runtime resolution (`@gskills/core`), static checks (`lib/compose-check.mjs`, `n
 
 ## gskills_muse_settings_unsupported
 
-Muse Code's `settings.json` declares an unsupported `schema_version` (only `schema_version: 1` is supported by gskills' hook editor). Nothing was changed. Upgrade gskills to a version that supports the new schema, or keep Muse's plugin carrier with `--harness muse --no-resolver-only`.
+Muse Code's `settings.json` is malformed JSON, has a non-object root or non-object `hooks` field, or declares an unsupported `schema_version` (only `schema_version: 1` is supported by gskills' closed-schema hook editor). Nothing was changed. Fix `settings.json` (or upgrade gskills for a newer schema), or keep Muse's plugin carrier with `--harness muse --no-resolver-only`.
 
 ## gskills_doctor_claude_gbrain_conflict
 
@@ -859,5 +859,5 @@ Claude Code is configured in `--resolver-only` mode (with its plugin removed), a
 
 ## gskills_doctor_resolver_health
 
-A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
+A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, a failed keyless offline shadow resolve probe, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
 
