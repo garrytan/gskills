@@ -735,6 +735,7 @@ export class IndexReader {
   private idMap: Map<string, number> | null = null;
   private idLookups = 0;
   private _readBytes = 0;
+  private _digest: { size: number; sha256: string } | null = null;
   /** Warm per-doc cache for legacy `composes_missing` disk probe (cleared when the index reloads). */
   readonly diskComposesCache = new Map<number, boolean>();
   readonly diskMutatingCache = new Map<number, boolean>();
@@ -862,6 +863,9 @@ export class IndexReader {
   /** Package-internal diagnostic: true when serving from an in-memory buffer rather than fd pread. */
   get _isInMemory(): boolean { return this.buf !== null; }
 
+  /** Byte length of the opened index file (from the in-memory buffer or opened fd, never re-opening by path). */
+  get fileSize(): number { return this.buf !== null ? this.buf.byteLength : fstatSync(this.fd).size; }
+
   static open(
     path: string,
     fixArgv?: string[],
@@ -877,16 +881,21 @@ export class IndexReader {
     return IndexReader.openInternal(path, false, fixArgv, prefix, 0, catalog);
   }
 
-  /** Authenticate the index bytes against its receipt without TOCTOU (hashes in-memory buffer directly or streams open fd). */
-  fileDigest(): { size: number; sha256: string } {
+  /** Authenticate the index bytes against its receipt without TOCTOU (caches immutable in-memory buffer snapshots only; revalidates live fd-backed readers; honors optional deadline check callback). */
+  fileDigest(check?: () => void): { size: number; sha256: string } {
+    check?.();
     if (this.buf !== null) {
-      return { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
+      if (this._digest === null) {
+        this._digest = { size: this.buf.byteLength, sha256: createHash('sha256').update(this.buf).digest('hex') };
+      }
+      return this._digest;
     }
     const size = fstatSync(this.fd).size;
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(64 * 1024);
     let pos = 0;
     while (pos < size) {
+      check?.();
       const n = readSync(this.fd, chunk, 0, Math.min(chunk.length, size - pos), pos);
       if (n <= 0) throw corruptIndexError(`short read during fileDigest (expected ${size} bytes, got ${pos})`, this.errOpts);
       this._readBytes += n;

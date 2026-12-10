@@ -1967,3 +1967,135 @@ Amendment 94 (`readme-craft-v4` / `readme-craft-v4-all-sets`) passed all 16 Chan
 Use the same controls and decision rule as Amendments 89-94. On the clean commit containing this amendment, run both `--counted --engine core` installations paired against Amendment 94 (`--previous bench/results/readme-craft-v4` and `--previous bench/results/readme-craft-v4-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`) and installed `gstack` `50cc29670097`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/readme-craft-v4-2` (`--label readme-craft-v4-2`) and all-sets to `bench/results/readme-craft-v4-2-all-sets` (`--label readme-craft-v4-2-all-sets --sets all`).
 
 Require both prior-run comparisons to pass the 3-point wave gate (exit code != 4), 40/40 canonical `scoreRow` parity (`0` mismatches, `0` errors) across all setups, and exit `0` from `bun bench/gate.ts bench/results/readme-craft-v4-2 --sets-dir bench/results/readme-craft-v4-2-all-sets` against `bench/gate.json`'s active `router-v4-bridge-2` baseline. Commit the two receipts, summaries, and slimmed held-out per-row files under `bench/results/readme-craft-v4-2` and `bench/results/readme-craft-v4-2-all-sets`, and update `test/bench/recount.test.ts` for the 12 added per-row files (1,058 to 1,070). Keep `readme-craft-v4` and `readme-craft-v4-all-sets` as history. Do not change `bench/gate.json`, held-out rows, labels, release bars, or the archived `pub-7` table in `README.md`.
+
+## Amendment 96 (2026-12-09) — Pre-v1.1.0 `@gskills/core` hardening and calibrated `v4` lexical gate
+
+Everything above this heading is unchanged. This amendment was written before any counted run it describes and applies to runs after it. No held-out row was opened or scored to write it.
+
+### Motivation
+
+Before cutting `@gskills/core@1.1.0`, two groups of changes land together in `packages/core/`, `lib/core/`, `lib/install/`, and `.github/workflows/release-train.yml`:
+
+1. **Four pre-v1.1.0 hardening fixes (score-invariant on healthy `v4` catalogs):**
+   - **Per-build-generation rebuild retry-cap keying:** `scheduleStaleRebuilds` in `packages/core/src/resolver/hook-lane.ts` keys its 3-attempt retry cap on `${version}:${index_hash}:${build.generation}:${build.built_at}:${kind}`, so a successful rebuild that yields the same index hash advances the key and resets the retry budget while persistently failing rebuilds remain bounded at 3 attempts.
+   - **Standalone catalog and integrity checks in `gskills doctor`:** `inspectResolverIndexes` in `lib/install/receipt.mjs` checks that every configured standalone catalog exists across active local harness roots (including Hermes `gbrain-fallback`), validates `receipt.schema_version === 1`, `receipt.ranker.id === RANKER_ID`, and a 64-hex `receipt.index.index_hash`, and verifies `reader.header.ranker.version === foundVersion` plus `reader.fileDigest().sha256 === expectedHash`.
+   - **Descriptor-backed size and authenticated digest verification:** `IndexReader` in `packages/core/src/resolver/index-format.ts` exposes `fileSize` from the opened buffer/descriptor (eliminating the path-based `statSync` TOCTOU check in `openCatalogIndex`); `resolve.ts` adds `verifyDigest?: boolean` and verifies `IndexReader.fileDigest().sha256` against `receipt.index.index_hash` whenever `verifyDigest` is enabled or `expected_catalog_hash` is supplied; `lib/install/compose-cli.mjs` passes `verifyDigest: !ephemeralView` on `runPromptResolve`.
+   - **Release-train missing-asset recovery:** `.github/workflows/release-train.yml` checks `gh release view` for both `gskills-core-${CORE_VER}.tgz` and `gskills-core-${CORE_VER}.tgz.sha256` when `tag_exists=true` and `runtime_changed=true`, preventing `needs_release=false` short-circuiting when a tag exists without its published tarball and checksum assets.
+
+2. **Calibrated `v4` lexical gating (fixes `TOP_GATE_DEFAULT=0.6` false-trigger inflation):**
+   - Under `v4`, raw `ratio >= top_gate` (`0.6`) treats single common-term hits on long prompts and multi-catalog noise identically to focused skill requests, driving no-skill false-blocks to `27%–31%` on `--half dev` and `29%–38%` on prior held-out runs.
+   - Replace the raw `ratio >= gate` check on `v4` (`hasNgrams`) catalogs in `packages/core/src/resolver/{limits.ts,resolve.ts}` with a compact calibrated gate scaled linearly by `scale = gate / TOP_GATE_DEFAULT` (`top_gate <= 0` disables gating; legacy `v3` catalogs retain `ratio >= gate`):
+     - `V4_GATE_RATIO_FLOOR = 0.4` (hard floor `ratio >= 0.4 * scale`).
+     - `V4_GATE_MIN_QIDF_FOR_RESCUE = 0.5` (queries whose corpus direct-term IDF ratio `qIdfR < 0.5` must clear raw `ratio >= gate`, blocking single common-word grazing).
+     - `V4_GATE_COVERAGE_WEIGHT = 2.0`, `V4_GATE_NGRAM_WEIGHT = 1.0`, `V4_GATE_BASE = 1.05`, `V4_GATE_CATALOG_SLOPE = 0.14`, `V4_GATE_CATALOG_REF = 100`: require `ratio + 2.0 * (ratio / max(1, qIdfR)) + 1.0 * ngramSim >= (1.05 + 0.14 * ln(max(1, totalN / 100))) * scale`.
+
+### Development-half validation (`--half dev`, zero held-out rows touched)
+
+Evaluated on `--half dev` against Amendment 95 (`readme-craft-v4-2` / `readme-craft-v4-2-all-sets`, `engine_sha256` `e6006dd9e42c`) on rebuilt `lib/core/` (`engine_sha256` `535a211d93bf`), pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), and `gstack` `50cc29670097`:
+
+| Setup (`--half dev`) | Default right skill (of 555) | Default shown when none (of 421) | All-sets right skill (of 993) | All-sets shown when none (of 421) |
+|---|---|---|---|---|
+| `claude-code` | `292 -> 289` (`-0.54` pts) | `114 -> 78` (`-8.55` pts, `18.5%`) | `676 -> 678` (`+0.20` pts) | `123 -> 81` (`-9.98` pts, `19.2%`) |
+| `claude-code+gstack` | `278 -> 279` (`+0.18` pts) | `123 -> 74` (`-11.64` pts, `17.6%`) | `670 -> 667` (`-0.30` pts) | `131 -> 70` (`-14.49` pts, `16.6%`) |
+| `codex` | `292 -> 289` (`-0.54` pts) | `114 -> 78` (`-8.55` pts, `18.5%`) | `676 -> 678` (`+0.20` pts) | `123 -> 81` (`-9.98` pts, `19.2%`) |
+| `codex+gstack` | `281 -> 277` (`-0.72` pts) | `117 -> 76` (`-9.74` pts, `18.1%`) | `667 -> 667` (`0.00` pts) | `131 -> 74` (`-13.54` pts, `17.6%`) |
+
+### Counted bridge runs and active baseline
+
+On the clean commit containing this amendment and rebuilt `lib/core/` (`engine_sha256` `535a211d93bf`), run both `--counted --engine core` installations paired against Amendment 95 (`--previous bench/results/readme-craft-v4-2` and `--previous bench/results/readme-craft-v4-2-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge` (`--label v4-gate-bridge`) and all-sets to `bench/results/v4-gate-bridge-all-sets` (`--label v4-gate-bridge-all-sets --sets all`).
+
+Require both prior-run comparisons to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge --sets-dir bench/results/v4-gate-bridge-all-sets --bridge-base bench/results/readme-craft-v4-2 --bridge-all-sets bench/results/readme-craft-v4-2-all-sets` (16/16 cells pass with the retired `e6006dd9e42c` epoch's closing carry from `router-v4-bridge-2 -> readme-craft-v4-2`), and exit `0` from `bun bench/recount.ts`. Advance `bench/gate.json` `baseline` to `bench/results/v4-gate-bridge` and `bench/results/v4-gate-bridge-all-sets` (archiving the `e6006dd9e42c` epoch at `readme-craft-v4-2` / `readme-craft-v4-2-all-sets` with its closing carry segment from `router-v4-bridge-2`, keeping `archived_epochs[0]` verbatim, active `segments: []`, `limit_points: 1`), update `bench/recount.ts` to pair `readme-craft-v4-2 -> v4-gate-bridge`, and update `test/bench/recount.test.ts` (1,070 to 1,082 per-row files) plus `test/bench/{gate,prereg}.test.ts`. `skills/`, `sets.json`, `brain-modes.json`, `coverage/gbrain-skills.json`, all 3,008 row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged. This PR merges via a merge commit (`--merge`) so the counted commit stays in `main`'s history.
+
+## Amendment 97 (2026-12-09) — Remove query-length penalty from calibrated `v4` lexical gate after Amendment 96 held-out failure
+
+Everything above this heading is unchanged. This amendment was written before the Amendment 97 counted runs it describes and applies to runs after it.
+
+### Held-out exposure disclosure and root cause
+
+Amendment 96's counted bridge runs (`bench/results/v4-gate-bridge` and `bench/results/v4-gate-bridge-all-sets`, measured on clean commit `e8e8c9e`, `engine_sha256` `535a211d93bf`, preserved verbatim as history) passed all 8 no-skill Change Gate cells (`-3.94` to `-13.15` pts, reducing held-out no-skill false-blocks from `29.0%–38.4%` to `23.7%–27.9%`) with `40/40` parity (`0` mismatches, `0` errors), but **failed** all 8 right-skill Change Gate cells (`-1.43` to `-3.32` pts vs `router-v4-bridge-2`, exceeding the `1.00`-point limit) and failed the `3.0`-point Wave Gate on `default/claude-code+gstack` (`-3.4` pts, exit `4`).
+
+No held-out row text was inspected to diagnose the failure. Aggregate row-length statistics and stratified `--half dev` AUROC analysis (`skill-text` vs `task-list` vs `no-skill`) identified the exact structural root cause:
+
+- `dev:skill` is `70.6%` short `skill-text` prompts (mean `12.2` words) and `29.4%` longer `task-list` prompts (mean `22.8` words), whereas `heldout:skill` is `53.2%` longer `task-list` prompts (mean `29.2` words) and `46.8%` `skill-text` prompts (mean `23.5` words), while `no-skill` prompts average `12.1` words in both halves.
+- Dividing `ratio / max(1, queryIdfRatio)` in Amendment 96 systematically penalized longer natural `task-list` prompts relative to shorter `no-skill` prompts. On `--half dev`, query-length normalization (`norm`) and top-1/top-2 margin (`r1/r2`, `r1 - r2`) both show `AUROC = 0.26–0.46` (anti-correlated) on `default` `skill:task-list` vs `no-skill`, whereas length-invariant `ratio + ngramSim` is strictly strongest across all setups (`AUROC = 0.907–0.948` on `skill-text`, `0.713–0.912` on `task-list`).
+
+### Simplified length-invariant `v4` gate
+
+Remove `queryIdfRatioOf`, `V4_GATE_COVERAGE_WEIGHT`, and `V4_GATE_MIN_QIDF_FOR_RESCUE` from `packages/core/src/resolver/{limits.ts,resolve.ts}`, replacing them with a length-invariant linear combination of raw `ratio` and metadata-only `ngramSim` with gentle log catalog-size normalization above 100 skills (scaled linearly by `scale = gate / TOP_GATE_DEFAULT`; `top_gate <= 0` disables gating; legacy `v3` catalogs retain `ratio >= gate`):
+
+- `V4_GATE_RATIO_FLOOR = 0.52`, `V4_GATE_NGRAM_WEIGHT = 2.0`, `V4_GATE_BASE = 0.83`, `V4_GATE_CATALOG_SLOPE = 0.05`, `V4_GATE_CATALOG_REF = 100`.
+- Require `ratio >= 0.52 * scale` and `ratio + 2.0 * ngramSim >= (0.83 + 0.05 * ln(max(1, totalN / 100))) * scale`.
+
+All four pre-v1.1.0 hardening fixes from Amendment 96 remain unchanged.
+
+### Development-half validation (`--half dev`)
+
+Evaluated on `--half dev` against Amendment 95 (`readme-craft-v4-2` / `readme-craft-v4-2-all-sets`, `engine_sha256` `e6006dd9e42c`) on rebuilt `lib/core/` (`engine_sha256` `48b72bcd1250`), pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), and `gstack` `50cc29670097`:
+
+| Setup (`--half dev`) | Default right skill (of 555) | Default shown when none (of 421) | All-sets right skill (of 993) | All-sets shown when none (of 421) |
+|---|---|---|---|---|
+| `claude-code` | `292 -> 291` (`-0.18` pts) | `114 -> 95` (`-4.51` pts, `22.6%`) | `676 -> 680` (`+0.40` pts) | `123 -> 109` (`-3.33` pts, `25.9%`) |
+| `claude-code+gstack` | `278 -> 280` (`+0.36` pts) | `123 -> 95` (`-6.65` pts, `22.6%`) | `670 -> 669` (`-0.10` pts) | `131 -> 100` (`-7.36` pts, `23.8%`) |
+| `codex` | `292 -> 291` (`-0.18` pts) | `114 -> 95` (`-4.51` pts, `22.6%`) | `676 -> 680` (`+0.40` pts) | `123 -> 109` (`-3.33` pts, `25.9%`) |
+| `codex+gstack` | `281 -> 282` (`+0.18` pts) | `117 -> 92` (`-5.94` pts, `21.9%`) | `667 -> 672` (`+0.50` pts) | `131 -> 102` (`-6.89` pts, `24.2%`) |
+
+### Counted bridge runs and active baseline
+
+On the clean commit containing this amendment, Amendment 96's archived runs (`bench/results/v4-gate-bridge` and `bench/results/v4-gate-bridge-all-sets`), and rebuilt `lib/core/` (`engine_sha256` `48b72bcd1250`), run both `--counted --engine core` installations paired against Amendment 95 (`--previous bench/results/readme-craft-v4-2` and `--previous bench/results/readme-craft-v4-2-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-2` (`--label v4-gate-bridge-2`) and all-sets to `bench/results/v4-gate-bridge-2-all-sets` (`--label v4-gate-bridge-2-all-sets --sets all`).
+
+Require both prior-run comparisons to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-2 --sets-dir bench/results/v4-gate-bridge-2-all-sets --bridge-base bench/results/readme-craft-v4-2 --bridge-all-sets bench/results/readme-craft-v4-2-all-sets` (16/16 cells pass with the retired `e6006dd9e42c` epoch's closing carry from `router-v4-bridge-2 -> readme-craft-v4-2`), and exit `0` from `bun bench/recount.ts`. Advance `bench/gate.json` `baseline` to `bench/results/v4-gate-bridge-2` and `bench/results/v4-gate-bridge-2-all-sets` (archiving the `e6006dd9e42c` epoch at `readme-craft-v4-2` / `readme-craft-v4-2-all-sets` with its closing carry segment from `router-v4-bridge-2`, keeping `archived_epochs[0]` verbatim, active `segments: []`, `limit_points: 1`), update `bench/recount.ts` to pair `readme-craft-v4-2 -> v4-gate-bridge-2` while checking every committed run including `v4-gate-bridge`, and update `test/bench/recount.test.ts` (1,070 to 1,094 per-row files across both preserved Amendment 96 and Amendment 97 bridge runs) plus `test/bench/{gate,prereg}.test.ts`. `skills/`, `sets.json`, `brain-modes.json`, `coverage/gbrain-skills.json`, all 3,008 row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged. This PR merges via a merge commit (`--merge`) so the counted commit stays in `main`'s history.
+
+## Amendment 98 (2026-12-09) — Enforce strict `ratio >= top_gate` floor in calibrated `v4` lexical gate
+
+Everything above this heading is unchanged. This amendment was written before the Amendment 98 counted runs it describes and applies to runs after it.
+
+### Root cause found by offline skill routing tests
+
+Amendment 97's counted runs (`bench/results/v4-gate-bridge-2` and `bench/results/v4-gate-bridge-2-all-sets`, measured on clean commit `71dcda6`, `engine_sha256` `48b72bcd1250`, preserved verbatim as history) passed all 16 Change Gate cells, but lowered the raw-ratio floor from `TOP_GATE_DEFAULT = 0.60` to `V4_GATE_RATIO_FLOOR = 0.52`. That loosened the lexical gate for prompts with `0.52 <= ratio < 0.60` and moderate character n-gram overlap (`ngramSim ~ 0.17–0.18`), causing previously blocked null queries in `test/skills/{automate-workflow,asi-open-source,gskills-sync}/` (for example `"explain the difference between TCP and UDP in two paragraphs"` and `"translate good morning into Spanish"`) to flip from blocked to false-triggering.
+
+### Strict monotonic `v4` lexical gate
+
+Remove `V4_GATE_RATIO_FLOOR` from `packages/core/src/resolver/{limits.ts,resolve.ts}` and enforce `ratio >= gate` unconditionally before checking the `v4` compound threshold (scaled linearly by `scale = gate / TOP_GATE_DEFAULT`; `top_gate <= 0` disables gating; legacy `v3` catalogs retain `ratio >= gate`):
+
+- `V4_GATE_NGRAM_WEIGHT = 2.5`, `V4_GATE_BASE = 0.78`, `V4_GATE_CATALOG_SLOPE = 0.10`, `V4_GATE_CATALOG_REF = 100`.
+- Require `ratio >= gate` AND `ratio + 2.5 * ngramSim >= (0.78 + 0.10 * ln(max(1, totalN / 100))) * scale`.
+
+Because `ratio >= gate` runs first, the calibrated `v4` gate is a strict tightening of legacy `ratio >= top_gate` and can never introduce a new false trigger on any query previously blocked by `ratio >= top_gate`. All four pre-v1.1.0 hardening fixes remain unchanged (with `lib/install/receipt.mjs` skipping `status === 'failed'` harnesses when checking expected standalone catalogs, and `packages/core/test/router-v4.test.mjs` passing explicit 5 s worker-start and turn deadlines matching `runtime-state.test.mjs` to prevent CI worker-startup deadline flakes).
+
+### Development-half validation (`--half dev`)
+
+Evaluated on `--half dev` against Amendment 95 (`readme-craft-v4-2` / `readme-craft-v4-2-all-sets`, `engine_sha256` `e6006dd9e42c`) on rebuilt `lib/core/` (`engine_sha256` `391a5fde0329`), pinned `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), and `gstack` `50cc29670097`:
+
+| Setup (`--half dev`) | Default right skill (of 555) | Default shown when none (of 421) | All-sets right skill (of 993) | All-sets shown when none (of 421) |
+|---|---|---|---|---|
+| `claude-code` | `292 -> 290` (`-0.36` pts) | `114 -> 108` (`-1.43` pts, `25.7%`) | `676 -> 674` (`-0.20` pts) | `123 -> 113` (`-2.38` pts, `26.8%`) |
+| `claude-code+gstack` | `278 -> 276` (`-0.36` pts) | `123 -> 110` (`-3.09` pts, `26.1%`) | `670 -> 667` (`-0.30` pts) | `131 -> 114` (`-4.04` pts, `27.1%`) |
+| `codex` | `292 -> 290` (`-0.36` pts) | `114 -> 108` (`-1.43` pts, `25.7%`) | `676 -> 674` (`-0.20` pts) | `123 -> 113` (`-2.38` pts, `26.8%`) |
+| `codex+gstack` | `281 -> 280` (`-0.18` pts) | `117 -> 107` (`-2.38` pts, `25.4%`) | `667 -> 665` (`-0.20` pts) | `131 -> 117` (`-3.33` pts, `27.8%`) |
+
+### Counted bridge runs and active baseline
+
+On the clean commit containing this amendment, Amendment 96's and Amendment 97's archived runs (`v4-gate-bridge*` and `v4-gate-bridge-2*`), and rebuilt `lib/core/` (`engine_sha256` `391a5fde0329`), run both `--counted --engine core` installations paired against Amendment 95 (`--previous bench/results/readme-craft-v4-2` and `--previous bench/results/readme-craft-v4-2-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-3` (`--label v4-gate-bridge-3`) and all-sets to `bench/results/v4-gate-bridge-3-all-sets` (`--label v4-gate-bridge-3-all-sets --sets all`).
+
+Require both prior-run comparisons to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-3 --sets-dir bench/results/v4-gate-bridge-3-all-sets --bridge-base bench/results/readme-craft-v4-2 --bridge-all-sets bench/results/readme-craft-v4-2-all-sets` (16/16 cells pass with the retired `e6006dd9e42c` epoch's closing carry from `router-v4-bridge-2 -> readme-craft-v4-2`), and exit `0` from `bun bench/recount.ts`. Advance `bench/gate.json` `baseline` to `bench/results/v4-gate-bridge-3` and `bench/results/v4-gate-bridge-3-all-sets` (archiving the `e6006dd9e42c` epoch at `readme-craft-v4-2` / `readme-craft-v4-2-all-sets` with its closing carry segment from `router-v4-bridge-2`, keeping `archived_epochs[0]` verbatim, active `segments: []`, `limit_points: 1`), update `bench/recount.ts` to pair `readme-craft-v4-2 -> v4-gate-bridge-3` while checking every committed run including `v4-gate-bridge` and `v4-gate-bridge-2`, and update `test/bench/recount.test.ts` (1,070 to 1,106 per-row files across all preserved bridge runs) plus `test/bench/{gate,prereg}.test.ts`. `skills/`, `sets.json`, `brain-modes.json`, `coverage/gbrain-skills.json`, all 3,008 row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged. This PR merges via a merge commit (`--merge`) so the counted commit stays in `main`'s history.
+
+## Amendment 99 (2026-12-09) — Score-invariant review hardening on `@gskills/core` resolver and hook lane
+
+Everything above this heading is unchanged. This amendment was written before the Amendment 99 counted runs it describes and applies to runs after it.
+
+### Scope of score-invariant changes
+
+Address Pass 1 and Pass 2 review findings in `packages/core/src/resolver/{index-format.ts,resolve.ts,hook-lane.ts}` (rebuilt into `lib/core/`, advancing `engine_sha256` from Amendment 98's `391a5fde0329` to `5f3e7d608725`), `lib/install/{compose-cli.mjs,receipt.mjs}`, `.github/workflows/release-train.yml`, and regression tests:
+
+- **`IndexReader.fileDigest(check?)`**: cache digests only for immutable in-memory buffer snapshots (never live file-descriptor readers, which continue to revalidate the open inode) and honor the turn deadline callback `check()` inside the streaming hash loop.
+- **`resolve.ts`**: propagate the failing catalog name from `err.context.catalog` in `failOpen` error output, pass `check()` into `verifyOpenedCatalogDigest`, and retry opening a catalog once cleanly when `verifyDigest: true` catches either `publishing` or a first corrupt digest mismatch from a concurrent publish before failing closed on any persistent mismatch.
+- **`hook-lane.ts`**: enforce `cooldownMs` unconditionally in `scheduleBuild` even when `build.generation` / `built_at` advances, target the specific failing `out.catalog` on `skill_index_incompatible` instead of rebuilding healthy sibling catalogs, keep `fallback` generations independent of `build.generation` / `built_at`, and reset `fallback` retry attempts on observed healthy turns while preserving the stamp's cooldown `mtime`.
+- **Installer and release workflow**: verify copied `index.bin` size and SHA-256 against copied `receipt.json` inside the `compose-cli.mjs` mirror retry loop, check `receipt.index.size` alongside `index_hash` in `lib/install/receipt.mjs` doctor, and add a main-ancestor-verified `repair_tag` input, no-op `stable` tag rewrite guard (preserving the 36 h dwell timestamp), and strict HTTP 404 / release-not-found checking to `.github/workflows/release-train.yml`.
+
+None of these changes touch lexical scoring, token weighting, n-gram similarity, or the Amendment 98 strict monotonic `v4` gate (`ratio >= gate` AND `ratio + 2.5 * ngramSim >= (0.78 + 0.10 * ln(max(1, totalN / 100))) * (gate / 0.60)`), so every held-out and dev-half routing count is expected to match Amendment 98 (`v4-gate-bridge-3` / `v4-gate-bridge-3-all-sets`) identically.
+
+### Counted bridge runs and active baseline
+
+On the clean commit containing this amendment, archived runs `v4-gate-bridge*`, `v4-gate-bridge-2*`, and `v4-gate-bridge-3*`, and rebuilt `lib/core/` (`engine_sha256` `5f3e7d608725`), run both `--counted --engine core` installations paired against Amendment 95 (`--previous bench/results/readme-craft-v4-2` and `--previous bench/results/readme-craft-v4-2-all-sets`) pinned to `gbrain@54bee78af91a/skills` (subtree `b018ddb3bbef6c9522c19d3b5d90496a1d443808`), `gstack` `50cc29670097`, `--gskills skills`, unchanged `coverage/gbrain-skills.json`, all 3,008 rows, all four setups, `--parity 40`, `--replay`, and no model router (`$0` external API spend). Write default to `bench/results/v4-gate-bridge-4` (`--label v4-gate-bridge-4`) and all-sets to `bench/results/v4-gate-bridge-4-all-sets` (`--label v4-gate-bridge-4-all-sets --sets all`).
+
+Require both prior-run comparisons to pass the 3-point wave gate (exit code `!= 4`), `40/40` canonical `scoreRow` parity (`0` mismatches, `0` errors) across all 8 setups, qualification of both runs (`unqualified(...) === []`), exit `0` from `bun bench/gate.ts bench/results/v4-gate-bridge-4 --sets-dir bench/results/v4-gate-bridge-4-all-sets --bridge-base bench/results/readme-craft-v4-2 --bridge-all-sets bench/results/readme-craft-v4-2-all-sets` (16/16 cells pass with the retired `e6006dd9e42c` epoch's closing carry from `router-v4-bridge-2 -> readme-craft-v4-2`), and exit `0` from `bun bench/recount.ts`. Advance `bench/gate.json` `baseline` to `bench/results/v4-gate-bridge-4` and `bench/results/v4-gate-bridge-4-all-sets` (with `amendment: "Amendment 99, 2026-12-09"`, archiving the `e6006dd9e42c` epoch at `readme-craft-v4-2` / `readme-craft-v4-2-all-sets` with its closing carry segment from `router-v4-bridge-2`, keeping `archived_epochs[0]` verbatim, active `segments: []`, `limit_points: 1`), update `bench/recount.ts` to pair `readme-craft-v4-2 -> v4-gate-bridge-4` while checking every committed run including `v4-gate-bridge`, `v4-gate-bridge-2`, and `v4-gate-bridge-3`, and update `test/bench/recount.test.ts` (1,106 to 1,118 per-row files across all preserved bridge runs) plus `test/bench/{gate,prereg}.test.ts`. `skills/`, `sets.json`, `brain-modes.json`, `coverage/gbrain-skills.json`, all 3,008 row files, the `70%` / `20%` launch bars, `limit_points = 1`, and the archived `pub-7` table in `README.md` remain unchanged. This PR merges via a merge commit (`--merge`) so the counted commit stays in `main`'s history.

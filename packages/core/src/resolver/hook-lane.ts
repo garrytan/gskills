@@ -2,7 +2,7 @@ import {readJsonFile,readLaneSettings,scanRouterCarriers,LANE_PAYLOAD_CHARS_MAX}
 export {readLaneSettings,skillResolverOwner,type LaneSettings,LANE_PAYLOAD_CHARS_MAX,LANE_PAYLOAD_CHARS_MIN,LANE_PAYLOAD_CHARS_DEFAULT} from '../util/carriers.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, unlinkSync } from 'node:fs';
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Worker } from 'node:worker_threads';
@@ -231,7 +231,7 @@ async function scheduleBuild(
     const ageMs = stampMtime !== null ? Date.now() - stampMtime : Infinity;
     const sameGen = prevGen === generation;
     if (sameGen && prevAttempts >= maxAttempts) return false;
-    if (stampMtime !== null && (sameGen || prevGen === '') && ageMs < cooldownMs) return false;
+    if (stampMtime !== null && ageMs < cooldownMs) return false;
 
     const nextAttempts = sameGen ? prevAttempts + 1 : 1;
     const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
@@ -247,6 +247,42 @@ async function scheduleBuild(
   }
   if (shouldSpawn) spawnFn(args);
   return shouldSpawn;
+}
+
+/** Reset exhausted/accumulated fallback rebuild attempts after a healthy turn while preserving the stamp's cooldown mtime. */
+async function resetFallbackRebuildBudgets(home: string, catalogs: readonly string[]): Promise<void> {
+  const dir = logsDir(home);
+  for (const catalog of catalogs) {
+    let safeName: string;
+    try { safeName = assertCatalogName(catalog); } catch { continue; }
+    const stamp = join(dir, `spawn-${safeName}.stamp`);
+    const lock = join(dir, `spawn-${safeName}.lock`);
+    let raw: string;
+    try { raw = (await readFile(stamp, 'utf8')).trim(); } catch { continue; }
+    if (!raw) continue;
+    let parsed: { generation?: unknown; attempts?: unknown };
+    try { parsed = JSON.parse(raw); } catch { continue; }
+    if (typeof parsed.generation !== 'string' || !parsed.generation.endsWith(':fallback')) continue;
+    const lockToken = `${process.pid}:${randomBytes(8).toString('hex')}`;
+    try {
+      await writeFile(lock, lockToken, { flag: 'wx', mode: 0o600 });
+    } catch { continue; }
+    try {
+      const st = await stat(stamp);
+      const curRaw = (await readFile(stamp, 'utf8')).trim();
+      const cur = JSON.parse(curRaw) as { generation?: unknown };
+      if (typeof cur.generation === 'string' && cur.generation.endsWith(':fallback')) {
+        const tmp = join(dir, `spawn-${safeName}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+        await writeFile(tmp, JSON.stringify({ generation: 'recovered', attempts: 0 }), { mode: 0o600 });
+        await utimes(tmp, st.atime, st.mtime);
+        await rename(tmp, stamp);
+      }
+    } catch { /* best effort */ } finally {
+      try {
+        if ((await readFile(lock, 'utf8')) === lockToken) await unlink(lock);
+      } catch { /* lock already gone */ }
+    }
+  }
 }
 
 export interface LaneIo {
@@ -417,7 +453,11 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
-  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, catalogs, spawnFn, out.error?.code === 'skill_index_incompatible' ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
+    const incompat = out.error?.code === 'skill_index_incompatible';
+    const targetCatalogs = incompat && out.catalog && catalogs.includes(out.catalog) ? [out.catalog] : catalogs;
+    await scheduleStaleRebuilds(io.runtime, home, targetCatalogs, spawnFn, incompat ? { checkIncompatibleReceipt: true, fallbackAllIfNoneIncompatible: true } : {});
+  }
   const routerLog: LaneRouterLog | undefined = out.router ? { by: out.router.answered_by, ...(out.router.fallback ? { code: out.router.fallback.code } : {}), ms: out.router.ms } : undefined;
   const vectors: LaneVectorsLog | undefined = out.vectors ? { used: out.vectors.used, ...(out.vectors.fallback ? { code: out.vectors.fallback.code } : {}), ms: out.vectors.ms } : undefined;
   if (out.error) return { outcome: 'error', code: out.error.code, catalogs, router: routerLog, vectors };
@@ -435,6 +475,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     const gc = { files: LANE_GC_FILES, until: performance.now() + turnLeft() - GC_RESERVE_MS };
     await commitSessionAsync(home, posted.pending.key, { ...posted.pending.delta, ...(hookEvent.history !== undefined ? { history: hookEvent.history } : {}) }, ctl.commit, gc);
   }
+  if (!ctl.expired) await resetFallbackRebuildBudgets(home, catalogs).catch(() => { /* best-effort recovery bookkeeping */ });
   if (out.block && !ctl.expired) await (io.adapters?.dormancy?.noteSurfaced ?? noteSurfaced)(home, out.suggestions.flatMap(s => [s.name, ...(s.path ? [basename(dirname(s.path))] : [])]), harness, undefined, harness === 'hermes' && io.runtime.hermesActivationObservable !== undefined ? { observable: io.runtime.hermesActivationObservable } : undefined).catch(() => { /* the surfaced record never fails a turn, and runs after the session commit */ });
   return { outcome, catalogs, router: routerLog, vectors };
 }
@@ -522,8 +563,16 @@ async function scheduleStaleRebuilds(
       if (!subArgv) continue;
       const recVer = validShape ? String(receipt.ranker.version) : 'invalid';
       const recHash = validShape && typeof receipt.index?.index_hash === 'string' ? receipt.index.index_hash : 'nohash';
+      const recBuildGen = validShape && typeof receipt.build?.generation === 'number' && Number.isInteger(receipt.build.generation)
+        ? String(receipt.build.generation)
+        : 'nogen';
+      const recBuiltAt = validShape && typeof receipt.build?.built_at === 'string' && receipt.build.built_at
+        ? receipt.build.built_at
+        : 'nobuilt';
       const kind = incompatible ? 'incompat' : upgradeable ? 'upgrade' : stale ? 'stale' : 'fallback';
-      const generation = `${recVer}:${recHash}:${kind}`;
+      const generation = kind === 'fallback'
+        ? `${recVer}:${recHash}:${kind}`
+        : `${recVer}:${recHash}:${recBuildGen}:${recBuiltAt}:${kind}`;
       candidates.push({ name, argv: subArgv, generation, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;

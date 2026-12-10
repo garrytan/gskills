@@ -710,5 +710,12 @@ describe("the outputs the workflow reads", () => {
     const promoteRun = String(runtimeSteps[promoteIdx].run ?? "");
     expect(promoteRun).toContain("refs/tags/stable");
     expect(promoteRun).toContain("--force-with-lease");
+
+    expect(planStep?.env?.GH_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
+    expect(planStep?.env?.REPO).toBe("${{ github.repository }}");
+    const planRun = String(planStep?.run ?? "");
+    expect(planRun).toContain('RELEASE_ASSETS_MISSING="true"');
+    expect(planRun).toContain('gh release view "$NEXT_TAG" --repo "$REPO"');
+    expect(planRun).toContain('"$RELEASE_ASSETS_MISSING" != "true"');
   });
 });

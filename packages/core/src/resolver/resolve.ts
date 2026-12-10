@@ -65,7 +65,7 @@ import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX } from './limits.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_NGRAM_WEIGHT } from './limits.js';
 import { TOKENIZER_ID } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { NGRAM_FLOOR } from './ngram.js';
@@ -167,6 +167,8 @@ export interface ResolveOptions {
   router?: boolean | 'openclaw';
   /** Word matching only, whatever the settings say: no skill vectors (so the message never goes to the embedding provider), no model picker and no rebuild stamp. gbrain propose passes it (d14). */
   offline?: boolean;
+  /** Authenticate each opened index.bin against receipt.index.index_hash via IndexReader.fileDigest() (always enforced when input.expected_catalog_hash is set). */
+  verifyDigest?: boolean;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   /** Test/fault-injection hook invoked before expanding each composable primary. */
@@ -203,6 +205,7 @@ export interface ResolveResult {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 function invalid(message: string, suggestion: string): ResolverError {
@@ -300,7 +303,7 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
   const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix, undefined, name);
   let publishing = false;
   try {
-    const size = statSync(catalogFile(home, name, 'index.bin')).size;
+    const size = ix.fileSize;
     if (size !== receipt.index.size || ix.header.ranker.version !== receipt.ranker.version) {
       const again = readReceipt(home, name);
       if (again && again.index.size === size && again.ranker?.version === ix.header.ranker.version) receipt = again;
@@ -308,6 +311,38 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
     }
   } catch (e) { ix.close(); throw e; }
   return { name, receipt, ix, publishing };
+}
+
+/** Verify an opened catalog's index.bin bytes match receipt.index.index_hash (no second-path TOCTOU). */
+function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[], check?: () => void): void {
+  const { size, sha256: actual } = entry.ix.fileDigest(check);
+  const matches = (r: BuildReceipt | null): boolean =>
+    Boolean(r && typeof r.index?.index_hash === 'string' && SHA256_HEX_RE.test(r.index.index_hash)
+      && r.index.index_hash.toLowerCase() === actual
+      && r.index.size === size
+      && r.ranker?.version === entry.ix.header.ranker.version);
+  if (matches(entry.receipt)) return;
+  const again = readReceipt(home, entry.name);
+  if (again && matches(again)) {
+    entry.receipt = again;
+    entry.publishing = false;
+    return;
+  }
+  const prevHash = typeof entry.receipt.index?.index_hash === 'string' ? entry.receipt.index.index_hash.toLowerCase() : '';
+  const againHash = typeof again?.index?.index_hash === 'string' ? again.index.index_hash.toLowerCase() : '';
+  const concurrentlyChanged = Boolean(again && (againHash !== prevHash || again.index?.size !== entry.receipt.index?.size));
+  if (concurrentlyChanged || entry.publishing) {
+    entry.publishing = true;
+    return;
+  }
+  const reason = !SHA256_HEX_RE.test(prevHash)
+    ? 'receipt.json is missing a valid index.index_hash checksum'
+    : 'index.bin checksum does not match receipt.json';
+  throw corruptIndexError(reason, {
+    catalog: entry.name,
+    fixArgv: entry.receipt.build?.rebuild_argv ?? undefined,
+    prefix,
+  });
 }
 
 /**
@@ -486,7 +521,8 @@ export async function runTurn(rawInput: TurnInput | unknown, opts: ResolveOption
     const err = e instanceof ResolverError ? e : new ResolverError('skill_resolver_internal', 'The skill resolver failed unexpectedly; a scrubbed trace was written under skill-index/logs/.', { suggestion: `Run ${cli}skills index status and report the trace if it repeats.`, argv: [...opts.runtime.rebuildCommandPrefix, 'skills', 'index', 'status', '--json'] });
     if (!(e instanceof ResolverError)) logUnexpected(home, opts.runtime.hostVersion, e);
     if (!opts.failOpen || err.usage) throw err;
-    const output = errorTurnOutput(err, { hostVersion: opts.runtime.hostVersion, shadow: input.shadow, catalog: opts.catalogs?.length === 1 ? opts.catalogs[0]! : null });
+    const failingCatalog = typeof err.context?.catalog === 'string' && err.context.catalog ? err.context.catalog : (opts.catalogs?.length === 1 ? opts.catalogs[0]! : null);
+    const output = errorTurnOutput(err, { hostVersion: opts.runtime.hostVersion, shadow: input.shadow, catalog: failingCatalog });
     output.meta.timing_ms = round4(performance.now() - t0);
     return { output, failOpen: true, commit: async () => false };
   }
@@ -510,7 +546,43 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     return wanted;
   };
   try {
-    for (const n of names) { const l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null }; loaded.push(l); l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want); check(); }
+    const mustVerifyDigest = Boolean(opts.verifyDigest || input.expected_catalog_hash !== undefined);
+    for (const n of names) {
+      let l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
+      loaded.push(l);
+      if (mustVerifyDigest) {
+        const allowReopenRetry = Boolean(opts.verifyDigest && input.expected_catalog_hash === undefined);
+        let needsReopen = false;
+        try {
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          if (allowReopenRetry && l.publishing) needsReopen = true;
+        } catch (err) {
+          if (allowReopenRetry && err instanceof ResolverError && err.code === 'skill_index_incompatible' && err.context?.reason === 'corrupt') {
+            needsReopen = true;
+          } else {
+            throw err;
+          }
+        }
+        if (needsReopen) {
+          // Concurrent publish (same-size or different-size) may have landed between opening index.bin and reading receipt.json; reopen once cleanly.
+          loaded.pop();
+          source.done([l]);
+          check();
+          l = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
+          loaded.push(l);
+          verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix, check);
+          if (l.publishing) {
+            throw corruptIndexError('index.bin and receipt.json disagree (mid-publish or tampered)', {
+              catalog: l.name,
+              fixArgv: l.receipt.build?.rebuild_argv ?? undefined,
+              prefix: opts.runtime.rebuildCommandPrefix,
+            });
+          }
+        }
+      }
+      l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want);
+      check();
+    }
     const single = loaded.length === 1 ? loaded[0]! : null;
     const catalog = loaded.map(l => l.name).join('+');
     const catalogHash = single ? single.receipt.catalog.catalog_hash : sha(JSON.stringify(loaded.map(l => [l.name, l.receipt.catalog.catalog_hash])));
@@ -596,9 +668,18 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
+    const passesLexicalGate = (c: number, ratio: number, ngramSim: number): boolean => {
+      const gate = input.top_gate;
+      if (gate === undefined || gate <= 0) return true;
+      if (ratio < gate) return false;
+      if (!loaded[c]!.ix.hasNgrams) return true;
+      const scale = gate / TOP_GATE_DEFAULT;
+      const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF))) * scale;
+      return ratio + V4_GATE_NGRAM_WEIGHT * ngramSim >= thr;
+    };
     const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
-    const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some(r =>
-      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : x.ratio >= input.top_gate)),
+    const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some((r, c) =>
+      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : passesLexicalGate(c, x.ratio, x.ngramSim))),
     );
     let ranks = rankText(input.message);
     if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
@@ -800,7 +881,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.push(x);
       });
     }
-    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : x.ratio >= input.top_gate!);
+    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : passesLexicalGate(x.c, x.ratio, ranks[x.c]!.ngramSimOf(x.doc)));
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;

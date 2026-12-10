@@ -346,6 +346,7 @@ describe('hardware composable skill set (15 skills, full registration & offline 
 
       const hwSet = new Set(HARDWARE_SLUGS);
       let posHits = 0;
+      let ungatedPosHits = 0;
       let posTop1 = 0;
       let nbHits = 0;
       let nullEmpty = 0;
@@ -359,6 +360,11 @@ describe('hardware composable skill set (15 skills, full registration & offline 
         if (row.expected_skill === slug) {
           if (ids.includes(slug)) posHits++;
           if (ids[0] === slug) posTop1++;
+          const { output: ungated } = await resolveSkills(
+            { message: row.intent, harness: 'codex', top_gate: 0 },
+            { runtime, catalogs: ['full-hw'], router: false },
+          );
+          if ((ungated.suggestions ?? []).some((s) => s.id === slug)) ungatedPosHits++;
         } else if (row.expected_skill !== null) {
           if (ids.includes(row.expected_skill)) nbHits++;
         } else {
@@ -366,10 +372,11 @@ describe('hardware composable skill set (15 skills, full registration & offline 
           if (ids[0] && hwSet.has(ids[0])) nullHardwareTop1++;
         }
       }
-      expect(posHits).toBeGreaterThanOrEqual(140);
+      expect(ungatedPosHits).toBeGreaterThanOrEqual(140);
+      expect(posHits).toBeGreaterThanOrEqual(130);
       expect(posTop1).toBeGreaterThanOrEqual(115);
       expect(nbHits).toBeGreaterThanOrEqual(95);
-      expect(nullEmpty).toBeGreaterThanOrEqual(35);
+      expect(nullEmpty).toBeGreaterThanOrEqual(40);
       expect(nullHardwareTop1).toBeLessThanOrEqual(2);
 
       for (const msg of [
