@@ -749,6 +749,32 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     expect(parsedClean.found).toBe(true);
     expect(parsedClean.partly_loaded).toBe(false);
     expect(parsedClean.path_escapes).toBe(false);
+
+    // 7. populatePluginFolder still rejects escaping symlinks under config/.git or lib/.git
+    const outsideSecret = path.join(root, 'outside-config-secret.txt');
+    fs.writeFileSync(outsideSecret, 'secret\n');
+    const cfgGitDir = path.join(paths.config, '.git');
+    fs.mkdirSync(cfgGitDir, { recursive: true });
+    fs.symlinkSync(outsideSecret, path.join(cfgGitDir, 'leak.txt'));
+    const stageTest = path.join(root, 'stage-cfg-git-test');
+    expect(() => populatePluginFolder(stageTest, paths, [], '1.0.0', { harness: 'grok' })).toThrow(/points outside allowed gskills roots/);
+    fs.rmSync(cfgGitDir, { recursive: true, force: true });
+
+    // 8. doctor does not crash with an unhandled error if claude-marketplace is replaced by a regular file (ENOTDIR), and fails closed
+    const mktBackup = path.join(root, 'marketplace-backup');
+    const ipPath = path.join(paths.claudePlugins, 'installed_plugins.json');
+    const ipBackup = fs.readFileSync(ipPath, 'utf8');
+    fs.rmSync(ipPath, { force: true });
+    fs.renameSync(paths.marketplace, mktBackup);
+    fs.writeFileSync(paths.marketplace, 'not a directory\n');
+    const docEnotdir = gskills(['doctor', '--json'], env);
+    expect(docEnotdir.status, docEnotdir.out).toBe(1);
+    const docEnotdirJson = JSON.parse(docEnotdir.stdout);
+    expect(docEnotdirJson.doctor.claude_plugin.status).toBe('mismatch');
+    expect(docEnotdirJson.doctor.claude_plugin.cli_reason).toBe('inspect-error');
+    fs.rmSync(paths.marketplace, { force: true });
+    fs.renameSync(mktBackup, paths.marketplace);
+    fs.writeFileSync(ipPath, ipBackup);
   });
 });
 
