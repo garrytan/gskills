@@ -1,8 +1,8 @@
 {
   "limit_points": 1,
   "baseline": {
-    "default": "bench/results/v4-gate-bridge-3",
-    "all_sets": "bench/results/v4-gate-bridge-3-all-sets",
+    "default": "bench/results/v4-gate-bridge-4",
+    "all_sets": "bench/results/v4-gate-bridge-4-all-sets",
     "amendment": "Amendment 98, 2026-12-09"
   },
   "renames": {},
