@@ -566,6 +566,19 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(overlapRes.status).not.toBe(0);
     expect(overlapRes.out).toContain('GSKILLS_USAGE');
 
+    // 1b. OPENCLAW_WORKSPACE_DIR set + $include config without CLI fails closed instead of silently ignoring unknown workspaces
+    const o1b = makeFakeOpenclawEnv('oc-reg-include-fail-closed');
+    const wsInc = path.join(o1b.root, 'ws-default-env');
+    fs.mkdirSync(wsInc, { recursive: true });
+    writeJson(o1b.cfgPath, { agents: { '$include': './agents.json' } });
+    const noCliPath = path.join(o1b.root, 'bin-no-oc');
+    fs.mkdirSync(noCliPath, { recursive: true });
+    fs.symlinkSync(process.execPath, path.join(noCliPath, 'bun'));
+    const incEnv = { ...o1b.env, PATH: noCliPath + ':/usr/bin:/bin', OPENCLAW_WORKSPACE_DIR: wsInc };
+    const incRes = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', wsInc, '--yes', '--no-schedule'], incEnv);
+    expect(incRes.status).not.toBe(0);
+    expect(incRes.out).toContain('GSKILLS_OPENCLAW_NOT_FOUND');
+
     // 2. Rolling back a plugin upgrade restores prior files & preserves registration instead of deleting
     const o2 = makeFakeOpenclawEnv('oc-reg-upgrade-rollback');
     expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env).status).toBe(0);
