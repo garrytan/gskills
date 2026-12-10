@@ -1,0 +1,305 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  editGeminiIncludeDir,
+  inspectGeminiHealth,
+  inspectGeminiIncludeDir,
+  installGemini,
+} from '../../lib/install/gemini.mjs';
+import { editGeminiHooks } from '../../lib/core/hooks.js';
+import { inspectResolverOnlyHealth } from '../../lib/install/receipt.mjs';
+import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
+import { gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
+
+const HOOK = path.join(REPO, 'hooks', 'gskills-hook.mjs');
+
+function makeStandaloneSource(root, fixture = 'skills-v1') {
+  const src = makeSource(root, fixture);
+  const skillsDir = path.join(src, 'skills');
+  const skills = {};
+  for (const d of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    if (fs.existsSync(path.join(skillsDir, d.name, 'SKILL.md'))) skills[d.name] = { brain_mode: 'none' };
+  }
+  writeJson(path.join(src, 'brain-modes.json'), { schema_version: 1, skills });
+  return src;
+}
+
+function makeGeminiBin(root, version = '0.68.0') {
+  return shimBin(path.join(root, 'bin'), {
+    gemini: 'if [ "$1" = "--version" ]; then echo "' + version + '"; exit 0; fi; exit 0',
+  });
+}
+
+function makeGeminiAndClaudeBin(root) {
+  return shimBin(path.join(root, 'bin-multi'), {
+    gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+    claude: 'echo "2.1.101 (Claude Code)"',
+  });
+}
+
+describe('T18: Native Gemini CLI (--resolver-only) installer', () => {
+  test('installs into GEMINI_CLI_HOME with ms timeouts, context.includeDirectories, strict JSON hooks, AfterTool dormancy, check collision scan, and scoped rollback/uninstall', () => {
+    const root = testDir('t18-gemini-e2e');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGeminiBin(root, '0.68.0');
+    const gemHome = path.join(root, 'custom-gem-home');
+    fs.mkdirSync(path.join(gemHome, '.gemini'), { recursive: true });
+    const userInclude = path.join(root, 'user-extra-docs');
+    fs.mkdirSync(userInclude, { recursive: true });
+    // Pre-seed user settings with foreign hooks and an existing includeDirectory
+    writeJson(path.join(gemHome, '.gemini', 'settings.json'), {
+      security: { auth: { selectedType: 'gemini-api-key' } },
+      context: { includeDirectories: [userInclude] },
+      hooks: {
+        BeforeAgent: [{ matcher: '.*', hooks: [{ type: 'command', command: 'echo user-hook', timeout: 3000 }] }],
+      },
+    });
+
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemHome,
+    });
+    const paths = gskillsPaths(env);
+
+    // 1. --config-plan writes nothing to settings.json
+    const planRes = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--config-plan', '--no-schedule'], env);
+    expect(planRes.status).toBe(0);
+    expect(planRes.stdout).toContain('Gemini CLI (--harness gemini, resolver-only):');
+    const afterPlan = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    expect(afterPlan.hooks.BeforeAgent.length).toBe(1);
+    expect(afterPlan.context.includeDirectories).toEqual([userInclude]);
+
+    // 2. Real standalone install
+    const ins = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+    expect(ins.stdout).toContain('Planned harness modes: gemini (resolver-only');
+    expect(ins.stdout).toContain("gskills skills resolve --text 'make a QR code' --harness gemini --catalog gemini-user");
+
+    const settings = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    expect(settings.context.includeDirectories).toContain(userInclude);
+    expect(settings.context.includeDirectories).toContain(path.resolve(paths.skills));
+    // User hook preserved alongside gskills hook
+    expect(settings.hooks.BeforeAgent.length).toBe(2);
+    const gsBefore = settings.hooks.BeforeAgent.find((g) => g.hooks.some((h) => String(h.command).includes('gskills-hook.mjs')));
+    const gsSession = settings.hooks.SessionStart.find((g) => g.hooks.some((h) => String(h.command).includes('gskills-hook.mjs')));
+    const gsAfter = settings.hooks.AfterTool.find((g) => g.hooks.some((h) => String(h.command).includes('gskills-hook.mjs')));
+    expect(gsBefore.hooks[0].timeout).toBe(10000);
+    expect(gsSession.hooks[0].timeout).toBe(10000);
+    expect(gsAfter.matcher).toBe('read_file');
+    expect(gsAfter.hooks[0].timeout).toBe(5000);
+
+    // 3. status --json & doctor --json are clean and report all 9 harness keys
+    const stRes = gskills(['status', '--json'], env);
+    expect(stRes.status).toBe(0);
+    const stJson = JSON.parse(stRes.stdout);
+    expect(stJson.harnesses.gemini).toMatchObject({
+      resolver_only: true,
+      catalog: 'gemini-user',
+      hooks_wired: true,
+      hooks_disabled: false,
+      include_dir_present: true,
+      index_fresh: true,
+      delivery_verified: true,
+      runtime_errors_24h: 0,
+    });
+    const docRes = gskills(['doctor', '--json'], env);
+    expect(docRes.status).toBe(0);
+    expect(JSON.parse(docRes.stdout).doctor.status).toBe('ok');
+
+    // 4. Strict JSON-only stdout on BeforeAgent, SessionStart, AfterTool + GSKILLS_RESOLVER=off
+    const beforeOut = run(process.execPath, [HOOK, 'before-agent', '--harness', 'gemini'], env, {
+      input: JSON.stringify({ prompt: 'create a calendar brief', session_id: 'gem-s1' }),
+    });
+    expect(beforeOut.status).toBe(0);
+    expect(() => JSON.parse(beforeOut.stdout)).not.toThrow();
+    const beforeJson = JSON.parse(beforeOut.stdout);
+    expect(typeof beforeJson).toBe('object');
+
+    const offOut = run(process.execPath, [HOOK, 'before-agent', '--harness', 'gemini'], { ...env, GSKILLS_RESOLVER: 'off' }, {
+      input: JSON.stringify({ prompt: 'create a calendar brief', session_id: 'gem-s2' }),
+    });
+    expect(offOut.status).toBe(0);
+    expect(JSON.parse(offOut.stdout)).toEqual({});
+
+    // 5. AfterTool read_file dormancy activation (ignores non-skill and is_error, records indexed skill)
+    const installedSkillName = fs.readdirSync(paths.skills).find((d) => fs.existsSync(path.join(paths.skills, d, 'SKILL.md')));
+    expect(installedSkillName).toBeTruthy();
+    const skillMd = path.join(paths.skills, installedSkillName, 'SKILL.md');
+
+    const errAfter = run(process.execPath, [HOOK, 'after-tool', '--harness', 'gemini'], env, {
+      input: JSON.stringify({ tool_name: 'read_file', tool_input: { file_path: skillMd }, is_error: true, session_id: 'gem-s1' }),
+    });
+    expect(errAfter.status).toBe(0);
+    expect(JSON.parse(errAfter.stdout)).toEqual({});
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-activated.json'))).toBe(false);
+
+    const okAfter = run(process.execPath, [HOOK, 'after-tool', '--harness', 'gemini'], env, {
+      input: JSON.stringify({ tool_name: 'read_file', tool_input: { file_path: skillMd }, is_error: false, session_id: 'gem-s1' }),
+    });
+    expect(okAfter.status).toBe(0);
+    expect(JSON.parse(okAfter.stdout)).toEqual({});
+    const act = readJson(path.join(paths.gskills, 'skill-activated.json'));
+    expect(act.harnesses.gemini.observable).toBe(true);
+    expect(act.skills[installedSkillName]).toBeTruthy();
+
+    // 6. gskills check --installed detects ~/.gemini/skills/<slug> collision
+    const gemSkillDir = path.join(gemHome, '.gemini', 'skills', installedSkillName);
+    fs.mkdirSync(gemSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(gemSkillDir, 'SKILL.md'), '---\nname: ' + installedSkillName + '\ndescription: collision\n---\n');
+    const chk = gskills(['check', '--installed', '--json'], env);
+    expect(chk.stdout).toContain(installedSkillName);
+
+    // 7. Scoped partial uninstall preserves user hooks, user includeDirectories, and retains GSKILLS_HOME on last harness
+    const un = gskills(['uninstall', '--harness', 'gemini', '--yes'], env);
+    expect(un.status).toBe(0);
+    const afterUn = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    expect(afterUn.hooks.BeforeAgent.length).toBe(1);
+    expect(afterUn.hooks.BeforeAgent[0].hooks[0].command).toBe('echo user-hook');
+    expect(afterUn.hooks.SessionStart).toBeUndefined();
+    expect(afterUn.hooks.AfterTool).toBeUndefined();
+    expect(afterUn.context.includeDirectories).toEqual([userInclude]);
+    expect(fs.existsSync(paths.state)).toBe(true);
+    expect(readJson(paths.state).all_harnesses_detached).toBe(true);
+  });
+
+  test('Note #11 & Guardrail #1: hooksConfig.enabled=false warns GEMINI_HOOKS_DISABLED at install and makes doctor exit nonzero with GSKILLS_GEMINI_HOOKS_DISABLED even when hooks and shadow probe pass', () => {
+    const root = testDir('t18-gemini-hooks-disabled');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGeminiBin(root, '0.68.0');
+    const gemHome = path.join(root, 'gem-disabled');
+    fs.mkdirSync(path.join(gemHome, '.gemini'), { recursive: true });
+    writeJson(path.join(gemHome, '.gemini', 'settings.json'), {
+      hooksConfig: { enabled: false },
+    });
+
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemHome,
+    });
+    const paths = gskillsPaths(env);
+
+    const ins = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+    expect(ins.stdout).toContain('GEMINI_HOOKS_DISABLED');
+    expect(ins.stdout).toContain('"hooksConfig": { "enabled": true }');
+
+    // Doctor MUST exit nonzero with GSKILLS_GEMINI_HOOKS_DISABLED even though hooks are registered and shadow probe succeeds
+    const doc = gskills(['doctor', '--json'], env);
+    expect(doc.status).not.toBe(0);
+    const parsed = JSON.parse(doc.stdout);
+    expect(parsed.doctor.status).toBe('mismatch');
+    expect(parsed.doctor.resolver_health.gemini.status).toBe('mismatch');
+    const disabledProblem = parsed.doctor.resolver_health.gemini.problems.find((p) => p.code === 'GSKILLS_GEMINI_HOOKS_DISABLED');
+    expect(disabledProblem).toBeTruthy();
+    expect(disabledProblem.fix).toContain('"hooksConfig": { "enabled": true }');
+
+    // Enabling hooksConfig.enabled clears doctor back to exit 0
+    const s = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    s.hooksConfig.enabled = true;
+    writeJson(path.join(gemHome, '.gemini', 'settings.json'), s);
+    const docOk = gskills(['doctor', '--json'], env);
+    expect(docOk.status).toBe(0);
+    expect(JSON.parse(docOk.stdout).doctor.status).toBe('ok');
+  });
+
+  test('CAS rollback preserves concurrent user edits to settings.json while removing gskills hooks and include_dir_added', () => {
+    const root = testDir('t18-gemini-cas-rollback');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGeminiBin(root, '0.68.0');
+    const gemHome = path.join(root, 'gem-cas');
+    fs.mkdirSync(path.join(gemHome, '.gemini'), { recursive: true });
+    writeJson(path.join(gemHome, '.gemini', 'settings.json'), { theme: 'dark' });
+
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemHome,
+    });
+
+    const ins = install(src, ['--harness', 'gemini', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+
+    // Simulate a concurrent user edit to settings.json after install
+    const s = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    s.userConcurrentSetting = 'keep-me';
+    writeJson(path.join(gemHome, '.gemini', 'settings.json'), s);
+
+    const rb = install(src, ['--rollback'], env);
+    expect(rb.status).toBe(0);
+    const afterRb = readJson(path.join(gemHome, '.gemini', 'settings.json'));
+    expect(afterRb.theme).toBe('dark');
+    expect(afterRb.userConcurrentSetting).toBe('keep-me');
+    expect(afterRb.hooks).toBeUndefined();
+    expect(afterRb.context?.includeDirectories).toBeUndefined();
+  });
+
+  test('flag scoping: --no-resolver-only=gemini refuses with GSKILLS_USAGE; mixed bare --no-resolver-only notifies without aborting; symlink settings.json refuses cleanly', () => {
+    const root = testDir('t18-gemini-flags-symlink');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makeGeminiAndClaudeBin(root);
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+    });
+
+    // Explicit --no-resolver-only=gemini -> GSKILLS_USAGE
+    const bad = install(src, ['--harness', 'gemini', '--no-resolver-only=gemini', '--standalone', '--yes', '--json'], env);
+    expect(bad.status).not.toBe(0);
+    expect(bad.stderr).toContain('GSKILLS_USAGE');
+
+    // Mixed bare --no-resolver-only on claude-code,gemini -> notifies about gemini instead of aborting
+    const mixedPlan = install(src, ['--harness', 'claude-code,gemini', '--no-resolver-only', '--standalone', '--dry-run', '--yes'], env);
+    expect(mixedPlan.status).toBe(0);
+    expect(mixedPlan.stdout).toContain('gemini only supports resolver-only mode');
+
+    // Symlink settings.json refuses cleanly
+    const symGemHome = path.join(root, 'gem-sym');
+    fs.mkdirSync(path.join(symGemHome, '.gemini'), { recursive: true });
+    const outside = path.join(root, 'outside.json');
+    fs.writeFileSync(outside, '{}');
+    fs.symlinkSync(outside, path.join(symGemHome, '.gemini', 'settings.json'));
+    const symPaths = gskillsPaths(makeEnv(root, { GEMINI_CLI_HOME: symGemHome }));
+    expect(() => installGemini(symPaths, { version: '0.68.0', bun: process.execPath })).toThrow(/symbolic link/);
+    const symChk = inspectGeminiIncludeDir(symPaths.geminiSettings, symPaths.skills);
+    expect(symChk.valid).toBe(false);
+    expect(symChk.error).toContain('symbolic link');
+  });
+
+  test('mixed-profile (linked GBrain + Gemini) keeps Gemini catalog strictly inside GSKILLS_HOME', () => {
+    const root = testDir('t18-gemini-mixed');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const gemHome = path.join(root, 'gem-mixed');
+    fs.mkdirSync(path.join(gemHome, '.gemini'), { recursive: true });
+    const gbrainHome = path.join(root, 'gbrain-home');
+    fs.mkdirSync(path.join(gbrainHome, '.gbrain'), { recursive: true });
+    writeJson(path.join(gbrainHome, '.gbrain', 'config.json'), { engine: 'pglite' });
+    const bin = shimBin(path.join(root, 'bin-mixed'), {
+      gemini: 'if [ "$1" = "--version" ]; then echo "0.68.0"; exit 0; fi; exit 0',
+      gbrain: 'if [ "$1" = "--version" ]; then echo "gbrain 0.60.900.0"; exit 0; fi; exit 0',
+    });
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      GEMINI_CLI_HOME: gemHome,
+      GBRAIN_HOME: gbrainHome,
+    });
+    const paths = gskillsPaths(env);
+
+    const ins = install(src, ['--harness', 'gemini', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'gemini-user', 'index.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'gemini-user'))).toBe(false);
+
+    // Direct inspectGeminiHealth reports healthy with hooks wired and include dir present
+    const health = inspectGeminiHealth(paths, readJson(paths.state).harnesses.gemini);
+    expect(health.wired).toBe(true);
+    expect(health.hooks_disabled).toBe(false);
+    expect(health.include_dir_present).toBe(true);
+    expect(health.hooks_disabled).toBe(false);
+    expect(health.include_dir_present).toBe(true);
+    editGeminiHooks(paths.geminiSettings, { home: paths.gskills, app: paths.app, bun: process.execPath }, true);
+    editGeminiIncludeDir(paths.geminiSettings, paths.skills, true);
+    expect(inspectResolverOnlyHealth(paths, readJson(paths.state), env, []).gemini.status).toBe('mismatch');
+  });
+});

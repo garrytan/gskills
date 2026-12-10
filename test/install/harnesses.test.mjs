@@ -27,8 +27,8 @@ import { id as RULE_ID, run as runRule, scanSource } from '../../tools/check/rul
 import { makeEnv, REPO, shimBin, testDir } from './helpers.mjs';
 
 describe('harness capability registry', () => {
-  test('active recognized harnesses include claude-code, codex, hermes, grok, muse, grok-bot, and openclaw', () => {
-    expect(HARNESS_IDS).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot']);
+  test('active recognized harnesses include claude-code, codex, hermes, grok, muse, openclaw, grok-bot, gemini, and pi', () => {
+    expect(HARNESS_IDS).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot', 'gemini', 'pi']);
     expect(isKnownHarness('claude-code')).toBe(true);
     expect(isKnownHarness('codex')).toBe(true);
     expect(isKnownHarness('hermes')).toBe(true);
@@ -36,6 +36,8 @@ describe('harness capability registry', () => {
     expect(isKnownHarness('muse')).toBe(true);
     expect(isKnownHarness('grok-bot')).toBe(true);
     expect(isKnownHarness('openclaw')).toBe(true);
+    expect(isKnownHarness('gemini')).toBe(true);
+    expect(isKnownHarness('pi')).toBe(true);
     expect(isKnownHarness('unknown-harness')).toBe(false);
     expect(isKnownHarness('toString')).toBe(false);
     expect(isKnownHarness('__proto__')).toBe(false);
@@ -155,18 +157,46 @@ describe('harness capability registry', () => {
       pluginHost: null,
       collisionScan: false,
     });
+    expect(getHarness('gemini')).toMatchObject({
+      label: 'Gemini CLI',
+      autoDetect: true,
+      catalog: 'gemini-user',
+      hooks: true,
+      levels: false,
+      guard: false,
+      follow: false,
+      gbrainSetup: false,
+      pluginHost: null,
+      collisionScan: true,
+      resolverOnlySupported: true,
+      testedRange: '>=0.68.0 <2.0.0',
+    });
+    expect(getHarness('pi')).toMatchObject({
+      label: 'Pi',
+      autoDetect: false,
+      catalog: 'gskills-pi-user',
+      hooks: false,
+      levels: false,
+      guard: false,
+      follow: false,
+      gbrainSetup: false,
+      pluginHost: null,
+      collisionScan: true,
+      resolverOnlySupported: true,
+      testedRange: '>=1.5.0 <2.0.0',
+    });
   });
 
   test('listHarnesses filters by capability object or predicate function', () => {
-    expect(listHarnesses().map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot']);
-    expect(listHarnesses({ autoDetect: true }).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse']);
+    expect(listHarnesses().map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'grok-bot', 'gemini', 'pi']);
+    expect(listHarnesses({ autoDetect: true }).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'grok', 'muse', 'gemini']);
     expect(listHarnesses({ follow: true }).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes']);
     expect(listHarnesses({ guard: true }).map((h) => h.id)).toEqual(['claude-code', 'codex']);
-    expect(listHarnesses({ hooks: false }).map((h) => h.id)).toEqual(['grok', 'muse', 'openclaw', 'grok-bot']);
+    expect(listHarnesses({ hooks: false }).map((h) => h.id)).toEqual(['grok', 'muse', 'openclaw', 'grok-bot', 'pi']);
     expect(listHarnesses({ pluginHost: 'claude' }).map((h) => h.id)).toEqual(['claude-code']);
     expect(listHarnesses({ pluginHost: 'grok' }).map((h) => h.id)).toEqual(['grok']);
     expect(listHarnesses({ pluginHost: 'muse' }).map((h) => h.id)).toEqual(['muse']);
-    expect(listHarnesses((h) => h.catalog !== null).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes']);
+    expect(listHarnesses((h) => h.catalog !== null).map((h) => h.id)).toEqual(['claude-code', 'codex', 'hermes', 'gemini', 'pi']);
   });
 });
 
@@ -243,7 +273,7 @@ describe('harness helper predicates', () => {
 describe('explicit --harness pre-filtering and formatHarnessUnion', () => {
   test('filterRequestedHarnesses partitions requested and unknown ids and defaults to autoDetect harnesses', () => {
     expect(filterRequestedHarnesses(null)).toEqual({
-      requested: ['claude-code', 'codex', 'hermes', 'grok', 'muse'],
+      requested: ['claude-code', 'codex', 'hermes', 'grok', 'muse', 'gemini'],
       unknown: [],
       explicit: false,
     });
@@ -319,7 +349,7 @@ describe('explicit --harness pre-filtering and formatHarnessUnion', () => {
     expect(fs.existsSync(unknownMarker)).toBe(false);
 
     const emptyEnv = makeEnv(path.join(root, 'env-empty'), { PATH: '/nonexistent' });
-    expect(() => detectHarnesses(null, emptyEnv)).toThrow('No supported harness (Claude Code, Codex, Hermes Agent, Grok Build, or Muse Code) was found on PATH.');
+    expect(() => detectHarnesses(null, emptyEnv)).toThrow('No supported harness (Claude Code, Codex, Hermes Agent, Grok Build, Muse Code, or Gemini CLI) was found on PATH.');
   });
 
   test('formatHarnessUnion and harnessUnion preserve prior harnesses and deduplicate cleanly', () => {

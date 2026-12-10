@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "harness": "pi",
+  "package": "@earendil-works/pi-coding-agent",
+  "cli_version": "1.5.0",
+  "recorded_at": "2026-12-10",
+  "isolation": {
+    "process_group": "detached",
+    "timeout_signal": "SIGKILL -pid",
+    "agent_dir_override": "PI_CODING_AGENT_DIR",
+    "flags": [
+      "--print",
+      "--mode",
+      "json",
+      "--no-session",
+      "--no-mcp",
+      "--no-skills"
+    ]
+  },
+  "live_acceptance": {
+    "model": "anthropic/claude-opus-5-5",
+    "prompt_domain": "https://example.com",
+    "target_skill": "qr-code",
+    "install_exit": 0,
+    "help_flag_verified": "--gskills-resolver",
+    "doctor_exit": 0,
+    "doctor_status": "ok",
+    "catalog": "gskills-pi-user",
+    "catalog_skills": 108,
+    "gbrain_coexistence": "none",
+    "live_exit": 0,
+    "saw_gskills_suggestions_event": true,
+    "pi_daily_log_outcome": "suggested",
+    "pi_daily_log_top_skill": "qr-code",
+    "activated_observable": true,
+    "activated_skills": [
+      "qr-code"
+    ],
+    "uninstall_exit": 0,
+    "extension_removed_on_uninstall": true,
+    "fresh_rollback_exit": 0,
+    "extension_removed_on_rollback": true
+  },
+  "delivery_verified": true
+}

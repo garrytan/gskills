@@ -38,8 +38,8 @@ export function makeSource(root, skillsFixture = 'skills-v1', { name = skillsFix
   return src;
 }
 
-const FILTERED_HOST_BINS = new Set(['grok', 'muse', 'hermes']);
-export const ALL_HARNESS_BINS = ['claude', 'codex', 'hermes', 'grok', 'muse', 'openclaw'];
+const FILTERED_HOST_BINS = new Set(['grok', 'muse', 'hermes', 'gemini', 'pi']);
+export const ALL_HARNESS_BINS = ['claude', 'codex', 'hermes', 'grok', 'muse', 'openclaw', 'gemini', 'pi'];
 const _shadowDirs = new Map();
 
 // Filters harness CLI binaries off PATH so tests never detect or touch a host

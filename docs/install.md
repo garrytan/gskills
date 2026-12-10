@@ -2,7 +2,7 @@
 
 ## What you need
 
-- One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Hermes Agent (`hermes`, tested `>=2026.8.3`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), or Muse Code (`muse`, tested `>=1.4.25 <2.0.0`).
+- One or more supported harnesses on your PATH: Claude Code (`claude`), Codex (`codex`), Hermes Agent (`hermes`, tested `>=2026.8.3`), Grok Build (`grok`, tested `>=1.0.104 <2.0.0`), Muse Code (`muse`, tested `>=1.4.25 <2.0.0`), Gemini CLI (`gemini`, tested `>=0.68.0 <2.0.0`), or Pi (`pi`, tested `>=1.5.0 <2.0.0`, explicit `--harness pi`).
 - [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
 - [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
 - Git, to download gskills.
@@ -15,7 +15,7 @@ git clone https://github.com/garrytan/gskills.git ~/gskills
 ~/gskills/install.mjs --yes
 ```
 
-On a fresh install, the installer uses every supported harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, and initialized `muse`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse` to pick specific harnesses. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the sections below. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 108 default standalone-eligible skills (90 with no GBrain dependency and 18 brain-optional; 125 standalone-eligible across all sets, including 17 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 55-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
+On a fresh install, the installer uses every auto-detected harness it finds on PATH (`claude`, `codex`, `hermes`, `grok`, initialized `muse`, and `gemini`); pass `--skip-harness <name>` to leave one out, or `--harness claude-code,codex,hermes,grok,muse,gemini,pi` to pick specific harnesses (`pi` requires explicit `--harness pi`). Use `--resolver-only` / `--no-resolver-only` (or comma-scoped `--resolver-only=<ids>` / `--no-resolver-only=<ids>`) to control resolver-only mode per harness. For Hermes profile targeting, low-idle `--resolver-only` / `--no-resolver-only`, `--no-hooks`, `--config-plan`, and GBrain split coexistence, see [Hermes Agent](hermes.md). For OpenClaw see [OpenClaw](#openclaw) below; for [QM](#qm) Skill Pack import or [any other Agent Skills-compatible harness](#any-other-agent) (including [`@gskills/core`](../packages/core/README.md)), see the sections below. On reruns and upgrades without `--harness`, it keeps the harnesses you already installed and prints the union command if another harness is now on PATH. Without a configured GBrain, it installs the 108 default standalone-eligible skills (90 with no GBrain dependency and 18 brain-optional; 125 standalone-eligible across all sets, including 17 opt-in-only). To start smaller, pass `--set <name>` for the standalone skills in the default and requested sets. With a configured brain it starts with the normal 55-skill default set. `--yes` keeps your edits when upgrading; it does not install a database.
 
 **Explicit standalone mode (`--standalone` / `--no-brain`).** To install or sync strictly without GBrain—even if `~/.gbrain` exists or GBrain is broken or outdated—pass `--standalone` (alias `--no-brain`) to `install.mjs` or `gskills sync`. Standalone mode records `standalone_explicit: true` in `~/.gskills/state.json`, so subsequent upgrades, `gskills sync`, `gskills doctor`, and `gskills status` keep running standalone without needing `GBRAIN_HOME` workarounds.
 
@@ -296,6 +296,32 @@ muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>
 ```
 
 Run `gskills sets` to inspect available sets and narrow with `gskills remove <set>` if Muse prints a 32 KB catalog warning (see [Troubleshooting](troubleshooting.md)).
+
+## Gemini CLI
+
+Gemini CLI uses resolver-only mode natively (auto-detected when `gemini` is on `PATH`, or explicit with `--harness gemini`):
+
+```bash
+~/gskills/install.mjs --yes --harness gemini --standalone
+```
+
+- Config target: `$GEMINI_CLI_HOME/.gemini/settings.json` (default `~/.gemini/settings.json`; override with `--gemini-home <dir>`).
+- Registers `BeforeAgent` (`10000 ms`), `SessionStart` (`10000 ms`), and `AfterTool` (`read_file`, `5000 ms`) hooks plus a reversible `context.includeDirectories` entry for `$GSKILLS_HOME/skills` so `read_file` loads suggested skills without approval prompts.
+- Indexes `$GSKILLS_HOME/skill-index/gemini-user` locally (even in mixed profiles with GBrain). If `"hooksConfig": { "enabled": false }` is set in `settings.json`, install warns with `GEMINI_HOOKS_DISABLED` and `gskills doctor` exits non-zero with `GSKILLS_GEMINI_HOOKS_DISABLED`.
+- Verify immediately after install: `gskills skills resolve --text 'make a QR code' --harness gemini --catalog gemini-user`.
+
+## Pi
+
+Pi uses resolver-only mode natively via an in-process extension (explicit `--harness pi` required; Pi is not auto-detected):
+
+```bash
+~/gskills/install.mjs --yes --harness pi --standalone
+```
+
+- Agent directory: `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`; override with `--pi-agent-dir <dir>`).
+- Stages a gskills-owned extension at `<agentDir>/extensions/gskills-resolver/index.js` that loads the content-addressed bundle under `$GSKILLS_HOME/lib-bundles/<sha256>/resolver.js`, resolves directly in-process (`offline: true, router: false`) against `$GSKILLS_HOME/skill-index/gskills-pi-user` (strictly isolated from `~/.gbrain/skill-index/pi-user`), skips `event.messageType === 'custom'`, resets session dedupe on `session_compact`, logs daily JSONL diagnostics to `$GSKILLS_HOME/skill-index/logs/pi-*.jsonl`, and verifies registration via `pi --help` (`--gskills-resolver`, `10 s` timeout).
+- If GBrain's Pi extension (`gbrain-skill-resolver`) is present and `mode === "live"` in its baked `STATE_PATH`, `gskills-resolver` yields cleanly (`gbrain_coexistence: "gbrain-pi-present"`) instead of injecting duplicate suggestions.
+- Starting Pi with `pi --no-extensions` (or `GSKILLS_RESOLVER=off`) disables suggestions for that session. Verify with: `gskills skills resolve --text 'make a QR code' --harness pi --catalog gskills-pi-user`.
 
 ## QM
 

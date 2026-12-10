@@ -1,0 +1,332 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  CLI_TIMEOUT_MS,
+  detectGbrainPiCoexistence,
+  EXTENSION_ID,
+  EXTENSION_OWNER_HEADER,
+  FLAG_CLI,
+  FLAG_NAME,
+  inspectPiHealth,
+  parseGbrainStatePathFromExtension,
+  piExtensionDir,
+  verifyPiFlagHelp,
+} from '../../lib/install/pi.mjs';
+import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
+import { gskills, install, makeEnv, makeSource, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(120_000);
+
+function makeStandaloneSource(root, fixture = 'skills-v1') {
+  const src = makeSource(root, fixture);
+  const skillsDir = path.join(src, 'skills');
+  const skills = {};
+  for (const d of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    if (fs.existsSync(path.join(skillsDir, d.name, 'SKILL.md'))) skills[d.name] = { brain_mode: 'none' };
+  }
+  writeJson(path.join(src, 'brain-modes.json'), { schema_version: 1, skills });
+  return src;
+}
+
+function makePiBin(root, { version = '1.5.0', helpExtra = '  --gskills-resolver  gskills offline skill resolver', sleepSec = 0 } = {}) {
+  const helpBody = sleepSec > 0
+    ? 'sleep ' + sleepSec + '; echo "pi help"'
+    : 'echo "Usage: pi [options]"; echo "' + helpExtra + '"';
+  return shimBin(path.join(root, 'bin-pi'), {
+    pi: 'if [ "$1" = "--version" ]; then echo "' + version + '"; exit 0; fi; if [ "$1" = "--help" ]; then ' + helpBody + '; exit 0; fi; exit 0',
+  });
+}
+
+describe('T19: Native Pi (--resolver-only) installer', () => {
+  test('autoDetect is false (requires explicit --harness pi), installs into PI_CODING_AGENT_DIR, verifies --gskills-resolver flag, runs in-process openCatalog().resolve(), handles custom skip, tool_result dormancy, session_compact reset, Guardrail #6 logging, and scoped uninstall/rollback', async () => {
+    const root = testDir('t19-pi-e2e');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const bin = makePiBin(root);
+    const piAgentDir = path.join(root, 'custom-pi-agent');
+    fs.mkdirSync(piAgentDir, { recursive: true });
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      PI_CODING_AGENT_DIR: piAgentDir,
+    });
+    const paths = gskillsPaths(env);
+
+    // 1. Auto-detect MUST NOT pick Pi without explicit --harness pi
+    const autoRes = install(src, ['--standalone', '--yes', '--json', '--no-schedule'], env);
+    expect(autoRes.status).not.toBe(0);
+    expect(autoRes.stderr).toContain('GSKILLS_HARNESS_NOT_FOUND');
+
+    // 2. --config-plan writes nothing to PI_CODING_AGENT_DIR
+    const planRes = install(src, ['--harness', 'pi', '--standalone', '--yes', '--config-plan', '--no-schedule'], env);
+    expect(planRes.status).toBe(0);
+    expect(planRes.stdout).toContain('Pi (--harness pi, resolver-only):');
+    expect(fs.existsSync(path.join(piAgentDir, 'extensions', EXTENSION_ID))).toBe(false);
+
+    // 3. Explicit --harness pi install
+    const ins = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+    expect(ins.stdout).toContain('Planned harness modes: pi (resolver-only: in-process extension gskills-resolver)');
+    expect(ins.stdout).toContain('--no-extensions');
+    expect(ins.stdout).toContain("gskills skills resolve --text 'make a QR code' --harness pi --catalog gskills-pi-user");
+
+    const extDir = piExtensionDir(paths);
+    const extFile = path.join(extDir, 'index.js');
+    expect(fs.existsSync(extFile)).toBe(true);
+    expect(fs.readFileSync(extFile, 'utf8')).toContain(EXTENSION_OWNER_HEADER);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'gskills-pi-user', 'index.bin'))).toBe(true);
+
+    // 4. status --json & doctor --json are healthy
+    const stRes = gskills(['status', '--json'], env);
+    expect(stRes.status).toBe(0);
+    const stJson = JSON.parse(stRes.stdout);
+    expect(stJson.harnesses.pi).toMatchObject({
+      resolver_only: true,
+      catalog: 'gskills-pi-user',
+      extension_present: true,
+      index_fresh: true,
+      delivery_verified: true,
+      gbrain_coexistence: 'none',
+      runtime_errors_24h: 0,
+    });
+    const docRes = gskills(['doctor', '--json'], env);
+    expect(docRes.status).toBe(0);
+    expect(JSON.parse(docRes.stdout).doctor.status).toBe('ok');
+
+    // 5. Load the REAL generated extension in-process with a mock Pi extension API & zero-fetch spy
+    const origFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = async () => { fetchCalls++; throw new Error('network forbidden'); };
+    try {
+      const mod = await import(pathToFileURL(extFile).href + '?v=1');
+      const registeredFlags = {};
+      const handlers = {};
+      mod.default({
+        registerFlag: (name, def) => { registeredFlags[name] = def; },
+        on: (event, fn) => { handlers[event] = fn; },
+      });
+      expect(registeredFlags[FLAG_NAME]).toBeTruthy();
+      expect(typeof handlers.before_agent_start).toBe('function');
+      expect(typeof handlers.tool_result).toBe('function');
+      expect(typeof handlers.session_compact).toBe('function');
+      expect(typeof handlers.session_shutdown).toBe('function');
+
+      const ctx = { cwd: root, sessionManager: { getSessionId: () => 'pi-sess-1' } };
+
+      // 5a. event.messageType === 'custom' MUST be skipped
+      const customOut = await handlers.before_agent_start({ prompt: 'make a QR code PNG', messageType: 'custom' }, ctx);
+      expect(customOut).toBeUndefined();
+
+      // 5b. Normal user prompt resolves via in-process openCatalog().resolve() with offline: true, router: false
+      const installedSkill = fs.readdirSync(paths.skills).find((d) => fs.existsSync(path.join(paths.skills, d, 'SKILL.md')));
+      const skillMd = path.join(paths.skills, installedSkill, 'SKILL.md');
+      const skillText = fs.readFileSync(skillMd, 'utf8');
+      const descLine = (skillText.match(/^description:s*(.+)$/m)?.[1] ?? installedSkill).replace(/['"]/g, '');
+
+      const turn1 = await handlers.before_agent_start({ prompt: descLine, messageType: 'user' }, ctx);
+      expect(turn1).toBeTruthy();
+      expect(turn1.message.customType).toBe('gskills-suggestions');
+      expect(turn1.message.display).toBe(false);
+      expect(turn1.message.content).toContain('<relevant_skills>');
+      expect(turn1.message.content).not.toContain('Skill tool');
+      expect(fetchCalls).toBe(0);
+
+      // 5c. GSKILLS_RESOLVER=off kill switch suppresses injection
+      const prevOff = process.env.GSKILLS_RESOLVER;
+      process.env.GSKILLS_RESOLVER = 'off';
+      try {
+        const offOut = await handlers.before_agent_start({ prompt: descLine, messageType: 'user' }, { cwd: root, sessionManager: { getSessionId: () => 'pi-sess-off' } });
+        expect(offOut).toBeUndefined();
+      } finally {
+        if (prevOff === undefined) delete process.env.GSKILLS_RESOLVER;
+        else process.env.GSKILLS_RESOLVER = prevOff;
+      }
+
+      // 5d. tool_result dormancy: ignores isError: true and non-skill path, records indexed SKILL.md read
+      await handlers.tool_result({ toolName: 'read', input: { path: skillMd }, isError: true }, ctx);
+      expect(fs.existsSync(path.join(paths.gskills, 'skill-activated.json'))).toBe(false);
+
+      await handlers.tool_result({ toolName: 'read', input: { path: path.join(root, 'random.txt') }, isError: false }, ctx);
+      expect(fs.existsSync(path.join(paths.gskills, 'skill-activated.json'))).toBe(false);
+
+      await handlers.tool_result({ toolName: 'read', input: { path: skillMd }, isError: false }, ctx);
+      const act = readJson(path.join(paths.gskills, 'skill-activated.json'));
+      expect(act.harnesses.pi.observable).toBe(true);
+      expect(act.skills[installedSkill]).toBeTruthy();
+
+      // 5e. session_compact resets session dedupe so next before_agent_start re-emits the skill block
+      const dupTurn = await handlers.before_agent_start({ prompt: descLine, messageType: 'user' }, ctx);
+      expect(dupTurn).toBeUndefined();
+      handlers.session_compact({}, ctx);
+      const afterCompact = await handlers.before_agent_start({ prompt: descLine, messageType: 'user' }, ctx);
+      expect(afterCompact?.message?.customType).toBe('gskills-suggestions');
+
+      // 5f. Guardrail #6: daily JSONL log written to <GSKILLS_HOME>/skill-index/logs/pi-YYYY-MM-DD.jsonl
+      const today = new Date().toISOString().slice(0, 10);
+      const logFile = path.join(paths.gskills, 'skill-index', 'logs', 'pi-' + today + '.jsonl');
+      expect(fs.existsSync(logFile)).toBe(true);
+      const rows = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(rows.some((r) => r.harness === 'pi' && r.outcome === 'suggested')).toBe(true);
+
+      // Persistent runtime errors logged to pi-*.jsonl make doctor exit nonzero (Guardrail #6)
+      fs.appendFileSync(logFile, [
+        JSON.stringify({ ts: new Date().toISOString(), harness: 'pi', outcome: 'error', error: 'e1' }),
+        JSON.stringify({ ts: new Date().toISOString(), harness: 'pi', outcome: 'error', error: 'e2' }),
+        JSON.stringify({ ts: new Date().toISOString(), harness: 'pi', outcome: 'error', error: 'e3' }),
+      ].join('\n') + '\n');
+      const docErr = gskills(['doctor', '--json'], env);
+      expect(docErr.status).not.toBe(0);
+      expect(JSON.parse(docErr.stdout).doctor.resolver_health.pi.problems.some((p) => p.kind === 'persistent_runtime_errors')).toBe(true);
+
+      handlers.session_shutdown();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 6. Scoped partial uninstall cleanly removes owned extension and retains GSKILLS_HOME
+    const un = gskills(['uninstall', '--harness', 'pi', '--yes'], env);
+    expect(un.status).toBe(0);
+    expect(fs.existsSync(extDir)).toBe(false);
+    expect(readJson(paths.state).all_harnesses_detached).toBe(true);
+  });
+
+  test('mixed-profile isolation: GBrain installed + Pi never touches ~/.gbrain/skill-index/pi-user and yields cleanly when GBrain Pi STATE_PATH is mode=live', async () => {
+    const root = testDir('t19-pi-gbrain-coexist');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const piAgentDir = path.join(root, 'pi-agent');
+    const gbrainHome = path.join(root, 'custom-gbrain-home');
+    fs.mkdirSync(path.join(gbrainHome, '.gbrain'), { recursive: true });
+    writeJson(path.join(gbrainHome, '.gbrain', 'config.json'), { engine: 'pglite' });
+
+    // Create a GBrain Pi extension with baked custom STATE_PATH pointing at custom-gbrain-home
+    const gbrainExtDir = path.join(piAgentDir, 'extensions', 'gbrain-skill-resolver');
+    fs.mkdirSync(gbrainExtDir, { recursive: true });
+    const gbrainStatePath = path.join(gbrainHome, '.gbrain', 'pi-skill-resolver.json');
+    fs.writeFileSync(
+      path.join(gbrainExtDir, 'index.js'),
+      '// gbrain pi skill resolver\nconst STATE_PATH = ' + JSON.stringify(gbrainStatePath) + ';\nexport default function () {}\n',
+    );
+    writeJson(gbrainStatePath, { mode: 'live', catalog_ids: ['example'] });
+
+    const bin = shimBin(path.join(root, 'bin-mixed'), {
+      pi: 'if [ "$1" = "--version" ]; then echo "1.5.0"; exit 0; fi; if [ "$1" = "--help" ]; then echo "  --gskills-resolver"; exit 0; fi; exit 0',
+      gbrain: 'if [ "$1" = "--version" ]; then echo "gbrain 0.60.900.0"; exit 0; fi; exit 0',
+    });
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      PI_CODING_AGENT_DIR: piAgentDir,
+      GBRAIN_HOME: gbrainHome,
+    });
+    const paths = gskillsPaths(env);
+
+    // Verify STATE_PATH parser handles custom GBRAIN_HOME
+    expect(parseGbrainStatePathFromExtension(path.join(gbrainExtDir, 'index.js'))).toBe(gbrainStatePath);
+    const coex = detectGbrainPiCoexistence(paths);
+    expect(coex.status).toBe('gbrain-pi-present');
+    expect(coex.mode).toBe('live');
+    expect(coex.state_path).toBe(gbrainStatePath);
+
+    // Install Pi in mixed profile (GBrain present!)
+    const ins = install(src, ['--harness', 'pi', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+    expect(ins.stdout).toContain('GBrain Pi resolver is live');
+    // Strictly inside GSKILLS_HOME, NEVER ~/.gbrain/skill-index/pi-user!
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'gskills-pi-user', 'index.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'pi-user'))).toBe(false);
+    expect(fs.existsSync(path.join(gbrainHome, '.gbrain', 'skill-index', 'gskills-pi-user'))).toBe(false);
+
+    // status --json reports gbrain_coexistence: 'gbrain-pi-present'
+    const stJson = JSON.parse(gskills(['status', '--json'], env).stdout);
+    expect(stJson.harnesses.pi.gbrain_coexistence).toBe('gbrain-pi-present');
+
+    // Runtime extension yields cleanly while GBrain is live and logs skipped_gbrain_active
+    const extFile = path.join(piExtensionDir(paths), 'index.js');
+    const mod = await import(pathToFileURL(extFile).href + '?v=coex');
+    const handlers = {};
+    mod.default({ registerFlag: () => {}, on: (ev, fn) => { handlers[ev] = fn; } });
+    const ctx = { cwd: root, sessionManager: { getSessionId: () => 'coex-s1' } };
+    const yielded = await handlers.before_agent_start({ prompt: 'create a calendar brief', messageType: 'user' }, ctx);
+    expect(yielded).toBeUndefined();
+    const today = new Date().toISOString().slice(0, 10);
+    const logRows = fs.readFileSync(path.join(paths.gskills, 'skill-index', 'logs', 'pi-' + today + '.jsonl'), 'utf8')
+      .trim().split('\n').map((l) => JSON.parse(l));
+    expect(logRows.some((r) => r.outcome === 'skipped_gbrain_active')).toBe(true);
+
+    // Flipping GBrain mode off makes detectGbrainPiCoexistence report gbrain-pi-inactive
+    writeJson(gbrainStatePath, { mode: 'off' });
+    expect(detectGbrainPiCoexistence(paths).status).toBe('gbrain-pi-inactive');
+    handlers.session_shutdown();
+  });
+
+  test('Note #10 fail-closed detach, foreign gskills-resolver conflict refusal, symlink refusal, and 10s --help verification', () => {
+    const root = testDir('t19-pi-guards');
+    const src = makeStandaloneSource(root, 'skills-v1');
+    const piAgentDir = path.join(root, 'pi-agent');
+    const foreignDir = path.join(piAgentDir, 'extensions', EXTENSION_ID);
+    fs.mkdirSync(foreignDir, { recursive: true });
+    fs.writeFileSync(path.join(foreignDir, 'index.js'), '// user-written pi extension\nexport default function () {}\n');
+
+    const bin = makePiBin(root);
+    const env = makeEnv(root, {
+      PATH: bin + ':' + path.dirname(process.execPath) + ':/usr/local/bin:/usr/bin:/bin',
+      PI_CODING_AGENT_DIR: piAgentDir,
+    });
+    const paths = gskillsPaths(env);
+
+    // 1. Foreign non-gskills gskills-resolver dir refuses with GSKILLS_PLUGIN_CONFLICT + move-aside fix
+    const conflict = install(src, ['--harness', 'pi', '--standalone', '--yes', '--json', '--no-schedule'], env);
+    expect(conflict.status).not.toBe(0);
+    expect(conflict.stderr).toContain('GSKILLS_PLUGIN_CONFLICT');
+    expect(conflict.stderr).toContain('mv ');
+
+    // Move foreign dir aside and install cleanly
+    fs.rmSync(foreignDir, { recursive: true, force: true });
+    const ins = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins.status).toBe(0);
+
+    // 2. Note #10: missing extension_digests in state.json MUST refuse blind deletion (fail-closed)
+    const st = readJson(paths.state);
+    delete st.harnesses.pi.extension_digests;
+    writeJson(paths.state, st);
+    const missingRefused = gskills(['uninstall', '--harness', 'pi', '--yes', '--json'], env);
+    expect(fs.existsSync(path.join(foreignDir, 'index.js'))).toBe(true);
+    const missingJson = JSON.parse(missingRefused.stdout);
+    expect(missingJson.unfinished.some((u) => u.includes('missing recorded digest'))).toBe(true);
+    fs.rmSync(foreignDir, { recursive: true, force: true });
+
+    // 3. Reinstall and verify user-edited extension is preserved (never deleted) on uninstall
+    const ins2 = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins2.status).toBe(0);
+    fs.appendFileSync(path.join(foreignDir, 'index.js'), '\n// user edit\n');
+    const st2 = readJson(paths.state);
+    const editedUn = gskills(['uninstall', '--harness', 'pi', '--yes'], env);
+    expect(editedUn.status).toBe(0);
+    expect(editedUn.stdout).toContain('Kept modified Pi extension file(s)');
+    expect(fs.existsSync(path.join(foreignDir, 'index.js'))).toBe(true);
+    fs.rmSync(foreignDir, { recursive: true, force: true });
+
+    // 4. --help flag check: confirms 10_000 ms default timeout, fails when flag missing, and fails on timeout
+    expect(CLI_TIMEOUT_MS).toBe(10_000);
+    const badBin = makePiBin(path.join(root, 'bad'), { helpExtra: '  --other-flag  unrelated' });
+    const badRes = verifyPiFlagHelp({ ...env, PATH: badBin + ':/usr/bin:/bin' }, { timeoutMs: 2000 });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.output).not.toContain(FLAG_CLI);
+
+    const slowBin = makePiBin(path.join(root, 'slow'), { sleepSec: 2 });
+    const slowRes = verifyPiFlagHelp({ ...env, PATH: slowBin + ':/usr/bin:/bin' }, { timeoutMs: 150 });
+    expect(slowRes.ok).toBe(false);
+
+    // 5. inspectPiHealth reports extension_present=false after detach
+    const health = inspectPiHealth(paths, st2.harnesses.pi);
+    expect(health.extension_present).toBe(false);
+
+    // 6. Fresh install + immediate --rollback removes extension cleanly
+    const ins3 = install(src, ['--harness', 'pi', '--standalone', '--yes', '--no-schedule'], env);
+    expect(ins3.status).toBe(0);
+    expect(fs.existsSync(path.join(foreignDir, 'index.js'))).toBe(true);
+    const rb = install(src, ['--rollback'], env);
+    expect(rb.status).toBe(0);
+    expect(fs.existsSync(path.join(foreignDir, 'index.js'))).toBe(false);
+  });
+});

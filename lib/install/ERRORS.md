@@ -161,6 +161,7 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_GROK_BOT_BRAIN_UNAVAILABLE | 1 | none | 0 |
 | GSKILLS_GROK_BOT_RENDER_FAILED | 1 | partial | 0 |
 | GSKILLS_DOCTOR_GROK_BOT | 1 | none | 0 |
+| GSKILLS_GEMINI_HOOKS_DISABLED | 1 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_BLOCKED | 5 | none | 0 |
 | GSKILLS_FOLLOW_SAFETY_AUDIT_FAILED | 8 | none | 1 |
 | GSKILLS_COMPOSE_NOT_FOUND | 1 | none | 0 |
@@ -815,6 +816,10 @@ One or more Grok Bot workflow folders failed frontmatter YAML verification or ab
 ## gskills_doctor_grok_bot
 
 `gskills doctor` detected drift or an integrity issue in Grok Bot workflows (missing managed workflow, unrecorded local edit, dangling or stale `$GSKILLS_HOME` backing scripts, symlink planted inside a workflow folder, or unavailable remote brain adapter). Nothing was changed; follow the printed fix (such as `gskills sync` or `--take-upstream-skill <slug>`).
+
+## gskills_gemini_hooks_disabled
+
+Gemini CLI's `settings.json` has `"hooksConfig": { "enabled": false }` (also reported during install as warning `GEMINI_HOOKS_DISABLED`), so Gemini CLI suppresses `SessionStart`, `BeforeAgent`, and `AfterTool` hooks at runtime even when gskills hooks are registered. Nothing was changed. Edit your Gemini CLI `settings.json` to set `"hooksConfig": { "enabled": true }` (or remove `"enabled": false`), then start a new Gemini CLI session and run `gskills doctor` again.
 
 ## Composable skill diagnostics and fixes
 
