@@ -21,8 +21,9 @@
  *   where harness policy allows; zero bounded markdown digest slicing).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { BlockGroup, BlockLine, ComposeGroupStatus, IncompleteAnnotation } from './block.js';
 import { BLOCK_TOKEN_CAP, estimateTokens, quoted } from './block.js';
 import type { BuildReceipt } from './build.js';
@@ -290,7 +291,7 @@ export function classifySkillTrust(meta: SkillMeta, catalog: ComposeCatalogView)
  */
 const FRONTMATTER_CLOSED_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 // Only harnesses whose rendered load instruction opens the exact skill file path (not ID/name).
-const PATH_LOAD_HARNESSES = new Set<string>(['codex', 'pi', 'cursor']);
+const PATH_LOAD_HARNESSES = new Set<string>(['codex', 'pi', 'cursor', 'gemini', 'muse']);
 
 function isTargetMutatingOrUnknown(target: BoundTarget): boolean {
   if (target.meta.mut === 1) return true;
@@ -1212,7 +1213,8 @@ export function catalogRebuildCommand(receipt: BuildReceipt, prefix?: readonly s
 }
 
 export interface ClaudeActivationEvent {
-  id: string;
+  id?: string;
+  file_path?: string;
   session_id?: string;
   cwd?: string;
   agent_id?: string;
@@ -1221,6 +1223,7 @@ export interface ClaudeActivationEvent {
 export interface ClaudeActivationOptions {
   configFile: string;
   catalogs?: string[];
+  pathRouted?: boolean;
   followRoutingAllowed?: boolean;
   shadow?: boolean;
   audience?: 'owner' | 'others';
@@ -1298,7 +1301,11 @@ export async function resolveClaudeSkillActivation(
   const workerCtx = event.agent_id ? `agent:${event.agent_id}` : 'main';
   const alreadyActivated = new Set<string>(state.activated?.[workerCtx] ?? []);
 
-  const candidateCatalogs = opts.catalogs ? [...opts.catalogs] : ['claude-code-user', CLAUDE_PLUGINS_CATALOG];
+  const candidateCatalogs = opts.catalogs
+    ? [...opts.catalogs]
+    : opts.pathRouted
+      ? ['claude-code-user']
+      : ['claude-code-user', CLAUDE_PLUGINS_CATALOG];
   const projectRoot = env.CLAUDE_PROJECT_DIR?.trim() || event.cwd;
   if (!opts.catalogs && projectRoot) {
     const proj = projectCatalogNameForClaude(projectRoot, env.HOME || env.USERPROFILE || '');
@@ -1393,9 +1400,48 @@ export async function resolveClaudeSkillActivation(
       }
       return hits;
     };
-    let exactMatches = findAllExact(event.id);
-    if (exactMatches.length === 0 && !event.id.includes(':')) {
-      exactMatches = findAllExact(`gsk:${event.id}`);
+    const findAllByPath = (rawPath: string): BoundTarget[] => {
+      let trimmed = rawPath.trim();
+      if (!trimmed) return [];
+      const userHome = env.HOME || env.USERPROFILE || homedir();
+      if (trimmed === '~') trimmed = userHome;
+      else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) trimmed = join(userHome, trimmed.slice(2));
+      let absPath: string;
+      if (isAbsolute(trimmed)) absPath = resolve(trimmed);
+      else if (event.cwd) absPath = resolve(event.cwd, trimmed);
+      else return [];
+      let realTarget: string;
+      try {
+        realTarget = realpathSync(absPath);
+        if (!statSync(realTarget).isFile()) return [];
+      } catch {
+        return [];
+      }
+      const hits: BoundTarget[] = [];
+      for (let c = 0; c < opened.length; c++) {
+        const catalog = opened[c]!;
+        for (let doc = 0; doc < catalog.ix.n; doc++) {
+          if ((doc & 63) === 0) check();
+          const meta = catalog.ix.meta(doc);
+          if (!meta.path) continue;
+          try {
+            if (realpathSync(meta.path) === realTarget) {
+              hits.push({ c, doc, meta, catalog });
+              break;
+            }
+          } catch { /* missing skill path on disk */ }
+        }
+      }
+      return hits;
+    };
+    let exactMatches: BoundTarget[] = [];
+    if (event.id) {
+      exactMatches = findAllExact(event.id);
+      if (exactMatches.length === 0 && !event.id.includes(':')) {
+        exactMatches = findAllExact(`gsk:${event.id}`);
+      }
+    } else if (event.file_path) {
+      exactMatches = findAllByPath(event.file_path);
     }
     if (exactMatches.length > 1) return silent('ambiguous_activation');
     const found: BoundTarget | null = exactMatches[0] ?? null;
@@ -1531,7 +1577,7 @@ export async function resolveClaudeSkillActivation(
     return {
       block: '',
       tokens: 0,
-      diagnostics: [{ code, parent: event.id, fix: composeFixFor(code) }],
+      diagnostics: [{ code, parent: event.id ?? event.file_path ?? '', fix: composeFixFor(code) }],
       error: { code, message: String((e as Error)?.message ?? e) },
       commit: noop,
     };

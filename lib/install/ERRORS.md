@@ -153,6 +153,9 @@ Every install writes a journal to `~/.gskills/install-journal.json` before it ch
 | GSKILLS_HERMES_ALLOWLIST_REFUSED | 1 | none | 0 |
 | GSKILLS_HERMES_GBRAIN_HOOK_CONFLICT | 1 | partial | 0 |
 | GSKILLS_DOCTOR_HERMES | 1 | none | 0 |
+| GSKILLS_MUSE_SETTINGS_UNSUPPORTED | 1 | none | 0 |
+| GSKILLS_DOCTOR_CLAUDE_GBRAIN_CONFLICT | 1 | none | 0 |
+| GSKILLS_DOCTOR_RESOLVER_HEALTH | 1 | none | 0 |
 | GSKILLS_GROK_BOT_DIR_MISSING | 1 | none | 3 |
 | GSKILLS_GROK_BOT_PATH_UNSAFE | 1 | none | 0 |
 | GSKILLS_GROK_BOT_BRAIN_UNAVAILABLE | 1 | none | 0 |
@@ -845,4 +848,16 @@ Runtime resolution (`@gskills/core`), static checks (`lib/compose-check.mjs`, `n
 | `composes/depth` / `composes/children` / `composes/tokens` | Static | Flatten chains (`<= 2`), keep transitive descendants `<= 6`, or keep required closure body tokens `<= 6000`. |
 | `composes/section-missing` / `composes/prose-drift` / `composes/duplication` | Static | Point `sections:` at real headings in the target `SKILL.md`, sync `## Composed Skills`, or remove duplicated rules from the parent. |
 | `composes/set-closure` / `composes/brain-mode-closure` / `composes/audience-closure` / `composes/trust-boundary` | Static | Keep required dependencies within compatible set, brain-mode, audience, and mutation boundaries, or downgrade them to `mode: optional`. |
+
+## gskills_muse_settings_unsupported
+
+Muse Code's `settings.json` declares an unsupported `schema_version` (only `schema_version: 1` is supported by gskills' hook editor). Nothing was changed. Upgrade gskills to a version that supports the new schema, or keep Muse's plugin carrier with `--harness muse --no-resolver-only`.
+
+## gskills_doctor_claude_gbrain_conflict
+
+Claude Code is configured in `--resolver-only` mode (with its plugin removed), and GBrain's Claude Code hook is also active and taking precedence, so gskills yielded with no plugin fallback (`yielded_no_plugin`). Nothing was changed. Restore the Claude Code plugin carrier with `install.mjs --harness claude-code --no-resolver-only` so GBrain can index and serve gskills' plugin catalog.
+
+## gskills_doctor_resolver_health
+
+A resolver-only harness has an unhealthy carrier state reported by `gskills doctor`: a pending gateway restart (`pending_restart`), missing hooks or extension registration, a missing or corrupt catalog index, or persistent runtime errors over the last 24 hours. Nothing was changed. Follow the printed fix line (restart the gateway, rebuild the catalog index, or re-run the installer).
 

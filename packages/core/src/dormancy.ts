@@ -50,7 +50,8 @@ const day = (s: unknown): s is string => {
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
 };
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-export const observable = (h: string) => h === 'claude-code' || h === 'openclaw' || h === 'hermes';
+export const observable = (h: string) =>
+  h === 'claude-code' || h === 'openclaw' || h === 'hermes' || h === 'pi' || h === 'gemini' || h === 'muse';
 const canonical = (s: string) => s.replace(/^gsk:/, '');
 const validId = (s: string) => !!s && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
 const empty = (since: string): SurfacedRecordV2 => ({
@@ -64,11 +65,13 @@ interface MergeResult {
   rec: SurfacedRecordV2 | null;
   skippedSurfaced: boolean;
   skippedActivated: boolean;
+  migratedHarnesses: Set<string>;
 }
 function merge(surfaced: unknown, activated: unknown): MergeResult {
   let rec: SurfacedRecordV2 | null = null;
   let skippedSurfaced = false;
   let skippedActivated = false;
+  const migratedHarnesses = new Set<string>();
   for (const [doc, side] of [
     [surfaced, false],
     [activated, true],
@@ -163,6 +166,7 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
                 ? span.obs
                 : observable(h)
           : observable(h);
+      if (span.obs === false && isObs === true) migratedHarnesses.add(h);
       rec.harnesses[h] = {
         since: prev && prev.since < span.since ? prev.since : span.since,
         last: prev && prev.last > span.last ? prev.last : span.last,
@@ -192,7 +196,7 @@ function merge(surfaced: unknown, activated: unknown): MergeResult {
     }
   }
   if (rec) trim(rec);
-  return { rec, skippedSurfaced, skippedActivated };
+  return { rec, skippedSurfaced, skippedActivated, migratedHarnesses };
 }
 function trim(rec: SurfacedRecordV2) {
   const latest = (e: SurfacedSkillEntryV2) =>
@@ -329,12 +333,24 @@ async function note(home: string, names: readonly string[], harness: string, now
       if ((!activation && merged.skippedSurfaced) || (activation && merged.skippedActivated)) {
         recovered = true;
       }
+      if (merged.migratedHarnesses.size > 0) {
+        recovered = true;
+        for (const mh of merged.migratedHarnesses) {
+          if (rec.harnesses[mh]) {
+            rec.harnesses[mh] = {
+              since: today,
+              last: rec.harnesses[mh]!.last > today ? rec.harnesses[mh]!.last : today,
+              activation_observable: true,
+            };
+          }
+        }
+      }
     } catch {
       return false;
     }
     const span = rec.harnesses[harness];
     const targetObs = activation ? observable(harness) : harness === 'hermes' && obsOverride !== undefined ? obsOverride : observable(harness);
-    let changed = span?.last !== today || (harness === 'hermes' && span?.activation_observable !== targetObs);
+    let changed = span?.last !== today || span?.activation_observable !== targetObs;
     rec.harnesses[harness] = {
       since: span?.since ?? today,
       last: span && span.last > today ? span.last : today,

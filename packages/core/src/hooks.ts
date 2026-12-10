@@ -14,8 +14,9 @@ import {
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { writeFileDurable } from './resolver/fsutil.js';
-import { noteActivated } from './dormancy.js';
+import { noteActivated, observable } from './dormancy.js';
 export { noteActivated };
+import { catalogSkillPaths } from './resolver/pinned-block.js';
 export { resolveClaudeSkillActivation, type ClaudeActivationEvent, type ClaudeActivationOptions, type ClaudeActivationResult } from './resolver/compose.js';
 import { HOOK_FIELD_CAP, readHookFields } from './resolver/hook-input.js';
 import { dispatcherScript } from './util/lane-identity.js';
@@ -27,18 +28,54 @@ export { HOOK_FIELD_CAP, readHookFields };
 export * from './util/hermes-yaml.js';
 export * from './util/hermes-allowlist.js';
 
-type Carrier = 'codex' | 'claude-code' | 'hermes';
-type Item = { type?: string; command?: string; timeout?: number; _gskills?: string };
-type Group = { matcher?: string | null; hooks?: Item[] };
-type Doc = { hooks?: Record<string, Group[]> };
+type Carrier = 'codex' | 'claude-code' | 'hermes' | 'gemini' | 'muse';
+type Item = { type?: string; command?: string; timeout?: number; _gskills?: string; [k: string]: unknown };
+type Group = { matcher?: string | null; hooks?: Item[]; [k: string]: unknown };
+type Doc = { schema_version?: unknown; hooksConfig?: { enabled?: unknown; [k: string]: unknown }; hooks?: Record<string, Group[]>; [k: string]: unknown };
 export interface HookInstall {
   stateRoot?: string;
   home: string;
   app: string;
   bun: string;
 }
+export interface ClaudeHookOptions {
+  pathRouted?: boolean;
+  postToolUseMatcher?: 'Skill' | 'Read|Skill';
+}
+export interface GeminiHookOptions {
+  afterToolMatcher?: string;
+}
+export interface GeminiEditResult {
+  changed: boolean;
+  hooksDisabled: boolean;
+  warning?: { code: 'GEMINI_HOOKS_DISABLED'; settingsFile: string; fix: string };
+}
+export interface GeminiHookInspection {
+  exists: boolean;
+  valid: boolean;
+  wired: boolean;
+  hooksDisabled: boolean;
+  missingEvents: string[];
+  error?: string;
+}
+export interface MuseHookInspection {
+  exists: boolean;
+  valid: boolean;
+  schemaVersion: unknown;
+  unsupportedSchema: boolean;
+  wired: boolean;
+  missingEvents: string[];
+  error?: string;
+}
+
+const CLAUDE_POST_MATCHERS = new Set(['Skill', 'Read|Skill']);
+const GEMINI_AFTER_TOOL_MATCHERS = new Set(['read_file', 'read_file|run_shell_command']);
+const MUSE_POST_MATCHERS = new Set(['Read|read_file', 'read_file', 'Read']);
 const events = { UserPromptSubmit: 'user-prompt', SessionStart: 'session-start', PostToolUse: 'post-tool-use' };
-const matcher = (event: string) => (event === 'PostToolUse' ? 'Skill' : '');
+const claudeTargetMatcher = (event: string, opts?: ClaudeHookOptions) =>
+  event === 'PostToolUse'
+    ? (opts?.postToolUseMatcher ?? (opts?.pathRouted ? 'Read|Skill' : 'Skill'))
+    : '';
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 function command(target: HookInstall, sub: string, harness: Carrier) {
   return (
@@ -62,25 +99,49 @@ function owned(item: Item, sub: string, harness: Carrier, target: HookInstall) {
   if (item?.type !== 'command' || typeof item.command !== 'string') return false;
   const words = shellWords(item.command);
   if (!words) return false;
-  return dispatcherScript(words,sub,harness) === join(target.app,'hooks','gskills-hook.mjs');
+  return dispatcherScript(words, sub, harness) === join(target.app, 'hooks', 'gskills-hook.mjs');
+}
+function ownedBunPresent(item: Item): boolean {
+  const words = typeof item.command === 'string' ? shellWords(item.command) : null;
+  if (!words) return false;
+  const flag = words.indexOf('--no-env-file');
+  return flag > 0 && existsSync(words[flag - 1]!);
 }
 
-export function hooksWired(file: string, harness: Carrier, target: HookInstall): boolean {
+export function hooksWired(
+  file: string,
+  harness: Carrier,
+  target: HookInstall,
+  opts?: ClaudeHookOptions,
+): boolean {
+  if (harness === 'gemini') return geminiHooksWired(file, target);
+  if (harness === 'muse') return museHooksWired(file, target);
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     if (harness === 'codex') validateCodexHooks(doc);
-    return Object.entries(events).every(([event, sub]) => (harness === 'codex' && event === 'PostToolUse') ||
-      doc.hooks?.[event]?.some((g: Group) => (g.matcher ?? '') === matcher(event) && g.hooks?.some((h) => {
-        if (!owned(h, sub, harness, target)) return false;
-        const words = shellWords(h.command!)!;
-        const flag = words.indexOf('--no-env-file');
-        return flag > 0 && existsSync(words[flag - 1]);
-      })));
+    const explicitMatcher =
+      opts?.postToolUseMatcher ?? (opts?.pathRouted !== undefined ? (opts.pathRouted ? 'Read|Skill' : 'Skill') : null);
+    return Object.entries(events).every(([event, sub]) => {
+      if (harness === 'codex' && event === 'PostToolUse') return true;
+      const matchesGroup = (g: Group) => {
+        const gm = g.matcher ?? '';
+        if (event !== 'PostToolUse') return gm === '';
+        if (explicitMatcher !== null) return gm === explicitMatcher;
+        return CLAUDE_POST_MATCHERS.has(gm);
+      };
+      return Boolean(
+        doc.hooks?.[event]?.some(
+          (g: Group) =>
+            matchesGroup(g) &&
+            g.hooks?.some((h) => owned(h, sub, harness, target) && ownedBunPresent(h)),
+        ),
+      );
+    });
   } catch { return false; }
 }
 
 type Moves = Map<string, string | null>;
-function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean) {
+function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean, claudeOpts?: ClaudeHookOptions) {
   const changed = new Set<string>();
   const moves: Moves = new Map();
   if (
@@ -93,9 +154,13 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean) 
   for (const [event, sub] of Object.entries(events)) {
     if (harness === 'codex' && event === 'PostToolUse') continue;
     const state = event.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+    const targetMatcher = harness === 'claude-code' ? claudeTargetMatcher(event, claudeOpts) : (event === 'PostToolUse' ? 'Skill' : '');
+    const isKnownMatcher = (gm: string) =>
+      event === 'PostToolUse' && harness === 'claude-code' ? CLAUDE_POST_MATCHERS.has(gm) : gm === targetMatcher;
     const groups = doc.hooks?.[event] ?? [];
     if (!Array.isArray(groups)) throw new Error('Invalid hook groups.');
     let kept = false;
+    let migratedTemplate: Item | null = null;
     const out: Group[] = [];
     groups.forEach((g, gi) => {
       if (!g || typeof g !== 'object' || Array.isArray(g) || (g.hooks !== undefined && !Array.isArray(g.hooks)))
@@ -104,29 +169,52 @@ function edit(doc: Doc, harness: Carrier, target: HookInstall, remove: boolean) 
         out.push(g);
         return;
       }
+      const gm = g.matcher ?? '';
+      const exactMatcher = gm === targetMatcher;
+      const knownMatcher = isKnownMatcher(gm);
       const items: Item[] = [];
       g.hooks.forEach((h, hi) => {
         const key = state + ':' + gi + ':' + hi;
-        if ((g.matcher ?? '') === matcher(event) && owned(h, sub, harness, target)) {
-          if (remove || kept) {
+        if (knownMatcher && owned(h, sub, harness, target)) {
+          if (remove) {
             moves.set(key, null);
             return;
           }
-          kept = true;
-          const next = { ...h, command: command(target, sub, harness) };
-          delete next._gskills;
-          if (next.command !== h.command) changed.add(state + ':' + out.length + ':' + items.length);
-          items.push(next);
-        } else items.push(h);
+          if (exactMatcher && !kept) {
+            kept = true;
+            const next = { ...h, command: command(target, sub, harness) };
+            delete next._gskills;
+            if (next.command !== h.command) changed.add(state + ':' + out.length + ':' + items.length);
+            items.push(next);
+            moves.set(key, state + ':' + out.length + ':' + (items.length - 1));
+            return;
+          }
+          // Owned entry sits under a different known matcher (or is a duplicate):
+          // remove it from this group without mutating foreign hooks' matcher;
+          // remember its timeout/shape so we re-emit it cleanly in its own targetMatcher group.
+          if (!exactMatcher && !kept && !migratedTemplate) {
+            const next = { ...h, command: command(target, sub, harness) };
+            delete next._gskills;
+            migratedTemplate = next;
+          }
+          moves.set(key, null);
+          return;
+        }
+        items.push(h);
         moves.set(key, state + ':' + out.length + ':' + (items.length - 1));
       });
       if (items.length) out.push({ ...g, hooks: items });
     });
     if (!remove && !kept) {
       changed.add(state + ':' + out.length + ':0');
+      const item: Item = migratedTemplate ?? {
+        type: 'command',
+        command: command(target, sub, harness),
+        timeout: harness === 'codex' ? 15 : 5,
+      };
       out.push({
-        ...(matcher(event) ? { matcher: matcher(event) } : {}),
-        hooks: [{ type: 'command', command: command(target, sub, harness), timeout: harness === 'codex' ? 15 : 5 }],
+        ...(targetMatcher ? { matcher: targetMatcher } : {}),
+        hooks: [item],
       });
     }
     if (out.length) (doc.hooks ??= {})[event] = out;
@@ -184,16 +272,296 @@ function withLock<T>(p: string, fn: () => T): T {
     if (contents(lock) === token) unlinkSync(lock);
   }
 }
-export function editClaudeHooks(settings: string, target: HookInstall, remove = false) {
+export function editClaudeHooks(
+  settings: string,
+  target: HookInstall,
+  remove = false,
+  opts: ClaudeHookOptions = {},
+) {
   mkdirSync(dirname(settings), { recursive: true, mode: 0o700 });
   const p = destination(settings);
   withLock(p, () => {
     const old = contents(p),
       doc = JSON.parse(old ?? '{}'),
       before = JSON.stringify(doc);
-    edit(doc, 'claude-code', target, remove);
+    edit(doc, 'claude-code', target, remove, opts);
     if (JSON.stringify(doc) !== before) writeFileDurable(p, JSON.stringify(doc, null, 2) + '\n');
   });
+}
+
+function editScopedEventGroups(
+  doc: Doc,
+  harness: Carrier,
+  target: HookInstall,
+  remove: boolean,
+  specs: readonly {
+    event: string;
+    sub: string;
+    targetMatcher: string | null;
+    knownMatchers: ReadonlySet<string>;
+    timeout: number;
+    strictKeys?: boolean;
+  }[],
+) {
+  if (
+    !doc ||
+    typeof doc !== 'object' ||
+    Array.isArray(doc) ||
+    (doc.hooks !== undefined && (!doc.hooks || typeof doc.hooks !== 'object' || Array.isArray(doc.hooks)))
+  ) {
+    throw new Error('Invalid hooks object.');
+  }
+  for (const spec of specs) {
+    const groups = doc.hooks?.[spec.event] ?? [];
+    if (!Array.isArray(groups)) throw new Error('Invalid hook groups.');
+    let kept = false;
+    const out: Group[] = [];
+    for (const g of groups) {
+      if (!g || typeof g !== 'object' || Array.isArray(g) || (g.hooks !== undefined && !Array.isArray(g.hooks))) {
+        throw new Error('Invalid hook group.');
+      }
+      if (!g.hooks?.length) {
+        out.push(g);
+        continue;
+      }
+      const gm = typeof g.matcher === 'string' ? g.matcher : '';
+      const hasMatcherKey = Object.hasOwn(g, 'matcher') && g.matcher !== undefined && g.matcher !== null && g.matcher !== '';
+      const exactMatcher = spec.targetMatcher === null ? !hasMatcherKey : gm === spec.targetMatcher;
+      const knownMatcher = spec.targetMatcher === null ? (!hasMatcherKey || spec.knownMatchers.has(gm)) : spec.knownMatchers.has(gm);
+      const items: Item[] = [];
+      for (const h of g.hooks) {
+        if (knownMatcher && owned(h, spec.sub, harness, target)) {
+          if (remove) continue;
+          if (exactMatcher && !kept) {
+            kept = true;
+            if (spec.strictKeys) {
+              items.push({ type: 'command', command: command(target, spec.sub, harness), timeout: spec.timeout });
+            } else {
+              const next: Item = { ...h, type: 'command', command: command(target, spec.sub, harness), timeout: spec.timeout };
+              delete next._gskills;
+              items.push(next);
+            }
+            continue;
+          }
+          continue;
+        }
+        items.push(h);
+      }
+      if (items.length) out.push({ ...g, hooks: items });
+    }
+    if (!remove && !kept) {
+      const nextItem: Item = {
+        type: 'command',
+        command: command(target, spec.sub, harness),
+        timeout: spec.timeout,
+      };
+      const nextGroup: Group = spec.targetMatcher !== null
+        ? { matcher: spec.targetMatcher, hooks: [nextItem] }
+        : { hooks: [nextItem] };
+      out.push(nextGroup);
+    }
+    if (out.length) (doc.hooks ??= {})[spec.event] = out;
+    else if (doc.hooks) delete doc.hooks[spec.event];
+  }
+  if (doc.hooks && Object.keys(doc.hooks).length === 0) delete doc.hooks;
+}
+
+const geminiSpecs = (opts?: GeminiHookOptions) => {
+  const afterMatcher = opts?.afterToolMatcher ?? 'read_file';
+  const knownAfter = new Set([...GEMINI_AFTER_TOOL_MATCHERS, afterMatcher]);
+  return [
+    { event: 'BeforeAgent', sub: 'before-agent', targetMatcher: null, knownMatchers: new Set(['']), timeout: 10000 },
+    { event: 'SessionStart', sub: 'session-start', targetMatcher: null, knownMatchers: new Set(['']), timeout: 10000 },
+    { event: 'AfterTool', sub: 'after-tool', targetMatcher: afterMatcher, knownMatchers: knownAfter, timeout: 5000 },
+  ] as const;
+};
+
+export function editGeminiHooks(
+  settings: string,
+  target: HookInstall,
+  remove = false,
+  opts: GeminiHookOptions = {},
+): GeminiEditResult {
+  mkdirSync(dirname(settings), { recursive: true, mode: 0o700 });
+  const p = destination(settings);
+  return withLock(p, () => {
+    const old = contents(p);
+    const doc: Doc = JSON.parse(old ?? '{}');
+    const before = JSON.stringify(doc);
+    editScopedEventGroups(doc, 'gemini', target, remove, geminiSpecs(opts));
+    const after = JSON.stringify(doc);
+    const changed = after !== before;
+    if (changed) writeFileDurable(p, JSON.stringify(doc, null, 2) + '\n');
+    const hooksDisabled = doc.hooksConfig?.enabled === false;
+    return {
+      changed,
+      hooksDisabled,
+      ...(hooksDisabled && !remove
+        ? {
+            warning: {
+              code: 'GEMINI_HOOKS_DISABLED' as const,
+              settingsFile: settings,
+              fix: 'Enable hooks in ' + settings + ' by setting "hooksConfig": { "enabled": true }.',
+            },
+          }
+        : {}),
+    };
+  });
+}
+
+export function inspectGeminiHooks(
+  file: string,
+  target: HookInstall,
+  opts: GeminiHookOptions = {},
+): GeminiHookInspection {
+  if (!existsSync(file)) {
+    return { exists: false, valid: true, wired: false, hooksDisabled: false, missingEvents: ['BeforeAgent', 'SessionStart', 'AfterTool'] };
+  }
+  try {
+    const doc: Doc = JSON.parse(readFileSync(file, 'utf8'));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      return { exists: true, valid: false, wired: false, hooksDisabled: false, missingEvents: ['BeforeAgent', 'SessionStart', 'AfterTool'], error: 'Invalid settings JSON root.' };
+    }
+    const hooksDisabled = doc.hooksConfig?.enabled === false;
+    const missingEvents: string[] = [];
+    for (const spec of geminiSpecs(opts)) {
+      const ok = Boolean(
+        doc.hooks?.[spec.event]?.some((g: Group) => {
+          const gm = typeof g.matcher === 'string' ? g.matcher : '';
+          const matcherOk = spec.targetMatcher === null ? gm === '' : spec.knownMatchers.has(gm);
+          return matcherOk && g.hooks?.some((h) => owned(h, spec.sub, 'gemini', target) && ownedBunPresent(h));
+        }),
+      );
+      if (!ok) missingEvents.push(spec.event);
+    }
+    return { exists: true, valid: true, wired: missingEvents.length === 0, hooksDisabled, missingEvents };
+  } catch (e) {
+    return { exists: true, valid: false, wired: false, hooksDisabled: false, missingEvents: ['BeforeAgent', 'SessionStart', 'AfterTool'], error: String((e as Error)?.message ?? e) };
+  }
+}
+
+export function geminiHooksWired(file: string, target: HookInstall, opts: GeminiHookOptions = {}): boolean {
+  return inspectGeminiHooks(file, target, opts).wired;
+}
+
+const MUSE_SPECS = [
+  { event: 'UserPromptSubmit', sub: 'user-prompt', targetMatcher: null, knownMatchers: new Set(['']), timeout: 10, strictKeys: true },
+  { event: 'SessionStart', sub: 'session-start', targetMatcher: null, knownMatchers: new Set(['']), timeout: 10, strictKeys: true },
+  { event: 'PostToolUse', sub: 'post-tool-use', targetMatcher: 'Read|read_file', knownMatchers: MUSE_POST_MATCHERS, timeout: 10, strictKeys: true },
+] as const;
+
+const ALLOWED_MUSE_HANDLER_KEYS = new Set(['type', 'command', 'timeout']);
+
+function isStrictMuseHandler(item: Item): boolean {
+  const keys = Object.keys(item);
+  return (
+    keys.every((k) => ALLOWED_MUSE_HANDLER_KEYS.has(k)) &&
+    item.type === 'command' &&
+    typeof item.command === 'string' &&
+    typeof item.timeout === 'number' &&
+    Number.isInteger(item.timeout) &&
+    item.timeout > 0
+  );
+}
+
+export function editMuseHooks(settings: string, target: HookInstall, remove = false): { changed: boolean } {
+  mkdirSync(dirname(settings), { recursive: true, mode: 0o700 });
+  const p = destination(settings);
+  return withLock(p, () => {
+    const old = contents(p);
+    const doc: Doc = JSON.parse(old ?? '{}');
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      throw new Error('Invalid Muse settings JSON root.');
+    }
+    if (doc.schema_version !== undefined && doc.schema_version !== 1) {
+      throw Object.assign(
+        new Error(`Unsupported Muse settings schema_version: ${String(doc.schema_version)} (expected 1).`),
+        {
+          code: 'GSKILLS_MUSE_SETTINGS_UNSUPPORTED',
+          settingsFile: settings,
+          foundSchemaVersion: doc.schema_version,
+        },
+      );
+    }
+    const before = JSON.stringify(doc);
+    if (!remove && doc.schema_version === undefined) {
+      doc.schema_version = 1;
+    }
+    editScopedEventGroups(doc, 'muse', target, remove, MUSE_SPECS);
+    const after = JSON.stringify(doc);
+    const changed = after !== before;
+    if (changed) writeFileDurable(p, JSON.stringify(doc, null, 2) + '\n');
+    return { changed };
+  });
+}
+
+export function inspectMuseHooks(file: string, target: HookInstall): MuseHookInspection {
+  if (!existsSync(file)) {
+    return {
+      exists: false,
+      valid: true,
+      schemaVersion: undefined,
+      unsupportedSchema: false,
+      wired: false,
+      missingEvents: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'],
+    };
+  }
+  try {
+    const doc: Doc = JSON.parse(readFileSync(file, 'utf8'));
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+      return {
+        exists: true,
+        valid: false,
+        schemaVersion: undefined,
+        unsupportedSchema: false,
+        wired: false,
+        missingEvents: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'],
+        error: 'Invalid Muse settings JSON root.',
+      };
+    }
+    const unsupportedSchema = doc.schema_version !== undefined && doc.schema_version !== 1;
+    if (unsupportedSchema) {
+      return {
+        exists: true,
+        valid: false,
+        schemaVersion: doc.schema_version,
+        unsupportedSchema: true,
+        wired: false,
+        missingEvents: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'],
+        error: `Unsupported schema_version: ${String(doc.schema_version)}`,
+      };
+    }
+    const missingEvents: string[] = [];
+    for (const spec of MUSE_SPECS) {
+      const ok = Boolean(
+        doc.hooks?.[spec.event]?.some((g: Group) => {
+          const hasMatcherKey = Object.hasOwn(g, 'matcher');
+          const matcherOk = spec.targetMatcher === null ? !hasMatcherKey : g.matcher === spec.targetMatcher;
+          return (
+            matcherOk &&
+            g.hooks?.some((h) => owned(h, spec.sub, 'muse', target) && isStrictMuseHandler(h) && ownedBunPresent(h))
+          );
+        }),
+      );
+      if (!ok) missingEvents.push(spec.event);
+    }
+    const wired = doc.schema_version === 1 && missingEvents.length === 0;
+    return { exists: true, valid: true, schemaVersion: doc.schema_version, unsupportedSchema: false, wired, missingEvents };
+  } catch (e) {
+    return {
+      exists: true,
+      valid: false,
+      schemaVersion: undefined,
+      unsupportedSchema: false,
+      wired: false,
+      missingEvents: ['UserPromptSubmit', 'SessionStart', 'PostToolUse'],
+      error: String((e as Error)?.message ?? e),
+    };
+  }
+}
+
+export function museHooksWired(file: string, target: HookInstall): boolean {
+  return inspectMuseHooks(file, target).wired;
 }
 const CLAUDE_SKILL_ID_RE = /^[\w.-]+(?::[\w.-]+)?$/;
 const CLAUDE_SESSION_ID_RE = /^[\x21-\x7e]{1,256}$/;
@@ -450,4 +818,105 @@ export async function recordHermesActivation(
   if (opts.shadowSet?.has(rawName)) return false;
   if (opts.disabledSet?.has(rawName)) return false;
   return await noteActivated(stateRoot, rawName, 'hermes', opts.now ?? new Date());
+}
+
+export interface PathActivationEvent {
+  filePath?: string;
+  cwd?: string;
+  isError?: boolean;
+  toolResponseError?: unknown;
+  toolStatus?: string;
+  toolResult?: string;
+  sessionId?: string;
+}
+
+export interface PathActivationOptions {
+  authorizedIds?: ReadonlySet<string>;
+  hiddenIds?: ReadonlySet<string>;
+  sessionSeen?: Set<string>;
+  cwd?: string;
+  homeDir?: string;
+  now?: Date;
+}
+
+function isFailedToolRead(ev: PathActivationEvent): boolean {
+  if (ev.isError === true) return true;
+  if (ev.toolResponseError !== undefined && ev.toolResponseError !== null && ev.toolResponseError !== false && ev.toolResponseError !== '') {
+    return true;
+  }
+  return isHermesSkillViewError(ev.toolStatus, ev.toolResult);
+}
+
+/**
+ * Resolve a read tool's file path to an indexed catalog skill ID using exact
+ * realpathSync comparison against catalogSkillPaths (never guessing from a
+ * directory basename). Relative paths require an explicit cwd; bare basenames
+ * without a matching realpath return null.
+ */
+export function resolvePathToCatalogSkillId(
+  filePath: string | undefined,
+  catalogPaths: ReadonlyMap<string, string>,
+  opts: { cwd?: string; homeDir?: string } = {},
+): string | null {
+  if (!filePath || !catalogPaths.size) return null;
+  let trimmed = filePath.trim();
+  if (!trimmed) return null;
+  const userHome = opts.homeDir ?? homedir();
+  if (trimmed === '~') trimmed = userHome;
+  else if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) trimmed = join(userHome, trimmed.slice(2));
+  let absPath: string;
+  if (isAbsolute(trimmed)) {
+    absPath = resolve(trimmed);
+  } else if (opts.cwd && opts.cwd.trim()) {
+    absPath = resolve(opts.cwd.trim(), trimmed);
+  } else {
+    return null;
+  }
+  let realTarget: string;
+  try {
+    realTarget = realpathSync(absPath);
+    if (!statSync(realTarget).isFile()) return null;
+  } catch {
+    return null;
+  }
+  for (const [id, skillPath] of catalogPaths) {
+    if (!skillPath) continue;
+    try {
+      if (realpathSync(skillPath) === realTarget) return id;
+    } catch { /* ignore stale/missing skill paths on disk */ }
+  }
+  return null;
+}
+
+/**
+ * Record path-routed skill activation into dormancy tracking for observable
+ * harnesses (claude-code, openclaw, hermes, pi, gemini, muse) ONLY when the
+ * read succeeded, resolves via realpathSync to an indexed authorized skill in
+ * one of the specified catalogs, and has not already been seen in sessionSeen.
+ */
+export async function recordPathSkillActivation(
+  stateRoot: string,
+  harness: string,
+  catalogs: readonly string[],
+  event: PathActivationEvent,
+  opts: PathActivationOptions = {},
+): Promise<{ activated: boolean; id: string | null }> {
+  if (!observable(harness)) return { activated: false, id: null };
+  if (isFailedToolRead(event)) return { activated: false, id: null };
+  if (!event.filePath) return { activated: false, id: null };
+  let matchedId: string | null = null;
+  for (const catalog of catalogs) {
+    const pathsMap = catalogSkillPaths(stateRoot, catalog);
+    if (!pathsMap) continue;
+    matchedId = resolvePathToCatalogSkillId(event.filePath, pathsMap, { cwd: opts.cwd ?? event.cwd, homeDir: opts.homeDir });
+    if (matchedId) break;
+  }
+  if (!matchedId) return { activated: false, id: null };
+  if (opts.authorizedIds && !opts.authorizedIds.has(matchedId)) return { activated: false, id: null };
+  if (opts.hiddenIds?.has(matchedId)) return { activated: false, id: null };
+  const dedupeKey = `${event.sessionId ?? '_'}\0${matchedId}`;
+  if (opts.sessionSeen?.has(dedupeKey)) return { activated: false, id: matchedId };
+  const activated = await noteActivated(stateRoot, matchedId, harness, opts.now ?? new Date());
+  opts.sessionSeen?.add(dedupeKey);
+  return { activated, id: matchedId };
 }

@@ -56,7 +56,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import type { HostAdapters, HostRuntimeData } from '../host.js';
+import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import { BLOCK_TOKEN_CAP, BLOCK_TOKENIZER, estimateTokens, HARNESSES, renderBlock, renderBlockGroups, suggestionLine, type BlockLine } from './block.js';
 import { catalogRebuildCommand, composeFixFor, expandComposedSkills, hasDiskComposesOnLegacyIndex, type ComposeDiagnostic, type ComposeTurnReport } from './compose.js';
 import type { BuildReceipt } from './build.js';
@@ -986,7 +986,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
           });
         }
       }
-      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
       let rg = renderBlockGroups(exp.groups, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
       exhausted = budget === 0 || remaining === 0 || (exp.groups.length > 0 && rg.keptGroups === 0 && remaining < BLOCK_TOKEN_CAP);
       const namedGroups = exp.groups.filter(g => g.explicit);
@@ -1068,7 +1068,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         const m = metaOf(x.c, x.doc);
         return { id: m.id, name: m.name, summary: m.summary, ...(m.path ? { path: m.path } : {}), namesOnly: Boolean(opts.namesOnly) || loaded[x.c]!.receipt.catalog.hints === 'names_only' };
       });
-      const pathRouted = opts.pathRouted ?? (input.harness === 'hermes' && opts.runtime.hermesPathRouted === true);
+      const pathRouted = opts.pathRouted ?? effectivePathRouted(input.harness, opts.runtime);
       let r = renderBlock(lines, { harness: input.harness, loadHint: opts.loadHint, readRoot: opts.readRoot, pathRouted, cap: Math.min(BLOCK_TOKEN_CAP, remaining) });
       exhausted = budget === 0 || remaining === 0 || (picked.length > 0 && r.kept === 0 && remaining < BLOCK_TOKEN_CAP);
       const named = picked.filter(x => x.explicit).length;

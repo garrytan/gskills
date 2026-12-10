@@ -610,16 +610,221 @@ async function handleHermes(event, home, state) {
   }
 }
 
+const CLAUDE_SKILL_ID_RE = /^[a-z0-9][a-z0-9:_./-]{0,127}$/i;
+const CLAUDE_SESSION_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+
+function resolveCandidateReadPath(rawPath, hookCwd) {
+  if (!rawPath || typeof rawPath !== 'string') return null;
+  let p = rawPath.trim();
+  if (!p) return null;
+  const userHome = process.env.HOME || os.homedir();
+  if (p === '~') p = userHome;
+  else if (p.startsWith('~/') || p.startsWith('~\\')) p = path.join(userHome, p.slice(2));
+  if (path.isAbsolute(p)) return path.resolve(p);
+  if (hookCwd && typeof hookCwd === 'string' && hookCwd.trim()) return path.resolve(hookCwd.trim(), p);
+  return null;
+}
+
+function isCandidateSkillReadPath(resolvedPath, home, state) {
+  if (!resolvedPath) return false;
+  if (path.basename(resolvedPath).toLowerCase() === 'skill.md') return true;
+  const roots = [home, state?.skills_dir].filter((r) => typeof r === 'string' && r.length > 0).map((r) => path.resolve(r));
+  for (const root of roots) {
+    const rel = path.relative(root, resolvedPath);
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) return true;
+  }
+  return false;
+}
+
+const POST_TOOL_SPEC = {
+  strings: [
+    'hook_event_name', 'tool_name', 'tool_input.skill', 'tool_input.file_path', 'tool_input.path',
+    'session_id', 'cwd', 'agent_id', 'subagent_id',
+    'tool_response.error', 'tool_response.status', 'status', 'error',
+  ],
+  flags: ['is_error', 'tool_response.isError', 'tool_response.is_error', 'tool_response.error', 'error'],
+};
+
+async function handlePostToolActivation(event, harness, home, state) {
+  try {
+    // Leaf streaming read BEFORE importing hooks.js or resolver.mjs so non-skill
+    // Read/read_file calls exit immediately within <= 20ms p50.
+    const { readHookFields } = await import('../lib/core/hook-input.js');
+    const parsed = await readHookFields(process.stdin, POST_TOOL_SPEC, 1024);
+    if (!parsed) return;
+    const f = parsed.strings;
+    const flags = parsed.flags;
+    const toolName = f.tool_name || '';
+
+    // 1. Legacy Claude PostToolUse:Skill path (preserves exact existing behavior)
+    if (harness === 'claude-code' && event === 'post-tool-use' && toolName === 'Skill') {
+      const id = f['tool_input.skill'];
+      if (f.hook_event_name !== 'PostToolUse' || !id || !CLAUDE_SKILL_ID_RE.test(id)) return;
+      const session_id = f.session_id && CLAUDE_SESSION_ID_RE.test(f.session_id) ? f.session_id : undefined;
+      const cwd = f.cwd ? f.cwd : undefined;
+      const rawAgent = f.agent_id || f.subagent_id;
+      const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
+      const ev = { id, ...(session_id ? { session_id } : {}), ...(cwd ? { cwd } : {}), ...(agent_id ? { agent_id } : {}) };
+      const { noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
+      const hookEnv = { ...process.env, GSKILLS_HOME: home };
+      const dormancyRoot = state.resolver_state_root ?? home;
+      await noteActivated(dormancyRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
+      if (!state.install_profile) return;
+      let stateRoot = dormancyRoot;
+      let configFile = path.join(stateRoot, 'config.json');
+      try {
+        const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
+          import('../lib/install/resolver.mjs'),
+          import('../lib/install/util.mjs'),
+        ]);
+        const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, 'claude-code');
+        stateRoot = rt.paths.stateRoot;
+        configFile = rt.paths.configFile;
+      } catch (e) {
+        if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
+      }
+      let routingAllowed = false;
+      try {
+        const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
+        routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
+      } catch (e) {
+        logHookError(home, 'claude-code', 'post-tool-use', e);
+        routingAllowed = false;
+      }
+      if (!routingAllowed) return;
+      const res = await resolveClaudeSkillActivation(stateRoot, ev, {
+        configFile,
+        followRoutingAllowed: routingAllowed,
+        env: hookEnv,
+        deadlineMs: 500,
+        reserve: true,
+        pathRouted: Boolean(state.harnesses?.['claude-code']?.resolver_only),
+      });
+      if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
+      if (res.block) {
+        const delivered = writeStdoutSync(JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
+        }) + '\n');
+        if (!delivered) await res.rollback?.();
+      } else if (!res.error) {
+        await res.commit();
+      }
+      return;
+    }
+
+    // 2. Path-routed Read / read_file activation (Claude resolver-only, Gemini AfterTool, Muse PostToolUse)
+    const toolLower = toolName.toLowerCase();
+    const isReadTool =
+      (harness === 'claude-code' && toolLower === 'read') ||
+      (harness === 'gemini' && (toolLower === 'read_file' || toolLower === 'read')) ||
+      (harness === 'muse' && (toolLower === 'read' || toolLower === 'read_file'));
+    if (!isReadTool) return;
+
+    const rawReadPath = f['tool_input.file_path'] || f['tool_input.path'] || '';
+    const hookCwd = f.cwd || '';
+    const resolvedCandidate = resolveCandidateReadPath(rawReadPath, hookCwd);
+    if (!isCandidateSkillReadPath(resolvedCandidate, home, state)) return;
+
+    const isError = Boolean(
+      flags.is_error ||
+      flags['tool_response.isError'] ||
+      flags['tool_response.is_error'] ||
+      flags['tool_response.error'] ||
+      flags.error,
+    );
+    const toolResponseError = f['tool_response.error'] || f.error || undefined;
+    const toolStatus = f['tool_response.status'] || f.status || undefined;
+    if (isError || toolResponseError) return;
+
+    const hookEnv = { ...process.env, GSKILLS_HOME: home };
+    const dormancyRoot = state.resolver_state_root ?? home;
+    const catalog = state.harnesses?.[harness]?.catalog || (harness + '-user');
+    const { recordPathSkillActivation, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
+    const act = await recordPathSkillActivation(
+      dormancyRoot,
+      harness,
+      [catalog],
+      {
+        filePath: rawReadPath,
+        cwd: hookCwd || undefined,
+        isError,
+        toolResponseError,
+        toolStatus,
+        sessionId: f.session_id,
+      },
+      { homeDir: process.env.HOME || os.homedir() },
+    );
+
+    if (harness === 'claude-code' && act.id && state.install_profile) {
+      let stateRoot = dormancyRoot;
+      let configFile = path.join(stateRoot, 'config.json');
+      try {
+        const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
+          import('../lib/install/resolver.mjs'),
+          import('../lib/install/util.mjs'),
+        ]);
+        const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, 'claude-code');
+        stateRoot = rt.paths.stateRoot;
+        configFile = rt.paths.configFile;
+      } catch (e) {
+        if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
+      }
+      let routingAllowed = false;
+      try {
+        const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
+        routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
+      } catch (e) {
+        logHookError(home, 'claude-code', 'post-tool-use', e);
+        routingAllowed = false;
+      }
+      if (!routingAllowed) return;
+      const session_id = f.session_id && CLAUDE_SESSION_ID_RE.test(f.session_id) ? f.session_id : undefined;
+      const rawAgent = f.agent_id || f.subagent_id;
+      const agent_id = rawAgent && CLAUDE_SESSION_ID_RE.test(rawAgent) ? rawAgent : undefined;
+      const res = await resolveClaudeSkillActivation(
+        stateRoot,
+        { file_path: rawReadPath, ...(hookCwd ? { cwd: hookCwd } : {}), ...(session_id ? { session_id } : {}), ...(agent_id ? { agent_id } : {}) },
+        {
+          configFile,
+          followRoutingAllowed: routingAllowed,
+          env: hookEnv,
+          deadlineMs: 500,
+          reserve: true,
+          pathRouted: Boolean(state.harnesses?.['claude-code']?.resolver_only),
+        },
+      );
+      if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
+      if (res.block) {
+        const delivered = writeStdoutSync(JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
+        }) + '\n');
+        if (!delivered) await res.rollback?.();
+      } else if (!res.error) {
+        await res.commit();
+      }
+    }
+  } catch (e) {
+    logHookError(home, harness, event, e);
+  }
+}
+
 async function main() {
   const started = Date.now();
   const args = process.argv.slice(2);
   const event = args[0];
   const harnessIdx = args.indexOf('--harness');
   const harness = harnessIdx >= 0 ? args[harnessIdx + 1] : undefined;
-  if (!['user-prompt', 'session-start', 'post-tool-use', 'pre-llm-call', 'post-tool-call'].includes(event) || !['claude-code', 'codex', 'hermes'].includes(harness)) return;
+  if (
+    !['user-prompt', 'session-start', 'post-tool-use', 'pre-llm-call', 'post-tool-call', 'before-agent', 'after-tool'].includes(event) ||
+    !['claude-code', 'codex', 'hermes', 'gemini', 'muse'].includes(harness)
+  ) return;
+  if (String(process.env.GSKILLS_RESOLVER ?? '').trim().toLowerCase() === 'off') {
+    if (harness === 'gemini') writeStdoutSync('{}\n');
+    return;
+  }
   // Grok Build inherits ~/.claude/settings.json hooks and injects GROK_HOOK_EVENT.
   // Grok Build stays Level 0 in v1, so exit cleanly without touching Claude's ledger or emitting unverified hook output.
-  if (harness !== 'hermes' && typeof process.env.GROK_HOOK_EVENT === 'string' && process.env.GROK_HOOK_EVENT !== '') return;
+  if (harness === 'claude-code' && typeof process.env.GROK_HOOK_EVENT === 'string' && process.env.GROK_HOOK_EVENT !== '') return;
 
   const home = process.env.GSKILLS_HOME || path.join(process.env.HOME || os.homedir(), '.gskills');
   let state;
@@ -636,62 +841,13 @@ async function main() {
     return;
   }
 
-  if (!['user-prompt', 'session-start', 'post-tool-use'].includes(event)) return;
-  if (event === 'post-tool-use') {
-    if (harness === 'claude-code') {
-      try {
-        const { claudeSkillActivation, noteActivated, resolveClaudeSkillActivation } = await import('../lib/core/hooks.js');
-        const ev = await claudeSkillActivation(process.stdin);
-        if (!ev) return;
-        const hookEnv = { ...process.env, GSKILLS_HOME: home };
-        const dormancyRoot = state.resolver_state_root ?? home;
-        // Preserve legacy dormancy destination when install_profile is unset; never block composition injection.
-        await noteActivated(dormancyRoot, ev.id, 'claude-code').catch((e) => logHookError(home, 'claude-code', 'post-tool-use', e));
-        if (!state.install_profile) return;
-        let stateRoot = dormancyRoot;
-        let configFile = path.join(stateRoot, 'config.json');
-        try {
-          const [{ resolverRuntime }, { gskillsPaths }] = await Promise.all([
-            import('../lib/install/resolver.mjs'),
-            import('../lib/install/util.mjs'),
-          ]);
-          const rt = resolverRuntime(gskillsPaths(hookEnv), state, hookEnv, 'claude-code');
-          stateRoot = rt.paths.stateRoot;
-          configFile = rt.paths.configFile;
-        } catch (e) {
-          if (e?.code !== 'ERR_MODULE_NOT_FOUND') logHookError(home, 'claude-code', 'post-tool-use', e);
-        }
-        let routingAllowed = false;
-        try {
-          const { followRoutingAllowed } = await import('../lib/follow/follows.mjs');
-          routingAllowed = Boolean(followRoutingAllowed(hookEnv, 'claude-code'));
-        } catch (e) {
-          logHookError(home, 'claude-code', 'post-tool-use', e);
-          routingAllowed = false;
-        }
-        if (!routingAllowed) return;
-        const res = await resolveClaudeSkillActivation(stateRoot, ev, {
-          configFile,
-          followRoutingAllowed: routingAllowed,
-          env: hookEnv,
-          deadlineMs: 500,
-          reserve: true,
-        });
-        if (res.error) logHookError(home, 'claude-code', 'post-tool-use', new Error(`${res.error.code}: ${res.error.message}`));
-        if (res.block) {
-          const delivered = writeStdoutSync(JSON.stringify({
-            hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.block },
-          }) + '\n');
-          if (!delivered) await res.rollback?.();
-        } else if (!res.error) {
-          await res.commit();
-        }
-      } catch (e) {
-        logHookError(home, 'claude-code', 'post-tool-use', e);
-      }
-    }
+  if (event === 'post-tool-use' || event === 'after-tool') {
+    await handlePostToolActivation(event, harness, home, state);
+    if (harness === 'gemini') writeStdoutSync('{}\n');
     return;
   }
+  const isPromptEvent = event === 'user-prompt' || (harness === 'gemini' && event === 'before-agent');
+  if (!isPromptEvent && event !== 'session-start') return;
   const input = readStdin();
   if (!input) return;
   let levels = null;
@@ -704,7 +860,7 @@ async function main() {
   let takenFollowNotices = [];
   let emittedFollow = false;
 
-  if (event === 'user-prompt') {
+  if (isPromptEvent) {
     text = renderPinned(state, harness, levels);
   } else {
     notified = await import('./notified.mjs').catch(() => null);
@@ -813,7 +969,7 @@ async function main() {
       recordedAtMs = nowMs;
     }
   }
-  if (event === 'user-prompt' && state.install_profile) {
+  if (isPromptEvent && state.install_profile) {
     try {
       const { routeTurn } = await import('../lib/install/router-hook.mjs');
       const block = await routeTurn(home, state, harness, input);
@@ -826,9 +982,12 @@ async function main() {
     if (notified && pendingClearKinds.length) {
       try { notified.recordNotifications(home, [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: harness }); } catch {}
     }
+    if (harness === 'gemini') writeStdoutSync('{}\n');
     return;
   }
-  const hookEventName = event === 'user-prompt' ? 'UserPromptSubmit' : 'SessionStart';
+  const hookEventName = isPromptEvent
+    ? (harness === 'gemini' ? 'BeforeAgent' : 'UserPromptSubmit')
+    : 'SessionStart';
   const delivered = writeStdoutSync(JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }) + '\n');
   if (delivered && notified && (pendingRecords?.length || pendingClearKinds.length)) {
     try { notified.recordNotifications(home, pendingRecords ?? [], { nowMs: recordedAtMs, clearKinds: pendingClearKinds, requireStateFile: true, requireHarness: harness }); } catch {}

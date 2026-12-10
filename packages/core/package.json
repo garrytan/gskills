@@ -93,6 +93,14 @@
       "types": "./dist/resolver/lane-worker.d.ts",
       "import": "./dist/resolver/lane-worker.js"
     },
+    "./inproc-worker": {
+      "types": "./dist/resolver/inproc-worker.d.ts",
+      "import": "./dist/resolver/inproc-worker.js"
+    },
+    "./hook-input": {
+      "types": "./dist/resolver/hook-input.d.ts",
+      "import": "./dist/resolver/hook-input.js"
+    },
     "./paths": {
       "types": "./dist/paths.d.ts",
       "import": "./dist/paths.js"

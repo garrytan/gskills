@@ -6,7 +6,7 @@ import { mkdir, readFile, realpath, rename, stat, unlink, utimes, writeFile } fr
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Worker } from 'node:worker_threads';
-import type { HostAdapters, HostRuntimeData } from '../host.js';
+import { effectivePathRouted, type HostAdapters, type HostRuntimeData } from '../host.js';
 import { laneOwnerSenders, laneSessionStart, laneTurnSettings, routerSettings, type LaneTurnSettings } from './config.js';
 import { WARM_DEADLINE_MS, warmDeadlineMs } from './limits.js';
 import { routerTimeoutMs } from './router.js';
@@ -93,7 +93,7 @@ const GC_RESERVE_MS = 5;
 /** The SessionStart sources that start or restore a context, so get the pinned block and the session_start text. */
 const SESSION_START_SOURCES = ['startup', 'resume', 'clear', 'compact'];
 
-export type LaneHarness = 'claude-code' | 'codex' | 'hermes';
+export type LaneHarness = 'claude-code' | 'codex' | 'hermes' | 'gemini' | 'muse';
 export { CLAUDE_PLUGINS_CATALOG };
 export const userCatalogName = (harness: LaneHarness) => `${harness}-user`;
 export const projectCatalogPrefix = (harness: LaneHarness) => `${harness}-project-`;
@@ -146,6 +146,17 @@ const HOOK_SPECIFIC_IO: HarnessIo = {
 const LANE_IO: Record<LaneHarness, HarnessIo> = {
   'claude-code': HOOK_SPECIFIC_IO,
   codex: HOOK_SPECIFIC_IO,
+  gemini: {
+    read: HOOK_SPECIFIC_IO.read,
+    render: (block, event = 'UserPromptSubmit') =>
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: event === 'SessionStart' ? 'SessionStart' : 'BeforeAgent',
+          additionalContext: block,
+        },
+      }),
+  },
+  muse: HOOK_SPECIFIC_IO,
   hermes: {
     read: async (stdin) => {
       const source = stdin ?? process.stdin;
@@ -300,6 +311,8 @@ export interface LaneIo {
   workerEntryUrl?: URL | string;
   /** Optional explicit audience override ('owner' | 'others'); Hermes defaults fail-closed unless owner_sender_ids authenticates the sender. */
   audience?: 'owner' | 'others';
+  /** Force strictly offline lexical matching (offline: true, router: false) regardless of config or stray API keys. */
+  offline?: boolean;
 }
 
 const writeStdout = (s: string) => new Promise<void>((resolve, reject) => { process.stdout.write(s, (e) => (e ? reject(e) : resolve())); });
@@ -312,6 +325,10 @@ export async function runSkillResolverLane(event: string, harness: LaneHarness, 
   if (event !== 'user-prompt' && (event !== 'session-start' || harness === 'hermes')) return 0;
   const env = io.env ?? process.env;
   const home = io.runtime.paths.stateRoot;
+  if ((env.GSKILLS_RESOLVER ?? '').trim().toLowerCase() === 'off') {
+    await appendLaneLog(home, { at: new Date().toISOString(), harness, event, outcome: 'disabled_by_env', ms: Math.round((performance.now() - t0) * 10) / 10 });
+    return 0;
+  }
   let deadlineMs = io.deadlineMs ?? (Number(env.GBRAIN_TEST_SKILL_LANE_DEADLINE_MS) || LANE_DEADLINE_MS);
   const startMs = Number(env.GBRAIN_TEST_SKILL_LANE_START_MS) || LANE_WORKER_START_MS;
   const elapsed = () => performance.now() - t0;
@@ -393,7 +410,8 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
     if (reset) await Promise.all(['on', 'shadow'].map(scope => unlink(join(home, 'skill-index', 'sessions', `${sessionKey(scope as 'on' | 'shadow', harness, sessionId)}.json`)).catch(() => {})));
     if (!SESSION_START_SOURCES.includes(hookEvent.source as string)) return { outcome: reset ? 'reset' : 'off' };
     await io.adapters?.onSessionStartRefresh?.(harness, home);
-    const sessionCatalogs = harness === 'claude-code' ? [userCatalogName(harness), CLAUDE_PLUGINS_CATALOG] : [userCatalogName(harness)];
+    const claudePathRouted = harness === 'claude-code' && effectivePathRouted(harness, io.runtime);
+    const sessionCatalogs = harness === 'claude-code' && !claudePathRouted ? [userCatalogName(harness), CLAUDE_PLUGINS_CATALOG] : [userCatalogName(harness)];
     if (settings.autoRebuild && io.adapters?.spawn) await scheduleStaleRebuilds(io.runtime, home, sessionCatalogs, spawnRebuild, { checkIncompatibleReceipt: true });
     const pins = (settings.section.pins as Record<string, unknown> | null | undefined)?.[userCatalogName(harness)];
     let pinned = '';
@@ -420,10 +438,13 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   const prompt = hookEvent.prompt;
   if (!prompt.trim() || /^\s*<(task-notification|teammate-message)[\s>]/.test(prompt)) return { outcome: 'empty' };
   const spawnFn = spawnRebuild;
+  const claudePathRouted = harness === 'claude-code' && effectivePathRouted(harness, io.runtime);
   const [userSkills, pluginsSkills, project] = await Promise.all([
     builtSkills(home, userCatalogName(harness)),
-    harness === 'claude-code' ? builtSkills(home, CLAUDE_PLUGINS_CATALOG) : null,
-    harness === 'hermes' ? null : projectCatalog(harness, harness === 'claude-code' ? env.CLAUDE_PROJECT_DIR || cwd : cwd, home, env.HOME || env.USERPROFILE || homedir()),
+    harness === 'claude-code' && !claudePathRouted ? builtSkills(home, CLAUDE_PLUGINS_CATALOG) : null,
+    harness === 'claude-code' || harness === 'codex'
+      ? projectCatalog(harness, harness === 'claude-code' ? env.CLAUDE_PROJECT_DIR || cwd : cwd, home, env.HOME || env.USERPROFILE || homedir())
+      : null,
   ]);
   const catalogs = [...(userSkills !== null ? [userCatalogName(harness)] : []), ...(pluginsSkills !== null ? [CLAUDE_PLUGINS_CATALOG] : [])];
   if (project && project.skills !== null) catalogs.push(project.name);
@@ -431,9 +452,10 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
   if (catalogs.length === 0) return { outcome: 'no_catalog' };
   const skills = (userSkills ?? 0) + (pluginsSkills ?? 0) + (project?.skills ?? 0);
   if (warmDeadlineMs(skills) > LANE_DEADLINE_MS) ctl.extend(warmDeadlineMs(skills) - LANE_DEADLINE_MS);
-  const router = (harness === 'claude-code' || harness === 'codex') && settings.section.router === true;
+  const offline = io.offline ?? (harness === 'gemini' || harness === 'muse');
+  const router = !offline && (harness === 'claude-code' || harness === 'codex') && settings.section.router === true;
   if (router) ctl.extend(routerTimeoutMs(harness, routerSettings(settings.section)) + LANE_ROUTER_MARGIN_MS);
-  else if ((harness === 'claude-code' || harness === 'codex') && (await Promise.all(catalogs.map(c => stat(catalogFile(home, c, 'vectors.bin')).then(() => true, () => false)))).some(Boolean)) ctl.extend(VECTOR_WAIT_MS + LANE_ROUTER_MARGIN_MS);
+  else if (!offline && (harness === 'claude-code' || harness === 'codex') && (await Promise.all(catalogs.map(c => stat(catalogFile(home, c, 'vectors.bin')).then(() => true, () => false)))).some(Boolean)) ctl.extend(VECTOR_WAIT_MS + LANE_ROUTER_MARGIN_MS);
 
   let bookSurfacing: ReturnType<typeof readBookSurfacingGate> | null = null;
   try {
@@ -450,7 +472,7 @@ async function laneTurn(event: 'user-prompt' | 'session-start', harness: LaneHar
 
   const worker = ctl.worker;
   if (!worker || laneWorkerFailed(worker)) return { outcome: 'error', code: 'skill_resolver_internal', catalogs };
-  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
+  const posted = await askWorker(worker, { input: { message: prompt, harness, ...turnSettings, ...(sessionId ? { session_id: sessionId } : {}), ...(reset ? { reset_session: true } : {}) }, runtime: io.runtime, catalogs, deadlineMs: Math.max(1, turnLeft() - COMMIT_RESERVE_MS), router, ...(offline ? { offline: true } : {}), ...(turnSettings.exclude?.length ? { preloaded: turnSettings.exclude } : {}), ...(bookSurfacing?.enabled ? { bookSurfacing } : {}) });
   if (posted.error || !posted.output) return { outcome: 'error', code: posted.error?.code ?? 'skill_resolver_internal', catalogs };
   const out = posted.output;
   if ((out.meta.index_stale || out.error?.code === 'skill_index_incompatible') && settings.autoRebuild && io.adapters?.spawn) {
