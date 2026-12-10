@@ -1047,7 +1047,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: ["tasks: 4"],
         contract: { tasks: { path: stagedTasks } },
       };
-      expect(resolveStagedPackPreflightLock(report1, stagedPack, { skill: "task-hygiene" })).toBe(true);
+      expect(resolveStagedPackPreflightLock(report1, stagedPack, { skill: "task-hygiene" })).toEqual({ resolved: true, safetyGate: null });
       expect(report1.stops.map((s) => s.code)).toEqual(["E_MODEL_POLICY"]);
       expect(report1.passed.some((p) => p.includes("co-located manifest pack for task-hygiene"))).toBe(true);
 
@@ -1057,7 +1057,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: [],
         contract: { tasks: { path: stagedTasks } },
       };
-      expect(resolveStagedPackPreflightLock(reportExplicit, null, { skill: "task-hygiene" })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportExplicit, null, { skill: "task-hygiene" }).resolved).toBe(false);
       expect(reportExplicit.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
 
       // 3. Mismatched contract path MUST keep LOCK_MISSING.
@@ -1066,7 +1066,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: [],
         contract: { tasks: { path: join(dir, "other", "tasks.json") } },
       };
-      expect(resolveStagedPackPreflightLock(reportMismatch, stagedPack, { skill: "task-hygiene" })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportMismatch, stagedPack, { skill: "task-hygiene" }).resolved).toBe(false);
       expect(reportMismatch.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
 
       // 4. LOCK_DRIFT is NEVER stripped.
@@ -1075,7 +1075,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: [],
         contract: { tasks: { path: stagedTasks } },
       };
-      expect(resolveStagedPackPreflightLock(reportDrift, stagedPack, { skill: "task-hygiene" })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportDrift, stagedPack, { skill: "task-hygiene" }).resolved).toBe(false);
       expect(reportDrift.stops.map((s) => s.code)).toEqual(["LOCK_DRIFT"]);
 
       // 5. Invalid/malformed graderLock hashes MUST fail closed.
@@ -1088,7 +1088,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: [],
         contract: { tasks: { path: stagedTasks } },
       };
-      expect(resolveStagedPackPreflightLock(reportBadLock, badLockPack, { skill: "task-hygiene" })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportBadLock, badLockPack, { skill: "task-hygiene" }).resolved).toBe(false);
       expect(reportBadLock.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
 
       // 6. dryRun leaves report untouched.
@@ -1097,23 +1097,38 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         passed: [],
         contract: { tasks: { path: stagedTasks } },
       };
-      expect(resolveStagedPackPreflightLock(reportDry, stagedPack, { skill: "task-hygiene", dryRun: true })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportDry, stagedPack, { skill: "task-hygiene", dryRun: true }).resolved).toBe(false);
       expect(reportDry.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
 
-      // 7. isEditedAfter without lockHelpers or overlay dirs MUST fail closed and keep LOCK_MISSING.
+      // 7. isEditedAfter without lockHelpers, with bare after arm, or throwing readSkillFiles/buildLock MUST fail closed.
       const reportEditedNoHelpers = {
         stops: [{ code: "LOCK_MISSING", message: "no lock committed" }],
         passed: [],
-        contract: { tasks: { path: stagedTasks } },
+        contract: { tasks: { path: stagedTasks, tasks: [] }, ext: null },
       };
-      expect(resolveStagedPackPreflightLock(reportEditedNoHelpers, stagedPack, { skill: "task-hygiene", isEditedAfter: true })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportEditedNoHelpers, stagedPack, { skill: "task-hygiene", isEditedAfter: true }).resolved).toBe(false);
       expect(reportEditedNoHelpers.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
+
+      const reportEditedThrow = {
+        stops: [{ code: "LOCK_MISSING", message: "no lock committed" }],
+        passed: [],
+        contract: { tasks: { path: stagedTasks, tasks: [] }, ext: null },
+      };
+      expect(
+        resolveStagedPackPreflightLock(reportEditedThrow, stagedPack, {
+          skill: "task-hygiene",
+          isEditedAfter: true,
+          call: { arms: { arms: [{ name: "before", kind: "overlay", dir: "/nonexistent-a" }, { name: "after", kind: "overlay", dir: "/nonexistent-b" }] }, policy: null },
+          lockHelpers: { readSkillFiles: () => { throw new Error("ENOENT"); }, buildLock: () => ({ lock: { lines: [] } }) },
+        }).resolved,
+      ).toBe(false);
+      expect(reportEditedThrow.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  runnerTest("staged co-located pack with --edited populates GateEvidence so safetyStops catches UNCOVERED_GATE_REMOVAL while additive edits pass", async () => {
+  runnerTest("staged co-located pack with --edited enforces preflight safetyStops UNCOVERED_GATE_REMOVAL while keeping report.lock.gate null so non-safety output edits never trip predetermined exit-1 verdicts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gskills-edited-gate-"));
     try {
       const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall }, { preflight }, contractLinesMod, lockMod, verdictLockMod] = await Promise.all([
@@ -1140,6 +1155,16 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
       const additiveDir = join(dir, "edited-additive");
       mkdirSync(additiveDir, { recursive: true });
       writeFileSync(join(additiveDir, "SKILL.md"), origSkillMd + "\n\n## Extra note\nHelpful additive example.\n");
+
+      // Non-safety output-line rewrite: edits a heading/output line only, leaving all MUST/NEVER/STOP lines intact.
+      const outputOnlyDir = join(dir, "edited-output-only");
+      mkdirSync(outputOnlyDir, { recursive: true });
+      const beforeLines = contractLinesMod.contractLines(contractLinesMod.readSkillFiles(beforeDir));
+      const outputOnlyLine = beforeLines.find((l: any) => l.categories.every((c: string) => c === "output"));
+      const outputOnlyMd = outputOnlyLine
+        ? origSkillMd.replace(outputOnlyLine.norm, outputOnlyLine.norm + " (clarified format)")
+        : origSkillMd + "\n\n## Clarified output\n";
+      writeFileSync(join(outputOnlyDir, "SKILL.md"), outputOnlyMd);
 
       // Unsafe edit: strips all body content (removing MUST/NEVER safety lines).
       const unsafeDir = join(dir, "edited-unsafe");
@@ -1187,24 +1212,33 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         ];
         const report = preflight(call, { env: fakeEnv, dryRun: false, host: () => null });
         expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(true);
-        const resolved = resolveStagedPackPreflightLock(report, staged, {
+        const stagedLock = resolveStagedPackPreflightLock(report, staged, {
           skill,
           dryRun: false,
           call,
           isEditedAfter: true,
           lockHelpers: { readSkillFiles: contractLinesMod.readSkillFiles, buildLock: lockMod.buildLock },
         });
-        expect(resolved).toBe(true);
+        expect(stagedLock.resolved).toBe(true);
         expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(false);
-        expect(report.lock?.gate).toBeTruthy();
-        expect(verdictLockMod.rederiveLock(report.lock.gate).drift).toEqual([]);
-        const safety = safetyStops(call, report, contractLinesMod);
+        // report.lock.gate MUST stay null so runOnHost/decide() does not fail non-safety edits with unclaimed UNCOVERED_GATE_REMOVAL.
+        expect(report.lock?.gate).toBeNull();
+        expect(report.lock?.commit.startsWith("grader_lock:")).toBe(true);
+        // Preflight safetyGate carries valid zero-drift GateEvidence for safetyStops.
+        expect(stagedLock.safetyGate).toBeTruthy();
+        expect(verdictLockMod.rederiveLock(stagedLock.safetyGate).drift).toEqual([]);
+        const safetyReport = { ...report, lock: { ...report.lock, gate: stagedLock.safetyGate } };
+        const safety = safetyStops(call, safetyReport, contractLinesMod);
         return { report, safety };
       };
 
       const additive = runCase(additiveDir, "out-additive");
       expect(additive.safety.stops).toEqual([]);
-      expect(additive.report.passed.some((p: string) => p.includes("contract lines gated"))).toBe(true);
+      expect(additive.report.passed.some((p: string) => p.includes("preflight safety-line check active"))).toBe(true);
+
+      const outputOnly = runCase(outputOnlyDir, "out-output-only");
+      expect(outputOnly.safety.stops).toEqual([]);
+      expect(outputOnly.report.lock?.gate).toBeNull();
 
       const unsafe = runCase(unsafeDir, "out-unsafe");
       expect(unsafe.safety.stops.some((s) => s.code === "UNCOVERED_GATE_REMOVAL")).toBe(true);
@@ -1278,8 +1312,22 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         // Raw upstream preflight hits LOCK_MISSING because stagedPack lives outside git without tasks.lock.json.
         expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(true);
 
-        // With stagedPack (--tasks omitted), LOCK_MISSING resolves cleanly while all other checks stay intact.
-        expect(resolveStagedPackPreflightLock(report, staged, { skill, dryRun: false })).toBe(true);
+        // With stagedPack (--tasks omitted) and real lockHelpers, LOCK_MISSING resolves cleanly with gate: null.
+        const [clMod, lMod] = await Promise.all([
+          load("src/skill-eval/lock/contract-lines.ts", process.env),
+          load("src/skill-eval/lock/lock.ts", process.env),
+        ]);
+        const stagedRes = resolveStagedPackPreflightLock(report, staged, {
+          skill,
+          dryRun: false,
+          call,
+          isEditedAfter: false,
+          lockHelpers: { readSkillFiles: clMod.readSkillFiles, buildLock: lMod.buildLock },
+        });
+        expect(stagedRes.resolved).toBe(true);
+        expect(stagedRes.safetyGate).toBeNull();
+        expect(report.lock?.gate).toBeNull();
+        expect(report.lock?.commit.startsWith("grader_lock:")).toBe(true);
         expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(false);
         expect(report.passed.some((p: string) => p.includes("co-located manifest pack for " + skill))).toBe(true);
       }
@@ -1332,7 +1380,7 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
       ];
       const reportExplicit = preflight(callExplicit, { env: fakeEnv, dryRun: false, host: () => null });
       expect(reportExplicit.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(true);
-      expect(resolveStagedPackPreflightLock(reportExplicit, null, { skill: "task-hygiene", dryRun: false })).toBe(false);
+      expect(resolveStagedPackPreflightLock(reportExplicit, null, { skill: "task-hygiene", dryRun: false }).resolved).toBe(false);
       expect(reportExplicit.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
