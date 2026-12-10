@@ -228,7 +228,9 @@ export function main(argv = process.argv.slice(2), deps = {}) {
     return results.some((r) => r.parseError || r.missing) ? 2 : 1;
   }
   if (file === "--probe-config") {
-    const cfgPath = argv[1] || join(homedir(), ".gbrain", "config.json");
+    const envMap = deps.env ?? process.env;
+    const gbrainHome = typeof envMap.GBRAIN_HOME === "string" ? envMap.GBRAIN_HOME.trim() : "";
+    const cfgPath = argv[1] || (gbrainHome ? join(gbrainHome, ".gbrain", "config.json") : join(homedir(), ".gbrain", "config.json"));
     if (argv.length > 2) { console.error(usage); return 2; }
     if (!existsSync(cfgPath)) { console.log(JSON.stringify({ ok: false, label: cfgPath, error: "config file not found" })); return 2; }
     let raw;

@@ -1,0 +1,5664 @@
+{
+  "receipt": {
+    "label": "remote-gbrain-helpers-v4-4",
+    "engine_kind": "core",
+    "engine_version": "@gskills/core@1.1.0+r4",
+    "engine_sha256": "5f3e7d6087257c6e7f42d1d5edad3ca5d05851e77f5167fdcd2f0d0d8caa0372",
+    "gbrain_version": null,
+    "gbrain_cli_version": null,
+    "engine": "core",
+    "gbrain_skills": {
+      "path": "/home/user/.capy/work/bench-pins/gbrain-54bee78a/skills",
+      "rel": "skills",
+      "commit": "54bee78af91a07f14aee87af707d9a72a7592f32",
+      "tree": "b018ddb3bbef6c9522c19d3b5d90496a1d443808",
+      "clean": true
+    },
+    "counted": true,
+    "not_counted_reason": null,
+    "first": false,
+    "prereg": {
+      "sha256": "13ef6677f5679590b561c3680dfd2e42ea2568d034f5bcf186c915851c0f8dbe",
+      "committed_in": "262b598b7250cd47d8eb28ef089a1c3ed2ec9cb6",
+      "head": "262b598b7250cd47d8eb28ef089a1c3ed2ec9cb6",
+      "bench_clean": true
+    },
+    "rows": {
+      "count": 3008,
+      "sha256": "bbbd86ad14948f7f7cce8a649507857ee9e57c5d1ba0659bdd5457f51fdd8da0",
+      "files": [
+        {
+          "path": "bench/rows/gbrain.jsonl",
+          "sha256": "c01e8009fa0bce3b7cf5ca83fecd305853bd84d42b3a38d59cb620a088f3ba89"
+        },
+        {
+          "path": "bench/rows/no-skill.jsonl",
+          "sha256": "c064b17d5fa9c8e616dfc6833a1df2c4df7d654691062d3ad6c022279797ef8e"
+        },
+        {
+          "path": "bench/routing/w2a/brain-enrichment-pipeline.jsonl",
+          "sha256": "18ab1909b9083804c264b9e5fae0732e03c9db1e4357cbecf17c99c53675398e"
+        },
+        {
+          "path": "bench/routing/w2a/brain-export.jsonl",
+          "sha256": "b4a4d19fad2cbf779bf35a3afa7f62a8754b87c3d6fefcb2814251709190e84b"
+        },
+        {
+          "path": "bench/routing/w2a/brain-image-embed.jsonl",
+          "sha256": "f5cae0f1f6779c71bed38208a75ec072412344e5da76606b8bd3d84cf40495ad"
+        },
+        {
+          "path": "bench/routing/w2a/brain-librarian.jsonl",
+          "sha256": "061c94fb7ec1ada63e36d997806fb9c68249396a3bc012416b899f04721d174d"
+        },
+        {
+          "path": "bench/routing/w2a/brain-plan.jsonl",
+          "sha256": "4a4f62cb10c3f99c68c466e5f8ad25c3fe8c3e280b29d15f288b3ba8940772de"
+        },
+        {
+          "path": "bench/routing/w2a/brain-storage.jsonl",
+          "sha256": "cf13b260b135f92724967b5c8d74cda3a2c218dea32a343c599ae48093a97e6a"
+        },
+        {
+          "path": "bench/routing/w2a/brainstorm-lsd.jsonl",
+          "sha256": "11ea0419c5cd075bf45a4141b8843cc1c199b5eeb783287cb3c06293867088fd"
+        },
+        {
+          "path": "bench/routing/w2a/file-archive-ingestion.jsonl",
+          "sha256": "40ea0258fd32c7b672d823141fd8b9d7fc45dffd804811752749418a3fe272e9"
+        },
+        {
+          "path": "bench/routing/w2a/idea-miner.jsonl",
+          "sha256": "d33af5f526393528bf50eceaccbf0954cb389a300fdd495e8ab4c74968a34fe6"
+        },
+        {
+          "path": "bench/routing/w2a/idea-registry.jsonl",
+          "sha256": "a9666d074439f066e90137f623fd1788522aeec5be36b275ea9daf3c22773cc4"
+        },
+        {
+          "path": "bench/routing/w2a/no-skill.jsonl",
+          "sha256": "6e47a83e4332ea090551ae2457b55a66d3e931525d98075d36443972fe15c444"
+        },
+        {
+          "path": "bench/routing/w2a/post-ingestion-enrichment.jsonl",
+          "sha256": "42d36a70ed9b6146c175a7564bae7405c53e06588516ad1bb770fdc9b45b1e7f"
+        },
+        {
+          "path": "bench/routing/w2b/atom-keep-delete.jsonl",
+          "sha256": "eb9807de916df2a606a7fd9b06758ebf58a387eff3a680c1a14f055bfd81d4ab"
+        },
+        {
+          "path": "bench/routing/w2b/book-mirror-synthesis.jsonl",
+          "sha256": "1a8f1b59b0b25fc2ed0548ebc7fed86a4f674858a2f0806dc20810f8bcb9d9b9"
+        },
+        {
+          "path": "bench/routing/w2b/citation-gate.jsonl",
+          "sha256": "374e07d249a0a14a22aebb9b1e800ba005b3608042a10137ca98ed52358d52ae"
+        },
+        {
+          "path": "bench/routing/w2b/content-atom-extractor.jsonl",
+          "sha256": "705a875d6188d96da955739587bf0ea693fe0428fa101ee74da7996c0e3b2da8"
+        },
+        {
+          "path": "bench/routing/w2b/essay-review.jsonl",
+          "sha256": "537ebc250da2550ea2eef287ee92a1e2bb4d361d1eff3422bdf7644af7456e35"
+        },
+        {
+          "path": "bench/routing/w2b/exa.jsonl",
+          "sha256": "19b7ec226422580786e60197487369f8b201da9342402d7b30ec23d92dc7e27b"
+        },
+        {
+          "path": "bench/routing/w2b/firecrawl.jsonl",
+          "sha256": "013b2f59c4e07849d8255156cdfeb17197287736711208346d544d8a12128daf"
+        },
+        {
+          "path": "bench/routing/w2b/interview-prep.jsonl",
+          "sha256": "aaaefc9200d9d407793fe0cd78ac5e6c46bc730fb8bd75fe1dbb00aa47bb891f"
+        },
+        {
+          "path": "bench/routing/w2b/newsletter-crawler.jsonl",
+          "sha256": "811f6ee2527f4fc1a09819be362147e50d672961c2b7539229ef0347b590a088"
+        },
+        {
+          "path": "bench/routing/w2b/quote-card.jsonl",
+          "sha256": "ae1308d5ebafe2ef565ce1e6cd32002df9a45db45a7e743aae8eff00d7b7c899"
+        },
+        {
+          "path": "bench/routing/w2b/report-quality-gate.jsonl",
+          "sha256": "991cd6d9010115fcf098a666e4481c257e4b87ed1cc56ee222bce2553d925ce6"
+        },
+        {
+          "path": "bench/routing/w2b/techmeme.jsonl",
+          "sha256": "a2446ebf10372490ed6c9e3e5ac3a11bb3ebbccb7aa86779f90322dce63eca7f"
+        },
+        {
+          "path": "bench/routing/w2b/web-archive.jsonl",
+          "sha256": "aa7d23405c64308652ff457dcd95825fe1275641ae705d987fb49a6d8a013497"
+        },
+        {
+          "path": "bench/routing/w2b/web-screenshot.jsonl",
+          "sha256": "a819422689eb81b773840d9f94e633f7eef0f1fa61def8ce8f9666ba2d93bfe3"
+        },
+        {
+          "path": "bench/routing/w3/catch-up.jsonl",
+          "sha256": "7a1eb0e6f8791d45e0d07e70fd5865e0ea077a3d917d6e480379c3f18ac4eb08"
+        },
+        {
+          "path": "bench/routing/w3/context-now.jsonl",
+          "sha256": "28308a0195de89bf0211168911637e330d58eb0d707219f903151894a432974a"
+        },
+        {
+          "path": "bench/routing/w3/meeting-feedback-loop.jsonl",
+          "sha256": "44650f544fb15253e4a3e3bf9831aee56db21ad65320505ed8cb4db243dc6e2d"
+        },
+        {
+          "path": "bench/routing/w3/meeting-gold-standard.jsonl",
+          "sha256": "1dc40d59b988925b0512ce2b4492c66425991bb2061f98c663e8a6fb5ff9939a"
+        },
+        {
+          "path": "bench/routing/w3/meeting-signal-pass.jsonl",
+          "sha256": "29f4bd372546f4de04be11cb5709608ede17c2256be0b65e750c7e94b420ad42"
+        },
+        {
+          "path": "bench/routing/w3/message-enrichment.jsonl",
+          "sha256": "f7bae73cafcd2b1a2f5b1bd430eb43913e912d6b6ae31a59671fac4b645976fe"
+        },
+        {
+          "path": "bench/routing/w3/missed-message-recovery.jsonl",
+          "sha256": "bbe8cfbec99729d2c8d91e6bc5cf80911bf1fc202ab6f54d5bb23f17da72cf75"
+        },
+        {
+          "path": "bench/routing/w3/slack-scan.jsonl",
+          "sha256": "5ed66cbc07f0a875ffa27a43829b67494fc94bb22dc77376f0771fbfcd23b4e9"
+        },
+        {
+          "path": "bench/routing/w3/task-hygiene.jsonl",
+          "sha256": "1926ff1ae371f6e32563b24aaacc9569686b67c5afcc660b55fe6c9c3021e479"
+        },
+        {
+          "path": "bench/routing/w4a/business-hours-lookup.jsonl",
+          "sha256": "caa4bb7ed781136560763e9f417ad2f685f8d21cbde57fd3f49aa03aaadc13e2"
+        },
+        {
+          "path": "bench/routing/w4a/exec-output-discipline.jsonl",
+          "sha256": "e76302747e914d786c2647fbbaecffe48a89646fd0a8a6a829f94c5288ee7dfd"
+        },
+        {
+          "path": "bench/routing/w4a/live-state-check.jsonl",
+          "sha256": "eb27ab8c54321c1575c32586d7b6a25a773103262467e9c09ab6a2d26f246533"
+        },
+        {
+          "path": "bench/routing/w4a/outbound-link-unwrap.jsonl",
+          "sha256": "b45aaf184d1be5e07e86ee240a71b45fe7a6cf202b1cea06f04dbc0a562bb5bd"
+        },
+        {
+          "path": "bench/routing/w4a/precap.jsonl",
+          "sha256": "a3b082876bab227d0b8c21de3ce52f7d3942d597dee427183af0667537bb9390"
+        },
+        {
+          "path": "bench/routing/w4a/progressive-batch.jsonl",
+          "sha256": "c95900cf2731dbecaa4af60323983af8464c334084dd5427a616081ce08062da"
+        },
+        {
+          "path": "bench/routing/w4a/regex-discipline.jsonl",
+          "sha256": "e110d00cc7d647a3c21f335f884bc1904cf8e7c757137d6ab2546788ea7a7a94"
+        },
+        {
+          "path": "bench/routing/w4a/resolve-dont-report-gaps.jsonl",
+          "sha256": "b5927e876be9697ea27f3fa609a5118085ad78f8dd1877b1f7c4855b946dd707"
+        },
+        {
+          "path": "bench/routing/w4a/tool-loop-breaker.jsonl",
+          "sha256": "ab148b3527b7c83c9964f9c3aec479e495746f1ffae0919d6a95c5ff64035bf3"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-doctor.jsonl",
+          "sha256": "03e7e5675fe5611fff1c253a9ed364eb2035bde59e75c762e8ce7109a029ec8c"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-feedback-loop.jsonl",
+          "sha256": "39f6991cdc6fa501fdeda2e0a395f81fec5012548f5fee9235916aacadd47a00"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-retrofit.jsonl",
+          "sha256": "0d273d068095db8b96a348c2f42f4513102fc94e94e57261f88e895c27951b86"
+        },
+        {
+          "path": "bench/routing/w4a2/cron-script-first.jsonl",
+          "sha256": "b3be71c547cecbc9b16884f03290ca8e9c4247541c25a5ff68ca21f7b5efb6df"
+        },
+        {
+          "path": "bench/routing/w4a2/cronify.jsonl",
+          "sha256": "9aecc561e4dda6d07839bb5773f42a17103e180d48233bb87bc74f841827c6da"
+        },
+        {
+          "path": "bench/routing/w4a2/fail-improve-loop.jsonl",
+          "sha256": "2b8476858f38cf3646bf7b5c8192281243d97213dca7c16b8ec44bcfebd03151"
+        },
+        {
+          "path": "bench/routing/w4a2/git-history-scrub.jsonl",
+          "sha256": "b75dcd468467994007b65190d97fa6cc6da384698e48d88cb91e4e8e2f2d877d"
+        },
+        {
+          "path": "bench/routing/w4a2/model-bakeoff.jsonl",
+          "sha256": "ebd73242b49b9179ec4f80063ba0eb0146c610412e5af07947d35b42af178741"
+        },
+        {
+          "path": "bench/routing/w4a2/scratch-space.jsonl",
+          "sha256": "af1c5af5d14bf85d5d133bf1d6ebb96ad51c9b07ea28806c39f345697671b312"
+        },
+        {
+          "path": "bench/routing/w4a2/skill-promise-audit.jsonl",
+          "sha256": "fe987705342dc1245fca42ab63318163c2bb3a6fe29d671a19986f464909be41"
+        },
+        {
+          "path": "bench/routing/w4a2/system-load.jsonl",
+          "sha256": "5e520a13007c127409ffecdebfb2e449f8904df1d326979d2c03cb48f85ea21d"
+        },
+        {
+          "path": "bench/routing/w4b/archive-data.jsonl",
+          "sha256": "e9bafa83495ba304f7cc369aaf93fba208231599e68b8788db77ad54b71b280c"
+        },
+        {
+          "path": "bench/routing/w4b/audience-track-planning.jsonl",
+          "sha256": "d643be8eecf6a74874c7823987a0b3a02480a6733e9d4b4b6a605200a7291414"
+        },
+        {
+          "path": "bench/routing/w4b/back-catalog-check.jsonl",
+          "sha256": "3328506c06449f82536e06ecd033dc3e8674166e29d79772d202bc1fd63e3a40"
+        },
+        {
+          "path": "bench/routing/w4b/codex-gbrain-access.jsonl",
+          "sha256": "8dc9ec044b7f3c4c80fbd3741109a615d14d5228f010091ede5902d1f1ac566a"
+        },
+        {
+          "path": "bench/routing/w4b/comedy-punch-up.jsonl",
+          "sha256": "8e83febbcb3a10082b7777f1f5f3a198cbfbac392324228c44ec26633a4af609"
+        },
+        {
+          "path": "bench/routing/w4b/comedy-video-skit.jsonl",
+          "sha256": "49b34a01032163240148228eec5d40f812a6a71485c5684c8e9a7c046fabccc1"
+        },
+        {
+          "path": "bench/routing/w4b/compendium-export.jsonl",
+          "sha256": "71a93622587b02c535aa15df9c73982ab5c447995a9d5d3c3fdced21090406cd"
+        },
+        {
+          "path": "bench/routing/w4b/declarative-document-voice.jsonl",
+          "sha256": "163a046f6a79254a60b708da48a7ab64eea945224ce2a564624c8eda821ddfd5"
+        },
+        {
+          "path": "bench/routing/w4b/edit-reverse.jsonl",
+          "sha256": "f9aeaa69dcd6682dff1066149b48cf370cf2c4751fb4fdc75b0268395590f625"
+        },
+        {
+          "path": "bench/routing/w4b/eli5-compendium.jsonl",
+          "sha256": "a7767f0247191550c47afcfe9d630baf195f46612aa6310ee2ef20397e118a8e"
+        },
+        {
+          "path": "bench/routing/w4b/festival-guide.jsonl",
+          "sha256": "ede3ef0b49ba9dd42855d6172c2a9b43c8f846109977fb42a26e788d92fefdc2"
+        },
+        {
+          "path": "bench/routing/w4b/govuk-style.jsonl",
+          "sha256": "81350caafa14d3cde039768abea81881f8beeafb161eec4d6b25a5351fba476f"
+        },
+        {
+          "path": "bench/routing/w4b/hackathon-eval.jsonl",
+          "sha256": "ddae993b4129584d9ba827c367eea11f028296335618061b159198d444480de2"
+        },
+        {
+          "path": "bench/routing/w4b/launch-positioning-coach.jsonl",
+          "sha256": "600dce7667c425cb5668c375fbe6ef0ceca589b228aad70e6d711e9ebe72b65a"
+        },
+        {
+          "path": "bench/routing/w4b/launch-video.jsonl",
+          "sha256": "63c286c1e7954f70f20d79693475b220cc632f518b5412bc5758f84778f45265"
+        },
+        {
+          "path": "bench/routing/w4b/leadership-confidence-update.jsonl",
+          "sha256": "e26e583f0ee4c096698bc9c926fed958f3b81ffd7f5add2171ae575e380c84c1"
+        },
+        {
+          "path": "bench/routing/w4b/lesson-extractor.jsonl",
+          "sha256": "89ac00d7f6ff40ff83b60af3423b46fe72ac17077a13ee0294d212ffda65ce22"
+        },
+        {
+          "path": "bench/routing/w4b/recall.jsonl",
+          "sha256": "37688b37db1ca3ceb344f21bdc150777a955393b33061a9d02b82de952db60fb"
+        },
+        {
+          "path": "bench/routing/w4b/redline-diff.jsonl",
+          "sha256": "3e6c92ebf9934ef73af48c9e4f04d8b8df38d57d1c373c40be30915f1e830a28"
+        },
+        {
+          "path": "bench/routing/w4b/reference-links.jsonl",
+          "sha256": "f0188ba2e59b4ef90a8f69eab76945a54050781b162250e0d6914d3abd93df8f"
+        },
+        {
+          "path": "bench/routing/w4b/restore-data.jsonl",
+          "sha256": "6ac9ee66f33eec72afd9298899636e62f7628a24255d43eeac9b57d90e997b6f"
+        },
+        {
+          "path": "bench/routing/w4b/single-page-html.jsonl",
+          "sha256": "b662b5e43645c900b6d9ce402d148330b4975b1b77e989acb2e716dc0ba855e3"
+        },
+        {
+          "path": "bench/routing/w4b/stage-interview-prep.jsonl",
+          "sha256": "7e1885195925ecab0bd5f6ef613d8e8f76ee57b7ab9d463d82056d74a6917ecb"
+        },
+        {
+          "path": "bench/routing/w4b/supabase-hybrid-connections.jsonl",
+          "sha256": "825a38015b701382ae3d4ee4ad154fce07e6ece2007e9805239725abb828de83"
+        },
+        {
+          "path": "bench/routing/w4b/tldraw-diagram.jsonl",
+          "sha256": "01fad0da37c25cb7e16c428caf593fec5b18f959ece13b25ad69d7d4f0128b4e"
+        },
+        {
+          "path": "bench/routing/w4b/upstream-skill-sync.jsonl",
+          "sha256": "ba3e06ddc7633d6bf7af5897008ad3ea4be00ac4a2ff4e809c625eb2cfcc2da7"
+        },
+        {
+          "path": "bench/routing/w4b/verify-release.jsonl",
+          "sha256": "b5eb9c9eaf68ce2c6ba8b91c81556c6a18abb4af1a1742d4f885371274ff595f"
+        },
+        {
+          "path": "bench/routing/w4b/video-clip.jsonl",
+          "sha256": "bfb618e55ef3480e3849f5ab4326b451b5945f0a42abd1b550e3c02958d97430"
+        },
+        {
+          "path": "bench/routing/w4c/analysis-pdf-replication-appendix.jsonl",
+          "sha256": "af64dea19cd2e51c6424d5874cb60e84d342b97da96ffbdcf23406ed01607fdb"
+        },
+        {
+          "path": "bench/routing/w4c/audio-archive-to-clips.jsonl",
+          "sha256": "2118c310fe3a8d255582015060ae61cbd614e93128ac700e6637f7a1ca4ca03d"
+        },
+        {
+          "path": "bench/routing/w4c/browser-use.jsonl",
+          "sha256": "4005190dd7956cb1ee730a491a17191e4c54e241474b6d3ca4ec652b54393acb"
+        },
+        {
+          "path": "bench/routing/w4c/code-pr.jsonl",
+          "sha256": "f9da5762fde0300ec0614407603f4ecced34b391c9f4390dfa433d42c0ca81a7"
+        },
+        {
+          "path": "bench/routing/w4c/compendium-format.jsonl",
+          "sha256": "61110a15a4ea6312ea10c8524edb9c64ee76a6552f5de33574ecbfacaf512ff9"
+        },
+        {
+          "path": "bench/routing/w4c/cross-modal-eval.jsonl",
+          "sha256": "523d001e4e379ed17bf2e0ee6e60781b0580af434dc7abdd0e7935b0e57c7a7c"
+        },
+        {
+          "path": "bench/routing/w4c/excalidraw.jsonl",
+          "sha256": "a2ba22026fa324a670e1049abb8c5d5ad6d5c08b5a49862110996854f8e1bca9"
+        },
+        {
+          "path": "bench/routing/w4c/lyrics-paraphrase.jsonl",
+          "sha256": "82157b0b2b4286f9f5f31e04d314d77a6865e6fda6ba89d0cddaee20382a6ddc"
+        },
+        {
+          "path": "bench/routing/w4c/make-doc.jsonl",
+          "sha256": "94c8be47d2da574017a9afacf7b48dc32d9bd4f06e7547b38844304fa6e84d36"
+        },
+        {
+          "path": "bench/routing/w4c/make-html.jsonl",
+          "sha256": "f5352737af60b4cb3a47021430a2bc4d035a1064caf00903cb711186dff88f47"
+        },
+        {
+          "path": "bench/routing/w4c/media-enrichment.jsonl",
+          "sha256": "f52af6600c6c1b03e0c404edeb9f083283490deaa0e8a2af701128ad1c9a0315"
+        },
+        {
+          "path": "bench/routing/w4c/no-skill.jsonl",
+          "sha256": "afa75a1c7d0435873c49a2adadeb3679c7c9b30991b5f87e4964e1420b4d56b4"
+        },
+        {
+          "path": "bench/routing/w4c/pdf-ingest.jsonl",
+          "sha256": "7bb41942c707bab780a46070781b4e9546121d464c2b556b4e33e5467a360d6b"
+        },
+        {
+          "path": "bench/routing/w4c/phonetic-name-guard.jsonl",
+          "sha256": "62b40f0bc00cc25210cba620c10f1c566da0bd6bb7e4d439b4be7a21c1a1bb5d"
+        },
+        {
+          "path": "bench/routing/w4c/pixel-match.jsonl",
+          "sha256": "ae3b85bff35240eaa8f8dd7377ed9593b034c4f0ccda7999f4e81c90921c2db8"
+        },
+        {
+          "path": "bench/routing/w4c/qr-code.jsonl",
+          "sha256": "070fd0a167b115bc22adf83ef95f9ab1a73776083ff83f0ef3cb8e89fc5c08f1"
+        },
+        {
+          "path": "bench/routing/w4c/refactor.jsonl",
+          "sha256": "77c985a9c6767149bf698f743e6c4107b616634ce9342d676a9855b0066366ee"
+        },
+        {
+          "path": "bench/routing/w4c/render-pdf.jsonl",
+          "sha256": "93be1dbdd51e06c5f3388e4ebb02e10aef8947f9f978a2d8572cb764e7543a55"
+        },
+        {
+          "path": "bench/routing/w4c/repo-dev.jsonl",
+          "sha256": "b302dbd9e89093da4301435bb5b9129478e5a7350c92b562367780fdaac8c5e5"
+        },
+        {
+          "path": "bench/routing/w4c/screenshot-eval.jsonl",
+          "sha256": "04f32fa1b3ea083f6568d3348079f53ed4ef2417746de95576ae18de693ad6b5"
+        },
+        {
+          "path": "bench/routing/w4c/transcribe.jsonl",
+          "sha256": "604b191580d8bf8c43748d90f0ebed22b530e0f7e74e5bd13db03937ba18781c"
+        },
+        {
+          "path": "bench/routing/w4c/tweet-media-analysis.jsonl",
+          "sha256": "127481020cbec1ee107d13bb5e387168a368fef4306e495f8763b99b58d816e4"
+        },
+        {
+          "path": "bench/routing/w4c/visual-design-eval.jsonl",
+          "sha256": "3e7dcc93db7c79d5fbbcfcd3a0a6d4e6f2eeb1d70790dd1bbbdc8294df666294"
+        }
+      ]
+    },
+    "keep": {
+      "path": "/workspace/gskills/coverage/gbrain-skills.json",
+      "sha256": "c40d1876d92dd8898154b4c5d419870e6e05a6e1f2d1c207bdf7b5f2b90da868",
+      "names": 50
+    },
+    "gskills": [
+      "/workspace/gskills/skills"
+    ],
+    "previous": "/workspace/gskills/bench/results/remote-gbrain-helpers-v4-3",
+    "setups_left_out": [],
+    "sets": {
+      "path": "/workspace/gskills/sets.json",
+      "sha256": "70f05d894b802079f8fd4009b4d3b4220fa24b9115719fbf8d6a473e1dee6168",
+      "default_size": 55,
+      "with_sets": null
+    },
+    "settings": {
+      "top_k": 5,
+      "top_gate": 0.6
+    },
+    "gstack_mode": "installed"
+  },
+  "setups": [
+    {
+      "setup": "claude-code",
+      "catalogs": [
+        "claude-code-plugins",
+        "claude-code-project-bench"
+      ],
+      "catalog_hash": "30058248fd0057629891eacc723a4b1a3cd24b3fd7f42d95a3268f85fcdebec6",
+      "present": {
+        "gbrain": 50,
+        "gskills": 55,
+        "gstack": 0,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 340,
+          "n": 633,
+          "p": 0.5371248025276462,
+          "lo": 0.4981742748963291,
+          "hi": 0.5756274529105178
+        },
+        "noSkill": {
+          "k": 130,
+          "n": 456,
+          "p": 0.2850877192982456,
+          "lo": 0.2455811386160056,
+          "hi": 0.3281850013430574
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 256,
+              "n": 363,
+              "p": 0.7052341597796143,
+              "lo": 0.6563788220634249,
+              "hi": 0.7497911906690474
+            },
+            "noSkill": {
+              "k": 61,
+              "n": 184,
+              "p": 0.33152173913043476,
+              "lo": 0.26755787316294516,
+              "hi": 0.4023765471229263
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 84,
+              "n": 270,
+              "p": 0.3111111111111111,
+              "lo": 0.2588652744815697,
+              "hi": 0.3686564293566079
+            },
+            "noSkill": {
+              "k": 69,
+              "n": 272,
+              "p": 0.2536764705882353,
+              "lo": 0.20564457764662103,
+              "hi": 0.3085691283970947
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 271
+      },
+      "dev": {
+        "skill": {
+          "k": 290,
+          "n": 555,
+          "p": 0.5225225225225225,
+          "lo": 0.4809547913758307,
+          "hi": 0.5637806154294493
+        },
+        "noSkill": {
+          "k": 108,
+          "n": 421,
+          "p": 0.25653206650831356,
+          "lo": 0.2171476394367971,
+          "hi": 0.3003194162289707
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 250,
+              "n": 332,
+              "p": 0.7530120481927711,
+              "lo": 0.7039040757110394,
+              "hi": 0.7963319600360995
+            },
+            "noSkill": {
+              "k": 52,
+              "n": 177,
+              "p": 0.2937853107344633,
+              "lo": 0.23163447251101427,
+              "hi": 0.36469702981124846
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 40,
+              "n": 223,
+              "p": 0.17937219730941703,
+              "lo": 0.13458026968466744,
+              "hi": 0.235023502291452
+            },
+            "noSkill": {
+              "k": 56,
+              "n": 244,
+              "p": 0.22950819672131148,
+              "lo": 0.1811798048375841,
+              "hi": 0.2862216516092243
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 271
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 340/633 held-out skill rows, under 70%",
+          "block on 130/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 55,
+        "failing": [
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 11,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 11,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 340,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 293,
+          "pA": 0.5371248025276462,
+          "pB": 0.5371248025276462,
+          "diff": 0,
+          "lo": -0.0004478772484453249,
+          "hi": 0.0004478772484453249
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 130,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 326,
+          "pA": 0.2850877192982456,
+          "pB": 0.2850877192982456,
+          "diff": 0,
+          "lo": -0.003590701362571787,
+          "hi": 0.003590701362571787
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "replay": [
+        {
+          "budget": 2000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 7
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 4
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 7,
+              "inSession": 8
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 4,
+              "inSession": 4
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 3
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 3
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 1,
+              "inSession": 5
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 1,
+              "inSession": 7
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 6
+            }
+          ],
+          "exhaustedAt": [
+            28,
+            null,
+            null,
+            29,
+            25,
+            21,
+            null,
+            20,
+            20,
+            null,
+            27,
+            23,
+            29,
+            25,
+            28,
+            30,
+            28,
+            20,
+            21,
+            20
+          ],
+          "medianExhaustedAt": 27,
+          "spentTokens": [
+            1966,
+            1870,
+            1919,
+            1938,
+            1947,
+            1999,
+            1734,
+            1985,
+            1949,
+            1761,
+            1940,
+            2000,
+            1935,
+            2039,
+            1993,
+            1955,
+            1991,
+            1932,
+            1925,
+            1928
+          ]
+        },
+        {
+          "budget": 4000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 7
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 9
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 9
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 10
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            2411,
+            2457,
+            2505,
+            2760,
+            2802,
+            3351,
+            2158,
+            3096,
+            2824,
+            2679,
+            2892,
+            3000,
+            2561,
+            2844,
+            2635,
+            2812,
+            2883,
+            3090,
+            3322,
+            3383
+          ]
+        },
+        {
+          "budget": 8000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 7
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 9
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 10
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 11
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            2542,
+            2457,
+            2875,
+            2893,
+            3205,
+            3883,
+            2386,
+            3478,
+            3222,
+            2894,
+            3237,
+            3222,
+            2779,
+            3290,
+            2856,
+            3187,
+            3115,
+            3354,
+            3797,
+            3650
+          ]
+        }
+      ],
+      "parity": {
+        "checked": 40,
+        "mismatches": [],
+        "errors": 0
+      },
+      "native_listing": {
+        "skills": 111,
+        "fullChars": 38701,
+        "fullTokens": 9676,
+        "windows": [
+          {
+            "contextTokens": 200000,
+            "budgetChars": 8000,
+            "descriptionsDropped": 76,
+            "listedChars": 7789,
+            "listedTokens": 1948
+          },
+          {
+            "contextTokens": 1000000,
+            "budgetChars": 40000,
+            "descriptionsDropped": 0,
+            "listedChars": 38701,
+            "listedTokens": 9676
+          }
+        ]
+      }
+    },
+    {
+      "setup": "claude-code+gstack",
+      "catalogs": [
+        "claude-code-user",
+        "claude-code-plugins",
+        "claude-code-project-bench"
+      ],
+      "catalog_hash": "036dd83f87c70e1e2fcd87da646b706ddfe348208260f738cc54a56af300c6f1",
+      "present": {
+        "gbrain": 50,
+        "gskills": 55,
+        "gstack": 65,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 334,
+          "n": 633,
+          "p": 0.5276461295418642,
+          "lo": 0.48870528146646,
+          "hi": 0.5662534520067238
+        },
+        "noSkill": {
+          "k": 139,
+          "n": 456,
+          "p": 0.3048245614035088,
+          "lo": 0.264349218616127,
+          "hi": 0.3485608472650629
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 254,
+              "n": 363,
+              "p": 0.699724517906336,
+              "lo": 0.6506800276234771,
+              "hi": 0.7445860921497341
+            },
+            "noSkill": {
+              "k": 65,
+              "n": 184,
+              "p": 0.3532608695652174,
+              "lo": 0.2878418018254274,
+              "hi": 0.4246817255203317
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 80,
+              "n": 270,
+              "p": 0.2962962962962963,
+              "lo": 0.24499594940564717,
+              "hi": 0.3533117704198384
+            },
+            "noSkill": {
+              "k": 74,
+              "n": 272,
+              "p": 0.27205882352941174,
+              "lo": 0.2226206030968743,
+              "hi": 0.3278458114510417
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 270
+      },
+      "dev": {
+        "skill": {
+          "k": 276,
+          "n": 555,
+          "p": 0.4972972972972973,
+          "lo": 0.4558617761051257,
+          "hi": 0.5387699750782408
+        },
+        "noSkill": {
+          "k": 110,
+          "n": 421,
+          "p": 0.26128266033254155,
+          "lo": 0.2216092256042549,
+          "hi": 0.3052731070241319
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 242,
+              "n": 332,
+              "p": 0.7289156626506024,
+              "lo": 0.6786838218188836,
+              "hi": 0.7739106867142419
+            },
+            "noSkill": {
+              "k": 50,
+              "n": 177,
+              "p": 0.2824858757062147,
+              "lo": 0.221327420145902,
+              "hi": 0.3528852603857997
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 34,
+              "n": 223,
+              "p": 0.15246636771300448,
+              "lo": 0.11120377400335141,
+              "hi": 0.20549961520153331
+            },
+            "noSkill": {
+              "k": 60,
+              "n": 244,
+              "p": 0.2459016393442623,
+              "lo": 0.19608437167625364,
+              "hi": 0.3035957843798391
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 269
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 334/633 held-out skill rows, under 70%",
+          "block on 139/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 55,
+        "failing": [
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 6,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 2,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 6,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 334,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 299,
+          "pA": 0.5276461295418642,
+          "pB": 0.5276461295418642,
+          "diff": 0,
+          "lo": -0.0003335256105449008,
+          "hi": 0.0003335256105449008
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 139,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 317,
+          "pA": 0.3048245614035088,
+          "pB": 0.3048245614035088,
+          "diff": 0,
+          "lo": -0.0032609430741723827,
+          "hi": 0.0032609430741723827
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "replay": [
+        {
+          "budget": 2000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 6,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 5
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 9
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 6,
+              "inSession": 6
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 4
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 2,
+              "inSession": 3
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 1,
+              "inSession": 2
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 1,
+              "inSession": 5
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 6
+            }
+          ],
+          "exhaustedAt": [
+            20,
+            null,
+            null,
+            29,
+            24,
+            21,
+            null,
+            22,
+            25,
+            26,
+            27,
+            23,
+            25,
+            20,
+            19,
+            null,
+            30,
+            21,
+            21,
+            23
+          ],
+          "medianExhaustedAt": 24,
+          "spentTokens": [
+            1916,
+            1977,
+            1862,
+            1945,
+            1946,
+            1982,
+            1848,
+            1929,
+            1982,
+            1919,
+            1938,
+            1988,
+            1977,
+            2075,
+            1936,
+            1995,
+            1936,
+            1925,
+            1949,
+            1968
+          ]
+        },
+        {
+          "budget": 4000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 6,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 9,
+              "inSession": 9
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 9
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 10
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 8
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            2813,
+            2640,
+            2524,
+            2845,
+            3040,
+            3362,
+            2298,
+            3251,
+            2930,
+            3089,
+            3009,
+            3203,
+            2562,
+            3235,
+            2897,
+            2671,
+            2609,
+            3131,
+            3311,
+            3309
+          ]
+        },
+        {
+          "budget": 8000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 6,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 9,
+              "inSession": 9
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 6,
+              "inSession": 8
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 9
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 10
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 8
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 7
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 10
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            2986,
+            2907,
+            2939,
+            3067,
+            3795,
+            3972,
+            2693,
+            3721,
+            3240,
+            3666,
+            3489,
+            3496,
+            3225,
+            4024,
+            3287,
+            3032,
+            2884,
+            3407,
+            4024,
+            3758
+          ]
+        }
+      ],
+      "parity": {
+        "checked": 40,
+        "mismatches": [],
+        "errors": 0
+      },
+      "native_listing": {
+        "skills": 176,
+        "fullChars": 48528,
+        "fullTokens": 12132,
+        "windows": [
+          {
+            "contextTokens": 200000,
+            "budgetChars": 8000,
+            "descriptionsDropped": 131,
+            "listedChars": 7890,
+            "listedTokens": 1973
+          },
+          {
+            "contextTokens": 1000000,
+            "budgetChars": 40000,
+            "descriptionsDropped": 14,
+            "listedChars": 39648,
+            "listedTokens": 9912
+          }
+        ]
+      }
+    },
+    {
+      "setup": "codex",
+      "catalogs": [
+        "codex-user",
+        "codex-project-bench"
+      ],
+      "catalog_hash": "42c8d4c860a111921a7a36ef06984db721efec0f7e395a907d60bdb081f51766",
+      "present": {
+        "gbrain": 50,
+        "gskills": 55,
+        "gstack": 0,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [],
+      "heldout": {
+        "skill": {
+          "k": 340,
+          "n": 633,
+          "p": 0.5371248025276462,
+          "lo": 0.4981742748963291,
+          "hi": 0.5756274529105178
+        },
+        "noSkill": {
+          "k": 130,
+          "n": 456,
+          "p": 0.2850877192982456,
+          "lo": 0.2455811386160056,
+          "hi": 0.3281850013430574
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 256,
+              "n": 363,
+              "p": 0.7052341597796143,
+              "lo": 0.6563788220634249,
+              "hi": 0.7497911906690474
+            },
+            "noSkill": {
+              "k": 61,
+              "n": 184,
+              "p": 0.33152173913043476,
+              "lo": 0.26755787316294516,
+              "hi": 0.4023765471229263
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 84,
+              "n": 270,
+              "p": 0.3111111111111111,
+              "lo": 0.2588652744815697,
+              "hi": 0.3686564293566079
+            },
+            "noSkill": {
+              "k": 69,
+              "n": 272,
+              "p": 0.2536764705882353,
+              "lo": 0.20564457764662103,
+              "hi": 0.3085691283970947
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 368
+      },
+      "dev": {
+        "skill": {
+          "k": 290,
+          "n": 555,
+          "p": 0.5225225225225225,
+          "lo": 0.4809547913758307,
+          "hi": 0.5637806154294493
+        },
+        "noSkill": {
+          "k": 108,
+          "n": 421,
+          "p": 0.25653206650831356,
+          "lo": 0.2171476394367971,
+          "hi": 0.3003194162289707
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 250,
+              "n": 332,
+              "p": 0.7530120481927711,
+              "lo": 0.7039040757110394,
+              "hi": 0.7963319600360995
+            },
+            "noSkill": {
+              "k": 52,
+              "n": 177,
+              "p": 0.2937853107344633,
+              "lo": 0.23163447251101427,
+              "hi": 0.36469702981124846
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 40,
+              "n": 223,
+              "p": 0.17937219730941703,
+              "lo": 0.13458026968466744,
+              "hi": 0.235023502291452
+            },
+            "noSkill": {
+              "k": 56,
+              "n": 244,
+              "p": 0.22950819672131148,
+              "lo": 0.1811798048375841,
+              "hi": 0.2862216516092243
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 368
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 340/633 held-out skill rows, under 70%",
+          "block on 130/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 55,
+        "failing": [
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 11,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 11,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 340,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 293,
+          "pA": 0.5371248025276462,
+          "pB": 0.5371248025276462,
+          "diff": 0,
+          "lo": -0.0004478772484453249,
+          "hi": 0.0004478772484453249
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 130,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 326,
+          "pA": 0.2850877192982456,
+          "pB": 0.2850877192982456,
+          "diff": 0,
+          "lo": -0.003590701362571787,
+          "hi": 0.003590701362571787
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "replay": [
+        {
+          "budget": 2000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 5
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 3
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 1,
+              "inSession": 2
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 4
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 2
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 0,
+              "inSession": 4
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 0,
+              "inSession": 4
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 0,
+              "inSession": 5
+            }
+          ],
+          "exhaustedAt": [
+            15,
+            28,
+            19,
+            19,
+            16,
+            17,
+            29,
+            18,
+            16,
+            null,
+            19,
+            18,
+            18,
+            17,
+            15,
+            18,
+            22,
+            16,
+            17,
+            16
+          ],
+          "medianExhaustedAt": 18,
+          "spentTokens": [
+            1999,
+            1913,
+            1923,
+            1940,
+            1992,
+            1976,
+            1954,
+            1946,
+            1943,
+            1961,
+            1967,
+            1915,
+            1960,
+            2008,
+            1963,
+            1918,
+            1963,
+            1940,
+            1977,
+            1948
+          ]
+        },
+        {
+          "budget": 4000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 7
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 5
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 7,
+              "inSession": 8
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 7
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 9
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            3083,
+            2787,
+            2959,
+            3378,
+            3381,
+            3723,
+            2525,
+            3577,
+            3562,
+            2965,
+            3382,
+            3681,
+            3204,
+            3331,
+            3267,
+            3525,
+            3506,
+            3666,
+            3857,
+            3880
+          ]
+        },
+        {
+          "budget": 8000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 7
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 8
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 11
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 8,
+              "inSession": 9
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 9
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 8
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 10
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 11
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            3399,
+            3290,
+            3820,
+            3867,
+            4257,
+            4795,
+            3210,
+            4561,
+            4184,
+            3887,
+            4236,
+            4238,
+            3719,
+            4075,
+            3807,
+            4233,
+            4161,
+            4315,
+            4881,
+            4709
+          ]
+        }
+      ],
+      "parity": {
+        "checked": 40,
+        "mismatches": [],
+        "errors": 0
+      },
+      "native_listing": null
+    },
+    {
+      "setup": "codex+gstack",
+      "catalogs": [
+        "codex-user",
+        "codex-project-bench"
+      ],
+      "catalog_hash": "f2c48644143048c78e227a3bb9a9fd81356edd56f76d6a06c7317116024dd7f4",
+      "present": {
+        "gbrain": 50,
+        "gskills": 55,
+        "gstack": 62,
+        "project": 6,
+        "distractor": 0
+      },
+      "duplicates": [
+        "gstack:skillify (kept gbrain)"
+      ],
+      "heldout": {
+        "skill": {
+          "k": 331,
+          "n": 633,
+          "p": 0.5229067930489731,
+          "lo": 0.48397601353091846,
+          "hi": 0.5615612227754337
+        },
+        "noSkill": {
+          "k": 138,
+          "n": 456,
+          "p": 0.3026315789473684,
+          "lo": 0.2622593243584739,
+          "hi": 0.34630141642025747
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 253,
+              "n": 363,
+              "p": 0.696969696969697,
+              "lo": 0.6478336215327711,
+              "hi": 0.7419805517608096
+            },
+            "noSkill": {
+              "k": 66,
+              "n": 184,
+              "p": 0.358695652173913,
+              "lo": 0.29293665233882066,
+              "hi": 0.4302341517719103
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 78,
+              "n": 270,
+              "p": 0.28888888888888886,
+              "lo": 0.23808624999456135,
+              "hi": 0.34561447782457827
+            },
+            "noSkill": {
+              "k": 72,
+              "n": 272,
+              "p": 0.2647058823529412,
+              "lo": 0.2158164728502665,
+              "hi": 0.3201488582959694
+            }
+          }
+        },
+        "absent": 475,
+        "medianBlockTokens": 376
+      },
+      "dev": {
+        "skill": {
+          "k": 280,
+          "n": 555,
+          "p": 0.5045045045045045,
+          "lo": 0.46302051048044907,
+          "hi": 0.5459265708806069
+        },
+        "noSkill": {
+          "k": 107,
+          "n": 421,
+          "p": 0.25415676959619954,
+          "lo": 0.21491922288488602,
+          "hi": 0.29784019429957215
+        },
+        "bySource": {
+          "skill-text": {
+            "skill": {
+              "k": 243,
+              "n": 332,
+              "p": 0.7319277108433735,
+              "lo": 0.6818265279205988,
+              "hi": 0.7767231715142784
+            },
+            "noSkill": {
+              "k": 52,
+              "n": 177,
+              "p": 0.2937853107344633,
+              "lo": 0.23163447251101427,
+              "hi": 0.36469702981124846
+            }
+          },
+          "task-list": {
+            "skill": {
+              "k": 37,
+              "n": 223,
+              "p": 0.16591928251121077,
+              "lo": 0.12283685277024797,
+              "hi": 0.22031672782025413
+            },
+            "noSkill": {
+              "k": 55,
+              "n": 244,
+              "p": 0.22540983606557377,
+              "lo": 0.17747050092548888,
+              "hi": 0.28186128061899846
+            }
+          }
+        },
+        "absent": 468,
+        "medianBlockTokens": 377
+      },
+      "task_list_share": 0.49770431588613406,
+      "verdict": {
+        "pass": false,
+        "skillOk": false,
+        "noSkillOk": false,
+        "powered": true,
+        "reasons": [
+          "right skill in block on 331/633 held-out skill rows, under 70%",
+          "block on 138/456 held-out no-skill rows; 95% upper bound above 20%"
+        ]
+      },
+      "wave_gate": {
+        "pass": true,
+        "reasons": []
+      },
+      "per_skill": {
+        "measured": 55,
+        "failing": [
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 5,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          }
+        ],
+        "all": [
+          {
+            "skill": "academic-verify",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "article-enrichment",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "ask-user",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "atom-keep-delete",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "blog-ingest",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "book-mirror-synthesis",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "book-to-skills",
+            "heldout": 0,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-enrichment-pipeline",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "brain-export",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-image-embed",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "brain-librarian",
+            "heldout": 7,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "brain-pdf",
+            "heldout": 3,
+            "hits": 0,
+            "pass": false
+          },
+          {
+            "skill": "brain-plan",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "brain-storage",
+            "heldout": 7,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "brainstorm-lsd",
+            "heldout": 7,
+            "hits": 4,
+            "pass": false
+          },
+          {
+            "skill": "briefing",
+            "heldout": 5,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "bulk-ingestion",
+            "heldout": 3,
+            "hits": 2,
+            "pass": true
+          },
+          {
+            "skill": "catch-up",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "citation-gate",
+            "heldout": 6,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "citation-graph-ingest",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "cold-start",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "company-brainify",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "content-atom-extractor",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "context-now",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "conversation-archive",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "daily-task-manager",
+            "heldout": 40,
+            "hits": 5,
+            "pass": false
+          },
+          {
+            "skill": "daily-task-prep",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "essay-review",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "exa",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "fact-check",
+            "heldout": 5,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "file-archive-ingestion",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "firecrawl",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "idea-miner",
+            "heldout": 7,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "idea-registry",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "interview-prep",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "live-state-check",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-feedback-loop",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "meeting-ingestion",
+            "heldout": 8,
+            "hits": 7,
+            "pass": true
+          },
+          {
+            "skill": "meeting-signal-pass",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "message-enrichment",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "newsletter-crawler",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "perplexity-research",
+            "heldout": 16,
+            "hits": 3,
+            "pass": false
+          },
+          {
+            "skill": "post-ingestion-enrichment",
+            "heldout": 7,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "quote-card",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "report-quality-gate",
+            "heldout": 6,
+            "hits": 5,
+            "pass": true
+          },
+          {
+            "skill": "research-compendium",
+            "heldout": 3,
+            "hits": 1,
+            "pass": false
+          },
+          {
+            "skill": "task-hygiene",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "techmeme",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "tool-loop-breaker",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "two-tier-extraction",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          },
+          {
+            "skill": "voice-note-ingest",
+            "heldout": 6,
+            "hits": 4,
+            "pass": true
+          },
+          {
+            "skill": "web-archive",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "web-screenshot",
+            "heldout": 6,
+            "hits": 6,
+            "pass": true
+          },
+          {
+            "skill": "webhook-transforms",
+            "heldout": 3,
+            "hits": 3,
+            "pass": true
+          }
+        ]
+      },
+      "regression": {
+        "skill": {
+          "n": 633,
+          "both": 331,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 302,
+          "pA": 0.5229067930489731,
+          "pB": 0.5229067930489731,
+          "diff": 0,
+          "lo": -0.00027634979159416707,
+          "hi": 0.00027634979159416707
+        },
+        "noSkill": {
+          "n": 456,
+          "both": 138,
+          "onlyA": 0,
+          "onlyB": 0,
+          "neither": 318,
+          "pA": 0.3026315789473684,
+          "pB": 0.3026315789473684,
+          "diff": 0,
+          "lo": -0.0032975828839945376,
+          "hi": 0.0032975828839945376
+        },
+        "pass": true,
+        "reasons": [],
+        "left_out": {
+          "count": 0,
+          "reasons": {}
+        }
+      },
+      "replay": [
+        {
+          "budget": 2000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 9
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 5
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 2,
+              "inSession": 2
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 3
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 0,
+              "inSession": 4
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 0,
+              "inSession": 0
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 0,
+              "inSession": 1
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 0,
+              "inSession": 3
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 0,
+              "inSession": 2
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 0,
+              "inSession": 3
+            }
+          ],
+          "exhaustedAt": [
+            15,
+            25,
+            24,
+            19,
+            21,
+            16,
+            29,
+            18,
+            16,
+            26,
+            15,
+            18,
+            18,
+            17,
+            18,
+            23,
+            26,
+            16,
+            17,
+            12
+          ],
+          "medianExhaustedAt": 18,
+          "spentTokens": [
+            1958,
+            1987,
+            1938,
+            1996,
+            1951,
+            1907,
+            1990,
+            1944,
+            1935,
+            1923,
+            1910,
+            1995,
+            1993,
+            2055,
+            1997,
+            1949,
+            1922,
+            1935,
+            1974,
+            1976
+          ]
+        },
+        {
+          "budget": 4000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 9
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 7
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 1,
+              "inSession": 3
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 4,
+              "inSession": 5
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 7
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 7
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 8
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 2,
+              "inSession": 6
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 9
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            26
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            3572,
+            3106,
+            2776,
+            3398,
+            3339,
+            3640,
+            2741,
+            3669,
+            3326,
+            3249,
+            3609,
+            3705,
+            2817,
+            3573,
+            3292,
+            3380,
+            3453,
+            3735,
+            3681,
+            3925
+          ]
+        },
+        {
+          "budget": 8000,
+          "sessions": 20,
+          "turns": 30,
+          "recallByTurn": [
+            {
+              "turn": 1,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 2,
+              "skillRows": 14,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 3,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 4,
+              "skillRows": 8,
+              "inBlock": 3,
+              "inSession": 5
+            },
+            {
+              "turn": 5,
+              "skillRows": 12,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 6,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 6
+            },
+            {
+              "turn": 7,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 8,
+              "skillRows": 10,
+              "inBlock": 3,
+              "inSession": 4
+            },
+            {
+              "turn": 9,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 10,
+              "skillRows": 12,
+              "inBlock": 2,
+              "inSession": 9
+            },
+            {
+              "turn": 11,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 12,
+              "skillRows": 14,
+              "inBlock": 7,
+              "inSession": 10
+            },
+            {
+              "turn": 13,
+              "skillRows": 12,
+              "inBlock": 7,
+              "inSession": 7
+            },
+            {
+              "turn": 14,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 15,
+              "skillRows": 11,
+              "inBlock": 4,
+              "inSession": 6
+            },
+            {
+              "turn": 16,
+              "skillRows": 11,
+              "inBlock": 8,
+              "inSession": 8
+            },
+            {
+              "turn": 17,
+              "skillRows": 9,
+              "inBlock": 3,
+              "inSession": 6
+            },
+            {
+              "turn": 18,
+              "skillRows": 13,
+              "inBlock": 6,
+              "inSession": 8
+            },
+            {
+              "turn": 19,
+              "skillRows": 10,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 20,
+              "skillRows": 12,
+              "inBlock": 1,
+              "inSession": 4
+            },
+            {
+              "turn": 21,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 8
+            },
+            {
+              "turn": 22,
+              "skillRows": 8,
+              "inBlock": 2,
+              "inSession": 4
+            },
+            {
+              "turn": 23,
+              "skillRows": 10,
+              "inBlock": 5,
+              "inSession": 8
+            },
+            {
+              "turn": 24,
+              "skillRows": 13,
+              "inBlock": 4,
+              "inSession": 9
+            },
+            {
+              "turn": 25,
+              "skillRows": 10,
+              "inBlock": 2,
+              "inSession": 5
+            },
+            {
+              "turn": 26,
+              "skillRows": 11,
+              "inBlock": 2,
+              "inSession": 9
+            },
+            {
+              "turn": 27,
+              "skillRows": 14,
+              "inBlock": 6,
+              "inSession": 9
+            },
+            {
+              "turn": 28,
+              "skillRows": 11,
+              "inBlock": 3,
+              "inSession": 7
+            },
+            {
+              "turn": 29,
+              "skillRows": 13,
+              "inBlock": 5,
+              "inSession": 9
+            },
+            {
+              "turn": 30,
+              "skillRows": 12,
+              "inBlock": 4,
+              "inSession": 9
+            }
+          ],
+          "exhaustedAt": [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "medianExhaustedAt": null,
+          "spentTokens": [
+            4026,
+            4072,
+            3987,
+            4563,
+            4750,
+            5057,
+            3861,
+            4631,
+            4337,
+            4614,
+            4597,
+            4445,
+            3752,
+            5101,
+            4127,
+            4567,
+            3997,
+            4502,
+            5014,
+            5285
+          ]
+        }
+      ],
+      "parity": {
+        "checked": 40,
+        "mismatches": [],
+        "errors": 0
+      },
+      "native_listing": null
+    }
+  ],
+  "with_sets": null
+}

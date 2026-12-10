@@ -3,14 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   classifyGbrainRefusal,
+  classifyRunResult,
   computeRemoteConnectionId,
   connectionIdFromState,
   cursorKeyForConnection,
   deriveGbrainRootFromBin,
   formatUnavailableStderr,
+  makeScriptRunner,
+  normalizeGbrainFileArgs,
   redactSecretText,
   resolveGbrainBin,
+  runGbrainCommand,
   sanitizeLauncherValue,
+  scrubRemoteEnv,
   SKILL_EXIT_UNAVAILABLE,
 } from '../../lib/gbrain-bin.mjs';
 import { testDir } from '../install/helpers.mjs';
@@ -252,6 +257,20 @@ describe('lib/gbrain-bin.mjs', () => {
     // Bare numbers (counts/IDs/paths) do NOT false-positive as auth or unreachable
     expect(classifyGbrainRefusal({ status: 1, stderr: 'processed 401 items on port 502' }).unavailable).toBe(false);
 
+    // Structured non-refusal codes (page_not_found/not_found/invalid_argument/validation_error) and plain not-found slug messages do NOT misclassify as auth/unreachable
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stdout: JSON.stringify({ code: 'page_not_found', message: 'Page meetings/unauthorized-access-review not found' }),
+    })).toMatchObject({ unavailable: false, code: 'page_not_found' });
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stdout: JSON.stringify({ code: 'not_found', message: 'calendar/unreachable-host-check' }),
+    })).toMatchObject({ unavailable: false, code: 'not_found' });
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stderr: 'Error: page meetings/service-unreachable-check not found',
+    })).toMatchObject({ unavailable: false });
+
     // PR 2 hardening: bare JWTs and hyphenated secret tokens are redacted
     const sampleJwt = 'eyJ' + 'hbGciOiJIUzI1NiJ9.' + 'eyJzdWIiOiJ1c2VyMSJ9.' + 'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
     const skProj = 'sk-' + 'proj-abcdef1234567890';
@@ -264,5 +283,152 @@ describe('lib/gbrain-bin.mjs', () => {
     expect(mixedOut).not.toContain('ant-api03-abcdef123456');
     expect(mixedOut).not.toContain('123456789012-abcdefghij');
     expect(mixedOut).toContain('ok-path=/home/user/skills');
+  });
+
+  test('normalizeGbrainFileArgs, scrubRemoteEnv, runGbrainCommand, and makeScriptRunner enforce isolation and exit-4 normalization', () => {
+    const root = testDir('gbrain-bin-runner');
+    const brainRoot = path.join(root, 'remote-root');
+    const traceFile = path.join(root, 'trace.jsonl');
+    fs.mkdirSync(path.join(brainRoot, '.gbrain'), { recursive: true });
+    fs.writeFileSync(path.join(brainRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'runner-client',
+    }));
+    const bin = makeExe(
+      path.join(brainRoot, 'bin', 'gbrain'),
+      [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        'const args = process.argv.slice(2);',
+        'fs.appendFileSync(' + JSON.stringify(traceFile) + ', JSON.stringify({ args, hasDb: Object.hasOwn(process.env, "DATABASE_URL"), hasGbDb: Object.hasOwn(process.env, "GBRAIN_DATABASE_URL"), hasDirect: Object.hasOwn(process.env, "GBRAIN_DIRECT_DATABASE_URL") }) + String.fromCharCode(10));',
+        'if (args[0] === "sync") { console.log(JSON.stringify({ code: "requires_local_engine", message: "sync needs host", fix: { actor: "host_admin", argv: ["gbrain", "sync"] } })); process.exit(1); }',
+        'console.log(JSON.stringify({ ok: true, args }));',
+      ].join('\n') + '\n',
+    );
+
+    // Relative --file / --edits-file resolved to absolute paths for put/append/edit; '-' preserved
+    const baseCwd = path.join(root, 'work');
+    fs.mkdirSync(baseCwd, { recursive: true });
+    expect(normalizeGbrainFileArgs(['put', 'notes/a', '--file', 'draft.md'], baseCwd)).toEqual(['put', 'notes/a', '--file', path.join(baseCwd, 'draft.md')]);
+    expect(normalizeGbrainFileArgs(['append', 'notes/a', '--file=part.md'], baseCwd)).toEqual(['append', 'notes/a', '--file=' + path.join(baseCwd, 'part.md')]);
+    expect(normalizeGbrainFileArgs(['edit', 'notes/a', '--edits-file', 'edits.json'], baseCwd)).toEqual(['edit', 'notes/a', '--edits-file', path.join(baseCwd, 'edits.json')]);
+    expect(normalizeGbrainFileArgs(['put', 'notes/a', '--file', '-'], baseCwd)).toEqual(['put', 'notes/a', '--file', '-']);
+    expect(normalizeGbrainFileArgs(['get', 'notes/a', '--file', 'unchanged.md'], baseCwd)).toEqual(['get', 'notes/a', '--file', 'unchanged.md']);
+
+    // scrubRemoteEnv drops DB URLs while keeping non-DB vars
+    const scrubbed = scrubRemoteEnv({ PATH: '/usr/bin', DATABASE_URL: 'x', GBRAIN_DATABASE_URL: 'y', GBRAIN_DIRECT_DATABASE_URL: 'z', OTHER: '1' });
+    expect(scrubbed).toEqual({ PATH: '/usr/bin', OTHER: '1' });
+
+    // runGbrainCommand strips DB sentinels in remote mode and resolves relative --file paths
+    const env = {
+      HOME: root,
+      PATH: process.env.PATH,
+      GBRAIN_BIN: bin,
+      DATABASE_URL: 'postgres://sentinel-a',
+      GBRAIN_DATABASE_URL: 'postgres://sentinel-b',
+      GBRAIN_DIRECT_DATABASE_URL: 'postgres://sentinel-c',
+    };
+    const okRun = runGbrainCommand(['put', 'notes/test', '--file', 'local.md'], { env, cwd: baseCwd });
+    expect(okRun.code).toBe(0);
+    expect(okRun.refusal.unavailable).toBe(false);
+
+    const refusedRun = makeScriptRunner({ env })('gbrain', ['sync']);
+    expect(refusedRun.code).toBe(1);
+    expect(classifyRunResult(refusedRun)).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'requires_local_engine',
+      actor: 'host_admin',
+    });
+
+    const traces = fs.readFileSync(traceFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(traces[0].args).toEqual(['put', 'notes/test', '--file', path.join(baseCwd, 'local.md')]);
+    expect(traces[0].hasDb).toBe(false);
+    expect(traces[0].hasGbDb).toBe(false);
+    expect(traces[0].hasDirect).toBe(false);
+
+    // Timeout exit code 124 classifies as unreachable
+    expect(classifyRunResult({ code: 124, out: '', err: '' })).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'unreachable',
+      code: 'timeout',
+    });
+  });
+
+  test('connectionIdFromState preserves persisted live remote_connection_id when GBRAIN_BIN matches bound launcher, and derives new ID only on actual override', () => {
+    const root = testDir('gbrain-bin-rotated-principal');
+    const boundRoot = path.join(root, 'bound-root');
+    const overrideRoot = path.join(root, 'override-root');
+    fs.mkdirSync(path.join(boundRoot, '.gbrain'), { recursive: true });
+    fs.mkdirSync(path.join(overrideRoot, '.gbrain'), { recursive: true });
+    const boundBin = makeExe(path.join(boundRoot, 'bin', 'gbrain'));
+    const overrideBin = makeExe(path.join(overrideRoot, 'bin', 'gbrain'));
+    const localBin = makeExe(path.join(root, 'local-bin', 'gbrain'));
+
+    // Stale harness-connection.json still carries principal A, while live whoami rotated to principal B in state.json
+    fs.writeFileSync(path.join(boundRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'principal-a',
+    }));
+    fs.writeFileSync(path.join(overrideRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://other.example.test/mcp',
+      client_id: 'principal-c',
+    }));
+
+    const liveB = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-b' });
+    const staleA = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-a' });
+    const overrideC = computeRemoteConnectionId({ mcpUrl: 'https://other.example.test/mcp', clientId: 'principal-c' });
+    const state = {
+      install_profile: 'remote',
+      gbrain_bin: boundBin,
+      gbrain_root: boundRoot,
+      remote_connection_id: liveB,
+      remote_receipt_id: staleA,
+    };
+
+    // GBRAIN_BIN matching the bound launcher preserves liveB while disk receipt still equals remote_receipt_id
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).toBe(liveB);
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).not.toBe(staleA);
+
+    // Explicit GBRAIN_BIN overriding to another remote launcher derives that override's connection ID
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: overrideBin })).toBe(overrideC);
+
+    // Explicit GBRAIN_BIN + GBRAIN_ROOT overriding to another root matches resolveGbrainBin precedence (GBRAIN_ROOT wins)
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin, GBRAIN_ROOT: overrideRoot })).toBe(overrideC);
+
+    // Explicit GBRAIN_BIN overriding to an unlinked local binary without GBRAIN_ROOT returns null instead of leaking bound state's ID
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin })).toBeNull();
+
+    // Wrapper script GBRAIN_BIN paired with GBRAIN_ROOT matching the bound root preserves persisted liveB
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: localBin, GBRAIN_ROOT: boundRoot })).toBe(liveB);
+
+    // Unbound PATH remote launcher derives its harness-connection.json ID (parity with resolveGbrainBin)
+    expect(connectionIdFromState({}, { HOME: root, PATH: path.dirname(overrideBin) })).toBe(overrideC);
+
+    // In-place principal rotation on disk (harness-connection.json diverges from state.remote_receipt_id) switches cursor ID immediately
+    const rotatedD = computeRemoteConnectionId({ mcpUrl: 'https://brain.example.test/mcp', clientId: 'principal-d' });
+    fs.writeFileSync(path.join(boundRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'principal-d',
+    }));
+    expect(connectionIdFromState(state, { HOME: root })).toBe(rotatedD);
+    expect(connectionIdFromState(state, { HOME: root, GBRAIN_BIN: boundBin })).toBe(rotatedD);
+
+    // Explicit local GBRAIN_BIN override over a remote state.json preserves DATABASE_URL (not treated as remote)
+    const dbProbeBin = makeExe(
+      path.join(root, 'local-probe', 'gbrain'),
+      '#!/usr/bin/env node\nconsole.log(JSON.stringify({ hasDb: Object.hasOwn(process.env, "DATABASE_URL") }));\n',
+    );
+    const localOverrideRun = runGbrainCommand(['status'], {
+      state,
+      env: { HOME: root, PATH: process.env.PATH, GBRAIN_BIN: dbProbeBin, DATABASE_URL: 'postgres://' + 'local' + ':' + 'pass' + '@' + 'localhost/db' },
+    });
+    expect(localOverrideRun.code).toBe(0);
+    expect(JSON.parse(localOverrideRun.out).hasDb).toBe(true);
   });
 });

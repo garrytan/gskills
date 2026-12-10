@@ -3,7 +3,7 @@
   "about": "What tools/cases/cut.mjs treats as script material in each Phase 1 skill with scripts: the lines (or one sentence of a line) whose only content is how to run a script or what its output means. text-only removes them, tools-only adds them to the core text. A contract line is never removed, so none is listed here. kept_references lists every line text-only keeps that still names a removed script, its flags or its output, and why it stays. Line numbers are for the SKILL.md whose sha256 is given; the cut refuses any other.",
   "skills": {
     "task-hygiene": {
-      "skill_md_sha256": "a65a3eec9c22790a736676aa7f5adb957132e000c55e7d68a6cae0591847f863",
+      "skill_md_sha256": "170ddaa48d39bdcf1a0bedadc93e6d632f40408476390a39c3ea5b702260c247",
       "material": [
         {
           "lines": "59-62",
@@ -12,6 +12,11 @@
         {
           "lines": "145",
           "why": "added script flags bullet under Hardening notes"
+        },
+        {
+          "line": 151,
+          "text": "`scripts/audit.mjs` resolves the bound `gbrain` launcher via `lib/gbrain-bin.mjs` and exits `4` with caller-safe stderr on auth, network, or `requires_local_engine` refusals; ",
+          "why": "the script-runner clause in Remote-ready steps (keeping the remote MCP clause for text-only)"
         }
       ],
       "kept_references": [
@@ -168,7 +173,7 @@
       ]
     },
     "file-archive-ingestion": {
-      "skill_md_sha256": "63591b8a1a8caf5950e219d693b1a2022ce58afce0366d2e351329f0eef075f8",
+      "skill_md_sha256": "4786f87219a51c4eaa91deb6a008f958f302a81da005a27b634004f4204e3925",
       "material": [
         {
           "line": 63,
@@ -182,6 +187,11 @@
         {
           "lines": "173",
           "why": "added script flags bullet under Hardening notes"
+        },
+        {
+          "line": 178,
+          "text": "Local archive crawling (`scripts/crawl.mjs`) and ",
+          "why": "the crawler clause in Remote-ready steps (keeping the remote MCP page-filing guidance for text-only)"
         }
       ],
       "kept_references": [

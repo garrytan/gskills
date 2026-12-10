@@ -193,3 +193,9 @@ For one job:
 - **Standalone & optional GBrain mode:** Works standalone (`brain_mode: optional`) across local OS schedulers (`crontab -l`, `systemctl --user list-timers --all`, `launchctl list`, and harness cron configs); when a GBrain installation is linked, also inspects `gbrain jobs list` run history and routes model-turn registrations to GBrain's `cron-scheduler`.
 - **Scope & anti-triggers:** Planning and schedule-landscape audit only—not diagnosing failed/stale runs (`cron-doctor`), adding precheck gates (`cron-script-first`), or building a brand-new workflow skill (`automate-workflow`).
 - **Overlap & quiet-hour discipline:** Treat two jobs on the same source as a review candidate (compare trigger, work, destination, and side effects before merging); ask once for local quiet hours if unconfigured, and require explicit confirmation before adding, retiring, or rescheduling live jobs.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Schedule audits and drafting job specs work in standalone or remote mode using local OS schedulers and read-only remote lookups (`search`, `get_page`, `list_pages`).
+- **Host-only boundary:** Registering or mutating host-side `gbrain jobs` schedules and daemon cron entries requires a local GBrain host engine; when a thin client returns `requires_local_engine`, hand the printed host-admin command to the host admin instead of probing `~/.gbrain`.
+- **Read-only discipline:** Never assume local `~/.gbrain` state exists on a hosted container, and ask for explicit confirmation before modifying any live local scheduler.

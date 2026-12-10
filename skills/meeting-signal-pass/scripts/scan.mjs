@@ -3,9 +3,14 @@
 // user said they would do, what others asked of them, what others promised,
 // the decisions and action items already written, and who spoke how much.
 // It only finds candidates; the agent reads each one in context and decides.
-import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  classifyRunResult,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const COMMIT = /\b(i'?ll|i will|i'm going to|i am going to|let me|i can (send|intro|introduce|share|connect|follow)|we'?ll|we will|i owe|i need to|i should|happy to (send|intro|introduce|share)|will (send|intro|introduce|share|follow up))\b/i;
 const ASK = /\b(can you|could you|would you|will you|please (send|share|intro|introduce)|send me|intro me|introduce me|let me know|get back to (me|us))\b/i;
@@ -15,10 +20,7 @@ const EMPTY_BULLET = /^\s*[-*]\s+(\[[ xX]\]\s*)?_?(none|no action items|no decis
 const PLAIN_SPEAKER_RE = /^\s*(?:\[([\d:]+)\]\s*)?(UNKNOWN_\d+|Speaker (?:[A-Z]|\d+)|\p{Lu}[\p{L}'.-]*(?:\s+(?:(?:de|da|di|du|del|della|van|von|der|den|la|le|el|al|bin|ibn|st\.?)|\p{Lu}[\p{L}'.-]*)){0,4}(?:\s*\((?:labelled|labeled)\s+[^)]+\))?)\s*:\s+(.+)$/u;
 const SIDECAR = /sources\/meetings\/[\w-]+-transcript/;
 
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
+
 
 const normEol = (s) => String(s || "").replace(/\r\n?/g, "\n");
 const normQuotes = (s) => String(s || "").replace(/[\u2018\u2019]/g, "'");
@@ -138,7 +140,8 @@ export function scan(rawMarkdown, { speaker, transcriptText = null, transcriptSo
   };
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, env = process.env, write = (s) => process.stdout.write(s + "\n") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
+  const exec = run ?? makeScriptRunner({ env });
   if (argv.includes("-h") || argv.includes("--help")) {
     write("usage: scan.mjs <meeting-slug> | --file <page.md> [--transcript <transcript.md>] [--speaker <the user's name in the transcript>]");
     return 0;
@@ -177,8 +180,20 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
       }
     }
   } else {
-    const r = run("gbrain", ["get", opt.slug]);
-    if (r.code !== 0) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "that page could not be read" })); return 1; }
+    const r = exec("gbrain", ["get", opt.slug]);
+    if (r.code !== 0) {
+      const refusal = classifyRunResult(r);
+      if (refusal.unavailable) {
+        const problem = r.code === 127 && (refusal.code === "launcher_missing" || refusal.code === "GSKILLS_GBRAIN_MISSING")
+          ? "GBrain is not installed"
+          : refusal.message;
+        write(JSON.stringify({ ok: false, problem, code: refusal.code, kind: refusal.kind, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}) }));
+        writeErr(formatUnavailableStderr(refusal));
+        return SKILL_EXIT_UNAVAILABLE;
+      }
+      write(JSON.stringify({ ok: false, problem: "that page could not be read" }));
+      return 1;
+    }
     markdown = normEol(r.out);
     if (opt.transcript) {
       try { transcriptText = normEol(readFileSync(opt.transcript, "utf8")); transcriptSource = opt.transcript; }
@@ -186,9 +201,21 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
     } else {
       const sidecar = SIDECAR.exec(markdown)?.[0];
       if (turns(markdown).length === 0 && sidecar) {
-        const t = run("gbrain", ["get", sidecar]);
+        const t = exec("gbrain", ["get", sidecar]);
         if (t.code === 0) { transcriptText = normEol(t.out); transcriptSource = sidecar; }
-        else { sidecarUnreadable = true; transcriptSource = sidecar; }
+        else {
+          const sideRefusal = classifyRunResult(t);
+          if (sideRefusal.unavailable) {
+            const problem = t.code === 127 && (sideRefusal.code === "launcher_missing" || sideRefusal.code === "GSKILLS_GBRAIN_MISSING")
+              ? "GBrain is not installed"
+              : sideRefusal.message;
+            write(JSON.stringify({ ok: false, problem, code: sideRefusal.code, kind: sideRefusal.kind, ...(sideRefusal.fixLine ? { fix: sideRefusal.fixLine } : {}) }));
+            writeErr(formatUnavailableStderr(sideRefusal));
+            return SKILL_EXIT_UNAVAILABLE;
+          }
+          sidecarUnreadable = true;
+          transcriptSource = sidecar;
+        }
       }
     }
   }

@@ -3,16 +3,17 @@
 // decisions, action items) and rolls up a week of scored meetings. Judgments
 // such as "could this have been an email" are the agent's; this script only
 // does the arithmetic, so the numbers are never guessed.
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
+import {
+  classifyRunResult,
+  cursorKeyForConnection,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 function json(r) {
   if (r.code !== 0) return null;
@@ -150,7 +151,7 @@ const ASYNC = new Set(["live-required", "could-be-async", "mixed"]);
 
 export const scoresPath = (env = process.env) => {
   const home = (env === process.env ? process.env.GSKILLS_HOME : env?.GSKILLS_HOME)?.trim();
-  return join(home || join(homedir(), ".gskills"), "skill-state", "meeting-scores.json");
+  return join(home || join(homedir(), ".gskills"), "skill-state", cursorKeyForConnection("meeting-scores.json", null, env));
 };
 
 export function loadScores(path) {
@@ -222,7 +223,8 @@ export function rollup(scores, since, { until = null } = {}) {
   };
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, env = process.env, write = (s) => process.stdout.write(s + "\n"), nowMs = Date.now(), readStdin = () => readFileSync(0, "utf8") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n"), nowMs = Date.now(), readStdin = () => readFileSync(0, "utf8") } = {}) {
+  const exec = run ?? makeScriptRunner({ env });
   const [cmd, ...rest] = argv;
   if (cmd === "-h" || cmd === "--help" || rest.includes("-h") || rest.includes("--help")) {
     write("usage: scorecard.mjs card <meeting-slug> | card --file <page.md> [--transcript <transcript.md>] [--speaker <name>]\n       scorecard.mjs save < score.json\n       scorecard.mjs rollup [--since YYYY-MM-DD] [--until YYYY-MM-DD]");
@@ -260,17 +262,34 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
         }
       }
     } else if (opt.slug) {
-      const r = run("gbrain", ["get", opt.slug]);
-      if (r.code !== 0) { write(JSON.stringify({ ok: false, problem: r.code === 127 ? "GBrain is not installed" : "that page could not be read" })); return 1; }
+      const r = exec("gbrain", ["get", opt.slug]);
+      if (r.code !== 0) {
+        const refusal = classifyRunResult(r);
+        if (refusal.unavailable) {
+          const problem = r.code === 127 && (refusal.code === "launcher_missing" || refusal.code === "GSKILLS_GBRAIN_MISSING")
+            ? "GBrain is not installed"
+            : refusal.message;
+          write(JSON.stringify({ ok: false, problem, code: refusal.code, kind: refusal.kind, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}) }));
+          writeErr(formatUnavailableStderr(refusal));
+          return SKILL_EXIT_UNAVAILABLE;
+        }
+        write(JSON.stringify({ ok: false, problem: "that page could not be read" }));
+        return 1;
+      }
       md = normEol(r.out);
       if (opt.transcript) {
         try { transcriptText = normEol(readFileSync(opt.transcript, "utf8")); } catch { write(JSON.stringify({ ok: false, problem: "could not read the transcript file" })); return 1; }
       } else {
         const sidecar = SIDECAR.exec(md)?.[0];
         if (sidecar && card(md).speakers.length === 0) {
-          const t = run("gbrain", ["get", sidecar]);
+          const t = exec("gbrain", ["get", sidecar]);
           if (t.code === 0) transcriptText = normEol(t.out);
-          else sidecarNote = "linked transcript sidecar (" + sidecar + ") could not be read";
+          else {
+            const sideRefusal = classifyRunResult(t);
+            sidecarNote = sideRefusal.unavailable
+              ? "linked transcript sidecar (" + sidecar + ") unavailable: " + sideRefusal.message
+              : "linked transcript sidecar (" + sidecar + ") could not be read";
+          }
         }
       }
     } else { write("card needs a meeting page slug or --file"); return 2; }
@@ -325,7 +344,9 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
     if (since > until) { write("--since must be on or before --until"); return 2; }
     let scores;
     try { scores = loadScores(scoresPath(env)); } catch { write(JSON.stringify({ ok: false, problem: "the scores file can't be read" })); return 1; }
-    const rows = json(run("gbrain", ["list", "--type", "meeting", "--updated-after", since + "T00:00:00Z", "--limit", "100", "--json"]));
+    const listRes = exec("gbrain", ["list", "--type", "meeting", "--updated-after", since + "T00:00:00Z", "--limit", "100", "--json"]);
+    const listRefusal = classifyRunResult(listRes);
+    const rows = json(listRes);
     const inWindow = (row) => {
       const slug = typeof row === "string" ? row : row?.slug ?? "";
       const m = /(?:^|[^\d])(\d{4}-\d{2}-\d{2})(?:$|[^\d])/.exec(slug);
@@ -343,8 +364,13 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, env = pro
       ...rollup(scores, since, { until }),
       unscored,
       ...(truncated ? { unscored_truncated: true } : {}),
-      ...(unscored === null ? { note: "GBrain could not list meeting pages, so unscored meetings are unknown" } : {}),
+      ...(unscored === null ? { note: listRefusal.unavailable ? listRefusal.message : "GBrain could not list meeting pages, so unscored meetings are unknown" } : {}),
+      ...(unscored === null && listRefusal.unavailable && listRefusal.fixLine ? { fix: listRefusal.fixLine } : {}),
     }, null, 2));
+    if (unscored === null && listRefusal.unavailable) {
+      writeErr(formatUnavailableStderr(listRefusal));
+      return SKILL_EXIT_UNAVAILABLE;
+    }
     return 0;
   }
   write("usage: scorecard.mjs card <meeting-slug> | card --file <page.md> [--transcript <transcript.md>] [--speaker <name>]\n       scorecard.mjs save < score.json\n       scorecard.mjs rollup [--since YYYY-MM-DD] [--until YYYY-MM-DD]");
