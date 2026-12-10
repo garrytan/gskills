@@ -424,10 +424,19 @@ function toBool(v) {
   return errVal("#VALUE!");
 }
 
+function formatExcelNumber(v) {
+  if (!Number.isFinite(v)) return String(v);
+  if (Object.is(v, -0) || v === 0) return "0";
+  const norm = Number(v.toPrecision(15));
+  const s = String(norm);
+  return s.includes("e") ? s.replace("e", "E") : s;
+}
+
 function toStr(v) {
   if (isErrVal(v)) return v;
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  if (typeof v === "number") return formatExcelNumber(v);
   return String(v);
 }
 
@@ -435,22 +444,48 @@ function hasWildcardSyntax(pattern) {
   return /[*?]|~[*?~]/.test(pattern);
 }
 
-function compileWildcardRegex(pattern) {
-  let rx = "^";
+function parseWildcardTokens(pattern) {
+  const tokens = [];
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
     if (ch === "~" && i + 1 < pattern.length && (pattern[i + 1] === "*" || pattern[i + 1] === "?" || pattern[i + 1] === "~")) {
-      rx += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      tokens.push({ kind: "lit", ch: pattern[++i].toLowerCase() });
     } else if (ch === "*") {
-      rx += "[\\s\\S]*";
+      if (tokens.length === 0 || tokens[tokens.length - 1].kind !== "star") {
+        tokens.push({ kind: "star" });
+      }
     } else if (ch === "?") {
-      rx += "[\\s\\S]";
+      tokens.push({ kind: "any" });
     } else {
-      rx += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      tokens.push({ kind: "lit", ch: ch.toLowerCase() });
     }
   }
-  rx += "$";
-  return new RegExp(rx, "i");
+  return tokens;
+}
+
+function matchWildcard(text, pattern) {
+  const s = text.toLowerCase();
+  const toks = parseWildcardTokens(pattern);
+  let si = 0;
+  let pi = 0;
+  let starPi = -1;
+  let starSi = 0;
+  while (si < s.length) {
+    if (pi < toks.length && (toks[pi].kind === "any" || (toks[pi].kind === "lit" && toks[pi].ch === s[si]))) {
+      si++;
+      pi++;
+    } else if (pi < toks.length && toks[pi].kind === "star") {
+      starPi = pi++;
+      starSi = si;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      si = ++starSi;
+    } else {
+      return false;
+    }
+  }
+  while (pi < toks.length && toks[pi].kind === "star") pi++;
+  return pi === toks.length;
 }
 
 function matchCriteria(val, criteria) {
@@ -478,7 +513,7 @@ function matchCriteria(val, criteria) {
       if (op === ">=") return val >= rhsNum;
     }
     if ((op === "=" || op === "<>") && hasWildcardSyntax(rhsRaw)) {
-      const matched = typeof val === "string" && compileWildcardRegex(rhsRaw).test(val);
+      const matched = typeof val === "string" && matchWildcard(val, rhsRaw);
       return op === "=" ? matched : !matched;
     }
     const lv = String(val ?? "").toLowerCase();
@@ -491,7 +526,7 @@ function matchCriteria(val, criteria) {
     if (op === ">=") return lv >= rv;
   }
   if (hasWildcardSyntax(s)) {
-    return typeof val === "string" && compileWildcardRegex(s).test(val);
+    return typeof val === "string" && matchWildcard(val, s);
   }
   if (typeof val === "number" && s.trim() !== "" && Number.isFinite(Number(s))) {
     return Math.abs(val - Number(s)) < 1e-12;
@@ -1053,17 +1088,43 @@ export function evaluateWorkbook(workbook) {
     if (fn === "ROUND" || fn === "ROUNDUP" || fn === "ROUNDDOWN") {
       const a = toNum(evalArgs[0]); const d = toNum(evalArgs[1] ?? 0);
       if (isErrVal(a)) return a; if (isErrVal(d)) return d;
+      if (a === 0) return 0;
       const digits = Math.trunc(d);
-      const scale = Math.pow(10, Math.abs(digits));
-      if (!Number.isFinite(scale) || scale === 0) return errVal("#NUM!");
-      const scaled = digits >= 0 ? Math.abs(a) * scale : Math.abs(a) / scale;
-      const eps = Number.EPSILON * 4 * Math.max(1, scaled);
-      let intVal;
-      if (fn === "ROUND") intVal = Math.floor(scaled + 0.5 + eps);
-      else if (fn === "ROUNDUP") intVal = Math.ceil(scaled - eps);
-      else intVal = Math.floor(scaled + eps);
-      const mag = digits >= 0 ? intVal / scale : intVal * scale;
-      return a < 0 ? (mag === 0 ? 0 : -mag) : mag;
+      if (digits > 325) return a;
+      if (digits < -308) return fn === "ROUNDUP" ? errVal("#NUM!") : 0;
+      const neg = a < 0;
+      const expForm = Math.abs(a).toExponential();
+      const [mantissa, expStr] = expForm.split("e");
+      const dot = mantissa.indexOf(".");
+      const digitsStr = dot >= 0 ? mantissa.slice(0, dot) + mantissa.slice(dot + 1) : mantissa;
+      const exp10 = Number(expStr) - (dot >= 0 ? mantissa.length - dot - 1 : 0);
+      const shift = exp10 + digits;
+      if (shift >= 0) return a;
+      const k = -shift;
+      let intPart;
+      let firstFrac;
+      let hasNonZeroFrac;
+      if (k > digitsStr.length) {
+        intPart = "0";
+        firstFrac = "0";
+        hasNonZeroFrac = true;
+      } else if (k === digitsStr.length) {
+        intPart = "0";
+        firstFrac = digitsStr[0];
+        hasNonZeroFrac = /[1-9]/.test(digitsStr);
+      } else {
+        intPart = digitsStr.slice(0, digitsStr.length - k);
+        const frac = digitsStr.slice(digitsStr.length - k);
+        firstFrac = frac[0];
+        hasNonZeroFrac = /[1-9]/.test(frac);
+      }
+      let n = BigInt(intPart);
+      if (fn === "ROUND") { if (firstFrac >= "5") n += 1n; }
+      else if (fn === "ROUNDUP") { if (hasNonZeroFrac) n += 1n; }
+      if (n === 0n) return 0;
+      const mag = Number(n.toString() + "e" + (-digits));
+      if (!Number.isFinite(mag)) return errVal("#NUM!");
+      return neg ? -mag : mag;
     }
     if (fn === "LEN") return toStr(evalArgs[0]).length;
     if (fn === "UPPER") return toStr(evalArgs[0]).toUpperCase();

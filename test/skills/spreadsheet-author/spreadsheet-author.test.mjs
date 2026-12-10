@@ -373,6 +373,17 @@ describe("skills/spreadsheet-author", () => {
             B6: "=ROUND(-1250, -2)",
             B7: "=ROUNDUP(-2.1, 0)",
             B8: "=ROUNDDOWN(-2.9, 0)",
+            B9: "=ROUND(1000000000000000, 0)",
+            B10: "=ROUND(10000000000000, 2)",
+            B11: "=ROUNDUP(0.0000000000000001, 0)",
+            B12: "=ROUNDUP(10000000000000.005, 2)",
+            B13: "=ROUNDDOWN(9999999999999.999, 2)",
+            B14: "=ROUND(1, -999999999)",
+            G1: 0.1,
+            G2: 0.2,
+            G3: '="Total: "&(G1+G2)',
+            G4: "a".repeat(2000),
+            G5: '=COUNTIF(G4:G4, "a*a*a*a*a*a*a*a*a*a*a*a*a*a*b")',
             C1: "=SUM(A1)",
             C2: "=SUM(A2)",
             C3: "=SUM(A1, A3)",
@@ -412,6 +423,14 @@ describe("skills/spreadsheet-author", () => {
     expect(c.B6.value).toBe(-1300);
     expect(c.B7.value).toBe(-3);
     expect(c.B8.value).toBe(-2);
+    expect(c.B9.value).toBe(1000000000000000);
+    expect(c.B10.value).toBe(10000000000000);
+    expect(c.B11.value).toBe(1);
+    expect(c.B12.value).toBe(10000000000000.01);
+    expect(c.B13.value).toBe(9999999999999.99);
+    expect(c.B14.value).toBe(0);
+    expect(c.G3.value).toBe("Total: 0.3");
+    expect(c.G5.value).toBe(0);
 
     expect(c.C1.value).toBe(0);
     expect(c.C2.value).toBe(0);

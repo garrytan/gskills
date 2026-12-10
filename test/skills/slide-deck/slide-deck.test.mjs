@@ -566,9 +566,10 @@ describe("slide-deck: command line", () => {
 
     const outDir = path.join(dir, "png");
     fs.mkdirSync(outDir, { recursive: true });
-    for (const f of ["slide-01.png", "slide-02.png", "slide-03.png", "slide-04.png", "keep.txt"]) {
+    for (const f of ["slide-01.png", "slide-02.png", "slide-03.png", "slide-04.png", "slide-1.png", "slide-001.png", "slide-00.png", "keep.txt"]) {
       fs.writeFileSync(path.join(outDir, f), "old-" + f);
     }
+    fs.mkdirSync(path.join(outDir, "slide-09.png"), { recursive: true });
 
     const noForce = run(["render", "deck.pptx", "png", "--json"], {
       cwd: dir,
@@ -583,7 +584,7 @@ describe("slide-deck: command line", () => {
     });
     expect(forced.status).toBe(0);
     expect(forced.json.images.length).toBe(2);
-    expect(fs.readdirSync(outDir).sort()).toEqual(["keep.txt", "slide-01.png", "slide-02.png"]);
+    expect(fs.readdirSync(outDir).sort()).toEqual(["keep.txt", "slide-00.png", "slide-001.png", "slide-01.png", "slide-02.png", "slide-09.png", "slide-1.png"]);
     expect(fs.readFileSync(path.join(outDir, "slide-01.png"), "utf8")).toBe("PNG1");
     expect(fs.readFileSync(path.join(outDir, "slide-02.png"), "utf8")).toBe("PNG2");
   });

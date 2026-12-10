@@ -186,7 +186,52 @@ describe("skills/code-security-audit", () => {
     expect(ran).toBe(false);
   });
 
-  test("lines exceeding MAX_LINE_CHARS mark coverage incomplete (exit 4) instead of silently passing", async () => {
+  test("git enumeration preserves global core.excludesFile and fails closed on broken .git fallback", async () => {
+    const dir = join(root, "global-excludes-repo");
+    mkdirSync(dir, { recursive: true });
+    spawnSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, "public.js"), "export const ok = 1;\n");
+    writeFileSync(join(dir, "ignored.js"), "eval(userInput);\n");
+    const envCanary = ["ghp", "_", "GlobalExcludesCanary", "0123456789abcdef99"].join("");
+    writeFileSync(join(dir, ".env"), "SECRET=" + envCanary + "\n");
+
+    const excludesFile = join(root, "global-excludes");
+    writeFileSync(excludesFile, ".env\nignored.js\n");
+    const globalCfg = join(root, "global-gitconfig");
+    writeFileSync(globalCfg, "[core]\n\texcludesFile = " + excludesFile + "\n");
+
+    const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalCfg;
+    try {
+      const res = await scanRepo(dir, { useGit: true, hostProbe: false });
+      expect(res.enumeration.method).toBe("git-ls-files");
+      expect(res.enumeration.files_scanned).toBe(1);
+      expect(res.findings).toEqual([]);
+      expect(res.ignored_secret_files).toEqual([".env"]);
+      expect(JSON.stringify(res)).not.toContain(envCanary);
+    } finally {
+      if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+    }
+
+    // Broken .git causes git ls-files failure -> fallback marks incomplete_coverage=true (exit 4) and keeps .env path-only
+    const brokenDir = join(root, "broken-git-repo");
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(join(brokenDir, ".git"), "gitdir: /nonexistent-git-dir-xyz\n");
+    writeFileSync(join(brokenDir, "app.js"), "export const clean = 1;\n");
+    writeFileSync(join(brokenDir, ".env"), "SECRET=" + envCanary + "\n");
+
+    const fb = await scanRepo(brokenDir, { useGit: true, hostProbe: false });
+    expect(fb.enumeration.method).toBe("fs-walk-fallback");
+    expect(fb.enumeration.git_fallback).toBe(true);
+    expect(fb.enumeration.incomplete_coverage).toBe(true);
+    expect(fb.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+    expect(fb.ignored_secret_files).toEqual([".env"]);
+    expect(fb.findings).toEqual([]);
+    expect(JSON.stringify(fb)).not.toContain(envCanary);
+  });
+
+  test("lines exceeding MAX_LINE_CHARS mark coverage incomplete (exit 4) and --max-line-chars raises the limit", async () => {
     const dir = join(root, "longline-repo");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "bundle.js"), "const pad = '" + "a".repeat(5000) + "'; eval(userInput);\n");
@@ -197,6 +242,13 @@ describe("skills/code-security-audit", () => {
     expect(res.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
     expect(res.ok).toBe(false);
     expect(formatScanHuman(res)).toContain("[INCOMPLETE]");
+
+    const raised = await runCliCapture([dir, "--json", "--no-git", "--no-host-probe", "--max-line-chars", "6000"]);
+    expect(raised.code).toBe(EXIT_CODES.FINDINGS);
+    const parsed = JSON.parse(raised.stdout);
+    expect(parsed.enumeration.skipped_long_lines).toBe(0);
+    expect(parsed.enumeration.incomplete_coverage).toBe(false);
+    expect(parsed.findings.some((f) => f.rule_id === "code/sink/dynamic-eval")).toBe(true);
   });
 
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {

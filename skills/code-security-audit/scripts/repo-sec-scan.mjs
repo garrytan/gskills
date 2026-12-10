@@ -192,6 +192,7 @@ const USAGE = [
   "  --disable <rule-or-family>    Disable a rule id or family (repeatable)",
   "  --max-files <n>               Maximum files to inspect (default: 2000)",
   "  --max-bytes <n>               Maximum bytes per file to inspect (default: 524288)",
+  "  --max-line-chars <n>          Maximum characters per line for sink/CI rules (default: 4096)",
   "  --no-git                      Skip git ls-files and walk the directory directly",
   "  --no-host-probe               Skip probing PATH for installed host security scanners",
   "  --out <file>                  Write report atomically to <file> (requires --force to overwrite)",
@@ -204,6 +205,7 @@ const FLAG_SPEC = {
   markdown: { type: "boolean", default: false },
   "max-files": { type: "string", default: undefined },
   "max-bytes": { type: "string", default: undefined },
+  "max-line-chars": { type: "string", default: undefined },
   "no-git": { type: "boolean", default: false },
   "no-host-probe": { type: "boolean", default: false },
   out: { type: "string", default: undefined },
@@ -280,7 +282,7 @@ export function probeHostScanners({ pathEnv = process.env.PATH || "", skip = fal
   };
 }
 
-function walkRepoDir(root, maxFiles) {
+function walkRepoDir(root, maxFiles, { skipLocalSecretFiles = false } = {}) {
   const files = [];
   const ignoredSecretFiles = [];
   let truncated = false;
@@ -312,6 +314,7 @@ function walkRepoDir(root, maxFiles) {
       if (st.isFile()) {
         if (LOCAL_SECRET_FILE_RE.test(relPath)) {
           ignoredSecretFiles.push(relPath);
+          if (skipLocalSecretFiles) continue;
         }
         if (files.length >= maxFiles) {
           truncated = true;
@@ -334,17 +337,19 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
     } catch {}
   }
   if (hasGit) {
+    // Explicit -c flags outrank untrusted repo-local .git/config while preserving the operator's global safe.directory and core.excludesFile.
     const gitSafeArgs = [
       "--no-pager",
       "-c", "core.fsmonitor=false",
       "-c", "core.hooksPath=/dev/null",
       "-c", "core.pager=cat",
+      "-c", "core.sshCommand=false",
+      "-c", "core.askPass=",
       "-c", "protocol.ext.allow=never",
+      "-c", "credential.helper=",
     ];
     const gitSafeEnv = {
       ...process.env,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_OPTIONAL_LOCKS: "0",
       GIT_TERMINAL_PROMPT: "0",
       GIT_PAGER: "cat",
@@ -374,11 +379,16 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
           }
         }
       }
-      return { files, ignoredSecretFiles, truncated, totalDiscovered: all.length, method: "git-ls-files" };
+      return { files, ignoredSecretFiles, truncated, gitFallback: false, totalDiscovered: all.length, method: "git-ls-files" };
     }
   }
-  const walked = walkRepoDir(root, maxFiles);
-  return { ...walked, totalDiscovered: walked.files.length };
+  const walked = walkRepoDir(root, maxFiles, { skipLocalSecretFiles: hasGit });
+  return {
+    ...walked,
+    method: hasGit ? "fs-walk-fallback" : walked.method,
+    gitFallback: hasGit,
+    totalDiscovered: walked.files.length,
+  };
 }
 
 function readBoundedFile(absPath, maxBytes) {
@@ -457,6 +467,7 @@ export async function scanRepo(repoDir, {
   disabledRules = [],
   maxFiles = DEFAULT_MAX_FILES,
   maxBytes = DEFAULT_MAX_BYTES,
+  maxLineChars = MAX_LINE_CHARS,
   useGit = true,
   hostProbe = true,
   pathEnv = process.env.PATH || "",
@@ -564,7 +575,7 @@ export async function scanRepo(repoDir, {
       for (const tok of tokens) {
         knownSecrets.add(tok);
         if (isRuleDisabled("code/secret/hardcoded", "code/secret", disabledSet)) continue;
-        const idLine = line.length > MAX_LINE_CHARS ? sha256(line) : line;
+        const idLine = line.length > maxLineChars ? sha256(line) : line;
         const occ = nextOcc("code/secret/hardcoded", rel, idLine);
         findings.push({
           rule_id: "code/secret/hardcoded",
@@ -579,7 +590,7 @@ export async function scanRepo(repoDir, {
         });
       }
 
-      if (line.length > MAX_LINE_CHARS) {
+      if (line.length > maxLineChars) {
         if (isCodeFile || isWorkflow) skippedLongLines++;
         continue;
       }
@@ -664,7 +675,7 @@ export async function scanRepo(repoDir, {
     if (Object.hasOwn(counts, f.severity)) counts[f.severity]++;
   }
 
-  const incomplete = enumRes.truncated || truncatedFiles > 0 || skippedLongLines > 0;
+  const incomplete = enumRes.truncated || Boolean(enumRes.gitFallback) || truncatedFiles > 0 || skippedLongLines > 0;
   const minRank = SEVERITY_RANK[threshold];
   const atOrAbove = findings.filter((f) => (SEVERITY_RANK[f.severity] ?? 0) >= minRank);
 
@@ -683,6 +694,7 @@ export async function scanRepo(repoDir, {
       files_scanned: filesScanned,
       skipped_binary: skippedBinary,
       skipped_long_lines: skippedLongLines,
+      git_fallback: Boolean(enumRes.gitFallback),
       truncated_file_list: enumRes.truncated,
       truncated_large_files: truncatedFiles,
       incomplete_coverage: incomplete,
@@ -837,11 +849,13 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       const target = positionals[0];
       const maxFiles = parsePositiveInt(flags["max-files"], "--max-files", DEFAULT_MAX_FILES);
       const maxBytes = parsePositiveInt(flags["max-bytes"], "--max-bytes", DEFAULT_MAX_BYTES);
+      const maxLineChars = parsePositiveInt(flags["max-line-chars"], "--max-line-chars", MAX_LINE_CHARS);
       const res = await scanRepo(target, {
         failOn: flags["fail-on"],
         disabledRules: flags.disable,
         maxFiles,
         maxBytes,
+        maxLineChars,
         useGit: !flags["no-git"],
         hostProbe: !flags["no-host-probe"],
       });

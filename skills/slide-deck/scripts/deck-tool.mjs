@@ -457,8 +457,16 @@ async function runRender([file, outDir, ...rest], flags) {
   if (!isPptx && !browser) missing.push("Chrome, Chromium or Edge to print the HTML deck");
   if (!raster) missing.push("pdftoppm (poppler-utils) to turn PDF pages into PNG images");
   if (missing.length) throw new SkillError("GSKILLS_DECK_RENDER_UNAVAILABLE", "Cannot render on this machine. Missing: " + missing.join("; ") + ".", { skill: SKILL, exitCode: EXIT_CODES.UNAVAILABLE, fix: "Ask the user before installing anything. macOS: brew install --cask libreoffice && brew install poppler. Debian or Ubuntu: sudo apt-get install libreoffice-impress poppler-utils. Or open the deck and look at it by hand.", context: { missing } });
+  const slideName = (n) => "slide-" + String(n).padStart(2, "0") + ".png";
+  const isCanonicalSlideFile = (dir, name) => {
+    const m = /^slide-(\d+)\.png$/.exec(name);
+    if (!m) return null;
+    const n = Number(m[1]);
+    if (!Number.isInteger(n) || n < 1 || name !== slideName(n)) return null;
+    try { return lstatSync(join(dir, name)).isFile() ? n : null; } catch { return null; }
+  };
   const dest = resolve(outDir);
-  if (existsSync(dest) && readdirSync(dest).some((f) => /^slide-\d+\.png$/.test(f)) && !flags.force) throw deckError("DEST_EXISTS", "The folder already holds slide images: " + dest, "Pass --force to replace them, or name a new folder.");
+  if (existsSync(dest) && readdirSync(dest).some((f) => isCanonicalSlideFile(dest, f) !== null) && !flags.force) throw deckError("DEST_EXISTS", "The folder already holds slide images: " + dest, "Pass --force to replace them, or name a new folder.");
   const made = await withTempDir(async (tmp) => {
     const pdf = join(tmp, "deck.pdf");
     if (isPptx) {
@@ -474,17 +482,15 @@ async function runRender([file, outDir, ...rest], flags) {
     const pages = readdirSync(tmp).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => parseInt(a.slice(5), 10) - parseInt(b.slice(5), 10));
     if (!r.ok || !pages.length) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "No page images were produced.", { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Check that pdftoppm runs on this machine.", retries_safe: 1 });
     mkdirSync(dest, { recursive: true });
-    const written = new Set();
     const outFiles = pages.map((p, i) => {
-      const name = "slide-" + String(i + 1).padStart(2, "0") + ".png";
-      written.add(name);
-      const out = join(dest, name);
+      const out = join(dest, slideName(i + 1));
       writeFileAtomic(out, readFileSync(join(tmp, p)), { force: true, skill: SKILL });
       return out;
     });
     if (flags.force) {
       for (const existing of readdirSync(dest)) {
-        if (/^slide-\d+\.png$/.test(existing) && !written.has(existing)) {
+        const pageNum = isCanonicalSlideFile(dest, existing);
+        if (pageNum !== null && pageNum > pages.length) {
           unlinkSync(join(dest, existing));
         }
       }
