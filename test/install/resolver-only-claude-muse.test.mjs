@@ -127,9 +127,11 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(rBare.status, rBare.out).toBe(0);
     expect(readJson(paths.state).harnesses['claude-code'].resolver_only).toBe(false);
 
-    // 2. Make a user edit inside the plugin folder AND add a foreign hook inside PostToolUse matcher "Skill" (Guardrail #5)
+    // 2. Make a user edit inside the plugin folder (and ensure shared _brain-filing-rules.md is NOT falsely backed up)
+    // AND add a foreign hook inside PostToolUse matcher "Skill" (Guardrail #5)
     const pluginSkillFile = path.join(paths.marketplace, 'plugins', 'gsk', 'skills', 'fixture-plain-helper', 'USER_NOTE.txt');
     fs.writeFileSync(pluginSkillFile, 'user-plugin-edit-preserve-me\n', 'utf8');
+    fs.writeFileSync(path.join(paths.marketplace, 'plugins', 'gsk', 'skills', '_brain-filing-rules.md'), 'shared rules\n', 'utf8');
 
     const settingsBefore = readJson(paths.claudeSettings);
     const skillGroup = settingsBefore.hooks.PostToolUse.find((g) => g.matcher === 'Skill');
@@ -149,6 +151,7 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     const backedUp = path.join(env.HOME, keptDirs[0], 'claude-marketplace', 'plugins', 'gsk', 'skills', 'fixture-plain-helper', 'USER_NOTE.txt');
     expect(fs.existsSync(backedUp)).toBe(true);
     expect(fs.readFileSync(backedUp, 'utf8')).toBe('user-plugin-edit-preserve-me\n');
+    expect(fs.existsSync(path.join(env.HOME, keptDirs[0], 'claude-marketplace', 'plugins', 'gsk', 'skills', '_brain-filing-rules.md'))).toBe(false);
 
     // Plugin detached cleanly and claude-code-user catalog built
     expect(fs.existsSync(paths.marketplace)).toBe(false);

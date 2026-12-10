@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalLookup, priceAtPromptSize } from '../../lib/core/model-pricing.js';
 import { inspectMuseLauncher } from '../../lib/install/muse.mjs';
-import { runMuseSettingsSmoke } from './muse-settings-smoke.mjs';
+import { runMuseSettingsSmoke, validateMuseSettingsSmokeResult } from './muse-settings-smoke.mjs';
 import { EXITS, formatErrorEnvelope, HarnessProofError } from './errors.mjs';
 import { parseHarnessEvents, parseHermesHooksDoctor, parseMuseEvents } from './parsers.mjs';
 import { writeProofOutputs } from './render.mjs';
@@ -1760,11 +1760,15 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
               const resJson = JSON.parse(resOut.stdout);
               const qrRanked = Array.isArray(resJson?.suggestions) && resJson.suggestions.some((s) => s.id === 'qr-code' || s.name === 'qr-code');
-              let smokeOk = true;
-              if (opts.museSettingsSmoke && !useDocker) {
-                const smokeRes = runMuseSettingsSmoke({ env });
-                smokeOk = Boolean(smokeRes.ok);
-                fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+              let smokeOk = !opts.museSettingsSmoke;
+              if (opts.museSettingsSmoke) {
+                if (useDocker) {
+                  smokeOk = false;
+                } else {
+                  const smokeRes = runMuseSettingsSmoke({ env });
+                  smokeOk = Boolean(smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
+                  fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+                }
               }
               okMuse = noGskPlugin && schemaOk && noWarn && echoParsed.terminalOk && resOut.status === 0 && qrRanked && smokeOk;
               discoveryNote = okMuse
@@ -1790,11 +1794,15 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               const noDiags = !Array.isArray(sDoc.diagnostics) || sDoc.diagnostics.length === 0;
               const validQr = vDoc.valid === true;
               const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
-              let smokeOk = true;
-              if (opts.museSettingsSmoke && !useDocker) {
-                const smokeRes = runMuseSettingsSmoke({ env });
-                smokeOk = Boolean(smokeRes.ok);
-                fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+              let smokeOk = !opts.museSettingsSmoke;
+              if (opts.museSettingsSmoke) {
+                if (useDocker) {
+                  smokeOk = false;
+                } else {
+                  const smokeRes = runMuseSettingsSmoke({ env });
+                  smokeOk = Boolean(smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
+                  fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
+                }
               }
               okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk && smokeOk;
               discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk}, smoke=${smokeOk})`;
