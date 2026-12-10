@@ -223,6 +223,38 @@
         "stage-interview-prep"
       ]
     },
+    "legal": {
+      "description": "Offline commercial legal review aids: NDA playbook triage, clause-by-clause commercial contract risk review, and multi-contract due-diligence matrices with verbatim citation-span verification (not legal advice).",
+      "skills": [
+        "contract-review",
+        "diligence-table",
+        "nda-triage"
+      ]
+    },
+    "data": {
+      "description": "Local tabular analytics and quantitative verification: sandboxed read-only DuckDB SQL, streaming memory-bounded CSV/TSV/JSONL profiling, deterministic hypothesis tests and power checks, and visual integrity chart audits.",
+      "skills": [
+        "data-viz-audit",
+        "duckdb-sql",
+        "local-eda",
+        "statistical-analysis"
+      ]
+    },
+    "gtm": {
+      "description": "Go-to-market analysis and site hygiene: deterministic SaaS pricing unit economics, offline landing-page conversion friction audits, DNS-pinned technical SEO checks, and weighted decision-matrix sensitivity analysis.",
+      "skills": [
+        "decision-matrix",
+        "landing-page-cro",
+        "pricing-model",
+        "technical-seo-audit"
+      ]
+    },
+    "social-intel": {
+      "description": "Recent 30-day public community pulse across official zero-key public APIs and optional keyed Exa, X, YouTube, and Perplexity feeds with URL deduplication and normalized scoring.",
+      "skills": [
+        "last30days-pulse"
+      ]
+    },
     "hardware": {
       "description": "Hardware engineering standards and workflows: ASME Y14.5 drawings, DFM/DFA, injection molding, parametric CadQuery CAD, headless Blender CAD renders, practical electronics, PCB stack-ups, high-speed SI/PI, EMC/EMI, Li-Ion BMS, CMOS image sensors and ISP, embedded firmware, live BOM sourcing, atopile/KiCad PCBs, and blueprint PDFs.",
       "opt_in_only": true,

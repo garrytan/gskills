@@ -203,8 +203,8 @@ describe('skills/skill-author — metadata, catalog registration, and CLI valida
 
     await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
     await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(113);
-    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(158);
+    expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(125);
+    expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(170);
 
     const rows = fs
       .readFileSync(path.join(SKILL_DIR, 'routing-eval.jsonl'), 'utf8')

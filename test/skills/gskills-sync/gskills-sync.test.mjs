@@ -42,9 +42,9 @@ describe('gskills-sync skill', () => {
 
     const modes = JSON.parse(fs.readFileSync(path.join(REPO, 'brain-modes.json'), 'utf8')).skills;
     expect(modes['gskills-sync']).toEqual({ brain_mode: 'none' });
-    expect(Object.keys(modes)).toHaveLength(158);
+    expect(Object.keys(modes)).toHaveLength(170);
     const standalone = Object.values(modes).filter((m) => m.brain_mode !== 'required');
-    expect(standalone).toHaveLength(113);
+    expect(standalone).toHaveLength(125);
 
     const catalogMd = fs.readFileSync(path.join(REPO, 'docs', 'catalog.md'), 'utf8');
     expect(catalogMd).toContain('[gskills-sync](../skills/gskills-sync/SKILL.md)');
@@ -135,7 +135,7 @@ describe('gskills-sync skill', () => {
     expect(tail).not.toContain('../gskills-sync');
   });
 
-  test('standalone (113) and full-catalog (158) discovery over routing-eval.jsonl hits positives and preserves upstream-skill-sync disambiguation', async () => {
+  test('standalone (125) and full-catalog (170) discovery over routing-eval.jsonl hits positives and preserves upstream-skill-sync disambiguation', async () => {
     const { buildSkillIndex, catalogStatus, resolveSkills } = await import(path.join(REPO, 'lib', 'core', 'resolver.js'));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-sync-test-'));
     try {
@@ -173,8 +173,8 @@ describe('gskills-sync skill', () => {
 
       await buildSkillIndex({ catalog: 'standalone-test', harness: 'codex', dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: 'full-test', harness: 'codex', dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(113);
-      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(158);
+      expect((await catalogStatus('standalone-test', { runtime })).receipt.skill_count).toBe(125);
+      expect((await catalogStatus('full-test', { runtime })).receipt.skill_count).toBe(170);
 
       const loadEval = (filePath) =>
         fs

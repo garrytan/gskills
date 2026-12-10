@@ -1,0 +1,20 @@
+{"intent":"Run a SQL query over sales.csv to get total revenue by region and month.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"join orders.parquet with customers.csv on customer_id and give me the top 20 customers by lifetime spend, use duckdb","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"What's the schema of events.duckdb? List the tables and their column types.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"Compute a 7-day rolling average of daily signups from signups.jsonl using a window function.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"I've got a 6GB clickstream parquet file and no database server. Slice it down to March sessions and count them by device type.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"Pivot inventory.tsv so each warehouse is a column and each SKU is a row, summing quantity.","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Query the local logs/*.json files and tell me the p95 latency per endpoint.","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Use DuckDB to find duplicate invoice numbers in invoices.csv and return them with counts.","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Rank products within each category by units sold last quarter from sales_2026.parquet.","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Can you write and run a quick query against analytics.duckdb for weekly active users since October?","expected_skill":"duckdb-sql","split":"heldout"}
+{"intent":"Profile customers.csv for missingness, types, distinct counts and outliers. I don't want to write any SQL.","expected_skill":"local-eda","split":"dev"}
+{"intent":"Is the conversion lift between control and variant in results.csv statistically significant?","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"Add a replication appendix to my revenue memo PDF with the exact queries and snapshot dates.","expected_skill":"analysis-pdf-replication-appendix","split":"dev"}
+{"intent":"What's the difference between DuckDB and SQLite?","expected_skill":null,"split":"dev"}
+{"intent":"Write a PostgreSQL migration to add an index on users.email.","expected_skill":null,"split":"dev"}
+{"intent":"Check this bar chart of revenue by region for a truncated y-axis.","expected_skill":"data-viz-audit","split":"heldout"}
+{"intent":"Give me a quick health check of this new TSV export: null rates, dupes, weird values.","expected_skill":"local-eda","split":"heldout"}
+{"intent":"Explain how a LEFT JOIN differs from an INNER JOIN.","expected_skill":null,"split":"heldout"}
+{"intent":"Tune the connection pool settings for our production Postgres instance.","expected_skill":null,"split":"heldout"}
+{"intent":"Write a Dockerfile for a Node 24 API service.","expected_skill":null,"split":"heldout"}
