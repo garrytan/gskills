@@ -30,6 +30,9 @@
     "archive-data": {
       "brain_mode": "none"
     },
+    "art-of-electronics": {
+      "brain_mode": "none"
+    },
     "article-enrichment": {
       "brain_mode": "required",
       "brain_ops": [
@@ -130,6 +133,9 @@
         "expected_after": null
       }
     },
+    "blender-cad-render": {
+      "brain_mode": "none"
+    },
     "blog-ingest": {
       "brain_mode": "required",
       "brain_ops": [
@@ -152,6 +158,9 @@
         "requires_unconstrained_write": true,
         "expected_after": null
       }
+    },
+    "bms-andrea": {
+      "brain_mode": "none"
     },
     "book-mirror": {
       "brain_mode": "required",
@@ -684,6 +693,9 @@
     "declarative-document-voice": {
       "brain_mode": "none"
     },
+    "dfm-bralla": {
+      "brain_mode": "none"
+    },
     "edit-reverse": {
       "brain_mode": "none"
     },
@@ -708,6 +720,15 @@
         "requires_unconstrained_write": true,
         "expected_after": null
       }
+    },
+    "embedded-systems-white": {
+      "brain_mode": "none"
+    },
+    "emc-engineering-ott": {
+      "brain_mode": "none"
+    },
+    "engineering-blueprint-pdf": {
+      "brain_mode": "none"
     },
     "essay-review": {
       "brain_mode": "none"
@@ -822,6 +843,9 @@
     "hackathon-eval": {
       "brain_mode": "none"
     },
+    "hardware-supply-chain": {
+      "brain_mode": "none"
+    },
     "idea-miner": {
       "brain_mode": "required",
       "brain_ops": [
@@ -869,6 +893,12 @@
         "expected_after": null
       }
     },
+    "image-sensors-nakamura": {
+      "brain_mode": "none"
+    },
+    "injection-molding-malloy": {
+      "brain_mode": "none"
+    },
     "interview-prep": {
       "brain_mode": "optional",
       "brain_ops": [
@@ -890,6 +920,9 @@
         "requires_unconstrained_write": true,
         "expected_after": null
       }
+    },
+    "kicad-atopile-pcb": {
+      "brain_mode": "none"
     },
     "launch-positioning-coach": {
       "brain_mode": "none"
@@ -1135,6 +1168,9 @@
     "page-layout": {
       "brain_mode": "none"
     },
+    "parametric-cad-prototype": {
+      "brain_mode": "none"
+    },
     "pdf-ingest": {
       "brain_mode": "optional",
       "brain_ops": [
@@ -1230,6 +1266,9 @@
       }
     },
     "precap": {
+      "brain_mode": "none"
+    },
+    "printed-circuits-coombs": {
       "brain_mode": "none"
     },
     "progressive-batch": {
@@ -1370,6 +1409,9 @@
     "spec-sheet-pdf-generator": {
       "brain_mode": "none"
     },
+    "spi-bogatin": {
+      "brain_mode": "none"
+    },
     "stage-interview-prep": {
       "brain_mode": "optional",
       "brain_ops": [
@@ -1453,6 +1495,9 @@
         "requires_unconstrained_write": false,
         "expected_after": null
       }
+    },
+    "technical-drawing-giesecke": {
+      "brain_mode": "none"
     },
     "tldraw-diagram": {
       "brain_mode": "none"
