@@ -1762,13 +1762,22 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               const qrRanked = Array.isArray(resJson?.suggestions) && resJson.suggestions.some((s) => s.id === 'qr-code' || s.name === 'qr-code');
               let smokeOk = !opts.museSettingsSmoke;
               if (opts.museSettingsSmoke) {
+                let smokeRes = null;
                 if (useDocker) {
-                  smokeOk = false;
+                  const smExec = await execInstallOrOffline(
+                    'muse-settings-smoke',
+                    'node',
+                    [path.join(repoEffectiveRoot, 'tools', 'harness-proof', 'muse-settings-smoke.mjs')],
+                    { timeoutMs: 60_000 },
+                  );
+                  try { smokeRes = JSON.parse(smExec.stdout); } catch {}
                 } else {
-                  const smokeRes = runMuseSettingsSmoke({ env });
-                  smokeOk = Boolean(smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
+                  smokeRes = runMuseSettingsSmoke({ env });
+                }
+                if (smokeRes) {
                   fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
                 }
+                smokeOk = Boolean(smokeRes && smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
               }
               okMuse = noGskPlugin && schemaOk && noWarn && echoParsed.terminalOk && resOut.status === 0 && qrRanked && smokeOk;
               discoveryNote = okMuse
@@ -1796,13 +1805,22 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
               const echoParsed = parseMuseEvents(ec.stdout, { exitCode: ec.status });
               let smokeOk = !opts.museSettingsSmoke;
               if (opts.museSettingsSmoke) {
+                let smokeRes = null;
                 if (useDocker) {
-                  smokeOk = false;
+                  const smExec = await execInstallOrOffline(
+                    'muse-settings-smoke',
+                    'node',
+                    [path.join(repoEffectiveRoot, 'tools', 'harness-proof', 'muse-settings-smoke.mjs')],
+                    { timeoutMs: 60_000 },
+                  );
+                  try { smokeRes = JSON.parse(smExec.stdout); } catch {}
                 } else {
-                  const smokeRes = runMuseSettingsSmoke({ env });
-                  smokeOk = Boolean(smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
+                  smokeRes = runMuseSettingsSmoke({ env });
+                }
+                if (smokeRes) {
                   fs.writeFileSync(path.join(rawDir, 'logs', 'muse-settings-smoke.json'), JSON.stringify(smokeRes, null, 2) + '\n', 'utf8');
                 }
+                smokeOk = Boolean(smokeRes && smokeRes.ok && !smokeRes.skipped && validateMuseSettingsSmokeResult(smokeRes).ok);
               }
               okMuse = hasGskPlugin && gskSkills.length === installedCount && noDiags && validQr && echoParsed.terminalOk && smokeOk;
               discoveryNote = okMuse ? `${gskSkills.length} plugin:gsk skills, 0 diags, echo JSONL ok` : `muse offline mismatch (plugin=${hasGskPlugin}, count=${gskSkills.length}/${installedCount}, valid=${validQr}, echo=${echoParsed.terminalOk}, smoke=${smokeOk})`;

@@ -297,11 +297,14 @@ export function runMuseSettingsSmoke({ museBin = null, env = process.env, timeou
   }
 }
 
-export function validateMuseSettingsSmokeResult(result) {
+export function validateMuseSettingsSmokeResult(result, { allowSkipped = false } = {}) {
   const issues = [];
   if (!result || typeof result !== 'object') return { ok: false, issues: ['result must be an object'] };
   if (result.schema_version !== MUSE_SMOKE_SCHEMA_VERSION) issues.push('unexpected schema_version');
-  if (result.skipped) return { ok: Boolean(result.ok), skipped: true, issues };
+  if (result.skipped) {
+    if (!allowSkipped) issues.push('smoke skipped: ' + (result.reason ?? 'muse binary unavailable'));
+    return { ok: Boolean(allowSkipped && result.ok && issues.length === 0), skipped: true, issues };
+  }
   if (!result.ok) issues.push('smoke overall ok is false');
   if (typeof result.muse_version !== 'string' || !result.muse_version) issues.push('missing muse_version');
   const p = result.probes ?? {};
@@ -336,9 +339,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const argv = process.argv.slice(2);
   let museBin = null;
   let outFile = null;
+  let allowSkip = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--muse-bin' && i + 1 < argv.length) museBin = argv[++i];
     else if (argv[i] === '--out' && i + 1 < argv.length) outFile = argv[++i];
+    else if (argv[i] === '--allow-skip') allowSkip = true;
   }
   const result = runMuseSettingsSmoke({ museBin });
   const text = JSON.stringify(result, null, 2) + '\n';
@@ -348,5 +353,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     process.stdout.write(text);
   }
-  process.exit(result.ok ? 0 : 1);
+  const passed = Boolean(result.ok && (!result.skipped || allowSkip));
+  process.exit(passed ? 0 : 1);
 }

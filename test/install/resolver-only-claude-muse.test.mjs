@@ -2,11 +2,23 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gskillsPaths, readJson, writeJson } from '../../lib/install/util.mjs';
+import { claudePluginUserFiles } from '../../lib/install/claude.mjs';
+import { followPaths, standaloneDirs, writeRecords } from '../../lib/follow/follows.mjs';
 import { refreshPluginHosts } from '../../lib/install/plugin-host.mjs';
+import { legacyMigrationOffer } from '../../lib/install/receipt.mjs';
 import { runMuseSettingsSmoke, validateMuseSettingsSmokeResult } from '../../tools/harness-proof/muse-settings-smoke.mjs';
 import { bun, gskills, install, makeEnv, makeSource, REPO, run, shimBin, testDir } from './helpers.mjs';
 
 const CLAUDE_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+
+function waitForLockFree(lockPath, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  const sab = new SharedArrayBuffer(4);
+  const ia = new Int32Array(sab);
+  while (Date.now() < deadline && fs.existsSync(lockPath)) {
+    Atomics.wait(ia, 0, 0, 10);
+  }
+}
 const MUSE_STANDIN = path.join(REPO, 'test', 'install', 'stand-ins', 'muse.mjs');
 const MUSE_SMOKE_FIXTURE = path.join(REPO, 'test', 'install', 'fixtures', 'muse-resolver-only-smoke.json');
 
@@ -220,6 +232,7 @@ describe('T16: Claude Code --resolver-only lifecycle, Guardrail #5, dormancy, co
     expect(injected).not.toMatch(/\bSkill\b/);
 
     // PostToolUse Read records activation and suppresses duplicate suggestion on next turn
+    waitForLockFree(path.join(paths.gskills, 'skill-surfaced.json.lock'));
     const postRes = run(
       bun(),
       ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-use', '--harness', 'claude-code'],
@@ -456,6 +469,7 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(ctx).toContain(path.join(paths.skills, 'fixture-plain-helper', 'SKILL.md'));
     expect(ctx).not.toMatch(/\bSkill\b/);
 
+    waitForLockFree(path.join(paths.gskills, 'skill-surfaced.json.lock'));
     const postRes = run(
       bun(),
       ['--no-env-file', '--config=/dev/null', hookScript, 'post-tool-use', '--harness', 'muse'],
@@ -574,6 +588,7 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(stDropped.harnesses.muse).toBeUndefined();
     expect(stDropped.pending_detach?.muse?.pending_hooks).toBe(true);
     expect(stDropped.pending_detach?.muse?.resolver_only).toBe(true);
+    expect(fs.existsSync(path.join(paths.gskills, 'skill-index', 'muse-user'))).toBe(true);
 
     // Repair settings.json and run scoped uninstall --harness muse --yes to clean up surviving hooks
     fs.writeFileSync(paths.museSettings, savedMuseSettings, 'utf8');
@@ -595,11 +610,12 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(fixture.probes.schema_version_2_rejected.matched_error).toBe(true);
     expect(fixture.probes.malformed_json_rejected.matched_error).toBe(true);
 
-    // Absent binary skips cleanly
+    // Absent binary skips cleanly, fails closed unless allowSkipped is opted in
     const skipped = runMuseSettingsSmoke({ museBin: path.join(REPO, '__nonexistent_muse_binary__'), env: { PATH: '' } });
     expect(skipped.skipped).toBe(true);
     expect(skipped.ok).toBe(true);
-    expect(validateMuseSettingsSmokeResult(skipped).ok).toBe(true);
+    expect(validateMuseSettingsSmokeResult(skipped).ok).toBe(false);
+    expect(validateMuseSettingsSmokeResult(skipped, { allowSkipped: true }).ok).toBe(true);
 
     // If a real muse binary is supplied via MUSE_BIN (local dev / smoke runner), exercise it live too
     if (process.env.MUSE_BIN && fs.existsSync(process.env.MUSE_BIN)) {
@@ -608,5 +624,101 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
       expect(live.ok).toBe(true);
       expect(validateMuseSettingsSmokeResult(live).ok).toBe(true);
     }
+  });
+
+  test('Pass 1 regressions: no secret leak in GBrain hook error, multi-home detach safety, quiet sync preservation, Muse recovery on v2 settings, followed Claude path, and migration offer gating', () => {
+    // 1. GBrain Claude hook conflict never leaks raw shell command in stderr or JSON context
+    const rSecret = testDir('p1-gbrain-hook-redact');
+    const envSecret = makeHarnessEnv(rSecret, { claude: true });
+    const srcSecret = makeStandaloneSource(rSecret, 'p1-sec');
+    const pSecret = gskillsPaths(envSecret);
+    fs.mkdirSync(path.dirname(pSecret.claudeSettings), { recursive: true });
+    const secretToken = 'CANARY_INLINE_SECRET_VALUE_98765';
+    writeJson(pSecret.claudeSettings, {
+      hooks: {
+        UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'API_KEY=' + secretToken + ' gbrain hook user-prompt' }] }],
+      },
+    });
+    const rRefused = install(srcSecret, ['--harness', 'claude-code', '--resolver-only', '--json', '--yes'], envSecret);
+    expect(rRefused.status).not.toBe(0);
+    expect(rRefused.out).not.toContain(secretToken);
+    expect(rRefused.out).toContain('UserPromptSubmit');
+    expect(legacyMigrationOffer('claude-code', { version: '2.1.0', resolver_only: false }, { paths: pSecret })).toBeNull();
+    expect(legacyMigrationOffer('claude-code', { version: '2.1.0', resolver_only: false }, { state: { install_profile: 'gbrain' } })).toBeNull();
+
+    // 2. Multi-home Claude detach does not unregister another GSKILLS_HOME's plugin
+    const rMulti = testDir('p1-claude-multihome');
+    const envHomeA = makeHarnessEnv(rMulti, { claude: true, extraEnv: { GSKILLS_HOME: path.join(rMulti, 'home-a') } });
+    const envHomeB = { ...envHomeA, GSKILLS_HOME: path.join(rMulti, 'home-b') };
+    const srcMulti = makeStandaloneSource(rMulti, 'p1-multi');
+    const pA = gskillsPaths(envHomeA);
+    const pB = gskillsPaths(envHomeB);
+    expect(install(srcMulti, ['--harness', 'claude-code', '--yes'], envHomeA).status).toBe(0);
+    expect(readJson(path.join(pA.claudePlugins, 'known_marketplaces.json'))['gsk-local'].installLocation).toBe(pA.marketplace);
+    // Home B installs Claude --resolver-only sharing ~/.claude — must NOT unregister Home A's gsk@gsk-local
+    const rB = install(srcMulti, ['--harness', 'claude-code', '--resolver-only', '--yes'], envHomeB);
+    expect(rB.status, rB.out).toBe(0);
+    expect(readJson(path.join(pA.claudePlugins, 'installed_plugins.json')).plugins['gsk@gsk-local']).toBeTruthy();
+    expect(fs.existsSync(pB.marketplace)).toBe(false);
+
+    // 3. Quiet unattended sync preserves Claude resolver_only when an external GBrain hook appears
+    const rQuiet = testDir('p1-claude-quiet-sync');
+    const envQuiet = makeHarnessEnv(rQuiet, { claude: true });
+    const srcQuiet = makeStandaloneSource(rQuiet, 'p1-quiet');
+    const pQuiet = gskillsPaths(envQuiet);
+    expect(install(srcQuiet, ['--harness', 'claude-code', '--resolver-only', '--yes'], envQuiet).status).toBe(0);
+    const qSet = readJson(pQuiet.claudeSettings);
+    qSet.hooks.UserPromptSubmit.push({ hooks: [{ type: 'command', command: 'gbrain skills resolve --harness claude-code' }] });
+    writeJson(pQuiet.claudeSettings, qSet);
+    const rSync = install(srcQuiet, ['--harness', 'claude-code', '--yes', '--quiet'], envQuiet);
+    expect(rSync.status, rSync.out).toBe(0);
+    expect(readJson(pQuiet.state).harnesses['claude-code'].resolver_only).toBe(true);
+
+    // 4. Muse --no-resolver-only recovers cleanly even when settings.json has unsupported schema_version: 2
+    const rMuseRec = testDir('p1-muse-v2-recover');
+    const envMuseRec = makeHarnessEnv(rMuseRec, { muse: true });
+    const srcMuseRec = makeStandaloneSource(rMuseRec, 'p1-muse-rec');
+    const pMuseRec = gskillsPaths(envMuseRec);
+    expect(install(srcMuseRec, ['--harness', 'muse', '--resolver-only', '--yes'], envMuseRec).status).toBe(0);
+    const v2Raw = JSON.stringify({ schema_version: 2, hooks: { FutureHook: [] } }, null, 2) + '\n';
+    fs.writeFileSync(pMuseRec.museSettings, v2Raw, 'utf8');
+    const rRecover = install(srcMuseRec, ['--harness', 'muse', '--no-resolver-only', '--yes'], envMuseRec);
+    expect(rRecover.status, rRecover.out).toBe(0);
+    expect(readJson(pMuseRec.state).harnesses.muse.resolver_only).toBe(false);
+    expect(fs.readFileSync(pMuseRec.museSettings, 'utf8')).toBe(v2Raw);
+    expect(fs.existsSync(path.join(pMuseRec.gskills, 'skill-index', 'muse-user'))).toBe(false);
+    expect(readJson(pMuseRec.museInstalled).plugins.gsk).toBeTruthy();
+
+    // 5. standaloneDirs resolves followed Claude Code plugins under fp.market/plugins/<plugin>/skills
+    const rFollow = testDir('p1-claude-follow-dirs');
+    const envFollow = makeHarnessEnv(rFollow, { claude: true });
+    const pFollow = gskillsPaths(envFollow);
+    const fp = followPaths(envFollow);
+    const pluginSkillsDir = path.join(fp.market, 'plugins', 'acme-pack', 'skills');
+    fs.mkdirSync(pluginSkillsDir, { recursive: true });
+    writeRecords(fp, {
+      schema: 1,
+      sources: {
+        'acme-pack': {
+          identity: 'acme-pack',
+          plugin: 'acme-pack',
+          harnesses: ['claude-code'],
+          destination: { router: null, embedding: null },
+        },
+      },
+      built: {},
+    });
+    expect(standaloneDirs(pFollow, envFollow, 'claude-code')).toEqual([pFollow.skills, pluginSkillsDir]);
+
+    // 6. claudePluginUserFiles detects edited files outside skills/ inside plugins/gsk/
+    const rUser = testDir('p1-claude-plugin-non-skills');
+    const envUser = makeHarnessEnv(rUser, { claude: true });
+    const srcUser = makeStandaloneSource(rUser, 'p1-user-files');
+    const pUser = gskillsPaths(envUser);
+    expect(install(srcUser, ['--harness', 'claude-code', '--yes'], envUser).status).toBe(0);
+    const customNote = path.join(pUser.marketplace, 'plugins', 'gsk', 'user-notes.txt');
+    fs.writeFileSync(customNote, 'keep-me\n', 'utf8');
+    const found = claudePluginUserFiles(pUser, readJson(pUser.state));
+    expect(found).toContain(path.relative(pUser.gskills, customNote));
   });
 });
