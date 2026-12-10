@@ -2060,6 +2060,7 @@ export async function runManagedRealHost(options: {
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
   let executedControlHits = 0;
   let executedControlMisses = 0;
+  let materializeErrors = 0;
   for (const rec of run.input.records ?? []) {
     if (!rec || !controlArms.has(String(rec.arm))) continue;
     const recTask = String(rec.task ?? rec.task_id ?? "");
@@ -2076,7 +2077,13 @@ export async function runManagedRealHost(options: {
         recTask,
         "r" + recRound + "-t" + recTrial,
       );
-      materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence);
+      try {
+        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence);
+      } catch (err) {
+        // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
+        materializeErrors++;
+        io.err("WARN control-cache materialize skipped for " + id + ": " + String((err as Error)?.message ?? err));
+      }
       executedControlHits++;
     } else if (options.controlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
       executedControlMisses++;
@@ -2109,6 +2116,7 @@ export async function runManagedRealHost(options: {
         hits: options.controlCache.read ? executedControlHits : 0,
         misses: options.controlCache.read ? executedControlMisses : 0,
         writes: persistedWrites,
+        ...(materializeErrors ? { materialize_errors: materializeErrors } : {}),
         ...(persistError ? { write_error: persistError } : {}),
       },
       null,

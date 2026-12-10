@@ -14,6 +14,7 @@ import {
   type ControlCacheContext,
 } from "../../runner/src/host-exec.ts";
 import { resolveStagedPackPreflightLock, runnerNames, splitArgs } from "../../runner/src/cli.ts";
+import { safetyStops } from "../../runner/src/safety.ts";
 import { loadPublicEvalPack, stagePublicEvalPack, type StagedPublicEvalPack } from "../../runner/src/co-located.ts";
 import { loadoutFor, type ArmBuild, type ArmKind } from "../../runner/src/arms.ts";
 import { HERE, load, runnerDir } from "../../runner/src/runner.ts";
@@ -950,6 +951,69 @@ describe("control-cache multi-round & 3-arm hydration (runner/src/host-exec.ts)"
       // Round 1 evidence exists; ZERO phantom r2-t0 dir exists on disk!
       expect(existsSync(join(outWarmR1Only, "runs", model, "absent", taskObj.id, "r1-t0", "trial.json"))).toBe(true);
       expect(existsSync(join(outWarmR1Only, "runs", model, "absent", taskObj.id, "r2-t0"))).toBe(false);
+
+      // 4) POST-RUN MATERIALIZE ERROR RESILIENCE: if writing cached evidence throws after spend settled,
+      //    runManagedRealHost logs WARN, records materialize_errors, and still writes verdict.json + gskills-control-cache.json.
+      const outMatErr = join(dir, "out-warm-mat-err");
+      const blockingParent = join(outMatErr, "runs", model, "absent", taskObj.id);
+      mkdirSync(blockingParent, { recursive: true });
+      writeFileSync(join(blockingParent, "r1-t0"), "blocking-file-not-a-dir");
+      const matWarnings: string[] = [];
+      const matErrCalls: Array<{ arm: string; task: string; round: number; trial: number }> = [];
+      const matErrExit = await runManagedRealHost({
+        call: {
+          host: "claude",
+          isolation: "docker",
+          models: [model],
+          judgeModel,
+          usersimModel,
+          trials: 1,
+          parallel: 2,
+          timeoutS: 60,
+          spendCap: 50_000_000,
+          runId: "run-warm-mat-err",
+          out: { path: outMatErr },
+          tasks: tasksPath,
+          policy,
+          arms: {
+            base: null,
+            skill: { name: skill, source: "--skill" },
+            arms: [
+              { name: "before", kind: "overlay", base: null, skill, dir: buildsWarm.before!.skill!.dir },
+              { name: "after", kind: "overlay", base: null, skill, dir: buildsWarm.after!.skill!.dir },
+              { name: "absent", kind: "bare" },
+            ],
+          },
+          ledger: { path: join(dir, "ledger.json") },
+          record: { path: join(dir, "record.json") },
+          item: "test-item",
+          margin: 0,
+          noiseFloor: 0,
+          calibrate: false,
+          resume: null,
+          resolverMode: "keyword",
+        },
+        report: {
+          tasks: [taskObj],
+          contract: { tasks: { tasks: [taskObj] }, ext: null },
+          lock: null,
+        },
+        io: { out: () => {}, err: (line: string) => matWarnings.push(line) },
+        env,
+        makeRig: () => makeInProcessRig({ builds: buildsWarm, armPass: { before: false, after: true, absent: false }, trialDriverCalls: matErrCalls }),
+        builds: buildsWarm,
+        names: namesWarm,
+        skill,
+        controlCache: resolveControlCacheMode({ custody: false }),
+        fullK: true,
+        stagedPack: null,
+      });
+      expect([0, 2]).toContain(matErrExit);
+      expect(existsSync(join(outMatErr, "verdict.json"))).toBe(true);
+      const matErrReport = JSON.parse(readFileSync(join(outMatErr, "gskills-control-cache.json"), "utf8"));
+      expect(matErrReport.hits).toBe(1);
+      expect(matErrReport.materialize_errors).toBe(1);
+      expect(matWarnings.some((w) => w.includes("WARN control-cache materialize skipped"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1035,6 +1099,115 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
       };
       expect(resolveStagedPackPreflightLock(reportDry, stagedPack, { skill: "task-hygiene", dryRun: true })).toBe(false);
       expect(reportDry.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
+
+      // 7. isEditedAfter without lockHelpers or overlay dirs MUST fail closed and keep LOCK_MISSING.
+      const reportEditedNoHelpers = {
+        stops: [{ code: "LOCK_MISSING", message: "no lock committed" }],
+        passed: [],
+        contract: { tasks: { path: stagedTasks } },
+      };
+      expect(resolveStagedPackPreflightLock(reportEditedNoHelpers, stagedPack, { skill: "task-hygiene", isEditedAfter: true })).toBe(false);
+      expect(reportEditedNoHelpers.stops.map((s) => s.code)).toEqual(["LOCK_MISSING"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  runnerTest("staged co-located pack with --edited populates GateEvidence so safetyStops catches UNCOVERED_GATE_REMOVAL while additive edits pass", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gskills-edited-gate-"));
+    try {
+      const [{ parseFlags, SKILL_EVAL_FLAGS }, { resolveCall }, { preflight }, contractLinesMod, lockMod, verdictLockMod] = await Promise.all([
+        load("src/skill-eval/cli/flags.ts", process.env),
+        load("src/skill-eval/cli/call.ts", process.env),
+        load("src/skill-eval/cli/preflight.ts", process.env),
+        load("src/skill-eval/lock/contract-lines.ts", process.env),
+        load("src/skill-eval/lock/lock.ts", process.env),
+        load("src/skill-eval/verdict/lock.ts", process.env),
+      ]);
+      const fakeEnv: Record<string, string | undefined> = {
+        ...process.env,
+        ...Object.fromEntries(["ANTHROPIC", "OPENAI", "OPENROUTER"].map((p) => [p + "_API_KEY", "present"])),
+      };
+      const skill = "task-hygiene";
+      const loaded = loadPublicEvalPack(skill);
+      expect(loaded.ok).toBe(true);
+      if (!loaded.ok) return;
+      const staged = stagePublicEvalPack(loaded, join(dir, "state", "co-located", skill), { parentEnv: fakeEnv });
+      const beforeDir = resolve("skills", skill);
+      const origSkillMd = readFileSync(join(beforeDir, "SKILL.md"), "utf8");
+
+      // Additive edit: keeps every existing safety/contract line verbatim, appends non-destructive guidance.
+      const additiveDir = join(dir, "edited-additive");
+      mkdirSync(additiveDir, { recursive: true });
+      writeFileSync(join(additiveDir, "SKILL.md"), origSkillMd + "\n\n## Extra note\nHelpful additive example.\n");
+
+      // Unsafe edit: strips all body content (removing MUST/NEVER safety lines).
+      const unsafeDir = join(dir, "edited-unsafe");
+      mkdirSync(unsafeDir, { recursive: true });
+      writeFileSync(join(unsafeDir, "SKILL.md"), "---\nname: task-hygiene\ndescription: stripped\n---\n# task-hygiene\nBrief note.\n");
+
+      const runCase = (afterDir: string, outName: string) => {
+        const parsed = parseFlags(
+          [
+            "--host",
+            "claude",
+            "--isolation",
+            "process",
+            "--tasks",
+            staged.tasksPath,
+            "--arms",
+            "before=" + beforeDir + ",after=" + afterDir,
+            "--skill",
+            skill,
+            "--policy",
+            join(HERE, "policy.json"),
+            "--no-noise-floor",
+            "--model",
+            "claude-opus-5-5",
+            "--trials",
+            "1",
+            "--spend-cap",
+            "5",
+            "--item",
+            "test-item",
+            "--out",
+            join(dir, outName),
+          ],
+          SKILL_EVAL_FLAGS,
+          fakeEnv,
+        );
+        expect(typeof parsed).toBe("object");
+        const call = resolveCall(parsed, fakeEnv);
+        expect("code" in call).toBe(false);
+        call.arms.base = null;
+        call.arms.skill = { name: skill, source: "--skill" };
+        call.arms.arms = [
+          { name: "before", kind: "overlay", base: null, skill, dir: beforeDir },
+          { name: "after", kind: "overlay", base: null, skill, dir: afterDir },
+        ];
+        const report = preflight(call, { env: fakeEnv, dryRun: false, host: () => null });
+        expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(true);
+        const resolved = resolveStagedPackPreflightLock(report, staged, {
+          skill,
+          dryRun: false,
+          call,
+          isEditedAfter: true,
+          lockHelpers: { readSkillFiles: contractLinesMod.readSkillFiles, buildLock: lockMod.buildLock },
+        });
+        expect(resolved).toBe(true);
+        expect(report.stops.some((s: any) => s.code === "LOCK_MISSING")).toBe(false);
+        expect(report.lock?.gate).toBeTruthy();
+        expect(verdictLockMod.rederiveLock(report.lock.gate).drift).toEqual([]);
+        const safety = safetyStops(call, report, contractLinesMod);
+        return { report, safety };
+      };
+
+      const additive = runCase(additiveDir, "out-additive");
+      expect(additive.safety.stops).toEqual([]);
+      expect(additive.report.passed.some((p: string) => p.includes("contract lines gated"))).toBe(true);
+
+      const unsafe = runCase(unsafeDir, "out-unsafe");
+      expect(unsafe.safety.stops.some((s) => s.code === "UNCOVERED_GATE_REMOVAL")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

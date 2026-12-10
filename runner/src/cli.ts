@@ -426,12 +426,22 @@ async function prepare(split: Split, env: Env, mode: "run" | "preflight", built:
   const tasksDir = dirname(resolve(call.tasks));
   const isolated = call.isolation === "docker" && !call.dryRun ? containerRunner(tasksDir, env) : null;
   const report = preflight(call, { env, dryRun: call.dryRun, host: () => hostReadiness(call, []), ...(call.dryRun ? {} : { disk: diskReadings(env) }), ...(isolated ? ("runner" in isolated ? { runner: isolated.runner } : { isolationStop: isolated.stop }) : {}) });
-  resolveStagedPackPreflightLock(report, stagedPack, { skill: split.arms.skill, dryRun: call.dryRun });
+  const [contractLinesMod, lockMod] = await Promise.all([
+    load("src/skill-eval/lock/contract-lines.ts", env),
+    load("src/skill-eval/lock/lock.ts", env),
+  ]);
+  resolveStagedPackPreflightLock(report, stagedPack, {
+    skill: split.arms.skill,
+    dryRun: call.dryRun,
+    call,
+    isEditedAfter: names.after === "edited",
+    lockHelpers: { readSkillFiles: contractLinesMod.readSkillFiles, buildLock: lockMod.buildLock },
+  });
   const reach = await reachProblems(builds, names, split.arms, env);
   report.stops.push(...reach);
   const removing = Object.entries(names).filter(([, k]) => k === "target-absent" || k === "unmasked").map(([n]) => n);
   if (!reach.length) report.passed.push("reach: " + (removing.length ? "no arm that removes " + split.arms.skill + " can still reach it (" + removing.join(", ") + "); " : "") + "every arm that holds it does");
-  const safety = safetyStops(call, report, await load("src/skill-eval/lock/contract-lines.ts", env));
+  const safety = safetyStops(call, report, contractLinesMod);
   report.stops.push(...safety.stops);
   report.passed.push(...safety.passed);
   call.arms.arms = call.arms.arms.map((a: any) => (builds[a.name]!.skill && names[a.name] !== "untouched" ? a : { name: a.name, kind: "bare" }));
@@ -444,42 +454,122 @@ const HEX64_LOCK_RE = /^[0-9a-f]{64}$/;
 /**
  * Resolves upstream preflight's LOCK_MISSING stop ONLY for runtime-staged public co-located eval packs
  * (omitted --tasks, non-custody), where tasks.json is compiled into <baseDir>/state/co-located/<skill>/
- * outside the git tree and provenance is pinned by stagedPack.graderLock. Explicit --tasks calls, custody
- * calls, and LOCK_DRIFT or any other preflight stops remain untouched and fail closed.
+ * outside the git tree and provenance is pinned by stagedPack.graderLock. When the after arm is an edited
+ * overlay, derives a runtime Lock and GateEvidence from the before/after skill directories so safetyStops
+ * and upstream verdict/gates enforce UNCOVERED_GATE_REMOVAL (failing closed if gate evidence cannot be built).
+ * Explicit --tasks calls, custody calls, and LOCK_DRIFT or any other preflight stops remain untouched.
  */
 export function resolveStagedPackPreflightLock(
   report: {
     stops: { code: string; message: string; fix?: string }[];
     passed: string[];
-    contract?: { tasks?: { path?: string } } | null;
+    contract?: { tasks?: any; ext?: any } | null;
+    lock?: { lock: any; commit: string; gate: any } | null;
   },
   stagedPack: StagedPublicEvalPack | null,
-  options: { skill: string; dryRun?: boolean },
+  options: {
+    skill: string;
+    dryRun?: boolean;
+    call?: { arms?: { arms?: { name: string; kind: string; dir?: string | null }[] }; policy?: { path: string; sha256: string } | null } | null;
+    isEditedAfter?: boolean;
+    lockHelpers?: {
+      readSkillFiles: (dir: string) => any[];
+      buildLock: (input: any) => { lock: any };
+    } | null;
+  },
 ): boolean {
   if (!stagedPack || options.dryRun) return false;
-  const contractTasksPath = report.contract?.tasks?.path;
+  const tasksFile = report.contract?.tasks;
+  const extFile = report.contract?.ext ?? null;
+  const contractTasksPath = tasksFile?.path;
   if (!contractTasksPath || resolve(contractTasksPath) !== resolve(stagedPack.tasksPath)) return false;
-  const lock = stagedPack.graderLock;
+  const graderLock = stagedPack.graderLock;
   if (
-    !lock ||
-    !HEX64_LOCK_RE.test(lock.precheck_sha256) ||
-    !HEX64_LOCK_RE.test(lock.raw_tasks_sha256) ||
-    !HEX64_LOCK_RE.test(lock.sidecar_sha256)
+    !graderLock ||
+    !HEX64_LOCK_RE.test(graderLock.precheck_sha256) ||
+    !HEX64_LOCK_RE.test(graderLock.raw_tasks_sha256) ||
+    !HEX64_LOCK_RE.test(graderLock.sidecar_sha256)
   ) {
     return false;
   }
-  const before = report.stops.length;
+  if (!report.stops.some((s) => s.code === "LOCK_MISSING")) return false;
+
+  const isEditedAfter = options.isEditedAfter === true;
+  const lockCommitId = "grader_lock:" + graderLock.raw_tasks_sha256.slice(0, 12);
+  let derivedLock: { lock: any; commit: string; gate: any } | null = null;
+  const arms = options.call?.arms?.arms ?? [];
+  const beforeArm = arms.find((a) => a.name === "before");
+  const afterArm = arms.find((a) => a.name === "after");
+  const contractValid =
+    Boolean(tasksFile) &&
+    Array.isArray(tasksFile.tasks) &&
+    (!Array.isArray(tasksFile.problems) || tasksFile.problems.length === 0) &&
+    (!extFile || !Array.isArray(extFile.problems) || extFile.problems.length === 0);
+
+  if (isEditedAfter) {
+    if (
+      !options.lockHelpers ||
+      !contractValid ||
+      beforeArm?.kind !== "overlay" ||
+      !beforeArm.dir ||
+      afterArm?.kind !== "overlay" ||
+      !afterArm.dir
+    ) {
+      return false;
+    }
+    const beforeFiles = options.lockHelpers.readSkillFiles(beforeArm.dir);
+    const afterFiles = options.lockHelpers.readSkillFiles(afterArm.dir);
+    if (!beforeFiles.length || !afterFiles.length) return false;
+    const lockPath = join(dirname(stagedPack.tasksPath), "tasks.lock.json");
+    const policyPin = options.call?.policy ? { path: options.call.policy.path, sha256: options.call.policy.sha256 } : null;
+    try {
+      const built = options.lockHelpers.buildLock({
+        lockPath,
+        tasks: tasksFile,
+        ext: extFile,
+        policy: policyPin,
+        skillName: options.skill,
+        before: beforeFiles,
+      });
+      const gate = { lockPath, lock: built.lock, tasks: tasksFile, ext: extFile, policy: policyPin, before: beforeFiles, after: afterFiles };
+      derivedLock = { lock: built.lock, commit: lockCommitId, gate };
+    } catch {
+      return false;
+    }
+  } else if (options.lockHelpers && contractValid && beforeArm?.kind === "overlay" && beforeArm.dir) {
+    try {
+      const beforeFiles = options.lockHelpers.readSkillFiles(beforeArm.dir);
+      if (beforeFiles.length) {
+        const lockPath = join(dirname(stagedPack.tasksPath), "tasks.lock.json");
+        const policyPin = options.call?.policy ? { path: options.call.policy.path, sha256: options.call.policy.sha256 } : null;
+        const built = options.lockHelpers.buildLock({
+          lockPath,
+          tasks: tasksFile,
+          ext: extFile,
+          policy: policyPin,
+          skillName: options.skill,
+          before: beforeFiles,
+        });
+        derivedLock = { lock: built.lock, commit: lockCommitId, gate: null };
+      }
+    } catch {
+      derivedLock = null;
+    }
+  }
+
+  if (derivedLock) report.lock = derivedLock;
   report.stops = report.stops.filter((s) => s.code !== "LOCK_MISSING");
-  if (report.stops.length === before) return false;
+  const gateNote = derivedLock?.gate ? ", " + derivedLock.lock.lines.length + " contract lines gated" : "";
   report.passed.push(
     "lock: co-located manifest pack for " +
       options.skill +
       " (grader_lock precheck=" +
-      lock.precheck_sha256.slice(0, 12) +
+      graderLock.precheck_sha256.slice(0, 12) +
       ", tasks=" +
-      lock.raw_tasks_sha256.slice(0, 12) +
+      graderLock.raw_tasks_sha256.slice(0, 12) +
       ", sidecar=" +
-      lock.sidecar_sha256.slice(0, 12) +
+      graderLock.sidecar_sha256.slice(0, 12) +
+      gateNote +
       ")",
   );
   return true;
