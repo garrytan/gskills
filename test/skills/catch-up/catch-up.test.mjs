@@ -133,15 +133,17 @@ describe("catch-up since.mjs", () => {
     expect(since({ nowMs: NOW, timeZone: "UTC", env: { GSKILLS_HOME: dir }, run: firstFails }).calendar.status).toBe("unreadable");
   });
 
-  test("--mark-seen records the visit explicitly, --tz requires a value, and missing gbrain CLI exits 1", () => {
+  test("--mark-seen records the visit explicitly, --tz requires a value, and missing gbrain CLI exits 4", () => {
     const dir = home();
     const out = [];
-    expect(main(["--tz"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) })).toBe(2);
-    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) })).toBe(0);
+    const err = [];
+    expect(main(["--tz"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(2);
+    expect(main(["--mark-seen"], { run: brain().run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) })).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, "skill-state", "catch-up.json"), "utf8")).last_seen).toBe("2026-03-10T14:00:00.000Z");
-    const missingCode = main(["--peek"], { run: brain({ fail: new Set(["waiting", "list", "find"]) }).run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s) });
-    expect(missingCode).toBe(1);
+    const missingCode = main(["--peek"], { run: brain({ fail: new Set(["waiting", "list", "find"]) }).run, nowMs: NOW, env: { GSKILLS_HOME: dir }, write: (s) => out.push(s), writeErr: (s) => err.push(s) });
+    expect(missingCode).toBe(4);
     expect(JSON.parse(out.at(-1)).gbrain).toBe("not-installed");
+    expect(err.at(-1)).toContain("GSKILLS_CATCHUP_NO_READS");
   });
 
   test("100 rows stays read while 500-row cap reports more, and multi-day all-day events span today and tomorrow", () => {

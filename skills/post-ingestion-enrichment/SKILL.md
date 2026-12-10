@@ -121,3 +121,9 @@ To keep up with new articles, submit it as a GBrain job every few hours with `--
 
 - **Added flags:** `scripts/extract-signals.mjs` supports `--skip-private`, `--confirm-large`, `--help`, and dry-run preview before any model calls or file writes.
 - **Safe writes and scoping:** Only weave backlinks into existing `concepts/`, `people/`, and `companies/` pages (never inventing new entity pages), skip private or sensitive notes when `--skip-private` is set, and commit only the exact modified paths before syncing (`--no-pull --no-embed`).
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** Manual single-article concept weaving can use remote MCP reads and edits (`search`, `get_page`, `edit_page`, `add_link`) against a connected brain.
+- **Host-only boundary:** `scripts/extract-signals.mjs`, batch `gbrain extract` / `gbrain embed`, and `gbrain sync` require a local notes checkout and host engine (`remote_status: host-only` in `brain-modes.json`); hand batch runs to the host admin rather than touching `~/.gbrain`.
+- **Write discipline:** Confirm before modifying existing concept, person, or company pages and keep remote edits strictly scoped to verified backlinks.

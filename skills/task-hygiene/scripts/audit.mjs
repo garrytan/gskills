@@ -3,17 +3,18 @@
 // and lists what needs a look: overdue, past a deferral date, stuck at the top
 // of the list, old in the backlog, duplicated, or missing an id. It never
 // changes the list; the agent proposes changes and makes them on the user's word.
-import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  classifyRunResult,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  redactSecretText,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const DAY = 86_400_000;
 const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s+(.*)$/;
-
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 }), err: "" }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || ""), err: String(e.stderr || "") }; }
-}
 
 export function isValidDate(s) {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -148,7 +149,8 @@ export function audit(markdown, { today, stuckDays = 7, weekDays = 14, backlogDa
   };
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, write = (s) => process.stdout.write(s + "\n"), todayDefault, readStdin = () => readFileSync(0, "utf8") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n"), todayDefault, readStdin = () => readFileSync(0, "utf8") } = {}) {
+  const exec = run ?? makeScriptRunner({ env, maxBuffer: 16 * 1024 * 1024 });
   const opt = { file: null, stdin: false, sourceLabel: null, today: todayDefault ?? new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -188,15 +190,24 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, write = (
     sourceLocator = "stdin";
     try { markdown = readStdin(); } catch { write(JSON.stringify({ ok: false, problem: "could not read tasks from stdin" })); return 1; }
   } else {
-    const r = run("gbrain", ["get", "ops/tasks"]);
+    const r = exec("gbrain", ["get", "ops/tasks"]);
     if (r.code !== 0) {
-      const errLine = String(r.err || "").trim().split("\n")[0];
+      const errLine = redactSecretText(String(r.err || "")).trim().split("\n")[0];
+      const refusal = classifyRunResult(r);
+      if (refusal.unavailable) {
+        const problem = r.code === 127 && (refusal.code === "launcher_missing" || refusal.code === "GSKILLS_GBRAIN_MISSING")
+          ? "GBrain is not installed"
+          : (errLine && refusal.kind === "auth"
+            ? "gbrain get ops/tasks failed (exit " + r.code + ": " + errLine + "); " + refusal.message
+            : refusal.message);
+        write(JSON.stringify({ ok: false, exit_code: r.code, code: refusal.code, kind: refusal.kind, problem, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}) }));
+        writeErr(formatUnavailableStderr(refusal));
+        return SKILL_EXIT_UNAVAILABLE;
+      }
       const notFound = /not found|no such page|does not exist/i.test(errLine);
-      const problem = r.code === 127
-        ? "GBrain is not installed"
-        : notFound
-          ? "ops/tasks was not found in GBrain; it may not exist yet (daily-task-manager creates it)"
-          : "gbrain get ops/tasks failed (exit " + r.code + (errLine ? ": " + errLine : "") + "); do not assume the page is missing";
+      const problem = notFound
+        ? "ops/tasks was not found in GBrain; it may not exist yet (daily-task-manager creates it)"
+        : "gbrain get ops/tasks failed (exit " + r.code + (errLine ? ": " + errLine : "") + "); do not assume the page is missing";
       write(JSON.stringify({ ok: false, exit_code: r.code, problem }));
       return 1;
     }

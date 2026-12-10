@@ -3,12 +3,19 @@
 // who is waiting on them, what is on the calendar today and tomorrow, what
 // changed in the brain since then, and whether the weekly look-back is due.
 // It only reads GBrain. The one thing it writes is its own small state file.
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  classifyRunResult,
+  cursorKeyForConnection,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  redactSecretText,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const DAY = 86_400_000;
 const CLOCK_SKEW_MS = 60_000;
@@ -16,10 +23,7 @@ const CLI_TIMEOUT_MS = 30_000;
 const SYNCED = ["calendar/", "emails/", "slack/"];
 const STRICT_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024, timeout: CLI_TIMEOUT_MS }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : e.code === "ETIMEDOUT" ? 124 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
+const isFailedStatus = (s) => s === "unreadable" || s === "refused";
 
 function json(r) {
   if (!r.out) return null;
@@ -29,6 +33,14 @@ function json(r) {
 export function gskillsHome(env = process.env) {
   const val = (env === process.env ? process.env.GSKILLS_HOME : env?.GSKILLS_HOME)?.trim();
   return val || join(homedir(), ".gskills");
+}
+
+export function catchUpStatePath(env = process.env) {
+  return join(gskillsHome(env), "skill-state", cursorKeyForConnection("catch-up.json", null, env));
+}
+
+export function catchUpPeeksPath(env = process.env) {
+  return join(gskillsHome(env), "skill-state", cursorKeyForConnection("catch-up.peeks.json", null, env));
 }
 
 function readJson(path) {
@@ -83,7 +95,10 @@ function addDays(ymd, delta) {
 function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
   const probe = run("gbrain", ["find", "calendar/", "--type", "meeting", "--source-id", "__all__", "--limit", "1", "--json"]);
   const any = read(probe);
-  if (!any || !Array.isArray(any.pages)) return { status: "unreadable", code: probe.code, events: [] };
+  if (!any || !Array.isArray(any.pages)) {
+    const refusal = classifyRunResult(probe);
+    return { status: "unreadable", code: probe.code, ...(refusal.unavailable ? { _refusal: refusal } : {}), events: [] };
+  }
   if (!any.pages?.length) return { status: "none", events: [] };
   const events = [], seen = new Set();
   let partial = false;
@@ -134,10 +149,24 @@ function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
 function waiting(run, top) {
   const r = run("gbrain", ["waiting", "--top", String(top), "--json"]);
   const w = json(r);
+  const refusal = classifyRunResult(r);
   if (w && typeof w === "object" && !Array.isArray(w) && w.ok === false) {
-    return { status: "refused", problem: w.error?.problem ?? w.text ?? "gbrain waiting refused", fix: w.error?.fix ?? w.next_action?.command ?? null };
+    const rawFix = w.error?.fix ?? w.next_action?.command ?? refusal.fixLine ?? null;
+    const fix = typeof rawFix === "string" ? redactSecretText(rawFix) : (refusal.fixLine ?? null);
+    return {
+      status: "refused",
+      problem: redactSecretText(w.error?.problem ?? w.error?.message ?? w.message ?? w.text ?? refusal.message ?? "gbrain waiting refused"),
+      fix,
+      code: r.code,
+      ...(refusal.unavailable ? { _refusal: refusal } : {}),
+    };
   }
-  if (r.code !== 0 || !w || typeof w !== "object" || Array.isArray(w)) return { status: "unreadable", code: r.code };
+  if (r.code !== 0 || !w || typeof w !== "object" || Array.isArray(w)) {
+    if (refusal.unavailable && (refusal.kind === "requires_local_engine" || refusal.kind === "stale")) {
+      return { status: "refused", problem: refusal.message, fix: refusal.fixLine, code: r.code, _refusal: refusal };
+    }
+    return { status: "unreadable", code: r.code, ...(refusal.unavailable ? { _refusal: refusal } : {}) };
+  }
   if (w.no_google_sources) return { status: "not-connected" };
   if (w.groups !== undefined && !Array.isArray(w.groups)) return { status: "unreadable", code: r.code };
   return {
@@ -168,7 +197,10 @@ const CHANGES_LIMIT = 500;
 function changes(sinceIso, run) {
   const r = run("gbrain", ["list", "--updated-after", sinceIso, "--sort", "updated_desc", "--limit", String(CHANGES_LIMIT), "--json"]);
   const rows = read(r);
-  if (!Array.isArray(rows)) return { status: "unreadable", code: r.code };
+  if (!Array.isArray(rows)) {
+    const refusal = classifyRunResult(r);
+    return { status: "unreadable", code: r.code, ...(refusal.unavailable ? { _refusal: refusal } : {}) };
+  }
   const synced = {}, pages = [];
   for (const p of rows) {
     if (!p || typeof p.slug !== "string") continue;
@@ -191,48 +223,70 @@ function onLocalDay(e, targetDay) {
   return e.end_day === e.day ? e.day === targetDay : e.day <= targetDay && e.end_day > targetDay;
 }
 
-export function since({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, env = process.env, run = defaultRun, top = 5 } = {}) {
+function formatNoReadsStderr(w, cal, ch) {
+  const refusal = w._refusal ?? cal._refusal ?? ch._refusal ?? null;
+  const waitReason = w.status === "refused"
+    ? (w.problem || refusal?.message || "refused")
+    : (refusal?.message || "unreadable");
+  const fixLine = (typeof w.fix === "string" && w.fix.trim())
+    ? w.fix.trim()
+    : (refusal?.fixLine || null);
+  return redactSecretText(
+    "GSKILLS_CATCHUP_NO_READS: waiting " + waitReason +
+    "; calendar and changes unreadable; no watermark advanced." +
+    (fixLine ? " Fix: " + fixLine : ""),
+  );
+}
+
+export function since({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, env = process.env, run, top = 5 } = {}) {
+  const exec = run ?? makeScriptRunner({ env, timeoutMs: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 });
   const home = gskillsHome(env);
-  const prev = readJson(join(home, "skill-state", "catch-up.json")) ?? {};
+  const prev = readJson(catchUpStatePath(env)) ?? {};
   const install = readJson(join(home, "state.json"));
   const lastMs = Date.parse(prev.last_seen ?? "");
   const firstRun = Number.isNaN(lastMs);
   const fromMs = firstRun ? nowMs - DAY : lastMs;
   const today = localDate(nowMs, timeZone);
   const tomorrow = addDays(today, 1);
-  const cal = calendar(today, tomorrow, nowMs - DAY, nowMs + 2 * DAY, nowMs, timeZone, run);
-  const w = waiting(run, top);
-  const ch = changes(new Date(fromMs).toISOString(), run);
+  const cal = calendar(today, tomorrow, nowMs - DAY, nowMs + 2 * DAY, nowMs, timeZone, exec);
+  const w = waiting(exec, top);
+  const ch = changes(new Date(fromMs).toISOString(), exec);
   const weekNow = isoWeek(nowMs, timeZone);
   const missingCli = w.code === 127 && cal.code === 127 && ch.code === 127;
   const allUnreadable = w.status === "unreadable" && cal.status === "unreadable" && ch.status === "unreadable";
-  const stripCode = ({ code, ...rest }) => rest;
+  const allFailed = isFailedStatus(w.status) && isFailedStatus(cal.status) && isFailedStatus(ch.status);
+  const stripInternal = ({ code, _refusal, ...rest }) => rest;
   const nowIso = new Date(nowMs).toISOString();
-  return {
+  const result = {
     now: nowIso,
     time_zone: timeZone,
     ...(missingCli ? { gbrain: "not-installed" } : {}),
     ...(allUnreadable && !missingCli ? { all_unreadable: true } : {}),
+    ...(allFailed && !allUnreadable && !missingCli ? { all_failed: true } : {}),
     level: typeof install?.level === "number" ? install.level : null,
     first_run: firstRun,
     last_seen: firstRun ? null : new Date(lastMs).toISOString(),
     away_hours: firstRun ? null : Math.round((nowMs - lastMs) / 360_000) / 10,
-    waiting: stripCode(w),
+    waiting: stripInternal(w),
     calendar: {
       status: cal.status,
       carry_in_lookback_days: 7,
       today: cal.events.filter((e) => onLocalDay(e, today)).map(({ day, end_day, ...e }) => ({ ...e, minutes_until: e.all_day ? null : Math.round((Date.parse(e.start) - nowMs) / 60_000) })),
       tomorrow: cal.events.filter((e) => onLocalDay(e, tomorrow)).map(({ day, end_day, ...e }) => e),
     },
-    changed: stripCode(ch),
-    // Hold the seen watermark back only when GBrain is missing or the change list was unreadable (advance on "read" and "more" to match origin/main and prevent permanent >=500-row deadlocks).
-    mark_seen_at: !missingCli && ch.status !== "unreadable" ? nowIso : null,
+    changed: stripInternal(ch),
+    // Hold the seen watermark back when GBrain is missing, all sources failed, or the change list failed (advance on "read" and "more" to prevent permanent >=500-row deadlocks).
+    mark_seen_at: !missingCli && !allFailed && !isFailedStatus(ch.status) ? nowIso : null,
     weekly_due: prev.last_weekly_week !== weekNow,
     week: weekNow,
   };
+  if (missingCli || allFailed) {
+    Object.defineProperty(result, "_noReadsStderr", { value: formatNoReadsStderr(w, cal, ch), enumerable: false });
+  }
+  return result;
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = Date.now(), env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
+export function main(argv = process.argv.slice(2), { run, nowMs = Date.now(), env = process.env, write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
   const opt = { peek: false, weeklyDone: false, markSeen: false, at: null, peekToken: null, tz: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -266,8 +320,9 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
   if (opt.at !== null && opt.peekToken !== null) { writeErr("conflicting flags: use either --at or --peek-token, not both"); return 2; }
   const timeZone = opt.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   try { new Intl.DateTimeFormat("en-US", { timeZone }); } catch { writeErr("not a time zone: " + opt.tz); return 2; }
-  const path = join(gskillsHome(env), "skill-state", "catch-up.json");
-  const peekPath = join(gskillsHome(env), "skill-state", "catch-up.peeks.json");
+  const exec = run ?? makeScriptRunner({ env, timeoutMs: CLI_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 });
+  const path = catchUpStatePath(env);
+  const peekPath = catchUpPeeksPath(env);
   const readPeeks = () => {
     const raw = readJson(peekPath);
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
@@ -330,8 +385,12 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
         } else {
           const lastMs = Date.parse(prev.last_seen ?? "");
           const fromMs = Number.isNaN(lastMs) ? nowMs - DAY : lastMs;
-          const ch = changes(new Date(fromMs).toISOString(), run);
-          if (ch.status === "unreadable") {
+          const ch = changes(new Date(fromMs).toISOString(), exec);
+          if (isFailedStatus(ch.status)) {
+            if (ch._refusal?.unavailable) {
+              writeErr(formatUnavailableStderr(ch._refusal));
+              return SKILL_EXIT_UNAVAILABLE;
+            }
             writeErr("refusing to advance watermark: change list is " + ch.status + "; pass --at <ISO-8601> to override explicitly");
             return 1;
           }
@@ -349,7 +408,8 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
       return 0;
     });
   }
-  const r = since({ nowMs, timeZone, env, run });
+  const r = since({ nowMs, timeZone, env, run: exec });
+  const noReads = Boolean(r._noReadsStderr);
   if (opt.peek) {
     const peekToken = randomBytes(8).toString("hex");
     const out = { ...r, peek_token: peekToken };
@@ -365,10 +425,12 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
       return 0;
     });
     write(JSON.stringify(out, null, 2));
+    if (noReads) writeErr(r._noReadsStderr);
     if (lockRc !== 0) return lockRc;
-    return r.gbrain === "not-installed" || r.all_unreadable ? 1 : 0;
+    return noReads ? SKILL_EXIT_UNAVAILABLE : 0;
   }
   write(JSON.stringify(r, null, 2));
+  if (noReads) writeErr(r._noReadsStderr);
   if (r.mark_seen_at) {
     const lockRc = withStateLock(path, writeErr, () => {
       const prev = readJson(path) ?? {};
@@ -382,7 +444,7 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
     });
     if (lockRc !== 0) return lockRc;
   }
-  return r.gbrain === "not-installed" || r.all_unreadable ? 1 : 0;
+  return noReads ? SKILL_EXIT_UNAVAILABLE : 0;
 }
 
 function isMain() {

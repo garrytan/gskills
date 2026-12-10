@@ -51,8 +51,9 @@ describe("slack-scan state", () => {
   test("refuses a made-up key and reports an unreadable brain", () => {
     const e = env();
     expect(call(["dismiss", "not-a-key"], { env: e }).code).toBe(2);
-    const r = call(["pages"], { env: e, run: () => ({ code: 127, out: "" }) });
-    expect(r.code).toBe(1);
+    const err = [];
+    const r = call(["pages"], { env: e, run: () => ({ code: 127, out: "" }), writeErr: (s) => err.push(s) });
+    expect(r.code).toBe(4);
     expect(JSON.parse(r.out[0]).problem).toBe("GBrain is not installed");
   });
 

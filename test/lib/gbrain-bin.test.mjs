@@ -3,14 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   classifyGbrainRefusal,
+  classifyRunResult,
   computeRemoteConnectionId,
   connectionIdFromState,
   cursorKeyForConnection,
   deriveGbrainRootFromBin,
   formatUnavailableStderr,
+  makeScriptRunner,
+  normalizeGbrainFileArgs,
   redactSecretText,
   resolveGbrainBin,
+  runGbrainCommand,
   sanitizeLauncherValue,
+  scrubRemoteEnv,
   SKILL_EXIT_UNAVAILABLE,
 } from '../../lib/gbrain-bin.mjs';
 import { testDir } from '../install/helpers.mjs';
@@ -264,5 +269,77 @@ describe('lib/gbrain-bin.mjs', () => {
     expect(mixedOut).not.toContain('ant-api03-abcdef123456');
     expect(mixedOut).not.toContain('123456789012-abcdefghij');
     expect(mixedOut).toContain('ok-path=/home/user/skills');
+  });
+
+  test('normalizeGbrainFileArgs, scrubRemoteEnv, runGbrainCommand, and makeScriptRunner enforce isolation and exit-4 normalization', () => {
+    const root = testDir('gbrain-bin-runner');
+    const brainRoot = path.join(root, 'remote-root');
+    const traceFile = path.join(root, 'trace.jsonl');
+    fs.mkdirSync(path.join(brainRoot, '.gbrain'), { recursive: true });
+    fs.writeFileSync(path.join(brainRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({
+      status: 'installed',
+      mcp_url: 'https://brain.example.test/mcp',
+      client_id: 'runner-client',
+    }));
+    const bin = makeExe(
+      path.join(brainRoot, 'bin', 'gbrain'),
+      [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        'const args = process.argv.slice(2);',
+        'fs.appendFileSync(' + JSON.stringify(traceFile) + ', JSON.stringify({ args, hasDb: Object.hasOwn(process.env, "DATABASE_URL"), hasGbDb: Object.hasOwn(process.env, "GBRAIN_DATABASE_URL"), hasDirect: Object.hasOwn(process.env, "GBRAIN_DIRECT_DATABASE_URL") }) + String.fromCharCode(10));',
+        'if (args[0] === "sync") { console.log(JSON.stringify({ code: "requires_local_engine", message: "sync needs host", fix: { actor: "host_admin", argv: ["gbrain", "sync"] } })); process.exit(1); }',
+        'console.log(JSON.stringify({ ok: true, args }));',
+      ].join('\n') + '\n',
+    );
+
+    // Relative --file / --edits-file resolved to absolute paths for put/append/edit; '-' preserved
+    const baseCwd = path.join(root, 'work');
+    fs.mkdirSync(baseCwd, { recursive: true });
+    expect(normalizeGbrainFileArgs(['put', 'notes/a', '--file', 'draft.md'], baseCwd)).toEqual(['put', 'notes/a', '--file', path.join(baseCwd, 'draft.md')]);
+    expect(normalizeGbrainFileArgs(['append', 'notes/a', '--file=part.md'], baseCwd)).toEqual(['append', 'notes/a', '--file=' + path.join(baseCwd, 'part.md')]);
+    expect(normalizeGbrainFileArgs(['edit', 'notes/a', '--edits-file', 'edits.json'], baseCwd)).toEqual(['edit', 'notes/a', '--edits-file', path.join(baseCwd, 'edits.json')]);
+    expect(normalizeGbrainFileArgs(['put', 'notes/a', '--file', '-'], baseCwd)).toEqual(['put', 'notes/a', '--file', '-']);
+    expect(normalizeGbrainFileArgs(['get', 'notes/a', '--file', 'unchanged.md'], baseCwd)).toEqual(['get', 'notes/a', '--file', 'unchanged.md']);
+
+    // scrubRemoteEnv drops DB URLs while keeping non-DB vars
+    const scrubbed = scrubRemoteEnv({ PATH: '/usr/bin', DATABASE_URL: 'x', GBRAIN_DATABASE_URL: 'y', GBRAIN_DIRECT_DATABASE_URL: 'z', OTHER: '1' });
+    expect(scrubbed).toEqual({ PATH: '/usr/bin', OTHER: '1' });
+
+    // runGbrainCommand strips DB sentinels in remote mode and resolves relative --file paths
+    const env = {
+      HOME: root,
+      PATH: process.env.PATH,
+      GBRAIN_BIN: bin,
+      DATABASE_URL: 'postgres://sentinel-a',
+      GBRAIN_DATABASE_URL: 'postgres://sentinel-b',
+      GBRAIN_DIRECT_DATABASE_URL: 'postgres://sentinel-c',
+    };
+    const okRun = runGbrainCommand(['put', 'notes/test', '--file', 'local.md'], { env, cwd: baseCwd });
+    expect(okRun.code).toBe(0);
+    expect(okRun.refusal.unavailable).toBe(false);
+
+    const refusedRun = makeScriptRunner({ env })('gbrain', ['sync']);
+    expect(refusedRun.code).toBe(1);
+    expect(classifyRunResult(refusedRun)).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'requires_local_engine',
+      actor: 'host_admin',
+    });
+
+    const traces = fs.readFileSync(traceFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(traces[0].args).toEqual(['put', 'notes/test', '--file', path.join(baseCwd, 'local.md')]);
+    expect(traces[0].hasDb).toBe(false);
+    expect(traces[0].hasGbDb).toBe(false);
+    expect(traces[0].hasDirect).toBe(false);
+
+    // Timeout exit code 124 classifies as unreachable
+    expect(classifyRunResult({ code: 124, out: '', err: '' })).toMatchObject({
+      unavailable: true,
+      exitCode: SKILL_EXIT_UNAVAILABLE,
+      kind: 'unreachable',
+      code: 'timeout',
+    });
   });
 });

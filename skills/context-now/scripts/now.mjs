@@ -2,18 +2,19 @@
 // Prints the current time where the user is and (unless --clock-only) their
 // next and last meetings read from GBrain's calendar pages. Never guesses: an
 // unreadable calendar is reported as unreadable, not as an empty day.
-import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import {
+  classifyRunResult,
+  formatUnavailableStderr,
+  makeScriptRunner,
+  readGskillsState,
+  SKILL_EXIT_UNAVAILABLE,
+} from "../../../lib/gbrain-bin.mjs";
 
 const DAY = 86_400_000;
 const CLI_TIMEOUT_MS = 30_000;
 const CARRY_IN_DAYS = 7;
-
-function defaultRun(cmd, args) {
-  try { return { code: 0, out: execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024, timeout: CLI_TIMEOUT_MS }) }; }
-  catch (e) { return { code: e.code === "ENOENT" ? 127 : e.code === "ETIMEDOUT" ? 124 : typeof e.status === "number" ? e.status : 1, out: String(e.stdout || "") }; }
-}
 
 function json(r) {
   if (r.code !== 0) return null;
@@ -46,10 +47,28 @@ function sanitizeTitle(raw) {
 }
 
 // Calendar pages live at calendar/YYYY/MM/YYYY-MM-DD-<title>-<id>, dated in UTC.
-export function readCalendar(fromMs, toMs, run = defaultRun) {
-  const any = json(run("gbrain", ["find", "calendar/", "--type", "meeting", "--source-id", "__all__", "--limit", "1", "--json"]));
-  if (!any || !Array.isArray(any.pages)) return { status: "unreadable", reason: "gbrain find failed or GBrain CLI is not installed", events: [] };
-  if (!any.pages?.length) return { status: "none", reason: "no calendar pages in the brain; connect a calendar with: gbrain google setup", events: [] };
+export function readCalendar(fromMs, toMs, run, { env = process.env } = {}) {
+  const exec = run ?? makeScriptRunner({ env, timeoutMs: CLI_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+  const probe = exec("gbrain", ["find", "calendar/", "--type", "meeting", "--source-id", "__all__", "--limit", "1", "--json"]);
+  const any = json(probe);
+  if (!any || !Array.isArray(any.pages)) {
+    const refusal = classifyRunResult(probe);
+    if (refusal.unavailable) {
+      return { status: "unreadable", reason: refusal.message, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}), refusal, events: [] };
+    }
+    return { status: "unreadable", reason: "gbrain find failed or GBrain CLI is not installed", events: [] };
+  }
+  if (!any.pages?.length) {
+    const st = readGskillsState(env);
+    const isRemote = st?.install_profile === "remote" || Boolean(probe.resolved?.connection);
+    return {
+      status: "none",
+      reason: isRemote
+        ? "no calendar pages in the remote brain; ask the host admin to connect a calendar on the GBrain host (gbrain google setup)"
+        : "no calendar pages in the brain; connect a calendar with: gbrain google setup",
+      events: [],
+    };
+  }
   const events = [];
   const seenSlugs = new Set();
   const minDay = utcDay(fromMs - DAY);
@@ -57,13 +76,13 @@ export function readCalendar(fromMs, toMs, run = defaultRun) {
   const scanStartDay = addDays(utcDay(fromMs), -CARRY_IN_DAYS);
   let partial = false;
   for (let d = scanStartDay; d <= maxDay; d = addDays(d, 1)) {
-    const found = json(run("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]));
+    const found = json(exec("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]));
     if (!found || !Array.isArray(found.pages)) { partial = true; continue; }
     if (found.complete === false) partial = true;
     for (const p of found.pages ?? []) {
       if (!p || typeof p.slug !== "string" || seenSlugs.has(p.slug)) continue;
       seenSlugs.add(p.slug);
-      const page = json(run("gbrain", ["get", p.slug, "--json"]));
+      const page = json(exec("gbrain", ["get", p.slug, "--json"]));
       if (!page) { partial = true; continue; }
       const fm = page.frontmatter ?? {};
       const allDay = fm.all_day === true || fm.all_day === "true";
@@ -120,12 +139,12 @@ function allDayMatches(e, localDateStr) {
   return end === s ? s === localDateStr : s <= localDateStr && end > localDateStr;
 }
 
-export function now({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, run = defaultRun, aheadHours = 24, backHours = 6, clockOnly = false } = {}) {
+export function now({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, run, env = process.env, aheadHours = 24, backHours = 6, clockOnly = false } = {}) {
   const local = localParts(nowMs, timeZone);
   if (clockOnly) {
     return { now: new Date(nowMs).toISOString(), time_zone: timeZone, local, calendar: "skipped", in_progress: [], upcoming: [], upcoming_total: 0, recent: [], ahead_hours: aheadHours, all_day_today: [], all_day_upcoming: [] };
   }
-  const cal = readCalendar(nowMs - backHours * 3_600_000, nowMs + aheadHours * 3_600_000, run);
+  const cal = readCalendar(nowMs - backHours * 3_600_000, nowMs + aheadHours * 3_600_000, run, { env });
   const timed = cal.events.filter((e) => !e.all_day);
   const at = (e) => {
     const lp = localParts(Date.parse(e.start), timeZone);
@@ -142,13 +161,14 @@ export function now({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resol
   const allDayUpcoming = cal.events
     .filter((e) => e.all_day && !allDayMatches(e, local.date) && (e.start_day ?? e.start) <= endLocalDate && (e.end_day ?? e.end) > local.date)
     .map((e) => ({ title: e.title, start_day: e.start_day ?? e.start, end_day: e.end_day ?? e.end }));
-  return {
+  const result = {
     now: new Date(nowMs).toISOString(),
     time_zone: timeZone,
     local,
     calendar: cal.status,
     carry_in_lookback_days: CARRY_IN_DAYS,
     ...(cal.reason ? { calendar_note: cal.reason } : {}),
+    ...(cal.fix ? { calendar_fix: cal.fix } : {}),
     in_progress: timed.filter((e) => Date.parse(e.start) <= nowMs && Date.parse(e.end) > nowMs).map(at),
     upcoming: allUpcoming,
     upcoming_total: allUpcoming.length,
@@ -157,6 +177,10 @@ export function now({ nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resol
     all_day_today: cal.events.filter((e) => e.all_day && allDayMatches(e, local.date)).map((e) => e.title),
     all_day_upcoming: allDayUpcoming,
   };
+  if (cal.refusal?.unavailable) {
+    Object.defineProperty(result, "_refusal", { value: cal.refusal, enumerable: false });
+  }
+  return result;
 }
 
 export function oneLine(r) {
@@ -176,7 +200,7 @@ export function oneLine(r) {
   return head + " " + parts.join(". ") + "." + (r.calendar === "partial" && next ? " (calendar partly unreadable)" : "");
 }
 
-export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = Date.now(), write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
+export function main(argv = process.argv.slice(2), { run, env = process.env, nowMs = Date.now(), write = (s) => process.stdout.write(s + "\n"), writeErr = (s) => process.stderr.write(s + "\n") } = {}) {
   const opt = { line: false, clockOnly: false, tz: undefined, ahead: 24 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -200,8 +224,12 @@ export function main(argv = process.argv.slice(2), { run = defaultRun, nowMs = D
   }
   if (opt.tz) { try { new Intl.DateTimeFormat("en-US", { timeZone: opt.tz }); } catch { writeErr("not a time zone: " + opt.tz); return 2; } }
   if (!(Number.isFinite(opt.ahead) && opt.ahead >= 1 && opt.ahead <= 24 * 14)) { writeErr("--ahead must be between 1 and 336 hours"); return 2; }
-  const r = now({ nowMs, run, aheadHours: opt.ahead, clockOnly: opt.clockOnly, ...(opt.tz ? { timeZone: opt.tz } : {}) });
+  const r = now({ nowMs, run, env, aheadHours: opt.ahead, clockOnly: opt.clockOnly, ...(opt.tz ? { timeZone: opt.tz } : {}) });
   write(opt.line ? oneLine(r) : JSON.stringify(r, null, 2));
+  if (!opt.clockOnly && r._refusal?.unavailable && r._refusal.code !== "GSKILLS_GBRAIN_MISSING") {
+    writeErr(formatUnavailableStderr(r._refusal));
+    return SKILL_EXIT_UNAVAILABLE;
+  }
   return 0;
 }
 

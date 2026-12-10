@@ -141,3 +141,9 @@ but costs a rerun.
 
 - **Boundaries & consent:** Enriches saved podcast/video/talk transcripts into durable GBrain pages with verbatim timestamped quotes. Use `article-enrichment` / `blog-ingest` for written articles, `voice-note-ingest` for personal voice memos, and answer directly for quick chat-only quote pulls without saving. Ask before overwriting existing brain pages or running paid external lookups.
 - **Script hardening (`scripts/check-page.mjs`):** Handles multi-cue transcript timestamps accurately, rejects empty or unattributed quotes, validates `--` speaker attribution syntax cleanly, refuses unsafe/non-local paths, and exits non-zero on validation failures.
+
+## Remote GBrain (`connect` mode)
+
+- **Remote-ready steps:** `scripts/check-page.mjs` validates local draft files without calling `gbrain`, and linked-page verification plus filing work remotely via the configured thin-client launcher (`get`, `search`, `edit_page`, `put_page`, `add_link`).
+- **Host-only boundary:** Host-side bulk ingest or `gbrain sync` operations require a local GBrain host engine; if refused with `requires_local_engine`, hand the printed command to the host admin instead of reading `~/.gbrain`.
+- **Write discipline:** Resolve linked pages through the bound `gbrain` launcher (never hardcoding `~/.gbrain`), pass absolute paths for any CLI file arguments, and verify quotes before saving.

@@ -52,5 +52,11 @@
     "file": "SKILL.md",
     "text": "Paid-call and write gates: Always disclose model, payload scope, and --max-usd cap before running paid gbrain brainstorm or gbrain lsd commands (passing --yes only after approval), and preview candidate ideas/<slug> pages before any write.",
     "text_sha256": "98641e118ca988ca841f22f30a9363fb75d713271581b10dd1b072cbb735acfb"
+  },
+  {
+    "id": "B:SKILL:0097",
+    "file": "SKILL.md",
+    "text": "Write discipline: Ask before saving candidate ideas/<slug> pages, prefer revision-aware edit_page / append_page for existing pages, and never access ~/.gbrain locally.",
+    "text_sha256": "af5b237d430b55984f5441aad0698fe84639dd593b9f8022adc50bc47ff095ec"
   }
 ]
