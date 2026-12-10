@@ -624,6 +624,9 @@
         "reason": null
       }
     },
+    "contract-review": {
+      "brain_mode": "none"
+    },
     "conversation-archive": {
       "brain_mode": "required",
       "brain_ops": [
@@ -723,6 +726,12 @@
         "reason": null
       }
     },
+    "data-viz-audit": {
+      "brain_mode": "none"
+    },
+    "decision-matrix": {
+      "brain_mode": "none"
+    },
     "declarative-document-voice": {
       "brain_mode": "none"
     },
@@ -730,6 +739,12 @@
       "brain_mode": "none"
     },
     "diagram-design": {
+      "brain_mode": "none"
+    },
+    "diligence-table": {
+      "brain_mode": "none"
+    },
+    "duckdb-sql": {
       "brain_mode": "none"
     },
     "edit-reverse": {
@@ -971,6 +986,12 @@
     "kicad-atopile-pcb": {
       "brain_mode": "none"
     },
+    "landing-page-cro": {
+      "brain_mode": "none"
+    },
+    "last30days-pulse": {
+      "brain_mode": "none"
+    },
     "launch-positioning-coach": {
       "brain_mode": "none"
     },
@@ -1004,6 +1025,9 @@
       }
     },
     "live-state-check": {
+      "brain_mode": "none"
+    },
+    "local-eda": {
       "brain_mode": "none"
     },
     "lyrics-paraphrase": {
@@ -1190,6 +1214,9 @@
     "model-bakeoff": {
       "brain_mode": "none"
     },
+    "nda-triage": {
+      "brain_mode": "none"
+    },
     "newsletter-crawler": {
       "brain_mode": "optional",
       "brain_ops": [
@@ -1318,6 +1345,9 @@
       }
     },
     "precap": {
+      "brain_mode": "none"
+    },
+    "pricing-model": {
       "brain_mode": "none"
     },
     "printed-circuits-coombs": {
@@ -1506,6 +1536,9 @@
         "reason": null
       }
     },
+    "statistical-analysis": {
+      "brain_mode": "none"
+    },
     "supabase-hybrid-connections": {
       "brain_mode": "required",
       "brain_ops": [
@@ -1572,6 +1605,9 @@
       }
     },
     "technical-drawing-giesecke": {
+      "brain_mode": "none"
+    },
+    "technical-seo-audit": {
       "brain_mode": "none"
     },
     "tldraw-diagram": {

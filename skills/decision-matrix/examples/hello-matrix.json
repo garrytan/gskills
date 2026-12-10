@@ -1,0 +1,66 @@
+{
+  "title": "Q3 Analytics Warehouse Vendor Selection",
+  "scale": {
+    "min": 0,
+    "max": 10
+  },
+  "perturbation_pct": 20,
+  "criteria": [
+    {
+      "id": "query_speed",
+      "name": "Query Latency",
+      "weight": 0.3,
+      "direction": "higher"
+    },
+    {
+      "id": "total_cost",
+      "name": "Annual Cost",
+      "weight": 0.25,
+      "direction": "lower"
+    },
+    {
+      "id": "ops_overhead",
+      "name": "Ops Simplicity",
+      "weight": 0.25,
+      "direction": "higher"
+    },
+    {
+      "id": "ecosystem",
+      "name": "Connector Ecosystem",
+      "weight": 0.2,
+      "direction": "higher"
+    }
+  ],
+  "options": [
+    {
+      "id": "northstar_dw",
+      "name": "Northstar Warehouse",
+      "scores": {
+        "query_speed": 9,
+        "total_cost": 3,
+        "ops_overhead": 8.5,
+        "ecosystem": 8
+      }
+    },
+    {
+      "id": "beacon_cloud",
+      "name": "Beacon Cloud",
+      "scores": {
+        "query_speed": 7,
+        "total_cost": 4.5,
+        "ops_overhead": 7,
+        "ecosystem": 9
+      }
+    },
+    {
+      "id": "grid_selfhost",
+      "name": "Self-Hosted Cluster",
+      "scores": {
+        "query_speed": 8,
+        "total_cost": 2,
+        "ops_overhead": 3.5,
+        "ecosystem": 6
+      }
+    }
+  ]
+}

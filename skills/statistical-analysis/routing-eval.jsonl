@@ -1,0 +1,20 @@
+{"intent":"Run a Welch t-test and BH FDR across these 6 A/B test variants in metrics.json.","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"control converted 412/9800, treatment 468/9750, is that significant? give me the CI on the lift too","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"How many users per arm do I need to detect a 2-point absolute lift on a 10% baseline with 80% power?","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"Compute Cohen's d and a 95% CI for the difference in time-on-page between the groups in experiment.csv.","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"We tested 14 metrics in the pricing experiment. Apply Bonferroni and Benjamini-Hochberg corrections and tell me which survive.","expected_skill":"statistical-analysis","split":"dev"}
+{"intent":"Order values are really skewed. Run a Mann-Whitney U on basket size for variant A vs B in orders_ab.csv.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"Give me a Wilson confidence interval for a 37/120 yes rate on a survey question.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"Is there an association between plan tier and churn in this 2x3 contingency table? Use chi-square, or Fisher if the counts are small.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"PM says the new onboarding clearly won. The numbers are in ab_results.json; verify whether the effect is real and how big it is.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"Two-proportion z-test on checkout completion: 1,203 of 15,000 vs 1,310 of 15,100.","expected_skill":"statistical-analysis","split":"heldout"}
+{"intent":"Profile ab_results.csv for missing values and duplicates before anything else.","expected_skill":"local-eda","split":"dev"}
+{"intent":"Query experiment_events.parquet and aggregate conversions by variant and day.","expected_skill":"duckdb-sql","split":"dev"}
+{"intent":"Check my A/B results chart; the y-axis starts at 9.5% and makes the lift look huge.","expected_skill":"data-viz-audit","split":"dev"}
+{"intent":"What is the difference between a p-value and a confidence interval in plain English?","expected_skill":null,"split":"dev"}
+{"intent":"Implement a percentage-based feature-flag rollout in our Go service.","expected_skill":null,"split":"dev"}
+{"intent":"Run a blind bake-off of three models summarizing our experiment write-ups and give me a leaderboard.","expected_skill":"model-bakeoff","split":"heldout"}
+{"intent":"Verify the cited studies and source URLs in my report's statistics section before we publish.","expected_skill":"citation-gate","split":"heldout"}
+{"intent":"Why is p-hacking a problem?","expected_skill":null,"split":"heldout"}
+{"intent":"Write a TypeScript function that returns the average of a number array.","expected_skill":null,"split":"heldout"}
+{"intent":"Explain Bayesian vs frequentist A/B testing at a high level.","expected_skill":null,"split":"heldout"}

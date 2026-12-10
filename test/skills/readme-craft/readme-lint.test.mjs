@@ -485,7 +485,7 @@ demo run
     const modes = JSON.parse(readFileSync(join(REPO, "brain-modes.json"), "utf8")).skills;
     expect(modes["readme-craft"]).toEqual({ brain_mode: "none" });
   });
-  test("standalone (113) and full-catalog (158) discovery over routing-eval.jsonl hits all positives with zero null triggers", async () => {
+  test("standalone (125) and full-catalog (170) discovery over routing-eval.jsonl hits all positives with zero null triggers", async () => {
     const { buildSkillIndex, catalogStatus, resolveSkills } = await import(join(REPO, "lib", "core", "resolver.js"));
     const root = mkdtempSync(join(tmpdir(), "readme-craft-routing-"));
     try {
@@ -524,8 +524,8 @@ demo run
 
       await buildSkillIndex({ catalog: "standalone-test", harness: "codex", dirs: [standaloneDir] }, { runtime });
       await buildSkillIndex({ catalog: "full-test", harness: "codex", dirs: [fullDir] }, { runtime });
-      expect((await catalogStatus("standalone-test", { runtime })).receipt.skill_count).toBe(113);
-      expect((await catalogStatus("full-test", { runtime })).receipt.skill_count).toBe(158);
+      expect((await catalogStatus("standalone-test", { runtime })).receipt.skill_count).toBe(125);
+      expect((await catalogStatus("full-test", { runtime })).receipt.skill_count).toBe(170);
 
       const rows = readFileSync(join(SKILL_DIR, "routing-eval.jsonl"), "utf8")
         .split(/\r?\n/)

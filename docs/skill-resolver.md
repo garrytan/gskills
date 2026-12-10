@@ -1,6 +1,6 @@
 # Which skills the agent sees, and why
 
-gskills doesn't dump all 158 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
+gskills doesn't dump all 170 skills from the catalog into every turn. On each message, the agent sees your message plus up to three short blocks:
 
 1. **Skill suggestions.** On a standalone install, gskills' local offline matcher (or GBrain's resolver on linked installs) compares the words of your message with each installed skill's name, trigger phrases and description, and shows the agent up to five skills that fit. When even the best match is weak, it shows none. A skill already suggested in this session isn't suggested again, and all suggestions in a session share a token budget (8,000 tokens after a gskills install, unless you set your own); once half is spent, it shows fewer skills.
 2. **The pinned block**, at [level](levels.md) 1 and up: short always-on habits (**pins**—`live-state-check` and `tool-loop-breaker` on standalone installs, plus clock/calendar on linked installs) and the rule to ask before sending, spending, deleting or publishing.

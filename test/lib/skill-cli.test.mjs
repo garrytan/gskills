@@ -17,6 +17,7 @@ import {
   runCli,
   runSelftest,
   runSubprocess,
+  sanitizeUrlForReport,
   schemaError,
   scrubObject,
   scrubSecrets,
@@ -569,5 +570,34 @@ describe("lib/skill-cli.mjs", () => {
     expect(result.ok).toBe(true);
     expect(result.stdout.trim()).toBe("GSKILLS_SKILL_DEST_EXISTS");
     expect(readFileSync(dest, "utf8")).toBe("winner");
+  });
+
+  test("sanitizeUrlForReport redacts full semicolon/question values and mixed-encoded hash routes", () => {
+    const semi = sanitizeUrlForReport("https://example.org/?session=demo;retained&ok=1");
+    expect(semi).not.toContain("demo");
+    expect(semi).not.toContain("retained");
+    expect(semi).toContain("ok=1");
+
+    const qVal = sanitizeUrlForReport("https://example.org/?session=demo?tail_part&ok=1");
+    expect(qVal).not.toContain("demo");
+    expect(qVal).not.toContain("tail_part");
+    expect(qVal).toContain("ok=1");
+
+    const mixedHash = sanitizeUrlForReport("https://example.org/#/route%3Fsession=demo&step=2");
+    expect(mixedHash).not.toContain("demo");
+    expect(mixedHash).toContain("step=2");
+
+    const dblHash = sanitizeUrlForReport("https://example.org/#/route%253Ftoken=secret_dbl");
+    expect(dblHash).not.toContain("secret_dbl");
+
+    const semiAfterPlain = sanitizeUrlForReport("https://example.org/?a=1;session=semi_secret&ok=1");
+    expect(semiAfterPlain).not.toContain("semi_secret");
+    expect(semiAfterPlain).toContain("a=1");
+    expect(semiAfterPlain).toContain("ok=1");
+
+    const encSemiVal = sanitizeUrlForReport("https://example.org/?next=/cb%3Fsession=part1%3Bpart2&ok=1");
+    expect(encSemiVal).not.toContain("part1");
+    expect(encSemiVal).not.toContain("part2");
+    expect(encSemiVal).toContain("ok=1");
   });
 });

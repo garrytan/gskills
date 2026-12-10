@@ -205,3 +205,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Legal contract triage and diligence patterns (anthropics/claude-for-legal and anthropics/knowledge-work-plugins)
+
+`skills/nda-triage/`, `skills/contract-review/`, and `skills/diligence-table/` are clean-room Node.js implementations inspired by legal review and diligence workflow patterns from anthropics/claude-for-legal (https://github.com/anthropics/claude-for-legal, commit `4a6c651889c9`, Apache License 2.0) and anthropics/knowledge-work-plugins (https://github.com/anthropics/knowledge-work-plugins, commit `93a4bd1e3f6d`, Apache License 2.0). No upstream source code or files were copied.
+
+## Local SQL, EDA, statistical verification, and chart audit patterns (duckdb/duckdb-skills, K-Dense-AI/scientific-agent-skills, and anthropics/knowledge-work-plugins)
+
+`skills/duckdb-sql/`, `skills/local-eda/`, `skills/statistical-analysis/`, and `skills/data-viz-audit/` are clean-room Node.js implementations inspired by local analytical query, exploratory profiling, statistical verification, and visualization audit patterns from duckdb/duckdb-skills (https://github.com/duckdb/duckdb-skills, commit `44dfbbb414e5`, MIT License), K-Dense-AI/scientific-agent-skills (https://github.com/K-Dense-AI/scientific-agent-skills, commit `06ce43d05936`, MIT License), and anthropics/knowledge-work-plugins (https://github.com/anthropics/knowledge-work-plugins, commit `93a4bd1e3f6d`, Apache License 2.0). No upstream source code or files were copied.
+
+## GTM audit patterns (coreyhaines31/marketingskills and coreyhaines31/makerskills)
+
+`skills/pricing-model/`, `skills/landing-page-cro/`, `skills/technical-seo-audit/`, and `skills/decision-matrix/` are clean-room Node.js implementations inspired by domain checklist concepts from coreyhaines31/marketingskills (https://github.com/coreyhaines31/marketingskills, commit `b985a4d73074`, MIT License) and coreyhaines31/makerskills (https://github.com/coreyhaines31/makerskills, commit `cd56b1742f4a`, MIT License). No upstream source code or files were copied.
+
+## Last-30-days public-API topic pulse patterns (mvanhorn/last30days-skill)
+
+`skills/last30days-pulse/` is a clean-room Node.js implementation inspired by recent-topic aggregation concepts from mvanhorn/last30days-skill (https://github.com/mvanhorn/last30days-skill, commit `7b4eb89f7497`, MIT License), built strictly on official public APIs and DNS-pinned fetching with zero cookie or browser-session scraping. No upstream source code or files were copied.

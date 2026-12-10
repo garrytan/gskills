@@ -806,7 +806,7 @@ The requested Grok Bot workflows directory is a symbolic link, is not a director
 
 ## gskills_grok_bot_brain_unavailable
 
-`--with-brain` was requested for Grok Bot, but neither a working remote `gbrain` launcher (`whoami --json` with `transport: "oauth" | "legacy"`) nor a probe-validated `--brain-bridge <executable>` was available. Nothing was changed. Pass a valid `--brain-bridge <executable>`, configure a remote `gbrain` launcher (`--gbrain-root` / `--gbrain-bin`), or omit `--with-brain` to install the 113 standalone skills.
+`--with-brain` was requested for Grok Bot, but neither a working remote `gbrain` launcher (`whoami --json` with `transport: "oauth" | "legacy"`) nor a probe-validated `--brain-bridge <executable>` was available. Nothing was changed. Pass a valid `--brain-bridge <executable>`, configure a remote `gbrain` launcher (`--gbrain-root` / `--gbrain-bin`), or omit `--with-brain` to install the 125 standalone skills.
 
 ## gskills_grok_bot_render_failed
 
