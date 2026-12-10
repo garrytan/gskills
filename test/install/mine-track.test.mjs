@@ -899,14 +899,16 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const rPack = path.join(hReh.root, 'rehydrate-pack');
     writeSkill(path.join(rPack, 'rehy-skill'), 'rehy-skill', 'Rehydrate.\n');
     expect(mineJson(hReh.env, 'link', rPack, '--load').status).toBe(0);
-    const claudeLink = path.join(claudePluginSkills, 'rehy-skill');
-    expect(fs.lstatSync(claudeLink, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
+    const claudeCopy = path.join(claudePluginSkills, 'rehy-skill');
+    expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })?.isDirectory()).toBe(true);
+    expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(false);
     // Simulate marketplace rebuild wiping the directory.
     fs.rmSync(claudePluginSkills, { recursive: true, force: true });
     fs.mkdirSync(claudePluginSkills, { recursive: true });
-    expect(fs.lstatSync(claudeLink, { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })).toBeUndefined();
     rehydrateLinkedClaudeLinks(hReh.paths);
-    expect(fs.lstatSync(claudeLink, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })?.isDirectory()).toBe(true);
+    expect(fs.lstatSync(claudeCopy, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(false);
   });
 
   test('Pass 3 hardening: EACCES resilience, hook redaction, linked symlink containment, cursor/signature, missing write-back, rollback consent, save collision, unedited exclude, review uninstall, linked include, and probe backoff', () => {
@@ -1475,13 +1477,14 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     writeSkill(path.join(packDir, 'unregistered-new'), 'unregistered-new', 'Added after link --load.\n');
     writeSkill(path.join(h.env.HOME, '.claude', 'skills', 'later-collides'), 'later-collides', 'Tracked harness copy.\n');
 
-    // Simulate a marketplace rebuild clearing Claude plugin links.
-    fs.rmSync(path.join(claudePluginSkills, 'keep-linked'), { force: true });
-    fs.rmSync(path.join(claudePluginSkills, 'later-collides'), { force: true });
+    // Simulate a marketplace rebuild clearing Claude plugin copies.
+    fs.rmSync(path.join(claudePluginSkills, 'keep-linked'), { recursive: true, force: true });
+    fs.rmSync(path.join(claudePluginSkills, 'later-collides'), { recursive: true, force: true });
 
     const added = rehydrateLinkedClaudeLinks(h.paths);
     expect(added.map((a) => a.skill)).toEqual(['keep-linked']);
-    expect(fs.lstatSync(path.join(claudePluginSkills, 'keep-linked'), { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(claudePluginSkills, 'keep-linked'), { throwIfNoEntry: false })?.isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(claudePluginSkills, 'keep-linked'), { throwIfNoEntry: false })?.isSymbolicLink()).toBe(false);
     expect(fs.lstatSync(path.join(claudePluginSkills, 'unregistered-new'), { throwIfNoEntry: false })).toBeUndefined();
     expect(fs.lstatSync(path.join(claudePluginSkills, 'later-collides'), { throwIfNoEntry: false })).toBeUndefined();
   });
@@ -1811,7 +1814,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     writeSkill(path.join(packC, 'safe-link'), 'safe-link', 'Safe.\n');
     expect(mineJson(hRehCorrupt.env, 'link', packC, '--load').status).toBe(0);
     const linkDest = path.join(pluginSkills(hRehCorrupt.paths), 'safe-link');
-    fs.rmSync(linkDest, { force: true });
+    fs.rmSync(linkDest, { recursive: true, force: true });
     fs.writeFileSync(path.join(privateRoot(hRehCorrupt.paths), 'host-roots.json'), '{corrupt', { mode: 0o600 });
     expect(rehydrateLinkedClaudeLinks(hRehCorrupt.paths)).toEqual([]);
     expect(fs.lstatSync(linkDest, { throwIfNoEntry: false })).toBeUndefined();
@@ -1880,7 +1883,7 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     expect(human.stdout).toContain('Not loaded: added-later');
     expect(readPrivateSources(h.paths).sources[loaded.json.source_id].loaded_skills).toEqual(['approved-one']);
 
-    fs.rmSync(path.join(plugin, 'approved-one'), { force: true });
+    fs.rmSync(path.join(plugin, 'approved-one'), { recursive: true, force: true });
     expect(rehydrateLinkedClaudeLinks(h.paths).map((a) => a.skill)).toEqual(['approved-one']);
     expect(fs.lstatSync(path.join(plugin, 'added-later'), { throwIfNoEntry: false })).toBeUndefined();
 
@@ -1888,14 +1891,15 @@ describe('local tracking for harness skill folders (Stage 1 PR 1.1)', () => {
     const priv = readPrivateSources(h.paths);
     delete priv.sources[loaded.json.source_id].loaded_skills;
     writeJson(privateSourcesFile(h.paths), priv, 0o600);
-    fs.rmSync(path.join(plugin, 'approved-one'), { force: true });
+    fs.rmSync(path.join(plugin, 'approved-one'), { recursive: true, force: true });
     expect(rehydrateLinkedClaudeLinks(h.paths).map((a) => a.skill)).toEqual(['approved-one']);
     expect(fs.lstatSync(path.join(plugin, 'added-later'), { throwIfNoEntry: false })).toBeUndefined();
 
     const reloaded = mineJson(h.env, 'link', pack, '--load');
     expect(reloaded.status, reloaded.out).toBe(0);
     expect(reloaded.json.loaded_skills).toEqual(['added-later', 'approved-one']);
-    expect(fs.lstatSync(path.join(plugin, 'added-later')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(plugin, 'added-later')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(plugin, 'added-later')).isSymbolicLink()).toBe(false);
   });
 
   test('an unreadable private/sync.json marks an unsent inclusion stale instead of taking down mine status', () => {

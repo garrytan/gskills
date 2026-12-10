@@ -1,0 +1,430 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  applyClaudePluginDoctor,
+  buildMarketplace,
+  inspectClaudePluginHealth,
+  installedInstallPath,
+  installedVersion,
+  parseClaudePluginList,
+  PLUGIN_ID,
+  pluginSkills,
+} from '../../lib/install/claude.mjs';
+import {
+  findEscapingPluginSymlinks,
+  findSymlinksInTree,
+  materializeSkillDir,
+  populatePluginFolder,
+} from '../../lib/install/plugin-bundle.mjs';
+import { readPrivateSources } from '../../lib/install/mine-track.mjs';
+import { gskillsPaths, shellQuote } from '../../lib/install/util.mjs';
+import { bun, commitAll, git, gskills, install, jsonError, makeEnv, makeSource, publish, readJson, REPO, run, shimBin, testDir } from './helpers.mjs';
+
+setDefaultTimeout(300_000);
+
+const STANDIN_CLAUDE = path.join(REPO, 'test', 'install', 'stand-ins', 'claude.mjs');
+const STANDIN_CODEX = path.join(REPO, 'test', 'install', 'stand-ins', 'codex.mjs');
+
+function writeSkill(dir, name, body = 'Use when testing.\n') {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + name + '\ndescription: Test skill ' + name + '.\n---\n\n' + body);
+  return dir;
+}
+
+function makeClaudeEnv(root, { withCodex = false, extra = {} } = {}) {
+  const scripts = {
+    claude: 'exec ' + shellQuote(bun()) + ' ' + shellQuote(STANDIN_CLAUDE) + ' "$@"',
+    ...(withCodex ? { codex: 'exec ' + shellQuote(bun()) + ' ' + shellQuote(STANDIN_CODEX) + ' "$@"' } : {}),
+  };
+  const binDir = shimBin(root, scripts);
+  return makeEnv(root, {
+    PATH: binDir + ':' + process.env.PATH,
+    FAKE_CLAUDE_VERSION: '2.1.337',
+    ...extra,
+  });
+}
+
+function addStandaloneBrainModes(srcDir) {
+  const skills = {};
+  for (const e of fs.readdirSync(path.join(srcDir, 'skills'), { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    if (fs.existsSync(path.join(srcDir, 'skills', e.name, 'SKILL.md'))) {
+      skills[e.name] = { brain_mode: 'none' };
+    }
+  }
+  fs.writeFileSync(path.join(srcDir, 'brain-modes.json'), JSON.stringify({ skills }, null, 2) + '\n');
+}
+
+function setupStandaloneClaude(label, { withCodex = false, fixture = 'skills-v1' } = {}) {
+  const root = testDir(label);
+  const env = makeClaudeEnv(root, { withCodex });
+  const src = makeSource(root, fixture);
+  addStandaloneBrainModes(src);
+  commitAll(src, 'initial release');
+  const harnesses = withCodex ? 'claude-code,codex' : 'claude-code';
+  const r = install(src, ['--standalone', '--harness', harnesses, '--yes'], env);
+  expect(r.status, r.out).toBe(0);
+  const paths = gskillsPaths(env);
+  return { root, env, src, paths };
+}
+
+describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor checks', () => {
+  test('gskills mine link <external-repo>/skills --load materializes plain copies with zero escaping symlinks and keeps doctor, mine status, and mine lint clean', () => {
+    const { root, env, paths } = setupStandaloneClaude('claude-mat-link');
+    const extRepo = path.join(root, 'external-repo');
+    const extSkills = path.join(extRepo, 'skills');
+    const s1 = writeSkill(path.join(extSkills, 'alpha-linked'), 'alpha-linked', 'Alpha v1 body.\n');
+    const s2 = writeSkill(path.join(extSkills, 'beta-linked'), 'beta-linked', 'Beta v1 body.\n');
+    // Internal symlink staying inside s1 is allowed and dereferenced into a plain file.
+    fs.writeFileSync(path.join(s1, 'notes.md'), 'Internal note.\n');
+    fs.symlinkSync('notes.md', path.join(s1, 'notes-alias.md'));
+    commitAll(extRepo, 'ext v1');
+
+    const versionBefore = installedVersion(paths);
+    const linked = gskills(['mine', 'link', extSkills, '--load', '--json'], env);
+    expect(linked.status, linked.out).toBe(0);
+    const parsed = JSON.parse(linked.stdout);
+    expect(parsed.loaded_skills).toEqual(['alpha-linked', 'beta-linked']);
+    expect(parsed.loaded_copies.length).toBe(2);
+
+    const pluginRoot = path.dirname(pluginSkills(paths));
+    const p1 = path.join(pluginSkills(paths), 'alpha-linked');
+    const p2 = path.join(pluginSkills(paths), 'beta-linked');
+    // Materialized plain directories, NEVER symlinks!
+    expect(fs.lstatSync(p1).isDirectory()).toBe(true);
+    expect(fs.lstatSync(p1).isSymbolicLink()).toBe(false);
+    expect(fs.lstatSync(p2).isDirectory()).toBe(true);
+    expect(fs.lstatSync(p2).isSymbolicLink()).toBe(false);
+    // Internal symlink was dereferenced into a regular file; zero symlinks anywhere inside pluginRoot!
+    expect(fs.lstatSync(path.join(p1, 'notes-alias.md')).isFile()).toBe(true);
+    expect(fs.lstatSync(path.join(p1, 'notes-alias.md')).isSymbolicLink()).toBe(false);
+    expect(findSymlinksInTree(pluginRoot)).toEqual([]);
+    expect(findEscapingPluginSymlinks(pluginRoot)).toEqual([]);
+
+    // Claude Code plugin version bumped and cache updated cleanly without escaping symlinks!
+    const versionAfter = installedVersion(paths);
+    expect(versionAfter).not.toBeNull();
+    expect(versionAfter).not.toBe(versionBefore);
+    const cacheDir = installedInstallPath(paths);
+    expect(fs.existsSync(path.join(cacheDir, 'skills', 'alpha-linked', 'SKILL.md'))).toBe(true);
+    expect(findEscapingPluginSymlinks(cacheDir)).toEqual([]);
+
+    // gskills doctor reports ok with 0 spurious unknown folders and healthy claude_plugin!
+    const docRes = gskills(['doctor', '--json'], env);
+    expect(docRes.status, docRes.out).toBe(0);
+    const doc = JSON.parse(docRes.stdout).doctor;
+    expect(doc.status).toBe('ok');
+    expect(doc.counts.unknown).toBe(0);
+    expect(doc.claude_plugin).toMatchObject({
+      plugin_id: PLUGIN_ID,
+      status: 'ok',
+      cli_checked: true,
+      partly_loaded: false,
+      path_escapes: false,
+      escaping_symlinks: [],
+      linked_skills: ['alpha-linked', 'beta-linked'],
+    });
+
+    // gskills mine status and mine lint do NOT misclassify materialized copies as user-authored own skills!
+    const stRes = gskills(['mine', 'status', '--json'], env);
+    expect(stRes.status, stRes.out).toBe(0);
+    const stJson = JSON.parse(stRes.stdout);
+    expect(stJson.skills.map((s) => s.name)).not.toContain('alpha-linked');
+    expect(stJson.skills.map((s) => s.name)).not.toContain('beta-linked');
+
+    const lintRes = gskills(['mine', 'lint', '--json'], env);
+    expect(lintRes.status, lintRes.out).toBe(0);
+    const lintJson = JSON.parse(lintRes.stdout);
+    expect((lintJson.skills ?? []).map((s) => s.name)).not.toContain('alpha-linked');
+    expect((lintJson.skills ?? []).map((s) => s.name)).not.toContain('beta-linked');
+
+    // Source repo untouched.
+    expect(fs.readFileSync(path.join(s2, 'SKILL.md'), 'utf8')).toContain('Beta v1 body.');
+  });
+
+  test('refuses escaping symlinks inside copied source dirs atomically across mine link --load, materializeSkillDir, and populatePluginFolder', () => {
+    const { root, env, paths } = setupStandaloneClaude('claude-mat-refuse-escape');
+    const outsideSecret = path.join(root, 'outside-secret.txt');
+    fs.writeFileSync(outsideSecret, 'TOP SECRET OUTSIDE\n');
+
+    const extSkills = path.join(root, 'bad-repo', 'skills');
+    writeSkill(path.join(extSkills, 'good-sibling'), 'good-sibling', 'Clean skill.\n');
+    const badSkill = writeSkill(path.join(extSkills, 'evil-linked'), 'evil-linked', 'Has escaping symlink.\n');
+    fs.symlinkSync(outsideSecret, path.join(badSkill, 'leak.md'));
+
+    // mine link --load fails atomically before creating ANY symlink or copy for good-sibling or evil-linked!
+    const res = gskills(['mine', 'link', extSkills, '--load', '--json'], env);
+    expect(res.status, res.out).toBe(1);
+    const err = jsonError(res);
+    expect(err.code).toBe('GSKILLS_PLUGIN_INSTALL_FAILED');
+    expect(err.message).toContain('evil-linked');
+    expect(fs.lstatSync(path.join(paths.skills, 'good-sibling'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.lstatSync(path.join(pluginSkills(paths), 'good-sibling'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.lstatSync(path.join(pluginSkills(paths), 'evil-linked'), { throwIfNoEntry: false })).toBeUndefined();
+
+    // Direct materializeSkillDir refuses escaping symlinks and leaves destination absent.
+    const directDest = path.join(pluginSkills(paths), 'direct-evil');
+    expect(() => materializeSkillDir(badSkill, directDest, {
+      skillName: 'direct-evil',
+      harness: 'claude-code',
+      pluginRoot: path.dirname(pluginSkills(paths)),
+    })).toThrow(/points outside allowed gskills roots/);
+    expect(fs.lstatSync(directDest, { throwIfNoEntry: false })).toBeUndefined();
+
+    // populatePluginFolder / buildMarketplace also refuse escaping symlinks for claude-code by default.
+    const badInstalled = path.join(paths.skills, 'fixture-plain-helper');
+    fs.symlinkSync(outsideSecret, path.join(badInstalled, 'escape-link.md'));
+    expect(() => buildMarketplace(paths, ['fixture-plain-helper'], '1.0.0')).toThrow(/points outside allowed gskills roots/);
+    fs.rmSync(path.join(badInstalled, 'escape-link.md'), { force: true });
+
+    // Shared conventions symlink inside paths.skills/conventions pointing inside gskills is dereferenced cleanly (zero symlinks in output!).
+    const convDir = path.join(paths.skills, 'conventions');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.writeFileSync(path.join(convDir, 'base.md'), 'Shared base.\n');
+    fs.symlinkSync('base.md', path.join(convDir, 'alias.md'));
+    const stage = path.join(root, 'stage-shared');
+    populatePluginFolder(stage, paths, ['fixture-plain-helper'], '1.0.0', { harness: 'claude-code' });
+    expect(findSymlinksInTree(stage)).toEqual([]);
+    expect(fs.readFileSync(path.join(stage, 'skills', 'conventions', 'alias.md'), 'utf8')).toBe('Shared base.\n');
+  });
+
+  test('gskills mine refresh, gskills sync, re-install, and gskills mine unlink update/clean materialized copies without touching the source repo', () => {
+    const root = testDir('claude-mat-sync-lifecycle');
+    const env = makeClaudeEnv(root);
+    const { origin } = publish(root, 'v1.0.0', 'skills-v1', { edit: addStandaloneBrainModes });
+    git(origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    const inst = install(origin, ['--standalone', '--release', 'v1.0.0', '--origin', origin, '--harness', 'claude-code', '--yes'], env);
+    expect(inst.status, inst.out).toBe(0);
+    const paths = gskillsPaths(env);
+
+    const extSkills = path.join(root, 'team-pack', 'skills');
+    const sKeep = writeSkill(path.join(extSkills, 'team-keep'), 'team-keep', 'Version 1 content.\n');
+    const sDrop = writeSkill(path.join(extSkills, 'team-drop'), 'team-drop', 'Will be removed later.\n');
+
+    const lnk = gskills(['mine', 'link', extSkills, '--load', '--json'], env);
+    expect(lnk.status, lnk.out).toBe(0);
+    const sourceId = JSON.parse(lnk.stdout).source_id;
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'team-keep', 'SKILL.md'), 'utf8')).toContain('Version 1 content.');
+    expect(fs.existsSync(path.join(pluginSkills(paths), 'team-drop', 'SKILL.md'))).toBe(true);
+
+    // 1. Update linked source + run gskills mine refresh -> materialized copy & plugin cache update cleanly.
+    fs.writeFileSync(path.join(sKeep, 'SKILL.md'), '---\nname: team-keep\ndescription: Test skill team-keep.\n---\n\nVersion 2 via refresh.\n');
+    const verBeforeRefresh = installedVersion(paths);
+    const refRes = gskills(['mine', 'refresh', '--json'], env);
+    expect(refRes.status, refRes.out).toBe(0);
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'team-keep', 'SKILL.md'), 'utf8')).toContain('Version 2 via refresh.');
+    expect(installedVersion(paths)).not.toBe(verBeforeRefresh);
+    expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'team-keep', 'SKILL.md'), 'utf8')).toContain('Version 2 via refresh.');
+    expect(findEscapingPluginSymlinks(path.dirname(pluginSkills(paths)))).toEqual([]);
+
+    // 2. Edit linked source AND delete team-drop from linked repo + run gskills sync (idle same-commit path) -> updates team-keep, removes team-drop, keeps source repo!
+    fs.writeFileSync(path.join(sKeep, 'SKILL.md'), '---\nname: team-keep\ndescription: Test skill team-keep.\n---\n\nVersion 3 via sync.\n');
+    fs.rmSync(sDrop, { recursive: true, force: true });
+    const syncIdle = gskills(['sync', '--json'], env);
+    expect(syncIdle.status, syncIdle.out).toBe(0);
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'team-keep', 'SKILL.md'), 'utf8')).toContain('Version 3 via sync.');
+    expect(fs.lstatSync(path.join(pluginSkills(paths), 'team-drop'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.lstatSync(path.join(paths.skills, 'team-drop'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.existsSync(path.join(installedInstallPath(paths), 'skills', 'team-drop'))).toBe(false);
+    expect(fs.readFileSync(path.join(sKeep, 'SKILL.md'), 'utf8')).toContain('Version 3 via sync.');
+
+    // 3. Real upstream upgrade via gskills sync (v1.1.0) rebuilds claude-marketplace and re-materializes team-keep cleanly!
+    fs.writeFileSync(path.join(sKeep, 'SKILL.md'), '---\nname: team-keep\ndescription: Test skill team-keep.\n---\n\nVersion 4 via sync upgrade.\n');
+    publish(root, 'v1.1.0', 'skills-v2', { edit: addStandaloneBrainModes });
+    git(origin, 'tag', '-f', 'stable', 'v1.1.0^{}');
+    const syncUp = gskills(['sync', '--json'], env);
+    expect(syncUp.status, syncUp.out).toBe(0);
+    const matDir = path.join(pluginSkills(paths), 'team-keep');
+    expect(fs.lstatSync(matDir).isDirectory()).toBe(true);
+    expect(fs.lstatSync(matDir).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(matDir, 'SKILL.md'), 'utf8')).toContain('Version 4 via sync upgrade.');
+    expect(findEscapingPluginSymlinks(path.dirname(pluginSkills(paths)))).toEqual([]);
+
+    // 4. Direct re-install rebuilds claude-marketplace and re-materializes team-keep cleanly!
+    fs.writeFileSync(path.join(sKeep, 'SKILL.md'), '---\nname: team-keep\ndescription: Test skill team-keep.\n---\n\nVersion 5 via reinstall.\n');
+    const v2 = makeSource(root, 'skills-v2');
+    addStandaloneBrainModes(v2);
+    commitAll(v2, 'v2');
+    const reInst = install(v2, ['--standalone', '--harness', 'claude-code', '--yes'], env);
+    expect(reInst.status, reInst.out).toBe(0);
+    expect(fs.lstatSync(matDir).isDirectory()).toBe(true);
+    expect(fs.lstatSync(matDir).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(matDir, 'SKILL.md'), 'utf8')).toContain('Version 5 via reinstall.');
+    expect(findEscapingPluginSymlinks(path.dirname(pluginSkills(paths)))).toEqual([]);
+
+    // 4. gskills mine unlink removes BOTH symlink and materialized copy, updates Claude plugin, and leaves source repo untouched!
+    const unlnk = gskills(['mine', 'unlink', sourceId, '--json'], env);
+    expect(unlnk.status, unlnk.out).toBe(0);
+    const unlnkJson = JSON.parse(unlnk.stdout);
+    expect(unlnkJson.untracked).toBe(true);
+    expect(unlnkJson.removed_links.length).toBe(2);
+    expect(fs.lstatSync(path.join(paths.skills, 'team-keep'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.lstatSync(path.join(pluginSkills(paths), 'team-keep'), { throwIfNoEntry: false })).toBeUndefined();
+    expect(fs.existsSync(path.join(installedInstallPath(paths), 'skills', 'team-keep'))).toBe(false);
+    // External source repo is 100% untouched!
+    expect(fs.readFileSync(path.join(sKeep, 'SKILL.md'), 'utf8')).toContain('Version 5 via reinstall.');
+  });
+
+  test('gskills uninstall (partial --harness claude-code and full) cleans up materialized copies without touching the linked source repo', () => {
+    // 1. Partial --harness claude-code uninstall (keeping codex)
+    const { root, env, paths } = setupStandaloneClaude('claude-mat-partial-uninstall', { withCodex: true });
+    const extSkills = path.join(root, 'ext-uninstall', 'skills');
+    const sDir = writeSkill(path.join(extSkills, 'keep-source'), 'keep-source', 'Source survives uninstall.\n');
+    expect(gskills(['mine', 'link', extSkills, '--load', '--json'], env).status).toBe(0);
+    expect(fs.lstatSync(path.join(pluginSkills(paths), 'keep-source')).isDirectory()).toBe(true);
+
+    const partial = gskills(['uninstall', '--harness', 'claude-code', '--yes'], env);
+    expect(partial.status, partial.out).toBe(0);
+    expect(fs.existsSync(paths.marketplace)).toBe(false);
+    // Codex symlink in ~/.gskills/skills stays intact, and loaded_copies is cleared.
+    expect(fs.lstatSync(path.join(paths.skills, 'keep-source')).isSymbolicLink()).toBe(true);
+    const privAfterPartial = readPrivateSources(paths);
+    const linkedEntry = Object.values(privAfterPartial.sources).find((s) => s.kind === 'linked');
+    expect(linkedEntry.loaded_copies).toEqual({});
+    // Source repo untouched!
+    expect(fs.readFileSync(path.join(sDir, 'SKILL.md'), 'utf8')).toContain('Source survives uninstall.');
+
+    // 2. Full uninstall on a claude-code install
+    const fullCtx = setupStandaloneClaude('claude-mat-full-uninstall');
+    const fullExt = path.join(fullCtx.root, 'ext-full', 'skills');
+    const fullSkill = writeSkill(path.join(fullExt, 'full-linked'), 'full-linked', 'Full uninstall keeps source.\n');
+    expect(gskills(['mine', 'link', fullExt, '--load', '--json'], fullCtx.env).status).toBe(0);
+    const fullRes = gskills(['uninstall', '--yes'], fullCtx.env);
+    expect(fullRes.status, fullRes.out).toBe(0);
+    expect(fs.existsSync(fullCtx.paths.marketplace)).toBe(false);
+    expect(fs.existsSync(fullCtx.paths.skills)).toBe(false);
+    // Unchanged materialized linked copy was NOT dumped into ~/gskills-kept-*!
+    const keptDirs = fs.readdirSync(fullCtx.env.HOME).filter((n) => n.startsWith('gskills-kept-'));
+    expect(keptDirs).toEqual([]);
+    // Source repo untouched!
+    expect(fs.readFileSync(path.join(fullSkill, 'SKILL.md'), 'utf8')).toContain('Full uninstall keeps source.');
+  });
+
+  test('parseClaudePluginList and gskills doctor detect partly loaded / Path escapes plugin directory and repair cleanly via gskills mine refresh', () => {
+    // Unit coverage of parseClaudePluginList across formats & scoping:
+    const multiLine21337 = [
+      'Installed plugins:',
+      '',
+      '  ❯ gsk@gsk-local',
+      '    Version: 1.0.0-abc123456789',
+      '    Scope: user',
+      '    Status: ⚠ partly loaded',
+      '    Error: Path escapes plugin directory: skills/ext-a/SKILL.md -> /external/ext-a/SKILL.md',
+      '',
+      'Built-in plugins:',
+      '  ❯ other@builtin',
+      '    Status: ✔ enabled',
+    ].join('\n');
+    expect(parseClaudePluginList(multiLine21337)).toMatchObject({
+      found: true,
+      partly_loaded: true,
+      path_escapes: true,
+    });
+
+    const singleLine = '  ❯ gsk@gsk-local ⚠ partly loaded ("Path escapes plugin directory")\n';
+    expect(parseClaudePluginList(singleLine)).toMatchObject({
+      found: true,
+      partly_loaded: true,
+      path_escapes: true,
+    });
+
+    const jsonFmt = JSON.stringify([{
+      id: 'gsk@gsk-local',
+      status: 'partly loaded',
+      errors: ['Path escapes plugin directory: skills/foo'],
+    }]);
+    expect(parseClaudePluginList(jsonFmt)).toMatchObject({
+      found: true,
+      partly_loaded: true,
+      path_escapes: true,
+    });
+
+    // Unrelated broken plugin must NOT trigger a false positive for gsk@gsk-local!
+    const unrelatedBroken = [
+      'Installed plugins:',
+      '  ❯ other@some-market ⚠ partly loaded',
+      '    Error: Path escapes plugin directory: skills/bar',
+      '  ❯ gsk@gsk-local',
+      '    Status: ✔ enabled',
+    ].join('\n');
+    expect(parseClaudePluginList(unrelatedBroken)).toMatchObject({
+      found: true,
+      partly_loaded: false,
+      path_escapes: false,
+    });
+
+    // CLI integration test with mocked FAKE_CLAUDE_PLUGIN_LIST output:
+    const { root, env, paths } = setupStandaloneClaude('claude-mat-doctor');
+    const mockEnv = { ...env, FAKE_CLAUDE_PLUGIN_LIST: multiLine21337 };
+    const docMock = gskills(['doctor', '--json'], mockEnv);
+    expect(docMock.status, docMock.out).toBe(1);
+    const docMockJson = JSON.parse(docMock.stdout).doctor;
+    expect(docMockJson.status).toBe('mismatch');
+    expect(docMockJson.code).toBe('GSKILLS_DOCTOR_CLAUDE_PLUGIN');
+    expect(docMockJson.claude_plugin).toMatchObject({
+      status: 'mismatch',
+      cli_checked: true,
+      partly_loaded: true,
+      path_escapes: true,
+    });
+    expect(docMockJson.fix).toContain('gskills mine refresh');
+
+    const docMockHuman = gskills(['doctor'], mockEnv);
+    expect(docMockHuman.status).toBe(1);
+    expect(docMockHuman.stdout).toContain('partly loaded');
+    expect(docMockHuman.stdout).toContain('Path escapes plugin directory');
+    expect(docMockHuman.stdout).toContain('gskills mine refresh');
+
+    // End-to-end legacy symlink detection & one-command repair:
+    const extSkills = path.join(root, 'legacy-repo', 'skills');
+    const extSkillDir = writeSkill(path.join(extSkills, 'legacy-skill'), 'legacy-skill', 'Legacy skill body.\n');
+    expect(gskills(['mine', 'link', extSkills, '--load', '--json'], env).status).toBe(0);
+    // Simulate a pre-fix symlink inside plugins/gsk/skills/ pointing outside the plugin dir!
+    const pluginDest = path.join(pluginSkills(paths), 'legacy-skill');
+    fs.rmSync(pluginDest, { recursive: true, force: true });
+    fs.symlinkSync(extSkillDir, pluginDest);
+
+    // Doctor detects BOTH the stand-in claude plugin list partly-loaded error AND the on-disk escaping symlink!
+    const brokenDoc = gskills(['doctor', '--json'], env);
+    expect(brokenDoc.status, brokenDoc.out).toBe(1);
+    const brokenParsed = JSON.parse(brokenDoc.stdout).doctor;
+    expect(brokenParsed.code).toBe('GSKILLS_DOCTOR_CLAUDE_PLUGIN');
+    expect(brokenParsed.claude_plugin.partly_loaded).toBe(true);
+    expect(brokenParsed.claude_plugin.path_escapes).toBe(true);
+    expect(brokenParsed.claude_plugin.escaping_symlinks.map((e) => e.relative)).toContain('skills/legacy-skill');
+
+    // Even WITHOUT claude CLI on PATH, doctor still catches the on-disk escaping symlink!
+    const noClaudeEnv = { ...env, PATH: '/usr/bin:/bin:' + path.dirname(bun()) };
+    const diskOnlyHealth = inspectClaudePluginHealth(paths, noClaudeEnv);
+    expect(diskOnlyHealth).toMatchObject({
+      status: 'mismatch',
+      cli_checked: false,
+      cli_reason: 'claude-not-found',
+      path_escapes: true,
+    });
+    const fakeDoc = { status: 'ok', counts: { ok: 1, unknown: 0 }, skills: [], receipt: { harnesses: { 'claude-code': {} } } };
+    applyClaudePluginDoctor(fakeDoc, paths, readJson(paths.state), noClaudeEnv);
+    expect(fakeDoc.status).toBe('mismatch');
+    expect(fakeDoc.code).toBe('GSKILLS_DOCTOR_CLAUDE_PLUGIN');
+
+    // Running gskills mine refresh repairs the legacy symlink into a materialized copy and updates gsk@gsk-local!
+    const repair = gskills(['mine', 'refresh', '--json'], env);
+    expect(repair.status, repair.out).toBe(0);
+    const repairJson = JSON.parse(repair.stdout);
+    expect(repairJson.repaired_symlinks.map((x) => x.skill)).toEqual(['legacy-skill']);
+    expect(fs.lstatSync(pluginDest).isDirectory()).toBe(true);
+    expect(fs.lstatSync(pluginDest).isSymbolicLink()).toBe(false);
+
+    // Doctor is now 100% ok and external source repo is untouched!
+    const healedDoc = gskills(['doctor', '--json'], env);
+    expect(healedDoc.status, healedDoc.out).toBe(0);
+    expect(JSON.parse(healedDoc.stdout).doctor.claude_plugin).toMatchObject({
+      status: 'ok',
+      partly_loaded: false,
+      path_escapes: false,
+      escaping_symlinks: [],
+    });
+    expect(fs.readFileSync(path.join(extSkillDir, 'SKILL.md'), 'utf8')).toContain('Legacy skill body.');
+  });
+});
