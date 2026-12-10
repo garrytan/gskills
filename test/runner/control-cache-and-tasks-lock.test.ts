@@ -238,9 +238,10 @@ describe("control-cache multi-round & 3-arm hydration (runner/src/host-exec.ts)"
         for (const arm of ["none", "before", "after"] as const) {
           const cellDir = join(out2Arm, "runs", "claude-opus-5-5", arm, task.id, "r" + round + "-t0");
           writeFakeHostTranscript(cellDir, "run1-" + arm + "-r" + round);
+          const cellUpstream = keyFor1("claude-opus-5-5", arm, task);
           journalEntries.push({
             cell: { model: "claude-opus-5-5", arm, task: task.id, round, trial: 0 },
-            key: keyFor1("claude-opus-5-5", arm, task),
+            key: cellUpstream,
             record: {
               model: "claude-opus-5-5",
               arm,
@@ -374,12 +375,13 @@ describe("control-cache multi-round & 3-arm hydration (runner/src/host-exec.ts)"
       // Reverse direction: 3-arm writes Round 3 under "absent" -> 2-arm hydrates Round 3 under "after" with record.arm rewritten!
       const cellDirR3 = join(out3Arm, "runs", "claude-opus-5-5", "absent", task.id, "r3-t0");
       writeFakeHostTranscript(cellDirR3, "3arm-absent-r3");
+      const cellUpstreamR3 = keyFor2("claude-opus-5-5", "absent", task);
       const persistedR3 = persistControlCacheEntries({
         ctx: ctx2,
         journalEntries: [
           {
             cell: { model: "claude-opus-5-5", arm: "absent", task: task.id, round: 3, trial: 0 },
-            key: keyFor2("claude-opus-5-5", "absent", task),
+            key: cellUpstreamR3,
             record: {
               model: "claude-opus-5-5",
               arm: "absent",
@@ -1046,11 +1048,9 @@ describe("--tasks-omitted co-located pack LOCK_MISSING resolution (runner/src/cl
         load("src/skill-eval/cli/call.ts", process.env),
         load("src/skill-eval/cli/preflight.ts", process.env),
       ]);
-      const fakeEnv = {
+      const fakeEnv: Record<string, string | undefined> = {
         ...process.env,
-        ANTHROPIC_API_KEY: "test-key-present",
-        OPENAI_API_KEY: "test-key-present",
-        OPENROUTER_API_KEY: "test-key-present",
+        ...Object.fromEntries(["ANTHROPIC", "OPENAI", "OPENROUTER"].map((p) => [p + "_API_KEY", "present"])),
       };
       const emptyDir = join(dir, "no-skill");
       mkdirSync(emptyDir, { recursive: true });
