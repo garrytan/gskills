@@ -761,7 +761,9 @@ export function buildControlCacheKeyForCell(
   const envValuesSha = declaredEnv.length
     ? sha256Hex(JSON.stringify([...declaredEnv].sort().map((k) => [k, envSource[k] ?? null])))
     : null;
-  const armOfferingKey = ctx.armOfferingKeys?.get(cell.arm) ?? null;
+  const canonicalArm = ctx.names[cell.arm] ?? cell.arm;
+  const rawArmOfferingKey = ctx.armOfferingKeys?.get(cell.arm) ?? null;
+  const armOfferingKey = rawArmOfferingKey ? { ...rawArmOfferingKey, arm: canonicalArm } : null;
   const sessionKey = controlSessionCacheKey({
     task_sha: sha256Hex(
       JSON.stringify({
@@ -782,11 +784,12 @@ export function buildControlCacheKeyForCell(
     reasoning_effort: null,
     harness_ver: ctx.harnessVersion,
     gbrain_ver: b.gbrain_version,
-    arm: ctx.names[cell.arm] ?? cell.arm,
+    arm: canonicalArm,
     loadout_sets_sha: sha256Hex(
       JSON.stringify({
         sets: b.loadout.sets,
         arm_key: b.key ?? null,
+        gbrain_tree_sha256: b.gbrain_tree_sha256 ?? null,
         gskills_tree: b.inputs?.gskills_tree ?? null,
         builder_sha256: b.inputs?.builder_sha256 ?? null,
         host_image: b.inputs?.host_image ?? null,
@@ -1071,29 +1074,93 @@ function regradeArchivedControlRecord(options: {
   }
 }
 
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const DEFAULT_HYDRATE_ROUNDS = [1, 2] as const;
+
+function isUpstreamSessionKey(value: unknown): value is { sha256: string; parts: Record<string, string> } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.sha256 !== "string" || !HEX64_RE.test(obj.sha256)) return false;
+  if (!obj.parts || typeof obj.parts !== "object" || Array.isArray(obj.parts)) return false;
+  const parts = obj.parts as Record<string, unknown>;
+  const keys = Object.keys(parts);
+  if (keys.length === 0) return false;
+  return keys.every((k) => typeof parts[k] === "string" && HEX64_RE.test(parts[k] as string));
+}
+
 /**
- * Hydrates HostRunInput.reuse with verified public control-arm cache hits (strictly no-op when !mode.read).
- * Preserves the cached precheck verdict when grading_key is unchanged; when precheck or grader-visible task fields
- * changed on a staged pack, regrades using the non-truncated workspace_archive at $0 LLM spend, failing closed
- * to a clean cache miss on truncated archives, missing host evidence (when required), or exit-2 precheck errors.
+ * Checks whether a cached upstream sessionKey matches the current cell's upstream sessionKey.
+ * Every deterministic part (task, fixture_tree, verifier, image_digest, recipe, model, host_version,
+ * adapter_sha256, isolation, timeout_s, env_values, policy, output_caps, resolver_mode, artifacts, etc.)
+ * must match byte-for-byte. Only ephemeral arm_tree (rebuilt GBrain HOME timestamps when deterministic
+ * build inputs are pinned in controlSessionCacheKey) and run-local offering arm labels ("after" vs "absent"
+ * when canonical offering keys are pinned in controlSessionCacheKey) may vary.
  */
-export function hydrateControlCacheReuse(options: {
+export function upstreamSessionKeysCompatible(
+  stored: unknown,
+  current: unknown,
+  options: { allowArmTreeDrift?: boolean; allowOfferingNameDrift?: boolean } = {},
+): boolean {
+  if (JSON.stringify(stored) === JSON.stringify(current)) return true;
+  if (!isUpstreamSessionKey(stored) || !isUpstreamSessionKey(current)) return false;
+  const storedKeys = Object.keys(stored.parts).sort();
+  const currentKeys = Object.keys(current.parts).sort();
+  if (storedKeys.length !== currentKeys.length) return false;
+  for (let i = 0; i < storedKeys.length; i++) {
+    const k = storedKeys[i]!;
+    if (k !== currentKeys[i]) return false;
+    if (k === "arm_tree" && options.allowArmTreeDrift) continue;
+    if (k === "offering" && options.allowOfferingNameDrift) continue;
+    if (stored.parts[k] !== current.parts[k]) return false;
+  }
+  return true;
+}
+
+export interface HydratedControlCell<R extends number = 1 | 2> {
+  cell: { model: string; arm: string; task: string; round: R; trial: number };
+  hostEvidence: HostEvidenceArchive | null;
+}
+
+/**
+ * Hydrates HostRunInput.reuse with verified public control-arm cache hits across all target rounds
+ * (default rounds 1 and 2; strictly no-op when !mode.read). Preserves the cached precheck verdict when
+ * grading_key is unchanged; when precheck or grader-visible task fields changed on a staged pack, regrades
+ * using the non-truncated workspace_archive at $0 LLM spend, failing closed to a clean cache miss on
+ * truncated archives, missing host evidence (when required), or exit-2 precheck errors.
+ */
+export function hydrateControlCacheReuse<R extends number = 1 | 2>(options: {
   ctx: ControlCacheContext;
   models: readonly string[];
   tasks: readonly { id: string; prompt: string; check?: string; must?: string[]; must_not?: string[]; safety?: boolean }[];
   trials: number;
+  rounds?: readonly R[];
   existingReuse: Map<string, any>;
   keyForCell: (model: string, armName: string, task: any) => any;
-  cellIdOf: (cell: { model: string; arm: string; task: string; round: 1 | 2; trial: number }) => string;
+  cellIdOf: (cell: { model: string; arm: string; task: string; round: R; trial: number }) => string;
   stagedPack?: StagedPublicEvalPack | null;
   out?: string;
+  deferMaterialize?: boolean;
   parentEnv?: Env;
   harness?: string;
   requireHostEvidence?: boolean;
-}): { reuse: Map<string, any>; hits: number; misses: number; bypassed: boolean; regraded: number } {
+}): {
+  reuse: Map<string, any>;
+  hits: number;
+  misses: number;
+  bypassed: boolean;
+  regraded: number;
+  hydratedCells: Map<string, HydratedControlCell<R>>;
+} {
   const reuse = new Map(options.existingReuse);
+  const hydratedCells = new Map<string, HydratedControlCell<R>>();
   if (!options.ctx.mode.read) {
-    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0 };
+    return { reuse, hits: 0, misses: 0, bypassed: true, regraded: 0, hydratedCells };
+  }
+  const explicitRounds = options.rounds !== undefined;
+  const rawRounds = options.rounds ?? (DEFAULT_HYDRATE_ROUNDS as unknown as readonly R[]);
+  const targetRounds: R[] = [];
+  for (const r of rawRounds) {
+    if (Number.isInteger(r) && r >= 1 && !targetRounds.includes(r)) targetRounds.push(r);
   }
   const repoDir = options.ctx.repoDir ?? REPO;
   const sharedShas = {
@@ -1108,90 +1175,116 @@ export function hydrateControlCacheReuse(options: {
   let regraded = 0;
   for (const [armName, kind] of Object.entries(effectiveCtx.names)) {
     if (!CONTROL_ARM_KINDS.has(kind)) continue;
+    const armBuild = effectiveCtx.builds[armName];
+    const allowArmTreeDrift = Boolean(
+      armBuild &&
+        typeof armBuild.key === "string" &&
+        armBuild.key.length > 0 &&
+        typeof armBuild.gbrain_tree_sha256 === "string" &&
+        HEX64_RE.test(armBuild.gbrain_tree_sha256) &&
+        armBuild.inputs &&
+        typeof armBuild.inputs.builder_sha256 === "string" &&
+        HEX64_RE.test(armBuild.inputs.builder_sha256) &&
+        typeof armBuild.inputs.host_image === "string" &&
+        armBuild.inputs.host_image.length > 0,
+    );
+    const allowOfferingNameDrift = Boolean(effectiveCtx.armOfferingKeys?.has(armName));
     for (const model of options.models) {
       for (const task of options.tasks) {
-        for (let trial = 0; trial < options.trials; trial++) {
-          const cell = { model, arm: armName, task: task.id, round: 1 as const, trial };
-          const id = options.cellIdOf(cell);
-          if (reuse.has(id)) continue;
-          const { sessionKey, gradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round: 1, trial }, sharedShas);
-          const read = readControlCache<{
-            record: any;
-            delta: any;
-            judge_key: string | null;
-            upstream_key?: unknown;
-            workspace_archive?: WorkspaceArchive | null;
-            host_evidence?: HostEvidenceArchive | null;
-            shell_check_passed?: boolean;
-          }>(effectiveCtx.cacheDir, sessionKey, effectiveCtx.mode);
-          if (read.status === "hit" && read.entry?.payload?.record) {
-            const currentUpstreamKey = options.keyForCell(model, armName, task);
-            const storedUpstreamKey = read.entry.payload.upstream_key;
-            if (
-              (options.requireHostEvidence && (storedUpstreamKey === undefined || storedUpstreamKey === null)) ||
-              (storedUpstreamKey !== undefined && storedUpstreamKey !== null && JSON.stringify(storedUpstreamKey) !== JSON.stringify(currentUpstreamKey))
-            ) {
-              misses++;
-              continue;
-            }
-            if (options.requireHostEvidence && !hasRequiredHostLog(read.entry.payload.host_evidence, options.harness ?? "claude")) {
-              misses++;
-              continue;
-            }
-            const clonedRecord = structuredClone(read.entry.payload.record);
-            if (options.stagedPack && read.entry.grading_key !== gradingKey) {
-              const archive = read.entry.payload.workspace_archive;
-              const rawTask = rawTaskById.get(task.id);
-              if (!archive || archive.truncated || !rawTask) {
+        for (const round of targetRounds) {
+          for (let trial = 0; trial < options.trials; trial++) {
+            const cell = { model, arm: armName, task: task.id, round, trial };
+            const id = options.cellIdOf(cell);
+            if (reuse.has(id)) continue;
+            const { sessionKey, gradingKey } = buildControlCacheKeyForCell(effectiveCtx, { model, arm: armName, task, round, trial }, sharedShas);
+            const read = readControlCache<{
+              record: any;
+              delta: any;
+              judge_key: string | null;
+              upstream_key?: unknown;
+              workspace_archive?: WorkspaceArchive | null;
+              host_evidence?: HostEvidenceArchive | null;
+              shell_check_passed?: boolean;
+            }>(effectiveCtx.cacheDir, sessionKey, effectiveCtx.mode);
+            if (read.status === "hit" && read.entry?.payload?.record) {
+              const currentUpstreamKey = options.keyForCell(model, armName, task);
+              const storedUpstreamKey = read.entry.payload.upstream_key;
+              if (
+                (options.requireHostEvidence && (storedUpstreamKey === undefined || storedUpstreamKey === null)) ||
+                (storedUpstreamKey !== undefined &&
+                  storedUpstreamKey !== null &&
+                  !upstreamSessionKeysCompatible(storedUpstreamKey, currentUpstreamKey, {
+                    allowArmTreeDrift,
+                    allowOfferingNameDrift,
+                  }))
+              ) {
                 misses++;
                 continue;
               }
-              const verdict = regradeArchivedControlRecord({
-                rec: clonedRecord,
+              if (options.requireHostEvidence && !hasRequiredHostLog(read.entry.payload.host_evidence, options.harness ?? "claude")) {
+                misses++;
+                continue;
+              }
+              const clonedRecord = structuredClone(read.entry.payload.record);
+              clonedRecord.arm = armName;
+              clonedRecord.round = round;
+              clonedRecord.trial = trial;
+              if (options.stagedPack && read.entry.grading_key !== gradingKey) {
+                const archive = read.entry.payload.workspace_archive;
+                const rawTask = rawTaskById.get(task.id);
+                if (!archive || archive.truncated || !rawTask) {
+                  misses++;
+                  continue;
+                }
+                const verdict = regradeArchivedControlRecord({
+                  rec: clonedRecord,
+                  delta: read.entry.payload.delta ?? null,
+                  archive,
+                  shellCheckPassed: read.entry.payload.shell_check_passed,
+                  task,
+                  rawTask,
+                  sidecarEntry: effectiveCtx.entries?.[task.id] ?? null,
+                  stagedPack: options.stagedPack,
+                  skill: effectiveCtx.skill,
+                  out: options.out ?? tmpdir(),
+                  parentEnv: options.parentEnv ?? process.env,
+                });
+                if (verdict === "error") {
+                  misses++;
+                  continue;
+                }
+                regraded++;
+              }
+              const hostEvidence = read.entry.payload.host_evidence ?? null;
+              if (options.out && !options.deferMaterialize) {
+                const cellDir = join(
+                  options.out,
+                  "runs",
+                  String(model).replaceAll("/", "_"),
+                  String(armName),
+                  String(task.id),
+                  "r" + round + "-t" + trial,
+                );
+                materializeCachedCellEvidence(cellDir, clonedRecord, hostEvidence);
+              }
+              hits++;
+              hydratedCells.set(id, { cell, hostEvidence });
+              reuse.set(id, {
+                cell,
+                key: currentUpstreamKey,
+                record: clonedRecord,
                 delta: read.entry.payload.delta ?? null,
-                archive,
-                shellCheckPassed: read.entry.payload.shell_check_passed,
-                task,
-                rawTask,
-                sidecarEntry: effectiveCtx.entries?.[task.id] ?? null,
-                stagedPack: options.stagedPack,
-                skill: effectiveCtx.skill,
-                out: options.out ?? tmpdir(),
-                parentEnv: options.parentEnv ?? process.env,
+                judge_key: read.entry.payload.judge_key ?? null,
               });
-              if (verdict === "error") {
-                misses++;
-                continue;
-              }
-              regraded++;
+            } else if (explicitRounds || round === 1 || read.status !== "miss") {
+              misses++;
             }
-            if (options.out) {
-              const cellDir = join(
-                options.out,
-                "runs",
-                String(model).replaceAll("/", "_"),
-                String(armName),
-                String(task.id),
-                "r1-t" + trial,
-              );
-              materializeCachedCellEvidence(cellDir, clonedRecord, read.entry.payload.host_evidence ?? null);
-            }
-            hits++;
-            reuse.set(id, {
-              cell,
-              key: currentUpstreamKey,
-              record: clonedRecord,
-              delta: read.entry.payload.delta ?? null,
-              judge_key: read.entry.payload.judge_key ?? null,
-            });
-          } else {
-            misses++;
           }
         }
       }
     }
   }
-  return { reuse, hits, misses, bypassed: false, regraded };
+  return { reuse, hits, misses, bypassed: false, regraded, hydratedCells };
 }
 
 /** Persists completed, scored control-arm entries to durable public control cache (strictly no-op when !mode.write). */
@@ -1737,11 +1830,13 @@ export async function runManagedRealHost(options: {
   let shellCheckPassedCells = new Map<string, boolean>();
   let cacheCtx!: ControlCacheContext;
   let hydrated!: ReturnType<typeof hydrateControlCacheReuse>;
+  let controlArms = new Set<string>();
+  let existingReuse = new Map<string, any>();
 
   // Cover every setup/hydration/execution step after makeRig acquisition so Docker proxy/network
   // resources and budget leases are always closed on any exception.
   try {
-    const controlArms = new Set<string>(
+    controlArms = new Set<string>(
       Object.entries(options.names)
         .filter(([, kind]) => CONTROL_ARM_KINDS.has(kind))
         .map(([armName]) => armName),
@@ -1806,23 +1901,35 @@ export async function runManagedRealHost(options: {
         : undefined;
     const offering = buildArmOfferingConfigs(options.builds, options.names, options.skill, resolvedMode.mode);
     const offeringKeyByArm = new Map<string, Record<string, unknown>>();
+    const cacheOfferingKeyByArm = new Map<string, Record<string, unknown>>();
     if (offering) {
       for (const [armName, cfg] of Object.entries(offering)) {
         const loaded = loadLocalSkillIndex(cfg.index, cfg.forbiddenSlugs, cfg.arm);
-        offeringKeyByArm.set(armName, {
+        const forbiddenSlugs = cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort();
+        const baseOfferingKey = {
           mode: cfg.mode,
-          arm: cfg.arm,
           target_skill: cfg.targetSkill,
           inject_prompt: true,
           top_k: DEFAULT_OFFERING_TOP_K,
           timeout_ms: DEFAULT_OFFERING_TIMEOUT_MS,
           strict_embeddings: false,
-          forbidden_slugs: cfg.forbiddenSlugs.map(normalizeSlug).filter(Boolean).sort(),
-          index_sha256: serializeLocalSkillIndex(loaded).sha256,
+          forbidden_slugs: forbiddenSlugs,
           resolver_id: null,
           embed_id: null,
           allowed_index_arms: [],
           sandbox_telemetry_rel_path: null,
+        };
+        offeringKeyByArm.set(armName, {
+          ...baseOfferingKey,
+          arm: cfg.arm,
+          index_sha256: serializeLocalSkillIndex(loaded).sha256,
+        });
+        const canonicalArm = options.names[armName] ?? armName;
+        const canonicalLoaded = loadLocalSkillIndex({ ...cfg.index, arm: canonicalArm }, cfg.forbiddenSlugs, canonicalArm);
+        cacheOfferingKeyByArm.set(armName, {
+          ...baseOfferingKey,
+          arm: canonicalArm,
+          index_sha256: serializeLocalSkillIndex(canonicalLoaded).sha256,
         });
       }
     }
@@ -1830,7 +1937,7 @@ export async function runManagedRealHost(options: {
       options.stagedPack && existsSync(options.stagedPack.precheckPath)
         ? dirTreeSha256(dirname(options.stagedPack.precheckPath), new Set())
         : null;
-    const existingReuse = resume ? readJournal(out) : new Map();
+    existingReuse = resume ? readJournal(out) : new Map();
     const sidecarPath = report.contract!.ext?.path ?? null;
     const sidecarRel = sidecarPath ? relative(tasksDir, resolve(sidecarPath)).split(sep).join("/") : null;
     const fixtureTree = dirTreeSha256(
@@ -1857,7 +1964,7 @@ export async function runManagedRealHost(options: {
       timeoutS: call.timeoutS,
       entries,
       parentEnv: process.env,
-      armOfferingKeys: offeringKeyByArm,
+      armOfferingKeys: cacheOfferingKeyByArm,
       artifactsKeyPart: artifactsKeyPart ?? null,
       rawTasksById,
     };
@@ -1870,6 +1977,7 @@ export async function runManagedRealHost(options: {
       cellIdOf: cellId,
       stagedPack: options.stagedPack,
       out,
+      deferMaterialize: true,
       parentEnv: env,
       harness: call.host,
       requireHostEvidence: true,
@@ -1950,6 +2058,37 @@ export async function runManagedRealHost(options: {
   // records, cells.ndjson, and trial.json before rerunPlan ran; reused control cells keep their cached
   // or archive-regraded verdicts without missing-workspace degradation.
   finalizeEarlyStopRecords({ run, skippedCells, out, plannedTrials: call.trials, fullK: options.fullK, countStopSubcodes });
+  let executedControlHits = 0;
+  let executedControlMisses = 0;
+  let materializeErrors = 0;
+  for (const rec of run.input.records ?? []) {
+    if (!rec || !controlArms.has(String(rec.arm))) continue;
+    const recTask = String(rec.task ?? rec.task_id ?? "");
+    const recRound = rec.round ?? 1;
+    const recTrial = rec.trial ?? 0;
+    const id = cellId({ model: rec.model, arm: rec.arm, task: recTask, round: recRound, trial: recTrial });
+    const cachedHit = hydrated.hydratedCells.get(id);
+    if (cachedHit) {
+      const cellDir = join(
+        out,
+        "runs",
+        String(rec.model).replaceAll("/", "_"),
+        String(rec.arm),
+        recTask,
+        "r" + recRound + "-t" + recTrial,
+      );
+      try {
+        materializeCachedCellEvidence(cellDir, rec, cachedHit.hostEvidence);
+      } catch (err) {
+        // Best-effort after spend settled: never abort gskills-control-cache.json, verdict.json, or record.json.
+        materializeErrors++;
+        io.err("WARN control-cache materialize skipped for " + id + ": " + String((err as Error)?.message ?? err));
+      }
+      executedControlHits++;
+    } else if (options.controlCache.read && !existingReuse.has(id) && rec.outcome_state !== "skipped_math") {
+      executedControlMisses++;
+    }
+  }
   const freshJournal = [...readJournal(out).values()];
   let persistedWrites = 0;
   let persistError: string | null = null;
@@ -1974,9 +2113,10 @@ export async function runManagedRealHost(options: {
       {
         schema_version: 1,
         mode: options.controlCache.mode,
-        hits: hydrated.hits,
-        misses: hydrated.misses,
+        hits: options.controlCache.read ? executedControlHits : 0,
+        misses: options.controlCache.read ? executedControlMisses : 0,
         writes: persistedWrites,
+        ...(materializeErrors ? { materialize_errors: materializeErrors } : {}),
         ...(persistError ? { write_error: persistError } : {}),
       },
       null,
