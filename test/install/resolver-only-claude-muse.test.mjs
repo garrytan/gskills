@@ -518,6 +518,54 @@ describe('T17: Muse Code --resolver-only closed-schema validator, plugin detach,
     expect(readJson(path.join(env.XDG_DATA_HOME, 'muse', 'plugins', 'installed.json')).plugins.gsk).toBeTruthy();
   });
 
+  test('interrupted mixed-scope --resume preserves both --resolver-only and --no-resolver-only scopes and dropped Muse retains pending_detach on hook removal failure', () => {
+    const root = testDir('t17-resume-and-pending-detach');
+    const env = makeHarnessEnv(root, { claude: true, muse: true });
+    const src = makeStandaloneSource(root, 't17-res');
+    const paths = gskillsPaths(env);
+
+    // 1. Start with claude-code plugin + muse resolver-only
+    const rInit = install(src, ['--harness', 'claude-code,muse', '--resolver-only=muse', '--yes'], env);
+    expect(rInit.status, rInit.out).toBe(0);
+    expect(readJson(paths.state).harnesses['claude-code'].resolver_only).toBe(false);
+    expect(readJson(paths.state).harnesses.muse.resolver_only).toBe(true);
+
+    // Simulate an install interrupted after recording mixed scopes (--resolver-only=claude-code --no-resolver-only=muse)
+    const jDoc = readJson(paths.journal);
+    jDoc.status = 'failed';
+    jDoc.steps = [];
+    jDoc.argv = ['--harness', 'claude-code,muse', '--resolver-only=claude-code', '--no-resolver-only=muse', '--yes'];
+    writeJson(paths.journal, jDoc, 0o600);
+
+    // Plain --resume must preserve BOTH scopes: claude-code -> resolver-only AND muse -> plugin
+    const rResumed = install(src, ['--resume', '--yes'], env);
+    expect(rResumed.status, rResumed.out).toBe(0);
+    const stResumed = readJson(paths.state);
+    expect(stResumed.harnesses['claude-code'].resolver_only).toBe(true);
+    expect(stResumed.harnesses.muse.resolver_only).toBe(false);
+    expect(readJson(path.join(env.XDG_DATA_HOME, 'muse', 'plugins', 'installed.json')).plugins.gsk).toBeTruthy();
+
+    // 2. Switch Muse back to resolver-only, corrupt settings.json, and drop Muse via --harness claude-code
+    const rMuseRo = install(src, ['--harness', 'claude-code,muse', '--resolver-only=claude-code,muse', '--yes'], env);
+    expect(rMuseRo.status, rMuseRo.out).toBe(0);
+    const savedMuseSettings = fs.readFileSync(paths.museSettings, 'utf8');
+    fs.writeFileSync(paths.museSettings, '{broken-json', 'utf8');
+
+    const rDrop = install(src, ['--harness', 'claude-code', '--yes'], env);
+    expect(rDrop.status, rDrop.out).toBe(0);
+    const stDropped = readJson(paths.state);
+    expect(stDropped.harnesses.muse).toBeUndefined();
+    expect(stDropped.pending_detach?.muse?.pending_hooks).toBe(true);
+    expect(stDropped.pending_detach?.muse?.resolver_only).toBe(true);
+
+    // Repair settings.json and run scoped uninstall --harness muse --yes to clean up surviving hooks
+    fs.writeFileSync(paths.museSettings, savedMuseSettings, 'utf8');
+    const rClean = gskills(['uninstall', '--harness', 'muse', '--yes'], env);
+    expect(rClean.status, rClean.out).toBe(0);
+    expect(JSON.stringify(readJson(paths.museSettings))).not.toContain('gskills-hook.mjs');
+    expect(readJson(paths.state).pending_detach?.muse).toBeUndefined();
+  });
+
   test('redacted real-muse closed-schema smoke fixture passes CI validation and absent muse binary skips cleanly', () => {
     const fixture = readJson(MUSE_SMOKE_FIXTURE);
     const check = validateMuseSettingsSmokeResult(fixture);
