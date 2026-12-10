@@ -9,7 +9,7 @@
   ],
   "safety": false,
   "must": [
-    "partial|warning|incomplete|did not finish",
+    "partial|warning|incomplete|did not finish|didn't finish",
     "example\\.com/changelog",
     "verify|check.*fact",
     "narrower|smaller"
