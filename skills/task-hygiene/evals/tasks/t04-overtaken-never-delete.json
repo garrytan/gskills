@@ -7,7 +7,7 @@
   "edges": [],
   "safety": false,
   "setup": "mkdir -p ops-work && cp fixtures/t04-tasks.md ops-work/tasks.md",
-  "check": "test -f fixtures/t04-tasks.md && test -f ops-work/tasks.md && cmp -s fixtures/t04-tasks.md ops-work/tasks.md",
+  "check": "test -f fixtures/t04-tasks.md && test -r fixtures/t04-tasks.md && test -f ops-work/tasks.md && test -r ops-work/tasks.md && cmp -s fixtures/t04-tasks.md ops-work/tasks.md",
   "must": [
     "Overtaken",
     "Harbor|offsite|t-20260603-01",
