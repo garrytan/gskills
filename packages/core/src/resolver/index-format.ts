@@ -862,6 +862,9 @@ export class IndexReader {
   /** Package-internal diagnostic: true when serving from an in-memory buffer rather than fd pread. */
   get _isInMemory(): boolean { return this.buf !== null; }
 
+  /** Byte length of the opened index file (from the in-memory buffer or opened fd, never re-opening by path). */
+  get fileSize(): number { return this.buf !== null ? this.buf.byteLength : fstatSync(this.fd).size; }
+
   static open(
     path: string,
     fixArgv?: string[],

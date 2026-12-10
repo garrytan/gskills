@@ -995,3 +995,168 @@ test('IndexReader.df validates 1 <= df <= n, mixed v3+v4 corpora size ngramTotal
   assert.equal(unpinnedPub.output.meta.index_stale, true);
   writeFileSync(join(pubCatDir, 'receipt.json'), origRecStr);
 });
+
+test('pre-v1.1.0 hardening: no-op rebuild generations reset retry cap, digest verification catches same-size tampering, and calibrated v4 gate blocks long noisy turns', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'core-v4-harden-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const host = makeHost(root);
+  const skills = [
+    {
+      id: 'qr-maker',
+      name: 'qr-maker',
+      description: 'Generate scannable QR code PNG images from URLs',
+      triggers: ['generate a qr code', 'create qr code png'],
+      body: 'Use this skill to render QR code PNGs for links.',
+    },
+    {
+      id: 'cron-guard',
+      name: 'cron-guard',
+      description: 'Audit crontab schedules so jobs never fire twice in local mode',
+      triggers: ['audit crontab schedule', 'job firing twice'],
+      body: 'Inspect cron schedules, local mode flags, use patterns, and double-firing triggers.',
+    },
+    ...Array.from({ length: 120 }, (_, i) => ({
+      id: 'pad-skill-' + String(i).padStart(3, '0'),
+      name: 'pad-skill-' + String(i).padStart(3, '0'),
+      description: 'Specialized domain reference ' + i + ' for widgets' + (i < 8 ? ' in local mode' : ''),
+      triggers: ['run widget task ' + i],
+      body: 'Reference guide for widget procedure ' + i + (i < 16 ? ' using local mode settings.' : '.'),
+    })),
+  ];
+  const skillsDir = join(root, 'skills');
+  for (const s of skills) {
+    const d = join(skillsDir, s.id);
+    mkdirSync(d, { recursive: true });
+    const trigs = s.triggers.map((x) => '  - ' + JSON.stringify(x)).join('\n');
+    writeFileSync(join(d, 'SKILL.md'), '---\nname: ' + s.name + '\ndescription: ' + JSON.stringify(s.description) + '\ntriggers:\n' + trigs + '\n---\n' + s.body + '\n');
+  }
+  await buildSkillIndex({ catalog: 'codex-user', dirs: [skillsDir], harness: 'codex' }, { runtime: host, env: {} });
+  writeFileSync(host.paths.configFile, JSON.stringify({ skills: { resolver: { enabled: true, harnesses: ['codex'], auto_rebuild: true } } }));
+
+  // 1. Real no-op rebuilds (same index_hash, incremented receipt.build.generation & built_at) never exhaust MAX_REBUILD_ATTEMPTS
+  const catDir = join(host.paths.stateRoot, 'skill-index', 'codex-user');
+  const recPath = join(catDir, 'receipt.json');
+  const stampPath = join(host.paths.stateRoot, 'skill-index', 'logs', 'spawn-codex-user.stamp');
+  const firstHash = JSON.parse(readFileSync(recPath, 'utf8')).index.index_hash;
+  const spawned = [];
+  let seq = 0;
+  const runStaleTurn = async () => {
+    seq++;
+    const out = [];
+    await runSkillResolverLane('user-prompt', 'codex', {
+      runtime: host,
+      stdin: Readable.from([JSON.stringify({ prompt: 'generate a qr code', cwd: root, session_id: 's-gen-' + seq })]),
+      write: async (s) => { out.push(s); },
+      exit: () => {},
+      env: {},
+      adapters: { spawn: { spawnDetached(argv) { spawned.push(argv); return true; } } },
+    });
+    return out;
+  };
+  const touchQr = (bumpMs) => {
+    const future = new Date(Date.now() + bumpMs);
+    utimesSync(join(skillsDir, 'qr-maker', 'SKILL.md'), future, future);
+  };
+  for (let round = 1; round <= 4; round++) {
+    // Perform an actual no-op rebuild (identical SKILL.md bytes -> identical index_hash, higher build.generation)
+    if (round > 1) {
+      await buildSkillIndex({ catalog: 'codex-user', dirs: [skillsDir], harness: 'codex' }, { runtime: host, env: {} });
+    }
+    const recNow = JSON.parse(readFileSync(recPath, 'utf8'));
+    assert.equal(recNow.index.index_hash, firstHash, 'no-op rebuild keeps index_hash identical');
+    assert.equal(recNow.build.generation, round, 'no-op rebuild increments build.generation');
+    rmSync(join(catDir, 'stat-check.stamp'), { force: true });
+    touchQr(round * 10_000);
+    await runStaleTurn();
+    assert.equal(spawned.length, round, 'successful no-op rebuild generation ' + round + ' must reset retry cap');
+  }
+  // Same unchanged generation still caps at MAX_REBUILD_ATTEMPTS = 3 (1 prior + 2 retries)
+  const baseCount = spawned.length;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    rmSync(join(catDir, 'stat-check.stamp'), { force: true });
+    if (existsSync(stampPath)) {
+      const old = new Date(Date.now() - 120_000);
+      utimesSync(stampPath, old, old);
+    }
+    await runStaleTurn();
+  }
+  assert.equal(spawned.length - baseCount, 2, 'unchanged generation must still cap at 3 total attempts (1 prior + 2 retries)');
+
+  // 2. Same-size tamper in index.bin body (header digest intact) is caught by verifyDigest and by expected_catalog_hash
+  const binPath = join(catDir, 'index.bin');
+  const origBin = readFileSync(binPath);
+  const origRecStr = readFileSync(recPath, 'utf8');
+  const origRec = JSON.parse(origRecStr);
+  const sameSizeMut = Buffer.from(origBin);
+  sameSizeMut[sameSizeMut.length - 1] ^= 0xff;
+  writeFileSync(binPath, sameSizeMut);
+
+  await assert.rejects(
+    () => resolveSkills(
+      { message: 'generate a qr code png', harness: 'codex' },
+      { runtime: host, catalogs: ['codex-user'], offline: true, verifyDigest: true, env: {} },
+    ),
+    (e) => e instanceof ResolverError && e.code === 'skill_index_incompatible' && e.context?.reason === 'corrupt',
+    'verifyDigest must reject same-size tampered index.bin',
+  );
+  await assert.rejects(
+    () => resolveSkills(
+      { message: 'generate a qr code png', harness: 'codex', expected_catalog_hash: origRec.catalog.catalog_hash },
+      { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+    ),
+    (e) => e instanceof ResolverError && e.code === 'skill_index_incompatible' && e.context?.reason === 'corrupt',
+    'pinned expected_catalog_hash resolve must reject same-size tampered index.bin',
+  );
+
+  // Stripping receipt.index.index_hash is also rejected when verifyDigest is enabled
+  writeFileSync(binPath, origBin);
+  const noHashRec = JSON.parse(origRecStr);
+  noHashRec.index.index_hash = '';
+  writeFileSync(recPath, JSON.stringify(noHashRec, null, 2));
+  await assert.rejects(
+    () => resolveSkills(
+      { message: 'generate a qr code png', harness: 'codex' },
+      { runtime: host, catalogs: ['codex-user'], offline: true, verifyDigest: true, env: {} },
+    ),
+    (e) => e instanceof ResolverError && e.code === 'skill_index_incompatible' && e.context?.reason === 'corrupt',
+    'verifyDigest must reject empty receipt index_hash',
+  );
+  writeFileSync(recPath, origRecStr);
+
+  // 3. Calibrated v4 gate: short focused skill query passes, long noisy coding turn grazing incidental words is gated, top_gate=0 disables gate, and v3 preserves raw ratio check
+  const focused = await resolveSkills(
+    { message: 'Generate a QR code PNG for https://example.com', harness: 'codex' },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.equal(focused.output.suggestions[0]?.id, 'qr-maker');
+  assert.ok(focused.output.block.length > 0);
+
+  const noisyPrompt = 'Debug why my React strict mode server component rerenders inside local webpack development when hydrating nested suspense portals';
+  const noisyCoding = await resolveSkills(
+    { message: noisyPrompt, harness: 'codex' },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.equal(noisyCoding.output.block, '');
+  assert.equal(noisyCoding.output.block_reason, 'weak_top_match');
+
+  const gateOff = await resolveSkills(
+    { message: noisyPrompt, harness: 'codex', top_gate: 0 },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.ok(gateOff.output.suggestions.length > 0, 'top_gate=0 must disable the calibrated v4 gate');
+
+  // Verify legacy v3 catalog keeps raw ratio >= top_gate behavior verbatim
+  convertCatalogToV3(host.paths.stateRoot, 'codex-user', { ownerPrefix: 'gskills' });
+  const v3Focused = await resolveSkills(
+    { message: 'Generate a QR code PNG for https://example.com', harness: 'codex' },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.equal(v3Focused.output.suggestions[0]?.id, 'qr-maker');
+  assert.ok(v3Focused.output.block.length > 0);
+
+  const stricter = await resolveSkills(
+    { message: 'Generate a QR code PNG for https://example.com', harness: 'codex', top_gate: 10 },
+    { runtime: host, catalogs: ['codex-user'], offline: true, env: {} },
+  );
+  assert.equal(stricter.output.block, '', 'higher top_gate must tighten the calibrated v4 gate monotonically');
+});

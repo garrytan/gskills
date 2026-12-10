@@ -65,12 +65,12 @@ import { readResolverSettings, type ResolverSettings, validateSessionTokenBudget
 import { formatCliPrefix, ResolverError } from './errors.js';
 import { appendDailyLogSync, RESOLVER_LOG } from './daily-log.js';
 import { ensureDir, writeFileAtomic } from './fsutil.js';
-import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX } from './limits.js';
-import { TOKENIZER_ID } from './tokenize.js';
+import { EXCLUDE_MAX, MATCH_STRENGTHS, type MatchStrength, STRENGTH_FIELDS, TOP_GATE_DEFAULT, TOP_GATE_MAX, TOP_K_DEFAULT, TOP_K_MAX, V4_GATE_BASE, V4_GATE_CATALOG_REF, V4_GATE_CATALOG_SLOPE, V4_GATE_COVERAGE_WEIGHT, V4_GATE_MIN_QIDF_FOR_RESCUE, V4_GATE_NGRAM_WEIGHT, V4_GATE_RATIO_FLOOR } from './limits.js';
+import { queryTerms, TOKENIZER_ID } from './tokenize.js';
 import { corruptIndexError, EXACT_NAME_PREFIX, incompatibleIndexError, IndexReader, RANKER_ID, RANKER_VERSION, SUPPORTED_READ_RANKER_VERSIONS } from './index-format.js';
 import { NGRAM_FLOOR } from './ngram.js';
 import { assertCatalogName, catalogFile, logsDir } from './paths.js';
-import { extractSelectorCandidates, isAcknowledgement, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
+import { extractSelectorCandidates, isAcknowledgement, maxIdf, mentionsSkillNormalized, rankIndex, reasonText, type CorpusStats, type RankResult } from './rank.js';
 import { commitSession, freshState, loadSession, sessionKey, type SessionState, type TurnDelta } from './session.js';
 import { PICKER_FULL_CATALOG_MAX, PICKER_SHORTLIST, pickSkills, routerTimeoutMs, type PickerSkill, type PickOutcome, type RouterFallbackCode } from './router.js';
 import { readBounded } from './fsutil.js';
@@ -167,6 +167,8 @@ export interface ResolveOptions {
   router?: boolean | 'openclaw';
   /** Word matching only, whatever the settings say: no skill vectors (so the message never goes to the embedding provider), no model picker and no rebuild stamp. gbrain propose passes it (d14). */
   offline?: boolean;
+  /** Authenticate each opened index.bin against receipt.index.index_hash via IndexReader.fileDigest() (always enforced when input.expected_catalog_hash is set). */
+  verifyDigest?: boolean;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   /** Test/fault-injection hook invoked before expanding each composable primary. */
@@ -203,6 +205,7 @@ export interface ResolveResult {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 function invalid(message: string, suggestion: string): ResolverError {
@@ -300,7 +303,7 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
   const ix = IndexReader.open(catalogFile(home, name, 'index.bin'), fix, prefix, undefined, name);
   let publishing = false;
   try {
-    const size = statSync(catalogFile(home, name, 'index.bin')).size;
+    const size = ix.fileSize;
     if (size !== receipt.index.size || ix.header.ranker.version !== receipt.ranker.version) {
       const again = readReceipt(home, name);
       if (again && again.index.size === size && again.ranker?.version === ix.header.ranker.version) receipt = again;
@@ -308,6 +311,38 @@ export function openCatalogIndex(home: string, name: string, prefix?: readonly s
     }
   } catch (e) { ix.close(); throw e; }
   return { name, receipt, ix, publishing };
+}
+
+/** Verify an opened catalog's index.bin bytes match receipt.index.index_hash (no second-path TOCTOU). */
+function verifyOpenedCatalogDigest(home: string, entry: OpenedCatalog, prefix?: readonly string[]): void {
+  const { size, sha256: actual } = entry.ix.fileDigest();
+  const matches = (r: BuildReceipt | null): boolean =>
+    Boolean(r && typeof r.index?.index_hash === 'string' && SHA256_HEX_RE.test(r.index.index_hash)
+      && r.index.index_hash.toLowerCase() === actual
+      && r.index.size === size
+      && r.ranker?.version === entry.ix.header.ranker.version);
+  if (matches(entry.receipt)) return;
+  const again = readReceipt(home, entry.name);
+  if (again && matches(again)) {
+    entry.receipt = again;
+    entry.publishing = false;
+    return;
+  }
+  const prevHash = typeof entry.receipt.index?.index_hash === 'string' ? entry.receipt.index.index_hash.toLowerCase() : '';
+  const againHash = typeof again?.index?.index_hash === 'string' ? again.index.index_hash.toLowerCase() : '';
+  const concurrentlyChanged = Boolean(again && (againHash !== prevHash || again.index?.size !== entry.receipt.index?.size));
+  if (concurrentlyChanged || entry.publishing) {
+    entry.publishing = true;
+    return;
+  }
+  const reason = !SHA256_HEX_RE.test(prevHash)
+    ? 'receipt.json is missing a valid index.index_hash checksum'
+    : 'index.bin checksum does not match receipt.json';
+  throw corruptIndexError(reason, {
+    catalog: entry.name,
+    fixArgv: entry.receipt.build?.rebuild_argv ?? undefined,
+    prefix,
+  });
 }
 
 /**
@@ -510,7 +545,23 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
     return wanted;
   };
   try {
-    for (const n of names) { const l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null }; loaded.push(l); l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want); check(); }
+    const mustVerifyDigest = Boolean(opts.verifyDigest || input.expected_catalog_hash !== undefined);
+    for (const n of names) {
+      const l: Loaded = { ...source.open(home, n, opts.runtime.rebuildCommandPrefix), stale: null };
+      loaded.push(l);
+      if (mustVerifyDigest) {
+        verifyOpenedCatalogDigest(home, l, opts.runtime.rebuildCommandPrefix);
+        if (opts.verifyDigest && l.publishing && input.expected_catalog_hash === undefined) {
+          throw corruptIndexError('index.bin and receipt.json disagree (mid-publish or tampered)', {
+            catalog: l.name,
+            fixArgv: l.receipt.build?.rebuild_argv ?? undefined,
+            prefix: opts.runtime.rebuildCommandPrefix,
+          });
+        }
+      }
+      l.stale = await turnStaleness(home, l, now, settings.autoRebuild && !opts.offline, opts, want);
+      check();
+    }
     const single = loaded.length === 1 ? loaded[0]! : null;
     const catalog = loaded.map(l => l.name).join('+');
     const catalogHash = single ? single.receipt.catalog.catalog_hash : sha(JSON.stringify(loaded.map(l => [l.name, l.receipt.catalog.catalog_hash])));
@@ -596,13 +647,40 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         return df;
       },
     };
+    const queryIdfRatioOf = (text: string): number => {
+      if (total <= 0) return 0;
+      const mIdf = maxIdf(total);
+      if (mIdf <= 0) return 0;
+      let sum = 0;
+      for (const q of queryTerms(text)) {
+        if (!q.direct) continue;
+        const df = corpus.dfOf(q.term);
+        sum += Math.log(1 + (total - df + 0.5) / (df + 0.5));
+      }
+      return sum / mIdf;
+    };
+    const passesLexicalGate = (c: number, ratio: number, ngramSim: number, qIdfR: number): boolean => {
+      const gate = input.top_gate;
+      if (gate === undefined || gate <= 0) return true;
+      if (!loaded[c]!.ix.hasNgrams) return ratio >= gate;
+      const scale = gate / TOP_GATE_DEFAULT;
+      if (ratio < V4_GATE_RATIO_FLOOR * scale) return false;
+      if (qIdfR < V4_GATE_MIN_QIDF_FOR_RESCUE && ratio < gate) return false;
+      const thr = (V4_GATE_BASE + V4_GATE_CATALOG_SLOPE * Math.log(Math.max(1, total / V4_GATE_CATALOG_REF))) * scale;
+      const calibrated = ratio + V4_GATE_COVERAGE_WEIGHT * (ratio / Math.max(1, qIdfR)) + V4_GATE_NGRAM_WEIGHT * ngramSim;
+      return calibrated >= thr;
+    };
     const rankText = (text: string): RankResult[] => loaded.map(l => { const r = rankIndex(l.ix, text, check, corpus); check(); return r; });
-    const hasNgramQualifying = (rs: readonly RankResult[]): boolean => rs.some(r =>
-      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : x.ratio >= input.top_gate)),
+    const hasNgramQualifying = (rs: readonly RankResult[], qIdfR: number): boolean => rs.some((r, c) =>
+      r.ranked.some(x => x.ngramSim > NGRAM_FLOOR && (input.top_gate === undefined ? x.ratio > 0 : passesLexicalGate(c, x.ratio, x.ngramSim, qIdfR))),
     );
-    let ranks = rankText(input.message);
-    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks) && input.previous_user_message?.trim()) {
-      ranks = rankText(input.previous_user_message);
+    let queryText = input.message;
+    let queryIdfRatio = queryIdfRatioOf(queryText);
+    let ranks = rankText(queryText);
+    if (ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks, queryIdfRatio) && input.previous_user_message?.trim()) {
+      queryText = input.previous_user_message;
+      queryIdfRatio = queryIdfRatioOf(queryText);
+      ranks = rankText(queryText);
     }
     const metaOf = (c: number, doc: number) => loaded[c]!.ix.meta(doc);
 
@@ -676,7 +754,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
       }
       return docs;
     });
-    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks);
+    const noLexOrNgram = ranks.every(r => r.idfSum === 0) && !hasNgramQualifying(ranks, queryIdfRatio);
     if (!pick && noLexOrNgram && !nearHit && exactDocs.every(d => d.length === 0)) {
       return finish({ ...base, no_skill: true, no_skill_reason: 'no_match', block_reason: 'no_match' }, { tokens: 0, suggested: [], resuggested: [] });
     }
@@ -800,7 +878,7 @@ async function resolveInner(input: ReturnType<typeof normalizeTurnInput>, opts: 
         picked.push(x);
       });
     }
-    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : x.ratio >= input.top_gate!);
+    const passesGate = (x: Cand) => (cos[x.c] ? near(x) : passesLexicalGate(x.c, x.ratio, ranks[x.c]!.ngramSimOf(x.doc), queryIdfRatio));
     const gated = !pick && input.top_gate !== undefined && picked.length > 0 && !picked.some(x => x.explicit) && !picked.some(passesGate);
     if (gated) picked.length = 0;
     const isEligibleProject = (x: Cand) => loaded[x.c]!.receipt.catalog.scope === 'project' && x.ratio >= 0.25;

@@ -522,8 +522,14 @@ async function scheduleStaleRebuilds(
       if (!subArgv) continue;
       const recVer = validShape ? String(receipt.ranker.version) : 'invalid';
       const recHash = validShape && typeof receipt.index?.index_hash === 'string' ? receipt.index.index_hash : 'nohash';
+      const recBuildGen = validShape && typeof receipt.build?.generation === 'number' && Number.isInteger(receipt.build.generation)
+        ? String(receipt.build.generation)
+        : 'nogen';
+      const recBuiltAt = validShape && typeof receipt.build?.built_at === 'string' && receipt.build.built_at
+        ? receipt.build.built_at
+        : 'nobuilt';
       const kind = incompatible ? 'incompat' : upgradeable ? 'upgrade' : stale ? 'stale' : 'fallback';
-      const generation = `${recVer}:${recHash}:${kind}`;
+      const generation = `${recVer}:${recHash}:${recBuildGen}:${recBuiltAt}:${kind}`;
       candidates.push({ name, argv: subArgv, generation, stale, incompatible, upgradeable });
     } catch (e) {
       if ((e as NodeJS.ErrnoException | null)?.code !== 'ENOENT') sawIncompatible = true;

@@ -60,6 +60,9 @@ jobs:
 
       - name: Determine candidate tag and runtime delta
         id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           HEAD_SHA="$(git rev-parse HEAD)"
           STABLE_SHA="$(git rev-parse --verify --quiet 'refs/tags/stable^{commit}' || true)"
@@ -137,12 +140,27 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             WANT_PROMOTE="${{ inputs.promote_stable }}"
           fi
-          if [ "$TAG_EXISTS" = "true" ] && [ "$WANT_PROMOTE" != "true" ]; then
+          RELEASE_ASSETS_MISSING="false"
+          if [ "$TAG_EXISTS" = "true" ] && [ "$RUNTIME_CHANGED" = "true" ]; then
+            CORE_VER="$(node -p "require('./packages/core/package.json').version")"
+            EXPECTED_TGZ="gskills-core-${CORE_VER}.tgz"
+            EXPECTED_SUM="${EXPECTED_TGZ}.sha256"
+            if RELEASE_ASSETS="$(gh release view "$NEXT_TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null)"; then
+              if ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_TGZ" || ! printf '%s\n' "$RELEASE_ASSETS" | grep -Fxq "$EXPECTED_SUM"; then
+                RELEASE_ASSETS_MISSING="true"
+                echo "GitHub Release $NEXT_TAG is missing required @gskills/core assets ($EXPECTED_TGZ / $EXPECTED_SUM); resuming release."
+              fi
+            else
+              RELEASE_ASSETS_MISSING="true"
+              echo "GitHub Release $NEXT_TAG does not exist yet for runtime-changing tag; resuming release."
+            fi
+          fi
+          if [ "$TAG_EXISTS" = "true" ] && [ "$WANT_PROMOTE" != "true" ] && [ "$RELEASE_ASSETS_MISSING" != "true" ]; then
             echo "needs_release=false" >> "$GITHUB_OUTPUT"
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
             echo "runtime_changed=$RUNTIME_CHANGED" >> "$GITHUB_OUTPUT"
             echo "promote_stable_due=$PROMOTE_DUE" >> "$GITHUB_OUTPUT"
-            echo "HEAD $HEAD_SHA already tagged $NEXT_TAG and stable promotion is not due; skipping duplicate tag."
+            echo "HEAD $HEAD_SHA already tagged $NEXT_TAG with required release assets and stable promotion is not due; skipping duplicate tag."
             exit 0
           fi
           echo "needs_release=true" >> "$GITHUB_OUTPUT"

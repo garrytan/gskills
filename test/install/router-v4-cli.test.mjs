@@ -307,5 +307,55 @@ describe('router v4 CLI diagnostics and doctor integration', () => {
     expect(gbEntry?.status).toBe('linked_incompatible');
     const localCodexEntry = docMixedJson.doctor.resolver_indexes.find((x) => x.catalog === 'codex-user' && x.owner === 'gskills');
     expect(localCodexEntry?.active).toBe(false);
+
+    // 9. Pre-v1.1.0 doctor & offline resolve hardening on standalone codex-user:
+    //    (a) same-size body tamper caught by offline skills resolve --text (without leaking prompt)
+    //    (b) missing/empty receipt.index.index_hash fails doctor as GSKILLS_INDEX_CORRUPT
+    //    (c) unsupported receipt.schema_version or ranker.id fails doctor as GSKILLS_INDEX_INCOMPATIBLE
+    //    (d) completely deleted configured standalone catalog directory fails doctor as GSKILLS_INDEX_CORRUPT
+    delete st.harnesses.hermes;
+    st.install_profile = 'standalone';
+    delete st.resolver_state_root;
+    fs.writeFileSync(statePath, JSON.stringify(st, null, 2));
+    fs.rmSync(hermesCatDir, { recursive: true, force: true });
+    fs.writeFileSync(binPath, origBin);
+    fs.writeFileSync(recPath, origRec);
+
+    const sameSizeMut = Buffer.from(origBin);
+    sameSizeMut[sameSizeMut.length - 1] ^= 0xff;
+    fs.writeFileSync(binPath, sameSizeMut);
+    const resSameSize = run(process.execPath, [cli, 'skills', 'resolve', '--catalog', 'codex-user', '--text', 'SECRET_SAME_SIZE_TOKEN', '--json'], env);
+    expect(resSameSize.status).toBe(1);
+    expect(resSameSize.stdout + resSameSize.stderr).not.toContain('SECRET_SAME_SIZE_TOKEN');
+    expect(jsonError(resSameSize).code).toBe('GSKILLS_INDEX_CORRUPT');
+
+    fs.writeFileSync(binPath, origBin);
+    const strippedHash = JSON.parse(origRec.toString('utf8'));
+    strippedHash.index.index_hash = '';
+    fs.writeFileSync(recPath, JSON.stringify(strippedHash, null, 2));
+    const docNoHash = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docNoHash.status).toBe(1);
+    expect(JSON.parse(docNoHash.stdout).doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+
+    const badSchema = JSON.parse(origRec.toString('utf8'));
+    badSchema.schema_version = 9;
+    fs.writeFileSync(recPath, JSON.stringify(badSchema, null, 2));
+    const docBadSchema = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docBadSchema.status).toBe(1);
+    expect(JSON.parse(docBadSchema.stdout).doctor.code).toBe('GSKILLS_INDEX_INCOMPATIBLE');
+
+    const badRankerId = JSON.parse(origRec.toString('utf8'));
+    badRankerId.ranker.id = 'other-ranker';
+    fs.writeFileSync(recPath, JSON.stringify(badRankerId, null, 2));
+    const docBadRanker = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docBadRanker.status).toBe(1);
+    expect(JSON.parse(docBadRanker.stdout).doctor.code).toBe('GSKILLS_INDEX_INCOMPATIBLE');
+
+    fs.rmSync(catDir, { recursive: true, force: true });
+    const docMissingCat = run(process.execPath, [cli, 'doctor', '--json'], env);
+    expect(docMissingCat.status).toBe(1);
+    const docMissingJson = JSON.parse(docMissingCat.stdout);
+    expect(docMissingJson.doctor.code).toBe('GSKILLS_INDEX_CORRUPT');
+    expect(docMissingJson.doctor.resolver_indexes.some((x) => x.catalog === 'codex-user' && x.status === 'corrupt')).toBe(true);
   });
 });
