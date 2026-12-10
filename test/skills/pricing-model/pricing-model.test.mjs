@@ -204,4 +204,34 @@ describe("pricing-model", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("records price_x_cac sensitivity breaches and aggregates unrounded unit profit in portfolio", () => {
+    const spec = {
+      currency: "USD",
+      fixed_monthly_cost: 995.5,
+      sensitivity: {
+        price_deltas_pct: [0],
+        churn_deltas_pct: [0],
+        cac_deltas_pct: [0, 300],
+      },
+      tiers: [
+        {
+          id: "pro",
+          name: "Pro",
+          price_monthly: 10,
+          variable_cost_monthly: 0.044,
+          cac: 80,
+          monthly_churn_rate: 0.05,
+          active_customers: 100,
+        },
+      ],
+    };
+    const res = evaluatePricingModel(spec, { includeSensitivity: true });
+    // Unrounded GP/customer = 9.956 -> 100 customers = 995.60 >= 995.50 (rounded 9.96 would be 996, or 9.954 would differ)
+    expect(res.portfolio.gross_profit_monthly).toBe(995.6);
+    expect(res.portfolio.breakeven_covered).toBe(true);
+    const sens = res.sensitivity[0];
+    expect(sens.breach_count).toBeGreaterThan(0);
+    expect(sens.sample_breaches.some((b) => b.axis === "price_x_cac" && b.cac_delta_pct === 300)).toBe(true);
+  });
 });

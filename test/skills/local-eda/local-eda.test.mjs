@@ -270,6 +270,36 @@ describe("local-eda skill", () => {
       expect(sketchCol.distinct_exact).toBe(false);
       expect(sketchCol.distinct_count).toBe(2);
       expect(sketchCol.warnings).not.toContain("constant_column");
+
+      // 4. Numeric JSONL payment cards are redacted across sample_rows, top_values, and numeric extrema
+      const cardJsonl = path.join(tmp, "cards.jsonl");
+      fs.writeFileSync(cardJsonl, JSON.stringify({ id: 1, pan: 4111111111111111 }) + "\n" + JSON.stringify({ id: 2, pan: 4242424242424242 }) + "\n", "utf8");
+      const cardProf = profileFile(cardJsonl);
+      const cardJson = JSON.stringify(cardProf);
+      expect(cardJson).not.toContain("4111111111111111");
+      expect(cardJson).not.toContain("4242424242424242");
+      const panCol = cardProf.columns.find((c) => c.name === "pan");
+      expect(panCol.pii_flags).toContain("payment_card");
+      expect(panCol.numeric.redacted).toBe(true);
+      expect(panCol.numeric.min).toBeNull();
+      expect(panCol.numeric.max).toBeNull();
+
+      // 5. Preview reservoir charges --max-accumulator-bytes and cannot exceed budget
+      const bigPrevCsv = path.join(tmp, "big-preview.csv");
+      const bigRows = ["payload"];
+      for (let i = 0; i < 60; i += 1) bigRows.push("v" + i + "_" + "x".repeat(200));
+      fs.writeFileSync(bigPrevCsv, bigRows.join("\n") + "\n", "utf8");
+      const prevProf = profileFile(bigPrevCsv, { maxAccumulatorBytes: 1024, sampleRows: 60 });
+      const previewBytes = Buffer.byteLength(JSON.stringify(prevProf.sample_rows), "utf8");
+      expect(previewBytes).toBeLessThanOrEqual(1024);
+
+      // 6. Duplicate CSV header a,a,a_2 preserves all 3 physical columns with 0 malformed rows
+      const dupHdrCsv = path.join(tmp, "dup-hdr.csv");
+      fs.writeFileSync(dupHdrCsv, "a,a,a_2\n1,2,3\n4,5,6\n", "utf8");
+      const dupProf = profileFile(dupHdrCsv);
+      expect(dupProf.column_count).toBe(3);
+      expect(dupProf.malformed_rows).toBe(0);
+      expect(dupProf.columns.map((c) => c.name)).toEqual(["a", "a_3", "a_2"]);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

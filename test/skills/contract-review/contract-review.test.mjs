@@ -167,6 +167,15 @@ describe("contract-review skill", () => {
       const clobber = spawnSync(process.execPath, [sym, "scan", "--source", doc, "--out", outLink, "--json"], { encoding: "utf8" });
       expect(clobber.status).toBe(2);
       expect(JSON.parse(clobber.stderr).error.code).toBe("GSKILLS_LEGAL_DEST_EXISTS");
+
+      // Verify fails cleanly when report.doc_id is not among loaded --source documents even with findings: []
+      const badRep = path.join(tmp, "bad-docid.json");
+      fs.writeFileSync(badRep, JSON.stringify({ doc_id: "nonexistent.txt", disclaimer: "Not legal advice.", findings: [] }), "utf8");
+      const badVer = spawnSync(process.execPath, [SCRIPT, "verify", "--source", doc, "--report", badRep, "--json"], { encoding: "utf8" });
+      expect(badVer.status).toBe(5);
+      const parsedBad = JSON.parse(badVer.stdout);
+      expect(parsedBad.ok).toBe(false);
+      expect(parsedBad.verification_errors.some((e) => e.code === "doc_not_found")).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

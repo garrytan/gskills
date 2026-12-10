@@ -300,12 +300,22 @@ function buildSensitivityForTier(tier, cfg, deltas) {
       const cac = tier.cac * (1 + dCac / 100);
       const ltvCac = cac > 0 ? ltv / cac : null;
       const payback = gp > 0 && cac > 0 ? cac / gp : (cac === 0 ? 0 : null);
-      row.cells.push({
+      const cell = {
         cac_delta_pct: dCac,
         cac: round2(cac),
         ltv_cac: round2(ltvCac),
         payback_months: round2(payback),
-      });
+      };
+      row.cells.push(cell);
+      if ((ltvCac !== null && ltvCac < cfg.min_ltv_cac) || (payback !== null && payback > cfg.max_payback_months) || gp <= 0) {
+        breachPoints.push({
+          axis: "price_x_cac",
+          price_delta_pct: dp,
+          cac_delta_pct: dCac,
+          ltv_cac: cell.ltv_cac,
+          payback_months: cell.payback_months,
+        });
+      }
     }
     priceByCac.push(row);
   }
@@ -590,7 +600,7 @@ export function evaluatePricingModel(spec, { config = DEFAULT_CONFIG, disabled =
   if (staffedTiers.length > 0) {
     const totalCustomers = staffedTiers.reduce((s, t) => s + t.active_customers, 0);
     const totalMrr = staffedTiers.reduce((s, t) => s + t.price_monthly * t.active_customers, 0);
-    const totalGp = staffedTiers.reduce((s, t) => s + (t.gross_profit_monthly ?? 0) * t.active_customers, 0);
+    const totalGp = staffedTiers.reduce((s, t) => s + (t.price_monthly - t.variable_cost_monthly) * t.active_customers, 0);
     const blendedArpa = totalCustomers > 0 ? totalMrr / totalCustomers : 0;
     const blendedGm = totalMrr > 0 ? (totalGp / totalMrr) * 100 : 0;
     portfolio = {

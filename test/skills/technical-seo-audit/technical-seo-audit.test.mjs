@@ -306,5 +306,26 @@ describe("technical-seo-audit", () => {
     }
     const bigRes = lintRobotsTxt(bigLines.join("\n"), { targetPath: "/x" });
     expect(bigRes.target_blocked).toBe(true);
+    expect(bigRes.blocks_all).toBe(true);
+    expect(bigRes.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(true);
+
+    // Budget exhaustion fails closed and emits explicit seo/robots-analysis-truncated finding
+    const truncLines = ["User-agent: *", "Disallow: /"];
+    for (let i = 0; i < 400; i += 1) {
+      truncLines.push("Allow: /same/p" + i);
+      truncLines.push("Disallow: /same/p" + i + "*");
+    }
+    const truncRes = lintRobotsTxt(truncLines.join("\n"), { targetPath: "/x" });
+    expect(truncRes.blocks_all).toBe(true);
+    expect(truncRes.findings.some((f) => f.rule_id === "seo/robots-analysis-truncated")).toBe(true);
+    expect(truncRes.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(true);
+
+    // Crawler-specific googlebot noindex is detected even when generic robots says index,follow
+    const botHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Example page title for SEO</title><meta name="description" content="A clean meta description that has enough characters for testing crawler noindex tags."><meta name="robots" content="index,follow"><meta name="googlebot" content="noindex"><link rel="canonical" href="https://example.com/page"></head><body><h1>Hello</h1></body></html>';
+    const botReport = lintHtmlSeo(botHtml, { pageUrl: "https://example.com/page" });
+    expect(botReport.noindex).toBe(true);
+    const botFinding = botReport.findings.find((f) => f.rule_id === "seo/noindex-detected");
+    expect(botFinding).toBeDefined();
+    expect(botFinding.crawler).toBe("googlebot");
   });
 });

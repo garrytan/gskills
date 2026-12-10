@@ -145,6 +145,14 @@ export function redactValue(value, depth = 0) {
     out = scrubSecrets(out, [], { redactShapes: true });
     return out;
   }
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1e12) {
+    const digits = String(value);
+    if (/^\d{13,19}$/.test(digits) && luhnValid(digits)) return "[REDACTED_CARD]";
+  }
+  if (typeof value === "bigint") {
+    const digits = String(value < 0n ? -value : value);
+    if (/^\d{13,19}$/.test(digits) && luhnValid(digits)) return "[REDACTED_CARD]";
+  }
   if (typeof value !== "object") return value;
   if (depth >= 32) {
     try {
@@ -294,6 +302,10 @@ class ColumnAccumulator {
 
     if (c.kind === "integer" || c.kind === "float") {
       const x = c.num;
+      if (c.kind === "integer") {
+        const rawDigits = c.str.replace(/^[+-]/, "");
+        if (/^\d{13,19}$/.test(rawDigits) && luhnValid(rawDigits)) this.piiFlags.add("payment_card");
+      }
       this.numCount += 1;
       const delta = x - this.numMean;
       this.numMean += delta / this.numCount;
@@ -400,6 +412,21 @@ class ColumnAccumulator {
 
     let numericStats = null;
     if (this.numCount > 0) {
+      if (redact && this.piiFlags.has("payment_card")) {
+        numericStats = {
+          count: this.numCount,
+          min: null,
+          max: null,
+          mean: null,
+          stddev: null,
+          quantiles_sample_size: 0,
+          quantiles_exact: false,
+          quantiles: { p05: null, p25: null, p50: null, p75: null, p95: null },
+          iqr_outlier_sample_count: 0,
+          iqr_outlier_rate: 0,
+          redacted: true,
+        };
+      } else {
       const sorted = [...this.numReservoir].sort((a, b) => a - b);
       const q = (p) => {
         if (sorted.length === 0) return null;
@@ -439,6 +466,7 @@ class ColumnAccumulator {
         iqr_outlier_sample_count: sampleOutliers,
         iqr_outlier_rate: hasQuantiles ? Number((sampleOutliers / sorted.length).toFixed(6)) : 0,
       };
+      }
     }
 
     const warnings = [];
@@ -768,8 +796,17 @@ export function profileFile(filePath, {
   let duplicateRows = 0;
   const seenRowHashes = new Set();
 
-  // Uniform Algorithm R row preview reservoir (zero prefix bias)
+  // Uniform Algorithm R row preview reservoir (zero prefix bias, bounded by accumulator budget)
   const previewReservoir = [];
+  const previewRowBytes = [];
+  const clipPreviewValue = (v, depth = 0) => {
+    if (typeof v === "string") return v.length > MAX_STORED_VALUE_CHARS ? v.slice(0, MAX_STORED_VALUE_CHARS) : v;
+    if (!v || typeof v !== "object" || depth >= 32) return v;
+    if (Array.isArray(v)) return v.map((el) => clipPreviewValue(el, depth + 1));
+    const clipped = {};
+    for (const [ck, cv] of Object.entries(v)) clipped[ck] = clipPreviewValue(cv, depth + 1);
+    return clipped;
+  };
 
   const ensureColumn = (name) => {
     const cleanName = String(name ?? "").trim() || ("col_" + (columns.length + 1));
@@ -823,13 +860,27 @@ export function profileFile(filePath, {
       }
     }
 
-    // Uniform reservoir sample of preview rows (no prefix bias)
+    // Uniform reservoir sample of clipped preview rows bounded by accumulator budget
     if (sampleRows > 0) {
+      const clippedRow = {};
+      for (const [pk, pv] of Object.entries(rowObj)) clippedRow[pk] = clipPreviewValue(redact ? redactValue(pv) : pv);
+      const rowBytes = Buffer.byteLength(JSON.stringify(clippedRow), "utf8");
       if (previewReservoir.length < sampleRows) {
-        previewReservoir.push(rowObj);
+        if (budget.used + rowBytes <= budget.max) {
+          previewReservoir.push(clippedRow);
+          previewRowBytes.push(rowBytes);
+          budget.used += rowBytes;
+        }
       } else {
         const j = Math.floor(rng() * totalRows);
-        if (j < sampleRows) previewReservoir[j] = rowObj;
+        if (j < sampleRows) {
+          const delta = rowBytes - previewRowBytes[j];
+          if (budget.used + delta <= budget.max) {
+            previewReservoir[j] = clippedRow;
+            previewRowBytes[j] = rowBytes;
+            budget.used += delta;
+          }
+        }
       }
     }
 
@@ -885,12 +936,21 @@ export function profileFile(filePath, {
             if (fields.length > 0 && fields[0].startsWith("\ufeff")) {
               fields[0] = fields[0].slice(1);
             }
-            const seenNames = new Map();
-            for (let c = 0; c < fields.length; c += 1) {
-              const rawName = fields[c].trim() || ("col_" + (c + 1));
-              const cnt = (seenNames.get(rawName) || 0) + 1;
-              seenNames.set(rawName, cnt);
-              ensureColumn(cnt === 1 ? rawName : rawName + "_" + cnt);
+            const rawNames = fields.map((f, c) => f.trim() || ("col_" + (c + 1)));
+            const reservedLiterals = new Set(rawNames);
+            const usedNames = new Set();
+            for (let c = 0; c < rawNames.length; c += 1) {
+              const base = rawNames[c];
+              let chosen = base;
+              if (usedNames.has(chosen)) {
+                let suffix = 2;
+                while (usedNames.has(base + "_" + suffix) || reservedLiterals.has(base + "_" + suffix)) {
+                  suffix += 1;
+                }
+                chosen = base + "_" + suffix;
+              }
+              usedNames.add(chosen);
+              ensureColumn(chosen);
             }
             return true;
           }
@@ -912,22 +972,8 @@ export function profileFile(filePath, {
     closeSync(fd);
   }
 
-  const clipPreviewValue = (v, depth = 0) => {
-    if (typeof v === "string") return v.length > MAX_STORED_VALUE_CHARS ? v.slice(0, MAX_STORED_VALUE_CHARS) : v;
-    if (!v || typeof v !== "object" || depth >= 32) return v;
-    if (Array.isArray(v)) return v.map((el) => clipPreviewValue(el, depth + 1));
-    const clipped = {};
-    for (const [ck, cv] of Object.entries(v)) clipped[ck] = clipPreviewValue(cv, depth + 1);
-    return clipped;
-  };
   const finalCols = columns.map((c) => c.finalize({ totalRows, redact }));
-  const finalSamples = previewReservoir.map((row) => {
-    const out = {};
-    for (const [k, v] of Object.entries(row)) {
-      out[k] = clipPreviewValue(redact ? redactValue(v) : v);
-    }
-    return out;
-  });
+  const finalSamples = previewReservoir;
 
   const piiColumns = finalCols.filter((c) => c.pii_flags.length > 0).map((c) => c.name);
   const warnings = [];

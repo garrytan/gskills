@@ -356,8 +356,8 @@ export function welchTTest(input = {}) {
   const df = Math.pow(v1 + v2, 2) / ((v1 * v1) / (n1 - 1) + (v2 * v2) / (n2 - 1));
 
   let pValue;
-  if (alternative === "two-sided") pValue = 2 * (1 - studentTCdf(Math.abs(t), df));
-  else if (alternative === "greater") pValue = 1 - studentTCdf(t, df);
+  if (alternative === "two-sided") pValue = 2 * studentTCdf(-Math.abs(t), df);
+  else if (alternative === "greater") pValue = studentTCdf(-t, df);
   else pValue = studentTCdf(t, df);
 
   const tCrit = studentTQuantile(1 - alpha / 2, df);
@@ -892,15 +892,17 @@ export function powerAnalysis(input = {}) {
 
   if (mode === "means") {
     const sd = input.sd ?? 1;
-    const delta = input.delta !== undefined ? Math.abs(input.delta)
-      : (input.effect_size !== undefined ? Math.abs(input.effect_size) * sd : NaN);
+    const signedDelta = input.delta !== undefined
+      ? (typeof input.delta === "number" ? input.delta : NaN)
+      : (input.effect_size !== undefined ? (typeof input.effect_size === "number" ? input.effect_size * sd : NaN) : NaN);
     if (!Number.isFinite(sd) || sd <= 0) {
       throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/sd", expected: "positive number", received: String(sd) });
     }
-    if (!Number.isFinite(delta) || delta <= 0) {
-      throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/delta", expected: "positive MDE delta or effect_size", received: String(delta) });
+    if (!Number.isFinite(signedDelta) || signedDelta === 0) {
+      throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/delta", expected: "non-zero MDE delta or effect_size", received: String(signedDelta) });
     }
-    const d = delta / sd;
+    const delta = Math.abs(signedDelta);
+    const d = signedDelta / sd;
 
     if (input.n1 !== undefined) {
       const n1 = input.n1;
@@ -909,10 +911,16 @@ export function powerAnalysis(input = {}) {
         throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/n1", expected: "integer >= 2", received: String(n1) });
       }
       const se = sd * Math.sqrt(1 / n1 + 1 / n2);
-      const ncp = delta / se;
-      const achieved = alternative === "two-sided"
-        ? (1 - normalCdf(zAlpha - ncp)) + normalCdf(-zAlpha - ncp)
-        : 1 - normalCdf(zAlpha - ncp);
+      const signedNcp = signedDelta / se;
+      const absNcp = Math.abs(signedNcp);
+      let achieved;
+      if (alternative === "two-sided") {
+        achieved = Math.min(1, normalCdf(absNcp - zAlpha) + normalCdf(-absNcp - zAlpha));
+      } else if (alternative === "greater") {
+        achieved = normalCdf(signedNcp - zAlpha);
+      } else {
+        achieved = normalCdf(-signedNcp - zAlpha);
+      }
       const z80 = normalQuantile(0.8);
       const mde80 = (zAlpha + z80) * se;
       return {
@@ -924,7 +932,7 @@ export function powerAnalysis(input = {}) {
         n1,
         n2,
         total_n: n1 + n2,
-        delta,
+        delta: signedDelta,
         sd,
         cohens_d: d,
         achieved_power: achieved,
@@ -934,10 +942,15 @@ export function powerAnalysis(input = {}) {
       };
     }
 
+    if ((alternative === "greater" && signedDelta < 0) || (alternative === "less" && signedDelta > 0)) {
+      throw statError("INFEASIBLE_DIRECTION", "One-sided alternative '" + alternative + "' opposes the signed effect (" + signedDelta + "); sample size cannot achieve target power.", {
+        fix: "Align delta/effect_size sign with alternative, or use alternative='two-sided'.",
+      });
+    }
     const targetPower = input.power ?? 0.8;
     validateAlpha(1 - targetPower, "/power");
     const zBeta = normalQuantile(targetPower);
-    const n1Exact = ((1 + 1 / ratio) * Math.pow((zAlpha + zBeta) / d, 2));
+    const n1Exact = ((1 + 1 / ratio) * Math.pow((zAlpha + zBeta) / (delta / sd), 2));
     const n1 = Math.ceil(n1Exact);
     const n2 = Math.ceil(n1 * ratio);
     return {
@@ -967,7 +980,8 @@ export function powerAnalysis(input = {}) {
     if (!Number.isFinite(p2) || p2 <= 0 || p2 >= 1 || p2 === p1) {
       throw schemaError({ skill: SKILL, prefix: "STAT", pointer: "/treatment_rate", expected: "number in (0, 1) differing from baseline_rate", received: String(p2) });
     }
-    const diff = Math.abs(p2 - p1);
+    const signedDiff = p2 - p1;
+    const diff = Math.abs(signedDiff);
     const pBar = (p1 + ratio * p2) / (1 + ratio);
     const nullStd = Math.sqrt(pBar * (1 - pBar) * (1 + 1 / ratio));
     const altStd = Math.sqrt(p1 * (1 - p1) + (p2 * (1 - p2)) / ratio);
@@ -982,10 +996,14 @@ export function powerAnalysis(input = {}) {
       const pb = (p1 + rActual * p2) / (1 + rActual);
       const seNull = Math.sqrt(pb * (1 - pb) * (1 / n1 + 1 / n2));
       const seAlt = Math.sqrt((p1 * (1 - p1)) / n1 + (p2 * (1 - p2)) / n2);
-      const upperTail = normalCdf((diff - zAlpha * seNull) / seAlt);
-      const achieved = alternative === "two-sided"
-        ? Math.min(1, upperTail + normalCdf((-diff - zAlpha * seNull) / seAlt))
-        : upperTail;
+      let achieved;
+      if (alternative === "two-sided") {
+        achieved = Math.min(1, normalCdf((diff - zAlpha * seNull) / seAlt) + normalCdf((-diff - zAlpha * seNull) / seAlt));
+      } else if (alternative === "greater") {
+        achieved = normalCdf((signedDiff - zAlpha * seNull) / seAlt);
+      } else {
+        achieved = normalCdf((-signedDiff - zAlpha * seNull) / seAlt);
+      }
       const z80 = normalQuantile(0.8);
       const mde80 = (zAlpha + z80) * Math.sqrt(p1 * (1 - p1) * (1 / n1 + 1 / n2));
       return {
@@ -999,7 +1017,7 @@ export function powerAnalysis(input = {}) {
         total_n: n1 + n2,
         baseline_rate: p1,
         treatment_rate: p2,
-        mde: p2 - p1,
+        mde: signedDiff,
         achieved_power: achieved,
         mde_at_80_power: mde80,
         underpowered: achieved < 0.8,
@@ -1007,6 +1025,11 @@ export function powerAnalysis(input = {}) {
       };
     }
 
+    if ((alternative === "greater" && signedDiff < 0) || (alternative === "less" && signedDiff > 0)) {
+      throw statError("INFEASIBLE_DIRECTION", "One-sided alternative '" + alternative + "' opposes the treatment minus baseline difference (" + signedDiff + "); sample size cannot achieve target power.", {
+        fix: "Align treatment_rate/mde direction with alternative, or use alternative='two-sided'.",
+      });
+    }
     const targetPower = input.power ?? 0.8;
     validateAlpha(1 - targetPower, "/power");
     const zBeta = normalQuantile(targetPower);
@@ -1069,12 +1092,30 @@ export function runBatchSpec(spec) {
     const id = item.id || ("check_" + (i + 1));
     const computed = runTestDispatch(item.test, item.params || {});
     const tol = item.tolerance ?? 1e-4;
+    if (typeof tol !== "number" || !Number.isFinite(tol) || tol < 0) {
+      throw schemaError({
+        skill: SKILL,
+        prefix: "STAT",
+        pointer: "/checks/" + i + "/tolerance",
+        expected: "finite non-negative number",
+        received: String(item.tolerance),
+      });
+    }
     const itemMismatches = [];
     if (item.expected && typeof item.expected === "object") {
       for (const [k, expVal] of Object.entries(item.expected)) {
         const actVal = computed[k];
         if (typeof expVal === "number") {
-          if (typeof actVal !== "number" || Math.abs(actVal - expVal) > tol) {
+          if (!Number.isFinite(expVal)) {
+            throw schemaError({
+              skill: SKILL,
+              prefix: "STAT",
+              pointer: "/checks/" + i + "/expected/" + k,
+              expected: "finite number",
+              received: String(expVal),
+            });
+          }
+          if (typeof actVal !== "number" || !Number.isFinite(actVal) || Math.abs(actVal - expVal) > tol) {
             itemMismatches.push({ field: k, expected: expVal, actual: actVal, tolerance: tol });
           }
         } else if (actVal !== expVal) {

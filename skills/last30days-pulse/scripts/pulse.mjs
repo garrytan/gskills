@@ -713,6 +713,7 @@ export function processPulseItems(rawItems, { nowMs, days, config = DEFAULT_CONF
   for (const item of rawItems || []) {
     const canonical = canonicalizeUrl(item.url);
     if (!canonical) { excluded.invalid_url++; continue; }
+    const displayUrl = sanitizeUrlForReport(canonical);
     const ts = parseTimestampMs(item.published_at);
     if (ts === null) { excluded.undated++; continue; }
     if (ts < windowStartMs) { excluded.stale++; continue; }
@@ -720,7 +721,8 @@ export function processPulseItems(rawItems, { nowMs, days, config = DEFAULT_CONF
     accepted.push({
       source: String(item.source || "unknown"),
       title: String(item.title || "").trim(),
-      url: canonical,
+      dedup_key: canonical,
+      url: displayUrl,
       published_at: new Date(ts).toISOString(),
       published_ms: ts,
       author: item.author || null,
@@ -742,9 +744,9 @@ export function processPulseItems(rawItems, { nowMs, days, config = DEFAULT_CONF
   for (const it of accepted) {
     const maxLg = sourceMaxLog.get(it.source);
     const normEng = it.engagement === null ? 0.5 : (maxLg > 0 ? Math.log1p(it.engagement) / maxLg : 0.5);
-    const existing = byUrl.get(it.url);
+    const existing = byUrl.get(it.dedup_key);
     if (!existing) {
-      byUrl.set(it.url, {
+      byUrl.set(it.dedup_key, {
         title: it.title,
         url: it.url,
         published_at: it.published_at,

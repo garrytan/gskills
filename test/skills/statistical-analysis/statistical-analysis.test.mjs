@@ -295,5 +295,28 @@ describe("statistical-analysis skill", () => {
     }
     expect(caught).not.toBeNull();
     expect(caught.code).toBe("GSKILLS_STAT_LIMIT_EXCEEDED");
+
+    // Directional one-sided power respects effect sign (proportions & means)
+    const propGreater = powerAnalysis({ mode: "proportions", baseline_rate: 0.25, treatment_rate: 0.75, n1: 100, n2: 100, alpha: 0.05, alternative: "greater" });
+    const propLess = powerAnalysis({ mode: "proportions", baseline_rate: 0.25, treatment_rate: 0.75, n1: 100, n2: 100, alpha: 0.05, alternative: "less" });
+    expect(propGreater.achieved_power).toBeGreaterThan(0.99);
+    expect(propLess.achieved_power).toBeLessThan(1e-6);
+    expect(() => powerAnalysis({ mode: "proportions", baseline_rate: 0.25, treatment_rate: 0.75, alpha: 0.05, power: 0.8, alternative: "less" })).toThrow(/opposes/i);
+
+    const meanGreater = powerAnalysis({ mode: "means", delta: 1.0, sd: 1.0, n1: 50, n2: 50, alpha: 0.05, alternative: "greater" });
+    const meanLess = powerAnalysis({ mode: "means", delta: 1.0, sd: 1.0, n1: 50, n2: 50, alpha: 0.05, alternative: "less" });
+    expect(meanGreater.achieved_power).toBeGreaterThan(0.99);
+    expect(meanLess.achieved_power).toBeLessThan(1e-6);
+    expect(() => powerAnalysis({ mode: "means", delta: 1.0, sd: 1.0, alpha: 0.05, power: 0.8, alternative: "less" })).toThrow(/opposes/i);
+
+    // Welch extreme-tail p-value preserves representable tail instead of cancelling to 0
+    const extremeWelch = welchTTest({ mean1: 2, mean2: 0, sd1: 1, sd2: 1, n1: 100, n2: 100, alternative: "two-sided" });
+    expect(extremeWelch.p_value).toBeGreaterThan(1e-35);
+    expect(Math.abs(extremeWelch.p_value - 7.6171284e-32) / 7.6171284e-32).toBeLessThan(1e-4);
+
+    // Batch verification rejects non-numeric tolerance strings cleanly
+    expect(() => runBatchSpec({
+      checks: [{ id: "bad-tol", test: "welch-t", params: { a: [1, 2, 3], b: [1, 2, 3] }, expected: { p_value: 0 }, tolerance: "abc" }],
+    })).toThrow(/tolerance|non-negative/i);
   });
 });

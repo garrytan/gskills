@@ -474,12 +474,23 @@ describe("last30days-pulse", () => {
     expect(cleaned).toContain("ok=1");
     expect(cleaned).toContain("tab=2");
 
-    // canonicalizeUrl preserves non-secret ?code= params so distinct deal/product URLs are never merged
+    // canonicalizeUrl keeps distinct ?code= dedup keys while processPulseItems redacts emitted ?code= values
     expect(canonicalizeUrl("https://example.org/deal?code=SPRING")).not.toBe(
       canonicalizeUrl("https://example.org/deal?code=FALL"),
     );
     expect(canonicalizeUrl("https://example.org/deal?code=SPRING&token=secret")).toBe(
       "https://example.org/deal?code=SPRING",
     );
+    const nowMs = Date.parse("2026-12-10T00:00:00Z");
+    const processed = processPulseItems([
+      { source: "hn", title: "Spring offer", url: "https://example.org/deal?code=SPRING_SECRET", published_at: "2026-12-09T00:00:00Z", engagement: 10 },
+      { source: "hn", title: "Fall offer", url: "https://example.org/deal?code=FALL_SECRET", published_at: "2026-12-09T01:00:00Z", engagement: 12 },
+    ], { nowMs, days: 30 });
+    expect(processed.stats.deduped_items).toBe(2);
+    expect(processed.stats.exact_duplicates_merged).toBe(0);
+    const serialized = JSON.stringify(processed);
+    expect(serialized).not.toContain("SPRING_SECRET");
+    expect(serialized).not.toContain("FALL_SECRET");
+    expect(processed.items[0].url).toContain("code=[REDACTED]");
   });
 });

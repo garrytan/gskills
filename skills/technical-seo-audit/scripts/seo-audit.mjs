@@ -322,7 +322,7 @@ export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Se
         for (const d of bucket) {
           if (d.pattern.length <= allowLen) continue;
           checks += 1;
-          if (checks > MAX_DISALLOW_CHECKS) { budgetExceeded = true; return false; }
+          if (checks > MAX_DISALLOW_CHECKS) { budgetExceeded = true; return true; }
           if (robotsRuleMatches(probe, d.pattern)) return true;
         }
       }
@@ -346,7 +346,7 @@ export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Se
         break;
       }
       if (budgetExceeded) {
-        hasEffectiveAllow = true;
+        add("seo/robots-analysis-truncated", "medium", "robots.txt Allow/Disallow coverage check hit the " + MAX_DISALLOW_CHECKS + "-comparison safety limit; treating root Disallow as active.", { limit: MAX_DISALLOW_CHECKS });
         break;
       }
     }
@@ -506,11 +506,12 @@ export function lintHtmlSeo(htmlInput, { pageUrl = null, config = DEFAULT_CONFIG
   const lang = (htmlTag?.attrs?.lang || "").trim();
   if (!lang) add("seo/missing-html-lang", "medium", "meta", 'Root <html> element lacks a lang attribute.');
 
-  const robotsMeta = metaByName("robots") || metaByName("googlebot");
-  const robotsDirectives = (robotsMeta?.attrs?.content || "").toLowerCase();
-  const hasNoindex = /\bnoindex\b/.test(robotsDirectives);
-  if (hasNoindex) {
-    add("seo/noindex-detected", "high", "indexability", 'Page declares robots "noindex" directive (' + robotsMeta.attrs.content + ').', { content: robotsMeta.attrs.content });
+  const robotsMetas = metas.filter((m) => /^(?:robots|googlebot|bingbot|googlebot-news)$/i.test((m.attrs.name || "").trim()));
+  const noindexMetas = robotsMetas.filter((m) => /\bnoindex\b/i.test(m.attrs.content || ""));
+  const hasNoindex = noindexMetas.length > 0;
+  for (const nm of noindexMetas) {
+    const crawler = (nm.attrs.name || "robots").trim().toLowerCase();
+    add("seo/noindex-detected", "high", "indexability", "Page declares " + crawler + ' "noindex" directive (' + nm.attrs.content + ").", { crawler, content: nm.attrs.content });
   }
 
   const missingOg = ["og:title", "og:description", "og:image"].filter((p) => !metaByProp(p)?.attrs?.content?.trim());

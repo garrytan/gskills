@@ -1003,6 +1003,14 @@ export function verifyReport(report, loadedSources, {
         received: typeof report.doc_id,
       });
     }
+    if (!resolveDoc(loadedSources.docs, report.doc_id)) {
+      verificationErrors.push({
+        code: "doc_not_found",
+        pointer: "/doc_id",
+        doc_id: report.doc_id,
+        message: "Report doc_id '" + report.doc_id + "' does not match any loaded --source document.",
+      });
+    }
     if (!Array.isArray(report.findings)) {
       throw schemaError({
         skill,
