@@ -637,6 +637,119 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     // 8. pluginNeedsRefresh respects custom market parameter
     expect(pluginNeedsRefresh(paths, { plugin: 'gsk', market: 'custom-unregistered' })).toBe(false);
   });
+
+  test('single-skill git repo excludes .git, same-version cache repair heals, local edits preserved/backed up, and corrupt sources.json fails closed', () => {
+    const root = testDir('claude-mat-r5-hardening');
+    const env = makeClaudeEnv(root);
+    const { origin } = publish(root, 'v1.0.0', 'skills-v1', { edit: addStandaloneBrainModes });
+    git(origin, 'tag', '-f', 'stable', 'v1.0.0^{}');
+    expect(install(origin, ['--standalone', '--release', 'v1.0.0', '--origin', origin, '--harness', 'claude-code', '--yes'], env).status).toBe(0);
+    const paths = gskillsPaths(env);
+
+    // 1. Single-skill git repo (root SKILL.md beside .git/ with config and external symlink inside .git/hooks)
+    const singleGitRepo = path.join(root, 'solo-git-skill');
+    writeSkill(singleGitRepo, 'solo-git-skill', 'Solo git skill v1.\n');
+    fs.mkdirSync(path.join(singleGitRepo, '.git', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(singleGitRepo, '.git', 'config'), '[remote "origin"]\n\turl = https://example.invalid/private.git\n');
+    const extHook = path.join(root, 'external-hook.sh');
+    fs.writeFileSync(extHook, '#!/bin/sh\n');
+    fs.symlinkSync(extHook, path.join(singleGitRepo, '.git', 'hooks', 'pre-commit'));
+    const linkGit = gskills(['mine', 'link', singleGitRepo, '--load', '--json'], env);
+    expect(linkGit.status, linkGit.out).toBe(0);
+    const matSolo = path.join(pluginSkills(paths), 'solo-git-skill');
+    expect(fs.existsSync(path.join(matSolo, 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(matSolo, '.git'))).toBe(false);
+    const cacheSolo = path.join(installedInstallPath(paths), 'skills', 'solo-git-skill');
+    expect(fs.existsSync(path.join(cacheSolo, '.git'))).toBe(false);
+    // Refreshing an unchanged single-skill git repo must be a clean no-op (digest ignores .git)
+    const refSolo = gskills(['mine', 'refresh', '--json'], env);
+    expect(refSolo.status, refSolo.out).toBe(0);
+    expect(JSON.parse(refSolo.stdout).updated).toEqual([]);
+
+    // 2. Local edits inside a materialized copy are NOT silently overwritten on mine refresh or sync
+    const matSkillFile = path.join(matSolo, 'SKILL.md');
+    fs.writeFileSync(matSkillFile, '---\nname: solo-git-skill\ndescription: Test skill solo-git-skill.\n---\n\nUser local edit in Claude plugin.\n');
+    const refKeep = gskills(['mine', 'refresh', '--json'], env);
+    expect(refKeep.status, refKeep.out).toBe(0);
+    const refKeepJson = JSON.parse(refKeep.stdout);
+    expect(refKeepJson.skipped.some((s) => s.skill === 'solo-git-skill' && s.reason === 'local-edit')).toBe(true);
+    expect(fs.readFileSync(matSkillFile, 'utf8')).toContain('User local edit in Claude plugin.');
+    // Idle sync also preserves local edits
+    const syncKeep = gskills(['sync', '--json'], env);
+    expect(syncKeep.status, syncKeep.out).toBe(0);
+    expect(fs.readFileSync(matSkillFile, 'utf8')).toContain('User local edit in Claude plugin.');
+    // Explicit mine refresh --force backs up local edits to set-aside/claude-linked-edits/ before refreshing
+    const refForce = gskills(['mine', 'refresh', '--force', '--json'], env);
+    expect(refForce.status, refForce.out).toBe(0);
+    const refForceJson = JSON.parse(refForce.stdout);
+    expect(refForceJson.backed_up_edits.length).toBe(1);
+    expect(fs.readFileSync(path.join(refForceJson.backed_up_edits[0].backup, 'SKILL.md'), 'utf8')).toContain('User local edit in Claude plugin.');
+    expect(fs.readFileSync(matSkillFile, 'utf8')).toContain('Solo git skill v1.');
+
+    // 3. Same-version forced cache repair heals poisoned cache even when claude plugin update is a same-version no-op
+    const cacheDirBefore = installedInstallPath(paths);
+    const poisonedCacheSkill = path.join(cacheDirBefore, 'skills', 'solo-git-skill');
+    fs.rmSync(poisonedCacheSkill, { recursive: true, force: true });
+    fs.symlinkSync(singleGitRepo, poisonedCacheSkill);
+    expect(findEscapingPluginSymlinks(cacheDirBefore).length).toBeGreaterThan(0);
+    expect(pluginNeedsRefresh(paths, { state: readJson(paths.state) })).toBe(true);
+    // Marketplace update failure must NOT be silently ignored
+    expect(() => refreshInstalledPlugin(paths, readJson(paths.state), { ...env, FAKE_CLAUDE_FAIL_MARKETPLACE_UPDATE: '1' }, { force: true })).toThrow();
+    // With FAKE_CLAUDE_SAME_VERSION_NOOP=1, plugin update exits 0 without recopying; fallback reinstall heals cache
+    const healSameVer = gskills(['mine', 'refresh', '--json'], { ...env, FAKE_CLAUDE_SAME_VERSION_NOOP: '1' });
+    expect(healSameVer.status, healSameVer.out).toBe(0);
+    const cacheDirAfter = installedInstallPath(paths);
+    expect(findEscapingPluginSymlinks(cacheDirAfter)).toEqual([]);
+    expect(fs.lstatSync(path.join(cacheDirAfter, 'skills', 'solo-git-skill')).isSymbolicLink()).toBe(false);
+
+    // 4. pluginNeedsRefresh checks escaping symlinks BEFORE plugin.json/digest and fails closed on broken link + corrupt plugin.json
+    const pJsonPath = path.join(path.dirname(pluginSkills(paths)), '.claude-plugin', 'plugin.json');
+    const origPluginJson = fs.readFileSync(pJsonPath, 'utf8');
+    const brokenEscape = path.join(pluginSkills(paths), 'dangling-escape');
+    fs.symlinkSync(path.join(root, 'does-not-exist-outside'), brokenEscape);
+    fs.writeFileSync(pJsonPath, '{corrupt json');
+    expect(pluginNeedsRefresh(paths, { state: readJson(paths.state) })).toBe(true);
+    // Unlink must still work without crashing in claudePluginStamp even with a dangling escaping symlink in pluginSkills
+    fs.writeFileSync(pJsonPath, origPluginJson);
+    fs.rmSync(brokenEscape, { force: true });
+    // Local edit before unlink is backed up to set-aside/claude-linked-edits/
+    fs.writeFileSync(matSkillFile, '---\nname: solo-git-skill\ndescription: Test skill solo-git-skill.\n---\n\nUnsaved edit before unlink.\n');
+    const unlinkRes = gskills(['mine', 'unlink', singleGitRepo, '--json'], env);
+    expect(unlinkRes.status, unlinkRes.out).toBe(0);
+    const unlinkJson = JSON.parse(unlinkRes.stdout);
+    expect(unlinkJson.backed_up_edits?.length).toBe(1);
+    expect(fs.readFileSync(path.join(unlinkJson.backed_up_edits[0].backup, 'SKILL.md'), 'utf8')).toContain('Unsaved edit before unlink.');
+
+    // 5. Corrupt private/sources.json MUST NOT make gskills doctor fail open when escaping symlinks exist
+    const privPath = path.join(paths.gskills, 'private', 'sources.json');
+    const origPriv = fs.readFileSync(privPath, 'utf8');
+    fs.writeFileSync(privPath, '{not valid json');
+    const corruptEscape = path.join(pluginSkills(paths), 'corrupt-escape');
+    fs.symlinkSync(singleGitRepo, corruptEscape);
+    const docCorrupt = gskills(['doctor', '--json'], env);
+    expect(docCorrupt.status, docCorrupt.out).toBe(1);
+    const docCorruptJson = JSON.parse(docCorrupt.stdout);
+    expect(docCorruptJson.doctor.code).toBe('GSKILLS_DOCTOR_CLAUDE_PLUGIN');
+    expect(docCorruptJson.doctor.claude_plugin.status).toBe('mismatch');
+    fs.rmSync(corruptEscape, { force: true });
+    fs.writeFileSync(privPath, origPriv);
+
+    // 6. parseClaudePluginList closes plugin blocks on blank lines/dedent so trailing errors never taint healthy gsk@gsk-local
+    const trailingNoise = [
+      'Installed plugins:',
+      '',
+      '  ❯ gsk@gsk-local',
+      '    Version: 1.0.0',
+      '    Status: ✔ enabled',
+      '',
+      'Warnings:',
+      '  other-local-plugin: partly loaded (Error: Path escapes plugin directory)',
+    ].join('\n');
+    const parsedClean = parseClaudePluginList(trailingNoise);
+    expect(parsedClean.found).toBe(true);
+    expect(parsedClean.partly_loaded).toBe(false);
+    expect(parsedClean.path_escapes).toBe(false);
+  });
 });
 
 

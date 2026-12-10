@@ -41,8 +41,23 @@ if (args[0] === '--version') console.log((process.env.FAKE_CLAUDE_VERSION || '2.
 else if (args[0] === 'plugin' && args[1] === 'install') install(args[2], args[args.indexOf('--marketplace') + 1]);
 else if (args[0] === 'plugin' && args[1] === 'update') {
   const [plugin, market] = args[2].split('@');
-  install(plugin, read(path.join(plugins, 'known_marketplaces.json'), {})[market].installLocation);
-} else if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'update') process.exit(0);
+  const dir = read(path.join(plugins, 'known_marketplaces.json'), {})[market]?.installLocation;
+  if (!dir) { process.stderr.write('stand-in: unknown marketplace ' + market + '\n'); process.exit(1); }
+  const marketDoc = read(path.join(dir, '.claude-plugin', 'marketplace.json'), null);
+  const entry = marketDoc?.plugins?.find((p) => p.name === plugin);
+  const nextVer = entry ? read(path.join(dir, entry.source, '.claude-plugin', 'plugin.json'), {}).version : null;
+  const ip = read(path.join(plugins, 'installed_plugins.json'), { plugins: {} });
+  const curRaw = ip.plugins?.[plugin + '@' + market];
+  const curInst = (Array.isArray(curRaw) ? curRaw : [curRaw]).find((x) => x && (x.scope ?? 'user') === 'user');
+  if (process.env.FAKE_CLAUDE_SAME_VERSION_NOOP === '1' && curInst?.version && curInst.version === nextVer) {
+    console.log(JSON.stringify({ command: 'update', outcome: 'ok', plugin: plugin + '@' + market, updateOutcome: 'up_to_date', oldVersion: curInst.version, newVersion: nextVer }));
+    process.exit(0);
+  }
+  install(plugin, dir);
+} else if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'update') {
+  if (process.env.FAKE_CLAUDE_FAIL_MARKETPLACE_UPDATE === '1') { process.stderr.write('stand-in: marketplace update failed\n'); process.exit(1); }
+  process.exit(0);
+}
 else if (args[0] === 'plugin' && args[1] === 'list') {
   if (typeof process.env.FAKE_CLAUDE_PLUGIN_LIST === 'string') {
     process.stdout.write(process.env.FAKE_CLAUDE_PLUGIN_LIST);
