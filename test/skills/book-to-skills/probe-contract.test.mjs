@@ -17,6 +17,15 @@ const LOCKED_MANUAL_SHA256 = {
   'manuals/granite-kv-handbook.md': 'b5e53580e4449ff2507a0783d5ce5771b03b26397b0fea55a35298a80e4f47e6',
 };
 
+const REQUIRED_FONTS = [
+  '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf',
+];
+
+const HAS_BOOK_CORPUS_DEPS =
+  REQUIRED_FONTS.some((fp) => fs.existsSync(fp)) &&
+  spawnSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' }).status === 0;
+
 describe('skills/book-to-skills/evals — probe.v1 contract test and clean-room staging', () => {
   test('probe-contract-test.mjs passes all 68 tasks, 136 precheck pairs, and immutable SHA-256 locks offline', () => {
     const res = spawnSync('node', [PROBE_TEST], {
@@ -34,41 +43,39 @@ describe('skills/book-to-skills/evals — probe.v1 contract test and clean-room 
     expect(summary.edges_covered).toEqual(['EC-1', 'EC-2', 'EC-3', 'EC-4', 'EC-5', 'EC-6']);
   });
 
-  test('stagePublicEvalPack materializes clean-room manuals via stage-fixtures.mjs without leaking spec-data/', () => {
-    const pilCheck = spawnSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' });
-    if (pilCheck.status !== 0) {
-      // Host lacks Python Pillow required to rasterize the 6 scanned OCR pages in vesper-pdn-handbook.pdf;
-      // runner/co-located-precheck.test.ts covers pure-Node stage-fixtures.mjs contract + isolation unconditionally.
-      return;
-    }
+  test.skipIf(!HAS_BOOK_CORPUS_DEPS)(
+    'stagePublicEvalPack materializes clean-room manuals via stage-fixtures.mjs (including through symlinked checkout paths) without leaking spec-data/',
+    () => {
+      const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-book-stage-test-'));
+      try {
+        const repoLink = path.join(tmpBase, 'repo-symlink');
+        fs.symlinkSync(REPO, repoLink);
+        const pack = loadPublicEvalPack('book-to-skills', { root: repoLink });
+        expect(pack.ok).toBe(true);
+        if (!pack.ok) return;
 
-    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gskills-book-stage-test-'));
-    try {
-      const pack = loadPublicEvalPack('book-to-skills', { root: REPO });
-      expect(pack.ok).toBe(true);
-      if (!pack.ok) return;
+        const staged = stagePublicEvalPack(pack, path.join(tmpBase, 'compiled'));
+        expect(staged.fixtures).toContain('README.md');
+        for (const [rel, expectedSha] of Object.entries(LOCKED_MANUAL_SHA256)) {
+          expect(staged.fixtures).toContain(rel);
+          const abs = path.join(staged.dir, 'fixtures', rel);
+          expect(fs.existsSync(abs)).toBe(true);
+          const actualSha = createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+          expect(actualSha).toBe(expectedSha);
+        }
 
-      const staged = stagePublicEvalPack(pack, path.join(tmpBase, 'compiled'));
-      expect(staged.fixtures).toContain('README.md');
-      for (const [rel, expectedSha] of Object.entries(LOCKED_MANUAL_SHA256)) {
-        expect(staged.fixtures).toContain(rel);
-        const abs = path.join(staged.dir, 'fixtures', rel);
-        expect(fs.existsSync(abs)).toBe(true);
-        const actualSha = createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
-        expect(actualSha).toBe(expectedSha);
+        // Withheld spec-data/ goldens and host corpus-manifest.json must never appear in agent-visible fixtures/
+        const forbidden = ['corpus-specs.json', 'probe-v1-golden.json', 'probe-v1-invalid.json', 'corpus-manifest.json'];
+        for (const f of staged.fixtures) {
+          expect(f.includes('spec-data')).toBe(false);
+          expect(forbidden).not.toContain(path.basename(f));
+        }
+        expect(fs.existsSync(path.join(staged.dir, 'spec-data'))).toBe(false);
+        expect(staged.tasks.length).toBe(68);
+        expect(staged.tasks[0]?.setup).toContain('SKILL_EVAL_FIXTURES/fixtures');
+      } finally {
+        fs.rmSync(tmpBase, { recursive: true, force: true });
       }
-
-      // Withheld spec-data/ goldens and host corpus-manifest.json must never appear in agent-visible fixtures/
-      const forbidden = ['corpus-specs.json', 'probe-v1-golden.json', 'probe-v1-invalid.json', 'corpus-manifest.json'];
-      for (const f of staged.fixtures) {
-        expect(f.includes('spec-data')).toBe(false);
-        expect(forbidden).not.toContain(path.basename(f));
-      }
-      expect(fs.existsSync(path.join(staged.dir, 'spec-data'))).toBe(false);
-      expect(staged.tasks.length).toBe(68);
-      expect(staged.tasks[0]?.setup).toContain('SKILL_EVAL_FIXTURES/fixtures');
-    } finally {
-      fs.rmSync(tmpBase, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 });

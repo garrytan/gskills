@@ -3,17 +3,30 @@
 // Generates the 3 clean-room engineering manuals from host-only spec-data/corpus-specs.json
 // into <out>/manuals/ without exposing spec-data/ goldens or host paths inside fixtures/.
 
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCorpus } from "./build-corpus.mjs";
 
-const ALLOWED_MANUALS = new Set([
-  "cryo-manifold-ops.epub",
-  "vesper-pdn-handbook.pdf",
-  "granite-kv-handbook.md",
-]);
+// Preregistered clean-room corpus SHA-256 locks (PREREGISTRATION.md).
+const LOCKED_MANUAL_SHA256 = Object.freeze({
+  "cryo-manifold-ops.epub": "5c4395ebda5a7c3e36ea0ccb2f5d7bcccc4e0c9e2cf241dcf4162cf0b7b74869",
+  "vesper-pdn-handbook.pdf": "2b5f5b23afafaff3f296ee82f54230c4dda381757c24e38c7e30baca494a7a39",
+  "granite-kv-handbook.md": "b5e53580e4449ff2507a0783d5ce5771b03b26397b0fea55a35298a80e4f47e6",
+});
+
+function isDirectRun() {
+  const argv1 = process.argv[1];
+  if (!argv1) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(argv1) === realpathSync(selfPath);
+  } catch {
+    return resolve(argv1) === resolve(selfPath);
+  }
+}
 
 export function stageBookCorpusFixtures(outDir) {
   if (!outDir || typeof outDir !== "string" || !outDir.trim()) {
@@ -21,19 +34,25 @@ export function stageBookCorpusFixtures(outDir) {
   }
   const absOut = resolve(outDir);
   const outStat = lstatSync(absOut, { throwIfNoEntry: false });
-  if (outStat?.isSymbolicLink()) {
-    throw new Error("Refusing to write staged fixtures through symlink: " + absOut);
+  if (outStat && (outStat.isSymbolicLink() || !outStat.isDirectory())) {
+    throw new Error("Refusing to write staged fixtures into non-directory or symlink: " + absOut);
   }
   const manualsDir = join(absOut, "manuals");
+  const manualsStat = lstatSync(manualsDir, { throwIfNoEntry: false });
+  if (manualsStat && (manualsStat.isSymbolicLink() || !manualsStat.isDirectory())) {
+    throw new Error("Refusing to write staged fixtures into non-directory or symlink: " + manualsDir);
+  }
   mkdirSync(manualsDir, { recursive: true });
 
   const scratchDir = mkdtempSync(join(tmpdir(), "gskills-book-stage-"));
   try {
     const manifest = buildCorpus(scratchDir);
     const staged = [];
+    const expectedCount = Object.keys(LOCKED_MANUAL_SHA256).length;
     for (const entry of manifest.manuals || []) {
       const fileName = basename(String(entry.path || ""));
-      if (!ALLOWED_MANUALS.has(fileName)) {
+      const expectedSha = LOCKED_MANUAL_SHA256[fileName];
+      if (!expectedSha) {
         throw new Error("Unexpected generated corpus artifact: " + fileName);
       }
       const src = join(scratchDir, fileName);
@@ -42,17 +61,27 @@ export function stageBookCorpusFixtures(outDir) {
         throw new Error("Generated manual is missing or not a regular file: " + fileName);
       }
       const dst = join(manualsDir, fileName);
+      const dstStat = lstatSync(dst, { throwIfNoEntry: false });
+      if (dstStat && (dstStat.isSymbolicLink() || !dstStat.isFile())) {
+        throw new Error("Refusing to overwrite non-regular or symlinked target: " + dst);
+      }
       copyFileSync(src, dst);
+      const actualSha = createHash("sha256").update(readFileSync(dst)).digest("hex");
+      if (actualSha !== expectedSha) {
+        throw new Error(
+          "Staged manual SHA-256 mismatch for " + fileName + ": expected " + expectedSha + ", got " + actualSha,
+        );
+      }
       staged.push({
         slug: entry.slug,
         format: entry.format,
         file: "manuals/" + fileName,
         bytes: entry.bytes,
-        sha256: entry.sha256,
+        sha256: actualSha,
       });
     }
-    if (staged.length !== ALLOWED_MANUALS.size) {
-      throw new Error("Expected " + ALLOWED_MANUALS.size + " staged manuals, got " + staged.length);
+    if (staged.length !== expectedCount) {
+      throw new Error("Expected " + expectedCount + " staged manuals, got " + staged.length);
     }
     return { ok: true, manuals: staged };
   } finally {
@@ -60,7 +89,7 @@ export function stageBookCorpusFixtures(outDir) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isDirectRun()) {
   const idx = process.argv.indexOf("--out");
   const outDir = idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1] : null;
   if (!outDir) {
