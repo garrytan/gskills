@@ -294,6 +294,27 @@ test.skipIf(process.platform !== "linux")("Ctrl-C during a render stops the brow
   expect(await interruptMidRender(true)).toEqual({ code: 130, signal: null, helperRunning: false, seen: true });
 }, 20000);
 
+test("startGuard denyAll blocks public requests without DNS lookup and disables host resolution", async () => {
+  let lookedUp = 0;
+  const guard = await startGuard({ lookup: async () => { lookedUp++; return [{ address: "192.0.2.1", family: 4 }]; }, denyAll: true });
+  try {
+    expect(guard.args).toContain("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+    const status = await new Promise((resolveStatus, reject) => {
+      const req = http.request(guard.url, { method: "GET", path: "http://example.com/secret?token=abc", headers: { host: "example.com" } }, (res) => {
+        res.resume();
+        resolveStatus(res.statusCode);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(status).toBe(403);
+    expect(lookedUp).toBe(0);
+    expect(guard.refused.map((r) => ({ host: r.host, kind: r.kind }))).toEqual([{ host: "example.com", kind: "network-disabled" }]);
+  } finally {
+    await guard.close();
+  }
+});
+
 test("the browser's signal handlers are removed once the call settles", async () => {
   const counts = () => ["exit", "SIGINT", "SIGTERM"].map((name) => process.listenerCount(name));
   const before = counts();

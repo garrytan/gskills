@@ -1,0 +1,12 @@
+{
+  "type": "timeline",
+  "kicker": "Schedule",
+  "title": "From permit to opening",
+  "caption": "Figure 4. Dates are the earliest each stage can start.",
+  "events": [
+    { "when": "March", "label": "Permit granted", "detail": "Site survey complete" },
+    { "when": "May", "label": "Trial run", "detail": "Two weeks, invited guests" },
+    { "when": "June", "label": "Inspection", "detail": "Fire and access" },
+    { "when": "July", "label": "Opening", "detail": "Doors open to all" }
+  ]
+}
