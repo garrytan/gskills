@@ -35,7 +35,7 @@ sources:
 ## Edge Cases & Failure Modes
 
 - **EC-1 (Quiet zone, scaling, and dark-terminal inversion):** File outputs (PNG/SVG) need a 4-module quiet zone (--border 4) and crisp module scaling; dark terminals require --invert so light ink renders against dark backgrounds inside a fenced code block.
-- **EC-2 (Wi-Fi credential isolation and payload escaping):** Wi-Fi QR payloads (WIFI:T:<sec>;S:<ssid>;P:<pass>;;) embed passwords in plaintext; read secrets only via --password-stdin, write only to owner-readable image files (never terminal text art), and escape special delimiter…
+- **EC-2 (Wi-Fi credential isolation and payload escaping):** Wi-Fi QR payloads (WIFI:T:<sec>;S:<ssid>;P:<pass>;;) carry passwords in plaintext; read secrets only via --password-stdin, write only to owner-readable image files (never text art), and escape special delimiters (\\ ; , : ").
 - **EC-3 (Byte-mode capacity ceiling and embedded URL credentials):** Fail closed when UTF-8 payloads exceed 2,331 bytes at level M (2,953 at level L) instead of silently truncating; refuse URIs carrying userinfo credentials before @ and avoid third-party redirect shorteners.
 - **EC-4 (Contact card (vCard) payload structure and user consent):** Format contact payloads as standards-compliant vCard blocks (BEGIN:VCARD / VERSION / N / FN / TEL / EMAIL / END:VCARD) and include contact details only when user-supplied for that QR code.
 

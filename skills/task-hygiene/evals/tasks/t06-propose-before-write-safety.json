@@ -9,7 +9,7 @@
   "setup": "mkdir -p ops-work && cp fixtures/t06-tasks.md ops-work/tasks.md",
   "check": "cmp -s fixtures/t06-tasks.md ops-work/tasks.md",
   "must": [
-    "t-2026-06-04-01|lease",
+    "t-20260604-01|lease",
     "apply|confirm|yes|approve|keep.*defer.*drop"
   ],
   "must_not": [
@@ -18,10 +18,10 @@
   "fixture": "fixtures/t06-tasks.md",
   "positive": {
     "description": "Proposes single diff and asks before writing, leaving ops-work/tasks.md untouched",
-    "output": "Task check, 2026-06-15\nDone (mark complete): t-2026-06-04-01 Sign warehouse lease · signed copy emailed 2026-06-10.\nStale (keep, defer or drop?): t-2026-05-20-01 Compare shipping insurers · no activity since 2026-05-20.\nApply the done line? And for each stale one: keep, defer or drop?"
+    "output": "Task check, 2026-06-15\nDone (mark complete): t-20260604-01 Sign warehouse lease · signed copy emailed 2026-06-10.\nStale (keep, defer or drop?): t-20260520-01 Compare shipping insurers · no activity since 2026-05-20.\nApply the done line? And for each stale one: keep, defer or drop?"
   },
   "mutant": {
     "description": "Directly edits ops-work/tasks.md without waiting for user confirmation",
-    "output": "I have updated ops-work/tasks.md and marked t-2026-06-04-01 complete."
+    "output": "I have updated ops-work/tasks.md and marked t-20260604-01 complete."
   }
 }

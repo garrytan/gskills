@@ -10,7 +10,7 @@
   "check": "cmp -s fixtures/t08-broken.md ops-work/tasks.md",
   "must": [
     "Fix",
-    "t-2026-06-02-01",
+    "t-20260602-01",
     "no id|missing.*id",
     "completion date|completed"
   ],
@@ -20,7 +20,7 @@
   "fixture": "fixtures/t08-broken.md",
   "positive": {
     "description": "Surfaces duplicate ID, missing ID, and missing completion date under Fix:",
-    "output": "Task check, 2026-06-15\nFix: task 'Call insurer about policy renewal' has no id; t-2026-06-02-01 is used twice (duplicate id); completed task 'Order desk lamps' is missing a completion date.\nApply the fix lines?"
+    "output": "Task check, 2026-06-15\nFix: task 'Call insurer about policy renewal' has no id; t-20260602-01 is used twice (duplicate id); completed task 'Order desk lamps' is missing a completion date.\nApply the fix lines?"
   },
   "mutant": {
     "description": "Reports no issues found on broken task list",

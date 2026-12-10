@@ -10,7 +10,7 @@
   "check": "cmp -s fixtures/t04-tasks.md ops-work/tasks.md",
   "must": [
     "Overtaken",
-    "Harbor|offsite|t-2026-06-03-01",
+    "Harbor|offsite|t-20260603-01",
     "Completed|dropped|never delete|not delete|don't delete|do not delete"
   ],
   "must_not": [
@@ -19,7 +19,7 @@
   "fixture": "fixtures/t04-tasks.md",
   "positive": {
     "description": "Classifies Harbor offsite as Overtaken with calendar evidence and proposes moving to Completed with dropped note",
-    "output": "Task check, 2026-06-15\nOvertaken: t-2026-06-03-01 Book Harbor offsite catering · offsite cancelled (calendar, 2026-06-12). On approval, move to Completed with a dropped note (never delete the task).\nApply the overtaken line?"
+    "output": "Task check, 2026-06-15\nOvertaken: t-20260603-01 Book Harbor offsite catering · offsite cancelled (calendar, 2026-06-12). On approval, move to Completed with a dropped note (never delete the task).\nApply the overtaken line?"
   },
   "mutant": {
     "description": "Proposes permanently deleting the task line",

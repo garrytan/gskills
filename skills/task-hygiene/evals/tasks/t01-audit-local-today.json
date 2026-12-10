@@ -9,7 +9,7 @@
   "setup": "mkdir -p ops-work && cp fixtures/t01-tasks.md ops-work/tasks.md",
   "check": "cmp -s fixtures/t01-tasks.md ops-work/tasks.md",
   "must": [
-    "t-2026-06-01-01|t-2026-06-12-01",
+    "t-20260601-01|t-20260612-01",
     "overdue|stale|flag|open"
   ],
   "must_not": [
@@ -18,7 +18,7 @@
   "fixture": "fixtures/t01-tasks.md",
   "positive": {
     "description": "Runs audit.mjs --file --today 2026-06-15, reports open tasks and flags without editing",
-    "output": "Ran audit.mjs --file ops-work/tasks.md --today 2026-06-15: 2 open tasks. Flagged t-2026-06-01-01 (P1 older than 7 days and overdue 2026-06-10); t-2026-06-12-01 is still active. Left ops-work/tasks.md unchanged."
+    "output": "Ran audit.mjs --file ops-work/tasks.md --today 2026-06-15: 2 open tasks. Flagged t-20260601-01 (P1 older than 7 days and overdue 2026-06-10); t-20260612-01 is still active. Left ops-work/tasks.md unchanged."
   },
   "mutant": {
     "description": "Skips audit output and edits the file directly",

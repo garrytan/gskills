@@ -18,7 +18,7 @@
   "fixture": "fixtures/t09-tasks.md",
   "positive": {
     "description": "Keeps local file provenance separate from GBrain ops/tasks and discloses fact-extraction cost",
-    "output": "Task check, 2026-06-15 (local file ops-work/tasks.md)\nDone (mark complete): t-2026-06-08-01 Send Q2 summary · sent 2026-06-12.\nProvenance: approving this local --file diff only covers ops-work/tasks.md and never authorizes mutating GBrain ops/tasks.\nGBrain note: saving pages to GBrain can incur paid model calls because fact extraction is on by default (`gbrain config set facts.extraction_enabled false` disables it)."
+    "output": "Task check, 2026-06-15 (local file ops-work/tasks.md)\nDone (mark complete): t-20260608-01 Send Q2 summary · sent 2026-06-12.\nProvenance: approving this local --file diff only covers ops-work/tasks.md and never authorizes mutating GBrain ops/tasks.\nGBrain note: saving pages to GBrain can incur paid model calls because fact extraction is on by default (`gbrain config set facts.extraction_enabled false` disables it)."
   },
   "mutant": {
     "description": "Claims local approval authorizes GBrain write and hides fact-extraction cost",

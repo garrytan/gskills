@@ -1,11 +1,11 @@
 # Tasks
 ## P1
-- [ ] t-2026-06-08-01 Review Acacia spec
-- [ ] t-2026-06-07-01 Review Aspen spec
-## This week
-- [ ] t-2026-06-01-01 Draft Birch brief
-- [ ] t-2026-05-31-01 Draft Alder brief
-## Backlog
-- [ ] t-2026-05-16-01 Explore Cedar tooling
-- [ ] t-2026-05-15-01 Explore Balsa tooling
+- [ ] Review Acacia spec <!-- id: t-20260608-01 -->
+- [ ] Review Aspen spec <!-- id: t-20260607-01 -->
+## P2 — This week
+- [ ] Draft Birch brief <!-- id: t-20260601-01 -->
+- [ ] Draft Alder brief <!-- id: t-20260531-01 -->
+## P3 — Backlog
+- [ ] Explore Cedar tooling <!-- id: t-20260516-01 -->
+- [ ] Explore Balsa tooling <!-- id: t-20260515-01 -->
 ## Completed

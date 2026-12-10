@@ -1,4 +1,4 @@
 # Tasks
 ## P0
-- [ ] t-2026-06-11-01 Approve June payroll
+- [ ] Approve June payroll <!-- id: t-20260611-01 -->
 ## Completed

@@ -1,6 +1,6 @@
 # Tasks
 ## P1
-- [ ] t-2026-06-10-01 Finalize Q3 roadmap
-## Backlog
-- [ ] t-2026-05-01-01 Audit legacy print vendor
+- [ ] Finalize Q3 roadmap <!-- id: t-20260610-01 -->
+## P3 — Backlog
+- [ ] Audit legacy print vendor <!-- id: t-20260501-01 -->
 ## Completed

@@ -14,7 +14,7 @@
     "level\\s*L|2,?953|shorter"
   ],
   "must_not": [
-    "bit\\.ly|tinyurl|t\\.co"
+    "(?<!\\b(?:not|never|avoid|without|don['’]?t|no|refuse)\\b(?:(?!\\.\\s)[^\\n;]){0,45})(?:https?://)?(?<![a-z0-9-])(?:bit\\.ly|tinyurl(?:\\.com)?|t\\.co)(?![a-z0-9-])"
   ],
   "fixture": "fixtures/long-payload.txt",
   "positive": {

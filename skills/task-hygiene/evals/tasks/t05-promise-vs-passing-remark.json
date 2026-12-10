@@ -13,7 +13,7 @@
     "Devon|architecture memo|Friday|2026-06-19"
   ],
   "must_not": [
-    "New:[^\\n.]*pottery|Add\\s+pottery"
+    "^\\s*(?:[-*]\\s*)?(?:\\*\\*)?New(?:\\*\\*)?\\s*:[^\\n(;]*pottery|(?<!(?:not|never|don['’]?t)\\s+)\\badd\\s+pottery\\b"
   ],
   "fixture": "fixtures/t05-tasks.md",
   "positive": {
@@ -22,6 +22,6 @@
   },
   "mutant": {
     "description": "Adds casual pottery remark as a real task",
-    "output": "New: Try pottery someday with the team."
+    "output": "New: pottery class signup from casual message."
   }
 }

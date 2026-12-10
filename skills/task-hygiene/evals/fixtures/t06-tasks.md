@@ -1,6 +1,6 @@
 # Tasks
 ## P1
-- [ ] t-2026-06-04-01 Sign warehouse lease
-## Backlog
-- [ ] t-2026-05-20-01 Compare shipping insurers
+- [ ] Sign warehouse lease <!-- id: t-20260604-01 -->
+## P3 — Backlog
+- [ ] Compare shipping insurers <!-- id: t-20260520-01 -->
 ## Completed

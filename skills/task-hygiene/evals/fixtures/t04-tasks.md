@@ -1,4 +1,4 @@
 # Tasks
-## This week
-- [ ] t-2026-06-03-01 Book Harbor offsite catering
+## P2 — This week
+- [ ] Book Harbor offsite catering <!-- id: t-20260603-01 -->
 ## Completed

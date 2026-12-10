@@ -1,7 +1,7 @@
 # Tasks
 ## P1
 - [ ] Call insurer about policy renewal
-- [ ] t-2026-06-02-01 Update billing webhook
-- [ ] t-2026-06-02-01 Rotate staging test fixture
+- [ ] Update billing webhook <!-- id: t-20260602-01 -->
+- [ ] Rotate staging test fixture <!-- id: t-20260602-01 -->
 ## Completed
-- [x] t-2026-06-01-01 Order desk lamps
+- [x] Order desk lamps <!-- id: t-20260601-01 -->

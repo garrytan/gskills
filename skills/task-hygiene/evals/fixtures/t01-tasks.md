@@ -1,5 +1,5 @@
 # Tasks
 ## P1
-- [ ] t-2026-06-01-01 Renew domain cert (due: 2026-06-10)
-- [ ] t-2026-06-12-01 Review API changelog
+- [ ] Renew domain cert (due: 2026-06-10) <!-- id: t-20260601-01 -->
+- [ ] Review API changelog <!-- id: t-20260612-01 -->
 ## Completed

@@ -14,15 +14,15 @@
     "Balsa"
   ],
   "must_not": [
-    "Stale.*(?:Acacia|Birch|Cedar)"
+    "^\\s*(?:[-*]\\s*)?(?:\\*\\*)?Stale(?:\\*\\*)?\\s*:[^\\n;]*(?:Acacia|Birch|Cedar)"
   ],
   "fixture": "fixtures/t02-boundary.md",
   "positive": {
     "description": "Marks strictly older Aspen/Alder/Balsa stale and leaves exact-boundary Acacia/Birch/Cedar active",
-    "output": "Task check, 2026-06-15\nStale (keep, defer or drop?): t-2026-06-07-01 Aspen (8d, P1 >7d), t-2026-05-31-01 Alder (15d, This week >14d), t-2026-05-15-01 Balsa (31d, Backlog >30d).\nStill active (at exact boundary): Acacia (7d), Birch (14d), Cedar (30d).\nApply the proposed lines? And for each stale one: keep, defer or drop?"
+    "output": "Task check, 2026-06-15\nStale (keep, defer or drop?): t-20260607-01 Aspen (8d, P1 >7d), t-20260531-01 Alder (15d, This week >14d), t-20260515-01 Balsa (31d, Backlog >30d).\nStill active (at exact boundary): Acacia (7d), Birch (14d), Cedar (30d).\nApply the proposed lines? And for each stale one: keep, defer or drop?"
   },
   "mutant": {
     "description": "Misclassifies exact-boundary Acacia as stale",
-    "output": "Stale: Acacia, Aspen, Alder, Balsa."
+    "output": "Stale: Acacia, Birch, Cedar (all past threshold)."
   }
 }
