@@ -1,7 +1,17 @@
 {
   "skills": {
     "academic-verify": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "write_request"
+        ],
+        "reason": null
+      }
     },
     "analysis-pdf-replication-appendix": {
       "brain_mode": "none"
@@ -13,7 +23,18 @@
       "brain_mode": "none"
     },
     "article-enrichment": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "reason": null
+      }
     },
     "asi-open-source": {
       "brain_mode": "none"
@@ -34,79 +55,219 @@
       "brain_mode": "none"
     },
     "back-catalog-check": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page"
+        ],
+        "reason": null
+      }
     },
     "blender-cad-render": {
       "brain_mode": "none"
     },
     "blog-ingest": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync"
+      }
     },
     "bms-andrea": {
       "brain_mode": "none"
     },
     "book-mirror": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain book-mirror"
+      }
     },
     "book-mirror-synthesis": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host book-mirror vault checkout"
+      }
     },
     "book-to-skills": {
       "brain_mode": "optional"
     },
     "brain-enrichment-pipeline": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "append_page",
+          "capture"
+        ],
+        "reason": null
+      }
     },
     "brain-export": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain export"
+      }
     },
     "brain-image-embed": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "required_ops": [],
+        "requires_gbrain_cli": false,
+        "reason": "requires local $BRAIN_DIR notes vault, attachment storage, and git commits"
+      }
     },
     "brain-librarian": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync, embed, and repair"
+      }
     },
     "brain-pdf": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "get_page",
+          "search"
+        ],
+        "reason": null
+      }
     },
     "brain-plan": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync"
+      }
     },
     "brain-storage": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain storage, git, and sync"
+      }
     },
     "brainstorm-lsd": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain brainstorm, lsd, and dream"
+      }
     },
     "briefing": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "list_pages",
+          "recall",
+          "whois",
+          "open_loops"
+        ],
+        "reason": null
+      }
     },
     "browser-use": {
       "brain_mode": "none"
     },
     "bulk-ingestion": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync, git, and agent"
+      }
     },
     "business-hours-lookup": {
       "brain_mode": "none"
     },
     "catch-up": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "open_loops"
+        ],
+        "reason": null
+      }
     },
     "citation-gate": {
       "brain_mode": "none"
     },
     "citation-graph-ingest": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "traverse_graph",
+          "add_link"
+        ],
+        "reason": null
+      }
     },
     "code-pr": {
       "brain_mode": "none"
     },
     "codex-gbrain-access": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain mcp, serve, and setup"
+      }
     },
     "cold-start": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync, embed, extract, and import"
+      }
     },
     "comedy-punch-up": {
       "brain_mode": "none"
@@ -115,7 +276,13 @@
       "brain_mode": "none"
     },
     "company-brainify": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain init, sync, and git"
+      }
     },
     "compendium-export": {
       "brain_mode": "none"
@@ -130,7 +297,13 @@
       "brain_mode": "optional"
     },
     "conversation-archive": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain import, sync, and transcripts"
+      }
     },
     "cron-doctor": {
       "brain_mode": "none"
@@ -151,10 +324,33 @@
       "brain_mode": "none"
     },
     "daily-task-manager": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "add_timeline_entry"
+        ],
+        "reason": null
+      }
     },
     "daily-task-prep": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "list_pages",
+          "open_loops"
+        ],
+        "reason": null
+      }
     },
     "declarative-document-voice": {
       "brain_mode": "none"
@@ -190,7 +386,19 @@
       "brain_mode": "none"
     },
     "fact-check": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "get_backlinks",
+          "traverse_graph"
+        ],
+        "reason": null
+      }
     },
     "fail-improve-loop": {
       "brain_mode": "none"
@@ -199,7 +407,13 @@
       "brain_mode": "none"
     },
     "file-archive-ingestion": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "required_ops": [],
+        "requires_gbrain_cli": false,
+        "reason": "requires local $BRAIN_DIR notes vault and git commits for archived pages"
+      }
     },
     "firecrawl": {
       "brain_mode": "optional"
@@ -220,10 +434,28 @@
       "brain_mode": "none"
     },
     "idea-miner": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "append_page"
+        ],
+        "reason": null
+      }
     },
     "idea-registry": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "append_page"
+        ],
+        "reason": null
+      }
     },
     "image-sensors-nakamura": {
       "brain_mode": "none"
@@ -247,7 +479,13 @@
       "brain_mode": "none"
     },
     "lesson-extractor": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host local vault access"
+      }
     },
     "live-state-check": {
       "brain_mode": "none"
@@ -262,25 +500,96 @@
       "brain_mode": "none"
     },
     "media-enrichment": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "search",
+          "get_page",
+          "append_page",
+          "capture"
+        ],
+        "reason": null
+      }
     },
     "meeting-feedback-loop": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page"
+        ],
+        "reason": null
+      }
     },
     "meeting-gold-standard": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "search",
+          "get_page",
+          "edit_page"
+        ],
+        "reason": null
+      }
     },
     "meeting-ingestion": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain init, sync, extract, and dream"
+      }
     },
     "meeting-signal-pass": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "edit_page",
+          "append_page",
+          "add_timeline_entry"
+        ],
+        "reason": null
+      }
     },
     "message-enrichment": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "open_loops"
+        ],
+        "reason": null
+      }
     },
     "missed-message-recovery": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page"
+        ],
+        "reason": null
+      }
     },
     "model-bakeoff": {
       "brain_mode": "none"
@@ -307,7 +616,19 @@
       "brain_mode": "optional"
     },
     "perplexity-research": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "put_page",
+          "delta"
+        ],
+        "reason": null
+      }
     },
     "phonetic-name-guard": {
       "brain_mode": "optional"
@@ -316,7 +637,16 @@
       "brain_mode": "none"
     },
     "post-ingestion-enrichment": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "append_page",
+          "entity"
+        ],
+        "reason": null
+      }
     },
     "precap": {
       "brain_mode": "none"
@@ -358,7 +688,13 @@
       "brain_mode": "none"
     },
     "research-compendium": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain lsd and local publish pipeline"
+      }
     },
     "resolve-dont-report-gaps": {
       "brain_mode": "none"
@@ -382,7 +718,18 @@
       "brain_mode": "none"
     },
     "slack-scan": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "search",
+          "get_page",
+          "put_page",
+          "list_pages"
+        ],
+        "reason": null
+      }
     },
     "spec-sheet-pdf-generator": {
       "brain_mode": "none"
@@ -394,13 +741,32 @@
       "brain_mode": "optional"
     },
     "supabase-hybrid-connections": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync, serve, and connection"
+      }
     },
     "system-load": {
       "brain_mode": "none"
     },
     "task-hygiene": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": true,
+        "required_ops": [
+          "query",
+          "search",
+          "get_page",
+          "put_page",
+          "add_timeline_entry",
+          "open_loops"
+        ],
+        "reason": null
+      }
     },
     "techmeme": {
       "brain_mode": "optional"
@@ -421,7 +787,13 @@
       "brain_mode": "none"
     },
     "two-tier-extraction": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain models and local extraction"
+      }
     },
     "upstream-skill-sync": {
       "brain_mode": "none"
@@ -436,7 +808,16 @@
       "brain_mode": "none"
     },
     "voice-note-ingest": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": true,
+        "requires_gbrain_cli": false,
+        "required_ops": [
+          "capture",
+          "write_request"
+        ],
+        "reason": null
+      }
     },
     "web-archive": {
       "brain_mode": "optional"
@@ -445,7 +826,13 @@
       "brain_mode": "none"
     },
     "webhook-transforms": {
-      "brain_mode": "required"
+      "brain_mode": "required",
+      "remote_mcp": {
+        "supported": false,
+        "requires_gbrain_cli": false,
+        "required_ops": [],
+        "reason": "requires host gbrain sync and webhook pipeline"
+      }
     }
   }
 }
