@@ -545,4 +545,84 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(syncJson.status).toBe('no_harnesses');
     expect(syncJson.data?.all_harnesses_detached).toBe(true);
   });
+
+  test('review regressions: multi-agent overlap guard, upgrade rollback restore, --config-plan staging, mode-switch detach failure, and meta-skill scoped uninstall', () => {
+    // 1. Multi-agent ambiguous workspaces still refuse GSKILLS_HOME overlap
+    const o1 = makeFakeOpenclawEnv('oc-reg-multi-agent-overlap');
+    const wsA = path.join(o1.root, 'agent-ws-a');
+    const wsB = path.join(o1.root, 'agent-ws-b');
+    fs.mkdirSync(wsA, { recursive: true });
+    fs.mkdirSync(wsB, { recursive: true });
+    writeJson(o1.cfgPath, {
+      agents: {
+        list: [
+          { id: 'alpha', workspace: wsA },
+          { id: 'beta', workspace: wsB },
+        ],
+      },
+    });
+    const overlapEnv = { ...o1.env, GSKILLS_HOME: path.join(wsB, 'gskills-nested') };
+    const overlapRes = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--yes', '--no-schedule'], overlapEnv);
+    expect(overlapRes.status).not.toBe(0);
+    expect(overlapRes.out).toContain('GSKILLS_USAGE');
+
+    // 2. Rolling back a plugin upgrade restores prior files & preserves registration instead of deleting
+    const o2 = makeFakeOpenclawEnv('oc-reg-upgrade-rollback');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env).status).toBe(0);
+    const pDir2 = path.join(o2.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    const beforeIndex = fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8');
+    const beforeState = readJson(o2.paths.state);
+    expect(beforeState.harnesses.openclaw.plugin_id).toBe(OPENCLAW_PLUGIN_ID);
+    // Simulate a prior version by changing a comment marker in index.js + updating state digest so ownership holds,
+    // then run a second install (upgrade) and roll it back.
+    const markerIndex = beforeIndex + '\n// prior-v1-marker\n';
+    fs.writeFileSync(path.join(pDir2, 'index.js'), markerIndex);
+    const upRes = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o2.env);
+    expect(upRes.status, upRes.out).toBe(0);
+    expect(fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8')).not.toContain('prior-v1-marker');
+    const rb2 = install(REPO, ['--rollback', '--yes'], o2.env);
+    expect(rb2.status, rb2.out).toBe(0);
+    // Prior plugin files AND OpenClaw registration must be restored intact!
+    expect(fs.existsSync(pDir2)).toBe(true);
+    expect(fs.readFileSync(path.join(pDir2, 'index.js'), 'utf8')).toContain('prior-v1-marker');
+    const cfgAfterRb2 = readJson(o2.cfgPath);
+    expect(cfgAfterRb2.plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
+    expect(cfgAfterRb2.plugins?.installs?.[OPENCLAW_PLUGIN_ID]).toBeTruthy();
+
+    // 3. --config-plan stages the 4 plugin files without mutating openclaw.json
+    const o3 = makeFakeOpenclawEnv('oc-reg-config-plan-stage');
+    const cfgBefore3 = fs.readFileSync(o3.cfgPath, 'utf8');
+    const planRes = install(REPO, ['--harness', 'openclaw', '--standalone', '--resolver-only', '--config-plan', '--yes', '--no-schedule'], o3.env);
+    expect(planRes.status, planRes.out).toBe(0);
+    const pDir3 = path.join(o3.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    for (const f of OPENCLAW_PLUGIN_FILES) {
+      expect(fs.existsSync(path.join(pDir3, f))).toBe(true);
+    }
+    expect(fs.readFileSync(o3.cfgPath, 'utf8')).toBe(cfgBefore3);
+    expect(planRes.out).toContain('--link');
+    expect(planRes.out).toContain('--accept-capabilities');
+    expect(planRes.out).toContain('allowConversationAccess true');
+
+    // 4. Delivery-mode switch refuses silently ignoring failed plugin detach on locally modified plugin files
+    const o4 = makeFakeOpenclawEnv('oc-reg-mode-switch-detach');
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], o4.env).status).toBe(0);
+    const pDir4 = path.join(o4.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    fs.writeFileSync(path.join(pDir4, 'index.js'), fs.readFileSync(path.join(pDir4, 'index.js'), 'utf8') + '\n// user edit\n');
+    const swFail = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', o4.ws, '--yes', '--no-schedule'], o4.env);
+    expect(swFail.status).not.toBe(0);
+    expect(swFail.out).toContain('GSKILLS_OPENCLAW_PLUGIN_INSTALL_FAILED');
+    // Resuming with --resume --force detaches the modified plugin and completes the meta-skill switch cleanly
+    const swForce = install(REPO, ['--resume', '--force', '--yes'], o4.env);
+    expect(swForce.status, swForce.out).toBe(0);
+    expect(fs.existsSync(pDir4)).toBe(false);
+    expect(fs.existsSync(path.join(o4.ws, 'skills', 'gskills', 'SKILL.md'))).toBe(true);
+
+    // 5. Scoped uninstall --harness openclaw --yes succeeds on a --openclaw-workspace meta-skill install
+    const scUn = run(bun(), [CLI, 'uninstall', '--harness', 'openclaw', '--yes'], o4.env);
+    expect(scUn.status, scUn.out).toBe(0);
+    expect(fs.existsSync(path.join(o4.ws, 'skills', 'gskills', 'SKILL.md'))).toBe(false);
+    const stAfterScUn = readJson(o4.paths.state);
+    expect(stAfterScUn.harnesses?.openclaw).toBeUndefined();
+    expect(stAfterScUn.all_harnesses_detached).toBe(true);
+  });
 });
