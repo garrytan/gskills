@@ -1284,4 +1284,180 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(fs.existsSync(path.join(gskillsPaths(envM).skills, 'render-pdf', 'SKILL.md'))).toBe(true);
     expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['render-pdf']).toBe('symlink_unsafe');
   });
+
+  test('Pass-3 regressions: multi-harness doctor repairCmd, dual active+pending_detach full uninstall, preserved merge over pending/relocated priorGrokBot, and committed-intent + take_upstream recovery', async () => {
+    const gbMod = await import('../../lib/install/grok-bot.mjs');
+    // A (#1). inspectGrokBotHealth suggests all installed harnesses in repairCmd so sibling harnesses are never detached
+    const rootDoc = testDir('gb-p3-doctor-multi');
+    const wfDoc = path.join(rootDoc, 'workflows');
+    fs.mkdirSync(wfDoc, { recursive: true });
+    const envDoc = makeEnv(rootDoc);
+    const pathsDoc = gskillsPaths(envDoc);
+    const health = gbMod.inspectGrokBotHealth(pathsDoc, {
+      harnesses: {
+        'claude-code': { status: 'installed' },
+        'grok-bot': { workflows_dir: wfDoc, workflows_dir_real: realPath(wfDoc), status: 'failed', installed: {} },
+      },
+    }, envDoc);
+    expect(health.problems.length).toBeGreaterThan(0);
+    expect(health.problems[0].fix).toContain('--harness claude-code,grok-bot --yes');
+
+    // B (#2). Full uninstall cleans BOTH active harnesses['grok-bot'] AND pending_detach['grok-bot'] when both exist
+    const rootDual = testDir('gb-p3-dual-uninstall');
+    const wfA = path.join(rootDual, 'wf-a');
+    const wfB = path.join(rootDual, 'wf-b');
+    const envDual = makeEnv(rootDual);
+    const srcDual = makeMiniSource(rootDual);
+    expect(install(srcDual, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wfA], envDual).status).toBe(0);
+    const stDual = readJson(gskillsPaths(envDual).state);
+    // Copy wfA into wfB and register wfB as pending_detach['grok-bot'] with an unedited managed workflow
+    fs.cpSync(wfA, wfB, { recursive: true });
+    stDual.pending_detach = {
+      'grok-bot': {
+        ...stDual.harnesses['grok-bot'],
+        workflows_dir: wfB,
+        workflows_dir_real: realPath(wfB),
+      },
+    };
+    writeJson(gskillsPaths(envDual).state, stDual);
+    const rUnDual = gskills(['uninstall', '--yes'], envDual);
+    expect(rUnDual.status, rUnDual.out).toBe(0);
+    expect(fs.existsSync(path.join(wfA, 'qr-code'))).toBe(false);
+    expect(fs.existsSync(path.join(wfB, 'qr-code'))).toBe(false);
+
+    // C (#6). Re-install merges preserved_grok_bot even when priorGrokBot is already truthy (pending/empty or relocated)
+    const rootPres = testDir('gb-p3-preserved-merge');
+    const wfP = path.join(rootPres, 'wf-p');
+    const codexBinDir = path.join(rootPres, 'codex-bin');
+    fs.mkdirSync(codexBinDir, { recursive: true });
+    fs.writeFileSync(path.join(codexBinDir, 'codex'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.100.0"; exit 0; fi\nexit 0\n', { mode: 0o755 });
+    const baseEnvPres = makeEnv(rootPres);
+    const envPres = { ...baseEnvPres, PATH: codexBinDir + path.delimiter + baseEnvPres.PATH };
+    const srcPres = makeMiniSource(rootPres);
+    const rPresInit = install(srcPres, ['--yes', '--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wfP], envPres);
+    expect(rPresInit.status, rPresInit.out).toBe(0);
+    // Locally edit qr-code so partial detach preserves it into state.preserved_grok_bot
+    fs.appendFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), '\n<!-- edited before resume merge -->\n');
+    expect(gskills(['uninstall', '--harness', 'grok-bot', '--yes'], envPres).status).toBe(0);
+    const stPres = readJson(gskillsPaths(envPres).state);
+    expect(stPres.preserved_grok_bot).toBeTruthy();
+    // Simulate a crashed --resume where priorGrokBot exists as a pending stub with empty installed{}
+    stPres.harnesses['grok-bot'] = {
+      workflows_dir: wfP,
+      workflows_dir_real: realPath(wfP),
+      status: 'pending',
+      installed: {},
+    };
+    writeJson(gskillsPaths(envPres).state, stPres);
+    const rReAdopt = install(srcPres, ['--yes', '--standalone', '--harness', 'codex,grok-bot', '--grok-bot-dir', wfP], envPres);
+    expect(rReAdopt.status, rReAdopt.out).toBe(0);
+    const stReAdopt = readJson(gskillsPaths(envPres).state);
+    expect(stReAdopt.harnesses['grok-bot'].installed['qr-code']).toBeTruthy();
+    expect(stReAdopt.harnesses['grok-bot'].skipped['qr-code']).toBeUndefined();
+    expect(fs.readFileSync(path.join(wfP, 'qr-code', 'SKILL.md'), 'utf8')).toContain('edited before resume merge');
+
+    // D (#8). planGrokBotSync recovers committed priorIntent (same digest -> unchanged, newer upstream -> update) and applyGrokBotPlan honors take_upstream even with priorIntent
+    const rootInt = testDir('gb-p3-intent-recovery');
+    const wfInt = path.join(rootInt, 'wf-int');
+    const envInt = makeEnv(rootInt);
+    const srcInt = makeMiniSource(rootInt);
+    expect(install(srcInt, ['--yes', '--harness', 'grok-bot', '--grok-bot-dir', wfInt], envInt).status).toBe(0);
+    const pathsInt = gskillsPaths(envInt);
+    const stInt = readJson(pathsInt.state);
+    const d0 = stInt.harnesses['grok-bot'].installed['qr-code'].rendered_digest;
+    // Update source skill -> render D1, simulate atomic swap committed on disk while state.json still holds D0
+    const skillFile = path.join(pathsInt.skills, 'qr-code', 'SKILL.md');
+    const origSkill = fs.readFileSync(skillFile, 'utf8');
+    fs.writeFileSync(skillFile, origSkill + '\nV1_CHANGE\n');
+    const basePlanArgs = {
+      catalog: [{ name: 'qr-code' }],
+      brainModes: { 'qr-code': { brain_mode: 'none' } },
+      sets: {},
+      setOfFn: () => null,
+      srcDir: srcInt,
+      paths: pathsInt,
+      workflowsDir: wfInt,
+      workflowsDirReal: realPath(wfInt),
+      priorGrokBot: stInt.harnesses['grok-bot'],
+      adapter: { kind: 'none', probe_status: 'none', provisional: false },
+      withBrain: false,
+      env: envInt,
+    };
+    const planV1 = gbMod.planGrokBotSync({ ...basePlanArgs, conflict: 'keep-edited' });
+    const d1 = planV1.renderCache.get('qr-code').desiredDigest;
+    expect(d1).not.toBe(d0);
+    // Apply V1 to disk (leaving stInt with stale d0) and record a committed journal intent for d1
+    const fakeJournal = {
+      data: { folder_host_intents: {} },
+      touch() {},
+      stamp() {},
+      save() {},
+      hasTouched() { return false; },
+      untouch() {},
+    };
+    gbMod.applyGrokBotPlan(planV1, {
+      paths: pathsInt,
+      priorGrokBot: stInt.harnesses['grok-bot'],
+      adapter: basePlanArgs.adapter,
+      journal: fakeJournal,
+    });
+    const committedIntents = {
+      'qr-code': {
+        slug: 'qr-code',
+        dest: path.resolve(path.join(wfInt, 'qr-code')),
+        kind: 'update',
+        before_digest: d0,
+        final_digest: d1,
+        state: 'committed',
+      },
+    };
+    // D1: same upstream digest D1 recovers as unchanged/recovered_committed instead of keep_edited
+    const planRecoverSame = gbMod.planGrokBotSync({
+      ...basePlanArgs,
+      priorIntents: committedIntents,
+      conflict: 'keep-edited',
+    });
+    const rowSame = planRecoverSame.rows.find((r) => r.slug === 'qr-code');
+    expect(rowSame.action).toBe('unchanged');
+    expect(rowSame.reason).toBe('recovered_committed');
+
+    // D2: newer upstream digest D2 recovers as update with expectedBeforeDigest = D1 and updates disk cleanly
+    fs.writeFileSync(skillFile, origSkill + '\nV2_CHANGE\n');
+    const planRecoverV2 = gbMod.planGrokBotSync({
+      ...basePlanArgs,
+      priorIntents: committedIntents,
+      conflict: 'keep-edited',
+    });
+    const rowV2 = planRecoverV2.rows.find((r) => r.slug === 'qr-code');
+    expect(rowV2.action).toBe('update');
+    expect(rowV2.expectedBeforeDigest).toBe(d1);
+    const applyV2 = gbMod.applyGrokBotPlan(planRecoverV2, {
+      paths: pathsInt,
+      priorGrokBot: stInt.harnesses['grok-bot'],
+      adapter: basePlanArgs.adapter,
+      journal: { ...fakeJournal, data: { folder_host_intents: { ...committedIntents } } },
+    });
+    expect(applyV2.installed['qr-code'].rendered_digest).toBe(planRecoverV2.renderCache.get('qr-code').desiredDigest);
+    expect(fs.readFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), 'utf8')).toContain('V2_CHANGE');
+
+    // D3: user edit after committed intent + --take-upstream forces replacement instead of silently preserving
+    fs.appendFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), '\nUSER_POST_CRASH_EDIT\n');
+    const planForce = gbMod.planGrokBotSync({
+      ...basePlanArgs,
+      priorIntents: committedIntents,
+      conflict: 'take-upstream',
+    });
+    const rowForce = planForce.rows.find((r) => r.slug === 'qr-code');
+    expect(rowForce.action).toBe('update');
+    expect(rowForce.reason).toBe('take_upstream');
+    gbMod.applyGrokBotPlan(planForce, {
+      paths: pathsInt,
+      priorGrokBot: stInt.harnesses['grok-bot'],
+      adapter: basePlanArgs.adapter,
+      journal: { ...fakeJournal, data: { folder_host_intents: { ...committedIntents } } },
+    });
+    const contentAfterForce = fs.readFileSync(path.join(wfInt, 'qr-code', 'SKILL.md'), 'utf8');
+    expect(contentAfterForce).toContain('V2_CHANGE');
+    expect(contentAfterForce).not.toContain('USER_POST_CRASH_EDIT');
+  });
 });

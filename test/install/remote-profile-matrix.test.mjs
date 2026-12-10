@@ -1246,20 +1246,114 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     fs.writeFileSync(path.join(fBinDir, 'hermes'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hermes-agent 0.9.0"; exit 0; fi\nexit 0\n', { mode: 0o755 });
     fs.writeFileSync(path.join(fDir, 'config.yaml'), '# gbrain:turn-rule:begin\nhooks:\n  pre_llm_call: []\n# gbrain:turn-rule:end\n');
     const fEnv = { ...fHome.env, PATH: fBinDir + path.delimiter + fHome.env.PATH, HERMES_HOME: fDir };
-    expect(install(REPO, ['--yes', '--harness', 'hermes', '--standalone', '--no-schedule'], fEnv).status).toBe(0);
+    expect(install(REPO, ['--yes', '--harness', 'codex,hermes', '--standalone', '--no-schedule'], fEnv).status).toBe(0);
     const fSt = readJson(fHome.paths.state);
-    fSt.gbrain_pins = { 'hermes-gskills': ['qr-code'] };
-    fSt.harnesses.hermes.gbrain_coexistence = 'gbrain-split';
+    fSt.gbrain_pins = { 'hermes-user': ['qr-code'] };
+    fSt.harnesses.hermes.gbrain_coexistence = 'standalone';
     fSt.harnesses.hermes.gbrain_reindex_pending = true;
     fSt.harnesses.hermes.owned = { ...(fSt.harnesses.hermes.owned ?? {}), gbrain_resolver_dirs_added: ['/tmp/old-dir'] };
     writeJson(fHome.paths.state, fSt);
-    // Without --force, keeps pending_detach (fail-closed)
+    // Per-harness uninstall without --force preserves gbrain_resolver_dirs_added (even when gbrain_coexistence !== 'gbrain-split') and hints --force
+    const rFPerH = gskills(['uninstall', '--harness', 'hermes', '--yes'], fEnv);
+    expect(rFPerH.status).not.toBe(0);
+    expect(rFPerH.out).toContain('--force');
+    expect(readJson(fHome.paths.state).pending_detach?.hermes?.owned?.gbrain_resolver_dirs_added).toEqual(['/tmp/old-dir']);
+    // Full uninstall without --force keeps pending_detach.hermes AND gbrain_pins and surfaces --force hint
     const rFNoForce = gskills(['uninstall', '--yes'], fEnv);
     expect(rFNoForce.status).not.toBe(0);
+    expect(rFNoForce.out).toContain('--force');
     expect(fs.existsSync(fHome.paths.state)).toBe(true);
+    const fStAfterNoForce = readJson(fHome.paths.state);
+    expect(fStAfterNoForce.gbrain_pins?.['hermes-user']).toEqual(['qr-code']);
+    const keptHermesRec = fStAfterNoForce.harnesses?.hermes ?? fStAfterNoForce.pending_detach?.hermes;
+    expect(keptHermesRec?.owned?.gbrain_resolver_dirs_added).toEqual(['/tmp/old-dir']);
     // With --force, recovers cleanly when local ~/.gbrain/config.json is absent
     const rFForce = gskills(['uninstall', '--force', '--yes'], fEnv);
     expect(rFForce.status, rFForce.out).toBe(0);
     expect(fs.existsSync(fHome.paths.state)).toBe(false);
+
+    // 11 (#3, #4, #7). Same-commit online sync: Object.hasOwn clears stale gbrain_root/binding fields, reindex failure preserves remote_probe: 'unverified', and concurrent profile switch under install.lock is never clobbered
+    const sHome = makeBaseMachine('sync-p3-hardening');
+    const sLauncher = makeFakeLauncher(sHome.root, 'sync-p3-brain', {
+      whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED' },
+      connection: { status: 'installed', verified: false, mcp_url: 'https://brain-sync.example.test/mcp', client_id: 'sync-1' },
+    });
+    const sUnverified = install(unvOrigin, [
+      '--yes', '--harness', 'codex', '--install-profile', 'remote',
+      '--gbrain-bin', sLauncher.binPath, '--sync-channel', 'main', '--no-schedule',
+    ], sHome.env);
+    expect(sUnverified.status, sUnverified.out).toBe(0);
+    expect(readJson(sHome.paths.state).remote_probe).toBe('unverified');
+    // Bring launcher online with NO connection receipt and NO url/client_id on whoami -> probeResult has remote_connection_id: null, remote_receipt_id: null
+    const noIdWhoami = { ...ENVELOPES.memoryWriterFull };
+    delete noIdWhoami.mcp_url;
+    delete noIdWhoami.url;
+    delete noIdWhoami.client_id;
+    delete noIdWhoami.principal;
+    delete noIdWhoami.agent;
+    delete noIdWhoami.subject;
+    fs.rmSync(path.join(sLauncher.launcherRoot, '.gbrain', 'harness-connection.json'), { force: true });
+    fs.writeFileSync(sLauncher.cfgFile, JSON.stringify({ whoami: noIdWhoami }, null, 2));
+    const sSt0 = readJson(sHome.paths.state);
+    expect(sSt0.remote_connection_id).toBeTruthy();
+    const codexCatDir = path.join(sSt0.resolver_state_root ?? sHome.paths.gskills, 'skill-index', sSt0.harnesses?.codex?.catalog ?? 'codex-user');
+    expect(fs.existsSync(codexCatDir)).toBe(true);
+    // Block reindex by replacing the catalog directory with a regular file (making index rebuild return ok: false)
+    const savedCatBackup = path.join(sHome.root, 'codex-cat-backup');
+    fs.renameSync(codexCatDir, savedCatBackup);
+    fs.writeFileSync(codexCatDir, 'not-a-directory');
+    const rFailIdx = gskills(['sync', '--channel', 'main', '--origin', unvOrigin, '--json'], sHome.env);
+    expect([0, 4]).toContain(rFailIdx.status);
+    const sStAfterFail = readJson(sHome.paths.state);
+    expect(sStAfterFail.remote_probe).toBe('unverified');
+    // Stale remote_connection_id and remote_receipt_id were cleared to null via Object.hasOwn (never kept stale via ??)
+    expect(sStAfterFail.remote_connection_id).toBeNull();
+    expect(sStAfterFail.remote_receipt_id).toBeNull();
+    // Restore real catalog dir and re-run sync: reindex retries and flips remote_probe to 'verified'
+    fs.rmSync(codexCatDir, { force: true });
+    fs.renameSync(savedCatBackup, codexCatDir);
+    const rOkIdx = gskills(['sync', '--channel', 'main', '--origin', unvOrigin, '--json'], sHome.env);
+    expect([0, 4]).toContain(rOkIdx.status);
+    expect(readJson(sHome.paths.state).remote_probe).toBe('verified');
+
+    // Concurrent profile switch during sync probe: fake gbrain flips state.json to standalone mid-probe; sync must not clobber it back
+    const rHome = makeBaseMachine('sync-p3-concurrent-race');
+    const rLauncher = makeFakeLauncher(rHome.root, 'sync-race-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain-race.example.test/mcp', client_id: 'race-1' },
+    });
+    expect(install(unvOrigin, [
+      '--yes', '--harness', 'codex', '--install-profile', 'remote',
+      '--gbrain-bin', rLauncher.binPath, '--sync-channel', 'main', '--no-schedule',
+    ], rHome.env).status).toBe(0);
+    // Wrap the launcher so during sync's whoami probe it simulates a concurrent profile switch to standalone
+    const raceBin = path.join(rHome.root, 'race-gbrain');
+    const raceFlipJs = path.join(rHome.root, 'flip-state.mjs');
+    fs.writeFileSync(raceFlipJs, [
+      'import fs from "node:fs";',
+      'const p = process.env.RACE_FLIP_STATE;',
+      'const s = JSON.parse(fs.readFileSync(p, "utf8"));',
+      's.install_profile = "standalone";',
+      's.installed_at = "2099-01-01T00:00:00.000Z";',
+      'delete s.remote_probe;',
+      'fs.writeFileSync(p, JSON.stringify(s, null, 2));',
+    ].join('\n') + '\n');
+    fs.writeFileSync(raceBin, [
+      '#!/bin/sh',
+      'if [ "$1" = "whoami" ] && [ -n "$RACE_FLIP_STATE" ]; then',
+      '  node ' + JSON.stringify(raceFlipJs),
+      'fi',
+      'exec ' + JSON.stringify(rLauncher.binPath) + ' "$@"',
+    ].join('\n') + '\n', { mode: 0o755 });
+    const rSt0 = readJson(rHome.paths.state);
+    rSt0.gbrain_bin = raceBin;
+    rSt0.remote_probe = 'unverified';
+    writeJson(rHome.paths.state, rSt0);
+    const rRace = gskills(['sync', '--channel', 'main', '--origin', unvOrigin, '--json'], { ...rHome.env, RACE_FLIP_STATE: rHome.paths.state });
+    expect([0, 4]).toContain(rRace.status);
+    const rStAfter = readJson(rHome.paths.state);
+    expect(rStAfter.install_profile).toBe('standalone');
+    expect(rStAfter.installed_at).toBe('2099-01-01T00:00:00.000Z');
+    expect(rStAfter.remote_probe).toBeUndefined();
   });
 });
