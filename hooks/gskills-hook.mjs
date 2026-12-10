@@ -827,7 +827,7 @@ async function main() {
   if (!state.harnesses?.[harness]) return;
 
   if (harness === 'hermes') {
-    if (resolverKillSwitch && event === 'pre-llm-call') return;
+    if (resolverKillSwitch && (event === 'pre-llm-call' || event === 'user-prompt')) return;
     await handleHermes(event, home, state);
     return;
   }

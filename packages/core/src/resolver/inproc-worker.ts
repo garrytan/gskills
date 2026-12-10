@@ -169,7 +169,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
 
   const syncSlotRef = (slot: GenSlot) => {
     if (slot.exited) return;
-    if (slot.pending.size > 0 || slot.awaitingReady > 0 || slot.awaitingControl > 0) slot.worker.ref();
+    if (slot.pending.size > 0 || slot.pendingCommits.size > 0 || slot.awaitingReady > 0 || slot.awaitingControl > 0) slot.worker.ref();
     else slot.worker.unref();
   };
 
@@ -284,6 +284,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         if (commitWait) {
           clearTimeout(commitWait.timer);
           slot.pendingCommits.delete(m.seq);
+          syncSlotRef(slot);
           if (m.ok && m.committed) committedTurns += 1;
           commitWait.resolve();
           return;
@@ -361,6 +362,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       const seq = nextSeq++;
       const timer = setTimeout(() => {
         slot.pendingCommits.delete(seq);
+        syncSlotRef(slot);
         resolve(false);
       }, graceMs);
       timer.unref?.();
@@ -368,6 +370,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
         timer,
         resolve: () => resolve(true),
       });
+      syncSlotRef(slot);
       try {
         slot.worker.postMessage({
           generation: slot.generation,
@@ -378,6 +381,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       } catch {
         clearTimeout(timer);
         slot.pendingCommits.delete(seq);
+        syncSlotRef(slot);
         resolve(false);
       }
     });
@@ -398,10 +402,12 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
     return new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         slot.pendingCommits.delete(seq);
+        syncSlotRef(slot);
         resolve();
       }, Math.max(500, defaultRetireGraceMs));
       timer.unref?.();
       slot.pendingCommits.set(seq, { timer, resolve });
+      syncSlotRef(slot);
       try {
         slot.worker.postMessage({
           generation: slot.generation,
@@ -417,6 +423,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
       } catch {
         clearTimeout(timer);
         slot.pendingCommits.delete(seq);
+        syncSlotRef(slot);
         resolve();
       }
     });
@@ -723,7 +730,7 @@ export function createInprocResolverWorker(opts: InprocResolverWorkerOptions): I
             syncSlotRef(oldSlot);
           })
         : true;
-      let ready = true;
+      let ready = newSlot !== null;
       if (newSlot) {
         const readyTimeoutMs = Math.max(50, Math.floor(next.readyTimeoutMs ?? Math.max(defaultDeadlineMs * 5, 2000)));
         let readyTimer: ReturnType<typeof setTimeout> | undefined;

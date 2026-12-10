@@ -348,7 +348,11 @@ test('T3 + Guardrail #6: dormancy observable(), false->true span migration, and 
 
 test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worker + GSKILLS_RESOLVER=off kill switch', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'core-t8-offline-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await close();
+    rmSync(dir, { recursive: true, force: true });
+  });
   const skillsDir = join(dir, 'skills');
   makeSkillFixture(skillsDir, 'qr-code', { description: 'Generate QR codes from links or Wi-Fi payloads.' });
   const rt = runtime(join(dir, 'state'));
@@ -411,12 +415,14 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
     harness: 'openclaw',
     env: { ...noisyEnv, GSKILLS_RESOLVER: 'off' },
   });
-  t.after(() => offWorker.close());
+  closers.push(() => offWorker.close());
   assert.equal(offWorker.stats().spawns, 0);
   const offRes = await offWorker.resolve({ message: '/qr-code' });
   assert.equal(offRes.failedOpen, true);
   assert.equal(offRes.reason, 'kill_switch');
   assert.equal(offWorker.stats().spawns, 0);
+  const offReload = await offWorker.reload();
+  assert.equal(offReload.ready, false);
 
   // 4. live inproc-worker makes 0 fetches even with router: true + ambient keys
   const worker = createInprocResolverWorker({
@@ -426,7 +432,7 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
     env: noisyEnv,
     deadlineMs: 2000,
   });
-  t.after(() => worker.close());
+  closers.push(() => worker.close());
   const wRes = await worker.resolve({ message: '/qr-code make a QR code' });
   assert.equal(wRes.failedOpen, false);
   assert.equal(wRes.suggestions[0].id, 'qr-code');
@@ -435,7 +441,11 @@ test('T8: offline: true zero-fetch spy on hook-lane (gemini/muse) & inproc-worke
 
 test('T9: inproc-worker pre-warm, selfTest zero-commit, late-reply drop, STUCK_AFTER recycle, RETIRE_GRACE reload, and 104/170-skill p50/p95 benchmark', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'core-t9-worker-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await close();
+    rmSync(dir, { recursive: true, force: true });
+  });
   assert.equal(RETIRE_GRACE_MS, 1000);
   assert.equal(STUCK_AFTER, 3);
 
@@ -461,7 +471,7 @@ test('T9: inproc-worker pre-warm, selfTest zero-commit, late-reply drop, STUCK_A
     harness: 'openclaw',
     deadlineMs: 2000,
   });
-  t.after(() => w.close());
+  closers.push(() => w.close());
   assert.equal(w.stats().spawns, 1);
   assert.equal(w.stats().generation, 1);
   const st = await w.selfTest('/synth-skill-005 pdf workflow');
@@ -518,7 +528,7 @@ test('T9: inproc-worker pre-warm, selfTest zero-commit, late-reply drop, STUCK_A
     testStall: 'late',
     testDelayMs: 90,
   });
-  t.after(() => slow.close());
+  closers.push(() => slow.close());
   // Wait for worker ready before testing in-worker timeouts
   await new Promise((r) => setTimeout(r, 150));
   const t1 = await slow.resolve({ message: '/synth-skill-001', session_id: 'late-1' });
@@ -541,7 +551,11 @@ test('Pass 1 regressions: dormancy dual-file migration, worker override isolatio
   const { noteSurfaced, dormancyRecorder } = await import('@gskills/core/dormancy');
   const { execFileSync } = await import('node:child_process');
   const dir = mkdtempSync(join(tmpdir(), 'core-p1-reg-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   // 1. Dormancy migration persists BOTH tracking files so subsequent reads & days do NOT revert or re-migrate
   const dormHome = join(dir, 'dorm');
@@ -583,7 +597,7 @@ test('Pass 1 regressions: dormancy dual-file migration, worker override isolatio
     harness: 'openclaw',
     deadlineMs: 300,
   });
-  t.after(() => worker.close());
+  closers.push(() => worker.close());
 
   const r1 = await worker.resolve({ message: '/alpha-only', session_id: 'iso-1' });
   assert.equal(r1.failedOpen, false);
@@ -604,7 +618,7 @@ test('Pass 1 regressions: dormancy dual-file migration, worker override isolatio
     harness: 'openclaw',
     deadlineMs: 300,
   });
-  t.after(() => missingWorker.close());
+  closers.push(() => missingWorker.close());
   const badSt = await missingWorker.selfTest('make a QR code', { deadlineMs: 500 });
   assert.equal(badSt.ok, false);
   assert.equal(badSt.error, 'skill_index_missing');
