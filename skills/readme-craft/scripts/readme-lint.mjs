@@ -185,12 +185,23 @@ const SECRET_RULES = [
   },
   {
     label: "a hard-coded credential assignment",
-    re: /(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:api[_-]?key|api[_-]?secret|access[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|bearer[_-]?token|password|passwd|secret|token)["']?\s*[:=]\s*(?:["']([^"'\s]{12,})["']|([^\s"'`<>$,;()]{12,}))/gi,
-    ok: (m) => {
-      const valMatch = /[:=]\s*["']?([^\s"'`]+)/.exec(m);
+    re: /(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9_]*_)?(?:api[_-]?key|api[_-]?secret|access[_-]?token|secret[_-]?key|private[_-]?key|auth[_-]?token|client[_-]?secret|bearer[_-]?token|password|passwd|secret|token)["']?\s*[:=]\s*(?:["']([^"'\s]{12,})["']|([^\s"'`<>$,;()\[\]{}]{12,}))(\s*[(\[])?/gi,
+    ok: (m, rawMatch) => {
+      const quoted = /[:=]\s*["']([^"'\s]{12,})["']/.exec(m);
+      if (quoted) {
+        const val = quoted[1];
+        if (/^(?:https?:\/\/|\$|\{\{|<)/i.test(val)) return true;
+        return /(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val);
+      }
+      // Unquoted value: allow function calls, indexing, dotted identifiers (process.env.X, config.secret), and pure alphabetic identifiers.
+      if (/[(\[]\s*$/.test(m)) return true;
+      const valMatch = /[:=]\s*([^\s"'`<>$,;()\[\]{}]+)/.exec(m);
       const val = valMatch ? valMatch[1] : m;
       if (/^(?:https?:\/\/|\$|\{\{|<)/i.test(val)) return true;
-      return /(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val);
+      if (/(x{6,}|0{8,}|your[_-]|example|placeholder|dummy|changeme|replace|<|\$\{)/i.test(val)) return true;
+      if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/.test(val)) return true;
+      if (!/[0-9]/.test(val)) return true;
+      return false;
     },
   },
 ];
@@ -507,7 +518,7 @@ function scanMarkdownInlineTargets(text, wantImage) {
         if (parsed) {
           targets.push({ dest: parsed.dest, offset: i });
           const span = text.slice(i, parsed.end);
-          rebuilt += wantImage ? "IMG" + span.replace(/[^\n]/g, "").slice(0) : span;
+          rebuilt += wantImage ? span.replace(/[^\n]/g, " ") : span;
           i = parsed.end;
           continue;
         }

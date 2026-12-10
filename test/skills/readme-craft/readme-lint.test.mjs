@@ -264,6 +264,35 @@ app check
     }
   });
 
+  test("allows env-var/function code assignments and keeps accurate link line numbers after images", () => {
+    const md = [
+      "# demo",
+      "",
+      "demo documents environment variables cleanly.",
+      "",
+      "![Build](https://example.com/very/long/image/path/badge.svg)",
+      "[Broken](docs/missing-after-img.md)",
+      "",
+      "## Quickstart",
+      "",
+      "```js",
+      "const token = generateAuthToken();",
+      "const client = new Client({ apiKey: process.env.OPENAI_API_KEY, password: getpass.getpass() });",
+      "const rand = crypto.randomBytes(24).toString('hex');",
+      "```",
+    ].join("\n");
+    const dir = makeRepo({ "README.md": md });
+    try {
+      const report = lintReadme(md, { readmePath: join(dir, "README.md"), repoRoot: dir });
+      expect(report.errors.filter((e) => e.rule === "secret-leak")).toHaveLength(0);
+      const broken = report.errors.find((e) => e.rule === "broken-relative-link" && e.message.includes("docs/missing-after-img.md"));
+      expect(broken).toBeDefined();
+      expect(broken.line).toBe(6);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("hard-fails on secret tokens, PEM headers, and private machine paths (even inside code blocks)", () => {
     const fakeToken = ["ghp", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890"].join("_");
     const fakePem = ["-----BEGIN ", "RSA ", "PRIVATE KEY-----"].join("");
