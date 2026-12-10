@@ -473,5 +473,13 @@ describe("last30days-pulse", () => {
     }
     expect(cleaned).toContain("ok=1");
     expect(cleaned).toContain("tab=2");
+
+    // canonicalizeUrl preserves non-secret ?code= params so distinct deal/product URLs are never merged
+    expect(canonicalizeUrl("https://example.org/deal?code=SPRING")).not.toBe(
+      canonicalizeUrl("https://example.org/deal?code=FALL"),
+    );
+    expect(canonicalizeUrl("https://example.org/deal?code=SPRING&token=secret")).toBe(
+      "https://example.org/deal?code=SPRING",
+    );
   });
 });

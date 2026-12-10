@@ -616,12 +616,37 @@ export function rewriteDeclaredInputRefs(validatedSql, inputs) {
     }
   }
   if (aliasByPath.size === 0) return validatedSql;
+  const SUBQUERY_STARTERS = new Set(["SELECT", "WITH", "FROM", "VALUES", "TABLE", "PIVOT", "UNPIVOT"]);
+  const EXPR_FROM_FUNCTIONS = new Set(["TRIM", "LTRIM", "RTRIM", "BTRIM", "EXTRACT", "SUBSTRING", "SUBSTR", "OVERLAY"]);
+  const RESET_CLAUSES = new Set(["UNION", "INTERSECT", "EXCEPT"]);
+  const EXPR_CLAUSES = new Set(["WHERE", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ORDER", "LIMIT", "OFFSET", "FETCH"]);
   const tokens = tokenizeSql(validatedSql);
   const edits = [];
+  const stack = [{ inQuery: true, clause: "START" }];
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i];
+    const frame = stack[stack.length - 1];
+    if (tok.type === "punct" && tok.value === "(") {
+      const prev = i > 0 ? tokens[i - 1] : null;
+      const next = tokens[i + 1];
+      const isExprFn = prev?.type === "word" && EXPR_FROM_FUNCTIONS.has(prev.upper);
+      const startsSubquery = !isExprFn && ((next?.type === "word" && SUBQUERY_STARTERS.has(next.upper)) || (next?.type === "punct" && next.value === "("));
+      if (startsSubquery) {
+        stack.push({ inQuery: true, clause: "START" });
+      } else if (frame.inQuery && frame.clause === "FROM" && tokens[i - 1]?.upper !== "USING") {
+        stack.push({ inQuery: true, clause: "FROM" });
+      } else {
+        stack.push({ inQuery: false, clause: "EXPR" });
+      }
+      continue;
+    }
+    if (tok.type === "punct" && tok.value === ")") {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
     if (tok.type !== "word") continue;
     const low = tok.value.toLowerCase();
+    const up = tok.upper;
     if (
       DECLARED_READER_NAMES.has(low)
       && tokens[i + 1]?.type === "punct" && tokens[i + 1].value === "("
@@ -635,14 +660,34 @@ export function rewriteDeclaredInputRefs(validatedSql, inputs) {
         continue;
       }
     }
-    if (
-      (low === "from" || low === "join")
-      && tokens[i + 1]?.type === "string" && validatedSql[tokens[i + 1].start] === "'"
-    ) {
-      const replacement = aliasByPath.get(tokens[i + 1].value);
-      if (replacement) {
-        edits.push({ start: tokens[i + 1].start, end: tokens[i + 1].end, text: replacement });
-        i += 1;
+    if (!frame.inQuery) continue;
+    if (RESET_CLAUSES.has(up)) {
+      frame.clause = "START";
+      continue;
+    }
+    if (up === "SELECT") {
+      frame.clause = "SELECT";
+      continue;
+    }
+    if (EXPR_CLAUSES.has(up)) {
+      frame.clause = up;
+      continue;
+    }
+    if (up === "ON") {
+      if (frame.clause === "FROM") frame.clause = "ON";
+      continue;
+    }
+    const prev = i > 0 ? tokens[i - 1] : null;
+    const isRelationFrom = up === "FROM" && (frame.clause === "START" || frame.clause === "SELECT") && !(prev?.type === "word" && prev.upper === "DISTINCT");
+    const isRelationJoin = up === "JOIN" && (frame.clause === "FROM" || frame.clause === "ON");
+    if (isRelationFrom || isRelationJoin) {
+      frame.clause = "FROM";
+      if (tokens[i + 1]?.type === "string" && validatedSql[tokens[i + 1].start] === "'") {
+        const replacement = aliasByPath.get(tokens[i + 1].value);
+        if (replacement) {
+          edits.push({ start: tokens[i + 1].start, end: tokens[i + 1].end, text: replacement });
+          i += 1;
+        }
       }
     }
   }

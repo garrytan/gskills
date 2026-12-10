@@ -240,7 +240,7 @@ function robotsRuleMatches(path, pattern) {
   return pi === core.length;
 }
 
-export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Set() } = {}) {
+export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Set(), skipBlocksAll = false } = {}) {
   const findings = [];
   const add = (rule_id, severity, message, details = {}) => {
     if (!disabled.has(rule_id)) findings.push({ rule_id, severity, area: "robots", message, ...details });
@@ -296,13 +296,61 @@ export function lintRobotsTxt(robotsText, { targetPath = null, disabled = new Se
     return best;
   };
   const hasRootDisallow = starRules.some((r) => r.type === "disallow" && (r.pattern === "/" || r.pattern === "/*"));
-  const hasEffectiveAllow = starRules.some((r) => {
-    if (r.type !== "allow" || !r.pattern) return false;
-    const probe = r.pattern.replace(/\$$/, "").replace(/\*/g, "");
-    if (!probe) return false;
-    const winner = pickWinningRule(probe);
-    return winner?.type === "allow";
-  });
+  let hasEffectiveAllow = false;
+  if (hasRootDisallow && !skipBlocksAll) {
+    const disallowBuckets = new Map();
+    const addBucket = (k, rule) => {
+      let list = disallowBuckets.get(k);
+      if (!list) { list = []; disallowBuckets.set(k, list); }
+      list.push(rule);
+    };
+    for (const r of starRules) {
+      if (r.type !== "disallow" || !r.pattern) continue;
+      const lit = r.pattern.split(/[*$]/)[0];
+      const key = lit.length >= 2 ? lit.slice(0, Math.min(lit.length, 4)) : "*";
+      addBucket(key, r);
+    }
+    const MAX_DISALLOW_CHECKS = 20_000;
+    let checks = 0;
+    let budgetExceeded = false;
+    const isShadowed = (probe, allowLen) => {
+      const keys = ["*"];
+      for (let len = 2; len <= Math.min(4, probe.length); len += 1) keys.push(probe.slice(0, len));
+      for (const k of keys) {
+        const bucket = disallowBuckets.get(k);
+        if (!bucket) continue;
+        for (const d of bucket) {
+          if (d.pattern.length <= allowLen) continue;
+          checks += 1;
+          if (checks > MAX_DISALLOW_CHECKS) { budgetExceeded = true; return false; }
+          if (robotsRuleMatches(probe, d.pattern)) return true;
+        }
+      }
+      return false;
+    };
+    for (const r of starRules) {
+      if (r.type !== "allow" || !r.pattern) continue;
+      const base = r.pattern.replace(/\$$/, "").replace(/\*/g, "");
+      if (!base) continue;
+      const probes = [base];
+      if (!r.pattern.endsWith("$")) {
+        probes.push((base.endsWith("/") ? base : base + "/") + "gskills-probe");
+        if (!base.endsWith("/")) probes.push(base + "-gskills-probe");
+      }
+      if (r.pattern.includes("*")) {
+        const wild = r.pattern.replace(/\$$/, "").replace(/\*/g, "gskills-probe");
+        if (wild && !probes.includes(wild)) probes.push(wild);
+      }
+      if (probes.some((p) => robotsRuleMatches(p, r.pattern) && !isShadowed(p, r.pattern.length))) {
+        hasEffectiveAllow = true;
+        break;
+      }
+      if (budgetExceeded) {
+        hasEffectiveAllow = true;
+        break;
+      }
+    }
+  }
   const blocksAll = hasRootDisallow && !hasEffectiveAllow;
   if (blocksAll) {
     add("seo/robots-disallow-all", "critical", "robots.txt blocks all crawlers (User-agent: * with Disallow: /).");
@@ -844,7 +892,7 @@ export async function auditSeo({
       for (const loc of sitemapReport.sample_urls) {
         try {
           const u = new URL(loc);
-          const check = lintRobotsTxt(robotsSource, { targetPath: u.pathname + u.search, disabled: new Set(["seo/robots-disallow-all", "seo/robots-missing-sitemap", "seo/robots-invalid-sitemap-url", "seo/robots-directive-before-agent"]) });
+          const check = lintRobotsTxt(robotsSource, { targetPath: u.pathname + u.search, skipBlocksAll: true, disabled: new Set(["seo/robots-disallow-all", "seo/robots-missing-sitemap", "seo/robots-invalid-sitemap-url", "seo/robots-directive-before-agent"]) });
           if (check.target_blocked) blockedUrls.push(loc);
         } catch {}
       }

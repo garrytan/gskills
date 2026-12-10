@@ -289,5 +289,22 @@ describe("technical-seo-audit", () => {
     const fullBlock = lintRobotsTxt("User-agent: *\nDisallow: /\n");
     expect(fullBlock.blocks_all).toBe(true);
     expect(fullBlock.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(true);
+
+    // Exact-end disallow on prefix still leaves descendant paths allowed under Allow: /public
+    const exactDenyPrefix = lintRobotsTxt("User-agent: *\nDisallow: /*\nAllow: /public\nDisallow: /public$\nSitemap: https://example.com/sitemap.xml\n", {
+      targetPath: "/public/page",
+    });
+    expect(exactDenyPrefix.blocks_all).toBe(false);
+    expect(exactDenyPrefix.target_blocked).toBe(false);
+    expect(exactDenyPrefix.findings.some((f) => f.rule_id === "seo/robots-disallow-all")).toBe(false);
+
+    // Large robots.txt with thousands of Allow/Disallow pairs stays fast without quadratic blowup
+    const bigLines = ["User-agent: *", "Disallow: /"];
+    for (let i = 0; i < 4000; i += 1) {
+      bigLines.push("Allow: /p" + i + "x");
+      bigLines.push("Disallow: /p" + i + "x*");
+    }
+    const bigRes = lintRobotsTxt(bigLines.join("\n"), { targetPath: "/x" });
+    expect(bigRes.target_blocked).toBe(true);
   });
 });

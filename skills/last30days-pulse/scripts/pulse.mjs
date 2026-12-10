@@ -180,7 +180,7 @@ export function canonicalizeUrl(raw) {
     const kept = [];
     for (const [k, v] of u.searchParams.entries()) {
       const lk = k.toLowerCase();
-      if (lk.startsWith("utm_") || TRACKING_PARAMS.has(lk) || SENSITIVE_URL_PARAM_RE.test(lk)) continue;
+      if (lk.startsWith("utm_") || TRACKING_PARAMS.has(lk) || (SENSITIVE_URL_PARAM_RE.test(lk) && lk !== "code")) continue;
       kept.push([k, v]);
     }
     kept.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));

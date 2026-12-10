@@ -297,5 +297,17 @@ describe("duckdb-sql skill", () => {
     expect(rewriteDeclaredInputRefs(commentSql, inputs)).toBe(
       "SELECT /* FROM 'sales.csv' */ 1 FROM \"sales\" JOIN \"sales\"",
     );
+
+    // Expression-position FROM keywords (IS DISTINCT FROM, TRIM, EXTRACT) are never rewritten
+    const distinctSql = "SELECT 'x' IS DISTINCT FROM /* label */ 'sales.csv'";
+    expect(rewriteDeclaredInputRefs(distinctSql, inputs)).toBe(distinctSql);
+    const trimSql = "SELECT TRIM(FROM 'sales.csv'), TRIM('s' FROM 'sales.csv') FROM 'sales.csv' WHERE a IS NOT DISTINCT FROM 'sales.csv'";
+    expect(rewriteDeclaredInputRefs(trimSql, inputs)).toBe(
+      "SELECT TRIM(FROM 'sales.csv'), TRIM('s' FROM 'sales.csv') FROM \"sales\" WHERE a IS NOT DISTINCT FROM 'sales.csv'",
+    );
+    const subqSql = "SELECT (SELECT count(*) FROM 'sales.csv') FROM 'sales.csv' WHERE EXISTS (SELECT 1 FROM 'sales.csv')";
+    expect(rewriteDeclaredInputRefs(subqSql, inputs)).toBe(
+      "SELECT (SELECT count(*) FROM \"sales\") FROM \"sales\" WHERE EXISTS (SELECT 1 FROM \"sales\")",
+    );
   });
 });
