@@ -1,6 +1,6 @@
 # gskills
 
-gskills gives AI coding and personal agents 150 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, repo and writing audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 105 skills run standalone with no database across Claude Code, Codex, Hermes, Grok, Muse, OpenClaw, QM, and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
+gskills gives AI coding and personal agents 150 tested `SKILL.md` workflows (PDFs, diagrams, QR codes, repo and writing audits, web research, media, and briefings) with local per-turn routing, so the right skill loads on demand instead of filling the system prompt. 105 skills run standalone with no database across Claude Code, Codex, Hermes, Grok Build, Grok Bot, Muse, OpenClaw, QM, and any Agent Skills harness; 45 more unlock when you link [GBrain](https://github.com/garrytan/gbrain).
 
 ## Quickstart
 
@@ -36,6 +36,7 @@ In a new Claude Code or Codex session, asking *"Make a QR code SVG at ./proof.sv
 | **Claude Code** / **Codex** | `~/gskills/install.mjs --yes --harness claude-code` *(or `codex`)* | Levels 0-3: local per-turn routing, pinned habits, MCP guard lock ([Install](docs/install.md)) |
 | **Hermes Agent** | `~/gskills/install.mjs --yes --harness hermes --resolver-only` | Levels 0-3: `skills.external_dirs` or low-idle path-routed hooks ([Hermes Agent](docs/hermes.md)) |
 | **Grok Build** | `~/gskills/install.mjs --yes --harness grok` | Level 0: native local `gsk` plugin with 0 Claude collisions ([Harnesses](docs/harnesses.md)) |
+| **Grok Bot** | `~/gskills/install.mjs --yes --harness grok-bot` | Level 0: projects standalone skills into workflow directories with absolute helper paths ([Grok Bot](docs/harnesses.md#grok-bot)) |
 | **Muse Code** | `muse --version && ~/gskills/install.mjs --yes --harness muse --set <name>` | Level 0: native local `gsk` plugin; use `--set` under 32 KB cap ([Muse Code](docs/install.md#muse-code)) |
 | **OpenClaw** | `git -C ~/gskills checkout --detach <commit> && GSKILLS_HOME=~/.gskills-openclaw ~/gskills/install.mjs --harness openclaw --release <tag> --expect-commit <commit>` | Level 0 additive `skills.load.extraDirs` or standalone workspace ([OpenClaw](docs/install.md#openclaw)) |
 | **[QM](https://github.com/yc-software/qm)** | Admin UI -> Skills -> Skill packs: register `https://github.com/garrytan/gskills` | Governed org/team/project skill pack import, no deploy token ([QM](docs/install.md#qm)) |

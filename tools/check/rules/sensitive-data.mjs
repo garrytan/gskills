@@ -7,7 +7,9 @@ export const id = "sensitive-data";
 export const description = "no secrets, token or key shapes, email addresses, phone numbers, IP addresses or personal home-folder paths; examples use reserved example values";
 
 const RULES = [
-  ...PRIVATE.map((r) => ({ ...r, id: r.kind })),
+  ...PRIVATE.map((r) => (r.kind === "home-path"
+    ? { ...r, id: r.kind, ok: (m, line, index, g1) => r.ok(m, line, index, g1) || (g1 === "box" && m.startsWith("/home/") && line.slice(index + m.length).startsWith("/agent-data/")) }
+    : { ...r, id: r.kind })),
   { id: "ip-address", label: "an IP address", re: /(?<![\w.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![\w.])/g, ok: (m, line, index) => /^(127\.|0\.0\.0\.0$|255\.255\.255\.255$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m) || /\bv(?:ersion)?\s*$/i.test(line.slice(Math.max(0, index - 9), index)) },
 ];
 
