@@ -257,6 +257,20 @@ describe('lib/gbrain-bin.mjs', () => {
     // Bare numbers (counts/IDs/paths) do NOT false-positive as auth or unreachable
     expect(classifyGbrainRefusal({ status: 1, stderr: 'processed 401 items on port 502' }).unavailable).toBe(false);
 
+    // Structured non-refusal codes (page_not_found/not_found/invalid_argument/validation_error) and plain not-found slug messages do NOT misclassify as auth/unreachable
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stdout: JSON.stringify({ code: 'page_not_found', message: 'Page meetings/2026-12-10-unauthorized-access-review not found' }),
+    })).toMatchObject({ unavailable: false, code: 'page_not_found' });
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stdout: JSON.stringify({ code: 'not_found', message: 'calendar/2026/12/2026-12-10-unreachable-host-postmortem' }),
+    })).toMatchObject({ unavailable: false, code: 'not_found' });
+    expect(classifyGbrainRefusal({
+      status: 1,
+      stderr: 'Error: page meetings/2026-12-10-service-unreachable-postmortem not found',
+    })).toMatchObject({ unavailable: false });
+
     // PR 2 hardening: bare JWTs and hyphenated secret tokens are redacted
     const sampleJwt = 'eyJ' + 'hbGciOiJIUzI1NiJ9.' + 'eyJzdWIiOiJ1c2VyMSJ9.' + 'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
     const skProj = 'sk-' + 'proj-abcdef1234567890';

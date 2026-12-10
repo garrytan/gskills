@@ -12,7 +12,9 @@ import { catchUpStatePath, main as catchUpMain } from '../../skills/catch-up/scr
 import { main as slackMain, statePath as slackStatePath } from '../../skills/slack-scan/scripts/scan-state.mjs';
 import { main as scorecardMain, scoresPath } from '../../skills/meeting-feedback-loop/scripts/scorecard.mjs';
 import { main as contextNowMain } from '../../skills/context-now/scripts/now.mjs';
-import { main as librarianMain } from '../../skills/brain-librarian/scripts/librarian.mjs';
+import { main as librarianMain, unindexed as librarianUnindexed, fix as librarianFix } from '../../skills/brain-librarian/scripts/librarian.mjs';
+import { main as meetingAuditMain } from '../../skills/meeting-gold-standard/scripts/audit.mjs';
+import { main as meetingScanMain } from '../../skills/meeting-signal-pass/scripts/scan.mjs';
 import { main as budgetMain } from '../../skills/supabase-hybrid-connections/scripts/budget.mjs';
 
 setDefaultTimeout(60_000);
@@ -619,5 +621,132 @@ describe('remote GBrain helper scripts (8+1) — launcher binding, exit-4 refusa
     expect(rcAuth).toBe(SKILL_EXIT_UNAVAILABLE);
     expect(authSyncCalls).toBe(0);
     expect(authErr.join('\n')).toContain('authentication failed');
+  });
+
+  test('Pass 3 fixes A-D: librarian mixed auth+fatal, calendar per-page 403 preservation, and meeting sidecar exit-4 fail-closed', () => {
+    const NOW = Date.parse('2026-03-10T14:00:00Z');
+
+    // A. brain-librarian keeps fatal non-auth refusal after an earlier per-page auth refusal and skips sync
+    const libDir = testDir('librarian-mixed-auth-fatal');
+    let mixedCalls = 0;
+    let mixedSyncCalls = 0;
+    const mixedRun = (cmd, args) => {
+      if (cmd === 'git' && args[0] === 'ls-files') return { code: 0, out: 'people/a.md\npeople/b.md\npeople/c.md\npeople/d.md\n' };
+      if (cmd === 'git') return { code: 0, out: '' };
+      if (args[0] === '--version') return { code: 0, out: 'gbrain 0.60.830.0' };
+      if (args[0] === 'sync') { mixedSyncCalls++; return { code: 0, out: '' }; }
+      mixedCalls++;
+      if (mixedCalls === 1) return { code: 1, out: JSON.stringify({ code: 'forbidden', message: 'restricted page' }), err: '' };
+      if (mixedCalls === 2) return { code: 0, out: '{}' };
+      return { code: 1, out: '', err: 'HTTP 503 Service Unavailable' };
+    };
+    const mixedUnindexed = librarianUnindexed(libDir, { sample: 4, seed: 1, run: mixedRun });
+    expect(mixedCalls).toBe(3);
+    expect(mixedUnindexed._refusal?.unavailable).toBe(true);
+    expect(mixedUnindexed._refusal?.kind).toBe('unreachable');
+    expect(mixedUnindexed.error).toContain('unreachable');
+    expect(librarianFix(libDir, { unshelved: { files: [] }, unindexed: mixedUnindexed }, mixedRun)).toEqual([]);
+    expect(mixedSyncCalls).toBe(0);
+
+    // C. context-now and catch-up preserve readable meetings on per-page 403 forbidden (partial=true) while still failing closed when all pages fail auth
+    const calPages = [
+      { slug: 'calendar/2026/03/2026-03-10-restricted', title: 'Restricted' },
+      { slug: 'calendar/2026/03/2026-03-10-standup', title: 'Standup' },
+    ];
+    const standupDoc = JSON.stringify({
+      title: 'Standup',
+      frontmatter: { start: '2026-03-10T15:00:00Z', end: '2026-03-10T15:30:00Z', attendees: ['a@example.test'] },
+    });
+    const partialCalRun = (_cmd, args) => {
+      if (args[0] === 'waiting') return { code: 0, out: JSON.stringify({ ok: true, groups: [], count: 0, no_google_sources: true }), err: '' };
+      if (args[0] === 'list') return { code: 0, out: JSON.stringify({ pages: [], complete: true }), err: '' };
+      if (args[0] === 'find' && args[1] === 'calendar/') return { code: 0, out: JSON.stringify({ pages: [calPages[0]], complete: true }), err: '' };
+      if (args[0] === 'find' && args[1] === 'calendar/2026/03/2026-03-10') return { code: 0, out: JSON.stringify({ pages: calPages, complete: true }), err: '' };
+      if (args[0] === 'find') return { code: 0, out: JSON.stringify({ pages: [], complete: true }), err: '' };
+      if (args[0] === 'get' && args[1].endsWith('restricted')) return { code: 1, out: JSON.stringify({ code: 'forbidden', message: '403 forbidden' }), err: '' };
+      if (args[0] === 'get' && args[1].endsWith('standup')) return { code: 0, out: standupDoc, err: '' };
+      return { code: 1, out: '', err: '' };
+    };
+    const nowOut = [];
+    const nowRc = contextNowMain(['--tz', 'UTC'], {
+      env: { GSKILLS_HOME: testDir('now-per-page-403') },
+      nowMs: NOW,
+      run: partialCalRun,
+      write: (s) => nowOut.push(s),
+      writeErr: () => {},
+    });
+    expect(nowRc).toBe(0);
+    const nowParsed = JSON.parse(nowOut[0]);
+    expect(nowParsed.calendar).toBe('partial');
+    expect(nowParsed.upcoming.map((e) => e.title)).toEqual(['Standup']);
+
+    const sinceOut = [];
+    const sinceRc = catchUpMain(['--peek', '--tz', 'UTC'], {
+      env: { GSKILLS_HOME: testDir('since-per-page-403') },
+      nowMs: NOW,
+      run: partialCalRun,
+      write: (s) => sinceOut.push(s),
+      writeErr: () => {},
+    });
+    expect(sinceRc).toBe(0);
+    const sinceParsed = JSON.parse(sinceOut[0]);
+    expect(sinceParsed.calendar.status).toBe('partial');
+    expect(sinceParsed.calendar.today.map((e) => e.title)).toEqual(['Standup']);
+
+    // All calendar pages returning 401 still escalates to unreadable + exit 4 in context-now
+    const allAuthErr = [];
+    const allAuthRc = contextNowMain(['--tz', 'UTC'], {
+      env: { GSKILLS_HOME: testDir('now-all-401') },
+      nowMs: NOW,
+      run: (_cmd, args) => {
+        if (args[0] === 'find' && args[1] === 'calendar/') return { code: 0, out: JSON.stringify({ pages: [calPages[0]], complete: true }), err: '' };
+        if (args[0] === 'find' && args[1] === 'calendar/2026/03/2026-03-10') return { code: 0, out: JSON.stringify({ pages: [calPages[0]], complete: true }), err: '' };
+        if (args[0] === 'find') return { code: 0, out: JSON.stringify({ pages: [], complete: true }), err: '' };
+        return { code: 1, out: '', err: 'HTTP 401 Unauthorized' };
+      },
+      write: () => {},
+      writeErr: (s) => allAuthErr.push(s),
+    });
+    expect(allAuthRc).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(allAuthErr[0]).toContain('authentication failed');
+
+    // D. meeting-gold-standard/audit.mjs and meeting-signal-pass/scan.mjs fail closed (exit 4) when linked transcript sidecar returns unavailable refusal
+    const PAGE_WITH_SIDECAR = [
+      '---',
+      'type: meeting',
+      'title: Weekly Sync',
+      'date: 2026-03-10',
+      'attendees:',
+      '  - "[[people/alex-example|Alex Example]]"',
+      '---',
+      '# Weekly Sync',
+      '',
+      '## Key Decisions',
+      '- Ship the fix.',
+      '',
+      '## Transcript',
+      'See [[sources/meetings/2026-03-10-weekly-sync-transcript]]',
+    ].join('\n') + '\n';
+    const auditOut = [];
+    const auditErr = [];
+    const auditRc = meetingAuditMain(['meetings/2026-03-10-weekly-sync'], {
+      run: (_cmd, args) => (args[1]?.startsWith('sources/') ? { code: 124, out: '', err: 'ETIMEDOUT' } : { code: 0, out: PAGE_WITH_SIDECAR, err: '' }),
+      write: (s) => auditOut.push(s),
+      writeErr: (s) => auditErr.push(s),
+    });
+    expect(auditRc).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(JSON.parse(auditOut[0]).ok).toBe(false);
+    expect(auditErr[0]).toContain('timed out');
+
+    const scanOut = [];
+    const scanErr = [];
+    const scanRc = meetingScanMain(['meetings/2026-03-10-weekly-sync', '--speaker', 'Alex Example'], {
+      run: (_cmd, args) => (args[1]?.startsWith('sources/') ? { code: 1, out: '', err: 'HTTP 503 Service Unavailable' } : { code: 0, out: PAGE_WITH_SIDECAR, err: '' }),
+      write: (s) => scanOut.push(s),
+      writeErr: (s) => scanErr.push(s),
+    });
+    expect(scanRc).toBe(SKILL_EXIT_UNAVAILABLE);
+    expect(JSON.parse(scanOut[0]).ok).toBe(false);
+    expect(scanErr[0]).toContain('unreachable');
   });
 });

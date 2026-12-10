@@ -203,7 +203,19 @@ export function main(argv = process.argv.slice(2), { run, env = process.env, wri
       if (turns(markdown).length === 0 && sidecar) {
         const t = exec("gbrain", ["get", sidecar]);
         if (t.code === 0) { transcriptText = normEol(t.out); transcriptSource = sidecar; }
-        else { sidecarUnreadable = true; transcriptSource = sidecar; }
+        else {
+          const sideRefusal = classifyRunResult(t);
+          if (sideRefusal.unavailable) {
+            const problem = t.code === 127 && (sideRefusal.code === "launcher_missing" || sideRefusal.code === "GSKILLS_GBRAIN_MISSING")
+              ? "GBrain is not installed"
+              : sideRefusal.message;
+            write(JSON.stringify({ ok: false, problem, code: sideRefusal.code, kind: sideRefusal.kind, ...(sideRefusal.fixLine ? { fix: sideRefusal.fixLine } : {}) }));
+            writeErr(formatUnavailableStderr(sideRefusal));
+            return SKILL_EXIT_UNAVAILABLE;
+          }
+          sidecarUnreadable = true;
+          transcriptSource = sidecar;
+        }
       }
     }
   }

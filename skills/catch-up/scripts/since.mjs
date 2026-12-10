@@ -102,6 +102,9 @@ function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
   if (!any.pages?.length) return { status: "none", events: [] };
   const events = [], seen = new Set();
   let partial = false;
+  let readPages = 0;
+  let firstAuthRefusal = null;
+  let firstAuthCode = 1;
   // Scan 7 days back so ongoing multi-day conferences/PTO overlapping today are found.
   const daysToScan = [];
   for (let delta = -7; delta <= 2; delta++) daysToScan.push(addDays(today, delta));
@@ -122,10 +125,18 @@ function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
       const page = read(pageRes);
       if (!page) {
         const refusal = classifyRunResult(pageRes);
-        if (refusal.unavailable) return { status: "unreadable", code: pageRes.code, _refusal: refusal, events: [] };
+        if (refusal.unavailable) {
+          if (refusal.kind === "auth") {
+            if (!firstAuthRefusal) { firstAuthRefusal = refusal; firstAuthCode = pageRes.code; }
+            partial = true;
+            continue;
+          }
+          return { status: "unreadable", code: pageRes.code, _refusal: refusal, events: [] };
+        }
         partial = true;
         continue;
       }
+      readPages++;
       const fm = page.frontmatter ?? {};
       const allDay = fm.all_day === true || fm.all_day === "true";
       const start = Date.parse(fm.start), end = Date.parse(fm.end || fm.start);
@@ -153,6 +164,9 @@ function calendar(today, tomorrow, fromMs, toMs, nowMs, timeZone, run) {
         });
       }
     }
+  }
+  if (readPages === 0 && firstAuthRefusal) {
+    return { status: "unreadable", code: firstAuthCode, _refusal: firstAuthRefusal, events: [] };
   }
   events.sort((a, b) => a.start.localeCompare(b.start));
   return { status: partial ? "partial" : "read", events };

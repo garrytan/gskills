@@ -176,7 +176,8 @@ export function unindexed(brain, { sample = 20, seed = Date.now(), run = default
   const missing = [], lookupErrors = [];
   let checked = 0;
   let found = 0;
-  let firstRefusal = null;
+  let firstAuthRefusal = null;
+  let fatalRefusal = null;
   for (const p of pick) {
     checked++;
     const res = lookup(brain, p, run);
@@ -184,13 +185,14 @@ export function unindexed(brain, { sample = 20, seed = Date.now(), run = default
     else if (res === "missing") missing.push(p);
     else if (res && typeof res === "object" && res.status === "unavailable") {
       lookupErrors.push(p);
-      if (!firstRefusal) firstRefusal = res.refusal;
-      if (res.refusal.kind !== "auth") break;
+      if (res.refusal.kind !== "auth") {
+        fatalRefusal = res.refusal;
+        break;
+      }
+      if (!firstAuthRefusal) firstAuthRefusal = res.refusal;
     } else if (res === "error") lookupErrors.push(p);
   }
-  const globalRefusal = firstRefusal && (firstRefusal.kind !== "auth" || (found === 0 && missing.length === 0))
-    ? firstRefusal
-    : null;
+  const globalRefusal = fatalRefusal ?? (found === 0 && missing.length === 0 ? firstAuthRefusal : null);
   const out = {
     checked,
     total: all.length,

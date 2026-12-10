@@ -422,7 +422,21 @@ export function main(argv = process.argv.slice(2), { run, env = process.env, wri
     const hasInlineTurns = Boolean(tSec && tSec.lines.some((l) => extractSpeakerFromLine(l.text) !== null));
     if (!hasInlineTurns) {
       const sidecar = SIDECAR.exec(md)?.[0];
-      if (sidecar) { const t = exec("gbrain", ["get", sidecar]); if (t.code === 0) transcriptText = t.out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""); }
+      if (sidecar) {
+        const t = exec("gbrain", ["get", sidecar]);
+        if (t.code === 0) transcriptText = t.out.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
+        else {
+          const sideRefusal = classifyRunResult(t);
+          if (sideRefusal.unavailable) {
+            const problem = t.code === 127 && (sideRefusal.code === "launcher_missing" || sideRefusal.code === "GSKILLS_GBRAIN_MISSING")
+              ? "GBrain is not installed"
+              : sideRefusal.message;
+            write(JSON.stringify({ ok: false, problem, code: sideRefusal.code, kind: sideRefusal.kind, ...(sideRefusal.fixLine ? { fix: sideRefusal.fixLine } : {}) }));
+            writeErr(formatUnavailableStderr(sideRefusal));
+            return SKILL_EXIT_UNAVAILABLE;
+          }
+        }
+      }
     }
   }
   const r = audit(md, { transcriptText });

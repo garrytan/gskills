@@ -75,6 +75,8 @@ export function readCalendar(fromMs, toMs, run, { env = process.env } = {}) {
   const maxDay = utcDay(toMs + DAY);
   const scanStartDay = addDays(utcDay(fromMs), -CARRY_IN_DAYS);
   let partial = false;
+  let readPages = 0;
+  let firstAuthRefusal = null;
   for (let d = scanStartDay; d <= maxDay; d = addDays(d, 1)) {
     const foundRes = exec("gbrain", ["find", "calendar/" + d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d, "--type", "meeting", "--source-id", "__all__", "--limit", "200", "--json"]);
     const found = json(foundRes);
@@ -95,11 +97,17 @@ export function readCalendar(fromMs, toMs, run, { env = process.env } = {}) {
       if (!page) {
         const refusal = classifyRunResult(pageRes);
         if (refusal.unavailable) {
+          if (refusal.kind === "auth") {
+            if (!firstAuthRefusal) firstAuthRefusal = refusal;
+            partial = true;
+            continue;
+          }
           return { status: "unreadable", reason: refusal.message, ...(refusal.fixLine ? { fix: refusal.fixLine } : {}), refusal, events: [] };
         }
         partial = true;
         continue;
       }
+      readPages++;
       const fm = page.frontmatter ?? {};
       const allDay = fm.all_day === true || fm.all_day === "true";
       const start = Date.parse(fm.start), end = Date.parse(fm.end || fm.start);
@@ -123,6 +131,9 @@ export function readCalendar(fromMs, toMs, run, { env = process.env } = {}) {
         attendees: Array.isArray(fm.attendees) ? fm.attendees.length : 0,
       });
     }
+  }
+  if (readPages === 0 && firstAuthRefusal) {
+    return { status: "unreadable", reason: firstAuthRefusal.message, ...(firstAuthRefusal.fixLine ? { fix: firstAuthRefusal.fixLine } : {}), refusal: firstAuthRefusal, events: [] };
   }
   events.sort((a, b) => a.start.localeCompare(b.start));
   return {
