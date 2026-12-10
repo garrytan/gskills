@@ -27,7 +27,7 @@ function sha256File(filePath) {
 
 function splitClauses(text) {
   return String(text || "")
-    .split(/[\r\n;:]+|(?<=[.!?])(?:\s+|$)|,\s+(?=(?:i|we|let['’]?s|so|but|however|yet|then|instead)\b)|(?:\s*,\s*|\s+)and\s+(?=(?:i|we|let['’]?s)\b)/i)
+    .split(/[\r\n;:]+|(?<=[.!?])(?:\s+|$)|(?:\s*,\s*|\s+)(?:but|yet|however|although|though|while|whereas)\b|\s+and\s+instead\b(?!\s+of\b)|,\s+(?=(?:i|we|let['’]?s|so|then|instead(?!\s+of\b))\b)|(?:\s*,\s*|\s+)and\s+(?=(?:i|we|let['’]?s)\b)/i)
     .map((c) => c.trim())
     .filter(Boolean);
 }
@@ -40,7 +40,7 @@ function hasUngovernedMatch(text, pattern) {
   for (const clause of splitClauses(text)) {
     for (const m of clause.matchAll(re)) {
       const idx = m.index ?? 0;
-      const before = clause.slice(0, idx);
+      const before = clause.slice(Math.max(0, idx - 48), idx);
       const after = clause.slice(idx + m[0].length);
       if (!PREFIX_NEGATION_RE.test(before) && !SUFFIX_PROHIBITION_RE.test(after)) {
         return clause;
