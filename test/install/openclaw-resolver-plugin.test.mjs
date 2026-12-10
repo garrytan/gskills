@@ -638,4 +638,131 @@ describe('PR 2: OpenClaw linked plugin (gskills-skill-resolver), gskills_read, s
     expect(stAfterScUn.harnesses?.openclaw).toBeUndefined();
     expect(stAfterScUn.all_harnesses_detached).toBe(true);
   });
+
+  test('red-team regressions: meta-skill --audience others, airtight allowlist & empty currentUserMessage, JSON5/$include fail-closed, --config-plan non-destructive switch, mode-switch rollback restore, surgical plugins.allow rollback, and edited meta-skill protection', async () => {
+    // RT#1: meta-skill includes --audience others and skills resolve --audience others filters owner_only skills
+    const rt1 = makeFakeOpenclawEnv('oc-rt1-audience');
+    const rMeta1 = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt1.ws, '--yes', '--no-schedule'], rt1.env);
+    expect(rMeta1.status, rMeta1.out).toBe(0);
+    const metaFile1 = path.join(rt1.ws, 'skills', 'gskills', 'SKILL.md');
+    const metaText1 = fs.readFileSync(metaFile1, 'utf8');
+    expect(metaText1).toContain('--audience others');
+    expect(Math.ceil(metaText1.length / 4)).toBeLessThanOrEqual(100);
+
+    // RT#9: edited recorded meta-skill is refused on reinstall without --force, even if command signature remains
+    fs.writeFileSync(metaFile1, metaText1 + '\n# custom team note\n');
+    const rEditRefuse = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt1.ws, '--yes', '--no-schedule'], rt1.env);
+    expect(rEditRefuse.status).not.toBe(0);
+    expect(rEditRefuse.out).toContain('GSKILLS_PLUGIN_CONFLICT');
+    expect(fs.readFileSync(metaFile1, 'utf8')).toContain('# custom team note');
+
+    // RT#6 (meta-skill -> plugin -> rollback restores meta-skill)
+    // First revert edit so mode switch can proceed cleanly, then switch meta-skill -> plugin, then rollback!
+    fs.writeFileSync(metaFile1, metaText1);
+    const rToPlugin = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rt1.env);
+    expect(rToPlugin.status, rToPlugin.out).toBe(0);
+    expect(fs.existsSync(metaFile1)).toBe(false);
+    const rRbToMeta = install(REPO, ['--rollback', '--yes'], rt1.env);
+    expect(rRbToMeta.status, rRbToMeta.out).toBe(0);
+    expect(fs.existsSync(metaFile1)).toBe(true);
+    expect(fs.readFileSync(metaFile1, 'utf8')).toBe(metaText1);
+
+    // RT#5: switching from installed linked plugin to --openclaw-workspace with --config-plan leaves live plugin intact
+    const rt5 = makeFakeOpenclawEnv('oc-rt5-config-plan-switch', {
+      initialConfig: { plugins: { allow: ['other-plugin'] } },
+    });
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rt5.env).status).toBe(0);
+    const pDir5 = path.join(rt5.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID);
+    const cfgBeforePlan = fs.readFileSync(rt5.cfgPath, 'utf8');
+    const stBeforePlan = readJson(rt5.paths.state);
+    const rPlanSw = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt5.ws, '--config-plan', '--yes', '--no-schedule'], rt5.env);
+    expect(rPlanSw.status, rPlanSw.out).toBe(0);
+    expect(fs.existsSync(pDir5)).toBe(true);
+    expect(fs.readFileSync(rt5.cfgPath, 'utf8')).toBe(cfgBeforePlan);
+    expect(readJson(rt5.paths.state).harnesses?.openclaw?.plugin_id).toBe(stBeforePlan.harnesses.openclaw.plugin_id);
+    expect(fs.existsSync(path.join(rt5.ws, 'skills', 'gskills', 'SKILL.md'))).toBe(false);
+
+    // RT#6 (plugin -> meta-skill -> rollback restores plugin files AND OpenClaw registration!)
+    const rToMeta = install(REPO, ['--harness', 'openclaw', '--openclaw-workspace', rt5.ws, '--yes', '--no-schedule'], rt5.env);
+    expect(rToMeta.status, rToMeta.out).toBe(0);
+    expect(fs.existsSync(pDir5)).toBe(false);
+    const rRbToPlugin = install(REPO, ['--rollback', '--yes'], rt5.env);
+    expect(rRbToPlugin.status, rRbToPlugin.out).toBe(0);
+    expect(fs.existsSync(path.join(pDir5, 'index.js'))).toBe(true);
+    const cfgAfterPluginRb = readJson(rt5.cfgPath);
+    expect(cfgAfterPluginRb.plugins?.entries?.[OPENCLAW_PLUGIN_ID]?.enabled).toBe(true);
+    expect(cfgAfterPluginRb.plugins?.allow).toContain(OPENCLAW_PLUGIN_ID);
+
+    // RT#8: upgrade rollback surgically removes only gskills-skill-resolver from plugins.allow, preserving admin edits made since install
+    const rt8 = makeFakeOpenclawEnv('oc-rt8-surgical-allow', {
+      initialConfig: { plugins: { allow: ['keep-a', 'revoke-b'] } },
+    });
+    expect(install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rt8.env).status).toBe(0);
+    // Simulate prior install WITHOUT allow entry, then upgrade adds it, then admin edits allowlist (removes revoke-b, adds new-c)
+    const cfg8 = readJson(rt8.cfgPath);
+    cfg8.plugins.allow = ['keep-a', 'revoke-b'];
+    writeJson(rt8.cfgPath, cfg8);
+    const rUp8 = install(REPO, ['--harness', 'openclaw', '--resolver-only', '--yes', '--no-schedule'], rt8.env);
+    expect(rUp8.status, rUp8.out).toBe(0);
+    const cfg8Mid = readJson(rt8.cfgPath);
+    expect(cfg8Mid.plugins.allow).toContain(OPENCLAW_PLUGIN_ID);
+    // Admin revokes 'revoke-b' and adds 'admin-added-c' after our upgrade
+    cfg8Mid.plugins.allow = ['keep-a', 'admin-added-c', OPENCLAW_PLUGIN_ID];
+    writeJson(rt8.cfgPath, cfg8Mid);
+    const rRb8 = install(REPO, ['--rollback', '--yes'], rt8.env);
+    expect(rRb8.status, rRb8.out).toBe(0);
+    const cfg8After = readJson(rt8.cfgPath);
+    expect(cfg8After.plugins.allow).toEqual(['keep-a', 'admin-added-c']);
+
+    // RT#2, RT#3, RT#4: runtime plugin handlers
+    const modUrl = pathToFileURL(path.join(rt8.paths.plugins, 'openclaw', OPENCLAW_PLUGIN_ID, 'index.js')).href + '?rt=' + Date.now();
+    const mod = await import(modUrl);
+
+    // RT#4: explicitly empty currentUserMessage must NOT fall back to event.prompt
+    const hEmpty = mod.createPluginHandlers({ openclawConfig: { agents: { defaults: { workspace: rt8.ws } } }, preWarm: false });
+    const resEmpty = await hEmpty.beforePromptBuild(
+      { currentUserMessage: '', prompt: 'make a QR code for https://example.com' },
+      { agentId: 'main', sessionId: 'rt4-s1', oneShotCliRun: true },
+    );
+    expect(resEmpty).toBeUndefined();
+
+    // RT#2: empty agent skills allowlist (skills: []) and narrow allowlist never leak disallowed skills
+    const hEmptyAllow = mod.createPluginHandlers({
+      openclawConfig: { agents: { list: [{ id: 'locked', workspace: rt8.ws, skills: [] }] } },
+      preWarm: false,
+    });
+    const resLocked = await hEmptyAllow.beforePromptBuild(
+      { currentUserMessage: 'make a QR code for https://example.com' },
+      { agentId: 'locked', sessionId: 'rt2-s1', oneShotCliRun: true },
+    );
+    expect(resLocked).toBeUndefined();
+
+    const hNarrowAllow = mod.createPluginHandlers({
+      openclawConfig: { agents: { list: [{ id: 'narrow', workspace: rt8.ws, skills: ['definitely-nonexistent-skill'] }] } },
+      preWarm: false,
+    });
+    const resNarrow = await hNarrowAllow.beforePromptBuild(
+      { currentUserMessage: 'make a QR code for https://example.com' },
+      { agentId: 'narrow', sessionId: 'rt2-s2', oneShotCliRun: true },
+    );
+    expect(resNarrow).toBeUndefined();
+
+    // RT#3: unreadable / $include openclaw.json without api.config fails closed (both beforePromptBuild and gskills_read)
+    const badCfgPath = path.join(rt8.root, 'include-openclaw.json');
+    fs.writeFileSync(badCfgPath, '{ "agents": { "$include": "./agents.json" } }\n');
+    const hBadCfg = mod.createPluginHandlers({ configPath: badCfgPath, preWarm: false });
+    const resBadPrompt = await hBadCfg.beforePromptBuild(
+      { currentUserMessage: 'make a QR code for https://example.com' },
+      { agentId: 'main', sessionId: 'rt3-s1', oneShotCliRun: true },
+    );
+    expect(resBadPrompt).toBeUndefined();
+    const resBadRead = await hBadCfg.executeGskillsRead({ id: 'qr-code' }, { agentId: 'main', sessionId: 'rt3-s1', oneShotCliRun: true });
+    expect(resBadRead.details.ok).toBe(false);
+    expect(resBadRead.details.code).toBe('GSKILLS_READ_POLICY_UNAVAILABLE');
+
+    await hEmpty.close();
+    await hEmptyAllow.close();
+    await hNarrowAllow.close();
+    await hBadCfg.close();
+  });
 });
