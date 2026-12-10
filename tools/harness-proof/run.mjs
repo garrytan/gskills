@@ -1507,7 +1507,7 @@ export async function runProof(opts, { env = process.env, stderr = process.stder
                 stage: 'detect',
                 expected: 'working gbrain binary on PATH (or inside proof container)',
                 observed: (gbCheck.stderr || gbCheck.stdout || `exit ${gbCheck.status}`).trim().slice(0, 140),
-                fix: 'Install GBrain (>=0.60.781.0) in the execution environment before running --hermes-mode gbrain',
+                fix: 'Install GBrain (>=0.60.830.0) in the execution environment before running --hermes-mode gbrain',
                 spend,
               },
             );

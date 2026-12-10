@@ -6,7 +6,7 @@
 - [Bun](https://bun.sh). GBrain and gskills both run on it. The installer checks for it first and tells you the command if it is missing.
 - [Node.js](https://nodejs.org) 20.11 or newer. The skills' own commands run as `node skills/...`.
 - Git, to download gskills.
-- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.781.0 or newer for brain-backed skills. See [Upgrade GBrain](#upgrade-gbrain) if yours is older.
+- Optional: [GBrain](https://github.com/garrytan/gbrain) 0.60.830.0 or newer for brain-backed skills. See [Upgrade GBrain](#upgrade-gbrain) if yours is older.
 
 ## Install
 
