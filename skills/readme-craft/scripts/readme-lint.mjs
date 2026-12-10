@@ -519,20 +519,20 @@ function extractRelativeTargets(noCodeLine) {
 function extractBadgeGithubRepos(noCodeLine, origin) {
   const found = [];
   const patterns = [
-    { re: /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:actions\/workflows|workflows)\/[^\s)"']*badge\.svg/gi, kind: "workflow badge", forkOnly: false },
-    { re: /https?:\/\/img\.shields\.io\/github\/(?:actions\/workflow\/status|v\/(?:release|tag)|workflow\/status|license|stars|forks|issues|last-commit|contributors|downloads|package-json\/v|release-date|tag)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "shields.io badge", forkOnly: false },
-    { re: /https?:\/\/codecov\.io\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "codecov badge", forkOnly: false },
-    { re: /https?:\/\/coveralls\.io\/repos\/github\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "coveralls badge", forkOnly: false },
-    { re: /https?:\/\/badge\.fury\.io\/gh\/([A-Za-z0-9_.-]+)%2F([A-Za-z0-9_.-]+)/gi, kind: "badge.fury badge", forkOnly: false },
-    { re: /\[!\[[^\]]*\]\([^)]+\)\]\(\s*https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[^\s)"']*)?\s*\)/gi, kind: "badge link", forkOnly: true },
+    { re: /https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(?:actions\/workflows|workflows)\/[^\s)"']*badge\.svg/gi, kind: "workflow badge" },
+    { re: /https?:\/\/img\.shields\.io\/github\/(?:actions\/workflow\/status|v\/(?:release|tag)|workflow\/status|license|stars|forks|issues|last-commit|contributors|downloads|package-json\/v|release-date|tag)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "shields.io badge" },
+    { re: /https?:\/\/codecov\.io\/gh\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "codecov badge" },
+    { re: /https?:\/\/coveralls\.io\/repos\/github\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)/gi, kind: "coveralls badge" },
+    { re: /https?:\/\/badge\.fury\.io\/gh\/([A-Za-z0-9_.-]+)%2F([A-Za-z0-9_.-]+)/gi, kind: "badge.fury badge" },
+    { re: /\[!\[[^\]]*\]\([^)]+\)\]\(\s*https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[^\s)"']*)?\s*\)/gi, kind: "badge link" },
   ];
-  for (const { re, kind, forkOnly } of patterns) {
+  for (const { re, kind } of patterns) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(noCodeLine))) {
       const owner = m[1].toLowerCase();
       const repo = m[2].replace(/\.git$/i, "").toLowerCase();
-      if (forkOnly && origin && repo !== origin.repo) continue;
+      if (origin && repo !== origin.repo) continue;
       found.push({
         owner,
         repo,

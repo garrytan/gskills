@@ -182,6 +182,7 @@ git clone https://github.com/upstream-org/myfork.git ~/myfork
     const md = `# app
 
 [![Node.js](https://img.shields.io/badge/Node.js-20-green)](https://github.com/nodejs/node)
+![React Stars](https://img.shields.io/github/stars/facebook/react)
 [![Build](https://github.com/acme-org/app/actions/workflows/ci.yml/badge.svg)](https://github.com/acme-org/app/actions)
 
 app validates local configs with [API docs](docs/api(v1).md) and [escaped docs](docs/guide\\(2\\).md "Guide").
