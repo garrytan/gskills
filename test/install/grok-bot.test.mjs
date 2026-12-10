@@ -1160,13 +1160,12 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
       fallbackStageParent: rootC,
       force: true,
       onBeforeSwap: ({ nextDir }) => {
-        // Simulate a concurrent user file dropped right after swap by checking desiredDigest parity
-        expect(nextDir).toBeTruthy();
+        // Inject a concurrent user file BEFORE swap completes (after desiredDigest is computed)
+        // so reverting folder-host.mjs to post-swap re-hashing would absorb it and fail this assertion.
+        fs.writeFileSync(path.join(nextDir, 'user-note.md'), 'DO_NOT_DELETE');
       },
     });
     expect(repC.digest).toBe(expectedD);
-    // Drop a user file in slotC; removeManagedSlotIfUnedited with repC.digest MUST keep it as edited!
-    fs.writeFileSync(path.join(slotC, 'user-note.md'), 'DO_NOT_DELETE');
     const rmC = removeManagedSlotIfUnedited(slotC, { rootAbs: wfC, rootReal: realPath(wfC), expectedDigest: repC.digest });
     expect(rmC.status).toBe('kept_edited');
     expect(fs.existsSync(path.join(slotC, 'user-note.md'))).toBe(true);
@@ -1245,5 +1244,44 @@ describe('Grok Bot Day-2 lifecycle: skills off/on, --take-upstream-skill, doctor
     expect(rKeptDirs.length).toBeGreaterThan(0);
     const rKeptGbEntries = fs.readdirSync(path.join(reattachEnv.HOME, rKeptDirs[0], 'grok-bot'));
     expect(rKeptGbEntries.length).toBe(2);
+
+    // 10. injectRemotePreamble unconditionally quotes shell metacharacters (;, (), &) in launcherDir and bridge paths
+    const metaRoot = testDir('gb-meta-quote');
+    const metaDir = path.join(metaRoot, 'foo(1);id', 'bin');
+    fs.mkdirSync(metaDir, { recursive: true });
+    const gbMod = require('../../lib/install/grok-bot.mjs');
+    const metaRender = gbMod.renderSkillTreeForGrokBot('back-catalog-check', {
+      paths: gskillsPaths(makeEnv(metaRoot)),
+      srcDir: src,
+      dryRun: true,
+      brainMode: 'required',
+      adapter: { kind: 'gbrain-remote', bin: path.join(metaDir, 'gbrain') },
+    });
+    expect(metaRender.ok, metaRender.detail).toBe(true);
+    expect(metaRender.files['SKILL.md'].content.toString('utf8')).toContain("export PATH='" + metaDir + "':\"$PATH\"");
+
+    // 11. Preserved Grok Bot helpers match canonical realPath across symlinked parent alias dirs
+    const aliasBase = testDir('gb-alias-parent');
+    const realParent = path.join(aliasBase, 'real-parent');
+    const aliasParent = path.join(aliasBase, 'alias-parent');
+    const realWf = path.join(realParent, 'workflows');
+    const aliasWf = path.join(aliasParent, 'workflows');
+    fs.mkdirSync(realWf, { recursive: true });
+    fs.symlinkSync(realParent, aliasParent);
+    const preservedAlias = gbMod.mergePreservedGrokBotRecord(null, {
+      workflows_dir: aliasWf,
+      workflows_dir_real: realPath(realWf),
+      installed: { 'qr-code': { rendered_digest: 'd1' } },
+    }, [{ slug: 'qr-code' }]);
+    expect(gbMod.findPreservedGrokBotForDir(preservedAlias, realWf, realPath(realWf))?.installed?.['qr-code']).toBeTruthy();
+    expect(gbMod.pruneAdoptedPreservedGrokBot(preservedAlias, realWf, { 'qr-code': {} }, realPath(realWf))).toBeNull();
+
+    // 12. skills on in multi-harness install records symlink_unsafe on symlinked gbDir without orphaning activeDir
+    expect(gskills(['skills', 'off', 'render-pdf', '--json'], envM).status).toBe(0);
+    fs.symlinkSync(path.join(rootM, 'outside-target'), path.join(wfM, 'render-pdf'));
+    const onSymMixed = gskills(['skills', 'on', 'render-pdf', '--json'], envM);
+    expect(onSymMixed.status, onSymMixed.out).toBe(0);
+    expect(fs.existsSync(path.join(gskillsPaths(envM).skills, 'render-pdf', 'SKILL.md'))).toBe(true);
+    expect(readJson(gskillsPaths(envM).state).harnesses['grok-bot'].skipped['render-pdf']).toBe('symlink_unsafe');
   });
 });

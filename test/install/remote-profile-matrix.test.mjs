@@ -1196,5 +1196,31 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     const rHUn = gskills(['uninstall', '--yes'], hEnv);
     expect(rHUn.status, rHUn.out).toBe(0);
     expect(fs.existsSync(hHome.paths.state)).toBe(false);
+
+    // 7. canReuseCachedRemote allows reuse for receiptless remote launchers (explicit remote_receipt_id: null)
+    const { canReuseCachedRemote } = require('../../lib/install/gbrain.mjs');
+    const receiptlessState = {
+      install_profile: 'remote',
+      gbrain_bin: ocGwLauncher.binPath,
+      remote_connection_id: 'live-conn-digest',
+      remote_receipt_id: null,
+      remote_capabilities: { capabilities_status: 'verified', available_operations: ['query'] },
+    };
+    expect(canReuseCachedRemote(receiptlessState, { bin: ocGwLauncher.binPath, connection: null })).toBe(true);
+    expect(canReuseCachedRemote(receiptlessState, { bin: ocGwLauncher.binPath, connection: { mcp_url: 'https://new.example.test/mcp', client_id: 'c1' } })).toBe(false);
+
+    // 8. OpenClaw --install-profile gbrain without gbrain on PATH reports GSKILLS_GBRAIN_MISSING (not standalone workspace GSKILLS_USAGE)
+    const ocNoGbHome = makeBaseMachine('oc-gbrain-missing');
+    const ocNoGbBin = path.join(ocNoGbHome.root, 'oc-bin');
+    const ocNoGbState = path.join(ocNoGbHome.root, 'oc-state');
+    const ocNoGbWs = path.join(ocNoGbHome.root, 'oc-ws');
+    fs.mkdirSync(ocNoGbBin, { recursive: true });
+    fs.mkdirSync(ocNoGbState, { recursive: true });
+    fs.mkdirSync(ocNoGbWs, { recursive: true });
+    fs.writeFileSync(path.join(ocNoGbBin, 'openclaw'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "openclaw 2026.5.1"; exit 0; fi\nif [ "$1" = "config" ] && [ "$2" = "get" ] && [ "$3" = "agents" ]; then echo ' + JSON.stringify(JSON.stringify({ defaults: { workspace: ocNoGbWs } })) + '; exit 0; fi\necho "{}"\n', { mode: 0o755 });
+    const ocNoGbEnv = { ...ocNoGbHome.env, PATH: ocNoGbBin + path.delimiter + ocNoGbHome.env.PATH, OPENCLAW_STATE_DIR: ocNoGbState };
+    const rOcNoGb = install(REPO, ['--yes', '--harness', 'openclaw', '--install-profile', 'gbrain', '--json', '--no-schedule'], ocNoGbEnv);
+    expect(rOcNoGb.status).toBe(1);
+    expect(jsonError(rOcNoGb).code).toBe('GSKILLS_GBRAIN_MISSING');
   });
 });
