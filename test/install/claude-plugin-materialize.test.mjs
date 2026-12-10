@@ -9,7 +9,9 @@ import {
   installedVersion,
   parseClaudePluginList,
   PLUGIN_ID,
+  pluginNeedsRefresh,
   pluginSkills,
+  refreshInstalledPlugin,
 } from '../../lib/install/claude.mjs';
 import {
   computePopulatedPluginVersion,
@@ -530,6 +532,8 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     expect(parseClaudePluginList(ansiBroken)).toMatchObject({ found: true, partly_loaded: true, path_escapes: true });
     const scopedOther = 'other@market: status=partly loaded\n  Error: Path escapes plugin directory\nPlugin: gsk@gsk-local\n  Status: enabled\n';
     expect(parseClaudePluginList(scopedOther)).toMatchObject({ found: true, partly_loaded: false, path_escapes: false });
+    const midLineFallback = 'Plugin: gsk@gsk-local (partly loaded: Path escapes plugin directory)\n';
+    expect(parseClaudePluginList(midLineFallback)).toMatchObject({ found: true, partly_loaded: true, path_escapes: true });
 
     // 4. Negative CLI guards + read-only mine link + collision safety + symlink inside owned copy + claude-not-found retry
     const root = testDir('claude-mat-cli-guards');
@@ -598,6 +602,40 @@ describe('Claude Code 2.1.337 plugin materialization, lifecycle, and doctor chec
     expect(syncWithClaudeJson.data.claude_plugin_refresh_pending).toBe(false);
     expect(syncWithClaudeJson.data.linked_claude_sync.retried_refresh).toBe(true);
     expect(fs.readFileSync(path.join(installedInstallPath(paths), 'skills', 'cron-skill', 'SKILL.md'), 'utf8')).toContain('Cron v2.');
+
+    // 5. refreshInstalledPlugin refuses to publish a plugin folder containing a hand-created escaping symlink
+    const handLink = path.join(pluginSkills(paths), 'hand-escape');
+    fs.symlinkSync(path.join(root, 'outside-target'), handLink);
+    expect(() => refreshInstalledPlugin(paths, readJson(paths.state), env, { force: true })).toThrow(/escaping the plugin directory/);
+    fs.rmSync(handLink, { force: true });
+
+    // 6. Tracked-skill collision removes the orphaned linked copy in syncLinkedClaudeSkills so doctor stays clean
+    const collRepo = path.join(root, 'coll-repo', 'skills');
+    writeSkill(path.join(collRepo, 'colliding-skill'), 'colliding-skill', 'Linked version.\n');
+    expect(gskills(['mine', 'link', collRepo, '--load', '--json'], env).status).toBe(0);
+    expect(fs.existsSync(path.join(pluginSkills(paths), 'colliding-skill', 'SKILL.md'))).toBe(true);
+    // User creates a tracked skill with the same name in ~/.claude/skills/
+    writeSkill(path.join(env.HOME, '.claude', 'skills', 'colliding-skill'), 'colliding-skill', 'Tracked version.\n');
+    const refColl = gskills(['mine', 'refresh', '--json'], env);
+    expect(refColl.status, refColl.out).toBe(0);
+    expect(fs.existsSync(path.join(pluginSkills(paths), 'colliding-skill'))).toBe(false);
+    expect(gskills(['doctor', '--json'], env).status).toBe(0);
+
+    // 7. Strict preflight in mine refresh leaves earlier valid skill untouched when later skill adds an escaping symlink
+    const multiRepo = path.join(root, 'multi-repo', 'skills');
+    const sA = writeSkill(path.join(multiRepo, 'a-valid'), 'a-valid', 'A v1.\n');
+    const sB = writeSkill(path.join(multiRepo, 'b-later'), 'b-later', 'B v1.\n');
+    expect(gskills(['mine', 'link', multiRepo, '--load', '--json'], env).status).toBe(0);
+    fs.writeFileSync(path.join(sA, 'SKILL.md'), '---\nname: a-valid\ndescription: Test skill a-valid.\n---\n\nA v2.\n');
+    const outsideFile = path.join(root, 'outside-secret.md');
+    fs.writeFileSync(outsideFile, 'secret\n');
+    fs.symlinkSync(outsideFile, path.join(sB, 'escape.md'));
+    const failMulti = gskills(['mine', 'refresh', '--json'], env);
+    expect(failMulti.status).toBe(1);
+    expect(fs.readFileSync(path.join(pluginSkills(paths), 'a-valid', 'SKILL.md'), 'utf8')).toContain('A v1.');
+
+    // 8. pluginNeedsRefresh respects custom market parameter
+    expect(pluginNeedsRefresh(paths, { plugin: 'gsk', market: 'custom-unregistered' })).toBe(false);
   });
 });
 
