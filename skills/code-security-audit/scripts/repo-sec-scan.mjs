@@ -334,8 +334,24 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
     } catch {}
   }
   if (hasGit) {
-    const tracked = await runSubprocess("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
+    const gitSafeArgs = [
+      "--no-pager",
+      "-c", "core.fsmonitor=false",
+      "-c", "core.hooksPath=/dev/null",
+      "-c", "core.pager=cat",
+      "-c", "protocol.ext.allow=never",
+    ];
+    const gitSafeEnv = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_OPTIONAL_LOCKS: "0",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_PAGER: "cat",
+    };
+    const tracked = await runSubprocess("git", [...gitSafeArgs, "ls-files", "-co", "--exclude-standard", "-z"], {
       cwd: root,
+      env: gitSafeEnv,
       timeoutMs: 15_000,
       maxOutputBytes: 16 * 1024 * 1024,
     });
@@ -344,8 +360,9 @@ async function enumerateRepoFiles(root, { useGit = true, maxFiles = DEFAULT_MAX_
       const truncated = all.length > maxFiles;
       const files = truncated ? all.slice(0, maxFiles) : all;
 
-      const ignored = await runSubprocess("git", ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
+      const ignored = await runSubprocess("git", [...gitSafeArgs, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], {
         cwd: root,
+        env: gitSafeEnv,
         timeoutMs: 15_000,
         maxOutputBytes: 16 * 1024 * 1024,
       });
@@ -503,6 +520,7 @@ export async function scanRepo(repoDir, {
   let filesScanned = 0;
   let truncatedFiles = 0;
   let skippedBinary = 0;
+  let skippedLongLines = 0;
 
   const nextOcc = (ruleId, file, normLine) => {
     const k = ruleId + "\0" + file + "\0" + sha256(String(normLine).trim().replace(/\s+/g, " "));
@@ -561,7 +579,10 @@ export async function scanRepo(repoDir, {
         });
       }
 
-      if (line.length > MAX_LINE_CHARS) continue;
+      if (line.length > MAX_LINE_CHARS) {
+        if (isCodeFile || isWorkflow) skippedLongLines++;
+        continue;
+      }
 
       // 2. Entry points & trust boundaries (metadata only)
       if (isCodeFile && !isWorkflow && entryPoints.length < 200) {
@@ -643,7 +664,7 @@ export async function scanRepo(repoDir, {
     if (Object.hasOwn(counts, f.severity)) counts[f.severity]++;
   }
 
-  const incomplete = enumRes.truncated || truncatedFiles > 0;
+  const incomplete = enumRes.truncated || truncatedFiles > 0 || skippedLongLines > 0;
   const minRank = SEVERITY_RANK[threshold];
   const atOrAbove = findings.filter((f) => (SEVERITY_RANK[f.severity] ?? 0) >= minRank);
 
@@ -661,6 +682,7 @@ export async function scanRepo(repoDir, {
       method: enumRes.method,
       files_scanned: filesScanned,
       skipped_binary: skippedBinary,
+      skipped_long_lines: skippedLongLines,
       truncated_file_list: enumRes.truncated,
       truncated_large_files: truncatedFiles,
       incomplete_coverage: incomplete,
@@ -683,7 +705,7 @@ export function formatScanHuman(res) {
       + ", host_scanners=" + res.host_scanners.found.map((s) => s.name).join(",") + ")",
   ];
   if (res.enumeration.incomplete_coverage) {
-    lines.push("  [INCOMPLETE] Scan hit file or byte limits; coverage is partial.");
+    lines.push("  [INCOMPLETE] Scan hit file, byte, or line-length limits; coverage is partial.");
   }
   for (const f of res.findings) {
     const red = f.match_summary

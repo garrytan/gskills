@@ -117,8 +117,12 @@ function findUnquotedBang(s) {
   return -1;
 }
 
+function sheetKey(name) {
+  return String(name ?? "").toLowerCase();
+}
+
 function cellKey(sheet, ref) {
-  return sheet + "!" + ref.toUpperCase();
+  return sheetKey(sheet) + "!" + ref.toUpperCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -427,10 +431,35 @@ function toStr(v) {
   return String(v);
 }
 
+function hasWildcardSyntax(pattern) {
+  return /[*?]|~[*?~]/.test(pattern);
+}
+
+function compileWildcardRegex(pattern) {
+  let rx = "^";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "~" && i + 1 < pattern.length && (pattern[i + 1] === "*" || pattern[i + 1] === "?" || pattern[i + 1] === "~")) {
+      rx += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    } else if (ch === "*") {
+      rx += "[\\s\\S]*";
+    } else if (ch === "?") {
+      rx += "[\\s\\S]";
+    } else {
+      rx += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  rx += "$";
+  return new RegExp(rx, "i");
+}
+
 function matchCriteria(val, criteria) {
   if (isErrVal(val) || isErrVal(criteria)) return false;
   if (typeof criteria === "number") {
     return typeof val === "number" && Math.abs(val - criteria) < 1e-12;
+  }
+  if (typeof criteria === "boolean") {
+    return typeof val === "boolean" && val === criteria;
   }
   const s = String(criteria ?? "");
   const m = /^(<>|<=|>=|<|>|=)(.*)$/.exec(s);
@@ -448,6 +477,10 @@ function matchCriteria(val, criteria) {
       if (op === ">") return val > rhsNum;
       if (op === ">=") return val >= rhsNum;
     }
+    if ((op === "=" || op === "<>") && hasWildcardSyntax(rhsRaw)) {
+      const matched = typeof val === "string" && compileWildcardRegex(rhsRaw).test(val);
+      return op === "=" ? matched : !matched;
+    }
     const lv = String(val ?? "").toLowerCase();
     const rv = rhsRaw.toLowerCase();
     if (op === "=") return lv === rv;
@@ -456,6 +489,9 @@ function matchCriteria(val, criteria) {
     if (op === "<=") return lv <= rv;
     if (op === ">") return lv > rv;
     if (op === ">=") return lv >= rv;
+  }
+  if (hasWildcardSyntax(s)) {
+    return typeof val === "string" && compileWildcardRegex(s).test(val);
   }
   if (typeof val === "number" && s.trim() !== "" && Number.isFinite(Number(s))) {
     return Math.abs(val - Number(s)) < 1e-12;
@@ -523,7 +559,7 @@ function collectAstDeps(ast, defaultSheet, outDeps, outIssues) {
 export function evaluateWorkbook(workbook) {
   const sheetMap = new Map();
   for (const s of workbook.sheets) {
-    sheetMap.set(s.name, s);
+    sheetMap.set(sheetKey(s.name), s);
   }
 
   // Parse all formula ASTs and collect static deps + broken-sheet / unsupported checks
@@ -551,7 +587,7 @@ export function evaluateWorkbook(workbook) {
       collectAstDeps(parsed.ast, s.name, deps, issues);
       const brokenRefs = [];
       for (const d of deps) {
-        if (!sheetMap.has(d.sheet)) {
+        if (!sheetMap.has(sheetKey(d.sheet))) {
           brokenRefs.push(d.sheet + "!" + d.ref);
         }
       }
@@ -575,10 +611,12 @@ export function evaluateWorkbook(workbook) {
   let steps = 0;
 
   function evalCell(sheet, ref) {
-    const key = cellKey(sheet, ref);
-    if (!sheetMap.has(sheet)) return { evaluated: true, value: errVal("#REF!") };
-    const s = sheetMap.get(sheet);
-    const cell = s.cells.get(ref.toUpperCase());
+    const s = sheetMap.get(sheetKey(sheet));
+    if (!s) return { evaluated: true, value: errVal("#REF!") };
+    const normRef = ref.toUpperCase();
+    const key = cellKey(s.name, normRef);
+    const displayKey = s.name + "!" + normRef;
+    const cell = s.cells.get(normRef);
     if (!cell) return { evaluated: true, value: null };
     if (!cell.formula) {
       if (cell.type === "e" || (typeof cell.value === "string" && EXCEL_ERRORS.has(cell.value))) {
@@ -588,7 +626,7 @@ export function evaluateWorkbook(workbook) {
     }
     if (evalResults.has(key)) return evalResults.get(key);
     if (visiting.has(key)) {
-      cycles.add(key);
+      cycles.add(displayKey);
       return { evaluated: true, value: errVal("#REF!"), circular: true };
     }
     if (++steps > MAX_EVAL_STEPS) {
@@ -612,13 +650,13 @@ export function evaluateWorkbook(workbook) {
     visiting.add(key);
     let out;
     try {
-      const val = evalNode(info.ast, sheet);
+      const val = evalNode(info.ast, s.name);
       if (val && val.__unverified) {
         out = { evaluated: false, value: undefined, reason: val.reason };
-      } else if (cycles.has(key)) {
+      } else if (cycles.has(displayKey)) {
         out = { evaluated: true, value: errVal("#REF!"), circular: true };
       } else {
-        out = { evaluated: true, value: val };
+        out = { evaluated: true, value: val === null || val === undefined ? 0 : val };
       }
     } finally {
       visiting.delete(key);
@@ -634,13 +672,14 @@ export function evaluateWorkbook(workbook) {
   function evalRangeValues(node, currentSheet) {
     const exp = expandRange(node, currentSheet);
     if (exp.error) return unverified(exp.error);
-    if (!sheetMap.has(exp.sheet)) return errVal("#REF!");
+    const targetSheet = sheetMap.get(sheetKey(exp.sheet));
+    if (!targetSheet) return errVal("#REF!");
     const flat = [];
     const matrix = [];
     for (const row of exp.rows) {
       const rowVals = [];
       for (const c of row) {
-        const r = evalCell(c.sheet, c.ref);
+        const r = evalCell(targetSheet.name, c.ref);
         if (!r.evaluated) return unverified(r.reason);
         flat.push(r.value);
         rowVals.push(r.value);
@@ -744,11 +783,15 @@ export function evaluateWorkbook(workbook) {
         const rv = evalRangeValues(a, currentSheet);
         if (rv && rv.__unverified) return rv;
         if (isErrVal(rv)) return rv;
-        for (const v of rv.flat) values.push({ value: v, fromRange: true });
+        for (const v of rv.flat) values.push({ value: v, fromRef: true });
+      } else if (a.type === "cell") {
+        const v = evalNode(a, currentSheet);
+        if (v && v.__unverified) return v;
+        values.push({ value: v, fromRef: true });
       } else {
         const v = evalNode(a, currentSheet);
         if (v && v.__unverified) return v;
-        values.push({ value: v, fromRange: false });
+        values.push({ value: v, fromRef: false });
       }
     }
     return values;
@@ -779,7 +822,7 @@ export function evaluateWorkbook(workbook) {
       const v = evalNode(args[0], currentSheet);
       if (v && v.__unverified) return v;
       if (fn === "ISERROR") return isErrVal(v);
-      if (fn === "ISBLANK") return v === null || v === undefined || v === "";
+      if (fn === "ISBLANK") return v === null || v === undefined;
       return typeof v === "number" && Number.isFinite(v);
     }
 
@@ -788,7 +831,7 @@ export function evaluateWorkbook(workbook) {
       if (items && items.__unverified) return items;
       if (isErrVal(items)) return items;
       if (fn === "COUNTA") {
-        return items.filter((x) => x.value !== null && x.value !== undefined && x.value !== "").length;
+        return items.filter((x) => x.value !== null && x.value !== undefined).length;
       }
       const nums = [];
       for (const item of items) {
@@ -798,7 +841,7 @@ export function evaluateWorkbook(workbook) {
         }
         if (typeof item.value === "number") {
           nums.push(item.value);
-        } else if (!item.fromRange && item.value !== null && item.value !== "") {
+        } else if (!item.fromRef && item.value !== null && item.value !== "") {
           if (fn === "COUNT") {
             const n = Number(item.value);
             if (Number.isFinite(n)) nums.push(n);
@@ -823,7 +866,7 @@ export function evaluateWorkbook(workbook) {
       const bools = [];
       for (const item of items) {
         if (isErrVal(item.value)) return item.value;
-        if (item.fromRange && (item.value === null || item.value === "" || typeof item.value === "string")) continue;
+        if (item.fromRef && (item.value === null || item.value === undefined || typeof item.value === "string")) continue;
         const b = toBool(item.value);
         if (isErrVal(b)) return b;
         bools.push(b);
@@ -1010,10 +1053,17 @@ export function evaluateWorkbook(workbook) {
     if (fn === "ROUND" || fn === "ROUNDUP" || fn === "ROUNDDOWN") {
       const a = toNum(evalArgs[0]); const d = toNum(evalArgs[1] ?? 0);
       if (isErrVal(a)) return a; if (isErrVal(d)) return d;
-      const factor = Math.pow(10, Math.trunc(d));
-      if (fn === "ROUND") return Math.round((a + Number.EPSILON) * factor) / factor;
-      if (fn === "ROUNDUP") return (a >= 0 ? Math.ceil(a * factor) : Math.floor(a * factor)) / factor;
-      return (a >= 0 ? Math.floor(a * factor) : Math.ceil(a * factor)) / factor;
+      const digits = Math.trunc(d);
+      const scale = Math.pow(10, Math.abs(digits));
+      if (!Number.isFinite(scale) || scale === 0) return errVal("#NUM!");
+      const scaled = digits >= 0 ? Math.abs(a) * scale : Math.abs(a) / scale;
+      const eps = Number.EPSILON * 4 * Math.max(1, scaled);
+      let intVal;
+      if (fn === "ROUND") intVal = Math.floor(scaled + 0.5 + eps);
+      else if (fn === "ROUNDUP") intVal = Math.ceil(scaled - eps);
+      else intVal = Math.floor(scaled + eps);
+      const mag = digits >= 0 ? intVal / scale : intVal * scale;
+      return a < 0 ? (mag === 0 ? 0 : -mag) : mag;
     }
     if (fn === "LEN") return toStr(evalArgs[0]).length;
     if (fn === "UPPER") return toStr(evalArgs[0]).toUpperCase();
@@ -1645,7 +1695,7 @@ function parseWorksheetXml(xml, sharedStrings) {
           }
         } else if (tag === "v") {
           curCell.rawValue = buf;
-          curCell.hasCachedValue = buf !== "";
+          curCell.hasCachedValue = buf !== "" || curCell.type === "str";
         } else if (tag === "t") {
           curCell.inlineText += buf;
         }
@@ -2135,7 +2185,7 @@ export async function auditWorkbookBuffer(buf, {
 
   const hostSheetMap = new Map();
   if (hostWorkbook) {
-    for (const s of hostWorkbook.sheets) hostSheetMap.set(s.name, s);
+    for (const s of hostWorkbook.sheets) hostSheetMap.set(sheetKey(s.name), s);
   }
 
   const findings = [];
@@ -2165,7 +2215,7 @@ export async function auditWorkbookBuffer(buf, {
 
   // 2. Formula error tokens, stale caches, and uncached formulas
   for (const sh of parsed.sheets) {
-    const hSheet = hostSheetMap.get(sh.name);
+    const hSheet = hostSheetMap.get(sheetKey(sh.name));
     for (const [ref, cell] of sh.cells.entries()) {
       const k = cellKey(sh.name, ref);
       const ev = cell.formula ? evalOut.evalResults.get(k) : null;
@@ -2215,14 +2265,26 @@ export async function auditWorkbookBuffer(buf, {
           cell: ref,
           message: "Formula cell has no cached <v> value in the workbook XML.",
         });
-      } else if (hasVerified && typeof verifiedVal === "number" && typeof cell.value === "number") {
-        if (Math.abs(verifiedVal - cell.value) > DEFAULT_TOLERANCE) {
+      } else if (hasVerified) {
+        let stale = false;
+        if (typeof verifiedVal === "number" && typeof cell.value === "number") {
+          stale = Math.abs(verifiedVal - cell.value) > DEFAULT_TOLERANCE;
+        } else if (typeof verifiedVal === "boolean" && typeof cell.value === "boolean") {
+          stale = verifiedVal !== cell.value;
+        } else if (typeof verifiedVal === "string" && typeof cell.value === "string") {
+          stale = verifiedVal !== cell.value;
+        } else if ((verifiedVal === null || verifiedVal === undefined) && (cell.value === null || cell.value === undefined || cell.value === 0 || cell.value === "")) {
+          stale = false;
+        } else {
+          stale = true;
+        }
+        if (stale) {
           findings.push({
             rule_id: "xlsx/stale-cache",
             severity: "high",
             sheet: sh.name,
             cell: ref,
-            message: "Cached formula value (" + cell.value + ") disagrees with evaluated value (" + verifiedVal + ").",
+            message: "Cached formula value (" + JSON.stringify(cell.value) + ") disagrees with evaluated value (" + JSON.stringify(verifiedVal) + ").",
             detail: { cached: cell.value, evaluated: verifiedVal },
           });
         }
@@ -2241,32 +2303,33 @@ export async function auditWorkbookBuffer(buf, {
   const resolveVerifiedCellValue = (rawRef) => {
     const q = parseQualifiedCell(rawRef, defaultSheet);
     if (!q) return { status: "invalid", reason: "invalid_cell_ref" };
-    const sh = parsed.sheets.find((s) => s.name === q.sheet);
+    const sh = parsed.sheets.find((s) => sheetKey(s.name) === sheetKey(q.sheet));
     if (!sh) return { status: "invalid", reason: "unknown_sheet:" + q.sheet };
+    const cellRef = sh.name + "!" + q.ref;
     const cell = sh.cells.get(q.ref);
-    if (!cell) return { status: "verified", value: 0, cell: q.sheet + "!" + q.ref };
+    if (!cell) return { status: "invalid", reason: "missing_cell", cell: cellRef };
 
     if (!cell.formula) {
-      if (typeof cell.value === "number") return { status: "verified", value: cell.value, cell: q.sheet + "!" + q.ref };
-      return { status: "invalid", reason: "non_numeric_cell", cell: q.sheet + "!" + q.ref };
+      if (typeof cell.value === "number") return { status: "verified", value: cell.value, cell: cellRef };
+      return { status: "invalid", reason: "non_numeric_cell", cell: cellRef };
     }
 
     if (recalcStatus === "host_recalculated" && hostWorkbook) {
-      const hc = hostSheetMap.get(q.sheet)?.cells.get(q.ref);
+      const hc = hostSheetMap.get(sheetKey(sh.name))?.cells.get(q.ref);
       if (hc && hc.hasCachedValue && typeof hc.value === "number") {
-        return { status: "verified", value: hc.value, cell: q.sheet + "!" + q.ref };
+        return { status: "verified", value: hc.value, cell: cellRef };
       }
-      return { status: "unverified", reason: "host_recalc_missing_numeric_value", cell: q.sheet + "!" + q.ref };
+      return { status: "unverified", reason: "host_recalc_missing_numeric_value", cell: cellRef };
     }
 
-    const ev = evalOut.evalResults.get(cellKey(q.sheet, q.ref));
+    const ev = evalOut.evalResults.get(cellKey(sh.name, q.ref));
     if (ev && ev.evaluated && typeof ev.value === "number" && !ev.circular) {
-      return { status: "verified", value: ev.value, cell: q.sheet + "!" + q.ref };
+      return { status: "verified", value: ev.value, cell: cellRef };
     }
     return {
       status: "unverified",
       reason: ev?.reason || (isErrVal(ev?.value) ? "formula_error:" + ev.value.code : "unverified_formula"),
-      cell: q.sheet + "!" + q.ref,
+      cell: cellRef,
     };
   };
 

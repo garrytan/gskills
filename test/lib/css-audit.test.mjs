@@ -424,6 +424,17 @@ describe("whole sources", () => {
     expect(clean.verdict).toBe("static_clean");
   });
 
+  test("inline-only HTML with >=8 !important declarations reports tokens/important-overuse without crashing", () => {
+    const html = '<!doctype html>\n<html lang="en"><head><meta name="viewport" content="width=device-width"></head><body>\n'
+      + Array.from({ length: 9 }, (_, i) => '<p style="margin:' + (i * 4) + 'px !important">Item ' + i + '</p>').join("\n")
+      + "\n</body></html>";
+    const r = auditHtml(html, { file: "inline.html" });
+    const f = r.findings.find((x) => x.rule_id === "tokens/important-overuse");
+    expect(f).toBeDefined();
+    expect(f.file).toBe("inline.html");
+    expect(f.line).toBe(3);
+  });
+
   test("the same input gives the same output", () => {
     const css = Object.values(FIRES_CSS).join("\n");
     expect(JSON.stringify(auditCss(css))).toBe(JSON.stringify(auditCss(css)));

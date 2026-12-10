@@ -540,6 +540,54 @@ describe("slide-deck: command line", () => {
     expect(run(["render", "nope.pptx", "png", "--json"], { cwd: dir }).err.code).toBe("GSKILLS_DECK_NOT_FOUND");
   });
 
+  test("render --force removes obsolete higher-numbered slide PNGs while keeping non-slide files", () => {
+    const dir = testDir("slide-deck-render-force");
+    expect(run(["build", HELLO, "deck.pptx"], { cwd: dir }).status).toBe(0);
+    const fakeBin = path.join(dir, "fake-bin");
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const soffice = path.join(fakeBin, "soffice");
+    fs.writeFileSync(soffice, [
+      "#!/bin/sh",
+      "outdir=''",
+      "while [ $# -gt 0 ]; do",
+      '  if [ "$1" = "--outdir" ]; then outdir="$2"; shift 2; continue; fi',
+      "  shift",
+      "done",
+      'printf "%s" "%PDF-1.4" > "$outdir/deck.pdf"',
+    ].join("\n") + "\n", { mode: 0o755 });
+    const pdftoppm = path.join(fakeBin, "pdftoppm");
+    fs.writeFileSync(pdftoppm, [
+      "#!/bin/sh",
+      "prefix=''",
+      'for arg in "$@"; do prefix="$arg"; done',
+      'printf "PNG1" > "${prefix}-1.png"',
+      'printf "PNG2" > "${prefix}-2.png"',
+    ].join("\n") + "\n", { mode: 0o755 });
+
+    const outDir = path.join(dir, "png");
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const f of ["slide-01.png", "slide-02.png", "slide-03.png", "slide-04.png", "keep.txt"]) {
+      fs.writeFileSync(path.join(outDir, f), "old-" + f);
+    }
+
+    const noForce = run(["render", "deck.pptx", "png", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(noForce.status).toBe(2);
+    expect(noForce.err.code).toBe("GSKILLS_DECK_DEST_EXISTS");
+
+    const forced = run(["render", "deck.pptx", "png", "--force", "--json"], {
+      cwd: dir,
+      env: { PATH: fakeBin + path.delimiter + (process.env.PATH || "") },
+    });
+    expect(forced.status).toBe(0);
+    expect(forced.json.images.length).toBe(2);
+    expect(fs.readdirSync(outDir).sort()).toEqual(["keep.txt", "slide-01.png", "slide-02.png"]);
+    expect(fs.readFileSync(path.join(outDir, "slide-01.png"), "utf8")).toBe("PNG1");
+    expect(fs.readFileSync(path.join(outDir, "slide-02.png"), "utf8")).toBe("PNG2");
+  });
+
   test("kinds lists every slide kind, and the selftest passes", () => {
     const k = run(["kinds", "--json"]);
     expect(Object.keys(k.json.kinds)).toEqual(Object.keys(KINDS));

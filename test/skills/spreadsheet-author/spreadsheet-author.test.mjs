@@ -296,6 +296,161 @@ describe("skills/spreadsheet-author", () => {
     expect(hostRes.tieouts[0].actual).toBeCloseTo(2, 6);
   });
 
+  test("missing tie-out cells fail and stale boolean/string/type caches are flagged while empty-string formulas audit clean", async () => {
+    const built = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Checks",
+          rows: [
+            ["Kind", "Val"],
+            ["Num", "=10+5"],
+            ["Bool", "=1=1"],
+            ["Text", '="PASS"'],
+            ["Empty", '=""'],
+          ],
+        },
+      ],
+    });
+
+    // Clean workbook including ="" formula audits clean with 0 findings
+    const clean = await auditWorkbookBuffer(built.buffer, { recalc: "off" });
+    expect(clean.ok).toBe(true);
+    expect(clean.findings).toEqual([]);
+
+    // Tie-out targeting an absent cell MUST fail (never silently pass as 0)
+    const missingTieout = await auditWorkbookBuffer(built.buffer, {
+      recalc: "off",
+      tieouts: [{ id: "typo", cell: "Checks!Z99", expected: 0 }],
+    });
+    expect(missingTieout.ok).toBe(false);
+    expect(missingTieout.exit_code).toBe(EXIT_CODES.FINDINGS);
+    expect(missingTieout.tieout_status).toBe("fail");
+    expect(missingTieout.tieouts[0].status).toBe("fail");
+    expect(missingTieout.tieouts[0].reason).toBe("missing_cell");
+
+    // Tamper cached values for boolean (1->0), string (PASS->FAIL), and type mismatch (15->"15")
+    const arch = readZip(built.buffer);
+    const entries = new Map(arch.entries);
+    let sheetXml = entries.get("xl/worksheets/sheet1.xml").toString("utf8");
+    sheetXml = sheetXml
+      .replace('<c r="B2"><f>10+5</f><v>15</v></c>', '<c r="B2" t="str"><f>10+5</f><v>15</v></c>')
+      .replace('<c r="B3" t="b"><f>1=1</f><v>1</v></c>', '<c r="B3" t="b"><f>1=1</f><v>0</v></c>')
+      .replace('<v>PASS</v>', '<v>FAIL</v>');
+    entries.set("xl/worksheets/sheet1.xml", Buffer.from(sheetXml, "utf8"));
+    const tampered = writeZip(entries);
+
+    const audited = await auditWorkbookBuffer(tampered, { recalc: "off" });
+    expect(audited.ok).toBe(false);
+    const staleCells = audited.findings.filter((f) => f.rule_id === "xlsx/stale-cache").map((f) => f.cell).sort();
+    expect(staleCells).toEqual(["B2", "B3", "B4"]);
+  });
+
+  test("Excel formula semantics: negative ROUND, single-cell ref coercion, wildcards, case-insensitive sheets, and empty-string ISBLANK/COUNTA", async () => {
+    const built = buildWorkbookBuffer({
+      sheets: [
+        {
+          name: "Sales",
+          rows: [
+            ["Label", "Amount"],
+            ["Sales - Q1", 100],
+            ["Sales - Q2", 200],
+            ["Ops - Q1", 50],
+            ["100*", 40],
+            ["a~b", 10],
+          ],
+        },
+        {
+          name: "Calc",
+          cells: {
+            A1: "10",
+            A2: true,
+            A3: 5,
+            B1: "=ROUND(-2.5, 0)",
+            B2: "=ROUND(-1.5, 0)",
+            B3: "=ROUND(2.5, 0)",
+            B4: "=ROUND(-1.005, 2)",
+            B5: "=ROUND(1.005, 2)",
+            B6: "=ROUND(-1250, -2)",
+            B7: "=ROUNDUP(-2.1, 0)",
+            B8: "=ROUNDDOWN(-2.9, 0)",
+            C1: "=SUM(A1)",
+            C2: "=SUM(A2)",
+            C3: "=SUM(A1, A3)",
+            C4: "=COUNT(A1)",
+            C5: "=COUNT(A2)",
+            C6: '=SUM("10", 5)',
+            C7: "=SUM(TRUE, 5)",
+            C8: "=AND(A2, A1)",
+            D1: '=COUNTIF(Sales!A2:A6, "sales*")',
+            D2: '=SUMIF(Sales!A2:A6, "sales*", Sales!B2:B6)',
+            D3: '=COUNTIF(Sales!A2:A6, "Sales - Q?")',
+            D4: '=SUMIF(Sales!A2:A6, "100~*", Sales!B2:B6)',
+            D5: '=SUMIF(Sales!A2:A6, "a~~b", Sales!B2:B6)',
+            D6: '=COUNTIF(Sales!A2:A6, "<>sales*")',
+            D7: '=COUNTIF(Sales!B2:B6, "*")',
+            E1: "=sAlEs!B2",
+            E2: "=SUM(SALES!B2:B3)",
+            F2: '=""',
+            F3: "=F1",
+            F4: "=ISBLANK(F1)",
+            F5: "=ISBLANK(F2)",
+            F6: "=ISBLANK(F3)",
+            F7: "=COUNTA(F1:F3)",
+            F8: "=COUNTA(F2:F2)",
+          },
+        },
+      ],
+    });
+
+    const inspected = inspectWorkbookBuffer(built.buffer, { includeCells: true });
+    const c = inspected.sheets.find((s) => s.name === "Calc").cells;
+    expect(c.B1.value).toBe(-3);
+    expect(c.B2.value).toBe(-2);
+    expect(c.B3.value).toBe(3);
+    expect(c.B4.value).toBe(-1.01);
+    expect(c.B5.value).toBe(1.01);
+    expect(c.B6.value).toBe(-1300);
+    expect(c.B7.value).toBe(-3);
+    expect(c.B8.value).toBe(-2);
+
+    expect(c.C1.value).toBe(0);
+    expect(c.C2.value).toBe(0);
+    expect(c.C3.value).toBe(5);
+    expect(c.C4.value).toBe(0);
+    expect(c.C5.value).toBe(0);
+    expect(c.C6.value).toBe(15);
+    expect(c.C7.value).toBe(6);
+    expect(c.C8.value).toBe(true);
+
+    expect(c.D1.value).toBe(2);
+    expect(c.D2.value).toBe(300);
+    expect(c.D3.value).toBe(2);
+    expect(c.D4.value).toBe(40);
+    expect(c.D5.value).toBe(10);
+    expect(c.D6.value).toBe(3);
+    expect(c.D7.value).toBe(0);
+
+    expect(c.E1.value).toBe(100);
+    expect(c.E2.value).toBe(300);
+
+    expect(c.F4.value).toBe(true);
+    expect(c.F5.value).toBe(false);
+    expect(c.F6.value).toBe(false);
+    expect(c.F7.value).toBe(2);
+    expect(c.F8.value).toBe(1);
+
+    const audited = await auditWorkbookBuffer(built.buffer, {
+      recalc: "off",
+      tieouts: [
+        { id: "ci-sheet", cell: "sales!B2", expected: 100 },
+        { id: "ci-sum", cell: "calc!E2", expected: 300 },
+      ],
+    });
+    expect(audited.ok).toBe(true);
+    expect(audited.findings).toEqual([]);
+    expect(audited.tieout_status).toBe("pass");
+  });
+
   test("relocated documents-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
     const installRoot = join(root, "relocated-documents");
     rmSync(installRoot, { recursive: true, force: true });

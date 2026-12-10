@@ -3,7 +3,7 @@
 // offline HTML file, and checks any deck (.pptx, .html or the description)
 // for text that overflows, type that is too small, crowded slides, weak
 // contrast, soft images, outside resources and a broken package.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findBrowser, printPdf } from "../../../lib/browser.mjs";
@@ -474,7 +474,22 @@ async function runRender([file, outDir, ...rest], flags) {
     const pages = readdirSync(tmp).filter((f) => /^page-\d+\.png$/.test(f)).sort((a, b) => parseInt(a.slice(5), 10) - parseInt(b.slice(5), 10));
     if (!r.ok || !pages.length) throw new SkillError("GSKILLS_DECK_RENDER_FAILED", "No page images were produced.", { skill: SKILL, exitCode: EXIT_CODES.RUNTIME, fix: "Check that pdftoppm runs on this machine.", retries_safe: 1 });
     mkdirSync(dest, { recursive: true });
-    return pages.map((p, i) => { const out = join(dest, "slide-" + String(i + 1).padStart(2, "0") + ".png"); writeFileAtomic(out, readFileSync(join(tmp, p)), { force: true, skill: SKILL }); return out; });
+    const written = new Set();
+    const outFiles = pages.map((p, i) => {
+      const name = "slide-" + String(i + 1).padStart(2, "0") + ".png";
+      written.add(name);
+      const out = join(dest, name);
+      writeFileAtomic(out, readFileSync(join(tmp, p)), { force: true, skill: SKILL });
+      return out;
+    });
+    if (flags.force) {
+      for (const existing of readdirSync(dest)) {
+        if (/^slide-\d+\.png$/.test(existing) && !written.has(existing)) {
+          unlinkSync(join(dest, existing));
+        }
+      }
+    }
+    return outFiles;
   });
   return { data: { ok: true, skill: SKILL, images: made, via: isPptx ? "office converter" : "browser print" }, text: "Wrote " + made.length + " slide images to " + dest + "\nLook at every one before you hand the deck over.\n" };
 }

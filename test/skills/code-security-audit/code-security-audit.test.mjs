@@ -163,6 +163,42 @@ describe("skills/code-security-audit", () => {
     expect(capped.ok).toBe(false);
   });
 
+  test("git enumeration blocks untrusted core.fsmonitor hooks in target repo", async () => {
+    const dir = join(root, "fsmonitor-repo");
+    mkdirSync(dir, { recursive: true });
+    spawnSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, "app.mjs"), "export const x = 1;\n");
+    spawnSync("git", ["add", "app.mjs"], { cwd: dir });
+    const sentinel = join(root, "fsmonitor-ran.txt");
+    rmSync(sentinel, { force: true });
+    const hookScript = join(root, "fake-fsmonitor.sh");
+    writeFileSync(hookScript, "#!/bin/sh\necho pwned > " + JSON.stringify(sentinel) + "\nexit 0\n");
+    chmodSync(hookScript, 0o755);
+    spawnSync("git", ["config", "--local", "core.fsmonitor", hookScript], { cwd: dir });
+
+    const res = await scanRepo(dir, { useGit: true, hostProbe: false });
+    expect(res.enumeration.method).toBe("git-ls-files");
+    expect(res.ok).toBe(true);
+    expect(res.exit_code).toBe(EXIT_CODES.OK);
+    expect(res.enumeration.files_scanned).toBe(1);
+    let ran = false;
+    try { readFileSync(sentinel); ran = true; } catch {}
+    expect(ran).toBe(false);
+  });
+
+  test("lines exceeding MAX_LINE_CHARS mark coverage incomplete (exit 4) instead of silently passing", async () => {
+    const dir = join(root, "longline-repo");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "bundle.js"), "const pad = '" + "a".repeat(5000) + "'; eval(userInput);\n");
+
+    const res = await scanRepo(dir, { useGit: false, hostProbe: false });
+    expect(res.enumeration.skipped_long_lines).toBe(1);
+    expect(res.enumeration.incomplete_coverage).toBe(true);
+    expect(res.exit_code).toBe(EXIT_CODES.UNAVAILABLE);
+    expect(res.ok).toBe(false);
+    expect(formatScanHuman(res)).toContain("[INCOMPLETE]");
+  });
+
   test("relocated coding-only install works outside repo checkout with zero lib/install files (strict copyLib)", () => {
     const installRoot = join(root, "relocated-coding");
     rmSync(installRoot, { recursive: true, force: true });
