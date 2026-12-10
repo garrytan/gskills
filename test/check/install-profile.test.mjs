@@ -17,4 +17,10 @@ test("install-profile rule bans raw install_profile comparisons outside lib/inst
     "lib/install/bad.mjs:1",
     "lib/install/bad.mjs:2",
   ]);
+
+  // Fix 9: strings containing /* or // (globs, refspecs, URLs) must not blind the comment stripper
+  const afterGlob = run({
+    "lib/install/glob.mjs": "const ref = 'refs/heads/*:refs/remotes/origin/*';\nconst url = 'https://example.test/mcp';\nexport const leak = (s) => s?.install_profile === 'remote';\n",
+  }, "install-profile");
+  expect(afterGlob.map((f) => f.path + ":" + f.line)).toEqual(["lib/install/glob.mjs:3"]);
 });

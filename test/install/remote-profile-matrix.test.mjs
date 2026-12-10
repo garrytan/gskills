@@ -195,6 +195,11 @@ if (args[0] === 'whoami' && args.includes('--json')) {
   process.exit(0);
 }
 if (args[0] === 'capabilities' && args.includes('--json')) {
+  if (cfg.capabilitiesError) {
+    if (cfg.capabilitiesError.stdout) process.stdout.write(cfg.capabilitiesError.stdout);
+    if (cfg.capabilitiesError.stderr) process.stderr.write(cfg.capabilitiesError.stderr);
+    process.exit(cfg.capabilitiesError.status ?? 1);
+  }
   if (cfg.capabilitiesUnsupported) {
     console.error('unknown command: capabilities');
     process.exit(1);
@@ -530,7 +535,11 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     // 6. Decoy gbrain earlier on PATH was NEVER invoked, and deleting the bound launcher fails closed!
     expect(fs.existsSync(decoyTrace)).toBe(false);
     fs.rmSync(launcher.binPath);
-    const docBroken = JSON.parse(gskills(['doctor', '--json'], env).stdout).doctor;
+    const docBrokenRes = gskills(['doctor', '--json'], env);
+    expect(docBrokenRes.status).toBe(1);
+    const docBroken = JSON.parse(docBrokenRes.stdout).doctor;
+    expect(docBroken.status).toBe('mismatch');
+    expect(docBroken.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
     expect(docBroken.remote.status).toBe('broken');
     expect(docBroken.remote.code).toBe('GSKILLS_REMOTE_LAUNCHER_BROKEN');
     const failClosed = install(REPO, ['--yes', '--harness', 'codex', '--json'], env);
@@ -817,5 +826,197 @@ describe('63-skill brain-modes.json remote matrix & capability probe', () => {
     const saUpgrade = install(REPO, ['--yes', '--harness', 'codex', '--no-schedule'], { ...sa.env, GBRAIN_BIN: decoyRemote.binPath });
     expect(saUpgrade.status, saUpgrade.out).toBe(0);
     expect(readJson(sa.paths.state).install_profile).toBe('standalone');
+  });
+
+  test('post-round-2 hardening: ambient GBRAIN_ROOT/GBRAIN_BIN local compat, OpenClaw remote gateway, capabilities fallback errors, fail-closed grants, identity assertions, and sync rollback restamp', () => {
+    const { root, env, paths } = makeBaseMachine('remote-hardening');
+
+    // Fix 2: ambient GBRAIN_ROOT (source checkout without bin/gbrain) and pre-whoami local GBRAIN_BIN do NOT force remote probe
+    const fakeLocalDir = path.join(root, 'local-gb-bin');
+    fs.mkdirSync(fakeLocalDir, { recursive: true });
+    const fakeLocalBin = path.join(fakeLocalDir, 'gbrain');
+    fs.writeFileSync(
+      fakeLocalBin,
+      [
+        '#!/usr/bin/env node',
+        'const args = process.argv.slice(2);',
+        'if (args[0] === "--version" || args[0] === "version") { console.log("gbrain 0.65.0"); process.exit(0); }',
+        'if (args[0] === "whoami") { console.error("unknown command: whoami"); process.exit(1); }',
+        'if (args[0] === "setup") { console.log(JSON.stringify({ skill_resolver: { mode: "on", status: "ok" } })); process.exit(0); }',
+        'if (args[0] === "skills" && args[1] === "pin" && args[2] === "list") { console.log(JSON.stringify({ pins: [] })); process.exit(0); }',
+        'console.log("{}"); process.exit(0);',
+      ].join('\n') + '\n',
+      { mode: 0o755 },
+    );
+    const localSrcCheckout = path.join(root, 'gbrain-src-checkout');
+    fs.mkdirSync(localSrcCheckout, { recursive: true });
+    fs.mkdirSync(paths.gbrainDir, { recursive: true });
+    fs.writeFileSync(paths.gbrainConfig, JSON.stringify({ engine: 'pglite', database_path: path.join(paths.gbrainDir, 'db') }, null, 2));
+    const localEnv = {
+      ...env,
+      PATH: fakeLocalDir + path.delimiter + env.PATH,
+      GBRAIN_ROOT: localSrcCheckout,
+      GBRAIN_BIN: fakeLocalBin,
+    };
+    const rLocal = install(REPO, ['--yes', '--harness', 'codex', '--level', '0', '--no-schedule'], localEnv);
+    expect(rLocal.status, rLocal.out).toBe(0);
+    expect(readJson(paths.state).install_profile).toBe('gbrain');
+
+    // Fix 4: probeCapabilitiesFallback throws on timeout/5xx/auth instead of degrading to capabilities_status: 'unknown', and empty neededOps stays unknown
+    const fbTimeout = makeFakeLauncher(root, 'fb-timeout', {
+      whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', scopes: ['read', 'write'], write_source: 'default' },
+      capabilitiesError: { status: 1, stderr: 'fetch failed: ETIMEDOUT 503 Service Unavailable' },
+    });
+    expect(() => probeGbrainCapabilities(fbTimeout.binPath, { env, neededOps: ['search'] })).toThrow(/unreachable/i);
+
+    const fbAuth = makeFakeLauncher(root, 'fb-auth', {
+      whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', scopes: ['read', 'write'], write_source: 'default' },
+      capabilitiesError: { status: 1, stderr: 'HTTP 401 Unauthorized invalid_token' },
+    });
+    expect(() => probeGbrainCapabilities(fbAuth.binPath, { env, neededOps: ['search'] })).toThrow(/authentication failed/i);
+
+    const fbEmpty = makeFakeLauncher(root, 'fb-empty', {
+      whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', scopes: ['read'] },
+    });
+    const emptyProbe = probeGbrainCapabilities(fbEmpty.binPath, { env, neededOps: [] });
+    expect(emptyProbe.capabilities.capabilities_status).toBe('unknown');
+
+    // Fix 6: evaluateRemoteSkillGrant fails closed on missing metadata, null remoteCaps, or unrecognized capabilities_status
+    expect(evaluateRemoteSkillGrant({ brain_mode: 'required' }, { capabilities_status: 'verified', available_operations: ['search'] }).remote_admissible).toBe(false);
+    expect(evaluateRemoteSkillGrant(BRAIN_MODES['daily-task-manager'], null).remote_admissible).toBe(false);
+    expect(evaluateRemoteSkillGrant(BRAIN_MODES['daily-task-manager'], { capabilities_status: 'bogus_status' }).remote_admissible).toBe(false);
+
+    // Fix 7: local transport rejects expectedUrl/expectedPrincipal; offline receipt rejects stdio; live whoami identity required
+    const localTransport = makeFakeLauncher(root, 'local-transport', { whoami: ENVELOPES.localHost });
+    expect(() => probeGbrainCapabilities(localTransport.binPath, { env, expectedUrl: 'https://brain.example.test/mcp' })).toThrow(/local transport/i);
+    expect(() => probeGbrainCapabilities(localTransport.binPath, { env, expectedPrincipal: 'agent-1' })).toThrow(/local transport/i);
+
+    const stdioReceipt = makeFakeLauncher(root, 'stdio-receipt', {
+      whoamiError: { status: 1, stderr: 'ECONNREFUSED' },
+      connection: { status: 'installed', verified: false, transport: 'stdio', mcp_url: 'https://brain.example.test/mcp', client_id: 'c1' },
+    });
+    expect(() => probeGbrainCapabilities(stdioReceipt.binPath, {
+      env,
+      gbrainRoot: stdioReceipt.launcherRoot,
+      connection: { status: 'installed', verified: false, transport: 'stdio', mcp_url: 'https://brain.example.test/mcp', client_id: 'c1' },
+      allowOfflineReceipt: true,
+    })).toThrow(/unsupported transport/i);
+
+    // Live whoami omitting principal must fail --expected-principal rather than trusting local harness-connection.json
+    const noPrincipalWhoami = makeFakeLauncher(root, 'no-principal', {
+      whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', scopes: ['read'], available_operations: MEMORY_READER_OPS },
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'stale-local-client' },
+    });
+    expect(() => probeGbrainCapabilities(noPrincipalWhoami.binPath, {
+      env,
+      gbrainRoot: noPrincipalWhoami.launcherRoot,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'stale-local-client' },
+      expectedPrincipal: 'stale-local-client',
+    })).toThrow(/principal mismatch/i);
+
+    // Live whoami client_id takes precedence over stale harness-connection.json client_id for remote_connection_id
+    const rotatedWhoami = makeFakeLauncher(root, 'rotated-id', {
+      whoami: { transport: 'oauth', mcp_url: 'https://brain.example.test/mcp', client_id: 'live-principal-B', scopes: ['read'], available_operations: MEMORY_READER_OPS },
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'stale-principal-A' },
+    });
+    const rotProbe = probeGbrainCapabilities(rotatedWhoami.binPath, {
+      env,
+      gbrainRoot: rotatedWhoami.launcherRoot,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'stale-principal-A' },
+    });
+    expect(rotProbe.remote_connection_id).not.toBe(rotProbe.remote_receipt_id);
+
+    // Fix 7: scheduled sync fails closed when bound remote launcher vanishes (never reused_cached)
+    const vanishedHome = makeBaseMachine('remote-vanished');
+    const vanishedLauncher = makeFakeLauncher(vanishedHome.root, 'vanish-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'v1' },
+    });
+    const rVanishInstall = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', vanishedLauncher.binPath, '--no-schedule'], vanishedHome.env);
+    expect(rVanishInstall.status, rVanishInstall.out).toBe(0);
+    // --allow-cached-remote rejects expectedUrl or rotated connection when unreachable
+    fs.writeFileSync(vanishedLauncher.cfgFile, JSON.stringify({ whoamiError: { status: 1, stderr: 'fetch failed: ECONNREFUSED' } }, null, 2));
+    const rCachedExpected = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', vanishedLauncher.binPath, '--allow-cached-remote', '--expected-url', 'https://brain.example.test/mcp', '--json', '--no-schedule'], vanishedHome.env);
+    expect(rCachedExpected.status).toBe(1);
+    expect(jsonError(rCachedExpected).code).toBe('GSKILLS_REMOTE_UNREACHABLE');
+    fs.writeFileSync(path.join(vanishedLauncher.launcherRoot, '.gbrain', 'harness-connection.json'), JSON.stringify({ status: 'installed', verified: true, mcp_url: 'https://other-brain.example.test/mcp', client_id: 'v2' }, null, 2));
+    const rCachedRotated = install(REPO, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', vanishedLauncher.binPath, '--allow-cached-remote', '--json', '--no-schedule'], vanishedHome.env);
+    expect(rCachedRotated.status).toBe(1);
+    expect(jsonError(rCachedRotated).code).toBe('GSKILLS_REMOTE_UNREACHABLE');
+
+    // Vanished launcher throws GSKILLS_REMOTE_LAUNCHER_BROKEN in reprobeRemoteForSync even with scheduled: true
+    fs.rmSync(vanishedLauncher.binPath);
+    const { reprobeRemoteForSync } = require('../../lib/install/gbrain.mjs');
+    expect(() => reprobeRemoteForSync(vanishedHome.paths, readJson(vanishedHome.paths.state), vanishedHome.env, { srcDir: REPO, scheduled: true })).toThrow(/missing or not executable/i);
+
+    // Fix 3: OpenClaw gateway + install_profile: remote skips local openclaw-index/openclaw-pins and allows link-brain
+    const ocHome = makeBaseMachine('remote-openclaw-gw');
+    const ocBinDir = path.join(ocHome.root, 'oc-bin');
+    const ocWsDir = path.join(ocHome.root, 'oc-ws');
+    const ocStateDir = path.join(ocHome.root, 'openclaw-state');
+    fs.mkdirSync(ocBinDir, { recursive: true });
+    fs.mkdirSync(ocWsDir, { recursive: true });
+    fs.mkdirSync(path.join(ocStateDir, 'gbrain', 'gbrain-skill-resolver'), { recursive: true });
+    fs.writeFileSync(
+      path.join(ocStateDir, 'gbrain', 'gbrain-skill-resolver', 'index.js'),
+      'const HOME = ' + JSON.stringify(ocHome.paths.gbrainDir) + ';\nconst PLUGIN_VERSION = "2";\n',
+    );
+    fs.writeFileSync(path.join(ocStateDir, 'openclaw.json'), JSON.stringify({ plugins: { entries: { 'gbrain-skill-resolver': { enabled: true } } } }, null, 2));
+    const ocExtraFile = path.join(ocHome.root, 'oc-extra.json');
+    fs.writeFileSync(ocExtraFile, '[]');
+    const ocStubImpl = path.join(ocHome.root, 'fake-openclaw.mjs');
+    fs.writeFileSync(ocStubImpl, [
+      'import fs from "node:fs";',
+      'const args = process.argv.slice(2);',
+      'if (args[0] === "--version") { console.log("openclaw 2026.5.1"); process.exit(0); }',
+      'if (args[0] === "agents" && args[1] === "list") { console.log(JSON.stringify([{ id: "main" }])); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "get" && args[2] === "agents") { console.log(JSON.stringify({ defaults: { workspace: ' + JSON.stringify(ocWsDir) + ' } })); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "get" && args[2] === "skills.load.extraDirs") { console.log(fs.readFileSync(' + JSON.stringify(ocExtraFile) + ', "utf8")); process.exit(0); }',
+      'if (args[0] === "config" && args[1] === "set" && args[2] === "skills.load.extraDirs") { fs.writeFileSync(' + JSON.stringify(ocExtraFile) + ', args[3] || "[]"); process.exit(0); }',
+      'if (args[0] === "skills" && args[1] === "list") { console.log(JSON.stringify({ skills: [] })); process.exit(0); }',
+      'console.log("{}"); process.exit(0);',
+    ].join('\n') + '\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(ocBinDir, 'openclaw'), '#!/bin/sh\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(ocStubImpl) + ' "$@"\n', { mode: 0o755 });
+    const ocEnv = { ...ocHome.env, PATH: ocBinDir + path.delimiter + ocHome.env.PATH, OPENCLAW_STATE_DIR: ocStateDir };
+    const ocLauncher = makeFakeLauncher(ocHome.root, 'oc-remote', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'oc-1' },
+    });
+    const rOcInstall = install(REPO, ['--yes', '--harness', 'openclaw', '--install-profile', 'remote', '--gbrain-bin', ocLauncher.binPath, '--no-schedule'], ocEnv);
+    expect(rOcInstall.status, rOcInstall.out).toBe(0);
+    expect(readJson(ocHome.paths.state).install_profile).toBe('remote');
+    // Remote OpenClaw refuses --level 1 before mutating disk
+    const rOcLevel = gskills(['level', '1', '--json'], ocEnv);
+    expect(rOcLevel.status).toBe(1);
+    // Remote OpenClaw allows link-brain rotation
+    const rOcLink = gskills(['link-brain', '--gbrain-bin', ocLauncher.binPath, '--yes'], ocEnv);
+    expect(rOcLink.status, rOcLink.out).toBe(0);
+
+    // Fix 8: same-commit remote sync re-probe restamps state.json so gskills rollback without --force succeeds
+    const rbHome = makeBaseMachine('remote-sync-rollback');
+    const rbOrigin = path.join(rbHome.root, 'origin');
+    fs.cpSync(REPO, rbOrigin, { recursive: true, filter: (s) => !s.includes(path.sep + '.git') && !s.includes(path.sep + 'node_modules') });
+    const gitBin = whichReal('git');
+    const { spawnSync } = require('node:child_process');
+    const git = (args) => {
+      const r = spawnSync(gitBin, args, { cwd: rbOrigin, encoding: 'utf8', env: { ...rbHome.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' } });
+      if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+      return r.stdout.trim();
+    };
+    git(['init', '-b', 'main']);
+    git(['add', '.']);
+    git(['commit', '-m', 'seed']);
+    const rbLauncher = makeFakeLauncher(rbHome.root, 'rb-brain', {
+      whoami: ENVELOPES.memoryWriterFull,
+      connection: { status: 'installed', verified: true, mcp_url: 'https://brain.example.test/mcp', client_id: 'rb-1' },
+    });
+    const rRbInit = install(rbOrigin, ['--yes', '--harness', 'codex', '--install-profile', 'remote', '--gbrain-bin', rbLauncher.binPath, '--sync-channel', 'main', '--no-schedule'], rbHome.env);
+    expect(rRbInit.status, rRbInit.out).toBe(0);
+    // Same-commit sync re-probes and rewrites state.json under install.lock + restamp
+    const rRbSync = gskills(['sync', '--channel', 'main', '--origin', rbOrigin, '--json'], rbHome.env);
+    expect([0, 4]).toContain(rRbSync.status);
+    // Subsequent rollback without --force must NOT fail with GSKILLS_ROLLBACK_BLOCKED
+    const rRbBack = gskills(['rollback'], rbHome.env);
+    expect(rRbBack.status, rRbBack.out).toBe(0);
   });
 });

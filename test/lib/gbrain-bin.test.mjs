@@ -218,5 +218,36 @@ describe('lib/gbrain-bin.mjs', () => {
 
     const brokenRuntime = classifyGbrainRefusal({ status: 1, stderr: 'GBrain runtime is missing at /home/user/.bun/bin/gbrain' });
     expect(brokenRuntime).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+
+    // Fix 1: redactSecretText covers JSON token/id_token/secret, *_token/*_secret, non-HTTP URLs, and @ in passwords
+    const extraJson = redactSecretText(JSON.stringify({
+      token: 'tok_raw_1234567890',
+      id_token: 'id_raw_1234567890',
+      secret: 'sec_raw_1234567890',
+      session_token: 'sess_raw_1234567890',
+    }));
+    expect(extraJson).not.toContain('tok_raw_1234567890');
+    expect(extraJson).not.toContain('id_raw_1234567890');
+    expect(extraJson).not.toContain('sec_raw_1234567890');
+    expect(extraJson).not.toContain('sess_raw_1234567890');
+    expect(redactSecretText('postgres://dbuser:supersecret@db.example.test:5432/gbrain')).not.toContain('supersecret');
+    expect(redactSecretText('wss://wsuser:wssecret@brain.example.test/mcp')).not.toContain('wssecret');
+    expect(redactSecretText('https://user:p@ssword123@brain.example.test/mcp')).toBe('https://[REDACTED]@brain.example.test/mcp');
+
+    // Fix 1b: relinkFix preserves $& and $' in root path literally
+    const dollarRoot = resolveGbrainBin({ gbrainRoot: '/tmp/foo-$&-bar', env: {} });
+    expect(dollarRoot.ok).toBe(false);
+    expect(dollarRoot.fix).toContain('/tmp/foo-$&-bar');
+    expect(dollarRoot.fix).not.toContain('<GBRAIN_ROOT>');
+
+    // Fix 5: classifyGbrainRefusal classifies EACCES/ENOEXEC/EPERM/126, generic spawn error, and signals as unavailable (never exit 0)
+    for (const errCode of ['EACCES', 'ENOEXEC', 'EPERM']) {
+      const cls = classifyGbrainRefusal({ status: null, error: Object.assign(new Error(errCode), { code: errCode }) });
+      expect(cls).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+    }
+    expect(classifyGbrainRefusal({ status: 126 })).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken' });
+    expect(classifyGbrainRefusal({ status: null, signal: 'SIGKILL' })).toMatchObject({ unavailable: true, exitCode: SKILL_EXIT_UNAVAILABLE, kind: 'launcher_broken', code: 'signal_sigkill' });
+    // Bare numbers (counts/IDs/paths) do NOT false-positive as auth or unreachable
+    expect(classifyGbrainRefusal({ status: 1, stderr: 'processed 401 items on port 502' }).unavailable).toBe(false);
   });
 });
