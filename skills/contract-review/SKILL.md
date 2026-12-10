@@ -1,7 +1,7 @@
 ---
 name: contract-review
 version: 1.0.0
-description: "Audit a commercial agreement (MSA, SaaS subscription, DPA, vendor contract, consulting agreement, or SOW) section by section for commercial risk and playbook deviations: liability ceilings, indemnification, IP ownership, auto-renewal, unilateral at-will termination, SLA credits, contract-transfer consent, and audit rights. Backed by a deterministic citation-span verifier checking every quoted excerpt verbatim. Informational review aid only; consult qualified counsel."
+description: "Audit a commercial MSA, SaaS subscription, DPA, vendor contract, or SOW against a playbook for liability ceilings, indemnity, IP, SLA credits, and audit rights with verbatim citation verification."
 triggers:
   - "review this commercial contract"
   - "section-by-section MSA risk review"

@@ -1,7 +1,7 @@
 ---
 name: pricing-model
 version: 1.0.0
-description: "Audit SaaS unit-economics pricing models deterministically from a JSON tier and cohort specification. Computes contribution margin, LTV, LTV:CAC, CAC payback months, breakeven customer volume, cohort retention payback, and price-by-churn or price-by-CAC sensitivity grids, while flagging arithmetic mismatches against deck figures and tier cannibalization across multi-tier SaaS packaging."
+description: "Audit SaaS JSON pricing tier and cohort specifications: compute contribution margin, LTV:CAC, CAC payback, breakeven volume, churn/CAC sensitivity grids, arithmetic mismatches, and tier cannibalization."
 triggers:
   - "audit this SaaS pricing model"
   - "check unit economics and LTV:CAC"

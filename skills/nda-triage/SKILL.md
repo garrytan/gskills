@@ -1,7 +1,7 @@
 ---
 name: nda-triage
 version: 1.0.0
-description: "Triage a mutual or one-way non-disclosure agreement (NDA or confidentiality agreement) against a commercial playbook: confidential-information scope, standard exclusions and carve-outs, survival duration, residual knowledge, non-solicit or non-compete riders, governing law, and undefined capitalized terms. Backed by a deterministic citation-span verifier that checks every quoted excerpt verbatim against the source file. Informational review aid only; consult qualified counsel."
+description: "Triage a mutual or one-way NDA against a commercial playbook for carve-outs, survival duration, residual knowledge, non-solicit/non-compete riders, and undefined terms with verbatim citation verification."
 triggers:
   - "triage this NDA"
   - "screen a confidentiality agreement"

@@ -1,7 +1,7 @@
 ---
 name: duckdb-sql
 version: 1.0.0
-description: "Run read-only analytical SQL queries locally via the host DuckDB CLI against local CSV, TSV, Parquet, JSON/JSONL files, or a .duckdb file: multi-table relational SQL queries, aggregations, OVER() analytic partitioning, schema inspection, and slicing large local datasets without a server. Enforces DuckDB safe mode, version check, and strict read-only SQL validation."
+description: "Run sandboxed read-only DuckDB CLI analytical SQL queries against local CSV, TSV, Parquet, JSONL, or .duckdb files with safe-mode enforcement, version gating, and schema inspection."
 triggers:
   - "run a DuckDB SQL query"
   - "query local parquet or CSV with SQL"

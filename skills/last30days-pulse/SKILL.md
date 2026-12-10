@@ -1,7 +1,7 @@
 ---
 name: last30days-pulse
 version: 1.0.0
-description: "Gather, deduplicate, cluster, and score recent community discussions about a topic across official public APIs within a strict 30-day lookback. Combines zero-key public feeds (HN Algolia, GitHub Search, Bluesky, arXiv, Dev.to, optional Reddit official feeds and RSS/Atom) plus optional keyed Exa, X official API, YouTube, and Perplexity adapters with normalized scoring."
+description: "Gather, deduplicate, cluster, and score 30-day community discussions via official public APIs (HN Algolia, GitHub, Bluesky, arXiv, Dev.to, Reddit, RSS/Atom) plus optional Exa, X, YouTube, and Perplexity adapters."
 triggers:
   - "last 30 days pulse on this topic"
   - "community buzz over the past month"

@@ -1,7 +1,7 @@
 ---
 name: diligence-table
 version: 1.0.0
-description: "Extract and normalize commercial legal provisions across a batch of executed contracts (M&A dataroom, vendor audit, or customer contract repository) into one structured due-diligence matrix tracking ownership-transfer consent, anti-transfer restrictions, renewal deadlines, liability ceilings, termination notice lead-times, absent DPA or audit-rights flags, and governing law, with every excerpt verified verbatim against its source file. Informational review aid only; consult qualified counsel."
+description: "Extract and normalize M&A dataroom or vendor contract provisions into a structured due-diligence matrix tracking CoC consent, liability ceilings, governing law, and absent DPA flags with verbatim span verification."
 triggers:
   - "build a due-diligence contract matrix"
   - "extract provisions across an M&A dataroom"

@@ -1,7 +1,7 @@
 ---
 name: landing-page-cro
 version: 1.0.0
-description: "Audit a landing page HTML file offline for conversion rate optimization (CRO) friction. Checks hero-viewport H1 value-proposition and call-to-action clarity, signup/demo checkout field friction and ARIA input binding, social proof and risk-reversal trust cues, mobile viewport and render-blocking hygiene, and copy readability."
+description: "Audit saved landing-page HTML offline for conversion (CRO) friction: hero-viewport H1 and CTA clarity, signup field friction and ARIA input binding, social proof, mobile viewport hygiene, and readability."
 triggers:
   - "landing page CRO audit"
   - "conversion friction audit on this HTML"

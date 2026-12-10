@@ -1,7 +1,7 @@
 ---
 name: technical-seo-audit
 version: 1.0.0
-description: "Audit technical SEO crawlability and indexability for a live public URL or offline HTML, robots.txt, and sitemap.xml files. Checks HTML title and metadata directives, rel=canonical URLs, BCP-47 hreflang clusters, JSON-LD structured data schemas, heading and image alt structure, internal nofollow links, robots.txt crawl directives, and XML sitemap validity via DNS-pinned SSRF-safe fetching."
+description: "Audit SEO crawlability and indexability for public URLs or local HTML, robots.txt, and sitemap.xml: metadata directives, rel=canonical, BCP-47 hreflang, JSON-LD schemas, and SSRF-safe fetching."
 triggers:
   - "technical SEO audit"
   - "check rel=canonical and hreflang"

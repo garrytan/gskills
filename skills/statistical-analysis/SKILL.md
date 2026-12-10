@@ -1,7 +1,7 @@
 ---
 name: statistical-analysis
 version: 1.0.0
-description: "Compute and verify statistical hypothesis tests, confidence intervals, Cohen's d magnitude, multiple-testing corrections, and sample-size or power calculations on A/B test metrics: Welch's t-test, Mann-Whitney U, Wilson binomial CI, two-proportion z-test, Pearson chi2 contingency, 2x2 Fisher exact, Benjamini-Hochberg FDR, Holm, Bonferroni, and MDE power sanity checks."
+description: "Compute and verify A/B hypothesis tests, CIs, and MDE power: Welch t-test, Mann-Whitney U, Wilson CI, two-proportion z, Pearson chi2, 2x2 Fisher exact, Cohen's d, and BH-FDR/Holm/Bonferroni."
 triggers:
   - "run a Welch t-test or Mann-Whitney U test"
   - "check A/B test statistical significance"

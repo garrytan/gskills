@@ -1,7 +1,7 @@
 ---
 name: local-eda
 version: 1.0.0
-description: "Run automated exploratory data analysis (EDA) and data-quality profiling on local tabular files (CSV, TSV, JSONL/NDJSON) without writing SQL: field type inference, missingness rates, distinct cardinalities, numeric quantiles and IQR outliers, duplicate row counts, and PII-redacted sample previews with strict memory bounds and unbiased reservoir sampling."
+description: "Profile local CSV, TSV, and JSONL/NDJSON datasets via bounded-memory EDA: type inference, missingness, distinct cardinalities, quantiles, IQR outliers, duplicates, reservoir sampling, and PII-redacted previews."
 triggers:
   - "profile this CSV or TSV file"
   - "run local EDA on tabular data"
